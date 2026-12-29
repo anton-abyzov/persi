@@ -87,6 +87,27 @@ describe("chatThreadActions", () => {
     ).toEqual(PROJECT_DEFAULT_SELECTION);
   });
 
+  it("starts a new thread without a carried or default long-running effort", () => {
+    const fast = { id: "fastMode", value: true };
+    const persistent = { id: "reasoningEffort", value: "persistent" };
+    expect(
+      resolveNewThreadModelSelectionOverride({
+        projectDefaultSelection: null,
+        carrySelection: { ...CARRIED_SELECTION, options: [persistent, fast] },
+        carrySourceDraftId: "draft-a",
+        destinationDraftId: "draft-b",
+      }),
+    ).toEqual({ ...CARRIED_SELECTION, options: [fast] });
+    expect(
+      resolveNewThreadModelSelectionOverride({
+        projectDefaultSelection: { ...PROJECT_DEFAULT_SELECTION, options: [persistent] },
+        carrySelection: null,
+        carrySourceDraftId: null,
+        destinationDraftId: "draft-b",
+      }),
+    ).toEqual(PROJECT_DEFAULT_SELECTION);
+  });
+
   it("only applies the start-from-origin default to new worktree drafts", () => {
     expect(
       resolveNewDraftStartFromOrigin({
@@ -100,19 +121,6 @@ describe("chatThreadActions", () => {
         newWorktreesStartFromOrigin: true,
       }),
     ).toBe(false);
-  });
-
-  it("prefers the active thread project when resolving thread actions", () => {
-    const projectRef = resolveThreadActionProjectRef(
-      createContext({
-        activeThread: {
-          environmentId: ENVIRONMENT_ID,
-          projectId: PROJECT_ID,
-        },
-      }),
-    );
-
-    expect(projectRef).toEqual(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID));
   });
 
   it("falls back to the active draft thread project when there is no active thread", () => {

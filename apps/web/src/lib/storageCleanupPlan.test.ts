@@ -1,18 +1,18 @@
 import {
-  StorageCleanupKeepReason,
-  StorageCleanupRemoveReason,
+  EnvironmentId,
+  type StorageCleanupFreed,
   type StorageCleanupPlan,
+  type StorageCleanupRunResult,
 } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  describeStorageCleanupFreed,
   describeStorageCleanupReason,
-  describeStorageCleanupRun,
-  describeStorageCleanupTotal,
-  groupStorageCleanupPlan,
-  storageCleanupFolderLabel,
+  noteStorageCleanupRunFreed,
+  pickStorageCleanupFreed,
+  readStorageCleanupRunFreed,
   storageCleanupPlanFailure,
-  storageCleanupReasonSentence,
 } from "./storageCleanupPlan";
 
 const SENTENCES = {
@@ -60,26 +60,6 @@ const plan = (
 });
 
 describe("storageCleanupReasonSentence", () => {
-  it("has a plain sentence for every reason the contract can send", () => {
-    const reasons = [...StorageCleanupRemoveReason.literals, ...StorageCleanupKeepReason.literals];
-    expect(reasons.toSorted()).toEqual(Object.keys(SENTENCES).toSorted());
-    for (const reason of reasons) {
-      expect(storageCleanupReasonSentence(reason), reason).toBe(SENTENCES[reason]);
-    }
-  });
-
-  it("adds the detail in parentheses when there is one", () => {
-    expect(describeStorageCleanupReason({ reason: "unpushed", detail: "feature/plan" })).toBe(
-      "It has commits that exist only on this machine. (feature/plan)",
-    );
-    expect(describeStorageCleanupReason({ reason: "changes", detail: null })).toBe(
-      "It has uncommitted changes.",
-    );
-    expect(
-      describeStorageCleanupReason({ reason: "merged", detail: null }, (english) => `[${english}]`),
-    ).toBe("[Its pull request merged.]");
-  });
-
   it("leaves out a detail that only repeats the sentence", () => {
     // The server's details for these say what the sentence already says.
     for (const [reason, detail] of [
@@ -127,26 +107,6 @@ describe("storageCleanupReasonSentence", () => {
 });
 
 describe("plan helpers", () => {
-  it("names a folder by its last two segments", () => {
-    expect(storageCleanupFolderLabel("/Users/me/.specwithcode/worktrees/app/1370-cleanup")).toBe(
-      "app/1370-cleanup",
-    );
-    expect(storageCleanupFolderLabel("C:\\work\\trees\\app\\one\\")).toBe("app/one");
-    expect(storageCleanupFolderLabel("/single")).toBe("single");
-  });
-
-  it("splits the plan into removed and kept, keeping its order", () => {
-    const groups = groupStorageCleanupPlan(
-      plan([
-        { action: "keep", path: "/a" },
-        { action: "remove", path: "/b" },
-        { action: "keep", path: "/c" },
-      ]),
-    );
-    expect(groups.remove.map((item) => item.path)).toEqual(["/b"]);
-    expect(groups.keep.map((item) => item.path)).toEqual(["/a", "/c"]);
-  });
-
   it("tells a check that could not finish from one with nothing to remove", () => {
     expect(storageCleanupPlanFailure(plan([]))).toBeNull();
     expect(storageCleanupPlanFailure({ ...plan([]), complete: false })).toEqual({ reason: null });
@@ -166,26 +126,81 @@ describe("plan helpers", () => {
     const noReason = { ...plan([]), complete: false, failed: null };
     expect(storageCleanupPlanFailure(noReason)).toEqual({ reason: null });
   });
+});
 
-  it("says the total as a lower bound and what a run removed", () => {
-    expect(describeStorageCleanupTotal(plan([], 1_312_000_000))).toBe(
-      "At least 1.3 GB would be freed.",
+describe("describeStorageCleanupFreed", () => {
+  const freed = (
+    apparentBytes: number,
+    removed: number,
+    unmeasured: number,
+  ): StorageCleanupFreed => ({
+    days: 30,
+    apparentBytes,
+    removed,
+    unmeasured,
+    rules: [],
+  });
+  const NOTE =
+    " This is the apparent size: copies that share disk space count in full, so the disk gained less.";
+
+  it("claims nothing when the server sent nothing, and says so when nothing was removed", () => {
+    expect(describeStorageCleanupFreed(undefined)).toBeNull();
+    // A total this build could not read.
+    expect(describeStorageCleanupFreed(null)).toBeNull();
+    expect(describeStorageCleanupFreed(freed(0, 0, 0))).toBe(
+      "Cleanup removed nothing in the last 30 days.",
     );
-    // A removable folder without a size still leaves the total a lower bound.
-    expect(describeStorageCleanupTotal(plan([{ action: "remove", path: "/a" }], 512_000_000))).toBe(
-      "At least 512 MB would be freed.",
+  });
+
+  it("labels a size as apparent, a lower bound when some items were unmeasured, and absent when none were measured", () => {
+    expect(describeStorageCleanupFreed(freed(2_400_000_000, 5, 0))).toBe(
+      `Cleanup removed 2.4 GB in the last 30 days, 5 items.${NOTE}`,
     );
-    const result = (removed: ReadonlyArray<string>, removedBytes: number) => ({
-      removed,
-      removedBytes,
-      plan: plan([]),
+    expect(describeStorageCleanupFreed(freed(2_400_000_000, 5, 2))).toBe(
+      `Cleanup removed at least 2.4 GB in the last 30 days, 5 items. Some sizes could not be measured.${NOTE}`,
+    );
+    expect(describeStorageCleanupFreed(freed(0, 3, 3))).toBe(
+      "Cleanup removed 3 items in the last 30 days. Their sizes could not be measured.",
+    );
+  });
+});
+
+describe("pickStorageCleanupFreed", () => {
+  const total = (apparentBytes: number): StorageCleanupFreed => ({
+    days: 30,
+    apparentBytes,
+    removed: 1,
+    unmeasured: 0,
+    rules: [],
+  });
+  const usage = { checkedAt: "2026-11-20T06:00:00.000Z", cleanupFreed: total(0) };
+
+  it("shows a run's total until the next measurement, which carries the run itself", () => {
+    const run = { freed: total(12_000_000_000), measurementCheckedAt: usage.checkedAt };
+    expect(pickStorageCleanupFreed(usage, run)).toEqual(total(12_000_000_000));
+    expect(
+      pickStorageCleanupFreed({ ...usage, checkedAt: "2026-11-20T12:00:00.000Z" }, run),
+    ).toEqual(total(0));
+    expect(pickStorageCleanupFreed(usage, undefined)).toEqual(total(0));
+  });
+
+  it("notes a run's total only when the server sent one", () => {
+    const environmentId = EnvironmentId.make("machine-a");
+    const result = (freed?: StorageCleanupFreed) =>
+      ({
+        removed: [],
+        removedBytes: 0,
+        plan: {} as StorageCleanupPlan,
+        ...(freed === undefined ? {} : { freed }),
+      }) satisfies StorageCleanupRunResult;
+    expect(readStorageCleanupRunFreed(environmentId)).toBeUndefined();
+    noteStorageCleanupRunFreed(environmentId, result(total(5)), usage.checkedAt);
+    // An older server's run sends no total and leaves the last one.
+    noteStorageCleanupRunFreed(environmentId, result(), usage.checkedAt);
+    expect(readStorageCleanupRunFreed(environmentId)).toEqual({
+      freed: total(5),
+      measurementCheckedAt: usage.checkedAt,
     });
-    expect(describeStorageCleanupRun(result(["/a", "/b", "/c"], 2.4e9))).toBe(
-      "Removed 3 folders, at least 2.4 GB.",
-    );
-    expect(describeStorageCleanupRun(result(["/a"], 4.4e8))).toBe(
-      "Removed 1 folder, at least 440 MB.",
-    );
-    expect(describeStorageCleanupRun(result([], 0))).toBe("Nothing was removed.");
+    expect(readStorageCleanupRunFreed(EnvironmentId.make("machine-b"))).toBeUndefined();
   });
 });

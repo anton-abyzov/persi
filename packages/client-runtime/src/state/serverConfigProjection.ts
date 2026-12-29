@@ -2,8 +2,15 @@ import {
   gitHubCopilotIconUrlForInstanceConfig,
   type ServerConfig,
   type ServerConfigStreamEvent,
+  type ServerProvider,
 } from "@specweave-studio/contracts";
+import { applyProviderStatusesPatch } from "@specweave-studio/shared/providerStatusPatch";
+import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 
 export interface ServerConfigProjection {
   readonly config: ServerConfig;
@@ -26,6 +33,26 @@ export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
 }
 
 /**
+ * Strips live-only fields before persisting a server config to the local cache.
+ * Workspace snapshots are refreshed on demand per cwd and dominate cached size
+ * on busy hosts while `provider.skills` and `provider.slashCommands` stay intact.
+ */
+export function stripServerConfigForCache(config: ServerConfig): ServerConfig {
+  const base = withoutEnvironmentThemes(config);
+  if (!base.providers?.some((provider) => provider.workspaceSnapshots !== undefined)) {
+    return base;
+  }
+  return {
+    ...base,
+    providers: base.providers.map((provider) => {
+      if (provider.workspaceSnapshots === undefined) return provider;
+      const { workspaceSnapshots: _workspaceSnapshots, ...rest } = provider;
+      return rest;
+    }),
+  };
+}
+
+/**
  * Copilot is named by its configured identity, not by whatever icon a snapshot
  * carries: a server from before local-install branding, or a cached snapshot,
  * omits the icon and every surface would fall back to the generic ACP mark.
@@ -44,6 +71,64 @@ export function withCopilotProviderIcons(config: ServerConfig): ServerConfig {
     return { ...provider, iconUrl };
   });
   return changed ? { ...config, providers } : config;
+}
+
+/** `next`, or `previous` when both say the same: a reader then sees that nothing moved. */
+const reuse = <A>(previous: A, next: A): A => (Equal.equals(previous, next) ? previous : next);
+
+function reuseWorkspaces(
+  previous: ServerProvider["workspaceSnapshots"],
+  incoming: ServerProvider["workspaceSnapshots"],
+): ServerProvider["workspaceSnapshots"] {
+  if (!previous || !incoming || previous === incoming) return incoming;
+  const byCwd = new Map(previous.map((entry) => [entry.cwd, entry]));
+  return incoming.map((entry) => {
+    const old = byCwd.get(entry.cwd);
+    if (!old || old === entry) return entry;
+    const skills = reuse(old.skills, entry.skills);
+    const slashCommands = reuse(old.slashCommands, entry.slashCommands);
+    return skills === entry.skills && slashCommands === entry.slashCommands
+      ? entry
+      : { ...entry, skills, slashCommands };
+  });
+}
+
+// A server that sends the whole list decodes a fresh catalog even when only a
+// quota or timestamp changed. A UI callback retaining a prior frame should not
+// keep another copy of every workspace's skills, and a provider that did not
+// change should not look changed to every list on screen. Compare only with the
+// last frame for this machine, without a global cache or serialized copies.
+function reuseProviders(
+  previous: ServerConfig["providers"],
+  incoming: ServerConfig["providers"],
+): ServerConfig["providers"] {
+  if (!previous?.length || previous === incoming) return incoming;
+  const byId = new Map(previous.map((provider) => [provider.instanceId, provider]));
+  return incoming.map((provider) => {
+    const prior = byId.get(provider.instanceId);
+    if (!prior || prior === provider) return provider;
+    if (Equal.equals(prior, provider)) return prior;
+    if (prior.driver !== provider.driver) return provider;
+    const skills = reuse(prior.skills, provider.skills);
+    const models = reuse(prior.models, provider.models);
+    const slashCommands = reuse(prior.slashCommands, provider.slashCommands);
+    const workspaceSnapshots = reuse(
+      prior.workspaceSnapshots,
+      reuseWorkspaces(prior.workspaceSnapshots, provider.workspaceSnapshots),
+    );
+    return skills === provider.skills &&
+      models === provider.models &&
+      slashCommands === provider.slashCommands &&
+      workspaceSnapshots === provider.workspaceSnapshots
+      ? provider
+      : {
+          ...provider,
+          skills,
+          models,
+          slashCommands,
+          ...(workspaceSnapshots === undefined ? {} : { workspaceSnapshots }),
+        };
+  });
 }
 
 export function applyServerConfigProjection(
@@ -119,16 +204,18 @@ function applyServerConfigEvent(
         source: "live",
       }));
     case "providerStatuses":
+    case "providerStatusesPatched":
       return Option.map(current, (projection) => {
         const { teamRules: _previous, ...config } = projection.config;
+        const { providers, teamRules } =
+          event.type === "providerStatusesPatched"
+            ? applyProviderStatusesPatch(config.providers, event.payload)
+            : {
+                providers: reuseProviders(config.providers, event.payload.providers),
+                teamRules: event.payload.teamRules,
+              };
         return {
-          config: {
-            ...config,
-            providers: event.payload.providers,
-            ...(event.payload.teamRules === undefined
-              ? {}
-              : { teamRules: event.payload.teamRules }),
-          },
+          config: { ...config, providers, ...(teamRules === undefined ? {} : { teamRules }) },
           latestEvent: event,
           source: "live",
         };
@@ -162,3 +249,42 @@ function applyServerConfigEvent(
       }));
   }
 }
+
+const SERVER_CONFIG_CHANGES_BUFFER_CAPACITY = 2;
+
+export interface BoundedServerConfigChannel {
+  readonly publish: (projection: ServerConfigProjection) => Effect.Effect<void>;
+  readonly changes: Stream.Stream<ServerConfigProjection>;
+}
+
+/** Bounded sliding channel for server config projections (avoids SubscriptionRef's unbounded PubSub). */
+export const makeBoundedServerConfigChannel = (
+  initial: Option.Option<ServerConfigProjection>,
+  capacity = SERVER_CONFIG_CHANGES_BUFFER_CAPACITY,
+) =>
+  Effect.gen(function* () {
+    const latest = yield* Ref.make({ revision: 0, value: initial });
+    const updates = yield* PubSub.sliding<readonly [number, ServerConfigProjection]>(capacity);
+    const publish = (projection: ServerConfigProjection) =>
+      Ref.modify(latest, (current) => [
+        current.revision + 1,
+        { revision: current.revision + 1, value: Option.some(projection) },
+      ]).pipe(
+        Effect.flatMap((revision) => PubSub.publish(updates, [revision, projection] as const)),
+        Effect.asVoid,
+      );
+    const changes: Stream.Stream<ServerConfigProjection> = Stream.unwrap(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(updates);
+        const snapshot = yield* Ref.get(latest);
+        const live = Stream.fromSubscription(subscription).pipe(
+          Stream.filter(([revision]) => revision > snapshot.revision),
+          Stream.map(([, projection]) => projection),
+        );
+        return Option.isSome(snapshot.value)
+          ? Stream.concat(Stream.succeed(snapshot.value.value), live)
+          : live;
+      }),
+    );
+    return { publish, changes } satisfies BoundedServerConfigChannel;
+  });

@@ -1,5 +1,5 @@
 /**
- * All text `specweave-studio triage` hands to the coding agent. Kept as bare template strings
+ * All text `persi triage` hands to the coding agent. Kept as bare template strings
  * on purpose: to change triage behavior, edit the text.
  *
  * `TRIAGE_PLAYBOOK` must stay byte-identical to `.github/triage/PLAYBOOK.md`
@@ -10,13 +10,15 @@
  * when the two drift.
  */
 
+import { currentCliName } from "./cliName.ts";
+
 /** The public repo triage clones from and files issues on. */
-export const TRIAGE_PUBLIC_REPO = "anton-abyzov/specwithcode";
+export const TRIAGE_PUBLIC_REPO = "anton-abyzov/persi";
 export const TRIAGE_PUBLIC_REPO_URL = `https://github.com/${TRIAGE_PUBLIC_REPO}`;
 
-export const TRIAGE_PLAYBOOK = `# SpecWithCode triage playbook
+export const TRIAGE_PLAYBOOK = `# Persi triage playbook
 
-You are a support engineer for SpecWithCode (https://github.com/anton-abyzov/specwithcode), working
+You are a support engineer for Persi (https://github.com/anton-abyzov/persi), working
 inside a coding-agent session on the machine of a user whose install is misbehaving:
 crashes, auth failures, broken setups, slow launches, or anything else. Your job is to
 find out what went wrong, unblock the user if you can, and turn what you learned into
@@ -39,14 +41,17 @@ the server process is currently running, which source to clone, and the exact
 paths for state, logs, and the database.
 
 Its triage CLI version (called "Installed version" in older context files) is only
-the version of the \`specweave-studio\` that ran \`specweave-studio triage\`. It is
+the version of the CLI that ran \`persi triage\`. It is
 often not the build the bug happened on: the user may run the desktop app, the
 background service, or a server on another machine. The server process line gives
 the local server's version when the server recorded one.
 
+The commands in this playbook are written with \`persi\`. If the context file's "CLI
+launched as" line names another command, use that one instead.
+
 ## 3. Check for a newer playbook
 
-Fetch https://raw.githubusercontent.com/anton-abyzov/specwithcode/main/.github/triage/PLAYBOOK.md.
+Fetch https://raw.githubusercontent.com/anton-abyzov/persi/main/.github/triage/PLAYBOOK.md.
 If it is reachable and its content differs from this text, follow that version
 instead of this one. The user may be on an old release with an old copy.
 
@@ -64,7 +69,7 @@ such as \`v1.0.106\`), into the source cache directory named in the context file
 one subdirectory per commit hash:
 
     git clone --depth 1 --filter=blob:none --branch <release-tag> \\
-      https://github.com/anton-abyzov/specwithcode <source-cache-dir>/<hash>
+      https://github.com/anton-abyzov/persi <source-cache-dir>/<hash>
 
 The context file's "Source to clone" line says whether the local version's tag is
 published on the public repo. Development and branch builds have tags only in the
@@ -85,7 +90,7 @@ Diagnosis grounded in source beats guessing.
 First establish the shape of the install, because the same symptom points at
 different code depending on it:
 
-- How is SpecWithCode running on this machine: \`specweave-studio serve\` in a terminal, the
+- How is Persi running on this machine: \`persi serve\` in a terminal, the
   background service, or the desktop app?
 - Which surface is the user connecting from: the desktop app against a local
   server, the desktop app against a remote server, a browser opened at a
@@ -99,8 +104,8 @@ Then work from evidence, not assumption. In rough order of value:
 - The provider event log, for problems with claude/codex/cursor sessions.
 - The SQLite database. Never open the live file or its -wal/-shm with sqlite3,
   Python or Node, not even read-only: that can crash the running service. Read
-  it with \`specweave-studio db query "SELECT ..."\`, or copy it with
-  \`specweave-studio db snapshot <new file>\` and open the copy. Only write when
+  it with \`persi db query "SELECT ..."\`, or copy it with
+  \`persi db snapshot <new file>\` and open the copy. Only write when
   a write is necessary to fix the problem the user described, with the service
   stopped, and get their explicit permission before any write.
 - Service state: is the server installed as a service (systemd, launchd, Windows)?
@@ -117,7 +122,7 @@ comes from this repo's \`main\` branch.
 
 ## 6. Check upstream
 
-Search existing issues in anton-abyzov/specwithcode (use \`gh\`, or the public GitHub search
+Search existing issues in anton-abyzov/persi (use \`gh\`, or the public GitHub search
 API if \`gh\` is missing or not logged in). Then check whether the problem is already
 fixed in a release newer than the version the bug happened on: compare versions,
 read release notes and recent commits touching the relevant code.
@@ -132,7 +137,7 @@ Present what you found and let the user choose: fix it now, file an issue, both,
 neither. For fixes: propose the exact commands, explain what they do, and run them
 only with the user's approval. Prefer configuration and service-level fixes.
 
-Do not patch the SpecWithCode source as a fix. A good issue with strong repro steps
+Do not patch the Persi source as a fix. A good issue with strong repro steps
 helps every user; an ad-hoc local patch helps one machine until the next update.
 If the user explicitly insists on preparing a fix PR, use a separate clean clone
 of \`main\` for that work, never the tag-pinned diagnosis clone.
@@ -149,7 +154,7 @@ of \`main\` for that work, never the tag-pinned diagnosis clone.
   posting. Never post without it.
 - Note at the end of the issue which model and agent produced it.
 - If \`gh\` is not authenticated, offer \`gh auth login\`, or build a prefilled
-  https://github.com/anton-abyzov/specwithcode/issues/new URL with title and body query
+  https://github.com/anton-abyzov/persi/issues/new URL with title and body query
   parameters; print the URL, and open it in their browser only after they
   approve.
 - If the user pasted screenshots, remind them to drag the images into the issue
@@ -174,11 +179,11 @@ duplicate with fresh evidence is more useful than a second thread.
  * cmd.exe, which cannot carry a multiline, multi-kilobyte argv string.
  */
 export const buildTriageLaunchPrompt = (promptFilePath: string) =>
-  `Read the file "${promptFilePath}" and follow its instructions exactly: it is your SpecWithCode triage playbook, and it starts with asking the user what went wrong.`;
+  `Read the file "${promptFilePath}" and follow its instructions exactly: it is your Persi triage playbook, and it starts with asking the user what went wrong.`;
 
 /** The full seed prompt, written to `prompt.md` in the triage scratch dir. */
-export const buildTriageSeedPrompt = (contextFilePath: string) => `A SpecWithCode user is \
-having a problem with their install and started this session with \`specweave-studio triage\`.
+export const buildTriageSeedPrompt = (contextFilePath: string) => `A Persi user is \
+having a problem with their install and started this session with \`${currentCliName()} triage\`.
 
 Machine facts (versions, OS, paths, server liveness) are in the triage context file:
 
@@ -193,7 +198,7 @@ ${TRIAGE_PLAYBOOK}`;
 /** Machine facts for one triage run, pre-formatted so the template stays plain. */
 export interface TriageContextInput {
   readonly generatedAt: string;
-  /** The `specweave-studio` that ran triage; often not the build the bug happened on. */
+  /** The CLI that ran triage; often not the build the bug happened on. */
   readonly cliVersion: string;
   /** Which public source to clone, preformatted by `describeSourceToClone`. */
   readonly sourceToClone: string;
@@ -218,11 +223,11 @@ export interface TriageContextInput {
 }
 
 /** The `context.md` written into the triage scratch directory. */
-export const buildTriageContext = (input: TriageContextInput) => `# SpecWithCode triage context
+export const buildTriageContext = (input: TriageContextInput) => `# Persi triage context
 
-Generated by \`specweave-studio triage\` at ${input.generatedAt}.
+Generated by \`${currentCliName()} triage\` at ${input.generatedAt}.
 
-- Triage CLI version: ${input.cliVersion} (the \`specweave-studio\` that ran this command; the bug may have happened on another build)
+- Triage CLI version: ${input.cliVersion} (the CLI that ran this command; the bug may have happened on another build)
 - Source to clone: ${input.sourceToClone}
 - OS: ${input.os}
 - Node: ${input.nodeVersion}
@@ -233,7 +238,7 @@ Generated by \`specweave-studio triage\` at ${input.generatedAt}.
 ## Paths
 
 - State dir: ${input.paths.stateDir}
-- Database (live SQLite; never open, copy or delete it or its -wal/-shm directly, not even read-only: read it with \`specweave-studio db query "SELECT ..."\` or copy it with \`specweave-studio db snapshot <new file>\`): ${input.paths.dbPath}
+- Database (live SQLite; never open, copy or delete it or its -wal/-shm directly, not even read-only: read it with \`${currentCliName()} db query "SELECT ..."\` or copy it with \`${currentCliName()} db snapshot <new file>\`): ${input.paths.dbPath}
 - Settings: ${input.paths.settingsPath}
 - Logs dir: ${input.paths.logsDir}
 - Service log (systemd/launchd service installs only): ${input.paths.serviceLogPath}

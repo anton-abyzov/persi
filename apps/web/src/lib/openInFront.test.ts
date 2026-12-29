@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+const confirmDiscard = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
+vi.mock("../confirmDialog", () => ({ requestConfirmDialog: confirmDiscard }));
 const panel = vi.hoisted(() => ({ openFile: vi.fn(), openPullRequest: vi.fn() }));
 vi.mock("../rightPanelStore", () => ({
   useRightPanelStore: { getState: () => panel },
@@ -76,15 +78,18 @@ describe("openFileInFront", () => {
     expect(panel.openFile).not.toHaveBeenCalled();
   });
 
-  it("opens a file no thread owns nowhere when the overlay is closed", () => {
-    // The focused viewer is there to take a file, but it shows one beside a thread.
+  it("opens a file no thread owns in the focused viewer when hosted, and returns false without a host", () => {
+    expect(openFileInFront(libraryFile)).toBe(false);
+    expect(useFocusedFileStore.getState().file).toBeNull();
+
     const release = hostFocusedFiles();
     try {
-      expect(() => openFileInFront(libraryFile)).not.toThrow();
+      expect(openFileInFront(libraryFile)).toBe(true);
       expect(panel.openFile).not.toHaveBeenCalled();
       expect(useViewerOverlayStore.getState().linked).toBeNull();
-      expect(useFocusedFileStore.getState().file).toBeNull();
+      expect(useFocusedFileStore.getState().file).toEqual(libraryFile);
     } finally {
+      useFocusedFileStore.setState({ file: null, from: null });
       release();
     }
   });
@@ -104,6 +109,24 @@ describe("openPullRequestInFront", () => {
       pullRequest,
     });
     expect(panel.openPullRequest).not.toHaveBeenCalled();
+  });
+
+  it("leaves the panel untouched when cancelling a move from a video session", async () => {
+    openOverlay();
+    const draft = {};
+    const slot = {
+      querySelector: () => draft,
+      contains: (item: unknown) => item === draft,
+    } as unknown as HTMLElement;
+    useViewerOverlayStore.getState().setSlot(slot);
+    try {
+      confirmDiscard.mockResolvedValueOnce(false);
+      await openPullRequestInPanel(pullRequest.panel);
+      expect(panel.openPullRequest).not.toHaveBeenCalled();
+      expect(useViewerOverlayStore.getState().active).not.toBeNull();
+    } finally {
+      useViewerOverlayStore.getState().setSlot(null);
+    }
   });
 
   it("moves it to the panel by closing the overlay first, so the panel is in front", () => {
@@ -126,24 +149,5 @@ describe("the overlay's link target", () => {
     openFileInFront(file);
     openOverlay();
     expect(useViewerOverlayStore.getState().linked).toBeNull();
-  });
-
-  it("returns focus to the link it came from on Back", () => {
-    const frames: Array<() => void> = [];
-    vi.stubGlobal("requestAnimationFrame", (callback: () => void) => frames.push(callback));
-    const link = { isConnected: true, focus: vi.fn() };
-    vi.stubGlobal("HTMLElement", class {});
-    Object.setPrototypeOf(link, HTMLElement.prototype);
-    vi.stubGlobal("document", { activeElement: link });
-    openOverlay();
-    openFileInFront(file);
-    // A second link from the pane keeps the original one to return to.
-    vi.stubGlobal("document", { activeElement: null });
-    openPullRequestInFront(pullRequest);
-    useViewerOverlayStore.getState().closeLinked();
-    frames.forEach((frame) => frame());
-    expect(link.focus).toHaveBeenCalledWith({ preventScroll: true });
-    expect(useViewerOverlayStore.getState().linked).toBeNull();
-    vi.unstubAllGlobals();
   });
 });

@@ -2,8 +2,10 @@
 
 ## First checkout
 
-Install `vp` using the [root README](../../README.md#install-vp). The checkout requires Node 24;
-Bun is optional. From the repository root:
+Follow [Build from source](../../README.md#build-from-source) in the root README. The checkout
+requires Node 22.20 or later in the 22 line (not 24) and pnpm 11; Bun is optional. This page uses
+`vp`, the Vite+ command line. Without a global `vp`, run `node node_modules/vite-plus/bin/vp` after
+the install. From the repository root:
 
 ```sh
 vp i
@@ -26,10 +28,12 @@ Add `--browser` to open a browser automatically.
 
 ### State and ports
 
-Linked worktrees default to their own `.specweave-studio/userdata`, even when `STUDIO_HOME` is set.
-The main checkout defaults to `~/.specweave-studio/dev/userdata`. An explicit `--home-dir` wins in both cases.
-Never run a development server against the live `~/.specweave-studio/userdata`.
-See [test data](../../AGENTS.md#test-data) for copying a consistent database snapshot.
+Linked worktrees default to their own `.specwithcode/userdata`, even when `STUDIO_HOME` is set.
+The main checkout defaults to `~/.specwithcode/dev`. An explicit `--home-dir` wins in both cases.
+Never run a development server against the live `~/.specwithcode/userdata`. On a
+computer whose old `~/.specweave-studio` home was never moved, that folder is still the live home, so
+the same rule covers its `userdata`.
+See [the live database](./live-database.md) for copying a consistent database snapshot.
 
 Read ports from the `[dev-runner]` output. Worktrees derive stable preferences from their paths,
 but occupied ports can shift them. `STUDIO_PORT_OFFSET` or `STUDIO_DEV_INSTANCE` can select a
@@ -60,7 +64,7 @@ The workarounds live in the [web entry](../../apps/web/src/bootstrap.ts) and
 
 Use this only on a hostname where you trust every service. Browsers send cookies to all ports
 on that hostname. Any service you visit there can receive the reusable admin credential,
-including services unrelated to SpecWithCode. If you run untrusted services on that hostname, keep
+including services unrelated to Persi. If you run untrusted services on that hostname, keep
 normal per-environment pairing instead.
 
 To use one browser profile across web dev worktrees on the same hostname, generate one fixed
@@ -115,7 +119,8 @@ Windows investigation while that suite is not a required gate.
 
 `vp run knip:check` checks unused files and dependencies across the repo, then
 unused runtime exports in `apps/server`, `apps/desktop`, `apps/web`, and every internal package under
-`packages/`. CI enforces both checks.
+`packages/`. [`ci.yml`](../../.github/workflows/ci.yml) runs both checks, but only when someone
+starts it by hand. Pull request checks do not run them.
 Exported types and Effect schemas are allowed without consumers. The schema preprocessor
 recognizes schema types, including aliases and schema classes; functions that create or decode
 schemas remain checked. Canonical Effect service construction APIs stay exported with an explicit
@@ -204,7 +209,7 @@ Add `--signed` after configuring the platform credentials in the
 
 CLI: specweave-studio. Default loopback port: 8319. Private home: ~/.specwithcode for new installs; true legacy standalone ~/.specweave-studio/userdata or dev keeps precedence, otherwise an existing branded root survives managed identity installation; legacy-only roots and explicit STUDIO_HOME remain supported. Runtime options use `STUDIO_*` only; other products' environment variables are ignored and must never select their installs or stores.
 
-Hosted relay/cloud and telemetry are disabled by default. Self-update is on by default but reads only the app's own release feed; Settings > About and `SPECWITHCODE_DISABLE_AUTO_UPDATE=true` (legacy `STUDIO_DISABLE_AUTO_UPDATE`) turn it off. Direct private pairing remains. Never introduce other products' endpoints or infer subscription entitlement.
+Hosted relay/cloud and telemetry are disabled by default. Self-update is on by default but reads only the app's own release feed; Settings > Machines > Updates and `SPECWITHCODE_DISABLE_AUTO_UPDATE=true` (legacy `STUDIO_DISABLE_AUTO_UPDATE`) turn it off. Direct private pairing remains. Never introduce other products' endpoints or infer subscription entitlement.
 
 Check active owners, branch, increment and ledger before claiming work. Preserve native sessions, services, schedules and dirty worktrees. Idle-looking metadata does not authorize takeover.
 

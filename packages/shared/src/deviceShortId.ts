@@ -14,6 +14,8 @@ const ID_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 export const DEVICE_SHORT_ID_LENGTH = 4;
+/** About 79 bits: long enough that a person who compares it compares the key. */
+const DEVICE_LONG_ID_LENGTH = 16;
 
 /** The first `count` bytes a base64url text stands for, or null when it is not base64url. */
 const leadingBytes = (text: string, count: number): ReadonlyArray<number> | null => {
@@ -40,8 +42,18 @@ const leadingBytes = (text: string, count: number): ReadonlyArray<number> | null
  * first four bytes picks one character. Undefined when the text is not a thumbprint;
  * the text is read as given, never trimmed, so this and the Swift rule agree on every input.
  */
-export const deviceShortIdOfThumbprint = (thumbprint: string): string | undefined => {
-  const bytes = leadingBytes(thumbprint, DEVICE_SHORT_ID_LENGTH);
-  if (bytes === null) return undefined;
-  return bytes.map((byte) => ID_ALPHABET[byte % ID_ALPHABET.length]).join("");
-};
+export const deviceShortIdOfThumbprint = (thumbprint: string): string | undefined =>
+  leadingCharacters(thumbprint, DEVICE_SHORT_ID_LENGTH);
+
+const leadingCharacters = (thumbprint: string, count: number): string | undefined =>
+  leadingBytes(thumbprint, count)
+    ?.map((byte) => ID_ALPHABET[byte % ID_ALPHABET.length])
+    .join("");
+
+/**
+ * "7K3Q-ABCD-EFGH-JKMN" (2018): the short ID and twelve more characters by the same rule, for the
+ * one place where the ID itself is what a person approves: a Linux machine's own dialog, compared
+ * with what the device shows.
+ */
+export const deviceLongIdOfThumbprint = (thumbprint: string): string | undefined =>
+  leadingCharacters(thumbprint, DEVICE_LONG_ID_LENGTH)?.match(/.{4}/g)?.join("-");

@@ -27,6 +27,7 @@ import {
   hasHandoffBatch,
   hasHandoffV2,
   IsoDateTime,
+  MachineNeeds,
   LogicalProjectMember,
   ModelSelection,
   NonNegativeInt,
@@ -46,7 +47,7 @@ import {
 import packageJson from "../../package.json" with { type: "json" };
 import { CoordinatorStandbyShadowWorker } from "../project/CoordinatorStandbyStore.ts";
 import { HandoffReviewLock } from "./handoffReviewLock.ts";
-import { HANDOFF_PLAN_CAPABILITY } from "./handoffPlan.ts";
+import { HANDOFF_NEEDS_CAPABILITY, HANDOFF_PLAN_CAPABILITY } from "./handoffPlan.ts";
 
 export const HANDOFF_PEER_PREFIX = "/api/handoff/v1";
 /**
@@ -74,7 +75,7 @@ export function versionFailure(input: {
   const peerVersion = input.peerAppVersion ?? "an older version";
   return {
     check: "version",
-    message: `${input.peerLabel} runs SpecWithCode ${peerVersion} and ${input.selfLabel} runs ${HANDOFF_APP_VERSION}; they cannot hand off between these versions. Update ${mention} first.`,
+    message: `${input.peerLabel} runs Persi ${peerVersion} and ${input.selfLabel} runs ${HANDOFF_APP_VERSION}; they cannot hand off between these versions. Update ${mention} first.`,
   };
 }
 /**
@@ -90,11 +91,35 @@ export function hasWorktreeSets(capabilities: ReadonlyArray<string> | undefined)
  * What this machine's handoff does beyond the numbered protocol. `handoff.v2`
  * is the transfer record alone; the protocol version says nothing about it.
  */
+/**
+ * A bundle over one frame travels as parts (`bundle-part`) and the replicate
+ * that follows names the upload instead of carrying the bytes
+ * (`bundleUpload`). A machine that does not name this is sent one frame, or
+ * refused past its size.
+ */
+export const HANDOFF_BUNDLE_PARTS_CAPABILITY = "handoff.bundle-parts";
+export function hasBundleParts(capabilities: ReadonlyArray<string> | undefined): boolean {
+  return capabilities?.includes(HANDOFF_BUNDLE_PARTS_CAPABILITY) === true;
+}
+/**
+ * This machine opens a thread whatever its children and receipts come to: what
+ * the opening message cannot hold is kept here and read in pages. A machine that
+ * does not name this refuses such a thread at its takeover, so the source
+ * measures the thread for it first (`olderDestinationFailure`).
+ */
+export const HANDOFF_CONTEXT_FIT_CAPABILITY = "handoff.context-fit";
+export function hasContextFit(capabilities: ReadonlyArray<string> | undefined): boolean {
+  return capabilities?.includes(HANDOFF_CONTEXT_FIT_CAPABILITY) === true;
+}
+export { HANDOFF_NEEDS_CAPABILITY };
 export const HANDOFF_CAPABILITIES: ReadonlyArray<string> = [
+  HANDOFF_NEEDS_CAPABILITY,
   HANDOFF_V2_CAPABILITY,
   HANDOFF_PLAN_CAPABILITY,
   HANDOFF_TRACK_START_CAPABILITY,
   HANDOFF_WORKTREE_SET_CAPABILITY,
+  HANDOFF_BUNDLE_PARTS_CAPABILITY,
+  HANDOFF_CONTEXT_FIT_CAPABILITY,
   HANDOFF_BATCH_CAPABILITY,
 ];
 
@@ -110,10 +135,21 @@ export function capabilityFailure(input: {
   if (hasHandoffV2(input.capabilities)) return null;
   return {
     check: "version",
-    message: `Needs update: ${input.peerLabel} runs a SpecWithCode from before handoff transfer records, so no thread moves between it and this machine. Update SpecWithCode on ${input.peerLabel} first.`,
+    message: `Needs update: ${input.peerLabel} runs a Persi from before handoff transfer records, so no thread moves between it and this machine. Update Persi on ${input.peerLabel} first.`,
   };
 }
 export const HANDOFF_FRAME_META_MAX_BYTES = 4 * 1024 * 1024;
+/** Room left for what the frame gains later: the destination's path and the bundle's upload. */
+const FRAME_META_RESERVE = 8 * 1024;
+/** Why this copy's metadata does not fit one frame, or null. Asked before any Git work or hold. */
+export function metadataTooLarge(meta: unknown): string | null {
+  const bytes = new TextEncoder().encode(JSON.stringify(meta)).byteLength;
+  const most = HANDOFF_FRAME_META_MAX_BYTES - FRAME_META_RESERVE;
+  if (bytes <= most) return null;
+  const mib = (value: number, round: (value: number) => number) =>
+    (round((value / 1024 / 1024) * 100) / 100).toFixed(2);
+  return `This thread's children, receipts and notes come to ${mib(bytes, Math.ceil)} MiB and a handoff carries at most ${mib(most, Math.floor)} MiB, so it stays here. Ask it for a summary and start a new thread from that on the other machine.`;
+}
 export const HANDOFF_JSON_MAX_BYTES = 1024 * 1024;
 export const HANDOFF_TRANSCRIPT_MAX_MESSAGES = 8;
 export const HANDOFF_TRANSCRIPT_MESSAGE_MAX_CHARS = 1500;
@@ -140,9 +176,49 @@ export const NegotiateRequest = Schema.Struct({
   sourceThreadId: ThreadId,
   repositoryPath,
   candidates: Schema.Array(sha).check(Schema.isMaxLength(48)),
+  /**
+   * The repository's canonical origin on the source (`host/owner/name`), null
+   * without one. A destination that reads it answers for its own checkout of
+   * that origin, which may sit at another path. Absent from older sources.
+   */
+  origin: Schema.optional(Schema.NullOr(text(2048))),
 });
 export type NegotiateRequest = typeof NegotiateRequest.Type;
-export const NegotiateResponse = Schema.Struct({ known: Schema.Array(sha) });
+export const NegotiateResponse = Schema.Struct({
+  known: Schema.Array(sha),
+  /**
+   * Where the destination holds this repository, relative to its own project
+   * folder: the path the source names in every later frame of this member.
+   * Present from every destination that compares origins, so its absence
+   * says the answer came from the same relative path, unchecked.
+   */
+  repositoryPath: Schema.optional(repositoryPath),
+  /** What the destination's handoff does (`HANDOFF_CAPABILITIES`); absent from older ones. */
+  capabilities: Schema.optional(Schema.Array(text(64)).check(Schema.isMaxLength(64))),
+});
+
+/** A bundle that arrived in parts, named by the replicate it belongs to. */
+export const BundleUpload = Schema.Struct({
+  id: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]{8,64}$/)),
+  bytes: NonNegativeInt,
+  sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+});
+export type BundleUpload = typeof BundleUpload.Type;
+
+/** One part of a bundle, in order: `offset` is where its bytes start. */
+export const BundlePartMeta = Schema.Struct({
+  sourceEnvironmentId: EnvironmentId,
+  sourceProjectId: ProjectId,
+  sourceThreadId: ThreadId,
+  upload: BundleUpload.fields.id,
+  offset: NonNegativeInt,
+  /** The whole bundle's size. */
+  total: NonNegativeInt,
+});
+export type BundlePartMeta = typeof BundlePartMeta.Type;
+/** How many of the bundle's bytes the destination holds after this part. */
+export const BundlePartResponse = Schema.Struct({ received: NonNegativeInt });
+export type BundlePartResponse = typeof BundlePartResponse.Type;
 export type NegotiateResponse = typeof NegotiateResponse.Type;
 
 /**
@@ -188,6 +264,8 @@ export const ReplicateSet = Schema.Struct({
 export type ReplicateSet = typeof ReplicateSet.Type;
 
 export const ReplicateMeta = Schema.Struct({
+  /** null means the source checked the full opening request and found no needs. */
+  machineNeeds: Schema.optional(Schema.NullOr(MachineNeeds)),
   sourceEnvironmentId: EnvironmentId,
   sourceLabel: text(120),
   sourceProjectId: ProjectId,
@@ -216,6 +294,12 @@ export const ReplicateMeta = Schema.Struct({
    * `handoffReviewLock` capability.
    */
   reviewLock: Schema.optional(Schema.NullOr(HandoffReviewLock)),
+  /**
+   * The frame's bundle arrived before it, in parts (`handoff.bundle-parts`);
+   * the frame itself then carries no bytes. Sent only to a machine that named
+   * the capability in its negotiation answer.
+   */
+  bundleUpload: Schema.optional(BundleUpload),
   /**
    * Worktree sets (`handoff.worktree-set`), sent only to a machine that named
    * the capability when this set was offered to it. `setPart`: one other
@@ -293,7 +377,7 @@ export const FolderWorkResponse = Schema.Struct({
 export type FolderWorkResponse = typeof FolderWorkResponse.Type;
 
 export const batchNeedsUpdate = (label: string) =>
-  `Needs update: ${label} runs a SpecWithCode from before hand off batches, so no batch moves work between it and this machine. Update SpecWithCode on ${label} first.`;
+  `Needs update: ${label} runs a Persi from before hand off batches, so no batch moves work between it and this machine. Update Persi on ${label} first.`;
 
 /**
  * The check a batch fails when the other machine does not name the batch
@@ -503,6 +587,11 @@ export const PeerErrorBody = Schema.Struct({
    * a "no", and the source keeps its hold. Absent on every plain refusal.
    */
   uncertain: Schema.optional(Schema.Boolean),
+  /**
+   * When the caller's personal seat was removed, on a refusal that says so
+   * (1448 AC-07). Absent from older machines and for a removal without a time.
+   */
+  removedAt: Schema.optional(IsoDateTime),
 });
 export type PeerErrorBody = typeof PeerErrorBody.Type;
 
@@ -591,6 +680,7 @@ export const LINKED_SYNC_PEER_MAX_BYTES = COORDINATOR_REPLICA_MAX_BYTES;
 export type PeerPath =
   | "negotiate"
   | "replicate"
+  | "bundle-part"
   | "preflight"
   | "takeover"
   | "heartbeat"
@@ -604,6 +694,7 @@ export type PeerPath =
   | "linked-supersede"
   | "linked-members"
   | "personal-share"
+  | "personal-continuation"
   | "plan-export"
   | "plan-merge"
   | "extras-negotiate"
@@ -620,6 +711,7 @@ export type PeerPath =
 export const PEER_PATHS: ReadonlySet<string> = new Set<PeerPath>([
   "negotiate",
   "replicate",
+  "bundle-part",
   "preflight",
   "takeover",
   "heartbeat",
@@ -633,6 +725,7 @@ export const PEER_PATHS: ReadonlySet<string> = new Set<PeerPath>([
   "linked-supersede",
   "linked-members",
   "personal-share",
+  "personal-continuation",
   "plan-export",
   "plan-merge",
   "extras-negotiate",

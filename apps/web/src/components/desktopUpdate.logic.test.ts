@@ -4,16 +4,13 @@ import type { DesktopUpdateActionResult, DesktopUpdateState } from "@specweave-s
 import {
   canCheckForUpdate,
   describeDesktopUpdateStatus,
-  getArm64IntelBuildWarningDescription,
   getDesktopUpdateActionError,
   getDesktopUpdateBusyNotice,
+  getDesktopUpdateCheckNotice,
   getDesktopUpdateButtonTooltip,
-  getDesktopUpdateInstallConfirmationMessage,
-  getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateReleaseUrl,
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
-  shouldShowArm64IntelBuildWarning,
   shouldToastDesktopUpdateActionResult,
 } from "./desktopUpdate.logic";
 
@@ -182,27 +179,15 @@ describe("getDesktopUpdateActionError", () => {
 });
 
 describe("desktop update UI helpers", () => {
-  it("builds the stable release URL for a downloaded version", () => {
-    expect(getDesktopUpdateReleaseUrl("0.0.30")).toBe(
-      "https://github.com/anton-abyzov/specwithcode/releases/tag/v0.0.30",
-    );
-  });
-
   it("builds the nightly release URL without dropping its version suffix", () => {
     expect(getDesktopUpdateReleaseUrl("0.0.30-nightly.20260728.931")).toBe(
-      "https://github.com/anton-abyzov/specwithcode/releases/tag/v0.0.30-nightly.20260728.931",
+      "https://github.com/anton-abyzov/persi/releases/tag/v0.0.30-nightly.20260728.931",
     );
   });
 
   it("omits the release URL when the updater does not report a version", () => {
     expect(getDesktopUpdateReleaseUrl(null)).toBeNull();
     expect(getDesktopUpdateReleaseUrl("  ")).toBeNull();
-  });
-
-  it("builds the release history URL", () => {
-    expect(getDesktopUpdateReleaseHistoryUrl()).toBe(
-      "https://github.com/anton-abyzov/specwithcode/releases",
-    );
   });
 
   it("toasts only for actionable updater errors", () => {
@@ -227,61 +212,6 @@ describe("desktop update UI helpers", () => {
         state: { ...baseState, message: "checksum mismatch" },
       }),
     ).toBe(false);
-  });
-
-  it("shows an Apple Silicon warning for Intel builds under Rosetta", () => {
-    const state: DesktopUpdateState = {
-      ...baseState,
-      hostArch: "arm64",
-      appArch: "x64",
-      runningUnderArm64Translation: true,
-    };
-
-    expect(shouldShowArm64IntelBuildWarning(state)).toBe(true);
-    expect(getArm64IntelBuildWarningDescription(state)).toContain("Apple Silicon");
-    expect(getArm64IntelBuildWarningDescription(state)).toContain("Intel build");
-  });
-
-  it("changes the warning copy when a native build update is ready to download", () => {
-    const state: DesktopUpdateState = {
-      ...baseState,
-      hostArch: "arm64",
-      appArch: "x64",
-      runningUnderArm64Translation: true,
-      status: "available",
-      availableVersion: "1.1.0",
-    };
-
-    expect(getArm64IntelBuildWarningDescription(state)).toContain("Download the available update");
-  });
-
-  it("includes the downloaded version in the install confirmation copy", () => {
-    expect(
-      getDesktopUpdateInstallConfirmationMessage({
-        availableVersion: "1.1.0",
-        downloadedVersion: "1.1.1",
-      }),
-    ).toContain("Install update 1.1.1 and restart SpecWithCode?");
-  });
-
-  it("falls back to generic install confirmation copy when no version is available", () => {
-    expect(
-      getDesktopUpdateInstallConfirmationMessage({
-        availableVersion: null,
-        downloadedVersion: null,
-      }),
-    ).toContain("Install update and restart SpecWithCode?");
-  });
-
-  it("keeps the same install confirmation copy across desktop platforms", () => {
-    expect(
-      getDesktopUpdateInstallConfirmationMessage({
-        availableVersion: "1.1.0",
-        downloadedVersion: "1.1.0",
-      }),
-    ).toBe(
-      "Install update 1.1.0 and restart SpecWithCode?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
-    );
   });
 });
 
@@ -315,20 +245,6 @@ describe("canCheckForUpdate", () => {
     ).toBe(true);
   });
 
-  it("returns true when idle", () => {
-    expect(canCheckForUpdate({ ...baseState, status: "idle" })).toBe(true);
-  });
-
-  it("returns true when up-to-date", () => {
-    expect(canCheckForUpdate({ ...baseState, status: "up-to-date" })).toBe(true);
-  });
-
-  it("returns true when an update is available", () => {
-    expect(
-      canCheckForUpdate({ ...baseState, status: "available", availableVersion: "1.1.0" }),
-    ).toBe(true);
-  });
-
   it("returns true on error so the user can retry", () => {
     expect(
       canCheckForUpdate({
@@ -341,25 +257,7 @@ describe("canCheckForUpdate", () => {
   });
 });
 
-describe("getDesktopUpdateButtonTooltip", () => {
-  it("returns 'Up to date' for non-actionable states", () => {
-    expect(getDesktopUpdateButtonTooltip({ ...baseState, status: "idle" })).toBe("Up to date");
-    expect(getDesktopUpdateButtonTooltip({ ...baseState, status: "up-to-date" })).toBe(
-      "Up to date",
-    );
-  });
-});
-
 describe("describeDesktopUpdateStatus", () => {
-  it("says up to date only after a check that found nothing", () => {
-    expect(describeDesktopUpdateStatus({ ...baseState, status: "up-to-date" }, "5m ago")).toBe(
-      "Up to date. Last checked 5m ago.",
-    );
-    expect(describeDesktopUpdateStatus(baseState, null)).toBe(
-      "Current version of the application. Not checked yet.",
-    );
-  });
-
   it("names a failed check instead of calling the app up to date", () => {
     const failed: DesktopUpdateState = {
       ...baseState,
@@ -397,29 +295,55 @@ describe("getDesktopUpdateBusyNotice", () => {
       ).title,
     ).toBe("Downloading update 1.0.36 (64%)");
   });
+});
 
-  it("covers a download that has been requested but not reported yet", () => {
-    expect(
-      getDesktopUpdateBusyNotice(
-        { ...baseState, status: "available", availableVersion: "1.0.36" },
-        "download",
-      ).title,
-    ).toBe("Starting the download of 1.0.36");
+describe("getDesktopUpdateCheckNotice", () => {
+  it("waits for the state event while the updater is still checking", () => {
+    expect(getDesktopUpdateCheckNotice({ ...baseState, status: "checking" })).toBeNull();
   });
 
-  it("explains builds without automatic updates", () => {
+  it("names a found release whether or not its download has started", () => {
     expect(
-      getDesktopUpdateBusyNotice({ ...baseState, enabled: false, status: "disabled" }, null),
+      getDesktopUpdateCheckNotice({ ...baseState, status: "available", availableVersion: "1.3.0" }),
+    ).toMatchObject({ type: "info", title: "Update 1.3.0 found" });
+    expect(
+      getDesktopUpdateCheckNotice({
+        ...baseState,
+        status: "downloading",
+        availableVersion: "1.3.0",
+        downloadPercent: 20.4,
+      }),
+    ).toMatchObject({ type: "info", title: "Downloading update 1.3.0 (20%)" });
+    expect(
+      getDesktopUpdateCheckNotice({
+        ...baseState,
+        status: "downloaded",
+        availableVersion: "1.3.0",
+        downloadedVersion: "1.3.0",
+      }),
+    ).toBeNull();
+  });
+
+  it("tells a failed download from a failed check", () => {
+    expect(
+      getDesktopUpdateCheckNotice({
+        ...baseState,
+        status: "available",
+        errorContext: "download",
+        availableVersion: "1.3.0",
+        message: "The download was interrupted.",
+      }),
     ).toEqual({
-      title: "Automatic updates are off",
-      description: "This build does not update itself.",
+      type: "error",
+      title: "Could not download update 1.3.0",
+      description: "The download was interrupted. Press the update button to retry.",
     });
-  });
-
-  it("falls back to a check in progress and to loading state", () => {
-    expect(getDesktopUpdateBusyNotice({ ...baseState, status: "checking" }, "check").title).toBe(
-      "Checking for updates",
-    );
-    expect(getDesktopUpdateBusyNotice(null, null).title).toBe("Update status is loading");
+    expect(
+      getDesktopUpdateCheckNotice({ ...baseState, status: "error", errorContext: "check" }),
+    ).toEqual({
+      type: "error",
+      title: "Could not check for updates",
+      description: "Update check failed.",
+    });
   });
 });

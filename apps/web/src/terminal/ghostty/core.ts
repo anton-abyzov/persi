@@ -501,7 +501,10 @@ export class GhosttyTerminalCore {
       ghosttyUnshiftedCodepoint(event, this.keyboardLayoutMap),
     );
 
-    const text = event.key.length === 1 ? event.key : "";
+    const text =
+      event.key.length === 1 || (event.key.length === 2 && (event.key.codePointAt(0) ?? 0) > 0xffff)
+        ? event.key
+        : "";
     const textBytes = encoder.encode(text);
     const textPointer = textBytes.length === 0 ? 0 : this.runtime.alloc(textBytes.length);
     if (textPointer !== 0) this.runtime.bytes(textPointer, textBytes.length).set(textBytes);
@@ -525,7 +528,7 @@ export class GhosttyTerminalCore {
 
   encodePaste(data: string): string {
     this.ensureActive();
-    const input = encoder.encode(data);
+    const input = encoder.encode(data.replaceAll("\r\n", "\n"));
     if (input.length === 0) return "";
     const inputPointer = this.runtime.alloc(input.length);
     this.runtime.bytes(inputPointer, input.length).set(input);
@@ -990,7 +993,10 @@ export class GhosttyTerminalCore {
         }
       }
       let wide = 0;
-      if (text.length === 0 && cells.at(-1)?.text.length) {
+      // A wrap placeholder can follow untouched cells when the cursor
+      // moved directly to the final column before printing a wide glyph.
+      const wrapEdge = wrapsToNext && cells.length === cols - 1;
+      if (text.length === 0 && (wrapEdge || cells.at(-1)?.text.length)) {
         this.assertSuccess(
           "ghostty_render_state_row_cells_get(raw)",
           this.runtime.call(

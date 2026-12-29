@@ -18,7 +18,6 @@ import {
   type ServerSettings as ServerSettingsValue,
   ProjectId,
   ThreadId,
-  threadTurnKey,
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -37,6 +36,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { writeCheckpoint } from "./checkpointGit.ts";
 import { HandoffConnectivity, type HandoffConnectivityState } from "./handoffConnectivity.ts";
+import { threadTurnKey } from "./handoffIds.ts";
 import { HandoffMode } from "./HandoffMode.ts";
 import * as HandoffMoves from "./HandoffMoves.ts";
 import * as Peers from "./handoffPeers.ts";
@@ -149,6 +149,8 @@ function launchedShell(target: Machine, id: ThreadId) {
 
 export const scenario = (
   options: {
+    readonly messages?: ReadonlyArray<string>;
+    readonly machineNeeds?: import("@specweave-studio/contracts").MachineNeeds;
     readonly linked?: boolean;
     readonly destinationSettings?: Partial<ServerSettingsValue>;
     /** The destination project's Use worktrees switch; on unless a case turns it off. */
@@ -264,6 +266,7 @@ export const scenario = (
       id: threadId,
       projectId: sourceProject,
       title: "Fix the build",
+      machineNeeds: options.machineNeeds,
       worktreePath: null,
       activeRunId: fixture.activeRunId,
       latestRunId: null,
@@ -371,10 +374,29 @@ export const scenario = (
         Layer.succeed(ProjectionStore.ProjectionStoreV2, {
           getThreadShell: (id: ThreadId) => Effect.succeed(id === threadId ? sourceShell() : null),
           getThread: () => Effect.succeed({ execution: null }),
-          getThreadRecords: () =>
-            Effect.succeed({
-              messages: [{ role: "user", text: "Fix the build", streaming: false }],
-            }),
+          getThreadRecords: (
+            _id: ThreadId,
+            _fields: ReadonlyArray<string>,
+            only?: { readonly runIds?: ReadonlyArray<string> },
+          ) =>
+            Effect.sync(() => ({
+              messages: (options.messages ?? ["Fix the build"]).map((text) => ({
+                role: "user",
+                text,
+                streaming: false,
+              })),
+              // The handoff's own stop ends the run it names, and its request is on record.
+              runs: (only?.runIds ?? []).map((id) => ({ id, status: "interrupted" })),
+              turnItems: target.dispatched
+                .map((sent) => sent as { type?: string; cause?: string; reason?: string })
+                .filter((sent) => sent.type === "run.interrupt")
+                .slice(-1)
+                .map(({ cause, reason }) => ({
+                  type: "run_interrupt_request",
+                  cause,
+                  message: reason,
+                })),
+            })),
         } as never),
       );
 
@@ -405,7 +427,7 @@ export const scenario = (
       shipments: 0,
       olderDestination: false,
       newerDestination: false,
-      /** What a probe of this machine's own network (SpecWithCode Connect) answers. */
+      /** What a probe of this machine's own network (Persi) answers. */
       connect: "online" as HandoffConnectivityState,
       connectProbes: 0,
     };
@@ -432,6 +454,7 @@ export const scenario = (
         network.shipments += 1;
         return viaNetwork(wire.destination.negotiate(asSource, request));
       },
+      bundlePart: () => Effect.die("This fixture sends no bundle in parts."),
       replicate: (_, meta, bundle) =>
         viaNetwork(wire.destination.replicate(asSource, meta, bundle)),
       check: () => Effect.die("unused"),
@@ -453,7 +476,7 @@ export const scenario = (
                         {
                           check: "version" as const,
                           message:
-                            "The source machine runs SpecWithCode 1.0.0 and Minis runs 9.0.0; they cannot hand off between these versions. Update the source machine first.",
+                            "The source machine runs Persi 1.0.0 and Minis runs 9.0.0; they cannot hand off between these versions. Update the source machine first.",
                         },
                         ...result.failures,
                       ],
@@ -515,6 +538,7 @@ export const scenario = (
       linkedReplica: () => Effect.die("unused"),
       linkedSupersede: () => Effect.die("unused"),
       linkedMembers: () => Effect.die("unused"),
+      personalContinuation: () => Effect.die("unused"),
       personalShare: () => Effect.die("unused"),
       reachable: () => Effect.die("unused"),
       planExport: () => Effect.die("unused"),

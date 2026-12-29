@@ -23,6 +23,7 @@ import { McpSignInRefused } from "./McpSignInFlow.ts";
 import * as McpSignInRpc from "./McpSignInRpc.ts";
 
 const METHODS = [
+  WS_METHODS.clearCopilotSignInFailure,
   WS_METHODS.mcpSignInCheck,
   WS_METHODS.mcpSignInStart,
   WS_METHODS.mcpSignInStatus,
@@ -44,9 +45,19 @@ const IDLE: McpSignInFlowState = {
 };
 
 /** Tools that record each call instead of running a CLI. */
-const fakeTools = () => {
+const fakeTools = (status: McpSignInFlowState = IDLE, unreadable = false) => {
   const calls: Array<string> = [];
   const layer = Layer.succeed(McpSignInRpc.McpSignInTools, {
+    copilotFailures: async () => {
+      if (unreadable) throw new SyntaxError("Malformed Copilot state");
+      return [
+        { homeId: "first", name: "hf", reason: "Cancelled", failedAt: 12 },
+        { homeId: "second", name: "hf", reason: "Expired", failedAt: 13 },
+      ];
+    },
+    clearCopilotFailure: async (name, id) => {
+      calls.push("clear " + name + " " + id);
+    },
     accountConnectors: async (fresh) => {
       calls.push(`connectors ${fresh ? "fresh" : "reused"}`);
       return { status: "read" as const, checkedAt: 1, connectors: [] };
@@ -60,7 +71,7 @@ const fakeTools = () => {
         calls.push(`start ${tool}:${name} in ${cwd}`);
         return { ...IDLE, flowId: "f1", phase: "starting", tool, name };
       },
-      status: () => IDLE,
+      status: () => status,
       submit: () => {
         calls.push("submit");
         throw new McpSignInRefused("Paste the whole address from the browser's address bar.");
@@ -71,22 +82,41 @@ const fakeTools = () => {
   return { calls, layer };
 };
 
+const projectRows = [
+  { projectId: "p1", workspaceRoot: "/work/p1", workspaceSettings: null },
+  {
+    projectId: "clone",
+    workspaceRoot: "/work/clone",
+    workspaceSettings: { trustCheckoutSettings: false },
+  },
+  // A project registered inside the untrusted clone, with no mark of its own.
+  { projectId: "nested", workspaceRoot: "/work/clone/sub", workspaceSettings: null },
+];
 const projects = Layer.succeed(ProjectStore.ProjectStoreV2, {
   get: (projectId: string) =>
-    Effect.succeed(projectId === "p1" ? Option.some({ workspaceRoot: "/work/p1" }) : Option.none()),
+    Effect.succeed(Option.fromNullishOr(projectRows.find((row) => row.projectId === projectId))),
+  findActiveByWorkspaceRoot: (root: string) =>
+    Effect.succeed(Option.fromNullishOr(projectRows.find((row) => row.workspaceRoot === root))),
+  list: () => Effect.succeed(projectRows),
 } as never);
 
 const clientFor = (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   tools: Layer.Layer<McpSignInRpc.McpSignInTools>,
+  owner = true,
 ) =>
   RpcTest.makeClient(WsMcpSignInRpcGroup).pipe(
     Effect.provide(
-      Layer.mergeAll(McpSignInRpc.layerHandlers, Authorization.layer(scopes)).pipe(
-        Layer.provide(rpcInstrumentationLayer),
-        Layer.provide(tools),
-        Layer.provide(projects),
-      ),
+      Layer.mergeAll(
+        McpSignInRpc.layerHandlers,
+        Authorization.layer(
+          scopes,
+          owner ? undefined : { kind: "device", id: "paired" },
+          undefined,
+          undefined,
+          owner,
+        ),
+      ).pipe(Layer.provide(rpcInstrumentationLayer), Layer.provide(tools), Layer.provide(projects)),
     ),
   );
 
@@ -120,6 +150,9 @@ it.effect("refuses every method without the settings scope and never runs a tool
       tools.layer,
     );
     const refused = [
+      yield* client[WS_METHODS.clearCopilotSignInFailure]({ name: "hf", homeId: "second" }).pipe(
+        Effect.flip,
+      ),
       yield* client[WS_METHODS.mcpSignInCheck]({ servers: [{ tool: "codex", name: "hf" }] }).pipe(
         Effect.flip,
       ),
@@ -128,6 +161,8 @@ it.effect("refuses every method without the settings scope and never runs a tool
         Effect.flip,
       ),
       yield* client[WS_METHODS.mcpAccountConnectors]({ fresh: true }).pipe(Effect.flip),
+      yield* client[WS_METHODS.mcpSignInStatus]({}).pipe(Effect.flip),
+      yield* client[WS_METHODS.mcpSignInCancel]({ flowId: "f1" }).pipe(Effect.flip),
     ];
     for (const error of refused)
       expect(error).toMatchObject({
@@ -170,6 +205,58 @@ it.effect("checks and starts in the project's folder, and in the home folder wit
   }).pipe(Effect.scoped),
 );
 
+it.effect("runs Claude Code outside a checkout the person does not trust", () =>
+  Effect.gen(function* () {
+    const tools = fakeTools();
+    const client = yield* clientFor([AuthSettingsWriteScope], tools.layer);
+    const checked = yield* client[WS_METHODS.mcpSignInCheck]({
+      servers: [
+        { tool: "claude", name: "hf" },
+        { tool: "codex", name: "linear" },
+      ],
+      projectId: "clone" as never,
+    });
+    // The person's order stays; only Claude Code leaves the checkout.
+    expect(checked.entries.map((entry) => `${entry.tool}:${entry.name}`)).toEqual([
+      "claude:hf",
+      "codex:linear",
+    ]);
+    yield* client[WS_METHODS.mcpSignInStart]({
+      tool: "claude",
+      name: "hf",
+      projectId: "clone" as never,
+    });
+    yield* client[WS_METHODS.mcpSignInStart]({
+      tool: "codex",
+      name: "linear",
+      projectId: "clone" as never,
+    });
+    const claudeCalls = tools.calls.filter((call) => call.includes("claude:"));
+    expect(claudeCalls).toHaveLength(2);
+    for (const call of claudeCalls) expect(call).not.toContain("/work/clone");
+    expect(tools.calls).toContain("check codex:linear in /work/clone");
+    expect(tools.calls).toContain("start codex:linear in /work/clone");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("runs Claude Code outside a project registered inside an untrusted checkout", () =>
+  Effect.gen(function* () {
+    const tools = fakeTools();
+    const client = yield* clientFor([AuthSettingsWriteScope], tools.layer);
+    yield* client[WS_METHODS.mcpSignInCheck]({
+      servers: [{ tool: "claude", name: "hf" }],
+      projectId: "nested" as never,
+    });
+    yield* client[WS_METHODS.mcpSignInStart]({
+      tool: "claude",
+      name: "hf",
+      projectId: "nested" as never,
+    });
+    expect(tools.calls).toHaveLength(2);
+    for (const call of tools.calls) expect(call).not.toContain("/work/clone");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("reports a refused paste as the flow's reason, not as a crash", () =>
   Effect.gen(function* () {
     const tools = fakeTools();
@@ -204,5 +291,62 @@ it.effect("refuses to start a sign-in to a server the team rules do not allow", 
     expect(error).toMatchObject({ _tag: "McpSignInError" });
     expect(String((error as { reason?: string }).reason)).toContain("Acme");
     expect(tools.calls).toEqual([]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("reads both Copilot homes and clears the selected one without starting a sign-in", () =>
+  Effect.gen(function* () {
+    const tools = fakeTools();
+    const client = yield* clientFor([AuthSettingsWriteScope], tools.layer);
+    expect(
+      (yield* client[WS_METHODS.mcpSignInStatus]({ includeCopilotFailures: true })).copilotFailures,
+    ).toEqual([
+      { homeId: "first", name: "hf", reason: "Cancelled", failedAt: 12 },
+      { homeId: "second", name: "hf", reason: "Expired", failedAt: 13 },
+    ]);
+    yield* client[WS_METHODS.clearCopilotSignInFailure]({ name: "hf", homeId: "second" });
+    expect(tools.calls).toEqual(["clear hf second"]);
+    expect(
+      Authorization.refusesOwnerOnlyRpc(WS_METHODS.clearCopilotSignInFailure, {
+        kind: "coordinator",
+        environmentId: "peer" as never,
+      }),
+    ).toBe(true);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("refuses a paired device with settings write permission", () =>
+  Effect.gen(function* () {
+    const tools = fakeTools();
+    const client = yield* clientFor([AuthSettingsWriteScope], tools.layer, false);
+    expect(
+      (yield* client[WS_METHODS.mcpSignInStatus]({ includeCopilotFailures: true })).canRetryCopilot,
+    ).toBe(false);
+    const refused = yield* client[WS_METHODS.clearCopilotSignInFailure]({
+      name: "hf",
+      homeId: "second",
+    }).pipe(Effect.flip);
+    expect(refused._tag).toBe("EnvironmentAuthorizationError");
+    expect(tools.calls).toEqual([]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("keeps the active browser link available when Copilot state is unreadable", () =>
+  Effect.gen(function* () {
+    for (const tool of ["codex", "claude"] as const) {
+      const status: McpSignInFlowState = {
+        ...IDLE,
+        flowId: "f1",
+        phase: "waiting",
+        tool,
+        name: "hf",
+        link: "https://example.test/login",
+      };
+      const tools = fakeTools(status, true);
+      const client = yield* clientFor([AuthSettingsWriteScope], tools.layer);
+      expect(yield* client[WS_METHODS.mcpSignInStatus]({ includeCopilotFailures: true })).toEqual(
+        status,
+      );
+    }
   }).pipe(Effect.scoped),
 );

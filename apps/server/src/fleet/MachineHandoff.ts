@@ -98,6 +98,8 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { readConnectOrigin } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
+import { checkoutSettingsTrusted } from "../project/checkoutRemote.ts";
+import { folderOwnerUntrustedByShells } from "../orchestration-v2/checkoutTrustForShells.ts";
 import { isScratchWorkspaceRoot } from "../project/scratchProject.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -255,7 +257,10 @@ export class MachineHandoff extends Context.Service<
     readonly copySecretsSealedTo: (
       input: FolderCopySecretsInput,
       sealTo: string,
+      ticket: number,
     ) => Effect.Effect<FolderCopySourceStatus, FolderCopyError>;
+    /** Source: a secrets request's place in line, taken before it waits for the key. */
+    readonly secretsTicket: Effect.Effect<number>;
     /** Source: the environment id of the machine this copy was offered to. */
     readonly copyDestination: (operationId: string) => Effect.Effect<string, FolderCopyError>;
     /** Destination: this copy's receiving key, for the machine that offered it. */
@@ -303,6 +308,15 @@ const NO_FOLDER_DETAIL = "This project has no folder. Attach a folder first.";
 const make = Effect.gen(function* () {
   const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const projects = yield* ProjectService.ProjectService;
+  const folderOwnerUntrusted = yield* folderOwnerUntrustedByShells;
+  /** A copy of an untrusted checkout, or of a folder an untrusted project holds, stays untrusted. */
+  const untrustedCopy = (
+    project: Parameters<typeof checkoutSettingsTrusted>[0],
+    folders: string[],
+  ) =>
+    checkoutSettingsTrusted(project)
+      ? Effect.map(Effect.forEach(folders, folderOwnerUntrusted), (held) => held.includes(true))
+      : Effect.succeed(true);
   const admission = yield* ProjectAdmission.ProjectAdmission;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeAccess = yield* ProjectRuntimeAccess.ProjectRuntimeAccess;
@@ -422,11 +436,14 @@ const make = Effect.gen(function* () {
           coordinatorThread?.origin?.carried,
           originEnvironmentId,
         );
+        const sourceResolved = resolveProjectSettings(
+          yield* serverSettings.getSettings,
+          id,
+          current,
+        ).settings;
         // Lowered here too, so a destination too old to hold the ceiling still starts inside it.
         const runtimeMode = teamRulesClampToCarried(
-          coordinatorThread?.runtimeMode ??
-            resolveProjectSettings(yield* serverSettings.getSettings, id, current).settings
-              .defaultRuntimeMode,
+          coordinatorThread?.runtimeMode ?? sourceResolved.defaultRuntimeMode,
           carried,
         );
         // A chat carries its own conversation, never what Scratch holds for every chat.
@@ -438,6 +455,8 @@ const make = Effect.gen(function* () {
           goal,
           instructions,
           runtimeMode,
+          // The destination pins the project to the mode it ran in here.
+          threadModelMode: sourceResolved.threadModelMode,
           ...(carried === undefined ? {} : { carried }),
           notes,
         };
@@ -574,7 +593,7 @@ const make = Effect.gen(function* () {
     Effect.repeat(Schedule.spaced("1 hour")),
     Effect.forkScoped,
   );
-  // Both addresses of this machine; destinations pull over SpecWithCode Connect first, the tailnet as fallback.
+  // Both addresses of this machine; destinations pull over Persi Connect first, the tailnet as fallback.
   const sourceAddressesNow = Effect.gen(function* () {
     const endpoints = Option.isSome(directEndpoints) ? yield* directEndpoints.value.resolve() : [];
     const connectOrigin = Option.isSome(secretStore)
@@ -639,6 +658,10 @@ const make = Effect.gen(function* () {
         yield* refuseCopyByTeamRules;
         const current = yield* folderProject(input.projectId).pipe(Effect.mapError(asCopyError));
         const scope = yield* attempt(() => resolveCopyScope(current.workspaceRoot, input.copyRoot));
+        const untrustedCheckout = yield* untrustedCopy(current, [
+          current.workspaceRoot,
+          scope.copyRoot,
+        ]);
         const sourceEnvironmentId = yield* environment.getEnvironmentId;
         if (input.destinationEnvironmentId === sourceEnvironmentId)
           return yield* new FolderCopyError({ code: "invalid" });
@@ -653,7 +676,8 @@ const make = Effect.gen(function* () {
         // A device's offer carries its approval on the record (1327): a device
         // this machine does not approve gets nothing to hand out.
         const device = yield* requestDeviceBinding(deviceTrust);
-        if (device === null) return yield* new FolderCopyError({ code: "refused" });
+        if (device === null || (device === undefined && (yield* deviceTrust.requiresBoundTransfer)))
+          return yield* new FolderCopyError({ code: "refused" });
         const { sourceUrl, sourceConnectUrl } = yield* sourceAddressesNow;
         const sourceMachine = yield* ownMachineName(sourceEnvironmentId);
         const offered = yield* attempt(() =>
@@ -666,6 +690,7 @@ const make = Effect.gen(function* () {
             warnings,
             destinationEnvironmentId: input.destinationEnvironmentId,
             secretPatterns: current.workspaceSettings?.secretFiles,
+            untrustedCheckout,
             ...(input.lanPurpose === undefined ? {} : { lanPurpose: input.lanPurpose }),
             ...(device === undefined ? {} : { device }),
           }),
@@ -677,6 +702,7 @@ const make = Effect.gen(function* () {
           sourceConnectUrl,
           sourceMachine,
           title: current.workspaceSettings?.logicalProject?.title ?? current.title,
+          untrustedCheckout,
         });
       }),
     );
@@ -759,6 +785,7 @@ const make = Effect.gen(function* () {
             : {}),
           ...(input.selection ? { selection: input.selection } : {}),
           ...(input.purpose ? { purpose: input.purpose } : {}),
+          ...(input.untrustedCheckout === true ? { untrustedCheckout: true as const } : {}),
           ...(input.mode === "copy-and-move" && input.projectId
             ? { projectId: input.projectId }
             : {}),
@@ -809,13 +836,18 @@ const make = Effect.gen(function* () {
         destinationLabel: input.destinationLabel,
       }),
     ).pipe(Effect.map(sourceStatus));
-  const copySecretsSealedTo: MachineHandoff["Service"]["copySecretsSealedTo"] = (input, sealTo) =>
+  const copySecretsSealedTo: MachineHandoff["Service"]["copySecretsSealedTo"] = (
+    input,
+    sealTo,
+    ticket,
+  ) =>
     attempt(() =>
       sources.approveSecrets({
         operationId: input.operationId,
         paths: input.paths,
         destinationLabel: input.destinationLabel,
         sealTo,
+        ticket,
       }),
     ).pipe(Effect.map(sourceStatus));
   const copyDestination: MachineHandoff["Service"]["copyDestination"] = (operationId) =>
@@ -1108,9 +1140,10 @@ const make = Effect.gen(function* () {
                 manifest: saved.bundle.manifest,
               })
               .pipe(
-                Effect.catchTag("HandoffGitError", (error) =>
-                  Effect.logWarning("Git sync move did not publish its commits", error.reason),
-                ),
+                Effect.catchTags({
+                  HandoffGitError: (error) =>
+                    Effect.logWarning("Git sync move did not publish its commits", error.reason),
+                }),
               );
           const { digest: _oldDigest, ...value } = {
             ...saved.bundle,
@@ -1558,6 +1591,7 @@ const make = Effect.gen(function* () {
             isolated.value.workspaceRoot !== materialized.workspaceRoot
           )
             return yield* new MachineHandoffError({ code: "conflict" });
+          const untrustedCheckout = yield* untrustedCopy(current, [current.workspaceRoot]);
           if (Option.isNone(isolated))
             yield* guarded(
               projects.create({
@@ -1568,6 +1602,8 @@ const make = Effect.gen(function* () {
                 initialWorkerModelSelection: current.defaultModelSelection,
                 initialLogicalProject: metadata.logicalProject,
                 initialCoordinatorBinding: incomingBinding,
+                // A copy of an untrusted checkout stays untrusted.
+                untrustedCheckout,
               }),
               "launch_failed",
             );
@@ -1593,17 +1629,22 @@ const make = Effect.gen(function* () {
               receivedBy,
             );
             const patch = {
-              projectSettingsOverrides: {
-                [projectId]: destinationModelPolicy(
-                  resolved,
-                  settings.projectSettingsOverrides[projectId],
-                  // An older bundle carries no mode, and the write must still fit the rules.
-                  carriedMode ??
-                    teamRulesClampMode(
-                      yield* teamRulesForFolder(current.workspaceRoot),
-                      resolved.defaultRuntimeMode,
-                    ),
-                ),
+              // Per-key changes, never a whole-entry write: a copy moving back
+              // keeps the mode, lanes and limit policy it already chose here.
+              projectSettingsOverrideChanges: {
+                [projectId]: {
+                  set: destinationModelPolicy(
+                    resolved,
+                    settings.projectSettingsOverrides[projectId],
+                    // An older bundle carries no mode, and the write must still fit the rules.
+                    carriedMode ??
+                      teamRulesClampMode(
+                        yield* teamRulesForFolder(current.workspaceRoot),
+                        resolved.defaultRuntimeMode,
+                      ),
+                    input.bundle.context.threadModelMode,
+                  ),
+                },
               },
             };
             // A carried mode is a project access save: an already configured project's
@@ -1736,6 +1777,7 @@ const make = Effect.gen(function* () {
     copyCancel,
     copySecrets,
     copySecretsSealedTo,
+    secretsTicket: Effect.sync(() => sources.secretsTicket()),
     copyDestination,
     copySecretsKey,
     copyLanCheck: (caller, body) =>
@@ -1799,7 +1841,12 @@ export const layerFolderCopyRpcHandlers = WsFolderCopyRpcGroup.middleware(
       [WS_METHODS.machineHandoffCopySecretsRoute]: (input) =>
         secretsPeer.route(input.destinationEnvironmentId),
       [WS_METHODS.machineHandoffCopySealedSecrets]: (input) =>
-        unlessUpdating(stageSealedSecrets(handoff, secretsPeer, input)),
+        // The ticket comes before the update gate, which reads the disk: a withdrawal made
+        // meanwhile must win. Taking secrets back is never held for an update.
+        Effect.flatMap(handoff.secretsTicket, (ticket) => {
+          const staged = stageSealedSecrets(handoff, secretsPeer, input, ticket);
+          return input.paths.length === 0 ? staged : unlessUpdating(staged);
+        }),
       [WS_METHODS.machineHandoffSentSecrets]: handoff.sentSecrets,
       [WS_METHODS.machineHandoffReadiness]: handoff.readiness,
       [WS_METHODS.machineHandoffPrivacyAccess]: () => Effect.promise(() => checkPrivacyAccess()),

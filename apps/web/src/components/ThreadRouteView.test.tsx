@@ -12,6 +12,10 @@ const state = vi.hoisted(() => ({
   draft: null as any,
   composer: null as any,
   renderState: "ready",
+  lookup: { kind: "missing", asked: [], unasked: [] } as any,
+}));
+vi.mock("../studio/useThreadRouteLookup", () => ({
+  useThreadRouteLookup: () => ({ lookup: state.lookup, retry: vi.fn(), attempt: 0 }),
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => state.navigate }));
 vi.mock("../hooks/useSettings", () => ({ useLegacySidebarEnabled: () => state.legacy }));
@@ -58,15 +62,14 @@ vi.mock("../sidebarPendingFileDropStore", () => ({
 }));
 vi.mock("../state/entities", () => ({
   useServerConfigs: () => new Map([["remote", { scratchWorkspaceRoot: "/scratch" }]]),
-  useThreadShells: () => state.ancestors,
+  useThreadLineageShells: () => state.ancestors,
   useEnvironmentThreadRefs: () => [],
   useThreadRefs: () => [],
   useThreadShell: () => state.shell,
+  useEnvironmentShellLoaded: () => true,
+  useEnvironmentShellLive: () => true,
+  useThreadStatus: () => "live",
 }));
-vi.mock("../state/query", () => ({
-  useEnvironmentQuery: () => ({ data: { snapshot: { _tag: "Some" } } }),
-}));
-vi.mock("../state/shell", () => ({ environmentShell: { stateAtom: () => null } }));
 vi.mock("../threadRoutes", () => ({
   buildThreadRouteParams: (ref: any) => ref,
   resolveThreadRouteRenderState: () => state.renderState,
@@ -108,6 +111,7 @@ beforeEach(() => {
   state.shell = null;
   state.ancestors = [];
   state.renderState = "ready";
+  state.lookup = { kind: "missing", asked: [], unasked: [] };
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -222,6 +226,49 @@ it("says why a linked thread cannot open instead of leaving the page or showing 
   expect(container.querySelector("[data-problem='missing']")).not.toBeNull();
 });
 
+it("opens a thread its machine has although the window's list lacks it, where it was asked for", async () => {
+  // An archived worker: listed, it would move to the project page, which would send it back here.
+  const archived = ThreadId.make("archived-worker");
+  state.lookup = {
+    kind: "here",
+    shell: {
+      id: archived,
+      environmentId,
+      projectId,
+      createdBy: "agent",
+      deletedAt: null,
+      lineage: { parentThreadId: null, rootThreadId: archived, relationshipToParent: null },
+      forkedFrom: null,
+    },
+  };
+  await act(async () =>
+    root.render(
+      <ThreadRouteView
+        target={{ kind: "server", threadRef: { environmentId, threadId: archived } }}
+      />,
+    ),
+  );
+  expect(state.navigate).not.toHaveBeenCalled();
+  expect(container.querySelector("[data-native-chat]")).not.toBeNull();
+});
+
+it("goes to the machine that has the thread", async () => {
+  state.renderState = "loading";
+  state.lookup = { kind: "elsewhere", environmentId: "other-machine" };
+  await act(async () =>
+    root.render(
+      <ThreadRouteView
+        target={{ kind: "server", threadRef: { environmentId, threadId: ThreadId.make("moved") } }}
+      />,
+    ),
+  );
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: "other-machine", threadId: "moved" },
+    replace: true,
+  });
+});
+
 it("falls back to Overview when a thread reopened by a restart is gone, after loading", async () => {
   restoreLastLocation({
     location: { hash: "", pathname: "/", search: "" },
@@ -248,18 +295,6 @@ it("falls back to Overview when a thread reopened by a restart is gone, after lo
   } finally {
     resetRestoredStartForTest();
   }
-});
-
-it("shows the wait while a machine has not answered with no thread to show", async () => {
-  state.renderState = "loading";
-  await act(async () =>
-    root.render(
-      <ThreadRouteView
-        target={{ kind: "server", threadRef: { environmentId, threadId: ThreadId.make("late") } }}
-      />,
-    ),
-  );
-  expect(container.querySelector("[data-problem='loading']")).not.toBeNull();
 });
 
 it("leaves for Overview when the thread on screen goes away", async () => {

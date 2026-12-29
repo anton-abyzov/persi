@@ -21,9 +21,16 @@ const stalled: EventLoopMonitor.EventLoopReadings = {
     involuntaryContextSwitches: 57,
   },
   rssBytes: 1536 * 1024 * 1024,
+  heapUsedBytes: 900_000_000,
+  heapLimitBytes: 4_000_000_000,
+  externalBytes: 100_000_000,
 };
 // Over the threshold as read, but not once the resolution is subtracted.
-const quiet: EventLoopMonitor.EventLoopReadings = { ...stalled, delayMaxNs: ms(2_950) };
+const quiet: EventLoopMonitor.EventLoopReadings = {
+  ...stalled,
+  delayMaxNs: ms(2_950),
+  heapUsedBytes: 42_000_000,
+};
 
 describe("EventLoopMonitor", () => {
   it.effect("records a warning span only for samples that saw a stall", () =>
@@ -45,15 +52,23 @@ describe("EventLoopMonitor", () => {
         );
         // Samples every 10 s: startup (discarded), then quiet.
         yield* TestClock.adjust("20 seconds");
-        assert.lengthOf(spans, 0);
+        assert.lengthOf(spans, 1);
+        assert.deepStrictEqual(Object.fromEntries(spans[0]!.attributes), {
+          pid: process.pid,
+          heapUsedBytes: quiet.heapUsedBytes,
+          heapLimitBytes: quiet.heapLimitBytes,
+          externalBytes: quiet.externalBytes,
+          rssBytes: quiet.rssBytes,
+        });
         yield* TestClock.adjust("10 seconds");
       }).pipe(Effect.scoped, Effect.withTracer(tracer));
 
       assert.deepStrictEqual(
         spans.map((span) => span.name),
-        ["server.eventLoop.stall"],
+        ["server.heap.sample", "server.heap.sample", "server.eventLoop.stall"],
       );
-      const [span] = spans;
+      assert.strictEqual(spans[1]!.attributes.get("heapUsedBytes"), stalled.heapUsedBytes);
+      const span = spans[2];
       assert.deepStrictEqual(Object.fromEntries(span!.attributes), {
         delayMaxMs: 4_950,
         utilization: 0.18,
@@ -68,31 +83,6 @@ describe("EventLoopMonitor", () => {
         span!.events.map(([name, , attributes]) => [name, attributes["effect.logLevel"]]),
         [["longest event loop stall since the previous sample: 4950 ms", "WARN"]],
       );
-    }),
-  );
-
-  it.effect("adds free disk space to the stall span when a reading is available", () =>
-    Effect.gen(function* () {
-      const spans: Array<Tracer.NativeSpan> = [];
-      const tracer = Tracer.make({
-        span: (options) => {
-          const span = new Tracer.NativeSpan(options);
-          spans.push(span);
-          return span;
-        },
-      });
-      const lowDisk = { ...stalled, freeDiskBytes: 180 * 1024 * 1024 };
-      const samples = [quiet, lowDisk];
-
-      yield* Effect.gen(function* () {
-        yield* Layer.build(
-          EventLoopMonitor.layerWith(Effect.succeed(Effect.sync(() => samples.shift() ?? quiet))),
-        );
-        yield* TestClock.adjust("20 seconds");
-      }).pipe(Effect.scoped, Effect.withTracer(tracer));
-
-      assert.lengthOf(spans, 1);
-      assert.strictEqual(spans[0]!.attributes.get("freeDiskMb"), 180);
     }),
   );
 

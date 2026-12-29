@@ -12,8 +12,12 @@ import { Command, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import { FetchHttpClient } from "effect/http";
 
+import { currentCliName } from "./cliName.ts";
+import { applyAccountHomeEnvironment } from "../accountHome.ts";
+import { untilAppIsGone } from "../accountParentWatch.ts";
 import * as ServerConfig from "../config.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
+import { applyProcessOwner } from "../processOwner.ts";
 import { runServer } from "../server.ts";
 import { buildPairingUrl } from "../startupAccess.ts";
 import {
@@ -42,7 +46,12 @@ const runServerCommand = (
   Effect.gen(function* () {
     const logLevel = yield* GlobalFlag.LogLevel;
     const config = yield* resolveServerConfig(flags, logLevel, options);
-    return yield* runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config));
+    applyAccountHomeEnvironment(config.baseDir);
+    applyProcessOwner(config.stateDir);
+    return yield* untilAppIsGone(
+      runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
+      config,
+    );
   });
 
 /** What `specwithcode` prints when it opens a server that was already running. */
@@ -51,11 +60,11 @@ export const formatOpenedRunningServer = (input: {
   readonly opened: boolean;
 }): string =>
   input.opened
-    ? `SpecWithCode is already running on this machine (${input.origin}). Opened it in your browser.`
-    : `SpecWithCode is already running on this machine (${input.origin}). Open the SpecWithCode app, or run \`specwithcode pair\` for a sign-in link.`;
+    ? `Persi is already running on this machine (${input.origin}). Opened it in your browser.`
+    : `Persi is already running on this machine (${input.origin}). Open the Persi app, or run \`${currentCliName()} pair\` for a sign-in link.`;
 
 /**
- * `specwithcode` on a machine where SpecWithCode already runs (the desktop app,
+ * `specwithcode` on a machine where Persi already runs (the desktop app,
  * the service or another terminal): open that server rather than failing.
  * Starting a second server on the same state directory stays refused.
  */
@@ -120,7 +129,7 @@ export const runDefaultServerCommand = (flags: CliServerFlags) =>
       ) {
         return yield* new CliError.UserError({
           cause: cwd,
-          userMessage: `Unknown command ${yield* encodeCommand(cwd)}. Use "specweave-studio --help" for commands or an explicit path such as "specweave-studio ./my-project" for a new directory.`,
+          userMessage: `Unknown command ${yield* encodeCommand(cwd)}. Use "${currentCliName()} --help" for commands or an explicit path such as "${currentCliName()} ./my-project" for a new directory.`,
         });
       }
     }
@@ -128,13 +137,13 @@ export const runDefaultServerCommand = (flags: CliServerFlags) =>
   });
 
 export const startCommand = Command.make("start", { ...sharedServerCommandFlags }).pipe(
-  Command.withDescription("Run the SpecWithCode server."),
+  Command.withDescription("Run the Persi server."),
   Command.withHandler(runInteractiveServerCommand),
 );
 
 export const serveCommand = Command.make("serve", { ...sharedServerCommandFlags }).pipe(
   Command.withDescription(
-    "Run the SpecWithCode server without opening a browser and print headless pairing details.",
+    "Run the Persi server without opening a browser and print headless pairing details.",
   ),
   Command.withHandler((flags) =>
     runServerCommand(flags, {

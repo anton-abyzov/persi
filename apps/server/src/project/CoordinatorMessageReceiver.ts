@@ -1,12 +1,10 @@
 import type {
   CoordinatorMessageReceiptRequest,
   CoordinatorMessageReceiptResponse,
-} from "../handoff/coordinatorMessageWire.ts";
-import { readReportPage } from "../mcp/toolkits/coordinatorMessage/reportRead.ts";
-import type {
   CoordinatorMessageReadRequest,
   CoordinatorMessageReadResponse,
 } from "../handoff/coordinatorMessageWire.ts";
+import { readReportPage } from "../mcp/toolkits/coordinatorMessage/reportRead.ts";
 /**
  * The receiving side of coordinator messages (`coordinator-message`): another
  * machine's coordinator in the same linked project tells this machine's
@@ -63,6 +61,8 @@ import {
   MessageId,
   type OrchestratorMcpFailure,
   type Project,
+  type OrchestrationV2ThreadProjection,
+  RunId,
   ThreadId,
   orchestrationV2RunStartMessageId,
 } from "@specweave-studio/contracts";
@@ -108,7 +108,7 @@ import {
 } from "./CoordinatorMessageFrame.ts";
 import * as CoordinatorMessageStore from "./CoordinatorMessageStore.ts";
 import type { CoordinatorMessageRecord } from "./CoordinatorMessageStore.ts";
-import { WAKE_SETTLE } from "./LaunchedWorkerWake.ts";
+import { WAKE_SETTLE, wakeModelPicker } from "./LaunchedWorkerWake.ts";
 import { mergeRepeat } from "./CoordinatorMessageMerge.ts";
 import { linkedCopyFor, selfMemberOf } from "./LinkedPeerRoute.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -295,14 +295,9 @@ const toCurrentMembers = <R extends Pick<CoordinatorMessageRecord, "userStep" | 
 
 /** Whether the thread stopped at a usage limit that still holds; the orchestrator would queue a send. */
 const limitStopHolds = (
-  projection: {
-    readonly runs: ReadonlyArray<unknown>;
-    readonly turnItems?: ReadonlyArray<unknown>;
-  },
+  { runs, turnItems: items }: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
   now: number,
 ) => {
-  const runs = projection.runs as Parameters<typeof usageLimitBlockedRun>[0];
-  const items = (projection.turnItems ?? []) as Parameters<typeof usageLimitBlockedRun>[1];
   const run = usageLimitBlockedRun(runs, items, null);
   if (run === null) return false;
   const resetMs = Date.parse(latestRootProviderFailure(run, items)?.resetAt ?? "");
@@ -313,6 +308,7 @@ export const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const wakeModel = yield* wakeModelPicker;
   // One flush at a time: settling a wake must never race a send still in flight.
   const flushLock = yield* Semaphore.make(1);
   const store = yield* CoordinatorMessageStore.CoordinatorMessageStore;
@@ -426,7 +422,7 @@ export const make = Effect.gen(function* () {
         return yield* refuse(
           409,
           "invalid",
-          `Needs update: ${sender} runs a SpecWithCode that does not send coordinator messages, so ${receiver} takes none from it. Update SpecWithCode on ${sender}.`,
+          `Needs update: ${sender} runs a Persi that does not send coordinator messages, so ${receiver} takes none from it. Update Persi on ${sender}.`,
           "version",
         );
       if (!kindAllowed(input.kind, live.grant, input.operate))
@@ -912,7 +908,10 @@ export const make = Effect.gen(function* () {
       )
         return "held" as const;
       const projection = yield* threads
-        .getThreadProjection(shell.id)
+        .getThreadRecords(shell.id, ["runs", "turnItems"], {
+          turnItemTypes: ["error"],
+          turnItemStatuses: ["failed"],
+        })
         .pipe(Effect.orElseSucceed(() => undefined));
       if (projection === undefined) return "busy" as const;
       if (projection.runs.some((candidate) => !TERMINAL_RUN.has(candidate.status)))
@@ -984,7 +983,7 @@ export const make = Effect.gen(function* () {
       );
       for (const threadId of new Set(pending.map((record) => record.wakePending!.threadId))) {
         const projection = yield* threads
-          .getThreadProjection(ThreadId.make(threadId))
+          .getThreadRecords(ThreadId.make(threadId), ["runs"])
           .pipe(Effect.orElseSucceed(() => undefined));
         if (projection === undefined) continue;
         const rows = pending.filter((record) => record.wakePending!.threadId === threadId);
@@ -1039,7 +1038,11 @@ export const make = Effect.gen(function* () {
           patch: (row: CoordinatorMessageRecord) => CoordinatorMessageRecord,
         ) => (row.startedRun?.runId === started.runId ? patch(row) : row);
         const projection = yield* threads
-          .getThreadProjection(ThreadId.make(started.threadId))
+          .getThreadRecords(
+            ThreadId.make(started.threadId),
+            ["runs", "providerTurns", "attempts"],
+            { runIds: [RunId.make(started.runId)] },
+          )
           .pipe(Effect.orElseSucceed(() => undefined));
         const run = projection?.runs.find((candidate) => candidate.id === started.runId);
         if (projection === undefined || run === undefined) {
@@ -1253,6 +1256,7 @@ export const make = Effect.gen(function* () {
         true,
       ).pipe(Effect.result);
       if (fenced._tag === "Failure") continue;
+      const modelSelection = yield* wakeModel(target.project.id, target.shell.id);
       const sent = yield* threads
         .sendToThread({
           projectId: target.project.id,
@@ -1267,6 +1271,7 @@ export const make = Effect.gen(function* () {
             first.record.peerEnvironmentId,
           ),
           attachments: [],
+          ...(modelSelection === undefined ? {} : { modelSelection }),
           // Never a steer, an interrupt or a restart; the coordinator is idle, so it starts a turn.
           mode: "queue",
           // A turn that starts now or none: nothing may wait in the queue past these checks.

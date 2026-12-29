@@ -103,7 +103,37 @@ object LinkedProjectResolver {
                 predecessor = ancestor.candidateBinding?.predecessor
             }
         }
-        val order = compareByDescending<T> { epoch(it) }.thenBy { it.candidateKey }
+        // Match the desktop's endorsedCoordinators. A machine that merely started another
+        // coordinator did not take over from the named one.
+        val named = HashMap<String, Int>()
+        val gaveWay = mutableSetOf<String>()
+        val tookOver = HashMap<String, Int>()
+        for (copy in copies) {
+            var binding = copy.candidateBinding ?: continue
+            val previous = binding.predecessor
+            if (binding.state == CoordinatorBindingState.Active && previous != null) {
+                tookOver[copy.candidateKey] = binding.epoch
+                val key = "${previous.environmentId}:${previous.projectId}"
+                if (key != copy.candidateKey) gaveWay += key
+            }
+            val seen = mutableSetOf(copy.candidateKey)
+            while (binding.state == CoordinatorBindingState.Transferred) {
+                val next = binding.successor ?: break
+                val key = "${next.environmentId}:${next.projectId}"
+                if (!seen.add(key)) break
+                val later = byKey[key]?.candidateBinding
+                if (later == null || later.state != CoordinatorBindingState.Transferred || later.successor == null) {
+                    named[key] = maxOf(named[key] ?: Int.MIN_VALUE, binding.epoch)
+                    break
+                }
+                binding = later
+            }
+        }
+        for (key in gaveWay) named.remove(key)
+        for ((key, epoch) in tookOver) named[key] = maxOf(named[key] ?: Int.MIN_VALUE, epoch)
+        // Kotlin compares strings by UTF-16 code units, as the iPhone's tie-break does.
+        val order = compareByDescending<T> { named[it.candidateKey] ?: Int.MIN_VALUE }
+            .thenByDescending { epoch(it) }.thenBy { it.candidateKey }
         fun live(copy: T) = copy.candidateKey !in superseded
         return Coordinators(
             coordinators = copies.filter { it.candidateBinding?.state == CoordinatorBindingState.Active && live(it) }.sortedWith(order),
@@ -207,7 +237,7 @@ object LinkedProjectResolver {
 
     fun roleText(role: Role): String = when (role) {
         Role.Coordinator -> "Runs its own coordinator for this project."
-        Role.Workers, Role.Pending -> "Needs an update before its coordinator can take messages. Update SpecWithCode there."
+        Role.Workers, Role.Pending -> "Needs an update before its coordinator can take messages. Update Persi there."
     }
 
     /** What "Continue the coordinator here" shows on one copy's row. */

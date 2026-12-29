@@ -1,3 +1,4 @@
+import { maskedAccountText } from "@specweave-studio/shared/accountIdentity";
 import type {
   EnvironmentId,
   ServerProviderResetCredits,
@@ -5,6 +6,7 @@ import type {
 } from "@specweave-studio/contracts";
 import {
   collectLimitAccounts,
+  creditsReadAt,
   limitAccountKey,
   providersWithLimits,
   type LimitPresentations,
@@ -42,6 +44,19 @@ export function resetExpiryMessage(count: number, first: string) {
     : `${count} full resets expire within 48 hours. The first expires ${date} at ${time}.`;
 }
 
+/** When a reading was taken, oldest when its time is not readable. */
+const readTime = (iso: string) => {
+  const at = Date.parse(iso);
+  return Number.isFinite(at) ? at : -Infinity;
+};
+
+/**
+ * Each account's expiring resets, from the machine or usage hub that read its
+ * balance last.
+ * A turn's usage update carries the balance over unread, so the newest usage
+ * reading can hold an older balance. The weekly use comes from the newest usage
+ * reading that has a live weekly window. Equal times go to the lower machine id.
+ */
 export function resetExpiryAccounts(presentations: LimitPresentations, now: number) {
   const latest = new Map<
     string,
@@ -49,10 +64,14 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
       environmentId: EnvironmentId;
       instanceId: ProviderInstanceId;
       credits: ServerProviderResetCredits;
-      checkedAt: number;
+      /** When the balance was read, not the usage around it. */
+      readAt: number;
       label: string;
-      weekly: FullResetWeekly | null;
     }
+  >();
+  const usage = new Map<
+    string,
+    { environmentId: EnvironmentId; checkedAt: number; weekly: FullResetWeekly }
   >();
   for (const [environmentId, host] of presentations) {
     if (host.connection && host.connection.phase !== "connected") continue;
@@ -62,21 +81,33 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
       const key =
         limitAccountKey(provider.driver, provider.auth.email, limits) ??
         JSON.stringify([environmentId, provider.instanceId]);
-      const checkedAt = Date.parse(limits.checkedAt);
+      const checkedAt = readTime(limits.checkedAt);
+      const weekly = fullResetWeekly(limits.windows, now);
+      const known = usage.get(key);
+      if (
+        weekly &&
+        (!known ||
+          checkedAt > known.checkedAt ||
+          (checkedAt === known.checkedAt && environmentId < known.environmentId))
+      )
+        usage.set(key, { environmentId, checkedAt, weekly });
+      const readAt = readTime(creditsReadAt(limits));
       const previous = latest.get(key);
       if (
         previous &&
-        (previous.checkedAt > checkedAt ||
-          (previous.checkedAt === checkedAt && previous.environmentId <= environmentId))
+        (previous.readAt > readAt ||
+          (previous.readAt === readAt && previous.environmentId <= environmentId))
       )
         continue;
       latest.set(key, {
         environmentId,
         instanceId: provider.instanceId,
         credits: limits.resetCredits,
-        checkedAt,
-        label: provider.auth.email ?? provider.displayName ?? host.entry.target.label,
-        weekly: fullResetWeekly(limits.windows, now),
+        readAt,
+        label:
+          maskedAccountText(provider.auth.email) ??
+          maskedAccountText(provider.displayName) ??
+          host.entry.target.label,
       });
     }
   }
@@ -93,10 +124,18 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
   );
   return [...latest].map(([key, account]) => {
     const pooled = merged.get(key);
+    const weekly = usage.get(key)?.weekly ?? null;
+    const shared = pooled?.limits.resetCredits;
+    const sharedReadAt = pooled
+      ? readTime(pooled.creditsCheckedAt ?? creditsReadAt(pooled.limits))
+      : -Infinity;
+    // A usage hub can hold the newest balance. An older hub host sends only a
+    // count, which cannot say which resets are left unless none are.
     const credits =
-      pooled?.limits.resetCredits?.availableCount === 0 &&
-      Date.parse(pooled.limits.checkedAt) >= account.checkedAt
-        ? pooled.limits.resetCredits
+      shared &&
+      ((shared.availableCount === 0 && sharedReadAt >= account.readAt) ||
+        (shared.fullResetExpiries !== undefined && sharedReadAt > account.readAt))
+        ? shared
         : account.credits;
     const expiring = expiringFullResets(credits, now);
     const first = expiring[0];
@@ -127,14 +166,14 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
       expiring,
       redeem,
       exact,
-      label: account.label,
+      label: maskedAccountText(pooled?.email, pooled?.maskNumber) ?? account.label,
       message: first
         ? withHint(
             resetExpiryMessage(expiring.length, first.expiresAt),
-            fullResetHint(account.weekly, Date.parse(first.expiresAt)),
+            fullResetHint(weekly, Date.parse(first.expiresAt)),
           )
         : null,
-      weekly: account.weekly,
+      weekly,
       laterExpiresAt: later[0] ?? null,
       due: dueFullResetReminders(credits, now),
     };
@@ -175,15 +214,23 @@ export function resetExpiryNotices(
 
 /** The original 24-hour alert still handles hosts that only send the aggregate. */
 export function replacesBankedNotice(
-  alert: { kind: string; accountKey: string; periodEnd: number },
+  alert: {
+    kind: string;
+    accountKey: string;
+    periodEnd: number;
+    mergedKeys?: ReadonlyArray<{ readonly accountKey: string; readonly periodEnd: number }>;
+  },
   warnings: ReadonlyArray<{ key: string; expiring: ReadonlyArray<{ expiresAt: string }> }>,
 ) {
   return (
     alert.kind === "bankedReset" &&
-    warnings.some(
-      (warning) =>
-        warning.key === alert.accountKey &&
-        warning.expiring.some((credit) => Date.parse(credit.expiresAt) === alert.periodEnd),
+    // A folded line speaks for each of its readings, each with its own expiry.
+    [alert, ...(alert.mergedKeys ?? [])].some((reading) =>
+      warnings.some(
+        (warning) =>
+          warning.key === reading.accountKey &&
+          warning.expiring.some((credit) => Date.parse(credit.expiresAt) === reading.periodEnd),
+      ),
     )
   );
 }

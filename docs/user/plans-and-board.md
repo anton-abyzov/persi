@@ -1,6 +1,6 @@
 # Plans and the Board
 
-A plan is a short spec with tasks, kept in your repository. SpecWithCode
+A plan is a short spec with tasks, kept in your repository. Persi
 writes plans with SpecWeave, and every plan in a project shows as a card on
 that project's **Board** tab, with its tasks, the thread working on it and its
 pull request.
@@ -18,7 +18,7 @@ Setting SpecWeave up in a project adds these to its folder:
 - Sections in `AGENTS.md` and `CLAUDE.md`
 - Rules in `.gitignore` and `.gitattributes`
 
-The new files are left for you to review and commit. SpecWithCode commits
+The new files are left for you to review and commit. Persi commits
 none of them.
 
 ## Asking for a plan in a project without SpecWeave
@@ -38,7 +38,7 @@ project's work on a board.
   starts the work, and the plan it writes shows on the Board. **Open the
   Board** on the card opens the Board tab.
 - **Plan without it** keeps the project as it is. The coordinator plans the
-  work in its reply instead, before it changes any code. SpecWithCode
+  work in its reply instead, before it changes any code. Persi
   remembers the answer for the project on every device, so work the
   coordinator starts there plans in its reply and no longer brings the card
   back. Ask for a plan or for SpecWeave itself and the coordinator can show
@@ -51,12 +51,12 @@ thread, and you can answer it later.
 
 The card says what happened and what to do next:
 
-| The card reads | What it means |
-|---|---|
-| **Setting up SpecWeave…** | Setup is running. The card updates by itself. |
-| A reason with **Retry** | Setup failed, for example because the folder is inside another Git repository. Fix what the reason names, then press **Retry**. SpecWithCode remembers the failure, so the Board shows it too until a setup succeeds. |
-| A reason with **Install Node.js** | SpecWeave runs on Node.js, which this machine does not have. Press **Install Node.js**, then **Retry**. |
-| A reason, no button | This window's access cannot change files on that machine, or team rules do not allow it. Set SpecWeave up from a window with file access. You can still press **Plan without it**. |
+| The card reads                    | What it means                                                                                                                                                                                                  |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Setting up SpecWeave…**         | Setup is running. The card updates by itself.                                                                                                                                                                  |
+| A reason with **Retry**           | Setup failed, for example because the folder is inside another Git repository. Fix what the reason names, then press **Retry**. Persi remembers the failure, so the Board shows it too until a setup succeeds. |
+| A reason with **Install Node.js** | SpecWeave runs on Node.js, which this machine does not have. Press **Install Node.js**, then **Retry**.                                                                                                        |
+| A reason, no button               | This window's access cannot change files on that machine, or team rules do not allow it. Set SpecWeave up from a window with file access. You can still press **Plan without it**.                             |
 
 ## A folder without Git
 
@@ -77,8 +77,8 @@ as a board**: "Plans each piece of work as a short spec with tasks in your
 repository, and gives the project a board." It lists what setup adds, so one
 press of **Set up SpecWeave** (or **Set up Git and SpecWeave**) sets it up. An
 example board beside it, marked **Example**, shows what the cards look like
-as work moves from Planned to Active, In review and Done. It is a picture: its
-cards do nothing.
+as work moves from Planned to Active, Ready to close and Done. It is a picture:
+its cards do nothing.
 
 **Not now** is remembered the same way as **Plan without it**: work the
 coordinator starts no longer brings up the card. The Board keeps its offer and
@@ -90,10 +90,15 @@ with SpecWeave and no plans yet reads **No work planned yet.**, and **Plan
 the first piece of work** puts a planning request in the coordinator's
 message box for you to send.
 
+Each plan is one card. Cards are grouped as **Planned**, **Active**, **Ready to close** and **Done**.
+**Needs you** and a few others, such as **Needs fix**, **Scheduled** and **Parked**, show when they
+hold cards. Select a card to read its spec and tasks. To narrow the Board, use the **Find an
+increment** search and the **Kind** and **Status** filters.
+
 ## Plans written before setup
 
 A project can hold plans that were written before SpecWeave was set up in it,
-for example by an agent that ran SpecWeave's command line directly. SpecWithCode
+for example by an agent that ran SpecWeave's command line directly. Persi
 does not count those as set up. The Board says how many there are, for
 example **2 plans here are not on the board yet**, names the first three, and
 offers **Finish setup** (or **Set up Git and finish** in a folder without Git).

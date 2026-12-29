@@ -55,6 +55,8 @@ export const REMOTE_TOOL_ALLOWLIST = [
   "studio_project_clone",
   "studio_project_create",
   "studio_project_link_accept",
+  // Linking a copy that has history: its note names are compared first, read only.
+  "studio_project_memory_list",
   // A project with no Git remote: its folder is copied there, step by step.
   "studio_folder_copy_receive",
   "studio_thread_launch",
@@ -65,9 +67,10 @@ export const REMOTE_TOOL_ALLOWLIST = [
   "studio_thread_interrupt",
   // chrome_* calls for a thread here, run in the Chrome paired on that machine.
   "chrome_peer",
-  // studio_file_transfer: this machine drives each file through these two.
+  // studio_file_transfer: this machine drives each file through these tools.
   "studio_file_offer",
   "studio_file_chunk",
+  "studio_file_bulk",
   // After an automatic takeover: claims the project's coordinator epoch there.
   "studio_coordinator_claim_epoch",
   // Routines there, refused unless that machine's grant allows routines in the project.
@@ -88,6 +91,7 @@ const REMOTE_WORK_TOOLS: ReadonlySet<string> = new Set<RemoteTool>([
   "studio_thread_send",
   "studio_file_offer",
   "studio_file_chunk",
+  "studio_file_bulk",
   "schedule_task",
   "update_scheduled_task",
   "run_scheduled_task_now",
@@ -131,7 +135,7 @@ export class RemoteMcpError extends Schema.TaggedError<RemoteMcpError>()("Remote
           not_authorized: "This server may not start or read workers on that machine.",
           unreachable: "The machine is unavailable.",
           identity_mismatch: "That address now belongs to a different machine.",
-          unsupported: "That machine's SpecWithCode does not support this.",
+          unsupported: "That machine's Persi does not support this.",
           refused: "That tool is not available through a worker grant.",
           tool_failure: "The other machine refused the request.",
           invalid_response: "The other machine sent an unreadable answer.",
@@ -156,6 +160,8 @@ interface Session {
   readonly origin: string;
   identityCheckedAt: number;
   rejected: boolean;
+  /** Transient DPoP proof mismatch (clock skew, replay, or route change): drop session without revoking grant. */
+  dpopRetryable: boolean;
   /** That machine's Team rules refused this one, in its words. */
   teamRulesRefused: string | undefined;
   /**
@@ -187,6 +193,33 @@ export class RemoteStudioMcpClient extends Context.Service<
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const TRANSIENT_DPOP_FAILURE_REASONS = new Set(["time_window", "replay", "request_mismatch"]);
+
+/**
+ * RFC 9449 invalid_dpop_proof challenges with a transient reason (clock skew,
+ * replay window, or route/URL mismatch) mean the session token itself passed
+ * verification and only the proof failed. Retrying on a fresh session must not
+ * permanently mark the local worker grant revoked.
+ */
+const isTransientDpopProofChallenge = async (response: Response): Promise<boolean> => {
+  const challenge = response.headers.get("www-authenticate");
+  if (
+    !challenge ||
+    !/\bDPoP\b/iu.test(challenge) ||
+    !/\berror\s*=\s*"invalid_dpop_proof"/iu.test(challenge)
+  ) {
+    return false;
+  }
+  const body = (await response
+    .clone()
+    .json()
+    .catch(() => null)) as { readonly dpopFailureReason?: unknown } | null;
+  if (typeof body?.dpopFailureReason === "string") {
+    return TRANSIENT_DPOP_FAILURE_REASONS.has(body.dpopFailureReason);
+  }
+  return true;
+};
 
 /** An `OrchestratorMcpFailure` as Effect's MCP server encodes a declared failure. */
 const parseFailure = (text: string | undefined) => {
@@ -238,17 +271,28 @@ const make = Effect.gen(function* () {
         ? new RemoteMcpError({ reason: "not_authorized", grant: error.reason })
         : new RemoteMcpError({ reason: "unreachable", cause: error });
 
+  /** The Tailscale address saved for work on this machine, read anew so removing it ends its use. */
+  const workFallbackOf = (credential: FleetWorkerGrants.WorkerCredential) =>
+    Effect.promise(async () => await link.workFallback?.(credential.target));
+
   /**
    * The address the grant may use that answers as the machine (identity
    * checked, Connect first). A bearer grant is never taken to a Connect
    * address. With `stale`, what is remembered for that address is dropped first, so the
    * identity is read again and the tailnet gets its turn back.
    */
-  const reach = (credential: FleetWorkerGrants.WorkerCredential, stale?: string) =>
+  const reach = (
+    credential: FleetWorkerGrants.WorkerCredential,
+    workFallback: string | undefined,
+    stale?: string,
+  ) =>
     Effect.tryPromise({
       try: () => {
         if (stale !== undefined) link.book.forget(fleetMachineKey(credential.target), stale);
-        return reachFleetMachine(link, credential.target, { token: credential.accessToken });
+        return reachFleetMachine(link, credential.target, {
+          token: credential.accessToken,
+          workFallback,
+        });
       },
       catch: (error) =>
         error instanceof FleetError && error.kind === "team-rules"
@@ -298,7 +342,14 @@ const make = Effect.gen(function* () {
           MCP_CLIENT_MAX_RESPONSE_BYTES,
           init,
         );
-        if (response.status === 401 && holder.session) holder.session.rejected = true;
+        if (response.status === 401 && holder.session) {
+          if (await isTransientDpopProofChallenge(response)) {
+            holder.session.dpopRetryable = true;
+            link.book.forget(fleetMachineKey(credential.target), origin);
+          } else {
+            holder.session.rejected = true;
+          }
+        }
         // The other machine's rules refuse this one: nothing is wrong with the grant.
         if (
           response.status === 403 &&
@@ -332,6 +383,7 @@ const make = Effect.gen(function* () {
         origin,
         identityCheckedAt: now,
         rejected: false,
+        dpopRetryable: false,
         teamRulesRefused: undefined,
         coordinatorEpochs: undefined,
       };
@@ -367,13 +419,16 @@ const make = Effect.gen(function* () {
   const sessionFor = (machineId: string) =>
     Effect.gen(function* () {
       const credential = yield* grants.credential(machineId).pipe(Effect.mapError(grantError));
+      const workFallback = yield* workFallbackOf(credential);
       const existing = (yield* Ref.get(sessions)).get(machineId);
       const now = yield* Clock.currentTimeMillis;
       if (
         existing &&
         existing.accessToken === credential.accessToken &&
         !existing.rejected &&
-        fleetAddresses(credential.target).some((address) => address.origin === existing.origin)
+        !existing.dpopRetryable &&
+        (existing.origin === workFallback ||
+          fleetAddresses(credential.target).some((address) => address.origin === existing.origin))
       ) {
         if (
           now - existing.identityCheckedAt <= Duration.toMillis(IDENTITY_TTL) &&
@@ -383,7 +438,7 @@ const make = Effect.gen(function* () {
         // Every few minutes: identity again, and Connect first again.
         // Under a machine rule this runs on every call, and a wait may be using the session:
         // one failed probe fails only this call.
-        const address = yield* reach(credential, existing.origin).pipe(
+        const address = yield* reach(credential, workFallback, existing.origin).pipe(
           Effect.tapError((error) =>
             error.reason === "unreachable" && !fleetReachMayBeRemembered(link)
               ? Effect.void
@@ -396,7 +451,7 @@ const make = Effect.gen(function* () {
         }
       }
       if (existing) yield* forget(machineId);
-      const session = yield* open(credential, yield* reach(credential));
+      const session = yield* open(credential, yield* reach(credential, workFallback));
       yield* Ref.update(sessions, (current) => new Map(current).set(machineId, session));
       return { session, credential };
     });
@@ -434,6 +489,7 @@ const make = Effect.gen(function* () {
             const tooLarge = isMcpAnswerTooLarge(cause);
             const sessionStillGood =
               !session.rejected &&
+              !session.dpopRetryable &&
               !tooLarge &&
               cause instanceof McpError &&
               cause.code !== ErrorCode.ConnectionClosed;
@@ -487,7 +543,7 @@ const make = Effect.gen(function* () {
   const peerRules: RemoteStudioMcpClient["Service"]["peerRules"] = (machineId) =>
     Effect.gen(function* () {
       const credential = yield* grants.credential(machineId).pipe(Effect.mapError(grantError));
-      yield* reach(credential);
+      yield* reach(credential, yield* workFallbackOf(credential));
       return link.book.peerRules?.(fleetMachineKey(credential.target));
     });
 

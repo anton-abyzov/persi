@@ -8,11 +8,11 @@
 #
 # usage: Tools/device-matrix.sh [out-dir]   (run from apps/ios after a build)
 #   DEVICES  newline-separated device type names; the first match of each wins
-#   APP      the built SpecWithCode.app for the simulator
+#   APP      the built Persi.app for the simulator
 set -euo pipefail
 
 OUT=${1:-build/device-matrix}
-APP=${APP:-build/DerivedData/Build/Products/Debug-iphonesimulator/SpecWithCode.app}
+APP=${APP:-build/DerivedData/Build/Products/Debug-iphonesimulator/Persi.app}
 BUNDLE=com.specwithcode.ios.dev
 DEVICES=${DEVICES:-"iPhone SE (3rd generation)
 iPhone 16e
@@ -21,7 +21,11 @@ iPhone 16 Plus
 iPhone 17
 iPhone 17 Pro Max
 iPhone Air
-iPhone Duo"}
+iPhone Duo
+iPad mini (A20 Pro)
+iPad (A16)
+iPad Pro 11-inch (M5)
+iPad Pro 13-inch (M5)"}
 # fixture|route|extra launch arguments|file name
 SCENES=${SCENES:-"fleet|||coordinator
 fleet|thread||thread
@@ -35,6 +39,7 @@ mkdir -p "$OUT"
 runtime=$(xcrun simctl list runtimes -j | python3 -I -c '
 import json, sys
 ios = [r for r in json.load(sys.stdin)["runtimes"] if r.get("platform") == "iOS" and r.get("isAvailable")]
+ios = [r for r in ios if not r["identifier"].rsplit("-", 2)[-2].startswith("iPhone")] or ios
 ios.sort(key=lambda r: [int(p) for p in r["version"].split(".")])
 print(ios[-1]["identifier"])')
 xcrun simctl list devicetypes > "$OUT/devicetypes.txt"

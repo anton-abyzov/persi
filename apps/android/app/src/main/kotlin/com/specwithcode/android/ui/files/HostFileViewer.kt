@@ -40,7 +40,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,8 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -63,9 +60,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.foundation.gestures.detectTransformGestures
 import coil3.compose.SubcomposeAsyncImage
 import com.specwithcode.android.ui.components.MarkdownLinks
+import com.specwithcode.android.ui.components.ZoomableBox
 import com.specwithcode.android.ui.components.markdown.HostFileLink
 import com.specwithcode.android.ui.components.markdown.LocalMarkdownImageLoader
 import com.specwithcode.android.ui.components.markdown.MarkdownDocumentView
@@ -82,8 +79,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.util.UUID
 
@@ -350,24 +350,11 @@ private fun Content(
     }
 }
 
-/** A picture fit to the screen: pinch to zoom up to 8x and drag to pan. */
+/** A picture fit to the screen: pinch or double tap to zoom up to 8x, drag to pan while zoomed. */
 @Composable
 private fun ZoomablePicture(url: String, name: String, onFailure: (String) -> Unit) {
     val failure by rememberUpdatedState(onFailure)
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    scale = (scale * zoom).coerceIn(1f, 8f)
-                    offset = if (scale == 1f) Offset.Zero else offset + pan
-                }
-            }
-            ,
-        contentAlignment = Alignment.Center,
-    ) {
+    ZoomableBox(Modifier.fillMaxSize(), max = 8f) { zoom ->
         SubcomposeAsyncImage(
             model = url,
             contentDescription = name,
@@ -376,7 +363,7 @@ private fun ZoomablePicture(url: String, name: String, onFailure: (String) -> Un
             error = { LaunchedEffect(Unit) { failure("This picture couldn't be shown.") } },
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y)
+                .then(zoom)
                 .testTag("hostFile.picture"),
         )
     }
@@ -434,12 +421,25 @@ internal suspend fun load(path: String, source: HostFileSource): HostFileState {
     }
 }
 
-private val prettyJson = Json { prettyPrint = true }
+@OptIn(ExperimentalSerializationApi::class)
+private val prettyJson = Json {
+    prettyPrint = true
+    prettyPrintIndent = "  "
+}
 
-/** JSON is pretty-printed when it parses; everything else is shown as written. */
+/**
+ * JSON is pretty-printed with its keys sorted and two-space indents, as the iPhone writes it;
+ * everything else, and JSON that does not parse, is shown as written.
+ */
 fun readable(text: String, path: String): String {
     if (!path.lowercase().endsWith(".json")) return text
-    return runCatching { prettyJson.encodeToString(JsonElement.serializer(), Json.parseToJsonElement(text)) }.getOrDefault(text)
+    return runCatching { prettyJson.encodeToString(JsonElement.serializer(), sortedKeys(Json.parseToJsonElement(text))) }.getOrDefault(text)
+}
+
+private fun sortedKeys(element: JsonElement): JsonElement = when (element) {
+    is JsonObject -> JsonObject(element.toSortedMap().mapValues { sortedKeys(it.value) })
+    is JsonArray -> JsonArray(element.map(::sortedKeys))
+    else -> element
 }
 
 /** Closes a PDF and deletes its download, off the main thread. */

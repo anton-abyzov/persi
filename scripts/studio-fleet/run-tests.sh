@@ -4,21 +4,25 @@
 # or leaves no result, and when a new test-*.mjs file is neither a node:test file nor listed
 # below as an acceptance proof, so no fleet test goes unrun without a reason.
 #
-#   bash scripts/studio-fleet/run-tests.sh [--out DIR] [--jobs N] [--history DIR]...
+#   bash scripts/studio-fleet/run-tests.sh [--out DIR] [--jobs N] [--shard I/N] [--list] [--history DIR]...
 #   pnpm run test:fleet -- --out DIR
 #
-# --out   where <test>.log, <test>.exit, <test>.secs and summary.txt go (default: a new
-#         temporary directory). Earlier results for the same tests there are replaced.
+# --out   where <test>.log, <test>.exit, <test>.secs, tests.txt, tests-all.txt and summary.txt
+#         go (default: a new temporary directory). Earlier results for the same tests there are replaced.
 # --jobs  parallel tests, 1 to 4 (default 4). Several tests shell out to lsof and ps, which
 #         time out under heavy host load, so this stays at 4 or below.
+# --shard I/N (N from 1 to 6): split the unit tests into N weighted shards using --history
+#         durations (when given) and shardWeights.json, packed longest-first, and run only shard I.
+# --list  write tests-all.txt and tests.txt, print the selected tests, and exit without running them.
 # --history  an earlier --out folder: tests start longest first by their <test>.secs there (the
 #         first folder that has one wins; a test with none starts first), so a long test does
-#         not start last. Without it, tests start in name order.
+#         not start last. Without it (and without --shard), tests start in name order.
 #
 # Environment: STUDIO_TEST_NODE (Node 22 for the tests; default: node on PATH), PYTHON
 # (default: python3), FLEET_TEST_TIMEOUT (seconds per test, default 900). Every test gets
 # GIT_CONFIG_GLOBAL=/dev/null and GIT_CONFIG_NOSYSTEM=1, so personal git hooks and aliases
-# cannot change a fixture, and the headless browser settings. Ctrl-C or a TERM stops every
+# cannot change a fixture, and the headless browser settings, and PYTHONPATH starts with
+# fixtures/roomy-disk, so the host's free disk space cannot fail a test. Ctrl-C or a TERM stops every
 # running test and the processes it started.
 #
 # Python tests run with `python3 -B`, never -I: -I drops the script directory from sys.path,
@@ -77,11 +81,23 @@ fi
 
 OUT=""
 JOBS=4
+SHARD=0
+SHARDS_N=1
+LIST_ONLY=0
 HISTORY=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) [ $# -ge 2 ] || die "--out needs a directory"; OUT="$2"; shift 2;;
     --jobs) [ $# -ge 2 ] || die "--jobs needs a number"; JOBS="$2"; shift 2;;
+    --shard)
+      [ $# -ge 2 ] || die "--shard needs I/N"
+      case "$2" in
+        [1-6]/[1-6]) SHARD="${2%/*}"; SHARDS_N="${2#*/}" ;;
+        *) die "--shard must be I/N with N from 1 to 6" ;;
+      esac
+      [ "$SHARD" -le "$SHARDS_N" ] || die "--shard $2: I must be at most N"
+      shift 2;;
+    --list) LIST_ONLY=1; shift;;
     --history) [ $# -ge 2 ] || die "--history needs a directory"; HISTORY+=("$2"); shift 2;;
     -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$SELF"; exit 0;;
     # pnpm run passes the `--` of `pnpm run <script> -- <options>` through.
@@ -123,12 +139,16 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 PWDEBUG=0 PLAYWRIGHT_HT
 # Never M4's real fleet rollout lock (fleet_rollout.lock_path): a test neither waits for nor blocks a release.
 export STUDIO_FLEET_ROLLOUT_LOCK="${TMPDIR:-/tmp}/fleet-rollout-test-$$.lock"
 export PYTHONDONTWRITEBYTECODE=1
+# A full disk on this host must not fail the tests: fixtures/roomy-disk/sitecustomize.py reports
+# 1 TB free to every Python test and to Python it starts without -I or -E (those ignore PYTHONPATH).
+export PYTHONPATH="$HERE/fixtures/roomy-disk${PYTHONPATH:+:$PYTHONPATH}"
 
 cd "$HERE"
+ALL_LIST="$OUT/tests-all.txt"
 LIST="$OUT/tests.txt"
 SKIPPED=""
 UNLISTED=""
-: > "$LIST"
+: > "$ALL_LIST"
 for test in test-*.py test-*.mjs; do
   [ -f "$test" ] || continue
   case "$test" in
@@ -143,11 +163,74 @@ for test in test-*.py test-*.mjs; do
       fi
       ;;
   esac
-  rm -f "$OUT/$test.log" "$OUT/$test.exit" "$OUT/$test.secs" "$OUT/$test.timeout"
-  echo "$test" >> "$LIST"
+  echo "$test" >> "$ALL_LIST"
 done
-[ -s "$LIST" ] || die "no fleet tests found in $HERE"
-if [ ${#HISTORY[@]} -gt 0 ]; then
+[ -s "$ALL_LIST" ] || die "no fleet tests found in $HERE"
+LC_ALL=C sort -o "$ALL_LIST" "$ALL_LIST"
+cp "$ALL_LIST" "$LIST"
+
+if [ "$SHARD" -gt 0 ]; then
+  "${PYTHON:-python3}" -B - "$ALL_LIST" "$LIST" "$HERE/shardWeights.json" "$SHARD" "$SHARDS_N" "$OUT" "${HISTORY[@]+"${HISTORY[@]}"}" <<'PY'
+import json
+import os
+import sys
+
+all_path, out_path, weights_path, shard_idx, shard_total, out_dir = (
+    sys.argv[1],
+    sys.argv[2],
+    sys.argv[3],
+    int(sys.argv[4]),
+    int(sys.argv[5]),
+    sys.argv[6],
+)
+history_dirs = sys.argv[7:]
+
+with open(all_path, encoding="utf-8") as f:
+    tests = [line.strip() for line in f if line.strip()]
+
+static_weights = {}
+if os.path.isfile(weights_path):
+    with open(weights_path, encoding="utf-8") as f:
+        raw = json.load(f)
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+                static_weights[k] = float(v)
+
+DEFAULT_WEIGHT = 30.0
+weights = {}
+for name in tests:
+    w = None
+    for d in history_dirs:
+        if d == out_dir:
+            continue
+        p = os.path.join(d, f"{name}.secs")
+        if os.path.isfile(p):
+            try:
+                text = open(p, encoding="utf-8").read().strip()
+                if text.isdigit():
+                    w = float(int(text))
+                    break
+            except OSError:
+                pass
+    if w is None:
+        w = static_weights.get(name, DEFAULT_WEIGHT)
+    weights[name] = w
+
+ordered = sorted(tests, key=lambda name: (-weights[name], name))
+loads = [0.0] * shard_total
+bins = [[] for _ in range(shard_total)]
+for name in ordered:
+    target = min(range(shard_total), key=lambda idx: (loads[idx], idx))
+    bins[target].append(name)
+    loads[target] += weights[name]
+
+selected = bins[shard_idx - 1]
+with open(out_path, "w", encoding="utf-8") as f:
+    for name in selected:
+        f.write(f"{name}\n")
+PY
+elif [ ${#HISTORY[@]} -gt 0 ]; then
   while IFS= read -r test; do
     secs=100000
     for dir in "${HISTORY[@]}"; do
@@ -162,11 +245,33 @@ if [ ${#HISTORY[@]} -gt 0 ]; then
   mv "$LIST.ordered" "$LIST"
 fi
 
+if [ "$LIST_ONLY" -eq 1 ]; then
+  if [ -n "$UNLISTED" ]; then
+    for test in $UNLISTED; do
+      echo "--- $test is not a node:test file; run it here or list it in ACCEPTANCE_PROOFS with why" >&2
+    done
+    exit 1
+  fi
+  cat "$LIST"
+  exit 0
+fi
+
+while IFS= read -r test; do
+  rm -f "$OUT/$test.log" "$OUT/$test.exit" "$OUT/$test.secs" "$OUT/$test.timeout"
+done < "$LIST"
+
+total=$(wc -l < "$ALL_LIST" | tr -d ' ')
 count=$(wc -l < "$LIST" | tr -d ' ')
-echo "Running $count fleet tests, $JOBS at a time; logs in $OUT"
+if [ "$SHARD" -gt 0 ]; then
+  echo "Running $count of $total fleet tests (shard $SHARD/$SHARDS_N), $JOBS at a time; logs in $OUT"
+else
+  echo "Running $count fleet tests, $JOBS at a time; logs in $OUT"
+fi
 began=$(date +%s)
 runner=0
-job_pool "$LIST" "$JOBS" bash "$SELF" --run-one "$OUT" || runner=$?
+if [ "$count" -gt 0 ]; then
+  job_pool "$LIST" "$JOBS" bash "$SELF" --run-one "$OUT" || runner=$?
+fi
 
 failed=0
 SUMMARY="$OUT/summary.txt"

@@ -10,6 +10,8 @@ import {
   WS_METHODS,
   type ComposerDraftKey,
   type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
 } from "@specweave-studio/contracts";
 import { parseScopedThreadKey } from "@specweave-studio/client-runtime/environment";
 import {
@@ -23,27 +25,45 @@ import { useEffect } from "react";
 
 import {
   composerTargetKey,
+  settledComposerDraftStore,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type ComposerThreadDraftState,
   type ComposerThreadTarget,
 } from "../composerDraftStore";
+import { flushComposerTyping } from "../composerTypingRelease";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentCatalog } from "../connection/catalog";
 import { environmentSession, readEnvironmentScope } from "../state/session";
-import type { ProjectCoordinatorComposer } from "../studio/projectCoordinatorComposer";
-import { releaseDraftAttachment, startAttachmentUpload } from "./attachmentUploadQueue";
+import {
+  getProjectCoordinatorComposer,
+  type ProjectCoordinatorComposer,
+} from "../studio/projectCoordinatorComposer";
+import { pendingDraftWork } from "../components/chat/pendingDraftWork";
+import type { LocalDraft } from "../studio/personalContinuationDraft";
+import {
+  getPendingSnapShotAnimations,
+  pendingSnapShotAnimationIdsForTarget,
+} from "./snapShotAnimation";
+import {
+  readAttachmentUpload,
+  releaseDraftAttachment,
+  startAttachmentUpload,
+} from "./attachmentUploadQueue";
 import { createIndexedDbDraftJournal } from "./durableComposerDraftJournal";
+import { createOpenComposerRecheck } from "./openComposerRecheck";
+import { onBeforeDeferredWrite } from "./storage";
 import {
   createDurableDraftSync,
   type DurableDraftAttachment,
   type DurableDraftEdit,
   type DurableDraftSnapshot,
 } from "./durableComposerDrafts";
+import { accountScopedName } from "../connection/accountNamespace";
 
-const EDIT_LOG_STORAGE_KEY = "studio:composer-draft-edits:v1";
+const EDIT_LOG_STORAGE_KEY = accountScopedName("studio:composer-draft-edits:v1");
 const EDIT_LOG_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000;
 
 const commands = {
@@ -78,8 +98,58 @@ function readEditLog(): Record<string, DurableDraftEdit> {
 }
 
 let editLog: Record<string, DurableDraftEdit> | null = null;
+let editLogTimer: ReturnType<typeof setTimeout> | null = null;
 
-export const durableComposerDrafts = createDurableDraftSync({
+/**
+ * How long an edit may wait in memory before the edit log is written to
+ * localStorage. Writing the whole log on every keystroke cost time that grew
+ * with the number of drafts. A crash before the write loses no edit time:
+ * every edit is also journaled to IndexedDB with the same time, and
+ * restoreLocal copies the journal's time back into this log before restore
+ * compares the host copy with it, so an older host copy cannot replace newer
+ * local text. The window hiding, closing or flushing writes the log at once,
+ * and so does the composer store's own localStorage write after a pause.
+ */
+const EDIT_LOG_WRITE_DELAY_MS = 1_000;
+
+const journal = createIndexedDbDraftJournal();
+
+/** Drops entries older than the log keeps and writes the log to localStorage. */
+function writeEditLog(): void {
+  if (editLogTimer !== null) {
+    clearTimeout(editLogTimer);
+    editLogTimer = null;
+  }
+  const log = editLog;
+  if (!log) return;
+  let newest = 0;
+  for (const entry of Object.values(log)) {
+    if (typeof entry?.at === "number" && entry.at > newest) newest = entry.at;
+  }
+  const oldest = newest - EDIT_LOG_MAX_AGE_MS;
+  for (const [other, entry] of Object.entries(log)) {
+    if (typeof entry?.at !== "number" || entry.at < oldest) delete log[other];
+  }
+  try {
+    localStorage.setItem(EDIT_LOG_STORAGE_KEY, JSON.stringify(log));
+  } catch {
+    // Storage full or unavailable: the host copy still wins ties.
+  }
+}
+
+/** Writes a waiting edit log now; does nothing when no edit is waiting. */
+function flushEditLog(): void {
+  if (editLogTimer !== null) writeEditLog();
+}
+
+// The composer store writes its drafts to localStorage after a typing pause.
+// The edit log goes first, so the text on disk is never newer than the edit
+// time restore compares with the host copy, even when the journal lags or
+// fails. Without this, a crash right after that write could let an older
+// host copy replace the newer text.
+onBeforeDeferredWrite(flushEditLog);
+
+const durableDraftSync = createDurableDraftSync({
   transport: {
     get: async (environmentId, key) => {
       // No read access is "could not look", never "no draft": null would clear the composer.
@@ -123,22 +193,26 @@ export const durableComposerDrafts = createDurableDraftSync({
   edits: {
     read: (key) => (editLog ??= readEditLog())[key],
     write: (key, edit) => {
-      const log = (editLog ??= readEditLog());
-      log[key] = edit;
-      const oldest = edit.at - EDIT_LOG_MAX_AGE_MS;
-      for (const [other, entry] of Object.entries(log)) {
-        if (typeof entry?.at !== "number" || entry.at < oldest) delete log[other];
-      }
-      try {
-        localStorage.setItem(EDIT_LOG_STORAGE_KEY, JSON.stringify(log));
-      } catch {
-        // Storage full or unavailable: the host copy still wins ties.
-      }
+      (editLog ??= readEditLog())[key] = edit;
+      // Without the journal this log is the only record of the edit's time.
+      if (!journal) writeEditLog();
+      else editLogTimer ??= setTimeout(writeEditLog, EDIT_LOG_WRITE_DELAY_MS);
     },
   },
-  journal: createIndexedDbDraftJournal(),
+  journal,
   onError: (error) => console.warn("Could not save the draft to the host.", error),
+  settle: flushComposerTyping,
 });
+
+export const durableComposerDrafts: typeof durableDraftSync = {
+  ...durableDraftSync,
+  flush: () => {
+    // The last typed characters first, so the edit log written here has them.
+    flushComposerTyping();
+    flushEditLog();
+    return durableDraftSync.flush();
+  },
+};
 
 /**
  * Resolves once this window is connected to the host with read access, so a
@@ -219,6 +293,8 @@ function refreshOpenComposers(): void {
     });
   }
 }
+
+const recheckOpenComposers = createOpenComposerRecheck({ run: refreshOpenComposers });
 
 function openComposerInput(environmentId: string, key: ComposerDraftKey): RestoreInput | undefined {
   return openComposers.get(`${environmentId}\u0000${key}`);
@@ -364,8 +440,7 @@ export function useDurableThreadDraftRestore(target: ComposerThreadTarget): void
     const input = {
       target: durable,
       active: () => !signal.cancelled,
-      local: () =>
-        snapshotOfThreadDraft(useComposerDraftStore.getState().draftsByThreadKey[storeKey]),
+      local: () => snapshotOfThreadDraft(settledComposerDraftStore().draftsByThreadKey[storeKey]),
       apply: (snapshot: DurableDraftSnapshot) => {
         if (signal.cancelled) return;
         const store = useComposerDraftStore.getState();
@@ -419,7 +494,9 @@ export async function durableThreadDraftSentElsewhere(
   target: ComposerThreadTarget,
 ): Promise<"send" | "sent-elsewhere" | "edited"> {
   const storeKey = composerTargetKey(target);
-  const state = useComposerDraftStore.getState();
+  // Typing the editor still holds came before this check: it is part of what is sent,
+  // not an edit made while the host answered.
+  const state = settledComposerDraftStore();
   const before = state.draftsByThreadKey[storeKey];
   const durable = durableTargetForStoreKey(
     storeKey,
@@ -429,9 +506,7 @@ export async function durableThreadDraftSentElsewhere(
   if (!input) return "send";
   if (await durableComposerDrafts.sentElsewhere(input)) return "sent-elsewhere";
   // Typed while the host answered: the send's snapshot is older than the composer.
-  return useComposerDraftStore.getState().draftsByThreadKey[storeKey] === before
-    ? "send"
-    : "edited";
+  return settledComposerDraftStore().draftsByThreadKey[storeKey] === before ? "send" : "edited";
 }
 
 // ── Project coordinator composer ─────────────────────────────────────────
@@ -500,6 +575,8 @@ export function useDurableCoordinatorDraft(
         });
         const incoming = new Set(restored.map((attachment) => attachment.id));
         for (const replaced of composer.getSnapshot().attachments) {
+          // Each restored image owns a new URL, even when its upload ID survives.
+          if (replaced.type === "image") URL.revokeObjectURL(replaced.previewUrl);
           if (!incoming.has(replaced.id)) releaseDraftAttachment(replaced);
         }
         composer.setPrompt(snapshot.prompt);
@@ -539,8 +616,67 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   window.addEventListener("focusout", flush);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") flush();
-    else refreshOpenComposers();
+    else recheckOpenComposers();
   });
   // Back in front: a draft shown here may have been sent from another window or machine.
-  window.addEventListener("focus", refreshOpenComposers);
+  window.addEventListener("focus", () => {
+    recheckOpenComposers();
+  });
+}
+
+// A personal continuation snapshots the visible editor but never clears or transfers its
+// ownership. Keep both the topic key and the main assistant's project key on their host.
+export async function readContinuationDraft(ref: ScopedThreadRef, main: ProjectId | null) {
+  const key = main ? coordinatorKey(main) : asDraftKey("thread:" + ref.threadId);
+  if (!key || !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) {
+    throw new Error("Reconnect to the original conversation with permission to use it.");
+  }
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    commands.get,
+    {
+      environmentId: ref.environmentId,
+      input: { key, metadataOnly: true },
+    },
+    quiet,
+  );
+  if (result._tag !== "Success")
+    throw new Error("Open the original conversation and check its saved draft, then try again.");
+  const host = result.value.draft;
+  const store = settledComposerDraftStore();
+  const storeKey = composerTargetKey(ref);
+  const topic = main ? undefined : store.draftsByThreadKey[storeKey];
+  const composer = main ? getProjectCoordinatorComposer(ref.environmentId, main) : null;
+  const assistant = composer?.getSnapshot();
+  const attachments = assistant?.attachments ?? [...(topic?.images ?? []), ...(topic?.files ?? [])];
+  const pending = assistant
+    ? assistant.submitting ||
+      !!assistant.problem ||
+      !!assistant.preparing.length ||
+      !!composer?.outgoing.size
+    : !!store.backgroundSubmissionThreadKeys[storeKey] ||
+      pendingDraftWork.has(storeKey) ||
+      !!pendingSnapShotAnimationIdsForTarget(getPendingSnapShotAnimations(), ref).length;
+  const local: LocalDraft = {
+    prompt: assistant?.prompt ?? topic?.prompt ?? "",
+    attachments,
+    pending:
+      pending ||
+      attachments.some(({ id }) => {
+        const upload = readAttachmentUpload(id);
+        return (
+          !!upload && (upload.status !== "ready" || upload.environmentId !== ref.environmentId)
+        );
+      }),
+    hasLocalReferences: !!(
+      topic?.terminalContexts.length ||
+      topic?.threadContexts.length ||
+      topic?.reviewComments.length ||
+      topic?.previewAnnotations.length
+    ),
+    missingImage: !!topic?.persistedAttachments.some(
+      ({ id }) => !topic.images.some((image) => image.id === id),
+    ),
+  };
+  return { local, host };
 }

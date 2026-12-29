@@ -5,6 +5,7 @@
  * what they were asked to show, and a viewer that runs the real handshake.
  */
 import {
+  SCREEN_CONTROL_LOCK,
   decodeScreenShareFrame,
   SCREEN_SHARE_RECORD,
   SCREEN_SHARE_WIRE,
@@ -28,7 +29,14 @@ import {
   startScreenShareViewer,
 } from "@specweave-studio/shared/screenShareChannel";
 
-import type { HelperEvent, ScreenControlStart } from "./screenControl.logic.ts";
+import type {
+  HelperEvent,
+  ScreenControlStart,
+  ScreenControlGate,
+  ScreenControlConfig,
+  ScreenControlUnlockResult,
+  ScreenControlLockState,
+} from "./screenControl.logic.ts";
 import {
   ScreenShareSessions,
   type ScreenShareBannerView,
@@ -42,6 +50,7 @@ import { ScreenShareStore, type ScreenShareStoreIo } from "./ScreenShareStore.ts
 export const ENV = "env-target";
 export const SID = "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9";
 export const SID2 = "1f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9";
+export const SID3 = "2f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9";
 export const START = Date.parse("2026-11-25T12:00:00Z");
 export const encoder = new TextEncoder();
 export const decoder = new TextDecoder();
@@ -72,10 +81,12 @@ export const frame = (digest: string): ScreenShareGrab => ({
 });
 
 export function rig(options?: {
+  readonly stored?: ScreenShareStore;
   readonly enabled?: boolean;
   readonly supported?: boolean;
   /** 1519: the machine can be controlled (helper here, Accessibility on). */
   readonly control?: boolean;
+  readonly lockScreen?: boolean;
   /**
    * 1519: starts the helper another way, such as the real helper adapter with a fake process,
    * in place of the fake link below.
@@ -83,6 +94,10 @@ export function rig(options?: {
   readonly helper?: (
     events: Parameters<NonNullable<ScreenShareSessionDeps["control"]>["start"]>[0],
   ) => Promise<ScreenControlStart>;
+  /** 1884: whether Ask Persi holds the screen, as the main process's gate says. */
+  readonly viewerBusy?: () => boolean;
+  readonly admitViewer?: () => (() => void) | null;
+  readonly system?: ScreenShareSessionDeps["system"];
 }) {
   let now = START;
   const timers: Array<{ at: number; run: () => void; live: boolean }> = [];
@@ -108,11 +123,12 @@ export function rig(options?: {
     unseal: (bytes) => decoder.decode(bytes),
     now: () => now,
   };
-  const store = new ScreenShareStore(io);
+  const store = options?.stored ?? new ScreenShareStore(io);
   if (options?.enabled !== false) store.setEnabled(true);
 
   const events: Array<string> = [];
   const sent: Array<Uint8Array> = [];
+  const sentBySid = new Map<string, Array<Uint8Array>>();
   const closes: Array<{ sid: string; reason: string }> = [];
   const prompts: Array<ScreenSharePromptView> = [];
   const banners: Array<ScreenShareBannerView> = [];
@@ -131,6 +147,9 @@ export function rig(options?: {
     bannerVisible: false,
     /** 1519 security review: the banner's page said it is drawn with a working Stop. */
     bannerReady: true,
+    lockState: "unlocked" as "unlocked" | "locked" | "unknown",
+    /** Moves when looks under way are not to be sent: a lock, or a banner being drawn again. */
+    generation: 0,
     /** When set, also asked each time readiness is read (a test that flips it at a given read). */
     readyHook: null as (() => boolean) | null,
     /** When set, the next wait for a banner to be ready waits on this. */
@@ -150,6 +169,17 @@ export function rig(options?: {
     heldStart: null as Promise<void> | null,
     controlled: false,
     starts: 0,
+    configs: [] as ScreenControlConfig[],
+    onGate: null as ((gate: ScreenControlGate) => void) | null,
+    unlocks: [] as Uint8Array[],
+    result: { ok: false, reason: "still_locked" } as ScreenControlUnlockResult,
+    heldUnlock: null as Promise<ScreenControlUnlockResult> | null,
+    heldProbe: null as Promise<ScreenControlLockState | null> | null,
+    probes: 0,
+    relocks: 0,
+    leaves: 0,
+    orphans: 0,
+    helperGate3: options?.lockScreen === true,
     posted: [] as Array<ReadonlyArray<HelperEvent>>,
     keeps: 0,
     releases: [] as Array<{
@@ -171,6 +201,7 @@ export function rig(options?: {
     heldExit: null as Promise<void> | null,
     onBlocked: null as ((blocked: ScreenShareTypingBlock | null) => void) | null,
     onExit: null as (() => void) | null,
+    onStop: null as (() => void) | null,
     actions: [] as Array<ScreenShareAction>,
     /** The helper's ready line said it runs actions (false: one built before them). */
     helperActions: true,
@@ -200,9 +231,12 @@ export function rig(options?: {
         timer.live = false;
       };
     },
-    send: (_sid, payload) => {
+    send: (sid, payload) => {
       events.push(payload[0] === SCREEN_SHARE_WIRE.sealed ? "sealed" : "handshake");
       sent.push(payload);
+      const bucket = sentBySid.get(sid);
+      if (bucket === undefined) sentBySid.set(sid, [payload]);
+      else bucket.push(payload);
     },
     close: (sid, reason) => {
       events.push(`close:${reason}`);
@@ -240,6 +274,8 @@ export function rig(options?: {
       },
     },
     capture: {
+      lockState: () => state.lockState,
+      generation: () => state.generation,
       displays: () => state.displays,
       grab: (displayId, look) => {
         state.grabbed.push(displayId);
@@ -255,11 +291,15 @@ export function rig(options?: {
     changed: () => {
       published.push(sessions.status().busy);
     },
+    ...(options?.viewerBusy === undefined ? {} : { viewerBusy: options.viewerBusy }),
+    ...(options?.admitViewer === undefined ? {} : { admitViewer: options.admitViewer }),
+    ...(options?.system === undefined ? {} : { system: options.system }),
     ...(options?.control === undefined
       ? {}
       : {
           control: {
             list: "device_control",
+            lockScreen: options.lockScreen === true,
             status: () => {
               control.statusChecks += 1;
               return Promise.resolve(control.available ? null : control.blockedBy);
@@ -267,6 +307,7 @@ export function rig(options?: {
             start: async (events) => {
               control.starts += 1;
               control.onBlocked = events.onBlocked;
+              control.onGate = events.onGate ?? null;
               control.onExit = events.onExit;
               control.onApps = events.onApps ?? null;
               control.onActionDone = events.onActionDone ?? null;
@@ -279,6 +320,17 @@ export function rig(options?: {
                   kind: control.startResult,
                   ...(control.startExited === null ? {} : { exited: control.startExited }),
                 } as ScreenControlStart;
+              if (control.helperGate3) {
+                const locked = state.lockState === "locked";
+                events.onGate?.(
+                  locked
+                    ? SCREEN_CONTROL_LOCK.gate
+                    : state.lockState === "unknown"
+                      ? "locked"
+                      : null,
+                );
+                events.onBlocked(state.lockState === "unlocked" ? null : "locked");
+              }
               return {
                 kind: "ok",
                 link: {
@@ -302,8 +354,49 @@ export function rig(options?: {
                   stopTyping: () => {
                     control.typingStops += 1;
                   },
+                  // 1958: a helper from before gate 3 by default: no lock screen, no Unlock.
+                  lockScreen: control.helperGate3,
+                  configure: (config) => {
+                    control.configs.push(config);
+                  },
+                  unlock: (unlockRecord) => {
+                    control.unlocks.push(unlockRecord);
+                    unlockRecord.fill(0);
+                    if (control.heldUnlock) return control.heldUnlock;
+                    if (control.result.ok) state.lockState = "unlocked";
+                    return Promise.resolve(control.result);
+                  },
+                  relock: () => {
+                    control.relocks++;
+                    return Promise.resolve(true);
+                  },
+                  leaveUnlocked: () => {
+                    control.leaves++;
+                    return Promise.resolve(true);
+                  },
+                  lockState: () => {
+                    control.probes++;
+                    const held = control.heldProbe;
+                    control.heldProbe = null;
+                    return (
+                      held ??
+                      Promise.resolve(
+                        control.helperGate3
+                          ? {
+                              screenLocked:
+                                state.lockState === "unknown" ? null : state.lockState === "locked",
+                              lockScreen: state.lockState === "locked",
+                            }
+                          : null,
+                      )
+                    );
+                  },
+                  keepAlive: () => {
+                    control.keeps++;
+                  },
                   stop: () => {
                     control.stops += 1;
+                    control.onStop?.();
                     const held = control.heldExit;
                     control.heldExit = null;
                     return held ?? Promise.resolve();
@@ -320,6 +413,10 @@ export function rig(options?: {
             releaseOrphaned: (held) => {
               control.orphaned.push(held);
               return control.heldOrphanRelease ?? Promise.resolve(true);
+            },
+            relockOrphaned: () => {
+              control.orphans++;
+              return Promise.resolve(state.lockState === "locked");
             },
             controlled: (on) => {
               control.controlled = on;
@@ -350,6 +447,7 @@ export function rig(options?: {
     state,
     control,
     sent,
+    sentBySid,
     closes,
     prompts,
     banners,
@@ -375,13 +473,18 @@ export async function connect(
     readonly sid?: string;
     /** Whether the machine has this device on record as having typed its code. Default: as `knowsMachine`. */
     readonly onRecord?: boolean;
+    /** 2090: takeover token to embed in the signed proof. */
+    readonly takeOver?: string;
+    /** 2101: how long the server says the device's session still lasts. */
+    readonly sessionLeftMs?: number;
   },
 ) {
   const sid = options?.sid ?? SID;
   const knowsMachine = options?.knowsMachine ?? true;
   if (options?.onRecord ?? knowsMachine) r.store.rememberDevice(device.device.thumbprint);
-  const from = r.sent.length;
-  r.sessions.opened(sid, ENV, device.device);
+  const bucket = () => (r.sentBySid ? (r.sentBySid.get(sid) ?? []) : r.sent);
+  const from = bucket().length;
+  r.sessions.opened(sid, ENV, device.device, options?.sessionLeftMs);
   const start = startScreenShareViewer({ mode: "view", deviceJwk: device.jwk, knowsMachine });
   const wire = (type: number, body: Uint8Array) => new Uint8Array([type, ...body]);
   r.sessions.received(
@@ -389,7 +492,7 @@ export async function connect(
     wire(SCREEN_SHARE_WIRE.hello, encoder.encode(JSON.stringify(start.hello))),
   );
   await settle(r);
-  const challenge = r.sent[from];
+  const challenge = bucket()[from];
   if (challenge === undefined) return null;
   const answer = await answerScreenShareChallenge({
     start,
@@ -399,6 +502,7 @@ export async function connect(
     pinnedMachineKey: knowsMachine ? r.store.machineKey.publicKey : undefined,
     nowEpochSeconds: Math.floor(r.now() / 1000),
     sign: device.sign,
+    ...(options?.takeOver === undefined ? {} : { takeOver: options.takeOver }),
   });
   r.sessions.received(
     sid,
@@ -418,8 +522,9 @@ export async function connect(
   /** Opens everything the machine sent since the last call. */
   const drain = async () => {
     await settle(r);
-    for (; read < r.sent.length; read += 1) {
-      const record = await opener.open(r.sent[read]!.subarray(1));
+    const items = bucket();
+    for (; read < items.length; read += 1) {
+      const record = await opener.open(items[read]!.subarray(1));
       if (record.type === SCREEN_SHARE_RECORD.state)
         states.push(JSON.parse(decoder.decode(record.data)) as ScreenShareSessionState);
       else if (record.type === SCREEN_SHARE_RECORD.frame)
@@ -436,18 +541,32 @@ export async function connect(
       else throw new Error(`record ${record.type} a viewer does not read`);
     }
   };
-  const tell = async (type: number, body: unknown) => {
-    const record = await sealer.seal(type, encoder.encode(JSON.stringify(body)));
+  const tellBytes = async (type: number, bytes: Uint8Array<ArrayBuffer>) => {
+    const record = await sealer.seal(type, bytes);
     r.sessions.received(sid, wire(SCREEN_SHARE_WIRE.sealed, record));
     await drain();
   };
+  const tell = (type: number, body: unknown) =>
+    tellBytes(type, encoder.encode(JSON.stringify(body)));
   await drain();
-  return { code: answer.code, states, frames, controls, replies, typed, drain, tell, sealer, sid };
+  return {
+    code: answer.code,
+    states,
+    frames,
+    controls,
+    replies,
+    typed,
+    drain,
+    tell,
+    tellBytes,
+    sealer,
+    sid,
+  };
 }
 
 /** A viewer that already knows the machine, allowed once by a person who authenticated. */
-export async function live(r: Rig, device: Device) {
-  const viewer = (await connect(r, device))!;
+export async function live(r: Rig, device: Device, options?: Parameters<typeof connect>[2]) {
+  const viewer = (await connect(r, device, options))!;
   await r.sessions.answerPrompt(SID, "once");
   await viewer.drain();
   return viewer;

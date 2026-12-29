@@ -27,7 +27,7 @@ export function isPhoneConnectShown(): boolean {
 
 /**
  * "Your phone": three steps to reach this machine from an iPhone or an Android
- * phone through SpecWithCode Connect, worded from the live state. A browser
+ * phone through Persi Connect, worded from the live state. A browser
  * shows it too, with the state read from the machine. The page hands in the
  * setup it already read; alone, the card reads its own.
  */
@@ -36,7 +36,7 @@ export function PhoneConnectSettings({
   pairRow,
 }: {
   readonly setup?: MachineSetup | undefined;
-  /** The quiet row for pairing over the person's own network, drawn last in the card. */
+  /** The quiet row for connecting with a QR code, drawn last in the card. */
   readonly pairRow?: ReactNode;
 }) {
   const environmentId = usePrimaryEnvironmentId();

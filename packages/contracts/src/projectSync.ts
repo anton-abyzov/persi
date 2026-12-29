@@ -86,6 +86,20 @@ export const ProjectSyncRepositoryStatus = Schema.Struct({
    * version.
    */
   unread: Schema.optional(Schema.Boolean),
+  /**
+   * What follows is absent from a machine on an older version and for a checkout that was
+   * not read; a window then says less, never something else. All of it is local Git.
+   */
+  /** Changed and untracked files; `clean` is this being 0. */
+  uncommitted: Schema.optional(NonNegativeInt),
+  /** The branch's upstream on `origin` (`origin/main`), null when it has none there. */
+  upstream: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(300)))),
+  /** Commits the branch has that its upstream, as last fetched, lacks. Absent without one. */
+  ahead: Schema.optional(NonNegativeInt),
+  /** Commits the upstream, as last fetched, has that the branch lacks. Absent without one. */
+  behind: Schema.optional(NonNegativeInt),
+  /** Whether the checked-out branch is `origin`'s default one; absent when that is not known. */
+  defaultBranch: Schema.optional(Schema.Boolean),
 });
 export type ProjectSyncRepositoryStatus = typeof ProjectSyncRepositoryStatus.Type;
 

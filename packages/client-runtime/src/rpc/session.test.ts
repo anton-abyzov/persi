@@ -295,7 +295,11 @@ describe("RpcSessionFactory", () => {
       const socket = yield* awaitSocket(sockets);
 
       expect(socket.url).toBe(PREPARED.socketUrl);
+      const opening = yield* Effect.forkChild(session.opened!);
+      expect(opening.pollUnsafe()).toBeUndefined();
       socket.open();
+      yield* Fiber.join(opening);
+      expect(readyFiber.pollUnsafe()).toBeUndefined();
       yield* completeInitialConfig(socket);
       yield* Fiber.join(readyFiber);
 
@@ -551,6 +555,71 @@ describe("RpcSessionFactory", () => {
         expect(socket.sent.map((message) => decodeJson(message)).filter(isRpcRequest)).toHaveLength(
           1,
         );
+      }),
+    ),
+  );
+
+  it.effect("asks for the whole list once when a provider it could not read comes back", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory();
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        const provider = {
+          instanceId: "codex",
+          driver: "codex",
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-12-24T21:00:00.000Z",
+          models: [],
+          slashCommands: [{ name: "help" }],
+          skills: [],
+        };
+        const config = (status: string) => ({
+          ...ENCODED_SERVER_CONFIG,
+          providers: [{ ...provider, status }],
+        });
+        yield* completeInitialConfig(socket, config("a-status-from-later"));
+        yield* Fiber.join(readyFiber);
+        const subscriptions = () =>
+          socket.sent
+            .map((message) => decodeJson(message))
+            .filter(isRpcRequest)
+            .filter((request) => request.tag === WS_METHODS.subscribeServerConfig);
+        const send = (values: ReadonlyArray<unknown>) =>
+          Effect.gen(function* () {
+            const requestId = subscriptions().at(-1)!.id;
+            socket.serverMessage(encodeJson({ _tag: "Chunk", requestId, values }));
+            for (let step = 0; step < 20; step += 1) yield* Effect.yieldNow;
+          });
+        const comesBack = {
+          version: 1,
+          type: "providerStatusesPatched",
+          payload: {
+            order: ["codex"],
+            unchanged: [],
+            changed: [{ provider: { ...provider, slashCommands: [] }, kept: ["slashCommands"] }],
+          },
+        };
+
+        yield* send([comesBack]);
+        expect(subscriptions()).toHaveLength(2);
+        expect(subscriptions()[1]!.payload).toEqual({ providerStatusPatches: true });
+        // Still nothing this build can read, so asking a third time would not help.
+        yield* send([{ version: 1, type: "snapshot", config: config("a-status-from-later") }]);
+        yield* send([comesBack]);
+        expect(subscriptions()).toHaveLength(2);
+
+        yield* send([{ version: 1, type: "snapshot", config: config("ready") }]);
+        const current = yield* session.subscribeServerConfig({}).pipe(Stream.runHead);
+        expect(current).toMatchObject({
+          value: { config: { providers: [{ slashCommands: [{ name: "help" }] }] } },
+        });
       }),
     ),
   );
@@ -1257,25 +1326,6 @@ describe("RpcSessionFactory", () => {
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
-  it.effect("closes this machine's websocket when the session scope is released", () =>
-    Effect.gen(function* () {
-      const { factory, sockets } = yield* makeFactory();
-
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const session = yield* factory.connect(PREPARED, { thisMachine: true });
-          const readyFiber = yield* Effect.forkChild(session.ready);
-          const socket = yield* awaitSocket(sockets);
-          socket.open();
-          yield* completeInitialConfig(socket);
-          yield* Fiber.join(readyFiber);
-        }),
-      );
-
-      expect(sockets[0]?.readyState).toBe(TestWebSocket.CLOSED);
-    }),
-  );
-
   it.effect("reports when frames arrive from the server", () =>
     Effect.gen(function* () {
       const { factory, sockets } = yield* makeFactory();
@@ -1474,5 +1524,72 @@ describe("RpcSessionFactory", () => {
       });
       expect(sockets[0]?.readyState).toBe(TestWebSocket.CLOSED);
     }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "bounds buffered config updates for a stalled subscriber and replays latest state",
+    () =>
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory();
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        const request = yield* awaitRequest(socket, 0);
+        yield* completeInitialConfig(socket);
+        yield* Fiber.join(readyFiber);
+        const firstSeen = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const received: ServerConfigStreamEvent[] = [];
+        const fiber = yield* session.subscribeServerConfig({}).pipe(
+          Stream.runForEach((event) =>
+            Effect.gen(function* () {
+              received.push(event);
+              if (received.length === 1) {
+                yield* Deferred.succeed(firstSeen, undefined);
+                yield* Deferred.await(resume);
+              }
+            }),
+          ),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(firstSeen);
+        for (let i = 1; i <= 16; i++) {
+          socket.serverMessage(
+            encodeJson({
+              _tag: "Chunk",
+              requestId: request.id,
+              values: [{ version: 1, type: "providerStatuses", payload: { providers: [] } }],
+            }),
+          );
+        }
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: request.id,
+            values: [
+              {
+                version: 1,
+                type: "snapshot",
+                config: { ...ENCODED_SERVER_CONFIG, cwd: "/latest-after-stall" },
+              },
+            ],
+          }),
+        );
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(resume, undefined);
+        for (
+          let step = 0;
+          step < 20 &&
+          !received.some((e) => e.type === "snapshot" && e.config.cwd === "/latest-after-stall");
+          step++
+        )
+          yield* Effect.yieldNow;
+        yield* Fiber.interrupt(fiber);
+        expect(received.length).toBeLessThanOrEqual(6);
+        expect(
+          received.some((e) => e.type === "snapshot" && e.config.cwd === "/latest-after-stall"),
+        ).toBe(true);
+      }).pipe(Effect.scoped),
   );
 });

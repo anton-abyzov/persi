@@ -1,6 +1,7 @@
 import {
   type AuthPrincipal,
   AuthAdministrativeScopes,
+  AuthAccessWriteScope,
   AuthStandardClientScopes,
   type AuthEnvironmentScope,
   type AuthPairingLink,
@@ -239,11 +240,16 @@ export class PairingGrantStore extends Context.Service<
     readonly revokeByCreatorDevice: (
       key: string,
     ) => Effect.Effect<number, BootstrapCredentialInternalError>;
+    /** Revokes the unredeemed credentials bound to one DPoP key; answers how many. */
+    readonly revokeByProofKey: (
+      thumbprint: string,
+    ) => Effect.Effect<number, BootstrapCredentialInternalError>;
     /** What a usable credential would grant, without spending it. */
     readonly peek: (credential: string) => Effect.Effect<
       | {
           readonly subject: string;
           readonly coordinator: boolean;
+          readonly desktopOwnerEligible?: boolean;
         }
       | undefined,
       BootstrapCredentialInternalError
@@ -435,6 +441,21 @@ export const make = Effect.gen(function* () {
     return ids.length;
   });
 
+  const revokeByProofKey: PairingGrantStore["Service"]["revokeByProofKey"] = Effect.fn(
+    "PairingGrantStore.revokeByProofKey",
+  )(function* (thumbprint) {
+    const revokedAt = yield* DateTime.now;
+    const ids = yield* pairingLinks
+      .revokeByProofKeyThumbprint({ proofKeyThumbprint: thumbprint, revokedAt })
+      .pipe(
+        Effect.mapError(
+          (cause) => new PairingLinkRevokeError({ pairingLinkId: thumbprint, cause }),
+        ),
+      );
+    yield* Effect.forEach(ids, emitRemoved, { discard: true });
+    return ids.length;
+  });
+
   const issueOneTimeToken: PairingGrantStore["Service"]["issueOneTimeToken"] = Effect.fn(
     "PairingGrantStore.issueOneTimeToken",
   )(function* (input) {
@@ -535,6 +556,12 @@ export const make = Effect.gen(function* () {
       return {
         subject: matching.value.subject,
         coordinator: matching.value.principal?.kind === "coordinator",
+        desktopOwnerEligible:
+          matching.value.method === "one-time-token" &&
+          matching.value.subject === "one-time-token" &&
+          matching.value.principal?.kind === "device" &&
+          matching.value.creatorDevice == null &&
+          matching.value.scopes.includes(AuthAccessWriteScope),
       };
     },
   );
@@ -734,6 +761,7 @@ export const make = Effect.gen(function* () {
     },
     revoke,
     revokeByCreatorDevice,
+    revokeByProofKey,
     peek,
     consume,
   });

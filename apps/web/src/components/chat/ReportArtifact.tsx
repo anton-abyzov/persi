@@ -8,7 +8,7 @@ import {
   type ThreadId,
 } from "@specweave-studio/contracts";
 import { squashAtomCommandFailure } from "@specweave-studio/client-runtime/state/runtime";
-import { reportDocument } from "@specweave-studio/shared/reportDocument";
+import { reportBlockerMarkdown, reportDocument } from "@specweave-studio/shared/reportDocument";
 import {
   reportKey,
   reportSummary,
@@ -100,6 +100,34 @@ function SaveButton({ save, size }: { save: ReportSaveState; size: "xs" | "sm" }
 }
 
 /**
+ * True when the card's opening summary repeats the start of the Blockers
+ * section already rendered in full directly below the card.
+ */
+function summaryRepeatsBlocker(summary: string, blockerMarkdown: string): boolean {
+  const cleanSummary = summary.replace(/…$/, "").trim();
+  if (cleanSummary.length === 0) return false;
+  const normalize = (value: string) =>
+    value
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+      .replace(/[*_`]/g, "")
+      .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  const needle = normalize(cleanSummary);
+  if (needle.length === 0) return false;
+  const fullPlain = normalize(blockerMarkdown);
+  const withoutHeadings = normalize(
+    blockerMarkdown
+      .split("\n")
+      .filter((line) => !/^\s{0,3}#{1,6}\s+/.test(line))
+      .join("\n"),
+  );
+  return fullPlain.startsWith(needle) || withoutHeadings.startsWith(needle);
+}
+
+/**
  * A long report shown the way an artifact is: a card with its title,
  * opening lines and increment, which opens the whole report in a reader.
  */
@@ -126,13 +154,18 @@ export function ReportArtifactCard(props: {
   const tx = useTx();
   const [open, setOpen] = useState(false);
   const title = reportTitle(props.text, props.fallbackTitle);
-  const summary = reportSummary(props.text);
   const words = reportWordCount(props.text);
   const save = props.save;
   const layout = useMemo(
     () => (props.renderMarkdown ? reportDocument(props.text) : null),
     [props.renderMarkdown, props.text],
   );
+  const blockerMarkdown = useMemo(() => reportBlockerMarkdown(props.text), [props.text]);
+  const rawSummary = reportSummary(props.text);
+  const summary =
+    rawSummary && (!blockerMarkdown || !summaryRepeatsBlocker(rawSummary, blockerMarkdown))
+      ? rawSummary
+      : "";
 
   return (
     <>
@@ -181,6 +214,17 @@ export function ReportArtifactCard(props: {
           ) : null}
         </div>
       </div>
+      {blockerMarkdown ? (
+        <div className="mt-2.5 min-w-0" data-report-blockers="true">
+          {props.renderMarkdown ? (
+            props.renderMarkdown(blockerMarkdown)
+          ) : (
+            <p className="break-words whitespace-pre-wrap text-foreground text-sm leading-relaxed">
+              {blockerMarkdown}
+            </p>
+          )}
+        </div>
+      ) : null}
       <ReportReader
         open={open}
         onOpenChange={setOpen}

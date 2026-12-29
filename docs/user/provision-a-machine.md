@@ -1,7 +1,7 @@
 # Provision a machine
 
 You just bought a mini PC or rented a VPS and want it to run workers. Provisioning
-installs everything a worker needs, at the versions your SpecWithCode release
+installs everything a worker needs, at the versions your Persi release
 pins, and tells you what is left for you to do. Run it again at any time: it only
 changes what is missing or older, and never downgrades anything.
 
@@ -13,8 +13,8 @@ It installs or checks:
 | GitHub CLI (`gh`)          | The pinned release, checked against its published SHA-256        |
 | Node.js 22                 | The pinned 22.x build, checked against its published SHA-256     |
 | Claude Code, Codex         | The pinned versions                                              |
-| Tailscale (optional)       | Skipped when SpecWithCode Connect already reaches the machine    |
-| SpecWithCode server        | This release, checked against the release's `SHA256SUMS`         |
+| Tailscale (optional)       | Skipped when Persi already reaches the machine                   |
+| Persi server               | This release, checked against the release's `SHA256SUMS`         |
 | Background service         | systemd user service (Linux) or launch agent (Mac)               |
 | Agent commands on the PATH | The service can start `claude`, `codex`, `gh` and `git`          |
 | Service runs after logout  | `loginctl enable-linger` (Linux, needs root once)                |
@@ -22,7 +22,7 @@ It installs or checks:
 
 It never:
 
-- turns on **Allow workers** for the machine;
+- lets another machine start work there;
 - signs in to anything, or copies sign-ins from another machine;
 - turns on billing or attaches Ubuntu Pro or any other subscription;
 - asks for, stores or logs a root password;
@@ -34,7 +34,7 @@ command.
 ## Tailscale is optional
 
 Your other devices reach a machine linked to
-[SpecWithCode Connect](./remote-access.md#specwithcode-connect) without
+[Persi](./remote-access.md#remote-access-through-persi) without
 Tailscale. On such a machine, provisioning skips a missing Tailscale and shows it
 as **Not needed**. On a machine without Connect, it installs Tailscale so the
 machine has a way to be reached. An installed Tailscale is always checked and
@@ -63,24 +63,34 @@ x64 PC joins as a worker through the desktop app instead ([Add a machine](./add-
    then `sudo tailscale up --operator="$(id -un)"`) and use
    `ssh you@its-tailscale-name`. Keep host-key checking on; accept its key once after comparing
    the fingerprint shown on the machine's console.
-3. **Install SpecWithCode and join** with the one-line installer from
+3. **Install Persi and join.** A saved OpenAI key is copied without asking: if the
+   new machine already runs Persi and holds an OpenAI key for live voice, your main
+   machine can copy it once you add the line. A newer key or removal there also
+   replaces or deletes your main machine's own key. If either machine has ever held
+   such a key, first read
+   [what pairing does to it](./add-a-machine.md#the-openai-key-for-live-voice).
+
+   Then use the one-line installer from
    [Add a machine](./add-a-machine.md#with-the-one-line-installer). It
    verifies the release archive, starts the service and prints the
    `swc-machine-` line. Add that line on your main machine under **Settings >
-   Connections > Add a machine**.
+   Machines > Another account, or no Connect > Add a machine**.
+
 4. **Provision.** Either:
    - on your main machine, open **Settings > Machines**, find the machine
-     under **Your private machines** and press **Provision**; or
-   - on the machine itself, run `specwithcode provision`.
+     under **Other machines**, open **Set up and repair** on its card
+     and press **Install tools**; or
+   - on the machine itself, run `persi provision`.
 5. **Do your steps** from the readback: run the root line if there is one, sign
-   in to the provider CLIs, then turn on **Allow workers**.
+   in to the provider CLIs, then choose **Set up…** and **Allow** on the
+   machine's card on your main machine.
 
-## The Provision button
+## The Install tools button
 
-The button appears on a machine row when that machine's server is new enough to
-provision itself, and only for a browser allowed to maintain that machine. It
-opens a sheet that first checks the machine and shows, for every item, what is
-installed and what would change (`18.19.1 → 22.20.0`). **Provision \<machine\>**
+The button appears in **Set up and repair** on a machine's card when that machine's
+server is new enough to provision itself, and only for a browser allowed to
+maintain that machine. It opens a sheet that first checks the machine and shows,
+for every item, what is installed and what would change (`18.19.1 → 22.20.0`). **Provision \<machine\>**
 then runs on that machine through its own server, streaming each step and its
 log. From the button, provisioning never restarts that machine's server, so the
 connection stays up; it finishes with the readback:
@@ -93,13 +103,14 @@ connection stays up; it finishes with the readback:
 ## The command
 
 ```bash
-specwithcode provision --dry-run   # the plan; changes nothing
-specwithcode provision             # install and verify
-specwithcode provision --resume    # continue a run that did not finish
-specwithcode provision --json      # the readback as one JSON object
+persi provision --dry-run   # the plan; changes nothing
+persi provision             # install and verify
+persi provision --resume    # continue a run that did not finish
+persi provision --json      # the readback as one JSON object
 ```
 
-`specweave-studio provision` is the same command under the old name.
+`specwithcode provision` and `specweave-studio provision` are the same command
+under older names.
 
 | Option              | What it does                                                                      |
 | ------------------- | --------------------------------------------------------------------------------- |
@@ -109,7 +120,7 @@ specwithcode provision --json      # the readback as one JSON object
 | `--server-version`  | Install or verify that server version instead of this release (newer is kept)     |
 | `--standalone`      | On a Mac with the desktop app, set up a command-line server and service beside it |
 | `--restart-service` | Restart the service to apply a PATH change, only when it runs no threads          |
-| `--with-tailscale`  | Install Tailscale even when SpecWithCode Connect already reaches this machine     |
+| `--with-tailscale`  | Install Tailscale even when Persi already reaches this machine                    |
 | `--no-tailscale`    | Never install Tailscale; an installed one is still checked                        |
 
 Exit codes: `0` provisioned (your steps may remain), `1` a step failed, `3`
@@ -126,7 +137,7 @@ again (or press **Retry**):
 ```bash
 less ~/.specwithcode/provision/root-steps.sh
 sudo sh ~/.specwithcode/provision/root-steps.sh
-specwithcode provision --resume
+persi provision --resume
 ```
 
 If your user has passwordless `sudo`, provisioning runs these steps itself.
@@ -141,7 +152,7 @@ installed version alone.
 ## Known limits
 
 - Install the server from a real login session (SSH or the console). `sudo -iu
-other-user` has no user systemd session, so the service cannot be installed
+  other-user` has no user systemd session, so the service cannot be installed
   that way.
 - On Linux, `~/.local/bin/specwithcode service install` run by hand can fail
   with "user manager unavailable", because the launcher clears the environment.

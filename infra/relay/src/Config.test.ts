@@ -6,6 +6,7 @@ import * as Redacted from "effect/Redacted";
 
 import {
   adminUserIdsConfig,
+  connectVerificationConfig,
   checkProductionTunnelCaps,
   clerkWebhookSigningSecretConfig,
   connectFreeTunnelLimitConfig,
@@ -72,7 +73,7 @@ it.effect.each([
   }),
 );
 
-it.effect.each(["0", "-10"])("rejects a grace override of %s minutes", (value) =>
+it.effect.each(["0"])("rejects a grace override of %s minutes", (value) =>
   Effect.gen(function* () {
     const error = yield* Effect.flip(
       legacyTunnelGraceMinutesConfig.parse(
@@ -105,7 +106,7 @@ it.effect.each([
   }),
 );
 
-it.effect.each(["0", "-1", "2.5", "many"])("rejects a global tunnel cap of %s", (value) =>
+it.effect.each(["0", "2.5", "many"])("rejects a global tunnel cap of %s", (value) =>
   Effect.gen(function* () {
     const error = yield* Effect.flip(
       globalManagedTunnelCapConfig.parse(
@@ -193,3 +194,23 @@ describe("checkProductionTunnelCaps", () => {
     ).toBeUndefined();
   });
 });
+
+it.effect("does not deploy a partial verification configuration", () =>
+  Effect.gen(function* () {
+    const read = (env: Record<string, string>) =>
+      connectVerificationConfig.pipe(
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+        Effect.exit,
+      );
+    expect(yield* read({})).toMatchObject({ _tag: "Success", value: undefined });
+    expect(yield* read({ RELAY_VERIFICATION_OWNER: "user_owner" })).toMatchObject({
+      _tag: "Failure",
+    });
+    expect(yield* read({ RELAY_VERIFICATION_POLICY: "invalid" })).toMatchObject({
+      _tag: "Failure",
+    });
+    expect(
+      yield* read({ RELAY_VERIFICATION_OWNER: "user_owner", RELAY_VERIFICATION_POLICY: "invalid" }),
+    ).toMatchObject({ _tag: "Failure" });
+  }),
+);

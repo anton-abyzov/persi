@@ -54,6 +54,8 @@ import { findSecretLocations, secretPatternMatcher } from "./secretLocations.ts"
 import { liveSecretFiles, readSecretBytes, type SecretRoots } from "./sourceSecrets.ts";
 import {
   type SecretApproval,
+  SECRET_NOT_APPROVED,
+  SECRETS_CHANGED,
   SecretStepError,
   selectSecretFiles,
   SentSecretsLedger,
@@ -160,6 +162,8 @@ export interface SourceOperationRecord {
   readonly secrets?: SecretApproval | null;
   /** The project's "Secret files" setting when the copy was offered. */
   readonly secretPatterns?: ReadonlyArray<string>;
+  /** The project does not trust its checkout's agent settings; hello tells the destination. */
+  readonly untrustedCheckout?: true;
   /** The reviewed change list a coordinator move went ahead with. */
   readonly acceptedDrift?: {
     readonly digest: string;
@@ -219,6 +223,15 @@ interface Hooks {
   readonly home?: () => string;
 }
 
+interface SecretsRequest {
+  readonly operationId: string;
+  readonly paths: ReadonlyArray<string>;
+  readonly destinationLabel: string;
+  readonly sealTo?: string;
+  /** From `secretsTicket`, when the request waited on something before this call. */
+  readonly ticket?: number;
+}
+
 interface ChunkPlace {
   readonly path: string;
   readonly offset: number;
@@ -245,8 +258,8 @@ interface Loaded {
   building: Promise<void> | null;
   /** Stops the running scan or build; a cancel or release aborts it. */
   stop: AbortController | null;
-  /** A cancel or release is waiting for the running scan or build to stop. */
-  stopRequested: boolean;
+  /** Cancels and releases asked for and not settled yet; two can overlap. */
+  stops: number;
   /** When `scan` was measured, on this service's clock. */
   scannedAt: number;
   readers: Set<Promise<void>>;
@@ -256,6 +269,8 @@ interface Loaded {
   pulledAt: number;
   terminalUpdate: Promise<void>;
   saving: Promise<void>;
+  /** The ticket of the newest secrets request that took effect; an older one never lands after it. */
+  secretsTicket: number;
 }
 
 /** How long `close` lets running chunk reads and transitions finish. */
@@ -292,6 +307,14 @@ function persistsAfterClose(patch: Partial<SourceOperationRecord>): boolean {
   );
 }
 
+/** Keeps `work` in `set` until it settles. */
+function tracked<T>(set: Set<Promise<unknown>>, work: Promise<T>): Promise<T> {
+  set.add(work);
+  const settled = () => void set.delete(work);
+  work.then(settled, settled);
+  return work;
+}
+
 const closedStop = (cause: unknown) =>
   cause instanceof SourceTransferError && cause.code === "closed";
 
@@ -304,12 +327,13 @@ const newLoaded = (record: SourceOperationRecord): Loaded => ({
   capturedIndex: null,
   building: null,
   stop: null,
-  stopRequested: false,
+  stops: 0,
   scannedAt: 0,
   readers: new Set(),
   pulledAt: Number.NEGATIVE_INFINITY,
   terminalUpdate: Promise.resolve(),
   saving: Promise.resolve(),
+  secretsTicket: 0,
 });
 
 /**
@@ -328,6 +352,9 @@ export class SourceTransfers {
   private readonly operations = new Map<string, Loaded>();
   private readonly now: () => number;
   private closed = false;
+  private secretsTickets = 0;
+  /** Withdrawals not on disk yet, and cancels still reading their copy; `close` waits for them. */
+  private readonly withdrawals = new Set<Promise<unknown>>();
 
   readonly stateRoot: string;
   readonly sentSecrets: SentSecretsLedger;
@@ -423,7 +450,7 @@ export class SourceTransfers {
         );
       },
       lanDeny: async (operationId, denial) => {
-        const loaded = await need(operationId);
+        const loaded = await tracked(this.withdrawals, need(operationId));
         await this.stopping(loaded, async () => {
           if (loaded.building) await loaded.building;
           if (!TERMINAL.has(loaded.record.state))
@@ -469,9 +496,17 @@ export class SourceTransfers {
           : null;
       }),
     );
-    clearTimeout(timer);
     this.closed = true;
-    await Promise.all(loaded.map((item) => item.saving));
+    // One may still be reading its copy's record: a restart must not serve what it took back.
+    await Promise.allSettled(this.withdrawals);
+    // Read now, not above: a request may have loaded another copy while this waited.
+    const latest = [...this.operations.values()];
+    await Promise.race([
+      Promise.all(latest.map((item) => (item.building ? undefined : item.terminalUpdate))),
+      bound,
+    ]);
+    clearTimeout(timer);
+    await Promise.all(latest.map((item) => item.saving));
     return pending.filter((item): item is PendingAtClose => item !== null);
   }
 
@@ -510,15 +545,19 @@ export class SourceTransfers {
       patch = { snapshotCleanupPending: true, ...patch };
     loaded.record = { ...loaded.record, ...patch };
     if (this.closed && !durable && !persistsAfterClose(patch)) return;
-    const record = loaded.record;
-    const saved = loaded.saving.then(() =>
-      writeJson(NodePath.join(this.directory(record.operationId), "operation.json"), record),
-    );
+    const { operationId } = loaded.record;
+    // The record as it stands when its turn comes, so a queued write never brings back
+    // what a later change took away.
+    const saved = loaded.saving.then(() => writeJson(this.recordFile(operationId), loaded.record));
     loaded.saving = saved.catch(() => undefined);
     await saved;
     // The end state or the denial is on disk first; only then do the generation's sockets close.
     if ((patch.state !== undefined && TERMINAL.has(patch.state)) || patch.grant?.revokedAt)
-      this.lan?.ended(record.operationId, "terminal");
+      this.lan?.ended(operationId, "terminal");
+  }
+
+  private recordFile(operationId: string) {
+    return NodePath.join(this.directory(operationId), "operation.json");
   }
 
   private async load(operationId: string): Promise<Loaded | null> {
@@ -559,6 +598,7 @@ export class SourceTransfers {
     readonly secretPatterns?: ReadonlyArray<string> | undefined;
     readonly device?: { readonly key: string; readonly approval: string } | undefined;
     readonly lanPurpose?: FolderCopyLanPurpose | undefined;
+    readonly untrustedCheckout?: boolean | undefined;
   }): Promise<{ readonly token: string; readonly record: SourceOperationRecord }> {
     this.assertOpen();
     const folder = await NodeFSP.realpath(input.folder);
@@ -594,6 +634,8 @@ export class SourceTransfers {
       await this.save(existing, {
         grant: { ...minted.record, issuedAt: existing.record.grant.issuedAt },
         ...(device === undefined ? {} : { device }),
+        // Likewise the untrusted mark: a retry adds it, never drops it.
+        ...(input.untrustedCheckout === true ? { untrustedCheckout: true as const } : {}),
       });
       return { token: minted.token, record: existing.record };
     }
@@ -620,6 +662,7 @@ export class SourceTransfers {
       ...(lanPurpose === undefined ? {} : { lanPurpose }),
       ...(rootIdentity === null ? {} : { lan: { generation: 0, issued: [], rootIdentity } }),
       ...(input.secretPatterns?.length ? { secretPatterns: [...input.secretPatterns] } : {}),
+      ...(input.untrustedCheckout === true ? { untrustedCheckout: true as const } : {}),
     });
     this.operations.set(input.operationId, loaded);
     await this.save(loaded, {});
@@ -634,7 +677,7 @@ export class SourceTransfers {
   private async scan(loaded: Loaded): Promise<void> {
     const stop = new AbortController();
     loaded.stop = stop;
-    if (loaded.stopRequested) stop.abort();
+    if (loaded.stops > 0) stop.abort();
     try {
       const scanned = await scanFolder(loaded.record.folder, {
         shouldStop: () => this.closed || stop.signal.aborted,
@@ -718,18 +761,35 @@ export class SourceTransfers {
     loaded: Loaded,
     change: () => Promise<SourceOperationRecord>,
   ): Promise<SourceOperationRecord> {
-    loaded.stopRequested = true;
+    loaded.stops += 1;
     loaded.stop?.abort();
+    const removed = this.withdrawForStop(loaded);
     try {
       return await this.transition(loaded, change);
     } finally {
-      loaded.stopRequested = false;
-      if (!this.closed && !loaded.building) {
+      await removed;
+      loaded.stops -= 1;
+      if (!this.closed && !loaded.building && loaded.stops === 0) {
         if (loaded.record.state === "scanning") loaded.building = this.scan(loaded);
         else if (loaded.record.state === "building" && loaded.record.selection)
           loaded.building = this.build(loaded, new Set(loaded.record.selection));
       }
     }
+  }
+
+  /**
+   * Asking for a cancel or release takes the secrets back at once, in memory and on disk:
+   * the stop itself may wait for a build or the coordinator, fail, or be cut off by a
+   * shutdown. An approval still being saved is overtaken, as by any withdrawal.
+   */
+  private async withdrawForStop(loaded: Loaded) {
+    if (TERMINAL.has(loaded.record.state)) return;
+    loaded.secretsTicket = this.secretsTicket();
+    if (!loaded.record.secrets) return;
+    // A failed write is left to the stop's own save, which reports it.
+    await tracked(this.withdrawals, this.save(loaded, { secrets: null }, true)).catch(
+      () => undefined,
+    );
   }
 
   async checkScan(operationId: string): Promise<SourceOperationRecord | null> {
@@ -837,6 +897,8 @@ export class SourceTransfers {
       mode: loaded.record.mode,
       state: loaded.record.state,
       expiresAt: transferGrantExpiresAt(loaded.record.grant),
+      // Older destinations ignore it; a newer one marks its copy untrusted.
+      ...(loaded.record.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
     };
   }
 
@@ -872,7 +934,7 @@ export class SourceTransfers {
         return loaded.record;
       }
       if (loaded.building) await loaded.building;
-      if (loaded.stopRequested) throw new SourceTransferError(409, "stopping");
+      if (loaded.stops > 0) throw new SourceTransferError(409, "stopping");
       if (loaded.record.state !== "scanned" && loaded.record.state !== "scanning")
         throw new SourceTransferError(409, loaded.record.state);
       // The classes approved for this copy are frozen here, with its first selection.
@@ -904,7 +966,7 @@ export class SourceTransfers {
     this.lan?.ended(loaded.record.operationId, "manifest_changed");
     const stop = new AbortController();
     loaded.stop = stop;
-    if (loaded.stopRequested) stop.abort();
+    if (loaded.stops > 0) stop.abort();
     const shouldStop = () => this.closed || stop.signal.aborted;
     const checkStop = () => {
       if (stop.signal.aborted) throw new FolderScanError("stopped");
@@ -1487,22 +1549,43 @@ export class SourceTransfers {
   }
 
   /**
+   * This request's place among the secrets requests, taken before it waits on anything.
+   * In memory only: a restart ends every request that holds one.
+   */
+  secretsTicket(): number {
+    this.secretsTickets += 1;
+    return this.secretsTickets;
+  }
+
+  /**
    * Records the secret files the person ticked for this destination. Only files
    * the scan classified as secret can be listed; an empty list withdraws them.
    * With `sealTo` (the destination machine's receiving key) the files are served
    * only sealed to it; without it they are served as they are.
+   *
+   * The last request made wins, not the last one to finish: an approval that waited for
+   * the destination's key or the disk is refused once a later withdrawal or list landed.
    */
-  async approveSecrets(input: {
-    readonly operationId: string;
-    readonly paths: ReadonlyArray<string>;
-    readonly destinationLabel: string;
-    readonly sealTo?: string;
-  }): Promise<SourceOperationRecord> {
+  approveSecrets(input: SecretsRequest): Promise<SourceOperationRecord> {
+    const result = this.stageSecrets(input, input.ticket ?? this.secretsTicket());
+    return input.paths.length === 0 ? tracked(this.withdrawals, result) : result;
+  }
+
+  private async stageSecrets(
+    input: SecretsRequest,
+    ticket: number,
+  ): Promise<SourceOperationRecord> {
     // A list accepted while the service stops is never written: refuse it instead.
     this.assertOpen();
     const loaded = await this.load(input.operationId);
     if (!loaded) throw new SourceTransferError(404, "not_found");
     if (TERMINAL.has(loaded.record.state)) throw new SourceTransferError(409, loaded.record.state);
+    // A withdrawal waits for nothing, and reaches the disk even while the service stops.
+    if (input.paths.length === 0) {
+      this.landSecrets(loaded, ticket);
+      await this.save(loaded, { secrets: null }, true);
+      return loaded.record;
+    }
     if (!loaded.record.summary) throw new SourceTransferError(409, "scanning");
     // A key that cannot seal is refused here, not when the first file is pulled.
     if (input.sealTo !== undefined && !sealsTo(input.sealTo))
@@ -1521,18 +1604,69 @@ export class SourceTransfers {
         throw new SourceTransferError(400, cause.code, cause.message);
       throw cause;
     }
-    await this.save(loaded, {
-      secrets:
-        files.length === 0
-          ? null
-          : {
-              files,
-              approvedAt: this.now(),
-              destinationLabel: input.destinationLabel.slice(0, 200),
-              ...(input.sealTo !== undefined ? { sealTo: input.sealTo } : {}),
-            },
+    const secrets: SecretApproval = {
+      files,
+      approvedAt: this.now(),
+      destinationLabel: input.destinationLabel.slice(0, 200),
+      ...(input.sealTo !== undefined ? { sealTo: input.sealTo } : {}),
+    };
+    // Checked again after the disk reads above, in the same step.
+    const stillOpen = () => {
+      this.assertOpen();
+      if (TERMINAL.has(loaded.record.state))
+        throw new SourceTransferError(409, loaded.record.state);
+      if (loaded.stops > 0)
+        throw new SourceTransferError(
+          409,
+          SECRETS_CHANGED,
+          "This copy is being stopped, so its secret files were not set.",
+        );
+      this.landSecrets(loaded, ticket);
+    };
+    stillOpen();
+    // What the new list leaves out, or seals another way, stops at once, also on disk.
+    const held = loaded.record.secrets;
+    if (held) {
+      const kept =
+        held.sealTo === secrets.sealTo
+          ? held.files.filter((file) => input.paths.includes(file.path))
+          : [];
+      if (kept.length < held.files.length)
+        await this.save(
+          loaded,
+          { secrets: kept.length > 0 ? { ...held, files: kept } : null },
+          true,
+        );
+    }
+    // On disk first, and only then served: the window hears of a failed save as a refusal.
+    const saved = loaded.saving.then(async () => {
+      stillOpen();
+      await writeJson(this.recordFile(input.operationId), { ...loaded.record, secrets });
+      try {
+        if (TERMINAL.has(loaded.record.state))
+          throw new SourceTransferError(409, loaded.record.state);
+        this.landSecrets(loaded, ticket);
+      } catch (cause) {
+        // Overtaken or ended during the write: never served, so not left on disk either.
+        await writeJson(this.recordFile(input.operationId), loaded.record);
+        throw cause;
+      }
+      loaded.record = { ...loaded.record, secrets };
     });
+    loaded.saving = saved.catch(() => undefined);
+    await saved;
     return loaded.record;
+  }
+
+  /** Refuses a secrets request that a later one already overtook; otherwise it is the newest. */
+  private landSecrets(loaded: Loaded, ticket: number) {
+    if (ticket < loaded.secretsTicket)
+      throw new SourceTransferError(
+        409,
+        SECRETS_CHANGED,
+        "The secret files for this copy changed while they were being set, so this list was not used. Review them and try again.",
+      );
+    loaded.secretsTicket = ticket;
   }
 
   /** Where this copy's secret files are read: the folder, and the home for `~/` files. */
@@ -1567,15 +1701,33 @@ export class SourceTransfers {
   }
 
   /**
+   * The approval that lets this file go now. Everything is read afresh, so call it again
+   * after any wait: a cancel, a revoked or expired grant, a withdrawal or a new approval
+   * with other sealing than `before` refuses the file.
+   */
+  private approvedSecret(loaded: Loaded, path: string, before?: SecretApproval): SecretApproval {
+    const { state, grant, secrets } = loaded.record;
+    if (TERMINAL.has(state)) throw new SourceTransferError(409, state);
+    if (grant.revokedAt !== null || this.now() >= transferGrantExpiresAt(grant))
+      throw new SourceTransferError(401, "unauthorized");
+    if (
+      !secrets?.files.some((file) => file.path === path) ||
+      (before !== undefined && secrets.sealTo !== before.sealTo)
+    )
+      throw new SourceTransferError(403, SECRET_NOT_APPROVED);
+    return secrets;
+  }
+
+  /**
    * One approved secret file, read without following links: its bytes, or ciphertext
    * sealed to the destination's receiving key when the approval names one. Each file
-   * served is recorded in the sent-secrets ledger (path and size, never content).
+   * served is recorded in the sent-secrets ledger (path and size, never content); a file
+   * refused after that record stays listed, so the ledger never misses one that left.
    */
   async secretFile(loaded: Loaded, path: string): Promise<ServedSecret> {
-    if (TERMINAL.has(loaded.record.state)) throw new SourceTransferError(409, loaded.record.state);
-    const approved = loaded.record.secrets?.files.find((file) => file.path === path);
-    if (!approved) throw new SourceTransferError(403, "not_approved");
+    const approval = this.approvedSecret(loaded, path);
     const bytes = await readSecretBytes(this.secretRoots(loaded.record), path);
+    this.approvedSecret(loaded, path, approval);
     if (!bytes) throw new SourceTransferError(409, "changed");
     // The drift check compares the live secret with these bytes before a move.
     await recordServedSecret(servedSecretsFile(this.directory(loaded.record.operationId)), {
@@ -1586,13 +1738,18 @@ export class SourceTransfers {
     await this.sentSecrets.record({
       operationId: loaded.record.operationId,
       destinationEnvironmentId: loaded.record.destinationEnvironmentId,
-      destinationLabel: loaded.record.secrets?.destinationLabel ?? "",
+      destinationLabel: approval.destinationLabel,
       folder: loaded.record.folder,
       path,
       size: bytes.byteLength,
       sentAt: new Date(this.now()).toISOString(),
     });
-    const sealTo = loaded.record.secrets?.sealTo;
+    // Team rules and the offering device's approval, as they stand now; unreadable sends nothing.
+    const refused = (await this.hooks.authority?.(loaded.record)) ?? null;
+    if (refused !== null) throw new SourceTransferError(refused.status, refused.code);
+    // The last word, with no wait between it and the answer. Keep it that way: the sealing
+    // comes from this approval, never from a record a withdrawal could have emptied.
+    const { sealTo } = this.approvedSecret(loaded, path, approval);
     return sealTo === undefined
       ? { bytes, sealed: false }
       : { bytes: new Uint8Array(Buffer.from(seal(bytes, sealTo), "utf8")), sealed: true };
@@ -1673,7 +1830,9 @@ export class SourceTransfers {
 
   /** The person cancelled on the source. Refused once the destination committed. */
   async cancel(operationId: string, reason: string): Promise<SourceOperationRecord> {
-    const loaded = await this.load(operationId);
+    // One asked for after the service stopped would be lost: say so instead.
+    this.assertOpen();
+    const loaded = await tracked(this.withdrawals, this.load(operationId));
     if (!loaded) throw new SourceTransferError(404, "not_found");
     return this.stopping(loaded, async () => {
       if (loaded.building) await loaded.building;
@@ -1719,8 +1878,7 @@ export class SourceTransfers {
           if (record.snapshotCleanupPending && !cached?.readers.size) await this.read(operationId);
           continue;
         }
-        if (cached && (cached.building || cached.readers.size > 0 || cached.stopRequested))
-          continue;
+        if (cached && (cached.building || cached.readers.size > 0 || cached.stops > 0)) continue;
         if (record.grant.revokedAt !== null || this.now() < transferGrantExpiresAt(record.grant))
           continue;
         // Not load(): an expired scan or build is not restarted only to be cancelled.

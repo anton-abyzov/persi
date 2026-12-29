@@ -1,9 +1,11 @@
 import SwiftUI
 
 /// The message composer: a glass capsule with attach, a growing text field, mic
-/// and send. While a run is active and the field is empty, send becomes stop;
-/// typing turns it back into send, which queues the message. A suggested next
-/// prompt shows as a chip above it while the field is empty and idle.
+/// and send. With nothing to send the mic is the main control, where send
+/// sits once there is text. While a run is active and the field is empty,
+/// that place holds stop; typing turns it into send, which queues the message.
+/// A suggested next prompt shows as a chip above it while the field is empty
+/// and idle.
 public struct ComposerBar: View {
   @Binding var text: String
   let selection: Binding<TextSelection?>?
@@ -13,15 +15,20 @@ public struct ComposerBar: View {
   let hasAttachments: Bool
   let suggestion: String?
   let focus: FocusState<Bool>.Binding?
+  let hardwareKeyboard: Bool
   let onSend: () -> Void
   let onStop: (() -> Void)?
   let onAttach: (() -> Void)?
   let onMic: (() -> Void)?
   let isDictating: Bool
   private var attachmentControl: AnyView?
+  private var talk: (isTalking: Bool, action: () -> Void)?
   let onAcceptSuggestion: ((String) -> Void)?
 
   @FocusState private var ownFocus: Bool
+  /// Dictation began with the mic as the main control. It stays there until
+  /// dictation stops, so the button to stop it never moves under the finger.
+  @State private var micHeld = false
   @Environment(\.verticalSizeClass) private var verticalSizeClass
 
   /// - Parameters:
@@ -33,6 +40,8 @@ public struct ComposerBar: View {
   ///   - hasAttachments: Something to send even with no text.
   ///   - suggestion: A predicted next prompt, offered while the field is empty.
   ///   - focus: Lets the caller move focus into the field.
+  ///   - hardwareKeyboard: One is attached, so focusing the field raises no
+  ///     software keyboard.
   ///   - onStop: Hides the stop button when nil.
   ///   - onAttach: Hides the attach button when nil.
   ///   - onMic: Hides the mic button when nil.
@@ -48,6 +57,7 @@ public struct ComposerBar: View {
     hasAttachments: Bool = false,
     suggestion: String? = nil,
     focus: FocusState<Bool>.Binding? = nil,
+    hardwareKeyboard: Bool = false,
     onSend: @escaping () -> Void,
     onStop: (() -> Void)? = nil,
     onAttach: (() -> Void)? = nil,
@@ -63,6 +73,7 @@ public struct ComposerBar: View {
     self.hasAttachments = hasAttachments
     self.suggestion = suggestion
     self.focus = focus
+    self.hardwareKeyboard = hardwareKeyboard
     self.onSend = onSend
     self.onStop = onStop
     self.onAttach = onAttach
@@ -79,14 +90,33 @@ public struct ComposerBar: View {
     return copy
   }
 
+  /// A live Talk button beside the mic (1719): one tap starts a conversation,
+  /// a second ends it. Dictation writes into the message; Talk speaks with Persi.
+  /// Hidden when `action` is nil.
+  public func talkControl(isTalking: Bool, action: (() -> Void)?) -> Self {
+    var copy = self
+    copy.talk = action.map { (isTalking, $0) }
+    return copy
+  }
+
   /// The stop square is a small solid shape; at the default scale it reads
   /// as a dot, so it is drawn larger than the other composer glyphs.
   static let stopGlyphScale: CGFloat = 0.55
+
+  /// Command+Return belongs to the composer being typed in. A wide screen
+  /// shows the coordinator's composer beside the thread's, and the system
+  /// gives a shortcut both claim to the first one, whichever has focus.
+  static func sendShortcut(focused: Bool) -> KeyboardShortcut? {
+    focused ? KeyboardShortcut(.return, modifiers: .command) : nil
+  }
 
   private var isBlocked: Bool { blockedReason != nil }
   private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasAttachments }
   private var canSend: Bool { !isEmpty && !isBlocked }
   private var showsStop: Bool { isRunning && isEmpty && onStop != nil }
+  /// The mic stands where send does while there is nothing to send.
+  /// A dictation that began there keeps it, even if a reply starts meanwhile.
+  private var micIsMain: Bool { onMic != nil && (micHeld || (isEmpty && !showsStop)) }
   private var shownSuggestion: String? {
     guard onAcceptSuggestion != nil, isEmpty, !isRunning, !isBlocked else { return nil }
     return suggestion
@@ -104,7 +134,8 @@ public struct ComposerBar: View {
       if let shownSuggestion, let onAcceptSuggestion {
         Button {
           onAcceptSuggestion(shownSuggestion)
-          (focus ?? $ownFocus).wrappedValue = true
+          // The next tap is Send; the keyboard comes up only if asked for.
+          if hardwareKeyboard { (focus ?? $ownFocus).wrappedValue = true }
         } label: {
           Label(shownSuggestion, systemImage: "arrow.turn.down.right")
             .font(.weave(.callout))
@@ -141,19 +172,49 @@ public struct ComposerBar: View {
           // Landscape phones have little height; a 6-line field would hide the transcript.
           .lineLimit(1...(verticalSizeClass == .compact ? 3 : 6))
           .focused(focus ?? $ownFocus)
+          // Only a hardware keyboard reports key presses: its Return sends
+          // and Shift+Return adds a line. The software Return adds a line.
+          .onKeyPress(.return, phases: .down) { press in
+            // Caps Lock and the number pad are modifiers too, but not chords.
+            let chord = press.modifiers.intersection([.shift, .control, .option, .command])
+            // While this field has focus, Send carries the Command+Return shortcut; it is away while the mic holds its slot.
+            guard chord.isEmpty || (chord == .command && micIsMain) else { return .ignored }
+            if canSend { onSend() }
+            return .handled
+          }
+          .onKeyPress(.escape, phases: .down) { _ in
+            (focus ?? $ownFocus).wrappedValue = false
+            return .handled
+          }
           .padding(.vertical, 7)
           .padding(.leading, onAttach == nil && attachmentControl == nil ? WeaveSpacing.s2 : 0)
           .frame(minHeight: WeaveSize.innerControl)
           .accessibilityLabel("Message")
+        if let talk {
+          WeaveIconButton(talk.isTalking ? "waveform.circle.fill" : "waveform", label: talk.isTalking ? "End live talk" : "Talk live with Persi", style: talk.isTalking ? .filled : .sunken, size: WeaveSize.innerControl, action: talk.action)
+            .frame(width: WeaveSize.innerControl, height: WeaveSize.innerControl)
+            .accessibilityIdentifier("composer.talk")
+        }
         // Always offered, so a message can be dictated in parts: new words go
         // in at the cursor and never replace what is already written.
-        if let onMic {
+        if let onMic, !micIsMain {
           WeaveIconButton(isDictating ? "mic.fill" : "mic", label: isDictating ? "Stop dictation" : "Dictate", style: isDictating ? .filled : .sunken, size: WeaveSize.innerControl, action: onMic)
+            .symbolEffect(.pulse, isActive: isDictating)
             .frame(width: WeaveSize.innerControl, height: WeaveSize.innerControl)
             .accessibilityIdentifier("composer.mic")
         }
-        trailingButton
-          .frame(width: WeaveSize.innerControl, height: WeaveSize.innerControl)
+        if let onMic, micIsMain {
+          // Drawn at the full 44 pt target in a slot as wide; its height
+          // reaches into the capsule's own padding.
+          WeaveIconButton(isDictating ? "mic.fill" : "mic", label: isDictating ? "Stop dictation" : "Dictate", style: .filled, size: WeaveSize.minTap, action: onMic)
+            .symbolEffect(.pulse, isActive: isDictating)
+            .frame(width: WeaveSize.minTap, height: WeaveSize.innerControl)
+            .accessibilityIdentifier("composer.mic")
+            .transition(.scale.combined(with: .opacity))
+        } else {
+          trailingButton
+            .frame(width: WeaveSize.innerControl, height: WeaveSize.innerControl)
+        }
       }
       .padding(WeaveSpacing.s2)
       .frame(minHeight: WeaveSize.composer)
@@ -165,7 +226,9 @@ public struct ComposerBar: View {
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("composer")
     }
+    .onChange(of: isDictating) { _, listening in micHeld = listening && micIsMain }
     .animation(.easeOut(duration: 0.15), value: showsStop)
+    .animation(.easeOut(duration: 0.15), value: micIsMain)
     .animation(.easeOut(duration: 0.15), value: blockedReason)
     .animation(.easeOut(duration: 0.15), value: shownSuggestion)
   }
@@ -198,7 +261,7 @@ public struct ComposerBar: View {
         if canSend { onSend() }
       }
       .disabled(!canSend)
-      .keyboardShortcut(.return, modifiers: .command)
+      .keyboardShortcut(Self.sendShortcut(focused: (focus ?? $ownFocus).wrappedValue))
       .transition(.scale.combined(with: .opacity))
     }
   }
@@ -220,6 +283,7 @@ private struct ComposerBarPreview: View {
   var body: some View {
     VStack(spacing: WeaveSpacing.s6) {
       ComposerBar(text: $empty, onSend: {}, onAttach: {}, onMic: {})
+      ComposerBar(text: $draft, onSend: {}, onAttach: {}, onMic: {})
       ComposerBar(text: $draft, onSend: {})
       ComposerBar(text: $empty, isRunning: true, onSend: {}, onStop: {}, onAttach: {})
       ComposerBar(text: $draft, isRunning: true, onSend: {}, onStop: {})

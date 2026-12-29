@@ -79,8 +79,10 @@ describe("buildOpenCodePermissionRules", () => {
 describe("toOpenCodePermissionReply", () => {
   it.each([
     ["accept", "once"],
-    ["acceptForSession", "always"],
-    ["acceptAlways", "always"],
+    // OpenCode keeps an `always` reply for its whole project, past the session
+    // and past a lowering; the adapter holds session grants itself.
+    ["acceptForSession", "once"],
+    ["acceptAlways", "once"],
     ["decline", "reject"],
     ["cancel", "reject"],
   ] as const)("maps %s to %s", (decision, reply) => {

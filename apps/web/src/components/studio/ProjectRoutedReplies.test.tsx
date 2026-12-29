@@ -10,14 +10,24 @@ import { useRoutedThreadMessages } from "./ProjectRoutedReplies";
 const state = vi.hoisted(() => ({
   coordinator: [] as unknown[],
   remote: undefined as unknown[] | undefined,
+  kept: new Map<string | undefined, unknown>(),
 }));
 vi.mock("../../state/entities", () => ({
-  useThreadProjection: (ref: { threadId: string } | null) =>
-    ref?.threadId === "coordinator"
-      ? { projection: { messages: state.coordinator } }
-      : ref?.threadId === "remote" && state.remote
-        ? { projection: { messages: state.remote } }
-        : null,
+  useThreadPart: (
+    ref: { threadId: string } | null,
+    select: (thread: unknown) => unknown,
+    same: (kept: unknown, next: unknown) => boolean,
+  ) => {
+    const next = select(
+      ref?.threadId === "coordinator"
+        ? { projection: { messages: state.coordinator } }
+        : ref?.threadId === "remote" && state.remote
+          ? { projection: { messages: state.remote } }
+          : null,
+    );
+    if (!same(state.kept.get(ref?.threadId), next)) state.kept.set(ref?.threadId, next);
+    return state.kept.get(ref?.threadId);
+  },
   useThreadHistory: () => ({ hasMoreHistory: false }),
   useThreadShell: () => null,
 }));
@@ -64,6 +74,7 @@ let root: Root;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   results.length = 0;
+  state.kept.clear();
   root = createRoot(document.createElement("div"));
 });
 afterEach(() => act(() => root.unmount()));
@@ -73,12 +84,14 @@ it("keeps the worker's routed messages while the coordinator streams, and update
   act(() => root.render(<Probe />));
   const pending = results.at(-1)!;
   expect(pending.map((message) => message.routedNote?.kind)).toEqual(["pending"]);
+  const read = state.kept.get("coordinator");
 
-  // Each streamed token is a new coordinator message list.
+  // Each streamed token is a new coordinator message list, and none of them draws the thread.
   for (const text of ["Looking", "Looking at", "Looking at it"]) {
     state.coordinator = [typed, reply(text, true)];
     act(() => root.render(<Probe />));
     expect(results.at(-1)).toBe(pending);
+    expect(state.kept.get("coordinator")).toBe(read);
   }
 
   state.coordinator = [typed, reply("Sent to [Status page](studio://thread/other-thread).", false)];

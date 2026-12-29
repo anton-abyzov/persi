@@ -73,6 +73,7 @@ import {
   resolveQuickAction,
   resolveThreadBranchUpdate,
 } from "./GitActionsControl.logic";
+import { requestGitStatusFocusRefresh } from "./gitStatusFocusRefresh";
 import { WizardPopup, WizardHeader, WizardSteps, WizardPanel, WizardFooter } from "./ui/wizard";
 import { StartTruncatedPath } from "./StartTruncatedPath";
 import { Button } from "~/components/ui/button";
@@ -112,9 +113,9 @@ import {
   useVcsPullAction,
 } from "~/lib/sourceControlActions";
 import { useThreadProjection, useThreadShell } from "~/state/entities";
+import { useServerConfigFacts } from "~/state/presentation";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
-import { serverEnvironment } from "~/state/server";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -1084,7 +1085,7 @@ export default function GitActionsControl({
     AuthSourceControlWriteScope,
   );
   const canOperateThread = useEnvironmentScope(activeEnvironmentId, AuthOrchestrationOperateScope);
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(activeEnvironmentId));
+  const serverConfig = useServerConfigFacts(activeEnvironmentId);
   const openInPreferredEditor = useOpenInPreferredEditor(
     activeEnvironmentId,
     serverConfig?.availableEditors ?? [],
@@ -1299,7 +1300,10 @@ export default function GitActionsControl({
       }
       refreshTimeout = window.setTimeout(() => {
         refreshTimeout = null;
-        requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
+        if (activeEnvironmentId === null) return;
+        requestGitStatusFocusRefresh(activeEnvironmentId, gitCwd, () =>
+          requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd),
+        );
       }, GIT_STATUS_WINDOW_REFRESH_DEBOUNCE_MS);
     };
     const handleVisibilityChange = () => {

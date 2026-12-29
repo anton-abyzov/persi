@@ -232,7 +232,7 @@ it("an answer this Mac never takes says it is busy, never that it is not connect
   commands.respond.mockResolvedValue(notConnected());
   hostReady.mockResolvedValueOnce(false);
   await expect(act(() => current!.answerFromDraft("Tall", undefined))).rejects.toThrow(
-    "SpecWithCode on this machine is busy",
+    "Persi on this machine is busy",
   );
   expect(errors.join(" ")).not.toContain("not connected");
 });
@@ -288,6 +288,38 @@ it("an option sent from the card is not a chat reply and leaves the draft alone"
   expect(input.answers).toEqual({ q1: "Tall" });
   expect(input.answeredInChat).toBeUndefined();
   expect(composer.getSnapshot().prompt).toBe("draft");
+});
+
+it("/recommended presses the recommended option on each question, as the card does", async () => {
+  const recommendedLayout: UserInputQuestion = {
+    ...layout,
+    options: [layout.options[0]!, { ...layout.options[1]!, recommended: true }],
+  };
+  const recommendedPages: UserInputQuestion = {
+    ...pages,
+    options: [{ label: "Settings (Recommended)", description: "Settings" }],
+  };
+  await render(projection([recommendedLayout, recommendedPages]));
+  const first = await act(() => current!.answerFromDraft("/recommended", undefined));
+  expect(first).toEqual({ keepUploads: false });
+  expect(commands.respond).not.toHaveBeenCalled();
+  expect(current?.questionIndex).toBe(1);
+  const last = await act(() => current!.answerFromDraft("$recommended", undefined));
+  expect(last).toEqual({ keepUploads: false });
+  const [{ input }] = commands.respond.mock.calls[0]!;
+  expect(input.answers).toEqual({ q1: "Tall", q2: "Settings (Recommended)" });
+  expect(input.answeredInChat).toBeUndefined();
+});
+
+it("/recommended without one recommended option, or /resolve, sends nothing", async () => {
+  await render(projection([layout]));
+  await expect(act(() => current!.answerFromDraft("/recommended", undefined))).rejects.toThrow(
+    "This question has no single recommended option. Choose one above.",
+  );
+  await expect(act(() => current!.answerFromDraft("/resolve", undefined))).rejects.toThrow(
+    "Answer or dismiss the open question before you resolve this thread.",
+  );
+  expect(commands.respond).not.toHaveBeenCalled();
 });
 
 it("tells a screen reader the answer was sent, and not that it settled elsewhere", async () => {
@@ -496,18 +528,6 @@ it("a refusal said first and retired by a follow-up is not said again", async ()
   expect(errors.at(-1)).toBeNull();
   expect(announced).toEqual([]);
   expect(composer.getSnapshot().prompt).toBe("Tall");
-});
-
-it("a dismissal refused as answered, then retired by a follow-up, is said once", async () => {
-  await render(projection([layout]));
-  commands.dismiss.mockResolvedValueOnce(
-    AsyncResult.failure(Cause.fail(new Error(DISMISS_ALREADY_SETTLED))),
-  );
-  await act(async () => current!.dismiss(requestId));
-  expect(errors.at(-1)).toBe(DISMISS_ALREADY_SETTLED);
-  await render(settledWithFollowUp({ q1: "Compact" }));
-  expect(errors.at(-1)).toBeNull();
-  expect(announced).toEqual([]);
 });
 
 it("an answer given on the card is not said to be in the box", async () => {

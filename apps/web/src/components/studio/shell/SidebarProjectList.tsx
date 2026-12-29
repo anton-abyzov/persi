@@ -1,6 +1,9 @@
 import { useTx } from "../../../i18n";
 import { needsYouLabel } from "@specweave-studio/client-runtime/state/projectAttention";
-import { useProjectReturnSearch } from "../../../studio/projectReturnNavigation";
+import {
+  requestProjectChat,
+  useProjectReturnSearch,
+} from "../../../studio/projectReturnNavigation";
 import { assistantReturnSearch } from "../assistantEntries";
 /**
  * The sidebar's Projects list: pinned projects, a divider, then the rest. A
@@ -29,8 +32,9 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ProjectOrigin,
+  projectDisplayTitle,
 } from "@specweave-studio/contracts";
-import { Link, useNavigate, useRouter } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ArchiveIcon,
   ArrowDownIcon,
@@ -43,6 +47,7 @@ import {
   Link2Icon,
   Link2OffIcon,
   MonitorDownIcon,
+  MessageCircleQuestionIcon,
   MoreHorizontalIcon,
   PaletteIcon,
   PencilIcon,
@@ -159,6 +164,8 @@ export interface ProjectRowState {
   waiting: number;
   attentionLabel?: string | undefined;
   attentionComplete?: boolean | undefined;
+  /** Opens the first worker that needs the person; absent when only the coordinator does. */
+  onOpenNeedsYou?: (() => void) | undefined;
   current: boolean;
   /** Tells this project apart from another listed under the same name. */
   hint?: string | undefined;
@@ -245,21 +252,6 @@ export function SidebarProjectList(props: {
     useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 8 } }),
   );
-
-  // Fetch the project page's code once the window is idle, so the first project
-  // opened does not wait for it after the click.
-  const router = useRouter();
-  useEffect(() => {
-    const route = router.routesById["/projects/$projectKey"];
-    if (!route) return;
-    const load = () => void Promise.resolve(router.loadRouteChunk(route)).catch(() => undefined);
-    if (typeof requestIdleCallback !== "function") {
-      const timer = setTimeout(load, 1_000);
-      return () => clearTimeout(timer);
-    }
-    const idle = requestIdleCallback(load, { timeout: 3_000 });
-    return () => cancelIdleCallback(idle);
-  }, [router]);
 
   const setListNode = useCallback((node: HTMLUListElement | null) => {
     listRef.current = node;
@@ -488,9 +480,13 @@ export function displayNameOf(
   displayedProject: SidebarProjectGroupMember | undefined,
 ): string {
   // A logical project keeps the group's name; otherwise the checkout's own title shows.
-  return group.memberProjects.some((member) => member.workspaceSettings?.logicalProject)
-    ? group.displayName
-    : (displayedProject?.title ?? group.displayName);
+  if (
+    !displayedProject ||
+    group.memberProjects.some((member) => member.workspaceSettings?.logicalProject)
+  ) {
+    return group.displayName;
+  }
+  return projectDisplayTitle(displayedProject, displayedProject.title ?? group.displayName);
 }
 
 /**
@@ -552,9 +548,11 @@ export function ProjectRow(props: {
   waiting: number;
   attentionLabel?: string | undefined;
   attentionComplete?: boolean | undefined;
+  /** Opens the first worker that needs the person; absent when only the coordinator does. */
+  onOpenNeedsYou?: (() => void) | undefined;
   current: boolean;
   hint?: string | undefined;
-  /** Shown in place of the name, such as "Percy on Laptop"; renaming still edits the real name. */
+  /** Shown in place of the name, such as "Persi on Laptop"; renaming still edits the real name. */
   label?: string | undefined;
   linkSuggestion?: ProjectLinkSuggestion | undefined;
   onOpen: () => void;
@@ -591,6 +589,10 @@ export function ProjectRow(props: {
       ? (props.attentionLabel ?? "Some machines can't be reached")
       : null;
   const waiting = quiet ? 0 : props.waiting;
+  const waitingLabel = props.attentionLabel ?? needsYouLabel(waiting);
+  // The ask belongs to the thread that holds it: with a worker waiting, the count
+  // opens that worker instead of the project page, whose coordinator is not asking.
+  const openNeedsYou = waiting > 0 ? props.onOpenNeedsYou : undefined;
   const [renaming, setRenaming] = useState<RenameState | null>(null);
   // Losing the right to rename mid-edit ends the edit; it does not come back later.
   if (renaming !== null && !props.rename) setRenaming(null);
@@ -618,7 +620,7 @@ export function ProjectRow(props: {
       ? coordinatorMachineKey(props.displayedProject)
       : undefined,
   );
-  // A linked Percy never returns to a machine this window has not loaded.
+  // A linked Persi never returns to a machine this window has not loaded.
   const returnSearch = assistantReturnSearch(
     rememberedSearch,
     group.memberProjects,
@@ -628,7 +630,7 @@ export function ProjectRow(props: {
   const displayName = displayNameOf(group, props.displayedProject);
   const personal = isPersonalGroup(group);
   const nickname = useMachineNicknames();
-  // The linked Percy is one assistant: its row names no machine (1448 AC-11).
+  // The linked Persi is one assistant: its row names no machine (1448 AC-11).
   const copiesText = personal
     ? null
     : copyRolesSummary(
@@ -735,7 +737,18 @@ export function ProjectRow(props: {
               className="sws-side-row"
               aria-current={props.current ? "page" : undefined}
               draggable={false}
-              onClick={props.onOpen}
+              onClick={(event) => {
+                if (
+                  event.button === 0 &&
+                  !event.defaultPrevented &&
+                  !event.metaKey &&
+                  !event.ctrlKey &&
+                  !event.shiftKey &&
+                  !event.altKey
+                )
+                  requestProjectChat(group.projectKey);
+                props.onOpen();
+              }}
               // A double click renames the project in place, or opens its settings where it cannot be renamed.
               onMouseDown={(event) => {
                 if (event.detail > 1) event.preventDefault();
@@ -858,14 +871,27 @@ export function ProjectRow(props: {
               ) : null}
               <span className="sws-side-row-end">
                 {waiting > 0 ? (
+                  // A mouse shortcut, as Review is above: the row is a link, so no control
+                  // nests in it. The row's menu holds the same action for the keyboard and
+                  // screen readers, and the next-needs-you shortcut walks every waiting thread.
                   <span
                     className="sws-count sws-count-waiting"
-                    title={props.attentionLabel ?? needsYouLabel(waiting)}
+                    data-opens-needs-you={openNeedsYou ? "" : undefined}
+                    title={openNeedsYou ? `${waitingLabel} · ${tx("open it")}` : waitingLabel}
+                    onClick={
+                      openNeedsYou
+                        ? (event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            props.onOpen();
+                            openNeedsYou();
+                          }
+                        : undefined
+                    }
+                    onDoubleClick={openNeedsYou ? (event) => event.stopPropagation() : undefined}
                   >
                     <span aria-hidden="true">{waiting}</span>
-                    <span className="sr-only">
-                      {props.attentionLabel ?? needsYouLabel(waiting)}
-                    </span>
+                    <span className="sr-only">{waitingLabel}</span>
                   </span>
                 ) : null}
               </span>
@@ -894,6 +920,20 @@ export function ProjectRow(props: {
               return keep;
             }}
           >
+            {openNeedsYou ? (
+              <>
+                <MenuItem
+                  onClick={() => {
+                    props.onOpen();
+                    openNeedsYou();
+                  }}
+                >
+                  <MessageCircleQuestionIcon aria-hidden />
+                  {`${waitingLabel} · ${tx("open it")}`}
+                </MenuItem>
+                <MenuSeparator />
+              </>
+            ) : null}
             {designsProjectId ? (
               <>
                 <MenuItem

@@ -83,7 +83,7 @@ class OkHttpWebSocketConnector(
             }
         }
         val request = try {
-            Request.Builder().url(url).build()
+            Request.Builder().url(url).header(PhoneUserAgent.HEADER, PhoneUserAgent.current).build()
         } catch (_: IllegalArgumentException) {
             throw TransportException.InvalidAddress("socket")
         }

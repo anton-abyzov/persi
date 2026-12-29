@@ -501,7 +501,12 @@ export const layerExecutor: Layer.Layer<
                         : { scheduledTaskId: message.scheduledTaskId }),
                       ...(message.senderThreadId === undefined
                         ? {}
-                        : { senderThreadId: message.senderThreadId }),
+                        : {
+                            senderThreadId: message.senderThreadId,
+                            // The stored message's own sending run, never one going now.
+                            senderRunId: message.senderRunId ?? null,
+                          }),
+                      ...(message.spoken === undefined ? {} : { spoken: message.spoken }),
                     });
                   }),
                 ),

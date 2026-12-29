@@ -1,0 +1,9 @@
+Persi 1.1 for Android.
+- Talk to Persi by voice, or hold a live conversation through your computer.
+- Record voice and video memos and have them analysed.
+- One Persi across your linked computers.
+- The coordinator button shows its machine and model.
+- Search threads by meaning.
+- Drafts stay where you typed them.
+- Concise activity in each thread.
+- Tap to type, or start an empty chat on a phone. With no draft, you'll see the mic or, during a reply, Stop.

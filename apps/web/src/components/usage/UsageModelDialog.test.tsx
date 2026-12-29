@@ -2,8 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { USAGE_CONTRACT_VERSION, type UsageBucket } from "@specweave-studio/contracts";
 import { mergeUsage, type ModelTotals } from "@specweave-studio/shared/usageMerge";
-const state = vi.hoisted(() => ({ merge: vi.fn(), chart: vi.fn(), share: vi.fn() }));
+const state = vi.hoisted(() => ({
+  merge: vi.fn(),
+  narrow: vi.fn(),
+  chart: vi.fn(),
+  share: vi.fn(),
+}));
 vi.mock("../../state/usage", () => ({ mergeAnsweredUsage: state.merge }));
+vi.mock("./UsageProviderAccounts", () => ({ mergeProviderAccountUsage: state.narrow }));
 vi.mock("../chat/ProviderInstanceIcon", () => ({ ProviderInstanceIcon: () => null }));
 vi.mock("../ui/button", () => ({ Button: "button" }));
 vi.mock("../ui/dialog", () => ({
@@ -53,6 +59,7 @@ const props = {
 beforeEach(() => {
   vi.clearAllMocks();
   state.merge.mockReturnValue(mergeUsage([], USAGE_CONTRACT_VERSION));
+  state.narrow.mockReturnValue(mergeUsage([], USAGE_CONTRACT_VERSION));
   state.chart.mockReturnValue(null);
   state.share.mockReturnValue(null);
 });
@@ -87,6 +94,15 @@ describe("model details follow dashboard scope", () => {
     expect(keep(bucket())).toBe(true);
     expect(keep(bucket({ hourStart: "2026-10-22T11:00:00Z" }))).toBe(false);
     expect(state.chart.mock.calls[0]![0].hours).toEqual(["2026-10-22T10:00:00Z"]);
+  });
+  it("keeps the page's provider account filter", () => {
+    renderToStaticMarkup(
+      <UsageModelDialog {...props} providerAccount={{ account: "ann@example.com" }} />,
+    );
+    expect(state.merge).not.toHaveBeenCalled();
+    const [, keep, filter] = state.narrow.mock.calls[0]!;
+    expect((keep as (value: UsageBucket) => boolean)(bucket())).toBe(true);
+    expect(filter).toEqual({ account: "ann@example.com" });
   });
   it("marks partial money as a lower bound throughout details", () => {
     const markup = renderToStaticMarkup(<UsageModelDialog {...props} />);

@@ -55,9 +55,7 @@ vi.mock("../../rightPanelStore", () => ({
   useRightPanelStore: { getState: () => ({ openFile: openFileInPanel }) },
 }));
 
-import { use } from "react";
 import { ReportArtifactCard, type ReportSaveState } from "./ReportArtifact";
-import { InViewerOverlay } from "~/viewerOverlayStore";
 
 const REPORT = [
   "# Review cycle 2",
@@ -79,19 +77,6 @@ const save = (overrides: Partial<ReportSaveState> = {}): ReportSaveState => ({
 });
 
 describe("ReportArtifactCard", () => {
-  it("shows the title, size, increment and opening lines, not the whole report", () => {
-    const html = renderToStaticMarkup(
-      <ReportArtifactCard text={REPORT} fallbackTitle="Thread" save={save()}>
-        <p>full body</p>
-      </ReportArtifactCard>,
-    );
-    expect(html).toContain("Review cycle 2");
-    expect(html).toContain('data-report-increment="0973-budget"');
-    expect(html).toContain("No critical or high findings remain after the fixes.");
-    expect(html).toContain("Save to increment");
-    expect(html).not.toContain("full body");
-  });
-
   it("offers Save to reports with no increment, and no save once saved or without write access", () => {
     const loose = renderToStaticMarkup(
       <ReportArtifactCard
@@ -159,102 +144,87 @@ describe("ReportArtifactCard", () => {
     ).toHaveLength(0);
   });
 
-  it("can hand the report to the conversation from the reader", () => {
-    const onShowInline = vi.fn();
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        <ReportArtifactCard
-          text={REPORT}
-          fallbackTitle="Thread"
-          save={null}
-          onShowInline={onShowInline}
-        >
-          <p>full body</p>
-        </ReportArtifactCard>,
-      );
-    });
-    const text = (node: { children: ReadonlyArray<unknown> }): string =>
-      node.children
-        .map((child) => (typeof child === "string" ? child : text(child as never)))
-        .join("");
-    const button = (label: string) =>
-      renderer.root.findAll((node) => node.type === "button" && text(node).includes(label))[0];
-    act(() => button("Open report")!.props.onClick());
-    act(() => button("Show in chat")!.props.onClick());
-    expect(onShowInline).toHaveBeenCalledOnce();
-    // The reader closes as the report opens in chat.
-    expect(renderer.root.findAll((node) => node.props["data-report-reader"] === "true")).toEqual(
-      [],
-    );
-  });
-  it("reads a labeled report as a document: properties, serif title, lead and sections", () => {
-    const labeled = [
-      "**Outcome:** Thread rows now show the harness first. Native threads read Claude Code.",
+  it("renders an open Blockers section directly below the card and omits it when there are none", () => {
+    const blockedReport = [
+      REPORT,
       "",
-      "**Evidence:** commit `d7c074f0b` on `feat/x`. Screenshots at `a.png`. Tests: 262/262 pass.",
+      '**Blockers:** Do you approve these seven captions word for word? Reply "approve all", or send your edits.',
       "",
-      "**Blockers:** none.",
+      "- **Approve all** (recommended)",
+      "- **Send edits**",
+      "",
+      "I recommend approving all seven. See [captions](file:///tmp/captions.md).",
     ].join("\n");
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        <ReportArtifactCard
-          text={labeled}
-          fallbackTitle="Show harness on thread rows"
-          save={save()}
-          renderMarkdown={(part) => <p data-part>{part}</p>}
-        >
-          <p>full body</p>
-        </ReportArtifactCard>,
-      );
-    });
-    const open = renderer.root.findAll(
-      (node) => node.type === "button" && node.props["aria-label"]?.startsWith("Open report"),
-    )[0]!;
-    act(() => open.props.onClick());
-    const json = JSON.stringify(renderer.toJSON());
-    expect(json).not.toContain("full body");
-    expect(json).toContain("Show harness on thread rows");
-    expect(json).toContain(
-      "Thread rows now show the harness first. Native threads read Claude Code.",
+
+    const renderedParts: string[] = [];
+    const withBlockers = renderToStaticMarkup(
+      <ReportArtifactCard
+        text={blockedReport}
+        fallbackTitle="Post 1"
+        save={save()}
+        renderMarkdown={(markdown) => {
+          renderedParts.push(markdown);
+          return <div data-rendered-blocker>{markdown}</div>;
+        }}
+      >
+        <p />
+      </ReportArtifactCard>,
     );
-    expect(json).toContain("Blockers");
-    expect(json).toContain('"None"');
-    const section = renderer.root.findAll(
-      (node) => node.type === "section" && node.props["data-report-section"] === "Evidence",
+    expect(withBlockers).toContain('data-report-blockers="true"');
+    expect(withBlockers.indexOf('data-report-artifact="true"')).toBeLessThan(
+      withBlockers.indexOf('data-report-blockers="true"'),
     );
-    expect(section).toHaveLength(1);
-    expect(JSON.stringify(section[0]!.findAll((node) => node.type === "p")[0]!.children)).toContain(
-      "- Commit `d7c074f0b` on `feat/x`.\\n- Screenshots at `a.png`.",
+    expect(renderedParts).toHaveLength(1);
+    expect(renderedParts[0]).toContain("Do you approve these seven captions word for word?");
+    expect(renderedParts[0]).toContain("- **Approve all** (recommended)");
+    expect(renderedParts[0]).toContain("[captions](file:///tmp/captions.md)");
+
+    const noBlockers = renderToStaticMarkup(
+      <ReportArtifactCard
+        text={`${REPORT}\n\n**Blockers:** none.`}
+        fallbackTitle="Thread"
+        save={save()}
+        renderMarkdown={(markdown) => <div>{markdown}</div>}
+      >
+        <p />
+      </ReportArtifactCard>,
     );
+    expect(noBlockers).not.toContain('data-report-blockers="true"');
+
+    const ciWaitOnly = renderToStaticMarkup(
+      <ReportArtifactCard
+        text={`${REPORT}\n\n**Blockers:** Waiting for CI on PR #886.`}
+        fallbackTitle="Thread"
+        save={save()}
+        renderMarkdown={(markdown) => <div>{markdown}</div>}
+      >
+        <p />
+      </ReportArtifactCard>,
+    );
+    expect(ciWaitOnly).not.toContain('data-report-blockers="true"');
   });
-  it("marks what it shows as inside the overlay, so links in it open there", () => {
-    let inside: boolean | null = null;
-    function Probe() {
-      inside = use(InViewerOverlay);
-      return null;
-    }
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        <ReportArtifactCard
-          text={"**Outcome:** done.\n\n**Evidence:** see the findings. They are long. Read all."}
-          fallbackTitle="Findings"
-          save={null}
-          renderMarkdown={() => <Probe />}
-        >
-          <p />
-        </ReportArtifactCard>,
-      );
-    });
-    const open = renderer.root.findAll(
-      (node) => node.type === "button" && node.props["aria-label"]?.startsWith("Open report"),
-    )[0]!;
-    act(() => open.props.onClick());
-    expect(inside).toBe(true);
-    // The header is the report's own: links no longer swap it for a file.
-    expect(overlay.last).toMatchObject({ title: "Findings", kind: "Report", badge: "MD" });
-    expect(overlay.last).not.toHaveProperty("trail");
+
+  it("omits the card summary when the report opens directly with its Blockers section", () => {
+    const blockerFirst = [
+      "# Release decision",
+      "",
+      "**Blockers:** Approve the $40 spend?",
+      "",
+      "- Yes, spend it.",
+      "- No, keep the cap. (recommended)",
+    ].join("\n");
+    const markup = renderToStaticMarkup(
+      <ReportArtifactCard
+        text={blockerFirst}
+        fallbackTitle="Release decision"
+        save={save()}
+        renderMarkdown={(markdown) => <div data-rendered-blocker>{markdown}</div>}
+      >
+        <p />
+      </ReportArtifactCard>,
+    );
+    expect(markup).toContain('data-report-blockers="true"');
+    const occurrences = markup.match(/Approve the \$40 spend\?/g) ?? [];
+    expect(occurrences).toHaveLength(1);
   });
 });

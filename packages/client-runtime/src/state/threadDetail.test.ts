@@ -14,8 +14,9 @@ import {
 } from "@specweave-studio/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
+import { createBackgroundGate } from "./backgroundGate.ts";
 import { v2Projection, v2Now } from "./orchestrationV2TestFixtures.ts";
 import { EMPTY_THREAD_HISTORY_META } from "./threadHistoryMerge.ts";
 import { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
@@ -108,6 +109,77 @@ describe("createEnvironmentThreadDetailAtoms", () => {
     expect(registry.get(details.historyAtom(ref))).toBe(EMPTY_THREAD_HISTORY_META);
     registry.dispose();
   });
+});
+
+it("shows the steps of a running agent together, and anything else at once", () => {
+  vi.useFakeTimers();
+  const registry = AtomRegistry.make();
+  try {
+    const live = (change: Partial<OrchestrationV2ThreadProjection>) =>
+      AsyncResult.success(
+        threadState({
+          data: Option.some({ ...v2Projection, ...change }),
+          status: "live",
+          error: Option.none(),
+        }),
+      );
+    const source = Atom.make(live({}));
+    const stepGate = createBackgroundGate(() => 50, { gatherMs: 16, longestRestMs: 500 });
+    const details = createEnvironmentThreadDetailAtoms(() => source, { stepGate });
+    const drawn: Array<string> = [];
+    registry.get(details.stateAtom(ref));
+    registry.subscribe(details.stateAtom(ref), (state) => {
+      const { turnItems, messages } = Option.getOrThrow(state.data);
+      drawn.push(`${state.status} ${turnItems.at(-1)?.id} ${messages.length}`);
+    });
+    let change: Partial<OrchestrationV2ThreadProjection> = {};
+    const add = (next: Partial<OrchestrationV2ThreadProjection>) => {
+      change = { ...change, ...next };
+      registry.set(source, live(change));
+    };
+    type TurnItem = OrchestrationV2ThreadProjection["turnItems"][number];
+    const step = (id: string) => add({ turnItems: [{ id: TurnItemId.make(id) } as TurnItem] });
+
+    for (const id of ["1", "2", "3"]) step(id);
+    expect(drawn).toEqual([]);
+    vi.advanceTimersByTime(16);
+    expect(drawn).toEqual(["live 3 0"]);
+
+    // An agent that never pauses is drawn at most every 50 ms, and its last step always.
+    for (let at = 0; at < 100; at++) {
+      step(`busy ${at}`);
+      vi.advanceTimersByTime(5);
+    }
+    expect(drawn.length).toBeLessThanOrEqual(12);
+    vi.advanceTimersByTime(60);
+    expect(drawn.at(-1)).toBe("live busy 99 0");
+
+    drawn.length = 0;
+    step("last");
+    type Message = OrchestrationV2ThreadProjection["messages"][number];
+    add({ messages: [{ id: MessageId.make("sent") } as Message] });
+    expect(drawn).toEqual(["live last 1"]);
+    add({ runs: [...v2Projection.runs] });
+    add({ runtimeRequests: [...v2Projection.runtimeRequests] });
+    add({ thread: { ...v2Projection.thread, title: "Renamed" } });
+    expect(drawn).toHaveLength(4);
+    registry.set(
+      source,
+      AsyncResult.success(
+        threadState({
+          data: Option.some({ ...v2Projection, ...change }),
+          status: "synchronizing",
+          error: Option.none(),
+        }),
+      ),
+    );
+    expect(drawn.at(-1)).toBe("synchronizing last 1");
+    vi.advanceTimersByTime(1_000);
+    expect(drawn).toHaveLength(5);
+  } finally {
+    registry.dispose();
+    vi.useRealTimers();
+  }
 });
 
 it("does not notify queue consumers for streaming text or execution nodes", () => {

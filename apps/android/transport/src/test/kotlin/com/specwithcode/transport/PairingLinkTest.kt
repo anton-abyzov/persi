@@ -122,7 +122,7 @@ class PairingLinkTest {
         assertNull(assertFailsWith<PairingLinkException.InvalidLink> { PairingLink.parse("not a url") }.scheme)
         assertFailsWith<PairingLinkException.InvalidHost> { PairingLink.manual("https://[invalid", "x") }
         assertEquals("studio", assertFailsWith<PairingLinkException.InvalidLink> { PairingLink.parse("studio://pair?other=1") }.scheme)
-        assertEquals("Enter a pairing code.", PairingLinkException.MissingCode("x").message)
+        assertEquals("Enter the connection code.", PairingLinkException.MissingCode("x").message)
     }
 
     @Test

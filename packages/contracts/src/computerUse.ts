@@ -7,7 +7,7 @@ import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /**
  * Computer use: agents see and drive the desktop of the machine the
- * SpecWithCode desktop app runs on. The server owns the MCP tools; the desktop
+ * Persi desktop app runs on. The server owns the MCP tools; the desktop
  * app is the host that performs each action, so the operating system's
  * Screen Recording and Accessibility permissions belong to the app.
  *
@@ -48,7 +48,7 @@ export const computerUseHostPlatformFor = (nodePlatform: string | undefined): st
 
 /** What agents and users are told on an operating system without computer use yet. */
 export const computerUseUnsupportedPlatformReason = (platform: string): string =>
-  `Computer use is not available on ${HOST_PLATFORM_NAMES[platform] ?? "this operating system"} yet: SpecWithCode supports it on macOS only.`;
+  `Computer use is not available on ${HOST_PLATFORM_NAMES[platform] ?? "this operating system"} yet: Persi supports it on macOS only.`;
 
 const Coordinate = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
   .check(Schema.isLessThanOrEqualTo(100_000))
@@ -76,6 +76,26 @@ const KeyChord = Schema.String.check(Schema.isTrimmed())
 const ApplicationName = TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
   description: 'An installed application name such as "System Settings", "Finder" or "Notes".',
 });
+
+/** The longest bundle id a host or server sends. */
+export const COMPUTER_USE_BUNDLE_ID_MAX_LENGTH = 255;
+
+/** A macOS bundle id: letters, digits, dots, hyphens and underscores, starting with a letter or digit. */
+export const COMPUTER_USE_BUNDLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** A bundle id as macOS reports it for a process or an installed app, such as "com.apple.Notes". */
+export const ComputerUseBundleId = Schema.String.check(
+  Schema.isMaxLength(COMPUTER_USE_BUNDLE_ID_MAX_LENGTH),
+)
+  .check(Schema.isPattern(COMPUTER_USE_BUNDLE_ID_PATTERN))
+  .annotate({ description: 'A macOS bundle id such as "com.apple.Notes".' });
+
+/**
+ * The bundle id the host must read from the target process at the moment of
+ * input. The host refuses the input when the process reports another bundle
+ * id or none. Absent, the host checks names only, as before.
+ */
+const ExpectedBundleId = Schema.optional(ComputerUseBundleId);
 
 /** The only URL scheme `computer_open` accepts: System Settings panes. */
 export const COMPUTER_USE_SETTINGS_URL_PREFIX = "x-apple.systempreferences:";
@@ -107,6 +127,8 @@ export const ComputerUseAction = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("screenshot"),
     application: Schema.optional(ApplicationName),
+    /** With `application`, captures only a window whose process reports this bundle id. */
+    expectedBundleId: ExpectedBundleId,
     sessionKey: Schema.optional(SessionKey),
   }),
   Schema.Struct({
@@ -117,6 +139,7 @@ export const ComputerUseAction = Schema.Union([
     count: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3 }))),
     modifiers: Schema.optional(Modifiers),
     application: Schema.optional(ApplicationName),
+    expectedBundleId: ExpectedBundleId,
     coordinateSpace: Schema.optional(CoordinateSpace),
     sessionKey: Schema.optional(SessionKey),
   }),
@@ -125,6 +148,7 @@ export const ComputerUseAction = Schema.Union([
     x: Coordinate,
     y: Coordinate,
     application: Schema.optional(ApplicationName),
+    expectedBundleId: ExpectedBundleId,
     coordinateSpace: Schema.optional(CoordinateSpace),
     sessionKey: Schema.optional(SessionKey),
   }),
@@ -136,6 +160,9 @@ export const ComputerUseAction = Schema.Union([
     toY: Coordinate,
     application: Schema.optional(ApplicationName),
     toApplication: Schema.optional(ApplicationName),
+    expectedBundleId: ExpectedBundleId,
+    /** The bundle id expected at the drop point; defaults to `expectedBundleId`. */
+    toBundleId: ExpectedBundleId,
     coordinateSpace: Schema.optional(CoordinateSpace),
     sessionKey: Schema.optional(SessionKey),
   }),
@@ -146,6 +173,7 @@ export const ComputerUseAction = Schema.Union([
     direction: Schema.Literals(["up", "down", "left", "right"]),
     amount: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
     application: Schema.optional(ApplicationName),
+    expectedBundleId: ExpectedBundleId,
     coordinateSpace: Schema.optional(CoordinateSpace),
     sessionKey: Schema.optional(SessionKey),
   }),
@@ -153,6 +181,7 @@ export const ComputerUseAction = Schema.Union([
     kind: Schema.Literal("type"),
     text: Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(10_000)),
     application: Schema.optional(ApplicationName),
+    expectedBundleId: ExpectedBundleId,
     requireBackgroundField: Schema.optional(Schema.Boolean),
     sessionKey: Schema.optional(SessionKey),
   }),
@@ -161,21 +190,39 @@ export const ComputerUseAction = Schema.Union([
     keys: KeyChord,
     repeat: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
     application: Schema.optional(ApplicationName),
+    expectedBundleId: ExpectedBundleId,
     sessionKey: Schema.optional(SessionKey),
   }),
   Schema.Struct({
     kind: Schema.Literal("open"),
     application: Schema.optional(ApplicationName),
+    /** Opens exactly this bundle (`open -b`); wins over `application`. */
+    bundleId: Schema.optional(ComputerUseBundleId),
     url: Schema.optional(SettingsPaneUrl),
     sessionKey: Schema.optional(SessionKey),
   }),
-  /** Looks an app up without opening it: its name as macOS shows it and its icon. */
-  Schema.Struct({ kind: Schema.Literal("appInfo"), application: ApplicationName }),
+  /**
+   * Looks an app up without opening it: its name as macOS shows it and its
+   * icon. With `bundleId`, describes the installed bundle with that id.
+   */
+  Schema.Struct({
+    kind: Schema.Literal("appInfo"),
+    application: ApplicationName,
+    bundleId: Schema.optional(ComputerUseBundleId),
+  }),
   /**
    * The app that owns the topmost window under a point, in screenshot pixels
    * like a click: the app a click or drag there reaches. Changes nothing.
    */
   Schema.Struct({ kind: Schema.Literal("appAt"), x: Coordinate, y: Coordinate }),
+  /**
+   * The window an explicit app name would act on, as the input actions choose
+   * it, with the bundle id read from that window's process. Changes nothing.
+   * It is the topmost layer-0 window of that name. Display-space actions pick
+   * the window under their point instead, so when two processes share a name
+   * they may refuse on the other one's bundle id (fail-closed).
+   */
+  Schema.Struct({ kind: Schema.Literal("appWindow"), application: ApplicationName }),
 ]);
 export type ComputerUseAction = typeof ComputerUseAction.Type;
 export type ComputerUseActionKind = ComputerUseAction["kind"];
@@ -194,7 +241,7 @@ export const ComputerUsePermissions = Schema.Struct({
 });
 export type ComputerUsePermissions = typeof ComputerUsePermissions.Type;
 
-/** A macOS permission computer use needs. Both belong to the SpecWithCode app. */
+/** A macOS permission computer use needs. Both belong to the Persi app. */
 export const ComputerUsePermission = Schema.Literals(["screen-recording", "accessibility"]);
 export type ComputerUsePermission = typeof ComputerUsePermission.Type;
 
@@ -203,7 +250,13 @@ export function computerUsePermissionFor(
   kind: ComputerUseActionKind,
 ): ComputerUsePermission | undefined {
   if (kind === "screenshot") return "screen-recording";
-  if (kind === "status" || kind === "open" || kind === "appInfo" || kind === "appAt") {
+  if (
+    kind === "status" ||
+    kind === "open" ||
+    kind === "appInfo" ||
+    kind === "appAt" ||
+    kind === "appWindow"
+  ) {
     return undefined;
   }
   return "accessibility";
@@ -214,12 +267,14 @@ export function computerUsePermissionFor(
  * so a thread can tell that failure apart and show the permission card.
  */
 export const COMPUTER_USE_PERMISSION_ERROR_PHRASES: Record<ComputerUsePermission, string> = {
-  "screen-recording": "SpecWithCode needs Screen Recording",
-  accessibility: "SpecWithCode needs Accessibility",
+  "screen-recording": "Persi needs Screen Recording",
+  accessibility: "Persi needs Accessibility",
 };
 
-// Desktop builds up to 1.0.43 wrote "The user did not allow Screen Recording for SpecWithCode".
-const LEGACY_PERMISSION_ERROR = /did not allow (Screen Recording|Accessibility) for SpecWithCode/;
+// Desktop builds up to 1.0.43 wrote "The user did not allow Screen Recording for SpecWithCode";
+// later builds before the Persi name wrote "SpecWithCode needs Screen Recording".
+const LEGACY_PERMISSION_ERROR =
+  /did not allow (Screen Recording|Accessibility) for SpecWithCode|SpecWithCode needs (Screen Recording|Accessibility)/;
 
 /** Which permission a computer-use error says is missing, if any. */
 export function computerUsePermissionFromError(text: string): ComputerUsePermission | undefined {
@@ -227,10 +282,58 @@ export function computerUsePermissionFromError(text: string): ComputerUsePermiss
     return "screen-recording";
   }
   if (text.includes(COMPUTER_USE_PERMISSION_ERROR_PHRASES.accessibility)) return "accessibility";
-  const legacy = LEGACY_PERMISSION_ERROR.exec(text)?.[1];
+  const match = LEGACY_PERMISSION_ERROR.exec(text);
+  const legacy = match?.[1] ?? match?.[2];
   if (legacy === "Screen Recording") return "screen-recording";
   if (legacy === "Accessibility") return "accessibility";
   return undefined;
+}
+
+/** The longest full app name an access card shows next to the running name. */
+export const APP_FULL_NAME_MAX_LENGTH = 48;
+
+/**
+ * Characters a full app name on an access card never holds: controls, format
+ * characters (direction overrides and isolates, zero-width characters),
+ * private use, unassigned code points, lone surrogates, characters that
+ * render blank, any bracket (the card puts parentheses around the name), and
+ * stacks of three or more combining marks.
+ */
+const UNSAFE_APP_NAME_CHARACTER =
+  /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Default_Ignorable_Code_Point}\p{Ps}\p{Pe}\u115F\u1160\u2800\u3164\uFFA0()]|\p{M}{3}/u;
+const WORD_CHARACTER = /[\p{L}\p{M}]/u;
+
+const plainAppName = (name: string) => name.normalize("NFC").replace(/\s+/gu, " ").trim();
+
+/** Whether `word` stands in `text` as a whole word, not inside another ("Arc" in "Search"). */
+function holdsWord(text: string, word: string): boolean {
+  for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + 1)) {
+    const before = Array.from(text.slice(0, at)).at(-1) ?? "";
+    const after = Array.from(text.slice(at + word.length))[0] ?? "";
+    if (!WORD_CHARACTER.test(before) && !WORD_CHARACTER.test(after)) return true;
+  }
+  return false;
+}
+
+/**
+ * The full name an access card may show after an app's running name, or
+ * undefined. It must be plain text of at most 48 characters, differ from the
+ * running name and hold it as a whole word: "Visual Studio Code" for "Code".
+ * A name that could hide, reverse or crowd out the running name is dropped,
+ * never cleaned up, and the card shows the running name alone.
+ */
+export function appFullName(
+  runningName: string,
+  candidate: string | undefined,
+): string | undefined {
+  if (candidate === undefined) return undefined;
+  const normalized = candidate.normalize("NFC");
+  if (UNSAFE_APP_NAME_CHARACTER.test(normalized)) return undefined;
+  const full = plainAppName(normalized);
+  const name = plainAppName(runningName).toLowerCase();
+  if (name === "" || full.length > APP_FULL_NAME_MAX_LENGTH) return undefined;
+  const lower = full.toLowerCase();
+  return lower !== name && holdsWord(lower, name) ? full : undefined;
 }
 
 /** What the desktop host reports back for one action. */
@@ -243,7 +346,16 @@ export const ComputerUseActionResult = Schema.Struct({
   /** The pointer after the action, in screenshot pixels. */
   cursor: Schema.optional(Schema.Struct({ x: Schema.Int, y: Schema.Int })),
   frontmostApplication: Schema.optional(Schema.String),
+  /** The frontmost app's bundle id, read from its process. */
+  frontmostBundleId: Schema.optional(ComputerUseBundleId),
+  /**
+   * For status: the host compares `expectedBundleId` and `toBundleId` with
+   * the target process at the moment of input. Older hosts leave it out.
+   */
+  bundleIdChecks: Schema.optional(Schema.Boolean),
   screenshot: Schema.optional(ComputerUseScreenshot),
+  /** For status: the console lock from macOS (ioreg and lock events); absent when unknown. */
+  screenLocked: Schema.optional(Schema.Boolean),
   /** Whether the action ran in the background via Accessibility or fell back to foreground HID. */
   delivery: Schema.optional(ComputerUseDelivery),
   /** True when a background AX click selected an editable text field; false/absent otherwise. */
@@ -254,13 +366,21 @@ export const ComputerUseActionResult = Schema.Struct({
   bounds: Schema.optional(ComputerUseWindowBounds),
   /**
    * For appInfo: the installed app, or absent when no app has that name.
-   * For appAt: the app owning the window under the point (name only), or
-   * absent when no window is there.
+   * For appAt: the app owning the window under the point, or absent when no
+   * window is there. For appWindow: the app owning the window an explicit
+   * name acts on, with its pid. For a per-window screenshot: the window's app.
+   * Outside appInfo, `bundleId` is read from the window's process.
    */
   application: Schema.optional(
     Schema.Struct({
       name: TrimmedNonEmptyString,
-      bundleId: Schema.optional(Schema.String),
+      /**
+       * The app's full name when it differs from `name` ("Visual Studio Code"
+       * for "Code"); see `appFullName` for what a card shows.
+       */
+      displayName: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(80))),
+      bundleId: Schema.optional(ComputerUseBundleId),
+      pid: Schema.optional(Schema.Int),
       icon: Schema.optional(AccessRequestIcon),
     }),
   ),
@@ -414,11 +534,56 @@ export const ComputerToolScreenshotResult = Schema.Struct({
 });
 export type ComputerToolScreenshotResult = typeof ComputerToolScreenshotResult.Type;
 
+/**
+ * Whether agents can use computer use on this machine right now, read without
+ * a screenshot, input or permission prompt (1715 AC-03). Lock state is
+ * inferred from the frontmost app; the frontmost app's name never leaves the
+ * server.
+ */
+export const ComputerUseReadinessState = Schema.Literals([
+  /** A desktop app on a supported platform answered the status probe. */
+  "ready",
+  /** Team rules turn computer use off here. */
+  "team-rules",
+  /** The server's OS has no computer use. */
+  "unsupported",
+  /** No Persi desktop app is open on this machine. */
+  "no-host",
+  /** Another action held the desktop; `permissions` and `locked` are the last reading, if any. */
+  "busy",
+  /** The probe failed. */
+  "error",
+]);
+export type ComputerUseReadinessState = typeof ComputerUseReadinessState.Type;
+
+export const ComputerUseReadiness = Schema.Struct({
+  state: ComputerUseReadinessState,
+  /** The server's platform as the host names it (`macos`, `windows`, `linux`). */
+  platform: Schema.String,
+  /** Persi's grants on this machine, from the desktop app's preflight read. */
+  permissions: Schema.optionalKey(ComputerUsePermissions),
+  /**
+   * True when the login window is in front (the Mac is locked), false when
+   * another app is; absent when the host could not tell.
+   */
+  locked: Schema.optionalKey(Schema.Boolean),
+  /** The screen saver is in front; it may or may not need a password to leave. */
+  screenSaver: Schema.optionalKey(Schema.Boolean),
+  checkedAt: Schema.String,
+});
+export type ComputerUseReadiness = typeof ComputerUseReadiness.Type;
+
+/** Apps in front while a Mac is locked or its screen saver runs. */
+export const COMPUTER_USE_LOCK_APPS: ReadonlyArray<string> = ["loginwindow"];
+export const COMPUTER_USE_SCREEN_SAVER_APPS: ReadonlyArray<string> = ["ScreenSaverEngine"];
+
 export const COMPUTER_USE_RPC_METHODS = {
   /** The desktop app offers itself as this machine's computer-use host. */
   computerUseHost: "computerUse.host",
   /** The host answers one request. */
   computerUseRespond: "computerUse.respond",
+  /** Read-only: whether computer use can run on this machine now (1715). */
+  computerUseReadiness: "computerUse.readiness",
 } as const;
 
 export const computerUseRpcs = [
@@ -432,5 +597,10 @@ export const computerUseRpcs = [
     payload: ComputerUseRespondInput,
     success: Schema.Struct({}),
     error: Schema.Union([ComputerUseHostError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(COMPUTER_USE_RPC_METHODS.computerUseReadiness, {
+    payload: Schema.Struct({}),
+    success: ComputerUseReadiness,
+    error: EnvironmentAuthorizationError,
   }),
 ] as const;

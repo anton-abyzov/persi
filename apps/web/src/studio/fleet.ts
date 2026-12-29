@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { executeAtomQuery } from "@specweave-studio/client-runtime/state/runtime";
 import {
   AuthAccessReadScope,
@@ -18,10 +18,13 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useServerConfigs } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
+import { answerAtom, sameJson } from "../state/queryAnswer";
 import { environmentSession, readEnvironmentScope, readPreparedConnection } from "../state/session";
+import type { ConnectDevicesApproveResult } from "@specweave-studio/contracts/connectDevices";
 import type {
   StudioFleetAddResult,
   StudioFleetInviteProblem,
+  StudioFleetRemoteWorkerDismissResult,
   StudioFleetRemoteWorkersResult,
   StudioFleetRemoveResult,
   StudioFleetInviteResult,
@@ -42,20 +45,92 @@ import {
   requestFleetPairing,
   requestFleetRemove,
   requestFleetWorkersAccountJoin,
+  requestApproveDeviceOnFleetMachine,
   requestFleetWorkersAllow,
+  requestFleetWorkersAsk,
   requestFleetWorkersIncoming,
   requestFleetWorkersStop,
+  requestDismissRemoteWorker,
   requestRemoteWorkers,
   requestWorkGrantChange,
   requestWorkGrants,
 } from "./fleetRequest";
 import { environmentConnectedAtom } from "./connected";
+import { refreshRemoteWorkersAfterSettled } from "./remoteWorkerRequests";
 import { noteFleetMachines } from "./knownMachines";
 import {
   fleetRetainsWorkers,
   fleetWorkerCapability,
   remoteAttentionObservation,
 } from "./remoteAttentionObservation";
+
+/**
+ * Like `Atom.withRefresh`, but pauses periodic polling while `document.hidden`
+ * is true (preserving the last snapshot without wiping it) and refreshes
+ * immediately on return if at least one interval elapsed while hidden.
+ */
+export const withVisibleRefresh =
+  (millis: number) =>
+  <A extends Atom.Atom<any>>(self: A): A =>
+    Atom.transform(
+      self,
+      (get) => {
+        let handle: ReturnType<typeof setTimeout> | undefined;
+        let lastScheduledAt = Date.now();
+        let missedWhileHidden = false;
+        const clearTimer = () => {
+          if (handle !== undefined) {
+            clearTimeout(handle);
+            handle = undefined;
+          }
+        };
+        const schedule = (delayMs = millis) => {
+          clearTimer();
+          if (typeof document !== "undefined" && document.hidden) {
+            missedWhileHidden = true;
+            return;
+          }
+          handle = setTimeout(
+            () => {
+              handle = undefined;
+              if (typeof document !== "undefined" && document.hidden) {
+                missedWhileHidden = true;
+                return;
+              }
+              get.refresh(self);
+            },
+            Math.max(0, delayMs),
+          );
+        };
+        const onVisibilityChange = () => {
+          if (typeof document === "undefined") return;
+          if (document.hidden) {
+            clearTimer();
+            return;
+          }
+          const elapsed = Date.now() - lastScheduledAt;
+          if (missedWhileHidden || elapsed >= millis) {
+            missedWhileHidden = false;
+            lastScheduledAt = Date.now();
+            get.refresh(self);
+            return;
+          }
+          if (handle === undefined) {
+            schedule(millis - elapsed);
+          }
+        };
+        schedule(millis);
+        if (typeof document !== "undefined") {
+          document.addEventListener("visibilitychange", onVisibilityChange);
+          get.addFinalizer(() => {
+            document.removeEventListener("visibilitychange", onVisibilityChange);
+          });
+        }
+        get.addFinalizer(clearTimer);
+        return get(self);
+      },
+      { initialValueTarget: self },
+    ) as unknown as A;
 
 const fleetAtom = Atom.family((environmentId: EnvironmentId) =>
   connectionAtomRuntime
@@ -76,7 +151,7 @@ const fleetAtom = Atom.family((environmentId: EnvironmentId) =>
       return requestFleet(prepared);
     })
     .pipe(
-      Atom.withRefresh(10_000),
+      withVisibleRefresh(10_000),
       Atom.setIdleTTL(30_000),
       Atom.withLabel(`studio-fleet:${environmentId}`),
     ),
@@ -90,6 +165,31 @@ const fleetWorkerCapabilityAtom = Atom.family((environmentId: EnvironmentId) =>
 const fleetRetainsWorkersAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => fleetRetainsWorkers(get(fleetAtom(environmentId)))),
 );
+const steadyFleet = (snapshot: StudioFleetSnapshot | null) =>
+  snapshot && {
+    ...snapshot,
+    observedAt: null,
+    localLoad: null,
+    machines: snapshot.machines.map((machine) => ({ ...machine, load: null })),
+  };
+// The list is read every ten seconds, and most answers differ only in the time of
+// the read and in the load numbers.
+const fleetSnapshotAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => Option.getOrNull(AsyncResult.value(get(fleetAtom(environmentId))))).pipe(
+    Atom.withEquality<StudioFleetSnapshot | null>(
+      (left, right) => left === right || sameJson(steadyFleet(left), steadyFleet(right)),
+    ),
+    Atom.withLabel(`studio-fleet-snapshot:${environmentId}`),
+  ),
+);
+const NO_FLEET_SNAPSHOT = Atom.make<StudioFleetSnapshot | null>(null);
+const fleetPendingAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const result = get(fleetAtom(environmentId));
+    return result.waiting && Option.getOrNull(AsyncResult.value(result)) === null;
+  }),
+);
+const NOT_PENDING = Atom.make(false);
 // Null stands for "no primary machine yet", so pages can call the hook unconditionally.
 const workGrantsAtom = Atom.family((environmentId: EnvironmentId | null) =>
   connectionAtomRuntime
@@ -107,9 +207,6 @@ const workGrantsAtom = Atom.family((environmentId: EnvironmentId | null) =>
     })
     .pipe(Atom.setIdleTTL(30_000), Atom.withLabel(`studio-work-grants:${environmentId}`)),
 );
-/** How often the project page re-reads workers it started on other machines. */
-export const REMOTE_WORKERS_REFRESH_MS = 10_000;
-
 const remoteWorkersAtom = Atom.family((key: string) => {
   const { environmentId, projectId } = JSON.parse(key) as {
     environmentId: EnvironmentId;
@@ -134,7 +231,7 @@ const remoteWorkersAtom = Atom.family((key: string) => {
       return requestRemoteWorkers(prepared, projectId);
     })
     .pipe(
-      Atom.withRefresh(REMOTE_WORKERS_REFRESH_MS),
+      refreshRemoteWorkersAfterSettled,
       Atom.setIdleTTL(30_000),
       Atom.withLabel(`studio-remote-workers:${key}`),
     );
@@ -164,54 +261,60 @@ export function remoteWorkersLoaded(
   return snapshot !== null && !fleetRunsWorkers(snapshot);
 }
 
-/** Workers this project's coordinator started on other machines, as this server last saw them. */
+const NO_REMOTE_WORKERS: StudioFleetRemoteWorkersResult["workers"] = [];
+const remoteWorkersLoadedAtom = Atom.family((key: string) => {
+  const { environmentId } = JSON.parse(key) as { environmentId: EnvironmentId };
+  return Atom.make((get) =>
+    remoteWorkersLoaded(get(remoteWorkersAtom(key)), get(fleetAtom(environmentId))),
+  );
+});
+
+/**
+ * Workers this project's coordinator started on other machines, as this server
+ * last saw them. The same list until a worker changes.
+ */
 export function useProjectRemoteWorkers(environmentId: EnvironmentId, projectId: ProjectId) {
-  const atom = remoteWorkersAtom(JSON.stringify({ environmentId, projectId }));
-  const result = useAtomValue(atom);
-  const fleet = useAtomValue(fleetAtom(environmentId));
+  const key = JSON.stringify({ environmentId, projectId });
+  const answer = useAtomValue(answerAtom(remoteWorkersAtom(key)));
   return {
-    workers: Option.getOrNull(AsyncResult.value(result))?.workers ?? [],
+    workers: answer?.workers ?? NO_REMOTE_WORKERS,
     /** The first answer is in, so an empty list means none rather than not yet known. */
-    loaded: remoteWorkersLoaded(result, fleet),
-    /** Whether there is anything to poll for. */
-    available: fleetRunsWorkers(Option.getOrNull(AsyncResult.value(fleet))),
-    refresh: () => appAtomRegistry.refresh(atom),
+    loaded: useAtomValue(remoteWorkersLoadedAtom(key)),
   };
 }
 
 /**
  * The primary server's fleet list, or null without a primary or before it
- * loads. The same object until its content changes: the list is read every
- * ten seconds, and effects that depend on it should run on changes only.
+ * loads. The same object until something other than a load number changes, so a
+ * page that reads it does not render on every poll. Take {@link useStudioFleet}
+ * to show the load, or that a read is running or has failed.
  */
 export function usePrimaryFleetSnapshot(primaryEnvironmentId: EnvironmentId | null) {
-  // The fleet atom needs an id; one that matches no environment reads as no fleet.
-  const fleet = useStudioFleet(primaryEnvironmentId ?? ("" as EnvironmentId));
-  const next = primaryEnvironmentId === null ? null : fleet.snapshot;
-  const kept = useRef<{
-    readonly raw: typeof next;
-    readonly key: string;
-    readonly snapshot: typeof next;
-  }>({ raw: null, key: "null", snapshot: null });
-  if (kept.current.raw !== next) {
-    // observedAt changes on every read and is the one field nobody acts on.
-    const key = JSON.stringify(next === null ? null : { ...next, observedAt: "" });
-    kept.current = {
-      raw: next,
-      key,
-      snapshot: kept.current.key === key ? kept.current.snapshot : next,
-    };
-  }
-  return kept.current.snapshot;
+  const snapshot = useAtomValue(
+    primaryEnvironmentId === null ? NO_FLEET_SNAPSHOT : fleetSnapshotAtom(primaryEnvironmentId),
+  );
+  useNotedFleetMachines(snapshot);
+  return snapshot;
+}
+
+/** The primary server's fleet list is being read and none has arrived yet. */
+export function usePrimaryFleetPending(primaryEnvironmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    primaryEnvironmentId === null ? NOT_PENDING : fleetPendingAtom(primaryEnvironmentId),
+  );
+}
+
+/** Machines known only from a fleet list still count when colors are dealt out. */
+function useNotedFleetMachines(snapshot: StudioFleetSnapshot | null) {
+  useEffect(() => {
+    if (snapshot) noteFleetMachines(snapshot.machines);
+  }, [snapshot]);
 }
 
 export function useStudioFleet(environmentId: EnvironmentId) {
   const result = useAtomValue(fleetAtom(environmentId));
   const snapshot = Option.getOrNull(AsyncResult.value(result));
-  // Machines known only from this list still count when colors are dealt out.
-  useEffect(() => {
-    if (snapshot) noteFleetMachines(snapshot.machines);
-  }, [snapshot]);
+  useNotedFleetMachines(snapshot);
   return {
     snapshot,
     loading: result.waiting,
@@ -219,6 +322,9 @@ export function useStudioFleet(environmentId: EnvironmentId) {
     refresh: () => appAtomRegistry.refresh(fleetAtom(environmentId)),
   };
 }
+/** The fleet list as last read, for an answer that arrives after the render that asked. */
+export const readStudioFleetSnapshot = (environmentId: EnvironmentId) =>
+  Option.getOrNull(AsyncResult.value(appAtomRegistry.get(fleetAtom(environmentId))));
 /** The message of a bad-request failure, which the server words for the user. */
 /**
  * The error the server declared for this request. The request layer passes on
@@ -269,6 +375,35 @@ export function fleetAddFailureMessage(cause: Cause.Cause<unknown>): string {
   );
 }
 
+/**
+ * What a server says when it refuses Allow (FleetWorkerGrantError there), listed so the
+ * outgoing line can show it translated. Team rules word their own refusal and are not here.
+ */
+export const ALLOW_WORKERS_REFUSALS = [
+  "Wait a minute before allowing workers on this machine again.",
+  "This machine is not configured.",
+  "The worker grant could not be saved.",
+  "Private machine configuration could not be read securely.",
+] as const;
+
+/** The same for a refused ask, worded in the server's `studioFleetHttp.ts`. */
+export const ASK_REFUSALS = [
+  "Could not save this ask on this machine. Try again.",
+  "That machine has no key to this one, so it cannot read an ask. On that machine, open Settings > Machines and allow this machine there.",
+] as const;
+
+/** Why Allow was refused, in the server's words: a second change within a minute has to wait. */
+export function allowWorkersFailureMessage(cause: Cause.Cause<unknown>): string {
+  return (
+    messageOfDeclared(cause, [
+      "EnvironmentHttpBadRequestError",
+      "EnvironmentHttpForbiddenError",
+      "EnvironmentHttpInternalServerError",
+    ]) ?? "Could not allow workers on this machine. Refresh, then retry."
+  );
+}
+
+// The older build's own words, under the earlier name it carried.
 const OLD_BUILD_ACCOUNT_JOIN_REFUSAL =
   "Only a sign-in through this machine's own SpecWithCode Connect account";
 
@@ -280,7 +415,7 @@ const OLD_BUILD_ACCOUNT_JOIN_REFUSAL =
 export function accountJoinFailureMessage(
   cause: Cause.Cause<unknown>,
   coordinatorLabel: string,
-  /** This app reaches that machine through its SpecWithCode Connect sign-in. */
+  /** This app reaches that machine through its Persi sign-in. */
   overConnect = false,
 ): string {
   const said = messageOfDeclared(cause, [
@@ -292,7 +427,7 @@ export function accountJoinFailureMessage(
   // words, which send the owner to a different setup. Through Connect that
   // refusal can only be the old build, so say what fixes it.
   if (overConnect && said?.startsWith(OLD_BUILD_ACCOUNT_JOIN_REFUSAL))
-    return `${coordinatorLabel} runs an older SpecWithCode that cannot do this yet. Update SpecWithCode on ${coordinatorLabel}, then choose Allow again.`;
+    return `${coordinatorLabel} runs an older Persi that cannot do this yet. Update Persi on ${coordinatorLabel}, then choose Allow again.`;
   return (
     said ??
     `${coordinatorLabel} did not answer in time. Check that it is online, then retry; a retry is safe if it added this machine anyway. Afterwards, under Settings > Machines > Authorized clients on this machine, revoke a setup session it no longer uses.`
@@ -357,8 +492,40 @@ export async function allowStudioFleetWorkers(
     reportDefect: false,
   });
   appAtomRegistry.refresh(fleetAtom(environmentId));
+  if (result._tag === "Failure") throw new Error(allowWorkersFailureMessage(result.cause));
+  return result.value;
+}
+
+/**
+ * Approves this device's code on fleet machine `machineId` from `environmentId`
+ * (1724): a cloud or SSH machine has no screen to type the code on. Throws the
+ * server's own words when it refuses.
+ */
+export async function approveDeviceOnFleetMachine(
+  environmentId: EnvironmentId,
+  input: { readonly machineId: string; readonly code: string },
+): Promise<ConnectDevicesApproveResult> {
+  const prepared = readPreparedConnection(environmentId);
+  if (
+    !prepared ||
+    !readEnvironmentScope(environmentId, AuthAccessWriteScope) ||
+    appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId))?.connection
+      .phase !== "connected"
+  )
+    throw new Error("Approving a device from here needs Manage access on this machine.");
+  const action = connectionAtomRuntime.atom(requestApproveDeviceOnFleetMachine(prepared, input));
+  const result = await executeAtomQuery(appAtomRegistry, action, {
+    reportFailure: false,
+    reportDefect: false,
+  });
   if (result._tag === "Failure")
-    throw new Error("Could not allow workers on this machine. Refresh, then retry.");
+    throw new Error(
+      messageOfDeclared(result.cause, [
+        "EnvironmentHttpBadRequestError",
+        "EnvironmentHttpForbiddenError",
+        "EnvironmentHttpInternalServerError",
+      ]) ?? "Could not approve this device from here. Refresh, then retry.",
+    );
   return result.value;
 }
 
@@ -395,7 +562,7 @@ export async function allowIncomingStudioFleetWorkers(
 }
 
 /**
- * Lets `coordinator`, another machine of the same SpecWithCode Connect
+ * Lets `coordinator`, another machine of the same Persi
  * account, run workers on `here` with nothing to copy: this machine makes its
  * line and this app hands it over through its Connect sign-in there. That
  * machine adds this one and answers with its grant. A line it refuses is
@@ -442,6 +609,76 @@ export async function joinAccountMachineForWorkers(input: {
   }
   return result.value;
 }
+
+/** Stops following a paused_auth remote worker and refreshes the project's worker list. */
+export async function dismissStudioRemoteWorker(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  id: string,
+): Promise<StudioFleetRemoteWorkerDismissResult> {
+  const prepared = readPreparedConnection(environmentId);
+  if (
+    !prepared ||
+    !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+    appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId))?.connection
+      .phase !== "connected"
+  ) {
+    throw new Error("Stopping a remote worker requires operate access on this server.");
+  }
+  const action = connectionAtomRuntime.atom(requestDismissRemoteWorker(prepared, id));
+  const result = await executeAtomQuery(appAtomRegistry, action, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  appAtomRegistry.refresh(remoteWorkersAtom(JSON.stringify({ environmentId, projectId })));
+  if (result._tag === "Failure") {
+    throw new Error(
+      messageOfDeclared(result.cause, [
+        "EnvironmentHttpBadRequestError",
+        "EnvironmentHttpForbiddenError",
+        "EnvironmentHttpInternalServerError",
+      ]) ?? "Could not stop following this worker. Refresh, then retry.",
+    );
+  }
+  return result.value;
+}
+
+async function sendWorkerAsk(
+  here: EnvironmentId,
+  input: Parameters<typeof requestFleetWorkersAsk>[1],
+  failed: string,
+): Promise<void> {
+  const action = connectionAtomRuntime.atom(
+    requestFleetWorkersAsk(preparedForWorkers(here), input),
+  );
+  const result = await executeAtomQuery(appAtomRegistry, action, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  appAtomRegistry.refresh(fleetAtom(here));
+  if (result._tag === "Failure")
+    throw new Error(
+      messageOfDeclared(result.cause, [
+        "EnvironmentHttpBadRequestError",
+        "EnvironmentHttpForbiddenError",
+        "EnvironmentHttpInternalServerError",
+      ]) ?? failed,
+    );
+}
+/** Asks `target` to let `here` start work there. That machine's owner still chooses Allow. */
+export const askMachineToAllow = (here: EnvironmentId, target: EnvironmentId) =>
+  sendWorkerAsk(
+    here,
+    { action: "ask", environmentId: target },
+    "Could not ask that machine. Refresh, then retry.",
+  );
+/** Not now, to the ask `id` from `coordinator`. */
+export const declineMachineAsk = (here: EnvironmentId, coordinator: EnvironmentId, id: string) =>
+  sendWorkerAsk(
+    here,
+    { action: "decline", environmentId: coordinator, id },
+    "Could not save this answer. Try again.",
+  );
 
 /** Stops new workers there and revokes this server's grant on that machine. */
 export async function stopStudioFleetWorkers(
@@ -570,7 +807,7 @@ export async function inviteStudioFleetMachine(
 /**
  * Revokes an invitation's credential on this machine: the management session
  * a Tailscale-only line holds, or the one-time credential of a line with a
- * SpecWithCode Connect address.
+ * Persi address.
  */
 export async function revokeStudioFleetInvitation(
   invitation: Pick<StudioFleetInviteResult, "sessionId" | "pairingId">,
@@ -602,7 +839,7 @@ export async function addVisibleMachineToStudioFleet(
   if (!linked)
     throw new FleetInviteFailure(
       "connect_not_linked",
-      `${label} has no SpecWithCode Connect address to add it by. ${manually}`,
+      `${label} has no Persi address to add it by. ${manually}`,
     );
   let code: string;
   try {
@@ -618,7 +855,7 @@ export async function addVisibleMachineToStudioFleet(
     if (failure instanceof FleetInviteFailure && failure.reason === "connect_unreachable")
       throw new FleetInviteFailure(
         failure.reason,
-        `${label}'s SpecWithCode Connect address is not answering. Try again.`,
+        `${label}'s Persi address is not answering. Try again.`,
       );
     if (failure instanceof FleetInviteFailure && failure.reason !== "unknown")
       throw new FleetInviteFailure(failure.reason, `On ${label}: ${failure.message} ${manually}`);
@@ -715,9 +952,12 @@ export function useMachineWorkGrants(environmentId: EnvironmentId | null) {
     snapshot: Option.getOrNull(AsyncResult.value(result)),
     loading: result.waiting,
     failed: result._tag === "Failure",
-    refresh: () => appAtomRegistry.refresh(workGrantsAtom(environmentId)),
+    refresh: () => refreshMachineWorkGrants(environmentId),
   };
 }
+/** Reads "Who can run work here" again, for a change made outside that list. */
+export const refreshMachineWorkGrants = (environmentId: EnvironmentId | null) =>
+  appAtomRegistry.refresh(workGrantsAtom(environmentId));
 
 function failureMessage(cause: unknown, fallback: string) {
   return badRequestMessage(cause as Cause.Cause<unknown>) ?? fallback;

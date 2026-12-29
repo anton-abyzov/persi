@@ -49,6 +49,30 @@ const alerts = () =>
 const FAILED = "Could not open iPhone Mirroring. Open it from the Applications folder.";
 
 describe("IPhoneRow", () => {
+  it("shows the proven example under Tried with, and the stop line", async () => {
+    await mount();
+    const examples = renderer.root.findAll(
+      (node) => node.type === "ul" && node.props["data-iphone-examples"] !== undefined,
+    );
+    expect(examples).toHaveLength(1);
+    expect(
+      JSON.stringify(examples[0]!.children.map((child) => (child as { props: object }).props)),
+    ).toContain("Walk through the App Store app on the phone and screenshot each screen.");
+    expect(text()).toContain("Tried with");
+    expect(text()).toContain("stop before Share and ask me");
+    expect(text()).not.toContain("These examples do.");
+  });
+
+  it("says the passcode goes to Apple and the EU limit is Apple's", async () => {
+    await mount();
+    expect(text()).toContain(
+      "Open iPhone Mirroring. Apple may ask for your iPhone's passcode the first time. Persi never asks for it.",
+    );
+    expect(text()).toContain("Apple does not offer iPhone Mirroring in the EU.");
+    expect(text()).not.toContain("Not available in the EU.");
+    expect(text()).not.toContain("enter your iPhone's passcode once");
+  });
+
   it("says it could not check when the poll failed after granting", async () => {
     const retry = vi.fn();
     permissions.current = {

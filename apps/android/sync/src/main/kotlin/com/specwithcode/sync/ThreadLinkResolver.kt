@@ -105,7 +105,7 @@ object ThreadLinkResolver {
     fun message(resolution: Resolution): String? = when (resolution) {
         is Resolution.Found -> null
         Resolution.Deleted -> "This thread was deleted."
-        Resolution.UnpairedMachine -> "This thread belongs to a machine that is not paired with this phone."
+        Resolution.UnpairedMachine -> "This thread belongs to a computer that is not connected to this phone."
         Resolution.StillLoading -> "This thread may be on a machine that has not loaded yet. Try again once that machine connects."
         Resolution.Missing ->
             "This thread is not available on this machine. It may have been deleted. Otherwise open its project and refresh the connection, or open the link on its original machine."
@@ -130,9 +130,11 @@ suspend fun AppModel.openThreadLink(
         ThreadLinkResolver.Machine(machine.id, listed.distinctBy { it.ref }.map { ThreadLinkResolver.Thread(it.ref.threadId, it.title, isDeleted = false) })
     }
     val candidates = threadIds.ifEmpty { listOf(threadId) }
-    // The live lists by ID first; only a link they cannot place asks each machine for its
+    // The live lists by ID first; only a link they say is missing asks each machine for its
     // archived threads, then titles count too.
     val live = ThreadLinkResolver.resolve(candidates, environmentId, emptyList(), origin, machines, openUnloadedOrigin = false)
+    // Still loading elsewhere: the machines that have loaded may hold it archived, so they are
+    // asked; one that has not loaded is never asked for its archive.
     if (live !is ThreadLinkResolver.Resolution.Missing && live !is ThreadLinkResolver.Resolution.StillLoading) {
         if (live is ThreadLinkResolver.Resolution.Found) return live.ref
         throw SyncError.SendBlocked(ThreadLinkResolver.message(live) ?: "This thread link is invalid.")

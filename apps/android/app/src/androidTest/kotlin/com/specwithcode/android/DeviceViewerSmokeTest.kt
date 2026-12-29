@@ -29,7 +29,7 @@ class DeviceViewerSmokeTest {
 
     private fun launch(): ActivityScenario<MainActivity> {
         val intent = Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
-        intent.putExtra(MainActivity.EXTRA_FIXTURE, "default")
+        intent.putExtra(MainActivity.EXTRA_FIXTURE, "default").putExtra(MainActivity.EXTRA_HARDWARE_KEYBOARD, "no")
         return ActivityScenario.launch(intent)
     }
 

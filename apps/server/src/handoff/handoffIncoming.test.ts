@@ -1469,4 +1469,43 @@ describe("takeover and the project's Use worktrees switch", () => {
       expect(response.notice).toBeNull();
     }),
   );
+
+  it.effect("on: the received worktree gets an owner record naming the repository", () =>
+    Effect.gen(function* () {
+      const { replicate, takeOver, launches, root } = yield* receiving({
+        afterCheckpoint: discard,
+      });
+      yield* replicate(peer(), claude);
+      yield* takeOver(peer());
+      const strategy = launches[0]?.workspaceStrategy;
+      expect(strategy?.type).toBe("existing_worktree");
+      const worktreePath = strategy?.type === "existing_worktree" ? strategy.worktreePath : "";
+      const record = NodePath.join(
+        NodePath.dirname(worktreePath),
+        `.${NodePath.basename(worktreePath)}.worktree-origin.json`,
+      );
+      expect(JSON.parse(NodeFS.readFileSync(record, "utf8"))).toMatchObject({
+        version: 1,
+        repository: root,
+        branch: strategy?.type === "existing_worktree" ? strategy.branch : "",
+      });
+    }),
+  );
+
+  it.effect("withPullLimits refuses an incoming takeover above the pulling caller's modes", () =>
+    Effect.gen(function* () {
+      const { receiver, replicate, takeOver, launches } = yield* receiving();
+      const caller = peer();
+      yield* replicate(caller, claude);
+      expect(receiver.withPullLimits).toBeDefined();
+      const refused = yield* receiver.withPullLimits!(
+        { sourceEnvironmentId: caller.sourceEnvironmentId, sourceThreadId: sourceThread },
+        { runtimeMode: "approval-required", interactionMode: "default" },
+        takeOver(caller),
+      ).pipe(Effect.flip);
+      expect(refused).toMatchObject({ status: 409, code: "invalid" });
+      expect(refused.message).toContain("exceeds this caller's approval-required/default limits");
+      expect(launches).toHaveLength(0);
+    }),
+  );
 });

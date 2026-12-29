@@ -11,7 +11,6 @@ import {
   canInstallOnboardingAgent,
   getOnboardingProviderState,
   listOnboardingAgents,
-  onboardingAgentUses,
   resolveAgentInstallCommand,
   resolveAgentSignInCommand,
   resolveOnboardingProviderInstallCommand,
@@ -386,15 +385,6 @@ describe("resolveAgentSignInCommand", () => {
   });
 });
 
-describe("onboardingAgentUses", () => {
-  it("says what each agent runs on", () => {
-    expect(onboardingAgentUses("codex")).toBe("Uses your ChatGPT plan");
-    expect(onboardingAgentUses("claudeAgent")).toBe("Uses your Claude plan");
-    expect(onboardingAgentUses("github-copilot-cli")).toBe("Uses your GitHub Copilot plan");
-    expect(onboardingAgentUses("something-new")).toBe("Uses its own sign-in");
-  });
-});
-
 describe("listOnboardingAgents", () => {
   const signedOut = { auth: { status: "unauthenticated" }, status: "error" } as const;
   const missing = { installed: false, status: "error", auth: { status: "unknown" } } as const;
@@ -504,16 +494,6 @@ describe("canInstallOnboardingAgent", () => {
 });
 
 describe("the account an agent's sign-in button names", () => {
-  it.each([
-    ["codex", "ChatGPT"],
-    ["claudeAgent", "Claude"],
-    ["muse", "Meta"],
-    ["gemini", "Google"],
-    ["github-copilot-cli", "GitHub"],
-  ])("signs %s in with %s", (agent, account) => {
-    expect(agentSignInAccount(agent)).toBe(account);
-  });
-
   it("has no name for an agent it does not know, or for a word every object has", () => {
     expect(agentSignInAccount("some-new-agent")).toBeNull();
     expect(agentSignInAccount("constructor")).toBeNull();

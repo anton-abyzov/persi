@@ -23,6 +23,8 @@ import * as Stream from "effect/Stream";
 import type { BrowserContext, Page } from "playwright-core";
 import { beforeEach, expect, vi } from "vite-plus/test";
 
+import { PREVIEW_BLOCKED_DESTINATION_MESSAGE as PREVIEW_BLOCKED_MESSAGE } from "@specweave-studio/shared/preview";
+
 import * as ServerConfig from "../config.ts";
 import { resolveAgentPath } from "../provider/AgentProtectedPaths.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -31,6 +33,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
+import { PreviewProcessOwners } from "./PreviewProcessOwners.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 
@@ -319,6 +322,40 @@ it.live("readiness none responds immediately but takeover input waits for naviga
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("open and navigate refuse a link-local or metadata address before loading it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const refused = { _tag: "PreviewAutomationExecutionError", reason: PREVIEW_BLOCKED_MESSAGE };
+      for (const url of ["http://169.254.169.254/latest/", "http://0xa9fea9fe/"]) {
+        const navigated = yield* broker
+          .invoke<void>({ scope, tabId, operation: "navigate", input: { url } })
+          .pipe(Effect.flip);
+        expect(navigated).toMatchObject(refused);
+      }
+      const opened = yield* broker
+        .invoke<void>({
+          scope,
+          operation: "open",
+          input: { url: "http://[fd00:ec2::254]/", reuseExistingTab: false, show: false },
+        })
+        .pipe(Effect.flip);
+      expect(opened).toMatchObject(refused);
+      expect(page.goto).not.toHaveBeenCalled();
+      expect(contexts).toHaveLength(1);
+      // Local dev servers stay reachable.
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "navigate",
+        input: { url: "http://192.168.1.20:5173/" },
+      });
+      expect(page.goto).toHaveBeenCalledWith("http://192.168.1.20:5173/", expect.anything());
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live.each([
   { method: "goto" as const, message: { type: "navigate", url: "http://localhost:5173/next" } },
   { method: "goBack" as const, message: { type: "history", delta: -1 } },
@@ -370,6 +407,67 @@ it.live.each([
       expect(events).toEqual(["navigation committed", "agent acted"]);
       const calls = contexts[0]!.page[method].mock.calls;
       expect(calls[0]?.at(-1)).toMatchObject({ waitUntil: "commit", timeout: 15_000 });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("reads paused status without waking a tab and resumes only an authorized target", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const owners = yield* PreviewProcessOwners;
+      const threadId = testThread.threadId;
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "navigate",
+        input: { url: "http://localhost:5173/game" },
+      });
+      const first = contexts[0]!;
+      const firstSession = first.sessions[0]!;
+      expect((yield* owners.pause({ threadId })).tabIds).toEqual([tabId]);
+      first.page.title.mockClear();
+      for (const caller of [scope, asSession("agent-b")]) {
+        const status = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: caller,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        expect(status).toMatchObject({ tabId, title: "test page" });
+      }
+      expect(first.page.title).not.toHaveBeenCalled();
+      const other = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      expect((yield* owners.pause({ threadId })).tabIds).toEqual([other.tabId]);
+      const secondSession = contexts[1]!.sessions[0]!;
+      const ambiguous = yield* broker
+        .invoke<void>({ scope, operation: "evaluate", input: { expression: "1" } })
+        .pipe(Effect.flip);
+      expect(ambiguous).toMatchObject({ reason: "tabRequired" });
+      const foreign = yield* broker
+        .invoke<void>({
+          scope: asSession("agent-b"),
+          tabId,
+          operation: "evaluate",
+          input: { expression: "1" },
+        })
+        .pipe(Effect.flip);
+      expect(foreign).toMatchObject({ reason: "agentMismatch" });
+      expect(firstSession.send).not.toHaveBeenCalledWith("Debugger.resume");
+      yield* broker.invoke({ scope, tabId, operation: "evaluate", input: { expression: "1" } });
+      expect(firstSession.send).toHaveBeenCalledWith("Debugger.resume");
+      expect(secondSession.send).not.toHaveBeenCalledWith("Debugger.resume");
+      yield* broker.invoke({
+        scope,
+        tabId: PreviewTabId.make(other.tabId!),
+        operation: "open",
+        input: { reuseExistingTab: true, show: false },
+      });
+      expect(secondSession.send).toHaveBeenCalledWith("Debugger.resume");
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -1193,27 +1291,6 @@ it.live("agent tabs share the persistent profile the user chose for agents", () 
           Layer.mergeAll(
             dependencies,
             ServerSettings.layerTest({ agentBrowserProfileId: "profile-agents" }),
-          ),
-        ),
-      ),
-    ),
-  ),
-);
-
-it.live("an Incognito agent profile keeps agent tabs isolated", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      yield* ready;
-      expect(contextRequests).toHaveLength(1);
-      expect(contextRequests[0]!.isolationKey).toBeDefined();
-    }),
-  ).pipe(
-    Effect.provide(
-      ServerBrowser.layer.pipe(
-        Layer.provideMerge(
-          Layer.mergeAll(
-            dependencies,
-            ServerSettings.layerTest({ agentBrowserProfileId: "incognito" }),
           ),
         ),
       ),

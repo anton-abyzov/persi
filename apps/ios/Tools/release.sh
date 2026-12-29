@@ -1,5 +1,5 @@
 #!/bin/bash
-# Archive, export and upload the iPhone app to TestFlight (Internal group).
+# Archive, export and upload the iPhone app and its watch companion to TestFlight (Internal group).
 # It never submits for App Store review; that stays a separate, guarded
 # `asc review submit` after a real-device launch (see docs/app-store.md).
 #
@@ -18,7 +18,7 @@ INTERNAL_GROUP=dd7afb46-e800-4b02-a3a5-48a12dc89140
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode-27.2.app/Contents/Developer}
 set -a; . ~/.config/skill-studio-release/release.env; set +a
-export STUDIO_CLERK_OAUTH_PROVIDERS="${STUDIO_CLERK_OAUTH_PROVIDERS:-$(gh variable get STUDIO_CLERK_OAUTH_PROVIDERS -R anton-abyzov/specwithcode)}"
+export STUDIO_CLERK_OAUTH_PROVIDERS="${STUDIO_CLERK_OAUTH_PROVIDERS:-$(gh variable get STUDIO_CLERK_OAUTH_PROVIDERS -R anton-abyzov/persi)}"
 export STUDIO_APPLE_TEAM_ID=$TEAM_ID STUDIO_CODE_SIGN_ENTITLEMENTS=Config/Connect.entitlements
 unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
 AUTH=(-authenticationKeyPath "$APPLE_API_KEY_PATH" -authenticationKeyID "$APPLE_API_KEY_ID" -authenticationKeyIssuerID "$APPLE_API_ISSUER")
@@ -32,23 +32,23 @@ fi
 OUT=build/release/$V-$B
 rm -rf "$OUT"; mkdir -p "$OUT"
 node Tools/generate-device-stream.mjs
-xcodegen generate
+xcodegen generate --spec project-watch.yml
 
 echo "Archiving $V ($B)..."
 xcodebuild -project SpecWithCode.xcodeproj -scheme SpecWithCode -configuration Release \
-  -destination generic/platform=iOS -archivePath "$OUT/SpecWithCode.xcarchive" \
+  -destination generic/platform=iOS -archivePath "$OUT/Persi.xcarchive" \
   -derivedDataPath build/DerivedData-archive \
   MARKETING_VERSION="$V" CURRENT_PROJECT_VERSION="$B" \
   -allowProvisioningUpdates "${AUTH[@]}" archive > "$OUT/archive.log" 2>&1 \
   || { tail -40 "$OUT/archive.log" >&2; exit 1; }
 
 echo "Exporting..."
-asc xcode export --archive-path "$OUT/SpecWithCode.xcarchive" --ipa-path "$OUT/SpecWithCode.ipa" \
+asc xcode export --archive-path "$OUT/Persi.xcarchive" --ipa-path "$OUT/Persi.ipa" \
   --export-options Config/ExportOptions.plist --xcodebuild-flag=-allowProvisioningUpdates \
   $(printf -- '--xcodebuild-flag=%s ' "${AUTH[@]}") --output json > "$OUT/export.json"
 
 echo "Uploading..."
-asc builds upload --app "$APP_ID" --ipa "$OUT/SpecWithCode.ipa" | tee "$OUT/upload.log"
+asc builds upload --app "$APP_ID" --ipa "$OUT/Persi.ipa" | tee "$OUT/upload.log"
 asc builds wait --app "$APP_ID" --build-number "$B" --platform IOS | tee "$OUT/wait.log"
 BUILD_ID=$(asc builds info --app "$APP_ID" --build-number "$B" --platform IOS --output json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).data.id))')
 asc builds add-groups --build-id "$BUILD_ID" --group "$INTERNAL_GROUP" | tee "$OUT/groups.log"

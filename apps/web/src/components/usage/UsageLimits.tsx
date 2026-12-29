@@ -38,6 +38,7 @@ import {
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
+import { WindowLabel } from "./WindowLabel";
 
 const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
   ahead: { label: "Ahead of pace: spending faster than the window elapses", icon: TrendingUpIcon },
@@ -46,7 +47,15 @@ const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof Ga
 };
 
 /** The series colour the cost chart uses for this driver, so the two views read as one. */
-export function barColor(driver: ServerProvider["driver"]): string {
+export function barColor(
+  driver: ServerProvider["driver"],
+  openModelPreset?: string | null,
+): string {
+  // An open model on Claude Code is not Claude: DeepSeek keeps its blue, the rest stay neutral.
+  if (driver === "claudeAgent" && openModelPreset)
+    return openModelPreset === "deepseek"
+      ? PROVIDER_PRESENTATION.deepseek.color
+      : "var(--foreground)";
   const kind: UsageProviderKind | undefined =
     driver === "codex" ? "codex" : driver === "claudeAgent" ? "claude" : undefined;
   return kind ? PROVIDER_PRESENTATION[kind].color : "var(--foreground)";
@@ -154,21 +163,26 @@ function WindowBar({
  */
 export function LimitWindows({
   driver,
+  openModelPreset,
   windows,
   now,
   compact = false,
 }: {
   readonly driver: ServerProvider["driver"];
+  /** An open model on Claude Code draws its vendor's colour, not Claude's. */
+  readonly openModelPreset?: string | null | undefined;
   readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
   readonly now: number;
   readonly compact?: boolean;
 }) {
-  const color = barColor(driver);
+  const color = barColor(driver, openModelPreset);
   return (
     <div
       className={
         compact
-          ? "grid grid-cols-[minmax(0,9rem)_minmax(3rem,1fr)_auto] gap-x-3 gap-y-0.5"
+          ? // The label column is never narrower than a window's own name and its
+            // percent; in a panel too narrow for all three, the reset time gives way.
+            "grid grid-cols-[minmax(min-content,9rem)_minmax(1.5rem,1fr)_minmax(0,auto)] gap-x-3 gap-y-0.5"
           : "grid grid-cols-[11rem_minmax(0,1fr)_7rem] gap-x-4 gap-y-1"
       }
     >
@@ -185,7 +199,7 @@ export function LimitWindows({
           return (
             <Fragment key={window.id}>
               <span className="flex min-w-0 items-center gap-2 text-xs opacity-60">
-                <span className="truncate text-muted-foreground">{windowTitle(window)}</span>
+                <WindowLabel title={windowTitle(window)} />
               </span>
               <div className="opacity-40">
                 <WindowBar color={color} window={window} now={now} />
@@ -202,7 +216,7 @@ export function LimitWindows({
         return (
           <Fragment key={window.id}>
             <span className="flex min-w-0 items-center gap-2 text-xs">
-              <span className="truncate text-muted-foreground">{windowTitle(window)}</span>
+              <WindowLabel title={windowTitle(window)} />
               <span
                 className={`ms-auto shrink-0 font-medium tabular-nums ${usageToneTextClassOfUsed(window.usedPercent)}`}
               >
@@ -210,9 +224,9 @@ export function LimitWindows({
               </span>
             </span>
             <WindowBar color={color} window={window} now={now} />
-            <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+            <span className="flex min-w-0 items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
               {pace ? <PaceIcon pace={pace} /> : null}
-              <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
+              <span className="ms-auto min-w-0 truncate">{resetsIn ?? ""}</span>
             </span>
           </Fragment>
         );

@@ -1,5 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
+import { linkKeyId } from "@specweave-studio/shared/connectVerification";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -50,6 +51,17 @@ const readEnvironmentKeyPair = Effect.fn("readEnvironmentKeyPair")(function* (
     Effect.mapError(keyPairDecodeError),
   );
   return Option.some(decoded);
+});
+
+/** Status reads only. Never create or rotate credentials during inspection. */
+export const existingLinkKeyId = Effect.fn("existingLinkKeyId")(function* (
+  secrets: ServerSecretStore.ServerSecretStore["Service"],
+) {
+  const pair = yield* readEnvironmentKeyPair(secrets);
+  const key = Option.isSome(pair)
+    ? pair.value.publicKey
+    : Option.getOrNull(Option.map(yield* secrets.get(CLOUD_LINK_PUBLIC_KEY), bytesToString));
+  return key ? yield* Effect.tryPromise(() => linkKeyId(key)) : null;
 });
 
 const persistEnvironmentKeyPair = Effect.fn("persistEnvironmentKeyPair")(function* (

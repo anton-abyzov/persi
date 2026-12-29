@@ -71,8 +71,11 @@ public struct ProjectShell: Codable, Hashable, Sendable, Identifiable {
     workspaceSettings?.coordinatorThreadId ?? ProjectShell.defaultCoordinatorThreadId(projectId: id)
   }
 
-  /// The logical project title when the project belongs to one.
-  public var displayTitle: String { workspaceSettings?.logicalProject?.title ?? title }
+  /// The visible project name, with an alias for former personal-assistant defaults.
+  public var displayTitle: String {
+    let name = workspaceSettings?.logicalProject?.title ?? title
+    return isPersonal && (name == "Percy" || name == "Persy") ? "Persi" : name
+  }
 
   public var createdDate: Date? { WireCoding.parseDate(createdAt) }
   public var updatedDate: Date? { WireCoding.parseDate(updatedAt) }
@@ -420,6 +423,23 @@ public struct RepositoryIdentity: Codable, Hashable, Sendable {
 
 // MARK: - Project RPC payloads
 
+/// Words said aloud (1886), as `SpokenMessageOrigin` in `packages/contracts/src/voice.ts`:
+/// where, in what language, and whether a short reply to hear suits.
+public struct SpokenOrigin: Codable, Hashable, Sendable {
+  public enum Reply: String, Codable, Hashable, Sendable { case short, full }
+  /// `phone` or `watch`.
+  public var surface: String
+  /// A language tag such as `en` or `ru`.
+  public var locale: String?
+  public var reply: Reply
+
+  public init(surface: String, locale: String? = nil, reply: Reply) {
+    self.surface = surface
+    self.locale = locale
+    self.reply = reply
+  }
+}
+
 /// `projects.coordinatorSend`: a message for the project's coordinator.
 public struct CoordinatorSendInput: Codable, Hashable, Sendable {
   public var projectId: String
@@ -428,13 +448,16 @@ public struct CoordinatorSendInput: Codable, Hashable, Sendable {
   public var prompt: String
   public var attachments: [ChatAttachment]?
   public var sourceThreadId: String?
+  /// Only to a machine reporting `spokenCoordinatorSend`; `prompt` is then the words alone.
+  public var spoken: SpokenOrigin?
 
-  public init(projectId: String, commandId: String, prompt: String, attachments: [ChatAttachment]? = nil, sourceThreadId: String? = nil) {
+  public init(projectId: String, commandId: String, prompt: String, attachments: [ChatAttachment]? = nil, sourceThreadId: String? = nil, spoken: SpokenOrigin? = nil) {
     self.projectId = projectId
     self.commandId = commandId
     self.prompt = prompt
     self.attachments = attachments
     self.sourceThreadId = sourceThreadId
+    self.spoken = spoken
   }
 }
 

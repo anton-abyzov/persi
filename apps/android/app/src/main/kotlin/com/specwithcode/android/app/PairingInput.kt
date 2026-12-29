@@ -18,7 +18,10 @@ object PairingInput {
     private val wrapperSchemes = setOf("studio", "studio-dev", "specwithcode")
     private val ipv4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?$")
 
-    /** Unwraps `studio://…?pairingUrl=` and `specwithcode://pair?link=` into the real link. */
+    /**
+     * Unwraps `studio://…?pairingUrl=` and `specwithcode://pair?link=` into the real link. A value
+     * with a broken escape (`%ZZ`, a cut-off `%2`) counts as absent, so the wrapper stays as it is.
+     */
     fun unwrap(raw: String): String {
         val trimmed = raw.trim()
         val scheme = trimmed.substringBefore(':', "").lowercase()
@@ -26,7 +29,8 @@ object PairingInput {
         val query = trimmed.substringAfter('?', "").substringBefore('#')
         val params = query.split('&').mapNotNull { part ->
             val key = part.substringBefore('=', "")
-            if (key.isEmpty()) null else key to URLDecoder.decode(part.substringAfter("="), "UTF-8")
+            val value = runCatching { URLDecoder.decode(part.substringAfter("="), "UTF-8") }.getOrNull()
+            if (key.isEmpty() || value == null) null else key to value
         }.toMap()
         return (params["link"] ?: params["pairingUrl"])?.trim() ?: trimmed
     }
@@ -121,15 +125,34 @@ object PairingInput {
 
 /** A link the app was opened with. */
 sealed interface DeepLink {
-    data class Pair(val link: String) : DeepLink
+    /** Opens pairing, filled in with [link], or empty when the link named none. */
+    data class Pair(val link: String?) : DeepLink
     data class Thread(val environmentId: String, val threadId: String) : DeepLink
     data object Home : DeepLink
+
+    /** Starts a Talk turn with Persi, as the Talk button does. */
+    data object Talk : DeepLink
+
+    /** Asks Persi what needs you and reads the answer: the "What needs me" shortcut. */
+    data object WhatNeedsMe : DeepLink
+
+    /** Asks for one typed question and reads Persi's answer: the "Ask a question" shortcut. */
+    data object AskQuestion : DeepLink
+
+    /**
+     * A Talk link from anywhere but the app's own launcher shortcut: Persi opens with Talk ready
+     * and the turn starts only from a tap in the app. Never parsed from a link ([arrival] makes it).
+     */
+    data object TalkReady : DeepLink
 
     companion object {
         /**
          * `specwithcode://thread/<env>/<id>` opens a thread and `specwithcode://home` the home
-         * screen; any `studio://`, `studio-dev://` or
-         * `specwithcode://pair` link with a pairing URL opens pairing.
+         * screen. `specwithcode://pair` opens pairing, filled in from its `link=` or
+         * `pairingUrl=` and empty without one; any `studio://` or `studio-dev://` link with a
+         * pairing URL opens it filled in. `specwithcode://talk` starts Talk, as on iPhone, and
+         * `specwithcode://talk/what-needs-me` asks what needs you, and `specwithcode://talk/ask`
+         * asks for a typed question. Scheme and host match in any case.
          */
         fun parse(raw: String?): DeepLink? {
             val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -137,16 +160,66 @@ sealed interface DeepLink {
             if (scheme !in setOf("studio", "studio-dev", "specwithcode")) return null
             val rest = value.substringAfter("://", "").substringBefore('?').substringBefore('#')
             val parts = rest.split('/').filter { it.isNotEmpty() }
-            if (scheme == "specwithcode" && parts == listOf("home")) return Home
-            if (parts.size == 3 && parts[0] == "thread") {
+            val host = parts.firstOrNull()?.lowercase()
+            if (scheme == "specwithcode" && host == "home" && parts.size == 1) return Home
+            if (scheme == "specwithcode" && host == "talk") {
+                return when (parts.drop(1).map { it.lowercase() }) {
+                    emptyList<String>() -> Talk
+                    listOf(WHAT_NEEDS_ME) -> WhatNeedsMe
+                    listOf(ASK) -> AskQuestion
+                    else -> null
+                }
+            }
+            if (parts.size == 3 && host == "thread") {
                 // Notifications percent-encode the ids; links from the desktop app do not need to.
                 val env = decodePart(parts[1]) ?: return null
                 val id = decodePart(parts[2]) ?: return null
                 return Thread(env, id)
             }
-            val link = PairingInput.unwrap(value)
-            return if (link != value) Pair(link) else null
+            val link = PairingInput.unwrap(value).takeIf { it != value }
+            if (scheme == "specwithcode") {
+                // Only the pair host pairs; a missing or blank link opens the empty pairing screen.
+                return if (host == "pair") Pair(link?.takeIf { it.isNotBlank() }) else null
+            }
+            return link?.let { Pair(it) }
         }
+
+        /**
+         * Whether a link may run where it came from. Talk and "What needs me" use the microphone or
+         * read aloud without a tap in the app, so:
+         * - reopened from Recents with the old link ([fromHistory]), neither runs again;
+         * - "What needs me" runs only from the app's own launcher shortcut ([fromShortcut]);
+         * - Talk may come from the shortcut or another app, never from a web page ([fromBrowser]),
+         *   which on the iPhone Safari asks about first; from another app it only gets Talk ready
+         *   ([arrival]);
+         * - "Ask a question" only opens a prompt the person fills in, under the same rule as Talk.
+         * Every other link runs from anywhere.
+         */
+        fun allowed(link: DeepLink, fromShortcut: Boolean, fromBrowser: Boolean, fromHistory: Boolean): Boolean = when (link) {
+            Talk, AskQuestion -> !fromHistory && (fromShortcut || !fromBrowser)
+            WhatNeedsMe -> !fromHistory && fromShortcut
+            else -> true
+        }
+
+        /**
+         * What a link does where it came from, or null when it may not run there ([allowed]).
+         * Only the app's own launcher shortcut starts a Talk turn by itself: it opens the alias
+         * [SHORTCUT_ACTIVITY], which is not exported, so no other app or page can claim to be it.
+         * Talk from any other app becomes [TalkReady] and waits for a tap.
+         */
+        fun arrival(link: DeepLink, fromShortcut: Boolean, fromBrowser: Boolean, fromHistory: Boolean): DeepLink? {
+            if (!allowed(link, fromShortcut, fromBrowser, fromHistory)) return null
+            return if (link == Talk && !fromShortcut) TalkReady else link
+        }
+
+        /** The launcher shortcuts' entry, an alias of the main activity that no other app can start. */
+        const val SHORTCUT_ACTIVITY = "com.specwithcode.android.TalkShortcut"
+
+        /** The path after `talk/` that asks what needs you. */
+        const val WHAT_NEEDS_ME = "what-needs-me"
+
+        /** The path after `talk/` that asks for a typed question. */
+        const val ASK = "ask"
 
         private fun decodePart(part: String): String? =
             runCatching { URLDecoder.decode(part.replace("+", "%2B"), "UTF-8") }.getOrNull()?.takeIf { it.isNotBlank() }

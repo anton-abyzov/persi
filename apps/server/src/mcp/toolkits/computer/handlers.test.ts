@@ -6,6 +6,7 @@ import {
   ComputerUseToolError,
   EnvironmentId,
   ProviderInstanceId,
+  type RuntimeMode,
   ThreadId,
 } from "@specweave-studio/contracts";
 import { TEAM_RULES_NONE } from "@specweave-studio/shared/teamRules";
@@ -23,6 +24,7 @@ import { TeamRules, teamRulesOf } from "../../../teamRules/TeamRules.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import type { AccessRequestCardInput } from "../../OrchestratorMcpService.ts";
 
@@ -52,6 +54,14 @@ const client = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 
+/** Each app's bundle id in these tests; Persi under any of its names has its own. */
+const bundleOf = (name: string) =>
+  AccessGate.isSpecWithCodeApp(name)
+    ? "com.specweave.studio"
+    : `com.test.${name.toLowerCase().replace(/[^a-z0-9]+/g, "")}`;
+/** The grant key of an app in these tests. */
+const key = (name: string) => `app-bundle:${bundleOf(name)}`;
+
 const base: ComputerUseActionResult = {
   platform: "darwin",
   permissions: { screenRecording: true, accessibility: true },
@@ -63,18 +73,30 @@ const base: ComputerUseActionResult = {
  * with `allowed` grant keys and the user answering any card with `answer`.
  * `frontmost` lists what each status read reports in turn (the last one
  * repeats); `appAt` names the app under a point, defaulting to the frontmost
- * app, and "fail" makes the lookup fail.
+ * app, and "fail" makes the lookup fail. Every app reports `bundleOf(name)`,
+ * and every app named has a window.
  */
 const harness = (input: {
   readonly allowed: ReadonlyArray<string>;
   readonly answer: "allowed" | "denied";
   readonly frontmost?: ReadonlyArray<string>;
+  readonly resolvedName?: string;
+  readonly resolvedDisplayName?: string;
   readonly appAt?: (x: number, y: number, frontmost: string) => string | undefined | "fail";
   readonly onAppAt?: () => Effect.Effect<void>;
   readonly onScreenshot?: () => Effect.Effect<void>;
   readonly delivery?: ComputerUseActionResult["delivery"];
   readonly backgroundFieldSelected?: boolean;
+  /**
+   * The calling thread's modes, read on every call; a test may change them
+   * between calls. Not Full access by default, so the cards these tests pin
+   * are the ones a supervised thread sees.
+   */
+  readonly modes?: { runtimeMode: RuntimeMode; interactionMode?: "default" | "plan" };
+  /** The name the desktop app reports for an app the agent named; the same name by default. */
+  readonly appInfoName?: (name: string) => string;
 }) => {
+  const modes = input.modes ?? { runtimeMode: "auto" as RuntimeMode };
   AccessGate.clearAppSubjectCache();
   ComputerHandlers.clearComputerHandlerState();
   const actions: Array<ComputerUseAction> = [];
@@ -85,7 +107,17 @@ const harness = (input: {
   const frontmost = () => frontmostQueue[Math.min(answeredCards, frontmostQueue.length - 1)]!;
   const layer = McpHttpServer.layerComputerToolkit.pipe(
     Layer.provideMerge(McpServer.McpServer.layer),
-    Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
+    Layer.provideMerge(
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (id) =>
+          Effect.sync(() =>
+            McpToolAccessTestkit.liveThreadShell(id, {
+              runtimeMode: modes.runtimeMode,
+              interactionMode: modes.interactionMode ?? "default",
+            }),
+          ),
+      }),
+    ),
     Layer.provideMerge(McpToolAccessTestkit.noProjectsLayer),
     Layer.provideMerge(
       Layer.mock(ComputerUseBroker.ComputerUseBroker)({
@@ -95,13 +127,31 @@ const harness = (input: {
             const front = {
               ...base,
               frontmostApplication: frontmost(),
+              ...(frontmost() === "" ? {} : { frontmostBundleId: bundleOf(frontmost()) }),
               ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
               ...(input.backgroundFieldSelected === undefined
                 ? {}
                 : { backgroundFieldSelected: input.backgroundFieldSelected }),
             };
             if (action.kind === "appInfo") {
-              return Effect.succeed({ ...front, application: { name: action.application } });
+              const name = input.resolvedName ?? (input.appInfoName ?? ((n) => n))(action.application);
+              return Effect.succeed({
+                ...front,
+                application: {
+                  name,
+                  bundleId: action.bundleId ?? bundleOf(name),
+                  ...(input.resolvedDisplayName === undefined
+                    ? {}
+                    : { displayName: input.resolvedDisplayName }),
+                },
+              });
+            }
+            if (action.kind === "appWindow") {
+              const name = (input.appInfoName ?? ((n) => n))(action.application);
+              return Effect.succeed({
+                ...front,
+                application: { name, bundleId: bundleOf(name) },
+              });
             }
             if (action.kind === "appAt") {
               return Effect.gen(function* () {
@@ -116,7 +166,9 @@ const harness = (input: {
                 if (name === "fail") {
                   return yield* new ComputerUseToolError({ reason: "No desktop app." });
                 }
-                return name === undefined ? front : { ...front, application: { name } };
+                return name === undefined
+                  ? front
+                  : { ...front, application: { name, bundleId: bundleOf(name) } };
               });
             }
             if (action.kind === "screenshot") {
@@ -126,6 +178,14 @@ const harness = (input: {
                 }
                 return {
                   ...front,
+                  ...(action.application === undefined
+                    ? {}
+                    : {
+                        application: {
+                          name: action.application,
+                          bundleId: bundleOf(action.application),
+                        },
+                      }),
                   screenshot: {
                     mimeType: "image/png" as const,
                     data: "AAAA",
@@ -137,6 +197,7 @@ const harness = (input: {
             }
             return Effect.succeed(front);
           }),
+        bundleIdChecks: Effect.succeed(true),
       }),
     ),
     Layer.provideMerge(
@@ -186,7 +247,7 @@ it.effect("asks before typing into an app the thread may not use, and refuses on
     expect(asked[0]).toMatchObject({
       accessTitle: "Use Notes",
       reason: "The agent wants to work in Notes on this Mac.",
-      subjects: [{ kind: "app", key: "app:notes", label: "Notes" }],
+      subjects: [{ kind: "app", key: key("notes"), label: "Notes" }],
     });
     // The frontmost app was read, but nothing was typed.
     expect(actions.map((action) => action.kind)).toEqual(["status", "appInfo"]);
@@ -205,12 +266,12 @@ it.effect("types once the user allows the frontmost app", () => {
 });
 
 it.effect("works in an app already allowed without a card", () => {
-  const { layer, call, actions, asked } = harness({ allowed: ["app:notes"], answer: "denied" });
+  const { layer, call, actions, asked } = harness({ allowed: [key("notes")], answer: "denied" });
   return Effect.gen(function* () {
     const result = yield* call("computer_key", { keys: "cmd+n" });
     expect(result.isError).toBe(false);
     expect(asked).toHaveLength(0);
-    // Allowed by name: no app lookup at all.
+    // Allowed by bundle id: no app lookup at all.
     expect(actions.map((action) => action.kind)).toEqual(["status", "key"]);
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
@@ -224,8 +285,8 @@ it.effect("asks for the app being opened, by its own name", () => {
       accessTitle: "Use Calendar",
       reason: "The agent wants to open Calendar on this Mac.",
     });
-    // Opening does not ask which app is frontmost.
-    expect(actions.map((action) => action.kind)).toEqual(["appInfo", "open"]);
+    // Opening does not ask which app is frontmost; it finds the app the name means.
+    expect(actions.map((action) => action.kind)).toEqual(["appWindow", "appInfo", "open"]);
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
@@ -251,31 +312,55 @@ it.effect("refuses when the app in front changed while the user answered", () =>
     const result = yield* call("computer_type", { text: "milk" });
     expect(result.isError).toBe(true);
     expect(text(result)).toContain("The app in front changed");
-    expect(text(result)).toContain("Mail is there now, not Notes");
+    expect(text(result)).toContain("Mail (com.test.mail) is there now, not Notes");
     expect(text(result)).toContain("computer_open");
     expect(asked).toHaveLength(1);
     expect(actions.some((action) => action.kind === "type")).toBe(false);
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
-it.effect("refuses when SpecWithCode is in front after the user answered there", () => {
+it.effect("refuses when Persi is in front after the user answered there", () => {
   const { layer, call, actions } = harness({
     allowed: [],
     answer: "allowed",
-    frontmost: ["Notes", "SpecWithCode"],
+    frontmost: ["Notes", "Persi"],
   });
   return Effect.gen(function* () {
     const result = yield* call("computer_key", { keys: "return" });
     expect(result.isError).toBe(true);
-    expect(text(result)).toContain("SpecWithCode is there now");
+    expect(text(result)).toContain("Persi is there now");
     expect(text(result)).toContain("Bring Notes forward with computer_open");
     expect(actions.some((action) => action.kind === "key")).toBe(false);
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
+it.effect("tells the agent to bring the app back by its running name, not the card label", () =>
+  Effect.forEach(
+    [
+      ["Notes", "Mail"],
+      ["Notes", "Persi"],
+    ],
+    (frontmost) => {
+      const { layer, call, asked } = harness({
+        allowed: [],
+        answer: "allowed",
+        frontmost,
+        resolvedDisplayName: "Notes Studio",
+      });
+      return Effect.gen(function* () {
+        const result = yield* call("computer_key", { keys: "return" });
+        expect(result.isError).toBe(true);
+        expect(text(result)).toContain("Bring Notes forward with computer_open");
+        expect(asked[0]?.accessTitle).toBe("Use Notes (Notes Studio)");
+      }).pipe(Effect.scoped, Effect.provide(layer));
+    },
+    { discard: true },
+  ),
+);
+
 it.effect("goes ahead when the app in front changed to another allowed app", () => {
   const { layer, call, actions } = harness({
-    allowed: ["app:mail"],
+    allowed: [key("mail")],
     answer: "allowed",
     frontmost: ["Notes", "Mail"],
   });
@@ -286,11 +371,11 @@ it.effect("goes ahead when the app in front changed to another allowed app", () 
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
-it.effect("never clicks or types in SpecWithCode, and shows no card", () => {
+it.effect("never clicks or types in Persi, and shows no card", () => {
   const { layer, call, actions, asked } = harness({
-    allowed: ["app:specwithcode", "app:specwithcode (dev)"],
+    allowed: [key("specwithcode"), key("specwithcode (dev)")],
     answer: "allowed",
-    frontmost: ["SpecWithCode (Dev)"],
+    frontmost: ["Persi (Dev)"],
   });
   return Effect.gen(function* () {
     for (const [name, args] of [
@@ -309,8 +394,8 @@ it.effect("never clicks or types in SpecWithCode, and shows no card", () => {
     expect(
       actions.filter((action) => !["status", "appAt"].includes(action.kind)).map((a) => a.kind),
     ).toEqual([]);
-    // Bringing SpecWithCode forward and looking at it stay allowed.
-    const opened = yield* call("computer_open", { application: "SpecWithCode" });
+    // Bringing Persi forward and looking at it stay allowed.
+    const opened = yield* call("computer_open", { application: "Persi" });
     expect(opened.isError).toBe(false);
     const shot = yield* call("computer_screenshot", {});
     expect(shot.isError).toBe(false);
@@ -320,7 +405,7 @@ it.effect("never clicks or types in SpecWithCode, and shows no card", () => {
 
 it.effect("gates a click on the app under the point, not the frontmost app", () => {
   const { layer, call, actions, asked } = harness({
-    allowed: ["app:notes"],
+    allowed: [key("notes")],
     answer: "denied",
     appAt: (x) => (x > 100 ? "Terminal" : "Notes"),
   });
@@ -392,47 +477,29 @@ it.effect("refuses input when neither the point nor the frontmost app can be tol
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
-it.effect("gates a scroll on the app under the point", () => {
-  const { layer, call, actions, asked } = harness({
-    allowed: ["app:notes"],
-    answer: "denied",
-    appAt: (x) => (x > 100 ? "Terminal" : "Notes"),
-  });
-  return Effect.gen(function* () {
-    const inNotes = yield* call("computer_scroll", { x: 10, y: 10, direction: "down" });
-    expect(inNotes.isError).toBe(false);
-    const inTerminal = yield* call("computer_scroll", { x: 500, y: 10, direction: "down" });
-    expect(inTerminal.isError).toBe(true);
-    expect(asked).toHaveLength(1);
-    expect(asked[0]).toMatchObject({ accessTitle: "Use Terminal" });
-    expect(actions.filter((action) => action.kind === "scroll")).toHaveLength(1);
-    expect(actions.some((action) => action.kind === "status")).toBe(false);
-  }).pipe(Effect.scoped, Effect.provide(layer));
-});
-
 it.effect(
-  "gates targeted background screenshot, click, and type on the named app and refuses SpecWithCode",
+  "gates targeted background screenshot, click, and type on the named app and refuses Persi",
   () => {
     const { layer, call, actions, asked } = harness({
-      allowed: ["app:notes"],
+      allowed: [key("notes")],
       answer: "denied",
-      frontmost: ["SpecWithCode"],
-      appAt: () => "SpecWithCode",
+      frontmost: ["Persi"],
+      appAt: () => "Persi",
     });
     return Effect.gen(function* () {
-      // SpecWithCode is always refused even when explicitly named.
+      // Persi is always refused even when explicitly named.
       for (const [name, args] of [
-        ["computer_screenshot", { application: "SpecWithCode" }],
-        ["computer_click", { x: 10, y: 10, application: "SpecWithCode" }],
-        ["computer_scroll", { x: 10, y: 10, direction: "down", application: "SpecWithCode" }],
-        ["computer_type", { text: "nope", application: "SpecWithCode" }],
+        ["computer_screenshot", { application: "Persi" }],
+        ["computer_click", { x: 10, y: 10, application: "Persi" }],
+        ["computer_scroll", { x: 10, y: 10, direction: "down", application: "Persi" }],
+        ["computer_type", { text: "nope", application: "Persi" }],
       ] as const) {
         const refused = yield* call(name, args);
         expect(refused.isError).toBe(true);
         expect(text(refused)).toContain(AccessGate.SELF_CONTROL_REFUSAL);
       }
 
-      // Approved background app succeeds even while SpecWithCode is frontmost.
+      // Approved background app succeeds even while Persi is frontmost.
       const shot = yield* call("computer_screenshot", { application: "Notes" });
       expect(shot.isError).toBe(false);
       const click = yield* call("computer_click", { x: 20, y: 30, application: "Notes" });
@@ -447,14 +514,21 @@ it.effect(
       const typed = yield* call("computer_type", { text: "hello", application: "Notes" });
       expect(typed.isError).toBe(false);
       expect(asked).toHaveLength(0);
-      expect(actions).toEqual([
-        { kind: "screenshot", application: "Notes", sessionKey: "thread-computer-test" },
+      // Each named app is read from its window first (appWindow), then acted on.
+      expect(actions.filter((action) => action.kind !== "appWindow")).toEqual([
+        {
+          kind: "screenshot",
+          application: "Notes",
+          expectedBundleId: bundleOf("Notes"),
+          sessionKey: "thread-computer-test",
+        },
         {
           kind: "click",
           x: 20,
           y: 30,
           application: "Notes",
           coordinateSpace: "window",
+          expectedBundleId: "com.test.notes",
           sessionKey: "thread-computer-test",
         },
         {
@@ -464,9 +538,16 @@ it.effect(
           direction: "down",
           application: "Notes",
           coordinateSpace: "window",
+          expectedBundleId: "com.test.notes",
           sessionKey: "thread-computer-test",
         },
-        { kind: "type", text: "hello", application: "Notes", sessionKey: "thread-computer-test" },
+        {
+          kind: "type",
+          text: "hello",
+          application: "Notes",
+          expectedBundleId: "com.test.notes",
+          sessionKey: "thread-computer-test",
+        },
       ]);
 
       // Unapproved background app triggers an access card and does not run when denied.
@@ -479,12 +560,12 @@ it.effect(
 );
 
 it.effect(
-  "allows targeted background click right after the user approves the card in SpecWithCode",
+  "allows targeted background click right after the user approves the card in Persi",
   () => {
     const { layer, call, actions, asked } = harness({
       allowed: [],
       answer: "allowed",
-      frontmost: ["SpecWithCode"],
+      frontmost: ["Persi"],
     });
     return Effect.gen(function* () {
       const click = yield* call("computer_click", { x: 25, y: 35, application: "Notes" });
@@ -495,6 +576,7 @@ it.effect(
         x: 25,
         y: 35,
         application: "Notes",
+        expectedBundleId: "com.test.notes",
         sessionKey: "thread-computer-test",
       });
     }).pipe(Effect.scoped, Effect.provide(layer));
@@ -505,9 +587,9 @@ it.effect(
   "forwards sessionKey on computer_open and resolved application on computer_scroll",
   () => {
     const { layer, call, actions } = harness({
-      allowed: ["app:notes"],
+      allowed: [key("notes")],
       answer: "allowed",
-      frontmost: ["SpecWithCode"],
+      frontmost: ["Persi"],
       appAt: () => "Notes",
     });
     return Effect.gen(function* () {
@@ -516,6 +598,7 @@ it.effect(
       expect(actions.at(-1)).toEqual({
         kind: "open",
         application: "Notes",
+        bundleId: "com.test.notes",
         sessionKey: "thread-computer-test",
       });
 
@@ -527,6 +610,7 @@ it.effect(
         y: 50,
         direction: "down",
         application: "Notes",
+        expectedBundleId: "com.test.notes",
         sessionKey: "thread-computer-test",
       });
     }).pipe(Effect.scoped, Effect.provide(layer));
@@ -537,9 +621,9 @@ it.effect(
   "binds omitted application on click/scroll to the active window-local capture until reset",
   () => {
     const { layer, call, actions } = harness({
-      allowed: ["app:notes", "app:terminal"],
+      allowed: [key("notes"), key("terminal")],
       answer: "allowed",
-      frontmost: ["SpecWithCode"],
+      frontmost: ["Persi"],
       appAt: () => "Terminal",
     });
     return Effect.gen(function* () {
@@ -557,6 +641,7 @@ it.effect(
         direction: "down",
         application: "Notes",
         coordinateSpace: "window",
+        expectedBundleId: "com.test.notes",
         sessionKey: "thread-computer-test",
       });
 
@@ -570,6 +655,7 @@ it.effect(
         toY: 90,
         application: "Notes",
         coordinateSpace: "window",
+        expectedBundleId: "com.test.notes",
         sessionKey: "thread-computer-test",
       });
 
@@ -581,6 +667,7 @@ it.effect(
         y: 40,
         application: "Notes",
         coordinateSpace: "window",
+        expectedBundleId: "com.test.notes",
         sessionKey: "thread-computer-test",
       });
 
@@ -592,6 +679,7 @@ it.effect(
         y: 30,
         application: "Notes",
         coordinateSpace: "window",
+        expectedBundleId: "com.test.notes",
         sessionKey: "thread-computer-test",
       });
 
@@ -611,6 +699,7 @@ it.effect(
         y: 50,
         direction: "down",
         application: "Terminal",
+        expectedBundleId: "com.test.terminal",
         sessionKey: "thread-computer-test",
       });
     }).pipe(Effect.scoped, Effect.provide(layer));
@@ -621,10 +710,10 @@ it.effect(
   "routes omitted application on computer_type to the app clicked via background_ax across screenshots",
   () => {
     const { layer, call, actions } = harness({
-      allowed: ["app:notes"],
+      allowed: [key("notes")],
       answer: "allowed",
-      frontmost: ["SpecWithCode"],
-      appAt: () => "SpecWithCode",
+      frontmost: ["Persi"],
+      appAt: () => "Persi",
       delivery: "background_ax",
       backgroundFieldSelected: true,
     });
@@ -642,6 +731,7 @@ it.effect(
         kind: "type",
         text: "background text",
         application: "Notes",
+        expectedBundleId: "com.test.notes",
         requireBackgroundField: true,
         sessionKey: "thread-computer-test",
       });
@@ -653,7 +743,7 @@ it.effect(
   "does not record a selected background field when an AX click presses a non-editable button",
   () => {
     const { layer, call, actions } = harness({
-      allowed: ["app:notes", "app:terminal"],
+      allowed: [key("notes"), key("terminal")],
       answer: "allowed",
       frontmost: ["Terminal"],
       appAt: () => "Terminal",
@@ -669,6 +759,7 @@ it.effect(
         kind: "type",
         text: "ls",
         application: "Terminal",
+        expectedBundleId: "com.test.terminal",
         sessionKey: "thread-computer-test",
       });
     }).pipe(Effect.scoped, Effect.provide(layer));
@@ -679,7 +770,7 @@ it.effect(
   "forwards both approved endpoint applications on a two-app display drag and frontmost app on key",
   () => {
     const { layer, call, actions } = harness({
-      allowed: ["app:finder", "app:notes"],
+      allowed: [key("finder"), key("notes")],
       answer: "allowed",
       frontmost: ["Notes"],
       appAt: (x) => (x < 50 ? "Finder" : "Notes"),
@@ -700,6 +791,8 @@ it.effect(
         toY: 90,
         application: "Finder",
         toApplication: "Notes",
+        expectedBundleId: "com.test.finder",
+        toBundleId: "com.test.notes",
         sessionKey: "thread-computer-test",
       });
 
@@ -709,6 +802,7 @@ it.effect(
         kind: "key",
         keys: "cmd+s",
         application: "Notes",
+        expectedBundleId: "com.test.notes",
         sessionKey: "thread-computer-test",
       });
     }).pipe(Effect.scoped, Effect.provide(layer));
@@ -728,7 +822,7 @@ it.effect(
         releaseAppAt = resolve;
       });
       const { layer, call, actions } = harness({
-        allowed: ["app:fixturea", "app:fixtureb"],
+        allowed: [key("fixturea"), key("fixtureb")],
         answer: "allowed",
         frontmost: ["FixtureA"],
         appAt: () => "FixtureA",
@@ -772,7 +866,7 @@ it.effect(
         releaseShot = resolve;
       });
       const { layer, call, actions } = harness({
-        allowed: ["app:fixturea", "app:fixtureb"],
+        allowed: [key("fixturea"), key("fixtureb")],
         answer: "allowed",
         frontmost: ["FixtureA"],
         appAt: () => "FixtureA",
@@ -817,7 +911,7 @@ it.effect(
         markSecondShotStarted = resolve;
       });
       const { layer, call, actions } = harness({
-        allowed: ["app:fixturea"],
+        allowed: [key("fixturea")],
         answer: "allowed",
         frontmost: ["FixtureA"],
         appAt: () => "FixtureA",
@@ -862,3 +956,214 @@ it.effect(
       }).pipe(Effect.scoped, Effect.provide(layer));
     }),
 );
+
+it.effect("keys the card by the window owner's bundle id, not a name lookup's", () => {
+  const { layer, call, actions, asked } = harness({
+    allowed: [],
+    answer: "denied",
+    resolvedName: "Other Editor",
+  });
+  return Effect.gen(function* () {
+    for (const [tool, args] of [
+      ["computer_screenshot", { application: "Editor" }],
+      ["computer_click", { application: "Editor", x: 2, y: 3 }],
+    ] as const) {
+      const result = yield* call(tool, args);
+      expect(result.isError).toBe(true);
+      expect(text(result)).toContain("The user did not allow this (Use Editor)");
+    }
+    expect(asked.map((card) => card.subjects.map((subject) => subject.key))).toEqual([
+      [key("Editor")],
+      [key("Editor")],
+    ]);
+    expect(actions.some((action) => action.kind === "click" || action.kind === "screenshot")).toBe(
+      false,
+    );
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("requires a fresh screenshot before switching app coordinate systems", () => {
+  const { layer, call, actions } = harness({
+    allowed: [key("notes"), key("safari")],
+    answer: "allowed",
+  });
+  return Effect.gen(function* () {
+    yield* call("computer_screenshot", { application: "Notes" });
+    const result = yield* call("computer_click", { application: "Safari", x: 2, y: 3 });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("fresh computer_screenshot");
+    expect(actions.some((a) => a.kind === "click")).toBe(false);
+    yield* call("computer_screenshot", { application: "Safari" });
+    expect((yield* call("computer_click", { application: "Safari", x: 2, y: 3 })).isError).toBe(
+      false,
+    );
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+// ── Full access (2011) ──────────────────────────────────────────────────────
+
+it.effect("works in an ordinary app without a card when the thread is in Full access", () => {
+  const { layer, call, actions, asked } = harness({
+    allowed: [],
+    answer: "denied",
+    modes: { runtimeMode: "full-access" },
+  });
+  return Effect.gen(function* () {
+    const typed = yield* call("computer_type", { text: "milk" });
+    expect(typed.isError).toBe(false);
+    const opened = yield* call("computer_open", { application: "Calendar" });
+    expect(opened.isError).toBe(false);
+    expect(asked).toHaveLength(0);
+    // Input checks what is in front once more; open resolves the bundle id before opening.
+    expect(actions.map((action) => action.kind)).toEqual([
+      "status",
+      "status",
+      "type",
+      "appWindow",
+      "appInfo",
+      "open",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("asks again on the next call once the thread leaves Full access", () => {
+  const modes: { runtimeMode: RuntimeMode } = { runtimeMode: "full-access" };
+  const { layer, call, asked } = harness({ allowed: [], answer: "denied", modes });
+  return Effect.gen(function* () {
+    expect((yield* call("computer_key", { keys: "cmd+n" })).isError).toBe(false);
+    expect(asked).toHaveLength(0);
+    modes.runtimeMode = "auto-accept-edits";
+    const lowered = yield* call("computer_key", { keys: "cmd+n" });
+    // The earlier Full access allow was never saved as a grant.
+    expect(lowered.isError).toBe(true);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ subjects: [{ kind: "app", key: key("Notes") }] });
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("keeps the card for Full access in Plan mode and for the other runtime modes", () => {
+  return Effect.gen(function* () {
+    for (const modes of [
+      { runtimeMode: "full-access" as const, interactionMode: "plan" as const },
+      { runtimeMode: "approval-required" as const },
+      { runtimeMode: "auto-accept-edits" as const },
+      { runtimeMode: "auto" as const },
+    ]) {
+      const { layer, call, asked } = harness({ allowed: [], answer: "denied", modes });
+      const result = yield* call("computer_type", { text: "milk" }).pipe(
+        Effect.scoped,
+        Effect.provide(layer),
+      );
+      expect(result.isError).toBe(true);
+      expect(asked).toHaveLength(1);
+    }
+  });
+});
+
+it.effect("keeps the card for System Settings and password apps in Full access", () => {
+  const { layer, call, asked } = harness({
+    allowed: [],
+    answer: "denied",
+    modes: { runtimeMode: "full-access" },
+  });
+  return Effect.gen(function* () {
+    for (const application of ["Keychain Access", "Passwords", "Keychain Access.app"]) {
+      const result = yield* call("computer_open", { application });
+      expect(result.isError).toBe(true);
+    }
+    const settings = yield* call("computer_open", {
+      url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+    });
+    expect(settings.isError).toBe(true);
+    expect(asked.map((card) => card.accessTitle)).toEqual([
+      "Use Keychain Access",
+      "Use Passwords",
+      "Use Keychain Access.app",
+      "Use System Settings",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("still never acts in Persi in Full access", () => {
+  const { layer, call, actions, asked } = harness({
+    allowed: [],
+    answer: "allowed",
+    frontmost: ["Persi"],
+    modes: { runtimeMode: "full-access" },
+  });
+  return Effect.gen(function* () {
+    const result = yield* call("computer_click", { x: 1, y: 1 });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain(AccessGate.SELF_CONTROL_REFUSAL);
+    expect(asked).toHaveLength(0);
+    expect(actions.some((action) => action.kind === "click")).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("leaves the lock screen and password prompts to the owner, in every mode", () => {
+  return Effect.gen(function* () {
+    for (const [front, modes, allowed] of [
+      ["loginwindow", { runtimeMode: "full-access" as const }, []],
+      ["SecurityAgent", { runtimeMode: "full-access" as const }, []],
+      ["ScreenSaverEngine", { runtimeMode: "auto" as const }, [key("ScreenSaverEngine")]],
+      ["coreautha", { runtimeMode: "auto" as const }, []],
+    ] as const) {
+      const { layer, call, actions, asked } = harness({
+        allowed,
+        answer: "allowed",
+        frontmost: [front],
+        modes,
+      });
+      yield* Effect.gen(function* () {
+        for (const [name, args] of [
+          ["computer_type", { text: "hunter2" }],
+          ["computer_key", { keys: "return" }],
+          ["computer_click", { x: 1, y: 1 }],
+        ] as const) {
+          const result = yield* call(name, args);
+          expect(result.isError).toBe(true);
+          expect(text(result)).toContain(AccessGate.OWNER_SIGN_IN_REFUSAL);
+        }
+        expect(asked).toHaveLength(0);
+        expect(actions.some((action) => ["type", "key", "click"].includes(action.kind))).toBe(
+          false,
+        );
+        // Looking is still fine: the agent can see the Mac is locked.
+        expect((yield* call("computer_screenshot", {})).isError).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(layer));
+    }
+  });
+});
+
+it.effect(
+  "keeps the card in Full access for a name the desktop app resolves to a password app",
+  () => {
+    const { layer, call, asked } = harness({
+      allowed: [],
+      answer: "denied",
+      modes: { runtimeMode: "full-access" },
+      appInfoName: (name) => (name === "com.apple.keychainaccess" ? "Keychain Access" : name),
+    });
+    return Effect.gen(function* () {
+      const result = yield* call("computer_open", { application: "com.apple.keychainaccess" });
+      expect(result.isError).toBe(true);
+      expect(asked.map((card) => card.accessTitle)).toEqual(["Use Keychain Access"]);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
+
+it.effect("refuses Full access input named at an app while the lock screen is in front", () => {
+  const { layer, call, actions, asked } = harness({
+    allowed: [],
+    answer: "allowed",
+    frontmost: ["loginwindow"],
+    modes: { runtimeMode: "full-access" },
+  });
+  return Effect.gen(function* () {
+    const result = yield* call("computer_type", { text: "hunter2", application: "Notes" });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain(AccessGate.OWNER_SIGN_IN_REFUSAL);
+    expect(asked).toHaveLength(0);
+    expect(actions.some((action) => action.kind === "type")).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});

@@ -1,13 +1,15 @@
+import { ModTemplate, StarterMod } from "./StarterMods";
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import type { ModEntry, ModPermission, ModStatus } from "@specweave-studio/contracts";
+import { projectModGroups, projectModsAnchor } from "../../mods/ProjectModsNotice";
 import { AuthSettingsWriteScope } from "@specweave-studio/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@specweave-studio/client-runtime/state/runtime";
 import { PuzzleIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useModsList, useModsSupport } from "../../mods/ModsHost";
 import { ModApproveAction, modApproveBlocked } from "../../mods/ModApproveAction";
@@ -72,7 +74,12 @@ function ModRow({
   const status = STATUS_COPY[mod.status];
   const runtimeError = useModsStore((state) => state.errors[mod.name]);
   return (
-    <div className="flex flex-col gap-2 px-3 py-3 sm:px-4" id={`mod-${mod.name}`}>
+    <div
+      className="flex flex-col gap-2 px-3 py-3 sm:px-4"
+      id={mod.project === undefined ? `mod-${mod.name}` : undefined}
+      data-mod-row={mod.name}
+      data-mod-origin={mod.project === undefined ? "machine" : "project"}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate font-medium text-sm">{mod.name}</span>
@@ -96,6 +103,16 @@ function ModRow({
           </div>
         ) : null}
       </div>
+      {mod.project !== undefined ? (
+        <p className="text-muted-foreground text-xs" data-mod-row-origin="">
+          {renderRich(
+            tx(
+              "From the project {project}, shared in its repository at .specweave/mods/{name}. It runs here only after you approve it on this machine.",
+            ),
+            { project: mod.project.title, name: mod.name },
+          )}
+        </p>
+      ) : null}
       {mod.description ? <p className="text-muted-foreground text-sm">{mod.description}</p> : null}
       {mod.permissions.length > 0 ? (
         <ul className="list-disc pl-5 text-muted-foreground text-xs">
@@ -133,7 +150,20 @@ export function ModsSettingsPanel() {
   // Who the machine says this window's session is; only a person's may approve.
   const approveBlocked = modApproveBlocked(useEnvironmentCardAnswerPresence(environmentId));
   const [reviewing, setReviewing] = useState<ModEntry | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const reviewOpenRef = useRef(false);
   const [busy, setBusy] = useState<string | null>(null);
+
+  const openReview = (mod: ModEntry) => {
+    reviewOpenRef.current = true;
+    setReviewing(mod);
+    setReviewOpen(true);
+  };
+
+  const closeReview = () => {
+    reviewOpenRef.current = false;
+    setReviewOpen(false);
+  };
 
   const run = async (name: string, action: () => ReturnType<typeof approveMod>) => {
     setBusy(name);
@@ -154,6 +184,24 @@ export function ModsSettingsPanel() {
   };
 
   const mods = data?.mods ?? [];
+  const starters = mods.filter((mod) => mod.starter);
+  const shared = projectModGroups(mods);
+  const modKey = (mod: ModEntry) => `${mod.project?.id ?? ""}/${mod.name}`;
+  // The project a mod is shared by travels with every request about it.
+  const target = (mod: ModEntry) => ({
+    name: mod.name,
+    ...(mod.project === undefined ? {} : { projectId: mod.project.id }),
+  });
+  const rowProps = (mod: ModEntry) => ({
+    mod,
+    canWrite: canWrite && environmentId !== null,
+    busy: busy !== null,
+    onReview: () => openReview(mod),
+    onDisable: () => {
+      if (environmentId === null) return;
+      void run(mod.name, () => disableMod({ environmentId, input: target(mod) }));
+    },
+  });
   return (
     <SettingsPageContainer>
       <SettingsSection title={tx("Mods")} icon={<PuzzleIcon className="size-4" />} id="mods">
@@ -163,23 +211,12 @@ export function ModsSettingsPanel() {
               "Mods add commands, panes and status to the workbench. Each runs in a sandbox with no network, files or credentials, and only after you approve its exact contents. Any edit pauses it until you approve again.",
             )}
           </p>
-          {data ? (
-            <p className="text-xs">
-              {renderRich(tx("{value} {span}. Check a mod with {span2}."), {
-                value: tx("Folder on this host:"),
-                span: <span className="font-mono">{data.modsDir}</span>,
-                span2: (
-                  <span className="font-mono">specweave-studio mods validate &lt;folder&gt;</span>
-                ),
-              })}
-            </p>
-          ) : null}
         </div>
         {support === "unsupported" ? (
           <p className="px-3 py-3 text-muted-foreground text-sm sm:px-4">
             {renderRich(
               tx(
-                "The SpecWithCode service this app is connected to{value} is older than Mods, so it has no mods to show. Update that service to list, approve and run mods.",
+                "The Persi service this app is connected to{value} is older than Mods, so it has no mods to show. Update that service to list, approve and run mods.",
               ),
               { value: serverVersion ? ` (version ${serverVersion})` : "" },
             )}
@@ -188,79 +225,157 @@ export function ModsSettingsPanel() {
         {error ? (
           <p className="px-3 py-3 text-destructive-foreground text-sm sm:px-4">{error}</p>
         ) : null}
-        {!error && !isPending && data && mods.length === 0 ? (
-          <p className="px-3 py-3 text-muted-foreground text-sm sm:px-4">
-            {tx("No mods on this host yet.")}
-          </p>
+        {starters.length > 0 && (
+          <div className="space-y-2 px-3 py-3 sm:px-4">
+            <h3 className="text-sm font-semibold">{tx("Persi starters")}</h3>
+            <p className="text-xs text-muted-foreground">
+              {tx(
+                "Review access before turning one on. Open it here or search its name in the command palette.",
+              )}
+            </p>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3">
+              {starters.map((mod) => (
+                <StarterMod key={mod.name} {...rowProps(mod)} />
+              ))}
+            </div>
+          </div>
+        )}
+        {data && (
+          <div className="space-y-2 px-3 py-3 sm:px-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">{tx("Local mods")}</h3>
+              <Button
+                size="compact"
+                variant="outline"
+                disabled={isPending || busy !== null}
+                onClick={() => refresh()}
+              >
+                {tx("Refresh")}
+              </Button>
+            </div>
+            <details className="text-sm text-muted-foreground">
+              <summary className="cursor-pointer">
+                {tx("Build a mod yourself or ask an agent")}
+              </summary>
+              <div className="mt-2 space-y-2">
+                <p>
+                  {tx(
+                    "Create a uniquely named folder here with mod.json and register.js. A local folder with a starter’s name hides that starter.",
+                  )}
+                </p>
+                <code className="block break-all text-xs">{data.modsDir}</code>
+                <ModTemplate />
+                <p>
+                  {tx(
+                    "Ask your agent to validate the folder, then refresh this list and review the files and permissions.",
+                  )}
+                </p>
+                <code className="block break-all text-xs">persi mods validate &lt;folder&gt;</code>
+              </div>
+            </details>
+          </div>
+        )}
+        {mods
+          .filter((mod) => !mod.starter && mod.project === undefined)
+          .map((mod) => (
+            <ModRow key={modKey(mod)} {...rowProps(mod)} />
+          ))}
+        {shared.length > 0 ? (
+          <div className="space-y-1 px-3 pt-4 pb-1 sm:px-4" id="project-mods">
+            <h3 className="text-sm font-semibold">{tx("Project mods")}</h3>
+            <p className="text-xs text-muted-foreground">
+              {tx(
+                "These come from your projects' repositories (.specweave/mods). Anyone who can change a project can change them, so each one runs here only after you approve its exact contents on this machine. A teammate's approval, a pull or a branch switch never approves one, and a change to its files pauses it.",
+              )}
+            </p>
+          </div>
         ) : null}
-        {mods.map((mod) => (
-          <ModRow
-            key={mod.name}
-            mod={mod}
-            canWrite={canWrite && environmentId !== null}
-            busy={busy === mod.name}
-            onReview={() => setReviewing(mod)}
-            onDisable={() => {
-              if (environmentId === null) return;
-              void run(mod.name, () => disableMod({ environmentId, input: { name: mod.name } }));
-            }}
-          />
+        {shared.map((group) => (
+          <div key={group.project.id} id={projectModsAnchor(group.project.id)}>
+            <h4
+              className="px-3 pt-3 font-medium text-muted-foreground text-xs sm:px-4"
+              data-project-mods={group.project.title}
+            >
+              {renderRich(tx("Project: {project}"), { project: group.project.title })}
+            </h4>
+            {group.mods.map((mod) => (
+              <ModRow key={modKey(mod)} {...rowProps(mod)} />
+            ))}
+          </div>
         ))}
       </SettingsSection>
       <AlertDialog
-        open={reviewing !== null}
+        open={reviewOpen && reviewing !== null}
         onOpenChange={(open) => {
-          if (!open) setReviewing(null);
+          if (!open) closeReview();
+        }}
+        onOpenChangeComplete={(open) => {
+          if (!open && !reviewOpenRef.current) setReviewing(null);
         }}
       >
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {renderRich(tx("Approve {name}?"), { name: reviewing?.name })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {renderRich(
-                tx(
-                  "Read the files in {value}/{name} first. This approves exactly the contents with this fingerprint; the CLI's validate command prints the same one.",
-                ),
-                { value: data?.modsDir ?? "the mods folder", name: reviewing?.name },
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="flex flex-col gap-2 px-6 text-sm">
-            <span className="break-all font-mono text-xs">{reviewing?.sha256}</span>
-            {reviewing && reviewing.permissions.length > 0 ? (
-              <ul className="list-disc pl-5">
-                {reviewing.permissions.map((permission) => (
-                  <li key={permission}>{PERMISSION_COPY[permission]}</li>
-                ))}
-              </ul>
-            ) : (
-              <span>{tx("It asks for no permissions beyond drawing its own UI.")}</span>
-            )}
-            <span className="text-muted-foreground text-xs">
-              {tx(
-                "A mod can never answer approvals, grant folders, choose accounts or start a turn.",
-              )}
-            </span>
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
-              {tx("Cancel")}
-            </AlertDialogClose>
-            <ModApproveAction
-              blocked={approveBlocked}
-              onApprove={() => {
-                const mod = reviewing;
-                setReviewing(null);
-                if (mod === null || environmentId === null || mod.sha256 === undefined) return;
-                const sha256 = mod.sha256;
-                void run(mod.name, () =>
-                  approveMod({ environmentId, input: { name: mod.name, sha256 } }),
-                );
-              }}
-            />
-          </AlertDialogFooter>
+        <AlertDialogPopup className="max-h-[90dvh] overflow-y-auto">
+          {reviewing ? (
+            <>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {renderRich(tx("Approve {name}?"), { name: reviewing.name })}
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  {reviewing.project !== undefined
+                    ? renderRich(
+                        tx(
+                          "This mod comes from the project {project}: its files are in that project's repository at .specweave/mods/{name}. Read them first. This approves exactly the contents with this fingerprint, on this machine only. Any change to the files, also from a pull or a branch switch, pauses the mod until you approve again.",
+                        ),
+                        { project: reviewing.project.title, name: reviewing.name },
+                      )
+                    : reviewing.starter
+                      ? tx(
+                          "This starter comes with Persi. Approval runs this exact version in every window connected to this host. A change to its contents requires another review.",
+                        )
+                      : renderRich(
+                          tx(
+                            "Read the files in {value}/{name} first. This approves exactly the contents with this fingerprint; the CLI's validate command prints the same one.",
+                          ),
+                          { value: data?.modsDir ?? "the mods folder", name: reviewing.name },
+                        )}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <div className="flex flex-col gap-2 px-6 text-sm">
+                <span className="break-all font-mono text-xs">{reviewing.sha256}</span>
+                {reviewing.permissions.length > 0 ? (
+                  <ul className="list-disc pl-5">
+                    {reviewing.permissions.map((permission) => (
+                      <li key={permission}>{PERMISSION_COPY[permission]}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span>{tx("It asks for no permissions beyond drawing its own UI.")}</span>
+                )}
+                <span className="text-muted-foreground text-xs">
+                  {tx(
+                    "A mod can never answer approvals, grant folders, choose accounts or start a turn.",
+                  )}
+                </span>
+              </div>
+              <AlertDialogFooter>
+                <AlertDialogClose render={<Button variant="outline" />}>
+                  {tx("Cancel")}
+                </AlertDialogClose>
+                <ModApproveAction
+                  blocked={approveBlocked}
+                  onApprove={() => {
+                    const mod = reviewOpenRef.current ? reviewing : null;
+                    closeReview();
+                    if (mod === null || environmentId === null || mod.sha256 === undefined) return;
+                    const sha256 = mod.sha256;
+                    void run(mod.name, () =>
+                      approveMod({ environmentId, input: { ...target(mod), sha256 } }),
+                    );
+                  }}
+                />
+              </AlertDialogFooter>
+            </>
+          ) : null}
         </AlertDialogPopup>
       </AlertDialog>
     </SettingsPageContainer>

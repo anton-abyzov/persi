@@ -8,6 +8,7 @@ import {
   COMPOSER_UNDO_GROUP_DELAY,
   type ComposerChangeKind,
   groupUndoByChangeKind,
+  isTypedTextChange,
   markAsClipboardEdit,
 } from "./composer-undo-grouping";
 
@@ -139,5 +140,43 @@ describe("composer undo grouping", () => {
   it("merges typing across a short pause and splits it across a long one", () => {
     expect(composer().type("hello").wait(700).type(" world").undo().text()).toBe("");
     expect(composer().type("hello").wait(1100).type(" world").undo().text()).toBe("hello");
+  });
+});
+
+describe("a change that only types or deletes text", () => {
+  const paragraph = (...content: Parameters<typeof schema.node>[2][]) =>
+    schema.node("paragraph", null, content.flat() as never);
+  const state = EditorState.create({
+    schema,
+    doc: schema.node("doc", null, [
+      paragraph(schema.text("one "), schema.node("hardBreak"), schema.text("two")),
+      paragraph(schema.text("three")),
+    ]),
+    plugins: [history()],
+  });
+  // Positions: "one " is 1 to 5, the break 5 to 6, "two" 6 to 9, the second block starts at 11.
+  const cases: Array<[string, Transaction, boolean]> = [
+    ["a typed character", state.tr.insertText("x", 3), true],
+    ["a deleted character", state.tr.delete(7, 8), true],
+    ["a paste", markAsClipboardEdit(state.tr.insertText("x", 3), "paste"), false],
+    ["a deletion that takes a node that is not text", state.tr.delete(4, 7), false],
+    ["an inserted node that is not text", state.tr.insert(3, schema.node("hardBreak")), false],
+    ["a split block", state.tr.split(3), false],
+    ["joined blocks", state.tr.join(10), false],
+    ["a new mark", state.tr.addMark(1, 4, schema.marks.bold!.create()), false],
+    ["a moved caret", state.tr.setSelection(TextSelection.create(state.doc, 2)), false],
+  ];
+  it.each(cases)("%s", (_name, tr, typed) => {
+    expect(isTypedTextChange(tr)).toBe(typed);
+  });
+
+  it("is not an undo", () => {
+    let current = state.apply(state.tr.insertText("x", 3));
+    let undone: Transaction | undefined;
+    undo(current, (tr) => {
+      undone = tr;
+      current = current.apply(tr);
+    });
+    expect(undone && isTypedTextChange(undone)).toBe(false);
   });
 });

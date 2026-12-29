@@ -51,7 +51,7 @@ import {
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
 import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
-import { codexLoginIdentity, loginFileMark, watchLoginChanges } from "../loginWatch.ts";
+import { loginFileStatMark, watchMarkChanges } from "../loginWatch.ts";
 import { makeManagedServerProvider } from "../makeManagedServerProvider.ts";
 import { makeSubscriptionMemory, subscriptionKeyOf } from "../subscriptionIdentity.ts";
 import * as ModelManifest from "../ModelManifest.ts";
@@ -102,6 +102,7 @@ function makeCodexMaintenanceResolver(sharedHomePath: string) {
       args: ["update"],
       isCommandPath: isCodexStandaloneCommandPath,
       env: { CODEX_HOME: sharedHomePath },
+      fallback: false,
     },
   });
 }
@@ -158,13 +159,19 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
       const processEnv = mergeNativeSubscriptionEnvironment(environment, process.env, "codex");
       const homeLayout = yield* resolveCodexHomeLayout(config);
       const continuationIdentity = codexContinuationIdentity(homeLayout);
-      const stampIdentity = withInstanceIdentity({
+      const withIdentity = withInstanceIdentity({
         instanceId,
         driverKind: DRIVER_KIND,
         displayName,
         accentColor,
         continuationGroupKey: continuationIdentity.continuationKey,
       });
+      // Codex keeps this sign-in in its own home (`codex login` / `codex logout`),
+      // which the app does not run, so the row says where to change it.
+      const stampIdentity: typeof withIdentity = (snapshot) => {
+        const stamped = withIdentity(snapshot);
+        return { ...stamped, auth: { ...stamped.auth, signOut: "external" } };
+      };
       yield* materializeCodexShadowHome(homeLayout).pipe(
         Effect.mapError(
           (cause) =>
@@ -226,6 +233,12 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
         ),
       );
 
+      // Keyed on the directory holding auth.json: an auth-overlay instance has
+      // its own account under `effectiveHomePath`, while plain instances share
+      // the common home. The continuation key would conflate the two.
+      const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
+      const authFilePath = pathService.join(accountKey, "auth.json");
+
       // Build a managed snapshot whose settings never change — mutations come
       // in as instance rebuilds from the registry rather than in-place
       // updates. Pre-provide `ChildProcessSpawner` so the check fits
@@ -267,14 +280,11 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
           ),
         checkProvider,
         // `codex login` rewrites auth.json, also for the account that was signed
-        // in before, so a changed file is the cue to check a signed-out row again.
+        // in before, so a stat change is the cue to ask the CLI again without opening it.
         signInProbe: {
-          mark: loginFileMark(
-            pathService.join(
-              homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath,
-              "auth.json",
-            ),
-          ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)),
+          mark: loginFileStatMark(authFilePath).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+          ),
         },
         // The command the app-server check starts, with the environment it starts
         // in, so an install or repair in a terminal shows without a click.
@@ -340,25 +350,28 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
               ),
             );
 
-      // Redemption spends something on the user's account. It serialises on
-      // the account (instances sharing a Codex home share the credit), keeps
-      // one idempotency key until Codex reports an outcome, and is bounded so
-      // a hung app-server cannot hold the account lock.
-      // Keyed on the directory holding auth.json: an auth-overlay instance has
-      // its own account under `effectiveHomePath`, while plain instances share
-      // the common home. The continuation key would conflate the two.
-      const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
-      // `codex login` in a terminal switches the account under this home.
+      // `codex login` in a terminal replaces or removes auth.json under this home.
+      // Watch its stat mark and refresh via `account/read` without opening the file.
+      // Absorb repeated mid-refresh writes (e.g. Codex's own 401 token refresh
+      // rewriting `auth.json` during `account/read`) so the watcher cannot loop.
       if (enabled) {
-        yield* watchLoginChanges({
-          filePath: pathService.join(accountKey, "auth.json"),
-          readIdentity: codexLoginIdentity,
+        yield* watchMarkChanges({
+          watches: [{ directory: accountKey, fileName: "auth.json" }],
+          readMark: loginFileStatMark(authFilePath).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+          ),
           onChange: snapshot.refresh.pipe(Effect.ignoreCause({ log: true })),
+          absorbSelfWrites: { maxRetries: 1 },
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, pathService),
         );
       }
+
+      // Redemption spends something on the user's account. It serialises on
+      // the account (instances sharing a Codex home share the credit), keeps
+      // one idempotency key until Codex reports an outcome, and is bounded so
+      // a hung app-server cannot hold the account lock.
       const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = (creditId) =>
         resetCreditCoordinator
           .redeem(

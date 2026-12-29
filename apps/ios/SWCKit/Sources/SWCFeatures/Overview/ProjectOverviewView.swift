@@ -11,9 +11,15 @@ struct ProjectOverviewView: View {
   @Environment(AppModel.self) private var model
   @Environment(AppRouter.self) private var router
   @Environment(StackNavigator.self) private var nav
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var searching = false
   @State private var query = ""
-  @State private var showResolved = false
+  @State private var finder = FinderSearch()
+  /// Groups folded by default (Resolved) the person opened.
+  @State private var openGroups: Set<CanonicalThreadGroup> = []
+  /// Failures older than the fold age are shown.
+  @State private var showOlderFailures = false
   /// The machine the threads are narrowed to, by name, or nil for all of them.
   @State private var machine: String?
   @FocusState private var searchFocused: Bool
@@ -23,10 +29,13 @@ struct ProjectOverviewView: View {
     let summary = model.project(project)
     let machines = summary.map { model.threadMachines(of: $0, threads: all) } ?? []
     let picked = ThreadMachineFilter.active(machine, in: machines)
-    let groups = ThreadGroups(picked.map { name in all.filter { $0.runs(on: name) } } ?? all, query: searching ? query : "")
+    let groups = ThreadGroups(picked.map { name in all.filter { $0.runs(on: name) } } ?? all, query: searching ? query : "", content: searching ? finder.content : [])
     List {
-      if searching { searchField.plainListRow() }
-      // Every seat of a linked Percy answers for itself: no coordinator to be unreachable.
+      if searching {
+        searchField.plainListRow()
+        FinderMicError(finder: finder).plainListRow()
+      }
+      // Every seat of a linked Persi answers for itself: no coordinator to be unreachable.
       if !isAssistant {
         LinkedCoordinatorBanner(project: project)
           .padding(.horizontal, WeaveSpacing.gutter)
@@ -55,14 +64,14 @@ struct ProjectOverviewView: View {
       } else {
         // One machine says nothing a row needs; several make it the question.
         let showsMachine = machines.count > 1
-        section("Needs you", groups.needsYou, showsMachine: showsMachine)
-        section("Working", groups.working, showsMachine: showsMachine)
-        section("Offline", groups.offline, showsMachine: showsMachine)
-        section("Idle", groups.idle, showsMachine: showsMachine)
-        if !groups.resolved.isEmpty {
-          resolvedToggle(count: groups.resolved.count).plainListRow()
-          if showResolved || searching {
-            ForEach(groups.resolved) { row($0, showsMachine: showsMachine) }
+        // The desktop's groups in the shared order, empty ones left out.
+        ForEach(groups.groups) { group in
+          if group.group.isFoldedByDefault {
+            foldedSection(group, showsMachine: showsMachine)
+          } else if group.group == .failed {
+            failedSection(group, showsMachine: showsMachine)
+          } else {
+            section(group.heading, group.threads, showsMachine: showsMachine)
           }
         }
       }
@@ -74,12 +83,15 @@ struct ProjectOverviewView: View {
       }
     }
     .listStyle(.plain)
+    .readableListMargins()
+    .onChange(of: query) { _, query in finder.queryChanged(query, engine: model.engine) }
+    .onDisappear { finder.close() }
     .scrollContentBackground(.hidden)
     .scrollDismissesKeyboard(.interactively)
     .environment(\.defaultMinListRowHeight, 0)
     .refreshable {
       // Pulling only asks the machine connection to come back if it dropped;
-      // for a linked Percy, each seat's.
+      // for a linked Persi, each seat's.
       for machine in Set([project.environmentId] + (summary?.isLinkedAide == true ? summary?.members.map(\.ref.environmentId) ?? [] : [])) {
         model.wakeMachine(machine)
       }
@@ -92,9 +104,12 @@ struct ProjectOverviewView: View {
         HeaderTitle(title: isAssistant ? "Topics" : "Threads", subtitle: model.project(project)?.title)
       } trailing: {
         WeaveIconButton(searching ? "xmark" : "magnifyingglass", label: searching ? "Close search" : "Search threads") {
-          withAnimation(.snappy) {
+          withAnimation(reduceMotion ? nil : .snappy) {
             searching.toggle()
-            if !searching { query = "" }
+            if !searching {
+              finder.close()
+              query = ""
+            }
           }
           searchFocused = searching
         }
@@ -104,9 +119,9 @@ struct ProjectOverviewView: View {
 
   // MARK: Sections
 
-  @ViewBuilder private func section(_ title: String, _ threads: [ThreadSummary], showsMachine: Bool) -> some View {
-    if !threads.isEmpty {
-      SectionHeader(title, count: threads.count)
+  @ViewBuilder private func section(_ title: String, _ threads: [ThreadSummary], count: Int? = nil, showsMachine: Bool) -> some View {
+    if !threads.isEmpty || (count ?? 0) > 0 {
+      SectionHeader(title, count: count ?? threads.count)
         .padding(.horizontal, WeaveSpacing.s6)
         .padding(.top, WeaveSpacing.s3)
         .plainListRow()
@@ -123,33 +138,66 @@ struct ProjectOverviewView: View {
       .padding(.vertical, WeaveSpacing.s2)
   }
 
-  private func resolvedToggle(count: Int) -> some View {
+  /// A search looks inside everything: an open field with nothing typed does not.
+  private var showsAll: Bool {
+    searching && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  /// A group kept behind its toggle until opened (Resolved); a search opens it.
+  @ViewBuilder private func foldedSection(_ group: ThreadGroups.Group, showsMachine: Bool) -> some View {
+    let open = openGroups.contains(group.group) || showsAll
+    foldToggle("\(group.heading) (\(group.threads.count))", spoken: "\(group.heading), \(group.threads.count)", open: open, header: true) {
+      if openGroups.contains(group.group) { openGroups.remove(group.group) } else { openGroups.insert(group.group) }
+    }
+    .padding(.top, WeaveSpacing.s3)
+    .plainListRow()
+    if open {
+      ForEach(group.threads) { row($0, showsMachine: showsMachine) }
+    }
+  }
+
+  /// Failed, drawn from `FailedFold.section`: recent failures as rows, older
+  /// ones behind one "N older" line right under them. The heading counts them
+  /// all, also when every one is older; a search shows every one as a row.
+  @ViewBuilder private func failedSection(_ group: ThreadGroups.Group, showsMachine: Bool) -> some View {
+    let fold = FailedFold.section(group.threads, failedAt: \.failedAt, now: .now, showAll: showsAll, olderOpen: showOlderFailures)
+    section(group.heading, fold.rows, count: fold.total, showsMachine: showsMachine)
+    if fold.showsOlderLine {
+      foldToggle("\(fold.older.count) older", spoken: "\(fold.older.count) older failed \(fold.older.count == 1 ? "thread" : "threads")", open: showOlderFailures, header: false) {
+        showOlderFailures.toggle()
+      }
+      .accessibilityIdentifier("overview.failed-older")
+      .plainListRow()
+      ForEach(fold.olderRows) { row($0, showsMachine: showsMachine) }
+    }
+  }
+
+  private func foldToggle(_ title: String, spoken: String, open: Bool, header: Bool, toggle: @escaping () -> Void) -> some View {
     Button {
-      withAnimation(.snappy) { showResolved.toggle() }
+      withAnimation(reduceMotion ? nil : .snappy) { toggle() }
     } label: {
       HStack(spacing: WeaveSpacing.s2) {
-        Text("Resolved (\(count))")
+        Text(title)
           .font(.weave(.callout))
           .lineLimit(1)
-        Image(systemName: showResolved || searching ? "chevron.up" : "chevron.down")
+        Image(systemName: open ? "chevron.up" : "chevron.down")
           .font(.system(size: 12, weight: .semibold))
           .accessibilityHidden(true)
         WeaveDivider()
       }
       .foregroundStyle(Color.weave.muted)
       .padding(.horizontal, WeaveSpacing.s6)
-      .padding(.top, WeaveSpacing.s3)
       .frame(minHeight: WeaveSize.minTap)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .accessibilityLabel("Resolved, \(count)")
-    .accessibilityValue(showResolved ? "Expanded" : "Collapsed")
-    .accessibilityAddTraits(.isHeader)
+    .accessibilityLabel(spoken)
+    .accessibilityValue(open ? "Expanded" : "Collapsed")
+    .accessibilityAddTraits(header ? .isHeader : [])
   }
 
   private func row(_ thread: ThreadSummary, showsMachine: Bool) -> some View {
-    WeaveRow(thread.title, subtitle: thread.identity.label, note: Self.note(thread, showsMachine: showsMachine), styledNote: Self.styledNote(thread, showsMachine: showsMachine), titleLineLimit: 1, subtitleLineLimit: 1, insets: WeaveRowInsets.list, action: { nav.push(.chat(.thread(thread.ref))) }) {
+    WeaveRow(thread.title, subtitle: thread.identity.label, note: Self.note(thread, showsMachine: showsMachine), styledNote: Self.styledNote(thread, showsMachine: showsMachine), titleLineLimit: typeSize.isAccessibilitySize ? nil : 1, subtitleLineLimit: typeSize.isAccessibilitySize ? nil : 1, insets: WeaveRowInsets.list, stacksTrailing: typeSize.isAccessibilitySize, action: { finder.close(); nav.push(.chat(.thread(thread.ref))) }) {
       ThreadIdentityMarks(identity: thread.identity)
     } trailing: {
       HStack(spacing: WeaveSpacing.s2) {
@@ -167,13 +215,13 @@ struct ProjectOverviewView: View {
             .accessibilityHidden(true)
         }
         if thread.isUnread { UnreadDot() }
-        if thread.asksForAccess, thread.activity == .needsYou, !thread.isUnknown {
-          Image(systemName: "hand.raised")
+        if thread.needsAttention {
+          Image(systemName: ThreadStatusMark.needsYouSymbol(thread))
             .font(.system(size: 14, weight: .medium))
             .foregroundStyle(Color.weave.warn)
             .accessibilityHidden(true)
         }
-        if thread.activity == .failed, !thread.isResolved, !thread.isUnknown {
+        if thread.state == .failed {
           Image(systemName: "exclamationmark.triangle")
             .font(.system(size: 14, weight: .regular))
             .foregroundStyle(Color.weave.fail)
@@ -198,7 +246,7 @@ struct ProjectOverviewView: View {
     }
     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
       Button {
-        perform(thread.isResolved ? .unresolve : .resolve, on: thread.ref)
+        perform(thread.resolveAction, on: thread.ref)
       } label: {
         Label(thread.isResolved ? "Reopen" : "Resolve", systemImage: thread.isResolved ? "arrow.uturn.backward.circle.fill" : "checkmark.circle.fill")
           .labelStyle(.iconOnly)
@@ -226,10 +274,10 @@ struct ProjectOverviewView: View {
 
   private static func status(_ thread: ThreadSummary, now: Date) -> String? {
     if thread.isUnknown { return thread.placement.unknownLabel(now: now) }
-    switch thread.activity {
-    case .working where !thread.isResolved:
+    switch thread.state {
+    case .working:
       return thread.planProgress.map { "\($0.completed)/\($0.total) tasks" }
-    case .failed where !thread.isResolved:
+    case .failed:
       return "Failed" + (thread.preview.map { " · \($0)" } ?? "")
     default:
       return thread.preview
@@ -240,7 +288,7 @@ struct ProjectOverviewView: View {
   /// last changed. Nothing while its machine is unreachable; the note says when it was last seen.
   static func age(_ thread: ThreadSummary, now: Date = .now) -> String? {
     if thread.isUnknown { return nil }
-    let working = thread.activity == .working && !thread.isResolved
+    let working = thread.state == .working
     return Elapsed.short(since: working ? thread.workStartedAt ?? thread.updatedAt : thread.updatedAt, now: now)
   }
 
@@ -248,7 +296,7 @@ struct ProjectOverviewView: View {
   /// tasks"), which speech reads as units and fractions; status and time are
   /// spoken in full in the value instead.
   static func spokenLabel(_ thread: ThreadSummary) -> String {
-    if thread.isUnknown || (thread.activity == .working && !thread.isResolved) { return thread.title }
+    if thread.isUnknown || thread.state == .working { return thread.title }
     guard let preview = thread.preview, !preview.isEmpty else { return thread.title }
     return "\(thread.title), \(preview)"
   }
@@ -257,8 +305,8 @@ struct ProjectOverviewView: View {
     if !thread.isResolved, let unknown = thread.placement.unknownLabel(now: now) {
       return [Self.spokenPlacement(thread.placement), unknown.replacingOccurrences(of: " · ", with: ", ")].joined(separator: ", ")
     }
-    var parts = [thread.isResolved ? "Resolved" : thread.activity.label]
-    if thread.activity == .working, !thread.isResolved {
+    var parts = [thread.state.label]
+    if thread.state == .working {
       parts.append("for \(Elapsed.spoken(since: thread.workStartedAt ?? thread.updatedAt, now: now))")
       if let plan = thread.planProgress { parts.append("\(plan.completed) of \(plan.total) tasks done") }
     } else if thread.preview?.isEmpty ?? true {
@@ -290,8 +338,10 @@ struct ProjectOverviewView: View {
         .focused($searchFocused)
         .submitLabel(.search)
         .autocorrectionDisabled()
+        .accessibilityLabel("Search threads")
+      FinderMicButton(finder: finder, query: $query)
     }
-    .padding(.horizontal, WeaveSpacing.s4)
+    .padding(.leading, WeaveSpacing.s4)
     .frame(minHeight: WeaveSize.control)
     .weaveGlass(in: Capsule())
     // The whole capsule focuses the field, not just its text line, so it can
@@ -308,7 +358,7 @@ struct ProjectOverviewView: View {
         .frame(maxWidth: .infinity)
         .padding(.top, WeaveSpacing.s8)
     } else {
-      EmptyState(systemName: "bubble.left.and.bubble.right", title: isAssistant ? "No topics yet" : "No threads yet", message: isAssistant ? "Topics you ask Percy for show up here." : "Threads this project starts show up here.")
+      EmptyState(systemName: "bubble.left.and.bubble.right", title: isAssistant ? "No topics yet" : "No threads yet", message: isAssistant ? "Topics you ask Persi for show up here." : "Threads this project starts show up here.")
         .frame(maxWidth: .infinity)
         .padding(.top, WeaveSpacing.s8)
     }
@@ -318,6 +368,7 @@ struct ProjectOverviewView: View {
     Task {
       do {
         try await model.engine.perform(action, on: thread)
+        if action == .resolve { model.clearDeliveredNotifications(for: .thread(thread)) }
       } catch {
         router.showError(error)
       }

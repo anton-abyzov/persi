@@ -324,4 +324,69 @@ class ModelPickerTest {
         assertFalse(ModelChoice.sameSelection(a, null))
         assertTrue(ModelChoice.sameSelection(null, null))
     }
+
+    // iPhone commit 528398e99: remembered picks keep their labels, and labels with brackets are found.
+
+    @Test
+    fun aQueuedModelKeepsItsLabelAfterManyOtherPicks() {
+        val queued = ModelChoice("work-codex", "Work Codex", "gpt-5.5", "GPT-5.5", brand = "openai")
+        var picks = ModelPicker.remembering(queued, emptyList())
+        for (choice in catalog) picks = ModelPicker.remembering(choice, picks)
+        assertEquals(catalog.last(), picks.first())
+        assertEquals(queued, picks.last())
+        // Picking one again moves it, never doubles it.
+        assertEquals(picks.size, ModelPicker.remembering(catalog[0], picks).size)
+        val rows = ModelPicker.unlisted(catalog[0].selection, queued.selection, false, null, picks, catalog)
+        assertEquals(listOf("GPT-5.5"), rows.map { it.name })
+        assertEquals(listOf("Work Codex"), rows.map { it.provider })
+        assertEquals(listOf<String?>("openai"), rows.map { it.brand })
+    }
+
+    @Test
+    fun aRememberedVariantDoesNotNameTheQueuedModel() {
+        val queued = choice("codex", "Codex", "gpt-5.5", "GPT-5.5")
+        val variant = choice("codex", "Codex", "gpt-5.5[1m]", "GPT-5.5 1M")
+        val picks = ModelPicker.remembering(variant, ModelPicker.remembering(queued, emptyList()))
+        val rows = ModelPicker.unlisted(null, queued.selection, false, null, picks, emptyList())
+        assertEquals(listOf("GPT-5.5"), rows.map { it.name })
+    }
+
+    @Test
+    fun searchFindsAProviderLabelWithPunctuation() {
+        val choices = listOf(
+            choice("copilot_1", "Copilot (Work)", "gpt-6.2-sol", "GPT-6.2 Sol"),
+            choice("copilot_2", "Copilot (Home)", "gpt-6.2-sol", "GPT-6.2 Sol"),
+            choice("copilot_3", "Copilot (Workshop)", "opus-5", "Opus 5"),
+            choice("codex", "Codex", "gpt-5.6-sol", "GPT-5.6 Sol"),
+            choice("team", "Anton's Copilot [R&D]", "gpt-5.6-sol", "GPT-5.6 Sol"),
+        )
+        fun ids(query: String): List<String> {
+            val found = ModelPicker.search(query, choices)
+            assertFalse(found.isClosest, query)
+            return found.matches.map { it.instanceId }
+        }
+        // A closed bracket ends its word; without one the word may be half typed.
+        for (query in listOf("Copilot (Work)", "(work)", "sol (work)", "(Work) copilot")) {
+            assertEquals(listOf("copilot_1"), ids(query), query)
+        }
+        for (query in listOf("copilot (work", "copilot (wo", "work", "copilot - work")) {
+            assertEquals(listOf("copilot_1", "copilot_3"), ids(query), query)
+        }
+        assertEquals(listOf("copilot_1", "copilot_2", "copilot_3", "team"), ids("Copilot ("))
+        assertEquals(listOf("team"), ids("Anton's Copilot [R&D]"))
+        // Only whole, neighbouring words: not any provider with both letters somewhere.
+        assertTrue(ids("d&r").isEmpty())
+        // A query of punctuation alone is not an empty filter.
+        assertTrue(ids("(").isEmpty())
+        assertTrue(ids("&").isEmpty())
+        assertTrue(ids("-").isEmpty())
+        // Model names stay literal.
+        assertEquals(2, ids("gpt-6").size)
+        assertEquals(2, ids("gpt-6.2").size)
+        assertEquals(listOf("codex", "team"), ids("gpt-5.6"))
+        // A typo inside brackets still falls back to the closest.
+        val close = ModelPicker.search("copilot (wrok)", choices)
+        assertTrue(close.isClosest)
+        assertEquals(listOf("copilot_1", "copilot_3"), close.matches.map { it.instanceId })
+    }
 }

@@ -50,8 +50,9 @@ import {
   HANDOFF_CAPABILITIES,
   decodeFrame,
   encodeFrame,
+  HANDOFF_FRAME_META_MAX_BYTES,
   HANDOFF_PROTOCOL_VERSION,
-  HANDOFF_WORKTREE_SET_CAPABILITY,
+  metadataTooLarge,
   PeerPreflightRequest,
   PeerPreflightResponse,
   ReplicateMeta,
@@ -273,6 +274,47 @@ describe("a thread in a worktree set", () => {
     }),
   );
 
+  it.effect.each([
+    ["the project's repository leads the set", false, true],
+    ["a nested repository leads it", true, true],
+    ["a nested repository leads it, in a checkpoint from an older version", true, false],
+  ] as const)("is not copied in part once its folder was removed: %s", ([, nested, marked]) =>
+    Effect.gen(function* () {
+      const rig = yield* makeRig(temporary);
+      const [a, b] = rig.machines as [RigMachine, RigMachine];
+      const { folder } = withSet(rig, t1);
+      rig.addThread(a, t2);
+      const manifest = worktreeSetManifestPath(folder, NodePath);
+      if (nested) {
+        const list = JSON.parse(NodeFS.readFileSync(manifest, "utf8"));
+        NodeFS.writeFileSync(
+          manifest,
+          JSON.stringify({ ...list, members: list.members.toReversed() }),
+        );
+      }
+      yield* a.moves.preflight({ destinationEnvironmentId: b.environmentId, threadIds: [t1, t2] });
+      const record = a.document.threads[t1]!;
+      expect(record.checkpoint).toMatchObject({ worktreeSet: true });
+      const { worktreeSet: _, ...unmarked } = record.checkpoint!;
+      a.document = {
+        ...a.document,
+        threads: {
+          ...a.document.threads,
+          [t2]: { ...a.document.threads[t2]!, replicas: [] },
+          [t1]: { ...record, replicas: [], checkpoint: marked ? record.checkpoint : unmarked },
+        },
+      };
+      NodeFS.rmSync(folder, { recursive: true, force: true });
+      NodeFS.rmSync(manifest);
+      rig.network.calls.length = 0;
+
+      yield* a.moves.replicate;
+
+      // The thread in one repository was copied; of the set, not one repository.
+      expect(replicated(rig, b).map((frame) => frame.sourceThreadId)).toEqual([t2]);
+    }),
+  );
+
   it.effect("leaves nothing behind when a member cannot be built at the takeover", () =>
     Effect.gen(function* () {
       const rig = yield* makeRig(temporary);
@@ -358,7 +400,7 @@ describe("a thread in a worktree set", () => {
       const row = yield* batchOf(a, b, t1);
 
       expect(row.outcome).toBe("stayed");
-      expect(row.detail).toContain("Update SpecWithCode on B");
+      expect(row.detail).toContain("Update Persi on B");
       expect(replicated(rig, b)).toHaveLength(0);
       expect(rig.callsOf("takeover", b)).toHaveLength(0);
       expect(b.launches).toHaveLength(0);
@@ -661,6 +703,48 @@ describe("a thread in a worktree set", () => {
     }),
   );
 
+  it.effect("is refused before any frame when only the set's own list puts it over", () =>
+    Effect.gen(function* () {
+      const rig = yield* makeRig(temporary);
+      const [a, b] = rig.machines as [RigMachine, RigMachine];
+      withSet(rig, t1, { running: true });
+      const thread = a.threads.get(t1)!;
+      const carry = (length: number) => {
+        thread.children = [
+          {
+            taskId: "task-1",
+            parentThreadId: t1,
+            childThreadId: null,
+            sourceEnvironmentId: a.environmentId,
+            ownerEpoch: 1,
+            origin: "app_owned",
+            providerThreadId: null,
+            status: "completed",
+            disposition: "settled",
+            context: "x".repeat(length),
+          },
+        ];
+      };
+      const ask = a.moves.preflight({
+        destinationEnvironmentId: b.environmentId,
+        threadIds: [t1],
+      });
+      carry(1000);
+      expect((yield* ask)[0]?.ok).toBe(true);
+      const { set: _set, ...alone } = replicated(rig, b).findLast((meta) => meta.set)!;
+      const most = HANDOFF_FRAME_META_MAX_BYTES - 8 * 1024;
+      carry(1000 + most - 150 - Buffer.byteLength(JSON.stringify(alone)));
+      const sent = replicated(rig, b).length;
+
+      expect(metadataTooLarge({ ...alone, checkpoint: { children: thread.children } })).toBeNull();
+      const refused = yield* handOffSet(a, b).pipe(Effect.flip);
+      expect(refused.message).toContain("a handoff carries at most 3.99 MiB");
+      expect(replicated(rig, b)).toHaveLength(sent);
+      expect(a.dispatched).toEqual([]);
+      expect(leaseOf(a, t1)?.state).toBe("active");
+    }),
+  );
+
   it.effect("moves to another model on the same machine as a new set", () =>
     Effect.gen(function* () {
       const rig = yield* makeRig(temporary);
@@ -704,12 +788,6 @@ describe("the worktree set capability with a machine that does not name it", () 
     };
   };
 
-  it("is named beside the transfer record, never instead of it", () => {
-    expect(HANDOFF_CAPABILITIES).toContain(HANDOFF_V2_CAPABILITY);
-    expect(HANDOFF_CAPABILITIES).toContain(SET_CAPABILITY);
-    expect(HANDOFF_WORKTREE_SET_CAPABILITY).toBe(SET_CAPABILITY);
-  });
-
   it.effect("as the destination: the set thread stays and no repository is sent", () =>
     Effect.gen(function* () {
       const rig = yield* makeRig(temporary);
@@ -721,7 +799,7 @@ describe("the worktree set capability with a machine that does not name it", () 
       const row = yield* batchOf(a, b, t1);
 
       expect(row.outcome).toBe("stayed");
-      expect(row.detail).toContain("Update SpecWithCode on B");
+      expect(row.detail).toContain("Update Persi on B");
       expect(transfersOf(a, t1)[0]?.state).toBe("stayed");
       // Not one repository of the set was offered or sent.
       expect(rig.callsOf("negotiate", b)).toHaveLength(0);
@@ -867,7 +945,7 @@ describe("the worktree set capability with a machine that does not name it", () 
       const row = yield* batchOf(a, old, t1);
 
       expect(row.outcome).toBe("stayed");
-      expect(row.detail).toContain("Update SpecWithCode on OLD");
+      expect(row.detail).toContain("Update Persi on OLD");
       expect(rig.callsOf("negotiate", old)).toHaveLength(0);
       expect(replicated(rig, old)).toHaveLength(0);
       expect(old.launches).toHaveLength(0);
@@ -1059,7 +1137,10 @@ describe("the members of a set, each measured on its own", () => {
       JSON.stringify({ version: 1, members: [{ repository: at.lib, relativePath: LIB }] }),
     );
     // No member is the folder itself: the thread's checkpoint is written in the first one.
-    expect(await checkpointFolder(at.folder)).toBe(NodePath.join(at.folder, LIB));
+    expect(await checkpointFolder(at.folder)).toEqual({
+      path: NodePath.join(at.folder, LIB),
+      inSet: true,
+    });
   });
 
   describe("built on the other machine", () => {
@@ -1326,16 +1407,6 @@ describe("the members of a set, each measured on its own", () => {
         );
       return { at, lib, again };
     };
-
-    it("keeps a cut attempt whose copied file is now a link to nothing", async () => {
-      const { lib, again } = await cutWithCopy(".env.local");
-      const copy = NodePath.join(lib, ".env.local");
-      NodeFS.rmSync(copy);
-      NodeFS.symlinkSync(NodePath.join(lib, "gone.env"), copy);
-
-      expect(await again()).toMatch(/^packages\/lib: /);
-      expect(NodeFS.lstatSync(copy).isSymbolicLink()).toBe(true);
-    });
 
     it("keeps a cut attempt whose copied file is now a link to a file that reads the same", async () => {
       const { at, lib, again } = await cutWithCopy(".env.local");

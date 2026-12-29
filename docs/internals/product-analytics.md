@@ -7,6 +7,26 @@ span several clients; it does not identify a browser session. Clients do not loa
 the PostHog browser SDK. Client-use events require an authenticated connection, so
 visiting the hosted app without connecting does not count as product use.
 
+## Turn collection on
+
+Collection is off unless all three variables are set in the server's environment before it starts:
+
+- `STUDIO_TELEMETRY_ENABLED=true`
+- `STUDIO_POSTHOG_HOST`: the address of the PostHog project that receives the events
+- `STUDIO_POSTHOG_KEY`: that project's key
+
+No PostHog project is built in. Without all three, the service reads no provider account files, creates
+no telemetry identifier and starts no exporter. A team rule with `telemetry.export: false` also keeps
+it off. To stop collection, remove `STUDIO_TELEMETRY_ENABLED` or set it to `false`, and restart the
+server.
+
+On macOS and Linux the desktop app reads `STUDIO_TELEMETRY_ENABLED` from your shell profile (for example
+`~/.zshrc`), so export it there and restart the app. It does not read the two PostHog variables from the
+profile; they must already be in the environment the app starts in. On Windows, set all three as user
+environment variables.
+
+[Data and privacy](../user/privacy.md#product-usage-data) tells users what is collected.
+
 ## Attribution boundaries
 
 Client dimensions belong to the event's WebSocket connection. A server-global

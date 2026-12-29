@@ -102,6 +102,11 @@ function normalHost(written: string): string {
  * Path, branch, head commit, clean or not: a local Git read, no network. A
  * checkout any of whose reads failed is `unread`, with no branch, no commit
  * and not clean: none of those is a finding.
+ *
+ * A read checkout also says how many files keep it from being clean, its
+ * upstream on `origin`, how far it is ahead of and behind that upstream as
+ * last fetched, and whether its branch is `origin`'s default (2002). Each of
+ * these that could not be read is left out; it never makes the checkout unread.
  */
 export async function readRepositoryStatus(
   git: SyncGit,
@@ -114,7 +119,71 @@ export async function readRepositoryStatus(
     uncommittedCount(git, repository.cwd),
   ]);
   if (notRead || uncommitted === null) return unread;
-  return { path: repository.path, branch, head, clean: uncommitted === 0 };
+  const [tracking, defaultBranch] = await Promise.all([
+    trackingOf(git, repository.cwd, branch, head).catch(() => ({})),
+    onDefaultBranch(git, repository.cwd, branch).catch(() => undefined),
+  ]);
+  return {
+    path: repository.path,
+    branch,
+    head,
+    clean: uncommitted === 0,
+    uncommitted,
+    ...tracking,
+    ...(defaultBranch === undefined ? {} : { defaultBranch }),
+  };
+}
+
+const ORIGIN_TRACKING = "refs/remotes/origin/";
+
+/**
+ * The branch's upstream when it is on `origin` (`origin/main`), null when it has
+ * none there or no branch is checked out, and ahead and behind against the
+ * local tracking ref, as last fetched. A read that failed leaves its fields out.
+ */
+async function trackingOf(
+  git: SyncGit,
+  cwd: string,
+  branch: string | null,
+  head: string | null,
+): Promise<Pick<ProjectSyncRepositoryStatus, "upstream" | "ahead" | "behind">> {
+  if (branch === null) return { upstream: null };
+  const upstream = await upstreamOf(git, cwd, `refs/heads/${branch}`);
+  if (upstream === undefined) return {};
+  if (upstream === null || upstream.kind !== "origin") return { upstream: null };
+  const name = upstream.name.slice(0, 300);
+  // A branch with no commit yet has nothing to count.
+  if (head === null) return { upstream: name };
+  const counted = await read(git, cwd, [
+    "rev-list",
+    "--left-right",
+    "--count",
+    `${head}...${upstream.tracking}`,
+  ]).catch(() => null);
+  const [left, right] = (counted?.text ?? "").split(/\s+/).map(Number);
+  if (counted?.ok !== true || !Number.isInteger(left) || !Number.isInteger(right))
+    return { upstream: name };
+  return { upstream: name, ahead: left!, behind: right! };
+}
+
+/**
+ * Whether the checked-out branch is the one `refs/remotes/origin/HEAD` names;
+ * false when no branch is checked out. Undefined when that ref is not there or
+ * could not be read.
+ */
+async function onDefaultBranch(
+  git: SyncGit,
+  cwd: string,
+  branch: string | null,
+): Promise<boolean | undefined> {
+  const named = await git(cwd, ["symbolic-ref", "-q", `${ORIGIN_TRACKING}HEAD`], {
+    allowFailure: true,
+    timeoutMs: LOCAL_MS,
+  }).catch(() => null);
+  if (named === null || named.code !== 0) return undefined;
+  const ref = named.stdout.trim();
+  if (!ref.startsWith(ORIGIN_TRACKING) || ref.includes("\n")) return undefined;
+  return branch !== null && ref.slice(ORIGIN_TRACKING.length) === branch;
 }
 
 /** `origin`'s address as written in the settings: absent only on Git's "not set" (exit 1). */

@@ -138,6 +138,16 @@ describe("accessRows", () => {
     ).toEqual(["files:this-mac"]);
   });
 
+  it("shows the iPhone row with the shipped examples", () => {
+    expect(IPHONE_PROVEN_EXAMPLES.length).toBeGreaterThan(0);
+    const rows = accessRows({
+      desktopApp: true,
+      provenIphoneExamples: IPHONE_PROVEN_EXAMPLES.length,
+      machines: [mac({ iphoneMirroring: "present" })],
+    });
+    expect(ids(rows)).toContain("iphone:this-mac");
+  });
+
   it.each([0, undefined])(
     "hides the iPhone row while no example is proven (%s), even with iPhone Mirroring present",
     (proven) => {
@@ -149,13 +159,4 @@ describe("accessRows", () => {
       expect(rows.some((row) => row.id === "iphone")).toBe(false);
     },
   );
-
-  it("the shipped list of proven examples is what gates the row", () => {
-    const rows = accessRows({
-      desktopApp: true,
-      provenIphoneExamples: IPHONE_PROVEN_EXAMPLES.length,
-      machines: [mac({ iphoneMirroring: "present" })],
-    });
-    expect(rows.some((row) => row.id === "iphone")).toBe(IPHONE_PROVEN_EXAMPLES.length > 0);
-  });
 });

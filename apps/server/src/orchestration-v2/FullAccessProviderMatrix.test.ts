@@ -49,6 +49,9 @@ describe("Full access runs without prompts on every provider", () => {
           hasStudioMcp: true,
         });
       const fullAccess = yield* build("full-access");
+      // Not a granular policy: in Codex rust-v0.180.0 it asks about a dangerous
+      // command (exec_policy.rs:449-460, 897-903) and runs PermissionRequest
+      // hooks and Guardian first (tools/approvals.rs:628-650, 719), where "never" forbids it.
       assert.equal(fullAccess.approvalPolicy, "never");
       assert.deepEqual(fullAccess.sandboxPolicy, { type: "dangerFullAccess" });
       // What a Supervised turn sends; the October 17 worker ran a turn like this.

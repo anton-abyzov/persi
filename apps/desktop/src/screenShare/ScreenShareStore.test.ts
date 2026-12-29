@@ -1,3 +1,4 @@
+import { ENV, makeDevice, rig, SID } from "./screenShareSession.testkit.ts";
 import {
   SCREEN_SHARE_AUDIT_LIMIT,
   SCREEN_SHARE_COOLDOWN_WINDOW_MS,
@@ -170,6 +171,83 @@ describe("ScreenShareStore", () => {
     expect(unsealed.supported).toBe(false);
     expect(unsealed.enabled).toBe(false);
     expect(unsealed.setEnabled(true)).toBe(false);
+  });
+
+  it.each(["read", "unseal"] as const)("preserves grants across a transient %s failure", (step) => {
+    const { io, file } = disk();
+    const first = new ScreenShareStore(io);
+    first.setEnabled(true);
+    first.addGrant(DEVICE);
+    const original = file.bytes;
+    let failing = true;
+    const backups = new Map<number, Uint8Array | null>();
+    const store = new ScreenShareStore({
+      ...io,
+      read: () => {
+        if (failing && step === "read") throw new Error("disk busy");
+        return io.read();
+      },
+      unseal: (bytes) => {
+        if (failing && step === "unseal") throw new Error("key unavailable");
+        return io.unseal(bytes);
+      },
+      backupUnreadable: (timestamp) => backups.set(timestamp, file.bytes),
+    });
+    expect(store.storeHealthy).toBe(false);
+    expect(backups.get(io.now())).toEqual(original);
+    expect(store.setEnabled(false)).toBe(false);
+    expect(store.addGrant({ ...DEVICE, thumbprint: "other" })).toBe(false);
+    expect(
+      store.recordAudit({
+        id: "refusal",
+        at: "2026-11-25T12:00:00Z",
+        label: DEVICE.label,
+        shortId: DEVICE.shortId,
+        mode: "view",
+        outcome: "refused",
+      }),
+    ).toBe(false);
+    expect(file.bytes).toBe(original);
+    expect(store.retryRead()).toBe(false);
+    failing = false;
+    expect(store.retryRead()).toBe(true);
+    expect(store.enabled).toBe(true);
+    expect(store.hasGrant("t1")).toBe(true);
+    expect(file.bytes).toBe(original);
+    expect(new ScreenShareStore(io).hasGrant("t1")).toBe(true);
+    expect(store.setEnabled(true)).toBe(true);
+    expect(store.storeHealthy).toBe(true);
+    expect(store.machineKey).toEqual(first.machineKey);
+    expect(store.hasGrant("t1")).toBe(true);
+    expect(store.hasGrant("other")).toBe(false);
+    expect(store.audit).toEqual([]);
+  });
+
+  it("cannot replace a broken file until its backup succeeds and sharing is switched on", () => {
+    const { io, file } = disk();
+    const original = io.seal("invalid");
+    file.bytes = original;
+    let allowBackup = false;
+    const backups: (Uint8Array | null)[] = [];
+    const store = new ScreenShareStore({
+      ...io,
+      backupUnreadable: () => {
+        if (!allowBackup) throw new Error("disk full");
+        backups.push(file.bytes);
+      },
+    });
+    expect(store.setEnabled(true)).toBe(false);
+    expect(file.bytes).toBe(original);
+    expect(store.storeHealthy).toBe(false);
+    allowBackup = true;
+    file.failWrites = true;
+    expect(store.setEnabled(true)).toBe(false);
+    expect(store.storeHealthy).toBe(false);
+    expect(file.bytes).toBe(original);
+    file.failWrites = false;
+    expect(store.setEnabled(true)).toBe(true);
+    expect(backups).toEqual([original]);
+    expect(new ScreenShareStore(io).enabled).toBe(true);
   });
 
   it("does not turn on when the write fails", () => {
@@ -353,6 +431,7 @@ const Slice1AuditEntry = Schema.Struct({
   reason: Schema.optionalKey(Schema.String),
   frames: Schema.optionalKey(Schema.Int),
 });
+const readSlice1Audit = Schema.decodeUnknownSync(Slice1AuditEntry);
 const slice1Opens = (text: string) => {
   const stored = JSON.parse(text) as Record<string, unknown>;
   const key = stored.machineKey as { secret: string; publicKey: string };
@@ -370,7 +449,7 @@ const slice1Opens = (text: string) => {
     stored.grants.every(isGrant) &&
     Array.isArray(stored.audit) &&
     stored.audit.every((entry) => {
-      Schema.decodeUnknownSync(Slice1AuditEntry)(entry);
+      readSlice1Audit(entry);
       return true;
     })
   );
@@ -600,4 +679,312 @@ describe("ScreenShareStore and the machine a device belongs to", () => {
     expect(store.refreshGrantNames("t9", { label: "x", shortId: "y", machine: M5 })).toBe(true);
     expect(store.hasGrant("t9")).toBe(false);
   });
+});
+
+describe("ScreenShareStore and Can unlock (1958, AC-75)", () => {
+  const textOf = (file: { bytes: Uint8Array | null }) =>
+    new TextDecoder().decode(file.bytes!).slice("host:".length);
+  const put = (file: { bytes: Uint8Array | null }, stored: unknown) => {
+    file.bytes = new TextEncoder().encode(`host:${JSON.stringify(stored)}`);
+  };
+  const withUnlock = () => {
+    const disked = disk("host");
+    const store = new ScreenShareStore(disked.io);
+    store.setEnabled(true);
+    store.addGrant(DEVICE);
+    store.addControlGrant(DEVICE);
+    expect(store.addUnlockGrant("t1")).toBe(true);
+    return { ...disked, store };
+  };
+
+  it("keeps Can unlock across restarts in a file an older app still opens", () => {
+    const { io, file, store } = withUnlock();
+    store.recordAudit({
+      id: "s5",
+      at: "2026-11-25T12:00:00.000Z",
+      label: "Work laptop",
+      shortId: "7F3A",
+      mode: "view",
+      outcome: "allowed_by_grant",
+      lock: [{ event: "unlock_ok", at: "2026-11-25T12:00:05.000Z" }],
+    });
+    const text = textOf(file);
+    expect(JSON.parse(text).unlockGrants).toHaveLength(1);
+    expect(slice1Opens(text)).toBe(true);
+    const second = new ScreenShareStore(io);
+    expect(second.hasUnlockGrant("t1")).toBe(true);
+    expect(second.unlockGrants).toEqual([
+      {
+        thumbprint: "t1",
+        grantedAt: "2026-11-25T12:00:00.000Z",
+        lastUsedAt: "2026-11-25T12:00:00.000Z",
+      },
+    ]);
+    // Nothing about a password is kept: only who, and when.
+    expect(Object.keys(second.unlockGrants[0]!).sort()).toEqual([
+      "grantedAt",
+      "lastUsedAt",
+      "thumbprint",
+    ]);
+  });
+
+  it("keeps only known lock events and their timestamp on reload", () => {
+    const { io, file } = withUnlock();
+    const at = "2026-11-25T12:00:00.000Z";
+    put(file, {
+      ...JSON.parse(textOf(file)),
+      audit: [
+        {
+          id: "first",
+          lock: [null, { event: "unknown", at }, { event: "unlock_ok", at, extra: 1 }],
+        },
+        { id: "second", lock: "invalid" },
+      ],
+    });
+    const stored = new ScreenShareStore(io);
+    expect(stored.audit[0]?.lock).toEqual([{ event: "unlock_ok", at }]);
+    expect(stored.audit[1]).not.toHaveProperty("lock");
+    expect(stored.hasControlGrant("t1")).toBe(true);
+  });
+
+  it("an unlock list that does not read drops unlock only", () => {
+    const { io, file } = withUnlock();
+    put(file, { ...JSON.parse(textOf(file)), unlockGrants: [{ thumbprint: 7 }] });
+    const store = new ScreenShareStore(io);
+    expect(store.storeHealthy).toBe(true);
+    expect(store.enabled).toBe(true);
+    expect(store.hasGrant("t1")).toBe(true);
+    expect(store.hasControlGrant("t1")).toBe(true);
+    expect(store.unlockGrants).toEqual([]);
+    expect(store.hasUnlockGrant("t1")).toBe(false);
+  });
+
+  it("a control list that does not read drops unlock too", () => {
+    const { io, file } = withUnlock();
+    put(file, { ...JSON.parse(textOf(file)), controlGrants: [{ thumbprint: 7 }] });
+    const store = new ScreenShareStore(io);
+    expect(store.storeHealthy).toBe(true);
+    expect(store.hasGrant("t1")).toBe(true);
+    expect(store.controlGrants).toEqual([]);
+    expect(store.unlockGrants).toEqual([]);
+    // The next write keeps no unlock entry behind.
+    store.setEnabled(true);
+    expect(JSON.parse(textOf(file)).unlockGrants).toEqual([]);
+  });
+
+  it("drops stored unlock entries when the control list is missing or the wrong shape", () => {
+    for (const controlGrants of [undefined, null, "invalid", { thumbprint: "t1" }]) {
+      const { io, file } = withUnlock();
+      put(file, { ...JSON.parse(textOf(file)), controlGrants });
+      const store = new ScreenShareStore(io);
+      expect(store.hasGrant("t1")).toBe(true);
+      expect(store.hasUnlockGrant("t1")).toBe(false);
+      store.setEnabled(true);
+      expect(JSON.parse(textOf(file)).unlockGrants).toEqual([]);
+    }
+  });
+
+  it("an unlock entry without a control grant beside it is not an unlock", () => {
+    const { io, file } = withUnlock();
+    put(file, { ...JSON.parse(textOf(file)), controlGrants: [] });
+    expect(new ScreenShareStore(io).hasUnlockGrant("t1")).toBe(false);
+  });
+
+  it("a control grant that ended means no unlock, and a later touch drops the entry", () => {
+    const { store, file, advance } = withUnlock();
+    store.addControlGrant({ thumbprint: "t2", label: "Desk", shortId: "K2P9" });
+    advance(SCREEN_SHARE_GRANT_IDLE_MS - 1_000);
+    // Unlock is used, control is not: control still ends on its own date.
+    expect(store.touchUnlockGrant("t1")).toBe(true);
+    advance(2_000);
+    expect(store.hasControlGrant("t1")).toBe(false);
+    expect(store.hasUnlockGrant("t1")).toBe(false);
+    expect(store.unlockGrants).toEqual([]);
+    expect(store.touchControlGrant("t2")).toBe(true);
+    expect(JSON.parse(textOf(file)).unlockGrants).toEqual([]);
+  });
+
+  it("removing a device removes its unlock grant", () => {
+    const { store, file } = withUnlock();
+    expect(store.removeGrant("t1")).toBe(true);
+    expect(store.hasUnlockGrant("t1")).toBe(false);
+    expect(JSON.parse(textOf(file)).unlockGrants).toEqual([]);
+  });
+
+  it("a new control consent resets Can unlock for that device only", () => {
+    const { store } = withUnlock();
+    const other = { thumbprint: "t2", label: "Desk", shortId: "K2P9" };
+    store.addControlGrant(other);
+    expect(store.addUnlockGrant("t2")).toBe(true);
+    store.addControlGrant(DEVICE);
+    expect(store.hasControlGrant("t1")).toBe(true);
+    expect(store.hasUnlockGrant("t1")).toBe(false);
+    expect(store.hasUnlockGrant("t2")).toBe(true);
+  });
+
+  it("Can unlock ends 30 days after its last use, and a use restarts it", () => {
+    const { store, advance } = withUnlock();
+    advance(SCREEN_SHARE_GRANT_IDLE_MS - 1_000);
+    store.touchControlGrant("t1");
+    // A control use is not an unlock use.
+    advance(2_000);
+    expect(store.hasControlGrant("t1")).toBe(true);
+    expect(store.hasUnlockGrant("t1")).toBe(false);
+
+    store.addControlGrant(DEVICE);
+    store.addUnlockGrant("t1");
+    advance(SCREEN_SHARE_GRANT_IDLE_MS - 1_000);
+    store.touchControlGrant("t1");
+    store.touchUnlockGrant("t1");
+    advance(SCREEN_SHARE_GRANT_IDLE_MS - 1_000);
+    expect(store.hasUnlockGrant("t1")).toBe(true);
+    advance(2_000);
+    expect(store.hasUnlockGrant("t1")).toBe(false);
+  });
+
+  it("addUnlockGrant without a live control grant returns false and writes nothing", () => {
+    const { io, file } = disk("host");
+    const store = new ScreenShareStore(io);
+    store.addGrant(DEVICE);
+    const written = file.bytes;
+    expect(store.addUnlockGrant("t1")).toBe(false);
+    expect(file.bytes).toBe(written);
+    expect(store.hasUnlockGrant("t1")).toBe(false);
+  });
+
+  it("removeUnlockGrant turns unlock off and leaves control", () => {
+    const { store } = withUnlock();
+    expect(store.removeUnlockGrant("t1")).toBe(true);
+    expect(store.hasUnlockGrant("t1")).toBe(false);
+    expect(store.hasControlGrant("t1")).toBe(true);
+  });
+
+  it("a write that fails keeps the old unlock state and says so", () => {
+    const { store, file } = withUnlock();
+    file.failWrites = true;
+    expect(store.removeUnlockGrant("t1")).toBe(false);
+    expect(store.hasUnlockGrant("t1")).toBe(true);
+    expect(store.storeWritable).toBe(false);
+  });
+
+  it("appendLockEvent appends to that session's entry and keeps the rest", () => {
+    const { store } = withUnlock();
+    const base = {
+      at: "2026-11-25T12:00:00.000Z",
+      label: "Work laptop",
+      shortId: "7F3A",
+      mode: "view",
+      outcome: "allowed_by_grant",
+    } as const;
+    store.recordAudit({ ...base, id: "s6", startedAt: "2026-11-25T12:00:00.000Z", frames: 3 });
+    store.recordAudit({ ...base, id: "s7" });
+    expect(store.appendLockEvent("s6", "unlock_tried", "2026-11-25T12:00:01.000Z")).toBe(true);
+    expect(store.appendLockEvent("s6", "unlock_ok", "2026-11-25T12:00:02.000Z")).toBe(true);
+    expect(store.audit.map((entry) => entry.id)).toEqual(["s6", "s7"]);
+    expect(store.audit[0]).toEqual({
+      ...base,
+      id: "s6",
+      startedAt: "2026-11-25T12:00:00.000Z",
+      frames: 3,
+      lock: [
+        { event: "unlock_tried", at: "2026-11-25T12:00:01.000Z" },
+        { event: "unlock_ok", at: "2026-11-25T12:00:02.000Z" },
+      ],
+    });
+    expect(store.audit[1]).not.toHaveProperty("lock");
+    // A later update of the session without `lock` keeps the events.
+    store.recordAudit({ ...base, id: "s6", endedAt: "2026-11-25T12:10:00.000Z" });
+    expect(store.audit.find((entry) => entry.id === "s6")?.lock).toHaveLength(2);
+    expect(store.appendLockEvent("missing", "relocked", "2026-11-25T12:11:00.000Z")).toBe(false);
+  });
+});
+
+describe("view renewal for an approved device", () => {
+  const day = 86_400_000;
+  function setup() {
+    const d = disk();
+    let writes = 0;
+    const store = new ScreenShareStore({
+      ...d.io,
+      write: (bytes) => {
+        writes++;
+        d.io.write(bytes);
+      },
+    });
+    store.addGrant(DEVICE);
+    return { ...d, store, writes: () => writes };
+  }
+  it("renews only this device's control and unlock together on day 29 through day 58", () => {
+    const { store, advance, io, writes } = setup();
+    for (const thumbprint of ["t1", "other"]) {
+      store.addControlGrant({ ...DEVICE, thumbprint });
+      store.addUnlockGrant(thumbprint);
+    }
+    const before = writes();
+    advance(29 * day);
+    store.touchGrant("t1");
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(true);
+    expect(writes()).toBe(before + 2);
+    advance(59_999);
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(false);
+    expect(writes()).toBe(before + 2);
+    advance(29 * day);
+    const reopened = new ScreenShareStore(io);
+    expect(reopened.controlGrants.map((g) => g.thumbprint)).toEqual(["t1"]);
+    expect(reopened.unlockGrants.map((g) => g.thumbprint)).toEqual(["t1"]);
+  });
+  it("never revives a missing, expired or removed control grant", () => {
+    const { store, advance, io } = setup();
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(false);
+    store.addControlGrant(DEVICE);
+    store.addUnlockGrant("t1");
+    advance(31 * day);
+    store.addGrant(DEVICE);
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(false);
+    expect(store.hasUnlockGrant("t1")).toBe(false);
+    store.addControlGrant(DEVICE);
+    advance(day);
+    store.removeGrant("t1");
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(false);
+  });
+  it("renews live control without reviving an expired unlock", () => {
+    const { store, advance, io } = setup();
+    store.addControlGrant(DEVICE);
+    store.addUnlockGrant("t1");
+    advance(20 * day);
+    store.touchControlGrant("t1");
+    store.touchGrant("t1");
+    advance(11 * day);
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(true);
+    expect(store.hasUnlockGrant("t1")).toBe(false);
+  });
+});
+
+it("refuses a viewer without auditing over a sealed file that temporarily cannot open", async () => {
+  const { io, file } = disk();
+  const original = new ScreenShareStore(io);
+  original.setEnabled(true);
+  original.addGrant(DEVICE);
+  const bytes = file.bytes;
+  let locked = true;
+  let writes = 0;
+  const stored = new ScreenShareStore({
+    ...io,
+    unseal: (data) => {
+      if (locked) throw new Error("temporarily unavailable");
+      return io.unseal(data);
+    },
+    write: () => {
+      writes++;
+    },
+  });
+  const r = rig({ stored, enabled: false });
+  r.sessions.opened(SID, ENV, (await makeDevice()).device);
+  expect(r.closes).toEqual([{ sid: SID, reason: "off" }]);
+  expect(writes).toBe(0);
+  expect(file.bytes).toBe(bytes);
+  locked = false;
+  expect(stored.retryRead()).toBe(true);
+  expect(stored.hasGrant("t1")).toBe(true);
+  expect(stored.audit).toEqual([]);
 });

@@ -32,10 +32,21 @@ export function createRelayEnvironmentDiscoveryAtoms<R, E>(
         Effect.flatMap((discovery) => discovery.refresh),
       ),
   });
+  // Its own key: a button press must not join a background run and get the
+  // remembered rows back. The service runs the two one after the other.
+  const refreshDue = createRuntimeCommand(runtime, {
+    label: "relay-environment-discovery:refresh-due",
+    concurrency: { mode: "singleFlight", key: () => "refresh-due" },
+    execute: (_input: void) =>
+      RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.pipe(
+        Effect.flatMap((discovery) => discovery.refreshDue),
+      ),
+  });
 
   return {
     stateAtom,
     stateValueAtom,
     refresh,
+    refreshDue,
   };
 }

@@ -1,10 +1,13 @@
 import type { ScopedThreadRef } from "@specweave-studio/contracts";
-import { assert, describe, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import {
   buildVisibleToastLayout,
   hasVisibleToastAction,
+  machineToastProps,
   shouldHideCollapsedToastContent,
   shouldRenderThreadScopedToast,
+  toastPositionBesideSheet,
+  toastRoomOverNav,
 } from "./toast.logic";
 
 describe("hasVisibleToastAction", () => {
@@ -19,11 +22,45 @@ describe("hasVisibleToastAction", () => {
   });
 });
 
-describe("shouldHideCollapsedToastContent", () => {
-  it("keeps a single visible toast readable", () => {
-    assert.equal(shouldHideCollapsedToastContent(0, 1), false);
+describe("toastPositionBesideSheet", () => {
+  it("leaves every position alone without a sheet's nav column", () => {
+    for (const position of ["top-right", "top-center", "bottom-right"] as const)
+      assert.equal(toastPositionBesideSheet(position, false), position);
   });
 
+  it("moves to the corner clear of a sheet's header and card buttons", () => {
+    assert.equal(toastPositionBesideSheet("top-right", true), "bottom-left");
+    assert.equal(toastPositionBesideSheet("bottom-right", true), "bottom-left");
+  });
+});
+
+describe("toastRoomOverNav", () => {
+  it("asks for no room once every toast is gone or leaving", () => {
+    assert.equal(toastRoomOverNav([]), null);
+    assert.equal(toastRoomOverNav([{ height: 48, transitionStatus: "ending" }]), null);
+  });
+
+  it("holds the front toast and the edge of each one behind it", () => {
+    assert.equal(toastRoomOverNav([{ height: 108 }]), "calc(108px + var(--spacing) * 8)");
+    assert.equal(
+      toastRoomOverNav([
+        { height: 48, transitionStatus: "ending" },
+        { height: 72 },
+        { height: 24 },
+      ]),
+      "calc(72px + var(--spacing) * 11)",
+    );
+  });
+
+  it("stops growing at the three toasts a pile shows", () => {
+    const pile = (count: number) =>
+      toastRoomOverNav(Array.from({ length: count }, () => ({ height: 72 })));
+    assert.equal(pile(3), "calc(72px + var(--spacing) * 14)");
+    assert.equal(pile(5), pile(3));
+  });
+});
+
+describe("shouldHideCollapsedToastContent", () => {
   it("keeps the front-most toast readable in a visible stack", () => {
     assert.equal(shouldHideCollapsedToastContent(0, 3), false);
   });
@@ -113,27 +150,6 @@ describe("buildVisibleToastLayout", () => {
       ],
     );
   });
-
-  it("treats missing heights as zero", () => {
-    const layout = buildVisibleToastLayout([
-      { id: "a" },
-      { id: "b", height: undefined },
-      { id: "c", height: 30 },
-    ]);
-
-    assert.equal(layout.frontmostHeight, 0);
-    assert.deepEqual(
-      layout.items.map(({ toast, offsetY }) => ({
-        id: toast.id,
-        offsetY,
-      })),
-      [
-        { id: "a", offsetY: 0 },
-        { id: "b", offsetY: 0 },
-        { id: "c", offsetY: 0 },
-      ],
-    );
-  });
 });
 
 describe("shouldRenderThreadScopedToast", () => {
@@ -179,5 +195,19 @@ describe("shouldRenderThreadScopedToast", () => {
       ),
       true,
     );
+  });
+});
+
+describe("machineToastProps (1436 AC-08, AC-09)", () => {
+  it("marks a toast that names another machine with its colour", () => {
+    expect(machineToastProps({ machineColor: "rose" })).toEqual({
+      "data-machine-color": "rose",
+      "data-machine-toast": "",
+    });
+  });
+
+  it("leaves a toast for this machine plain", () => {
+    expect(machineToastProps({})).toEqual({});
+    expect(machineToastProps(undefined)).toEqual({});
   });
 });

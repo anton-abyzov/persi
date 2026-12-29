@@ -4,12 +4,27 @@ import { NonNegativeInt, ProjectId, ThreadId } from "./baseSchemas.ts";
 
 /** Shown for work refused while the service is held for an update. */
 export const SERVICE_UPDATE_IN_PROGRESS_MESSAGE =
-  "SpecWithCode is installing an update. Send this again after it restarts.";
+  "Persi is installing an update. Send this again after it restarts.";
 /** Recorded on the turns, requests and effects an update's drain stops or cancels. */
-export const SERVICE_UPDATE_STOP_REASON = "Stopped to install the SpecWithCode update";
+export const SERVICE_UPDATE_STOP_REASON = "Stopped to install the Persi update";
 /** Shown after the restart, while the update helper still checks the new release. */
 export const SERVICE_UPDATE_VERIFYING_MESSAGE =
-  "SpecWithCode is finishing an update. Send this again in a minute.";
+  "Persi is finishing an update. Send this again in a minute.";
+
+const EARLIER_NAME = "SpecWithCode"; // persi-rename-keep: what servers before Persi wrote
+const withEarlierName = (text: string) => text.replace("Persi", EARLIER_NAME);
+/** The stop reason as this and older servers recorded it. */
+export const SERVICE_UPDATE_STOP_REASONS: ReadonlyArray<string> = [
+  SERVICE_UPDATE_STOP_REASON,
+  withEarlierName(SERVICE_UPDATE_STOP_REASON),
+];
+/** The update-hold messages as this and older servers send or record them. */
+export const SERVICE_UPDATE_HOLD_MESSAGES: ReadonlyArray<string> = [
+  SERVICE_UPDATE_IN_PROGRESS_MESSAGE,
+  SERVICE_UPDATE_VERIFYING_MESSAGE,
+  withEarlierName(SERVICE_UPDATE_IN_PROGRESS_MESSAGE),
+  withEarlierName(SERVICE_UPDATE_VERIFYING_MESSAGE),
+];
 
 /**
  * Work that keeps the Studio service from installing an update. The service's
@@ -102,10 +117,11 @@ export const ServerPrepareServiceUpdateInput = Schema.Struct({
    */
   reason: Schema.optional(ServiceUpdatePrepareReason),
   /**
-   * With `stopWork` and an `install` reason: a person pressed Update now or
-   * Restart to update and waits for it. The drain is bounded tighter (a turn
-   * gets 8 s to stop before it is ended, 15 s in all) and an idle service is
-   * held without the full stop pass. Older services ignore it.
+   * With `stopWork`: a person pressed Update now, or confirmed Restart to
+   * update, and waits for it. The drain is bounded tighter (a turn gets 8 s to
+   * stop before it is ended, 15 s in all) and an idle service is held without
+   * the full stop pass. Older services ignore it, some only for an
+   * `app-restart` reason, and drain under the default budget.
    */
   interactive: Schema.optional(Schema.Boolean),
 });

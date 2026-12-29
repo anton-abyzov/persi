@@ -13,6 +13,7 @@ import {
 } from "../../../personalData/personalDataGate.ts";
 import * as Access from "../../McpToolAccess.ts";
 import { readCaller } from "../../threadAccess.ts";
+import { refuseNarrowWorkerTools } from "../../../project/assistantAccess.ts";
 import { refuseRevoked, workGrantOf } from "../../workGrantAccess.ts";
 import { proposeSend, sendApproved } from "./sendApproval.ts";
 import { GoogleToolkit } from "./tools.ts";
@@ -41,6 +42,8 @@ const callerContext = Effect.fn("mcp.google.callerContext")(function* (tool: str
   const work = yield* workGrantOf({ scope: context.scope, caller: context.caller });
   // A stopped or ended grant reads nothing, even while its threads wind down.
   if (work !== undefined) yield* refuseRevoked(work);
+  // A Percy worker holds no personal data while narrow mode is on (1687 AC-05).
+  yield* refuseNarrowWorkerTools(context.caller);
   yield* requirePersonalData(work, tool);
   return { projectId: context.caller.projectId, work };
 });
@@ -87,6 +90,12 @@ export const layer = Access.toLayer(GoogleToolkit, {
   studio_google_gmail_create_draft: Access.actsAsCaller((input) =>
     read("studio_google_gmail_create_draft", (service, projectId) =>
       service.gmailCreateDraft(projectId, input),
+    ),
+  ),
+  // Keeps a new message inside Persi; it is never sent from here.
+  studio_google_gmail_compose: Access.actsAsCaller((input) =>
+    read("studio_google_gmail_compose", (service, projectId) =>
+      service.gmailComposeDraft(projectId, input),
     ),
   ),
   // Shows the reply card in the caller's own thread.

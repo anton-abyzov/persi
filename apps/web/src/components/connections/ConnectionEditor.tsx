@@ -216,6 +216,12 @@ export function ConnectionEditor({
   );
 }
 
+// The review and any refusal appear above a potentially long list of servers.
+// A stable ref reveals the new element once, without scrolling on every refresh.
+export function revealConnectionChange(element: HTMLElement | null) {
+  element?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
 /** What a change writes, file by file, with values masked by the machine. */
 export function ChangePreview({
   change,
@@ -231,6 +237,7 @@ export function ChangePreview({
   const tx = useTx();
   return (
     <div
+      ref={revealConnectionChange}
       role="dialog"
       aria-label={tx("Review the change")}
       className="space-y-3 rounded-lg border border-border p-4"

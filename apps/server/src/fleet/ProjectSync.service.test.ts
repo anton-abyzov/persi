@@ -287,19 +287,24 @@ describe("the project sync service (1390 AC-10, AC-11)", () => {
     },
   );
 
-  it.effect("lists the root alone when the folder cannot be scanned in full", () => {
+  it.effect("a broken nested folder or a link to a folder never limits the scan (2002)", () => {
     const f = umbrella();
     // A nested folder whose Git data is gone, as a removed worktree leaves behind.
     write(f.a, "worktrees/broken/.git", "gitdir: /nonexistent/worktrees/broken\n");
     return Effect.gen(function* () {
       const sync = yield* ProjectSync.ProjectSync;
       const status = yield* sync.status(input);
-      expect(status).toMatchObject({ scanLimited: true });
-      expect(status.repositories.map((entry) => entry.path)).toEqual(["."]);
+      expect(status.scanLimited).toBe(false);
+      expect(status.repositories.map((entry) => entry.path)).toContain(".");
+      // Never read as a repository: it is left out or listed as unread.
+      for (const entry of status.repositories)
+        if (entry.path === "worktrees/broken") expect(entry.unread).toBe(true);
       NodeFS.rmSync(NodePath.join(f.a, "worktrees", "broken"), { recursive: true });
-      // A link to a folder stops the scan the same way.
+      // A link to a folder is not followed and does not stop the scan.
       NodeFS.symlinkSync(f.b, NodePath.join(f.a, "linked"));
-      expect(yield* sync.status(input)).toMatchObject({ scanLimited: true });
+      const linked = yield* sync.status(input);
+      expect(linked.scanLimited).toBe(false);
+      expect(linked.repositories.map((entry) => entry.path)).not.toContain("linked");
     }).pipe(Effect.provide(syncLayer([project(projectA, f.a)])));
   });
 

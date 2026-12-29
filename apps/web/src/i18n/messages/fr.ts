@@ -5,13 +5,111 @@ import type { Messages } from "./en";
  * fallback. Both machine nouns (Mac, poste) are masculine and take "ce".
  */
 export const fr: Messages = {
+  "Check that Persi opens at sign-in.": "Vérifiez que Persi s’ouvre à la connexion.",
+  "Keep the lid open if this Mac has one.": "Si ce Mac a un capot, laissez-le ouvert.",
+  "Check whether macOS logs you out after inactivity.":
+    "Vérifiez si macOS ferme votre session en cas d’inactivité.",
+  "Caps Lock is on at {machine}.": "Le verrouillage des majuscules est activé sur {machine}.",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "Quelqu’un doit déverrouiller {machine} sur place et autoriser cet appareil à voir l’écran.",
+  "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
+    "Le contrôle de {machine} depuis cet appareil a expiré. Une fois {machine} déverrouillé sur place, demandez le contrôle ici et choisissez sur place Toujours autoriser en cochant Peut déverrouiller.",
+  "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
+    "Quelqu’un doit déverrouiller {machine} sur place et activer Peut déverrouiller pour cet appareil dans les réglages du partage d’écran.",
+  "Someone at {machine} must unlock it and verify this device’s link.":
+    "Quelqu’un doit déverrouiller {machine} sur place et vérifier la liaison de cet appareil.",
+  "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.":
+    "Utilisez l’application de bureau Persi. Quelqu’un doit déverrouiller {machine} sur place et approuver cet appareil.",
+  "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing.":
+    "Quelqu’un doit déverrouiller {machine} sur place et vérifier cet appareil dans Réglages > Machines > Partage d’écran.",
+  "Someone at {machine} must unlock it and approve control.":
+    "Quelqu’un doit déverrouiller {machine} sur place et autoriser le contrôle.",
+  "Someone must unlock this screen at {machine}.":
+    "Il faut déverrouiller cet écran directement sur {machine}.",
+  "Wait for {machine} to lock again, then retry.":
+    "Attendez que {machine} se verrouille à nouveau, puis réessayez.",
+  "Someone at {machine} must check the control helper.":
+    "Quelqu’un doit vérifier l’utilitaire de contrôle sur {machine}.",
+  "Control of {machine} is busy. Try again shortly.":
+    "Le contrôle de {machine} est occupé. Réessayez dans un instant.",
+  "Someone at {machine} must restore write access to the screen sharing file.":
+    "Quelqu’un doit rétablir sur {machine} l’accès en écriture au fichier du partage d’écran.",
+  "Reconnect in the Persi desktop app to request lock-screen access to {machine}.":
+    "Reconnectez-vous dans l’application de bureau Persi pour demander l’accès à l’écran verrouillé de {machine}.",
+  "Remote unlock of {machine} works until {date}":
+    "Déverrouillage à distance de {machine} possible jusqu’au {date}",
+  "Less than 7 days left.": "Il reste moins de 7 jours.",
+  "Keep screen sharing on and Persi connected.":
+    "Gardez le partage d’écran actif et Persi connecté.",
+  "Check that sharing settings can be read and saved.":
+    "Vérifiez que les réglages de partage sont accessibles en lecture et en écriture.",
+  "Allow Screen Recording for Persi.": "Autorisez l’enregistrement de l’écran pour Persi.",
+  "Allow Persi in {permission}.": "Autorisez Persi dans {permission}.",
+  "Check lock screen support in the installed app.":
+    "Vérifiez que l’app installée prend en charge l’écran verrouillé.",
+  "Verify the link to {device}.": "Vérifiez le lien avec {device}.",
+  "Always allow viewing from {device}.": "Autorisez toujours l’affichage depuis {device}.",
+  "Always allow control from {device}.": "Autorisez toujours le contrôle depuis {device}.",
+  "Turn on Can unlock for {device}.": "Activez « Peut déverrouiller » pour {device}.",
+  "Lock this Mac and test unlocking from {device}.":
+    "Verrouillez ce Mac et testez le déverrouillage depuis {device}.",
+  "Check for Persi app updates.": "Recherchez les mises à jour de l’app Persi.",
+  "Check for Persi service updates.": "Recherchez les mises à jour du service Persi.",
+  "Keep this Mac plugged in.": "Gardez ce Mac branché au secteur.",
+  "Prevent automatic sleep on AC power.": "Empêchez la mise en veille automatique sur secteur.",
+  "Plan for local sign-in after a FileVault restart.":
+    "Prévoyez une connexion sur place après un redémarrage avec FileVault.",
+  "Check when macOS updates can restart this Mac.":
+    "Vérifiez quand les mises à jour de macOS peuvent redémarrer ce Mac.",
+  "Require a password immediately after locking.": "Exigez un mot de passe dès le verrouillage.",
+  "Up to date": "À jour",
+  Held: "Suspendu",
+  Failed: "Échec",
+  "Waiting for quiet": "En attente d’inactivité",
+  Unknown: "Inconnu",
+  Pass: "Validé",
+  Review: "À vérifier",
+  "Ready while away": "Prêt pour votre absence",
+  "Remote unlock from {device} works until {date}":
+    "Le déverrouillage à distance depuis {device} fonctionne jusqu’au {date}",
+  "Restart before you leave if the system is waiting to restart.":
+    "Redémarrez avant de partir si le système attend un redémarrage.",
+  "Connect a display and keep it connected.": "Branchez un écran et laissez-le branché.",
+  "Turn on Can sign in at the login screen for {device}.":
+    "Activez « Can sign in at the login screen » pour {device}.",
+  "Lock this computer and test unlocking from {device}.":
+    "Verrouillez cet ordinateur et testez le déverrouillage depuis {device}.",
+  "Make Persi’s services start before anyone signs in.":
+    "Faites démarrer les services de Persi avant toute connexion.",
+  "Make the network connect before anyone signs in.":
+    "Faites en sorte que le réseau se connecte avant toute connexion d’utilisateur.",
+  "Keep this computer plugged in.": "Gardez cet ordinateur branché au secteur.",
+  "Turn off automatic suspend on AC power in your session.":
+    "Désactivez la mise en veille automatique sur secteur dans votre session.",
+  "Turn off automatic suspend on AC power at the login screen.":
+    "Désactivez la mise en veille automatique sur secteur à l’écran de connexion.",
+  "Keep the lid open if this computer has one.": "Si cet ordinateur a un capot, laissez-le ouvert.",
+  "Plan for someone to type the disk passphrase after a restart.":
+    "Prévoyez que quelqu’un saisisse la phrase secrète du disque après un redémarrage.",
+  "On {machine}: {step}": "Sur {machine} : {step}",
+  "On this computer: {step}": "Sur cet ordinateur : {step}",
+  "Version {version}": "Version {version}",
+  "On this Mac: {step}": "Sur ce Mac : {step}",
+  "Since {date}": "Depuis le {date}",
+  "Last unlocked {date}": "Dernier déverrouillage le {date}",
+  "Until {date}": "Jusqu’au {date}",
+  "Allowing control with this box unchecked removes any previous permission to unlock this Mac.":
+    "Si vous autorisez le contrôle sans cocher cette case, toute autorisation antérieure de déverrouiller ce Mac sera retirée.",
+  "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
+    "Persi n’a pas pu enregistrer l’autorisation de déverrouillage. Vérifiez cet appareil dans les réglages du partage d’écran.",
+  "Last checked {date}": "Dernière vérification le {date}",
   "common.sentenceSpace": " ",
   "settings.language.title": "Langue",
   "settings.language.description":
-    "La langue de SpecWithCode sur cet appareil. Certains écrans sont encore en anglais.",
+    "La langue de Persi sur cet appareil. Certains écrans sont encore en anglais.",
   "settings.language.system": "Système ({language})",
 
-  "wizard.title": "Configurer SpecWithCode",
+  "wizard.title": "Configurer Persi",
   "wizard.stage.connect": "Ordinateurs",
   "wizard.stage.agents": "Agents",
   "wizard.stage.access": "Accès",
@@ -37,24 +135,26 @@ export const fr: Messages = {
   "wizard.connection.connecting": "Connexion…",
   "wizard.connection.addComputer": "Ajouter un ordinateur",
   "wizard.connection.telemetry":
-    "La télémétrie d’utilisation est désactivée par défaut. SpecWithCode n’envoie aucune donnée d’utilisation sauf si vous l’activez dans l’environnement du serveur.",
+    "La télémétrie d’utilisation est désactivée par défaut. Persi n’envoie aucune donnée d’utilisation sauf si vous l’activez dans l’environnement du serveur.",
   "wizard.connect.loadingSignIn": "Chargement de la connexion…",
   "wizard.connect.signIn": "Se connecter",
   "wizard.connect.loadingComputers": "Chargement des ordinateurs…",
   "wizard.connect.noComputers": "Aucun ordinateur associé pour l’instant.",
   "wizard.connect.runThis":
     "Exécutez ceci sur chaque ordinateur à connecter. Il devient accessible depuis vos autres appareils, sans Tailscale ni redirection de port.",
+  "wizard.connect.olderCommand":
+    "Pas de commande {persi} sur cet ordinateur ? Utilisez {legacy} à la place.",
   "wizard.connect.keepRunning":
-    "Laissez SpecWithCode ouvert. Sélectionnez ci-dessus les ordinateurs à configurer.",
+    "Laissez Persi ouvert. Sélectionnez ci-dessus les ordinateurs à configurer.",
 
-  "wizard.pairing.failed": "Échec de l’appairage.",
-  "wizard.pairing.label": "Lien d’appairage",
-  "wizard.pairing.need": "Besoin d’un lien d’appairage ?",
-  "wizard.pairing.pairing": "Appairage...",
-  "wizard.pairing.pair": "Appairer",
+  "wizard.pairing.failed": "Échec de la connexion.",
+  "wizard.pairing.label": "Lien de connexion",
+  "wizard.pairing.need": "Besoin d’un lien de connexion ?",
+  "wizard.pairing.pairing": "Connexion...",
+  "wizard.pairing.pair": "Connecter",
   "wizard.pairing.runThis": "Exécutez ceci sur l’ordinateur qui contient votre code.",
   "wizard.pairing.startFirst":
-    "Lancez d’abord SpecWithCode, ou exécutez {serve}. Ajoutez {tailscale} pour utiliser votre tailnet.",
+    "Lancez d’abord Persi, ou exécutez {serve}. Ajoutez {tailscale} pour utiliser votre tailnet.",
 
   "wizard.agents.title": "Connectez vos agents",
   "wizard.agents.description":
@@ -129,7 +229,7 @@ export const fr: Messages = {
   "wizard.access.keepSupervised": "Rester supervisé",
   "wizard.access.keepCurrent": "Garder l'accès actuel",
   "wizard.access.saving": "Enregistrement…",
-  "wizard.access.askedOnce": "Demandé une seule fois. Modifiable dans Réglages > Général.",
+  "wizard.access.askedOnce": "Demandé une seule fois. Modifiable dans Réglages > Projets > Fils.",
   "wizard.access.saveFailed":
     "L'accès complet n'a pas été enregistré. Vérifiez la connexion et réessayez.",
   "wizard.access.calloutTitle": "Recommandé : accès complet",
@@ -143,17 +243,17 @@ export const fr: Messages = {
   "wizard.access.close": "Fermer",
   "wizard.access.onTitle": "L'accès complet est activé",
   "wizard.access.onDescription":
-    "Pour ce chat et les nouveaux. Modifiable depuis la zone de message ou dans Réglages > Général.",
+    "Pour ce chat et les nouveaux. Modifiable depuis la zone de message ou dans Réglages > Projets > Fils.",
   "wizard.access.undo": "Annuler",
-  "wizard.access.undoFailed": "Impossible d'annuler. Modifiez-le dans Réglages > Général.",
+  "wizard.access.undoFailed": "Impossible d'annuler. Modifiez-le dans Réglages > Projets > Fils.",
 
   "update.downloadFailed": "Impossible de télécharger la mise à jour",
   "update.startFailed": "Impossible de lancer le téléchargement de la mise à jour",
   "update.unexpected": "Une erreur inattendue s’est produite.",
   "update.downloaded": "Mise à jour téléchargée",
-  "update.quitReopen": "Quittez et rouvrez SpecWithCode pour l’installer.",
-  "update.productVersion": "SpecWithCode {version}",
-  "update.productNewer": "Une version plus récente de SpecWithCode",
+  "update.quitReopen": "Quittez et rouvrez Persi pour l’installer.",
+  "update.productVersion": "Persi {version}",
+  "update.productNewer": "Une version plus récente de Persi",
   "update.available": "{product} est disponible. Mettez à jour avant de configurer.",
   "update.downloading": "Téléchargement de la mise à jour…",
   "update.downloadingPercent": "Téléchargement de la mise à jour ({percent} %)…",
@@ -183,6 +283,7 @@ export const fr: Messages = {
   "limit.sentenceJoin": ". ",
   "limit.reset.unavailable": "Heure de réinitialisation inconnue",
   "limit.reset.in": "Réinitialisation dans {duration} ({clock})",
+  "limit.reset.monthlyEstimate": "Réinitialisation mensuelle prévue le {clock}",
   "limit.reset.at": "Réinitialisation à {clock}",
   "limit.next.waiting":
     "La réinitialisation est proche, donc ce fil attend et reprend ici au lieu de changer.",
@@ -190,7 +291,7 @@ export const fr: Messages = {
   "limit.next.continuesAtReset":
     "Ce fil reprend tout seul à la réinitialisation, ou plus tôt si la limite se libère avant.",
   "limit.next.continuingNow": "Reprise maintenant que la limite est réinitialisée.",
-  "limit.next.byRule": "Reprise avec {label} selon la règle du projet.",
+  "limit.next.byRule": "Le projet essaiera {label} si disponible.",
   "limit.title.credits": "Crédits API épuisés",
   "limit.title.included": "Limite d’utilisation incluse atteinte",
   "limit.title.usage": "Limite d’utilisation atteinte",
@@ -202,7 +303,7 @@ export const fr: Messages = {
   "limit.error.recovery": "Impossible de modifier la reprise après limite.",
   "limit.error.project": "Impossible de modifier le réglage du projet.",
   "limit.auto.savedHint":
-    "Enregistré pour ce fil. SpecWithCode reprend tout seul le tour interrompu, même après un redémarrage.",
+    "Enregistré pour ce fil. Persi reprend tout seul le tour interrompu, même après un redémarrage.",
   "limit.auto.whenUsage": "Reprendre automatiquement quand l’utilisation est disponible",
   "limit.auto.whenReset": "Reprendre automatiquement à la réinitialisation de la limite",
   "limit.saving": "Enregistrement...",
@@ -211,9 +312,9 @@ export const fr: Messages = {
   "limit.project.label":
     "Reprendre automatiquement les fils de ce projet quand les limites se réinitialisent",
   "limit.noReset.withHandoffs":
-    "Le fournisseur n’a pas indiqué quand cette limite se réinitialise, donc le fil ne peut pas reprendre tout seul. Passez maintenant à un autre modèle ou une autre machine, ou envoyez un message après la réinitialisation.",
+    "Le fournisseur n’a pas indiqué quand cette limite se réinitialise. Avec la reprise automatique activée, le fil réessaie tout seul quelques fois, et dès que son compte est de nouveau connecté. Passez maintenant à un autre modèle ou une autre machine, ou envoyez un message après la réinitialisation.",
   "limit.noReset":
-    "Le fournisseur n’a pas indiqué quand cette limite se réinitialise, donc le fil ne peut pas reprendre tout seul. Envoyez un message après la réinitialisation.",
+    "Le fournisseur n’a pas indiqué quand cette limite se réinitialise. Avec la reprise automatique activée, le fil réessaie tout seul quelques fois, et dès que son compte est de nouveau connecté. Envoyez un message après la réinitialisation.",
   "limit.orElsewhere": "Ou passez maintenant à un autre modèle ou une autre machine :",
   "limit.insteadOfWaiting": "Passer à un autre modèle ou une autre machine au lieu d’attendre :",
   "limit.fallback.hint":
@@ -303,7 +404,7 @@ export const fr: Messages = {
   },
   "fallback.noProviders": "Aucun fournisseur sur cette machine pour l’instant.",
   "fallback.footnote":
-    "Un modèle exclu reste hors de toute bascule automatique, chez tous les fournisseurs ; vous pouvez toujours le choisir vous-même. Les nouveaux modèles sont autorisés tant que vous ne les excluez pas. L’accès affiché ici est seulement ce que SpecWithCode peut voir : des minutes GitHub Actions, un abonnement X ou des crédits startup ne donnent pas accès aux modèles, sauf si l’un de ces fournisseurs est connecté avec eux.",
+    "Un modèle exclu reste hors de toute bascule automatique, chez tous les fournisseurs ; vous pouvez toujours le choisir vous-même. Les nouveaux modèles sont autorisés tant que vous ne les excluez pas. L’accès affiché ici est seulement ce que Persi peut voir : des minutes GitHub Actions, un abonnement X ou des crédits startup ne donnent pas accès aux modèles, sauf si l’un de ces fournisseurs est connecté avec eux.",
   "fallback.summary.models": { one: "{count} modèle", other: "{count} modèles" },
   "fallback.summary.ready": "{count} prêts maintenant",
   "fallback.summary.excluded": "{count} exclus",
@@ -330,8 +431,7 @@ export const fr: Messages = {
   "limitSettings.order.descriptionTiers":
     "Laissez-la vide pour suivre plutôt vos niveaux de modèles ; une liste ici les remplace pour les limites.",
   "limitSettings.order.descriptionWaits": "Quand aucun n’a de marge, le fil attend.",
-  "limitSettings.order.descriptionAny":
-    "Après ceux-ci, SpecWithCode essaie tout autre fournisseur prêt.",
+  "limitSettings.order.descriptionAny": "Après ceux-ci, Persi essaie tout autre fournisseur prêt.",
   "limitSettings.order.statusTiers": "Utilise vos niveaux de modèles",
   "limitSettings.order.statusAny": "Tout fournisseur prêt",
   "limitSettings.order.addModel": "Ajouter un modèle",
@@ -366,7 +466,7 @@ export const fr: Messages = {
     "Quand un tour s’arrête sur la limite et qu’une nouvelle lecture confirme que le compte l’a atteinte, utiliser une des réinitialisations en réserve du compte (Claude et Codex en accordent) et continuer sur le même fournisseur avant tout secours. Au plus une par fenêtre de limite, jamais pendant une simulation de limites.",
   "limitSettings.spend.title": "Dépenser d’abord les crédits Codex",
   "limitSettings.spend.description":
-    "Quand un tour Codex s’arrête sur la limite du forfait et que le compte dispose de crédits payants, continuer ce tour sur les crédits avant tout secours. SpecWithCode n’achète jamais de crédits et ne modifie jamais la recharge automatique.",
+    "Quand un tour Codex s’arrête sur la limite du forfait et que le compte dispose de crédits payants, continuer ce tour sur les crédits avant tout secours. Persi n’achète jamais de crédits et ne modifie jamais la recharge automatique.",
   "limitSettings.api.title": "Utiliser d’abord les crédits API",
   "limitSettings.api.description":
     "Quand un tour d’abonnement Claude s’arrête sur la limite et qu’une nouvelle lecture le confirme, continuer ce tour sur le même modèle avec une instance Claude facturée en crédits API Anthropic (sa propre clé API ou une connexion Claude Console), avant tout secours. Avec plusieurs comptes API, un tour refusé par l’un faute de crédits passe au suivant. Le fil revient à l’abonnement à la réinitialisation de la limite, ou dès que cette option est désactivée. Jamais pendant une simulation de limites. Sans cette option, la bannière de limite propose quand même chaque compte sous forme de bouton.",
@@ -392,9 +492,9 @@ export const fr: Messages = {
   "limitSettings.spend.confirm": "Dépenser les crédits",
   "limitSettings.api.confirmTitle": "Utiliser automatiquement les crédits API Claude ?",
   "limitSettings.api.confirmProject":
-    "Les tours de ce projet qui s’arrêtent sur une limite d’abonnement Claude confirmée continueront sans demander sur votre instance Claude avec clé API, en passant au compte API suivant si l’un n’a plus de crédits, et le fil y reste jusqu’à la réinitialisation de la limite. Chaque tour exécuté là, et tout fil démarré depuis là, est facturé à l’organisation API de la clé aux tarifs API. SpecWithCode ne peut ni lire ni plafonner ce solde ; définissez une limite de dépenses dans la Claude Console.",
+    "Les tours de ce projet qui s’arrêtent sur une limite d’abonnement Claude confirmée continueront sans demander sur votre instance Claude avec clé API, en passant au compte API suivant si l’un n’a plus de crédits, et le fil y reste jusqu’à la réinitialisation de la limite. Chaque tour exécuté là, et tout fil démarré depuis là, est facturé à l’organisation API de la clé aux tarifs API. Persi ne peut ni lire ni plafonner ce solde ; définissez une limite de dépenses dans la Claude Console.",
   "limitSettings.api.confirmGlobal":
-    "Les tours qui s’arrêtent sur une limite d’abonnement Claude confirmée continueront sans demander sur votre instance Claude avec clé API, en passant au compte API suivant si l’un n’a plus de crédits, dans chaque projet qui ne remplace pas ce réglage, et le fil y reste jusqu’à la réinitialisation de la limite. Chaque tour exécuté là, et tout fil démarré depuis là, est facturé à l’organisation API de la clé aux tarifs API. SpecWithCode ne peut ni lire ni plafonner ce solde ; définissez une limite de dépenses dans la Claude Console.",
+    "Les tours qui s’arrêtent sur une limite d’abonnement Claude confirmée continueront sans demander sur votre instance Claude avec clé API, en passant au compte API suivant si l’un n’a plus de crédits, dans chaque projet qui ne remplace pas ce réglage, et le fil y reste jusqu’à la réinitialisation de la limite. Chaque tour exécuté là, et tout fil démarré depuis là, est facturé à l’organisation API de la clé aux tarifs API. Persi ne peut ni lire ni plafonner ce solde ; définissez une limite de dépenses dans la Claude Console.",
   "limitSettings.api.confirm": "Utiliser les crédits API",
   "providerModels.count": { one: "{count} modèle", other: "{count} modèles" },
   "providerModels.favorites": { one: "{count} favori", other: "{count} favoris" },

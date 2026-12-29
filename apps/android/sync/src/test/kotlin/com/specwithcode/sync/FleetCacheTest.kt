@@ -52,6 +52,18 @@ class FleetCacheTest {
         assertFalse("env-1" in FleetCache(dir).dismissed())
     }
 
+    @Test fun writesQueuedBeforeARemovalKeepNothingOfTheMachine() {
+        val cache = FleetCache(dir)
+        cache.dismiss("env-1")
+        cache.setLastSeen(Instant.now(), "env-1")
+        cache.setAideEnabled(true, "env-1")
+        cache.setNicknames(mapOf("env-1" to com.specwithcode.wire.MachineNicknameEntry("Studio", "2026-11-01T00:00:00.000Z")), "env-1")
+        val cached = FleetCache(dir).cached("env-1")
+        assertNull(cached.lastSeenAt)
+        assertNull(cached.aideEnabled)
+        assertNull(cached.nicknames)
+    }
+
     @Test fun homeIsUnsetUntilChosenAndABrokenFileReadsAsEmpty() {
         assertNull(FleetCache(dir).savedHome())
         File(dir, "fleet.json").apply { parentFile.mkdirs(); writeText("{not json") }

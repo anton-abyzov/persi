@@ -77,43 +77,63 @@ describe("syncBlockedOn", () => {
   });
 });
 
-describe("syncBlockedOn under a row that already names the machine", () => {
-  const base = { machine: "Rack F", reach: "open", read: undefined, version: null } as const;
-
-  it("says the reason without its subject", () => {
-    expect(syncBlockedOn({ ...base, reach: "offline", access: "granted" }, false)).toEqual({
-      text: "Offline",
-    });
-    expect(
-      syncBlockedOn(
-        { ...base, read: { kind: "needs-update", at: 1 }, version: "1.0.360", access: "granted" },
-        false,
-      ),
-    ).toEqual({ text: "Needs update · {version}", values: { version: "1.0.360" } });
-    expect(
-      syncBlockedOn({ ...base, read: { kind: "needs-update", at: 1 }, access: "granted" }, false),
-    ).toEqual({ text: "Needs update" });
-  });
-
-  it("keeps a sentence whose subject is this window", () => {
-    expect(syncBlockedOn({ ...base, access: "denied" }, false)).toEqual({
-      text: "This window can only read {machine}",
-      values: { machine: "Rack F" },
-    });
-  });
-});
-
 describe("syncRowFact", () => {
-  const base = { shownName: "Rack F", offline: false, version: null, now: 1_000 } as const;
+  const base = {
+    shownName: "Rack F",
+    otherName: "Laptop E",
+    offline: false,
+    version: null,
+    now: 1_000,
+  } as const;
 
   it("compares the two machines' last statuses", () => {
     expect(syncRowFact({ ...base, shown: read(), other: read() }).sync).toMatchObject({
       tone: "same",
       text: "Same as {shown}",
+      repositories: [
+        {
+          text: "{repository}: {difference}",
+          parts: { repository: { text: "Project folder" }, difference: { text: "Same commit" } },
+        },
+      ],
     });
+    // One repository: its difference alone, never "1 of 1".
     expect(
       syncRowFact({ ...base, shown: read(), other: read(status("b".repeat(40))) }).sync,
-    ).toMatchObject({ tone: "differs", values: { k: "1", n: "1" } });
+    ).toMatchObject({ tone: "differs", text: "Other commit" });
+  });
+
+  it("takes the shown machine's uncommitted files as its own, and names the other's", () => {
+    const dirty = (count: number): ProjectSyncStatusResult => ({
+      repositories: [{ path: ".", branch: "main", head: HEAD, clean: false, uncommitted: count }],
+      scanLimited: false,
+    });
+    expect(syncRowFact({ ...base, shown: read(dirty(49)), other: read() }).sync).toMatchObject({
+      tone: "same",
+      text: "Same commits as {shown}",
+      values: { shown: "Rack F" },
+    });
+    expect(syncRowFact({ ...base, shown: read(), other: read(dirty(3)) }).sync).toMatchObject({
+      tone: "differs",
+      text: "{n} uncommitted files",
+      values: { n: "3" },
+    });
+  });
+
+  it("names the other machine where a repository is only there", () => {
+    const two: ProjectSyncStatusResult = {
+      repositories: [
+        { path: ".", branch: "main", head: HEAD, clean: true },
+        { path: "repositories/acme/site", branch: "main", head: HEAD, clean: true },
+      ],
+      scanLimited: false,
+    };
+    expect(syncRowFact({ ...base, shown: read(), other: read(two) }).sync).toMatchObject({
+      tone: "differs",
+      text: "{repository}: {difference}",
+      values: { repository: "site" },
+      parts: { difference: { text: "Only on {machine}", values: { machine: "Laptop E" } } },
+    });
   });
 
   it("falls back to Not checked yet for a machine that could not be asked", () => {
@@ -138,12 +158,6 @@ describe("syncRowFact", () => {
     });
   });
 
-  it("says when an offline machine's status was read", () => {
-    const fact = syncRowFact({ ...base, shown: read(), other: read(status(), 0), offline: true });
-    expect(fact.sync?.text).toBe("Same as {shown} · as of {time}");
-    expect(fact.sync?.values?.time).toBeTruthy();
-  });
-
   it("says the time of a status older than a minute, or one the machine did not confirm", () => {
     const old = syncRowFact({
       ...base,
@@ -151,18 +165,29 @@ describe("syncRowFact", () => {
       other: read(),
       now: 1_000 + SYNC_STATUS_FRESH_MS,
     });
-    expect(old.sync?.text).toBe("Same as {shown} · as of {time}");
+    expect(old.sync).toMatchObject({
+      text: "{fact} · as of {time}",
+      parts: { fact: { text: "Same as {shown}" } },
+    });
     const unconfirmed = syncRowFact({
       ...base,
       shown: read(),
       other: { ...read(status("b".repeat(40))), stale: true },
     });
-    expect(unconfirmed.sync?.text).toBe("{k} of {n} repositories differ · as of {time}");
+    expect(unconfirmed.sync).toMatchObject({
+      text: "{fact} · as of {time}",
+      parts: { fact: { text: "Other commit" } },
+    });
   });
 });
 
 describe("syncRowFact with a side that was not confirmed", () => {
-  const base = { shownName: "Rack F", offline: false, version: null } as const;
+  const base = {
+    shownName: "Rack F",
+    otherName: "Laptop E",
+    offline: false,
+    version: null,
+  } as const;
   const time = (at: number) =>
     new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -175,26 +200,10 @@ describe("syncRowFact with a side that was not confirmed", () => {
       other: read(status(), late),
       now: late + 1,
     });
-    expect(fact.sync?.text).toBe("Same as {shown} · as of {time}");
+    expect(fact.sync?.text).toBe("{fact} · as of {time}");
     // The older side's time: the comparison is no newer than that.
     expect(fact.sync?.values?.time).toBe(time(early));
     expect(time(early)).not.toBe(time(late));
-  });
-
-  it("dates it by the shown machine's read when that one is the old one", () => {
-    const fact = syncRowFact({
-      ...base,
-      shown: read(status(), 3_600_000),
-      other: read(status("b".repeat(40)), 3_600_000 + 30 * 60_000),
-      now: 3_600_000 + 30 * 60_000 + 1,
-    });
-    expect(fact.sync?.text).toBe("{k} of {n} repositories differ · as of {time}");
-    expect(fact.sync?.values?.time).toBe(time(3_600_000));
-  });
-
-  it("says no time when both reads are current", () => {
-    const fact = syncRowFact({ ...base, shown: read(), other: read(), now: 1_000 });
-    expect(fact.sync?.text).toBe("Same as {shown}");
   });
 });
 

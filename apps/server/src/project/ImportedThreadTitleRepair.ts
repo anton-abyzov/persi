@@ -11,7 +11,12 @@ import * as Layer from "effect/Layer";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { humanPromptTitle, isHarnessMarkupTitle, legacyImportTitle } from "./AgentSessionPrompt.ts";
+import {
+  humanPromptTitle,
+  isAppLeadTitle,
+  isHarnessMarkupTitle,
+  legacyImportTitle,
+} from "./AgentSessionPrompt.ts";
 
 /**
  * Sessions imported before titles skipped harness markup are named
@@ -100,7 +105,8 @@ export function importedThreadRepair(
     // A typed line that itself reads like markup is already the title: nothing to write.
     if (title !== "") return title === thread.title ? null : { type: "rename", title, updatedAt };
   }
-  return untouched && messages.length < MAX_IMPORTED_MESSAGES
+  // A session the app composed was someone's work, not a bot wake-up: keep it.
+  return untouched && messages.length < MAX_IMPORTED_MESSAGES && !isAppLeadTitle(thread.title)
     ? { type: "archive" }
     : { type: "rename", title: UNTYPED_TITLE, updatedAt };
 }

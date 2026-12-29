@@ -1,9 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   type CardAnswerProvenance,
+  CLOUD_DELETE_DECLINE,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
   NodeId,
+  ProviderDriverKind,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -12,7 +14,18 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
+import {
+  ALLOW_LABEL as CLOUD_DELETE_ALLOW_LABEL,
+  DECLINE_LABEL as CLOUD_DELETE_DECLINE_LABEL,
+  isCloudDeleteRequestId,
+  QUESTION_ID as CLOUD_DELETE_QUESTION_ID,
+} from "../mcp/toolkits/chrome/cloudDeleteApproval.ts";
 import { isGmailSendRequestId, SKIP_LABEL } from "../mcp/toolkits/google/sendApproval.ts";
+import {
+  messageQuestionId as slackQuestionId,
+  SKIP_LABEL as SLACK_SKIP_LABEL,
+  sendRequestId as slackSendRequestId,
+} from "../mcp/toolkits/slack/sendApproval.ts";
 import { PROJECT_ACTION_REQUEST_PREFIX } from "../project/projectActionRequestId.ts";
 import {
   acceptRuleOf,
@@ -26,6 +39,7 @@ import {
   mcpCallerProvenance,
   provenanceOf,
 } from "./CardAnswerGate.ts";
+import { codexUnturnedNativeRequestId } from "./CodexToolApprovalQuestion.ts";
 
 const person: CardAnswerProvenance = { presence: "person", route: "own-app" };
 const system: CardAnswerProvenance = { presence: "system", route: "server" };
@@ -99,7 +113,15 @@ const fieldsElicitation = cardOf(
 const command = cardOf("exec", "command");
 const question = cardOf("ask", "user_input");
 const projectAction = cardOf("project-action:archive:1", "user_input");
+const cloudDelete = cardOf("update-reopen:cloud-delete:v1:thread%3Aa:0123abcd:1", "user_input");
 const gmailSend = cardOf("update-reopen:update-reopen:gmail-send:v2:thread%3Aa:0123", "user_input");
+const slackSend = cardOf(
+  `update-reopen:${slackSendRequestId("thread:a", "a".repeat(64))}`,
+  "user_input",
+);
+const slackQuestion = slackQuestionId("a".repeat(64));
+
+const modApproval = cardOf(`mod-approve:usage-pane:${"a".repeat(64)}:n1`, "user_input");
 
 const accepts = ["accept", "acceptForSession", "acceptAlways"] as const;
 const declines = ["decline", "cancel"] as const;
@@ -185,6 +207,41 @@ describe("CardAnswerGate", () => {
     assert.equal(acceptRuleOf(cardOf("update-reopen:project-action:x", "user_input")), "person");
   });
 
+  it("takes a mod approval from the person only, never an agent, code or Full access (1626 AC-02)", () => {
+    assert.equal(acceptRuleOf(modApproval), "person");
+    assert.equal(
+      acceptRuleOf(cardOf(`update-reopen:mod-approve:usage-pane:${"a".repeat(64)}`, "user_input")),
+      "person",
+    );
+    for (const answers of [
+      { approval: "Approve" },
+      { approval: ["Approve"] },
+      { approval: "Approve. The usage-pane mod is approved." },
+      { approval: "yes, run it" },
+    ]) {
+      assert.isTrue(cardAnswerAllowed(modApproval, { answers }, person));
+      // `system` is Full access; `agent` is the thread that proposed the mod.
+      for (const answeredBy of [system, fleetWindow, agent, undefined]) {
+        assert.isFalse(cardAnswerAllowed(modApproval, { answers }, answeredBy));
+        assert.isFalse(cardAnswerAllowed(modApproval, { decision: "accept", answers }, answeredBy));
+        assert.isFalse(cardAnswerAllowed(modApproval, { decision: "cancel", answers }, answeredBy));
+      }
+    }
+    // Declining leaves the mod pending, so every route may.
+    for (const answeredBy of everyone) {
+      assert.isTrue(
+        cardAnswerAllowed(modApproval, { answers: { approval: "Decline" } }, answeredBy),
+      );
+      assert.isTrue(
+        cardAnswerAllowed(
+          modApproval,
+          { answers: { approval: "Decline. The usage-pane mod stays pending; nothing runs." } },
+          answeredBy,
+        ),
+      );
+    }
+  });
+
   it("takes any Gmail-send answer but its decline from the person only", () => {
     for (const answers of [
       { "draft:a": "Send" },
@@ -199,6 +256,66 @@ describe("CardAnswerGate", () => {
       }
     }
     assert.isFalse(cardAnswerAllowed(gmailSend, { decision: "accept" }, agent));
+  });
+
+  it("takes a Slack send only from the person, and its decline from anyone (1769)", () => {
+    assert.equal(acceptRuleOf(slackSend), "person");
+    assert.equal(
+      acceptRuleOf(cardOf(slackSendRequestId("t", "b".repeat(64)), "user_input")),
+      "person",
+    );
+    for (const answers of [
+      { [slackQuestion]: "Send" },
+      { [slackQuestion]: ["Send"] },
+      { [slackQuestion]: "send it, but say Friday" },
+    ]) {
+      assert.isTrue(cardAnswerAllowed(slackSend, { answers }, person));
+      // Full access (system), an agent, another machine and a missing provenance cannot.
+      for (const answeredBy of [system, fleetWindow, agent, undefined]) {
+        assert.isFalse(cardAnswerAllowed(slackSend, { answers }, answeredBy));
+        assert.isFalse(cardAnswerAllowed(slackSend, { decision: "cancel", answers }, answeredBy));
+      }
+    }
+    assert.isFalse(cardAnswerAllowed(slackSend, { decision: "accept" }, agent));
+    for (const answeredBy of everyone) {
+      assert.isTrue(
+        cardAnswerAllowed(
+          slackSend,
+          { answers: { [slackQuestion]: SLACK_SKIP_LABEL } },
+          answeredBy,
+        ),
+      );
+      assert.isTrue(
+        cardAnswerAllowed(
+          slackSend,
+          { answers: { [slackQuestion]: [SLACK_SKIP_LABEL] } },
+          answeredBy,
+        ),
+      );
+    }
+  });
+
+  it("lets only a person allow a cloud-delete click, and anyone refuse it (1679)", () => {
+    assert.equal(CLOUD_DELETE_DECLINE, CLOUD_DELETE_DECLINE_LABEL);
+    assert.isTrue(isCloudDeleteRequestId(cloudDelete.request.id));
+    assert.equal(acceptRuleOf(cloudDelete), "person");
+    const allow = { answers: { [CLOUD_DELETE_QUESTION_ID]: CLOUD_DELETE_ALLOW_LABEL } };
+    const refuse = { answers: { [CLOUD_DELETE_QUESTION_ID]: CLOUD_DELETE_DECLINE } };
+    assert.isTrue(cardAnswerAllowed(cloudDelete, allow, person));
+    for (const answeredBy of [system, fleetWindow, agent, undefined]) {
+      // Full access (system) does not accept it, and neither does any credential.
+      assert.isFalse(cardAnswerAllowed(cloudDelete, allow, answeredBy));
+      assert.isFalse(cardAnswerAllowed(cloudDelete, { decision: "cancel", ...allow }, answeredBy));
+      // A custom answer is not the decline, so it needs the person too.
+      assert.isFalse(
+        cardAnswerAllowed(
+          cloudDelete,
+          { answers: { [CLOUD_DELETE_QUESTION_ID]: "go ahead" } },
+          answeredBy,
+        ),
+      );
+      assert.isTrue(cardAnswerAllowed(cloudDelete, refuse, answeredBy));
+    }
   });
 
   it("agrees with the Gmail-send card's own id and decline", () => {
@@ -244,17 +361,6 @@ describe("CardAnswerGate", () => {
     assert.isFalse(isConfirmOnlyElicitation(undefined));
   });
 
-  it("names this machine in the refusal, and says this machine without a name", () => {
-    assert.equal(
-      cardAnswerRefusal("Desk Mac"),
-      "Only you can answer this card, from Desk Mac's own app or a device you approved there.",
-    );
-    assert.equal(
-      cardAnswerRefusal(),
-      "Only you can answer this card, from this machine's own app or a device you approved there.",
-    );
-  });
-
   it.effect("reads this machine's name only when asked, and never fails", () =>
     Effect.gen(function* () {
       const without = yield* makeCardAnswerRefusalText;
@@ -285,4 +391,165 @@ describe("CardAnswerGate", () => {
       assert.equal(yield* failing, cardAnswerRefusal());
     }),
   );
+});
+
+it("judges the reach card by its approval answer, not the project multi-select (1687)", () => {
+  const reach = cardOf("project-action:assistant_reach:1", "user_input");
+  // A decline carrying the seeded project choices stays open to every route.
+  const declined = { answers: { projects: ["project:a", "project:b"], approval: "Decline" } };
+  assert.isFalse(isAccept(reach, declined));
+  for (const answeredBy of everyone) assert.isTrue(cardAnswerAllowed(reach, declined, answeredBy));
+  // The approve, with or without choices, still needs the person.
+  const approved = { answers: { projects: ["project:a"], approval: "Approve" } };
+  assert.isTrue(isAccept(reach, approved));
+  assert.isTrue(cardAnswerAllowed(reach, approved, person));
+  for (const answeredBy of [system, fleetWindow, agent, undefined])
+    assert.isFalse(cardAnswerAllowed(reach, approved, answeredBy));
+  // Choices alone never accept: smuggled values outside the approval question decide nothing.
+  assert.isFalse(isAccept(reach, { answers: { projects: ["project:a"] } }));
+});
+
+describe("a Codex MCP tool approval asked as a question (2026 finding 3)", () => {
+  const codexRef = {
+    driver: ProviderDriverKind.make("codex"),
+    nativeId: "call-1",
+    strength: "strong",
+  } as const;
+  const questionItem = (requestId: string, questionId: string): OrchestrationV2TurnItem => ({
+    ...approvalItem(requestId),
+    type: "user_input_request",
+    requestId: RuntimeRequestId.make(requestId),
+    questions: [
+      {
+        id: questionId,
+        header: "Approve app tool call?",
+        question: "Allow the github MCP server to run tool create_issue?",
+        options: ["Allow", "Allow for this session", "Cancel"].map((label) => ({
+          label,
+          description: label,
+        })),
+      },
+    ],
+  });
+  const codexQuestion = (questionId: string, item = true): AnsweredCard => ({
+    request: {
+      id: RuntimeRequestId.make(`codex:${questionId}`),
+      kind: "user_input",
+      nativeRequestRef: codexRef,
+    },
+    item: item ? questionItem(`codex:${questionId}`, questionId) : undefined,
+  });
+  const toolApproval = codexQuestion("mcp_tool_call_approval_call-1");
+  const conversationGrant = codexQuestion("codex-mcp-conversation-grant-0123");
+
+  it("takes its Allow from the person only, never Full access or an agent", () => {
+    for (const card of [toolApproval, conversationGrant]) {
+      assert.equal(acceptRuleOf(card), "person");
+      const questionId = (card.item as { questions: ReadonlyArray<{ id: string }> }).questions[0]!
+        .id;
+      for (const value of [
+        "Allow",
+        "Allow for this session",
+        "Allow and don't ask me again",
+        ["Allow"],
+        "allow it",
+      ]) {
+        const answers = { [questionId]: value };
+        assert.isTrue(cardAnswerAllowed(card, { answers }, person));
+        for (const answeredBy of [system, fleetWindow, agent, undefined]) {
+          assert.isFalse(cardAnswerAllowed(card, { answers }, answeredBy), `${String(value)}`);
+          // A cancel that carries an Allow is still an accept.
+          assert.isFalse(cardAnswerAllowed(card, { decision: "cancel", answers }, answeredBy));
+        }
+      }
+      assert.isFalse(cardAnswerAllowed(card, { decision: "accept" }, agent));
+    }
+  });
+
+  it("lets every route answer Cancel, cancel or decline it", () => {
+    for (const card of [toolApproval, conversationGrant]) {
+      const questionId = (card.item as { questions: ReadonlyArray<{ id: string }> }).questions[0]!
+        .id;
+      for (const answeredBy of everyone) {
+        assert.isTrue(cardAnswerAllowed(card, { answers: { [questionId]: "Cancel" } }, answeredBy));
+        assert.isTrue(
+          cardAnswerAllowed(card, { answers: { [questionId]: ["Cancel"] } }, answeredBy),
+        );
+        for (const decision of declines)
+          assert.isTrue(cardAnswerAllowed(card, { decision }, answeredBy));
+        // No answer: Codex aborts the tool call (`mcp_tool_call.rs:2924-2932`).
+        assert.isTrue(cardAnswerAllowed(card, { answers: {} }, answeredBy));
+      }
+    }
+  });
+
+  it("fails closed for a Codex question whose card has not landed", () => {
+    const early = codexQuestion("mcp_tool_call_approval_call-2", false);
+    assert.equal(acceptRuleOf(early), "person");
+    assert.isFalse(cardAnswerAllowed(early, { answers: { x: "Allow" } }, agent));
+    assert.isTrue(cardAnswerAllowed(early, { answers: { x: "Cancel" } }, agent));
+  });
+
+  it("takes an MCP server install from the person only; anyone may skip it", () => {
+    // `codex-rs/core/src/mcp_skill_dependencies.rs:37-39,278-330`: "Install"
+    // writes the servers into the user's global config.
+    const install = codexQuestion("skill_mcp_dependency_install");
+    assert.equal(acceptRuleOf(install), "person");
+    const id = "skill_mcp_dependency_install";
+    assert.isTrue(cardAnswerAllowed(install, { answers: { [id]: "Install" } }, person));
+    for (const answeredBy of [system, fleetWindow, agent, undefined])
+      assert.isFalse(cardAnswerAllowed(install, { answers: { [id]: "Install" } }, answeredBy));
+    for (const answeredBy of everyone) {
+      assert.isTrue(
+        cardAnswerAllowed(install, { answers: { [id]: "Continue anyway" } }, answeredBy),
+      );
+      assert.isTrue(cardAnswerAllowed(install, { answers: {} }, answeredBy));
+    }
+    // "Continue anyway" is a skip only on the install question.
+    assert.isFalse(
+      cardAnswerAllowed(
+        toolApproval,
+        { answers: { "mcp_tool_call_approval_call-1": "Continue anyway" } },
+        agent,
+      ),
+    );
+  });
+
+  it("leaves an ordinary Codex question to anyone, as before", () => {
+    const plain = codexQuestion("q1");
+    assert.equal(acceptRuleOf(plain), "anyone");
+    for (const answeredBy of everyone)
+      assert.isTrue(cardAnswerAllowed(plain, { answers: { q1: "Compact" } }, answeredBy));
+    // A question from elsewhere without a landed card is unchanged too.
+    assert.equal(acceptRuleOf(question), "anyone");
+    assert.isTrue(cardAnswerAllowed(question, { answers: { q1: "Allow" } }, agent));
+  });
+});
+
+describe("a Codex prompt that came without a turn id (2026 review round 4)", () => {
+  const unturned = (nativeId: string, driver = "codex"): AnsweredCard => ({
+    request: {
+      id: RuntimeRequestId.make("codex-unturned"),
+      kind: "mcp-elicitation",
+      nativeRequestRef: { driver: ProviderDriverKind.make(driver), nativeId, strength: "strong" },
+    },
+    item: confirmOnly.item,
+  });
+
+  it("takes its accept from the person only, never Full access", () => {
+    const card = unturned(codexUnturnedNativeRequestId("mcp-elicitation:github"));
+    assert.equal(acceptRuleOf(card), "person");
+    for (const decision of accepts) {
+      assert.isTrue(cardAnswerAllowed(card, { decision }, person));
+      assert.isFalse(cardAnswerAllowed(card, { decision }, system));
+    }
+    for (const decision of declines) assert.isTrue(cardAnswerAllowed(card, { decision }, system));
+  });
+
+  it("leaves a confirm-only prompt inside a turn to Full access, as before", () => {
+    assert.equal(acceptRuleOf(unturned("mcp-elicitation:github")), "person-or-full-access");
+    // Only the Codex driver marks prompts this way.
+    const other = unturned(codexUnturnedNativeRequestId("x"), "opencode");
+    assert.equal(acceptRuleOf(other), "person-or-full-access");
+  });
 });

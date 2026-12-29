@@ -13,6 +13,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
 import type * as ProcessRunner from "../processRunner.ts";
+import { inspectProjectFolder } from "../project/ProjectRunFolder.ts";
 
 const DEFAULT_CHECK_TIMEOUT_MS = 60_000;
 const CHECK_OUTPUT_BYTES = 64 * 1024;
@@ -51,6 +52,19 @@ export const runScheduledTaskCheck = (
         };
       }),
     );
+
+/**
+ * Why a fire that needs the project's own folder waits, or null when the folder
+ * is there. A check run in the app's folder would give a false answer. A folder
+ * that cannot be read is not missing: the check runs there and names that cause.
+ */
+export const missingFolderReason = async (
+  workspaceRoot: string | null | undefined,
+  outcome: string,
+): Promise<string | null> =>
+  workspaceRoot != null && (await inspectProjectFolder(workspaceRoot)).kind === "absent"
+    ? `Project folder ${workspaceRoot} is missing, so ${outcome}.`
+    : null;
 
 /** The prompt a passed check wakes the thread with: the task's prompt and what the check printed. */
 export function checkedPrompt(prompt: string, check: ScheduledTaskCheck, output: string): string {

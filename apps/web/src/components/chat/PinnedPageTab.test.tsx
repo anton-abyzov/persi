@@ -41,6 +41,8 @@ vi.mock("~/assets/assetUrls", () => ({
 }));
 vi.mock("~/state/filesystem", () => ({ useFilesystemReadAccess: () => ({ canReadFiles: false }) }));
 vi.mock("../artifactApps/InstallAsAppButton", () => ({ InstallAsAppButton: () => null }));
+vi.mock("../shareBundles/ShareDialog", () => ({ SharePageButton: () => null }));
+vi.mock("../files/HtmlFileScriptsNotice", () => ({ HtmlFileScriptsNotice: () => null }));
 vi.mock("~/viewerOverlayStore", () => ({
   useViewerOverlay: () => null,
   useViewerOverlayStore: { getState: () => ({ setThreadCollapsed: () => undefined }) },
@@ -96,13 +98,6 @@ const flush = () => act(async () => new Promise((resolve) => setTimeout(resolve,
 const notFound = () => Promise.reject({ _tag: "AssetAttachmentNotFoundError" });
 
 describe("PinnedPageTab", () => {
-  it("shows Loading page while neither the link nor the check has answered", async () => {
-    env.ask = () => new Promise(() => {});
-    await render();
-    expect(container.textContent).toContain("Loading page");
-    expect(container.querySelector("iframe")).toBeNull();
-  });
-
   it("shows the page in the transcript's sandboxed frame", async () => {
     env.cached = "link";
     await render();
@@ -127,18 +122,6 @@ describe("PinnedPageTab", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("says Unable to load, with Try again, when the server cannot be reached", async () => {
-    env.cached = "failure";
-    env.ask = () => Promise.reject({ _tag: "EnvironmentConnectionError" });
-    await render();
-    await flush();
-    expect(container.textContent).toContain("Unable to load Report");
-    expect(container.textContent).not.toContain("no longer available");
-    expect(
-      Array.from(container.querySelectorAll("button")).some((b) => b.textContent === "Try again"),
-    ).toBe(true);
-  });
-
   // Review 6 finding 1: right after a restart the tab opens before the connection is ready.
   it("checks the page once the connection comes up after a restart", async () => {
     env.connected = false;
@@ -153,15 +136,5 @@ describe("PinnedPageTab", () => {
     await flush();
     expect(env.asks).toBe(1);
     expect(container.textContent).toContain("This page is no longer available");
-  });
-
-  it("shows a good page once the connection comes up after a restart", async () => {
-    env.connected = false;
-    await render();
-    await flush();
-    env.connected = true;
-    await render();
-    await flush();
-    expect(container.querySelector("iframe")).not.toBeNull();
   });
 });

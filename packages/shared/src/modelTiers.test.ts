@@ -11,7 +11,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   effectiveFallbackOrder,
   followNewestReleases,
-  modelFamily,
   tierFallbackOrder,
   tierOfModel,
 } from "./modelTiers.ts";
@@ -97,6 +96,14 @@ describe("tierOfModel", () => {
     // A saved track replaces its built-in order.
     expect(tierOfModel({ complex: [], routine: lanes.routine }, "claude-opus-5-5")).toBeNull();
   });
+
+  it("still reads Fable as Complex work when the Complex track was emptied (1934)", () => {
+    // On purpose: an unrouted thread on Fable keeps a Complex limit fallback,
+    // so it still respects the Daily fallback switch and skips open-model routes and held sources.
+    const emptied = { complex: [], routine: [], complexEmpty: true };
+    expect(tierOfModel(emptied, "claude-fable-5-2")).toBe("complex");
+    expect(tierOfModel(emptied, "gpt-6-luna")).toBe("routine");
+  });
 });
 
 describe("tierFallbackOrder", () => {
@@ -114,15 +121,6 @@ describe("tierFallbackOrder", () => {
       sel("copilot-enterprise", "gpt-6-astra"),
       sel("codex", "gpt-6.1-sol"),
     ]);
-  });
-
-  it("keeps an everyday thread in everyday work before the hardest tier", () => {
-    expect(tierFallbackOrder(rule, "gpt-6.1-sol", providers)[0]).toEqual(
-      sel("codex", "gpt-6.1-sol"),
-    );
-    expect(tierFallbackOrder(rule, "gpt-6.1-sol", providers)[1]).toEqual(
-      sel("claudeAgent", "claude-opus-5-5"),
-    );
   });
 
   it("puts the thread's own model on other providers ahead of a higher-ranked model", () => {
@@ -346,15 +344,6 @@ describe("followNewestReleases", () => {
 });
 
 describe("model lines named after the version", () => {
-  it("reads a codename slug as its own family", () => {
-    expect(modelFamily("gpt-6.1-sol")).toEqual({ stem: "gpt-sol", version: [6, 1] });
-    expect(modelFamily("gpt-6-astra")).toEqual({ stem: "gpt-astra", version: [6] });
-    expect(modelFamily("gpt-6-luna")).toEqual({ stem: "gpt-luna", version: [6] });
-    expect(modelFamily("gemini-4-carbon")).toEqual({ stem: "gemini-carbon", version: [4] });
-    expect(modelFamily("muse-wonder-1.0")).toEqual({ stem: "muse-wonder", version: [1, 0] });
-    expect(modelFamily("gpt-6-mini")).toBeNull();
-  });
-
   it("follows Sol to a newer Sol and never into Astra", () => {
     const codex = provider("codex", "codex", ["gpt-6.1-sol", "gpt-6.2-sol", "gpt-7-astra"], null);
     expect(followNewestReleases([sel("codex", "gpt-6.1-sol")], [codex])).toEqual([

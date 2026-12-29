@@ -59,7 +59,7 @@ import {
   sameRepositoryCheckout,
   withinCheckTime,
 } from "./registeredCheckout.ts";
-import { INCREMENTS_DIR, resolveReportIncrement } from "./ThreadReports.ts";
+import { INCREMENTS_DIR, makeProgressReportResolver } from "./ThreadReports.ts";
 import { readIncrementReview } from "../review/incrementReview.ts";
 
 const SPEC_BYTES = 262_144;
@@ -69,7 +69,7 @@ const SPEC_BYTES = 262_144;
  * per comparison, which costs tens of milliseconds over a large board.
  */
 export const compareNumbered = new Intl.Collator(undefined, { numeric: true }).compare;
-const INCREMENT_FOLDER = /^\d{4,}[A-Z]?-[a-z0-9]+(?:-[a-z0-9]+)*$/i;
+export const INCREMENT_FOLDER = /^\d{4,}[A-Z]?-[a-z0-9]+(?:-[a-z0-9]+)*$/i;
 const LEDGER_BYTES = 1_048_576;
 const SMALL_BYTES = 524_288;
 const CLOSED_TASK_STATES = new Set(["done", "skipped"]);
@@ -116,10 +116,12 @@ export async function readBounded(
   root: string,
   file: string,
   maximum: number,
+  /** `root` with its links resolved, when the caller already has it. */
+  realRoot?: string,
 ): Promise<string | null> {
   try {
     const real = await NodeFSP.realpath(file);
-    if (!inside(await NodeFSP.realpath(root), real)) return null;
+    if (!inside(realRoot ?? (await NodeFSP.realpath(root)), real)) return null;
     const stat = await NodeFSP.stat(real);
     if (!stat.isFile() || stat.size > maximum) return null;
     return new TextDecoder("utf-8", { fatal: true }).decode(await NodeFSP.readFile(real));
@@ -298,7 +300,7 @@ export async function insideGitWorkTree(folder: string): Promise<boolean> {
 }
 
 /**
- * Where `specweave small-fix` records a SpecWithCode thread's declared small
+ * Where `specweave small-fix` records a Persi thread's declared small
  * fix: SpecWeave's work-session marker keyed `studio-<thread>`, sanitized the
  * way its `workSessionFile` does.
  */
@@ -645,35 +647,57 @@ export async function branchBoundIncrement(
 ): Promise<string | null> {
   const name = branch?.trim() ?? "";
   if (name === "") return null;
+  return (await branchBindings(root, new Set([name]))).get(name) ?? null;
+}
+
+/** Newest match wins for each branch. Read a ledger once, then drop its text
+ * before opening the next one, even for a page of 100 threads. */
+async function branchBindings(root: string, branches: ReadonlySet<string>) {
+  const matches = new Map<string, string>();
+  const remaining = new Set(branches);
   const dir = NodePath.join(root, INCREMENTS_DIR);
   const entries = await NodeFSP.readdir(dir, { withFileTypes: true }).catch(() => []);
   const folders = entries
     .filter((entry) => entry.isDirectory() && INCREMENT_FOLDER.test(entry.name))
     .map((entry) => entry.name)
     .toSorted((left, right) => compareNumbered(right, left));
-  const number = INCREMENT_BRANCH.exec(name)?.[1];
-  if (number !== undefined) {
-    const found = uniqueFolderForNumber(folders, number);
-    if (found.match !== null) return found.match;
+  for (const name of remaining) {
+    const number = INCREMENT_BRANCH.exec(name)?.[1];
+    if (number === undefined) continue;
+    const { match } = uniqueFolderForNumber(folders, number);
+    if (match !== null) {
+      matches.set(name, match);
+      remaining.delete(name);
+    }
   }
   for (const folder of folders.slice(0, BRANCH_LEDGERS_SCANNED)) {
+    if (remaining.size === 0) break;
     const ledger = await readBounded(
       root,
       NodePath.join(dir, folder, "ledger.jsonl"),
       LEDGER_BYTES,
     );
-    if (ledger === null || !ledger.includes(name)) continue;
-    for (const line of ledger.split("\n")) {
-      if (!line.includes(name)) continue;
-      try {
-        const by = (JSON.parse(line) as { by?: unknown }).by;
-        if (typeof by === "string" && ledgerByNamesBranch(by, name)) return folder;
-      } catch {
-        // An unreadable line binds nothing.
+    if (ledger === null) continue;
+    let lines: string[] | undefined;
+    for (const name of remaining) {
+      if (!ledger.includes(name)) continue;
+      lines ??= ledger.split("\n");
+      for (const line of lines) {
+        if (!line.includes(name)) continue;
+        try {
+          const by = (JSON.parse(line) as { by?: unknown }).by;
+          if (typeof by === "string" && ledgerByNamesBranch(by, name)) {
+            matches.set(name, folder);
+            remaining.delete(name);
+            break;
+          }
+        } catch {
+          // An unreadable line binds nothing.
+        }
       }
     }
   }
-  return null;
+  return matches;
 }
 
 /** Whether SpecWeave's session checkpoint for the thread names `incrementId`. */
@@ -790,18 +814,41 @@ export async function readThreadIncrementProgress(
     string,
     Promise<Omit<ThreadIncrementProgress, "binding" | "boundTaskId"> | null>
   >();
-  const results = await Promise.all(
-    threads.map(async (thread): Promise<ThreadIncrementProgress | null> => {
+  const resolveReportIncrement = makeProgressReportResolver();
+  const branches = new Map<string, Set<string>>();
+  const prepared = await Promise.all(
+    threads.map(async (thread) => {
       if (thread.link?.incrementId === null) return null;
       const allowedRoots = [workspaceRoot, ...(thread.worktreePath ? [thread.worktreePath] : [])];
       const claimed = await claimedBinding(thread, allowedRoots);
+      if (thread.link !== undefined) {
+        return { kind: "manual" as const, thread, claimed, incrementId: thread.link.incrementId };
+      }
+      if (claimed !== null) return { kind: "claim" as const, thread, claimed };
+      const root = await incrementRootFor(workspaceRoot, thread.worktreePath);
+      const name = thread.branch?.trim();
+      if (name) {
+        const names = branches.get(root) ?? new Set<string>();
+        names.add(name);
+        branches.set(root, names);
+      }
+      return { kind: "auto" as const, thread, claimed, root };
+    }),
+  );
+  const bindings = new Map(
+    [...branches].map(([root, names]) => [root, branchBindings(root, names)] as const),
+  );
+  const results = await Promise.all(
+    prepared.map(async (entry): Promise<ThreadIncrementProgress | null> => {
+      if (entry === null) return null;
+      const { thread, claimed } = entry;
       let root: string;
       let incrementId: string;
       let binding: ThreadIncrementBinding;
       let boundTaskId = claimed?.taskId ?? null;
       let boundAt = claimed?.at ?? null;
-      if (thread.link !== undefined) {
-        incrementId = thread.link.incrementId;
+      if (entry.kind === "manual") {
+        incrementId = entry.incrementId;
         binding = "manual";
         if (claimed !== null && claimed.incrementId === incrementId) {
           root = claimed.root;
@@ -814,12 +861,12 @@ export async function readThreadIncrementProgress(
           boundTaskId = null;
           boundAt = null;
         }
-      } else if (claimed !== null) {
-        ({ root, incrementId } = claimed);
+      } else if (entry.kind === "claim") {
+        ({ root, incrementId } = entry.claimed);
         binding = "claim";
       } else {
-        root = await incrementRootFor(workspaceRoot, thread.worktreePath);
-        const byBranch = await branchBoundIncrement(root, thread.branch);
+        root = entry.root;
+        const byBranch = (await bindings.get(root))?.get(thread.branch?.trim() ?? "") ?? null;
         const resolved =
           byBranch ??
           (await resolveReportIncrement(root, {

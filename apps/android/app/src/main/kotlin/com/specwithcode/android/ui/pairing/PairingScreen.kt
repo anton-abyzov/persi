@@ -1,5 +1,6 @@
 package com.specwithcode.android.ui.pairing
 
+import com.specwithcode.android.ui.chat.hidesKeyboardOnDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,7 +15,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import android.widget.Toast
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -50,19 +59,44 @@ import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
 import com.specwithcode.sync.MachineSummary
 
+/**
+ * What to do on the computer. With Persi in this build, a QR code or link is for a computer the
+ * account can't be used on. [machineLabel] names the machine when connecting it again.
+ */
+internal fun pairingInstructions(connect: Boolean, machineLabel: String?): String {
+    val steps = "On ${machineLabel ?: "your computer"}, open Persi, go to Settings > Machines, press \"Add a device or machine\", " +
+        "choose \"A phone\", then \"Show QR code\". Scan it here, or copy the connection link and paste it. " +
+        "To type it instead, use the computer's address and the 12 characters at the end of the link."
+    val reach = "Your phone must reach the computer on the same network or over Tailscale."
+    return if (connect) "Use this to connect without an account. $reach $steps" else "$steps $reach"
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PairingScreen(
     viewModel: PairingViewModel,
+    /** The machine's full label when pairing it again. */
     pairingAgain: String?,
     isSample: Boolean,
     onExitSample: () -> Unit,
     onBack: () -> Unit,
     onPaired: (MachineSummary) -> Unit,
+    /** Persi is set up in this build: a QR code or link is the way in without an account. */
+    connect: Boolean = false,
 ) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     var scanning by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(ui.paired) { ui.paired?.let(onPaired) }
+    val context = LocalContext.current
+    LaunchedEffect(ui.paired) {
+        ui.paired?.let { machine ->
+            Toast.makeText(context, "Connected to ${machine.label}", Toast.LENGTH_SHORT).show()
+            onPaired(machine)
+        }
+    }
+    @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
+    // Paste shows only while the clipboard holds text, so it is never a dead control.
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val canPaste = remember(ui.link, lifecycle) { clipboard.hasText() }
     Scaffold(
         containerColor = Weave.colors.canvas,
         topBar = {
@@ -71,7 +105,7 @@ fun PairingScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 },
-                title = { Text(if (pairingAgain == null) "Pair a computer" else "Pair again") },
+                title = { Text(if (pairingAgain == null) "Connect a computer" else "Connect again") },
             )
         },
     ) { padding ->
@@ -80,20 +114,20 @@ fun PairingScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .imePadding()
+                .hidesKeyboardOnDrag()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = WeaveSpacing.gutter, vertical = WeaveSpacing.s4)
                 .testTag("pairing.screen"),
             verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s4),
         ) {
             Text(
-                "On ${pairingAgain ?: "your computer"}, open SpecWithCode, go to Settings > Machines and choose Pair a phone. " +
-                    "Then scan the code, copy the link, or type the address and code it shows.",
+                pairingInstructions(connect, pairingAgain),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Weave.colors.muted,
             )
             if (isSample) {
                 Banner(
-                    "Leave sample data to pair your own computer.",
+                    "Leave sample data to connect your own computer.",
                     Tone.Accent,
                     title = "This is sample data",
                     actionLabel = "Leave sample data",
@@ -122,12 +156,31 @@ fun PairingScreen(
                 PairingMode.Link -> OutlinedTextField(
                     value = ui.link,
                     onValueChange = viewModel::setLink,
-                    label = { Text("Pairing link") },
+                    label = { Text("Connection link") },
                     placeholder = { Text("https://…#token=…") },
                     singleLine = true,
                     enabled = !ui.connecting,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
                     keyboardActions = KeyboardActions(onGo = { viewModel.connect() }),
+                    trailingIcon = when {
+                        ui.link.isNotEmpty() -> {
+                            {
+                                IconButton(onClick = { viewModel.setLink("") }, enabled = !ui.connecting, modifier = Modifier.testTag("pairing.link.clear")) {
+                                    Icon(Icons.Filled.Cancel, contentDescription = "Clear link", tint = Weave.colors.muted)
+                                }
+                            }
+                        }
+                        canPaste -> {
+                            {
+                                TextButton(
+                                    onClick = { clipboard.getText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let(viewModel::setLink) },
+                                    enabled = !ui.connecting,
+                                    modifier = Modifier.padding(end = WeaveSpacing.s1).testTag("pairing.link.paste"),
+                                ) { Text("Paste") }
+                            }
+                        }
+                        else -> null
+                    },
                     modifier = Modifier.fillMaxWidth().testTag("pairing.link"),
                 )
                 PairingMode.Manual -> {
@@ -144,7 +197,7 @@ fun PairingScreen(
                     OutlinedTextField(
                         value = ui.code,
                         onValueChange = viewModel::setCode,
-                        label = { Text("Pairing code") },
+                        label = { Text("Connection code") },
                         placeholder = { Text("12 characters") },
                         singleLine = true,
                         enabled = !ui.connecting,
@@ -163,7 +216,7 @@ fun PairingScreen(
             if (ui.fromExternalLink) {
                 ui.linkHost?.let { host ->
                     Banner(
-                        "A link asked to pair with $host. Tap Connect only if that is your computer.",
+                        "A link asked to connect to $host. Tap Connect only if that is your computer.",
                         Tone.Warn,
                         Modifier.testTag("pairing.external"),
                         title = "Check the computer",
@@ -172,12 +225,12 @@ fun PairingScreen(
             }
             if (ui.isCleartext) {
                 Banner(
-                    "This address uses plain http, so the sign-in travels unencrypted on your network. Use it only on a network you trust, or pair over https or Tailscale.",
+                    "This address uses plain http, so the sign-in travels unencrypted on your network. Use it only on a network you trust, or connect over https or Tailscale.",
                     Tone.Warn,
                     Modifier.testTag("pairing.cleartext"),
                 )
             }
-            ui.error?.let { Banner(it, Tone.Fail, Modifier.testTag("pairing.error"), title = "Couldn't pair") }
+            ui.error?.let { Banner(it, Tone.Fail, Modifier.testTag("pairing.error"), title = "Couldn't connect") }
             Button(
                 onClick = viewModel::connect,
                 enabled = ui.canConnect && !isSample,

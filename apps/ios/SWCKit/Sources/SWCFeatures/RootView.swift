@@ -24,6 +24,12 @@ public struct RootView: View {
     }
   }
 
+  /// With nothing paired the list has no rows, so the welcome screen takes the
+  /// whole width. The person's own choice to hide the sidebar is not touched.
+  /// While the saved machines load the column stays, or it would slide in on
+  /// every launch.
+  static func hidesEmptyColumn(machines: Int, isLoading: Bool) -> Bool { machines == 0 && !isLoading }
+
   private func exploreSample() {
     withAnimation(.easeInOut(duration: 0.25)) { sample = AppBootstrap.makeSampleModel(beside: model) }
   }
@@ -35,6 +41,28 @@ public struct RootView: View {
     } completion: {
       AppBootstrap.release(current)
     }
+  }
+}
+
+/// Settles a linked Persi's seat on the two changes its rows do not carry:
+/// the app coming back to the front, and the end of a hold (a draft sent or
+/// cleared, a reply finished) that kept the chat on a stand-in seat. Its own
+/// view, so typing does not redraw the screens.
+private struct AideSeatWatcher: View {
+  let model: AppModel
+  @Environment(AppRouter.self) private var router
+  @Environment(\.scenePhase) private var scenePhase
+
+  var body: some View {
+    Color.clear
+      .onChange(of: scenePhase, initial: true) { old, phase in
+        router.setAppActive(phase == .active, in: model)
+        // At launch the screens settle once their saved chat is restored.
+        if old != phase { router.settleAideSeat(in: model) }
+      }
+      .onChange(of: router.aideReturnIsHeld(in: model)) { _, held in
+        if !held { router.settleAideSeat(in: model) }
+      }
   }
 }
 
@@ -56,7 +84,7 @@ private struct AppScreens: View {
     // screens below it start under it.
     VStack(spacing: 0) {
       if sampleData.isActive { SampleDataBar(onExit: sampleData.exit) }
-      ApprovalCodesBlock(placement: .screen)
+      if !router.setupShowsCodes(in: model) { ApprovalCodesBlock(placement: .screen) }
       WaitingDeviceLinks()
       screens
     }
@@ -69,6 +97,7 @@ private struct AppScreens: View {
     // A sheet covers this overlay, so while one is up the sheet shows the toast.
     .weaveToast(Binding(get: { router.sheet == nil ? router.toast : nil }, set: { router.toast = $0 }))
     .linkedMachinesPrompt()
+    .background(AideSeatWatcher(model: model))
     .environment(model)
     .environment(router)
     .environment(router.main)
@@ -78,11 +107,14 @@ private struct AppScreens: View {
       router.applyRestore(in: model)
       router.settleAideSeat(in: model)
     }
-    // A linked Percy's open chat stays on the seat it shows (see `settleAideSeat`).
+    // A linked Persi's open chat follows its machines (see `settleAideSeat`).
     .onChange(of: model.aideSeats) { router.settleAideSeat(in: model) }
+    .onChange(of: model.aideSeatPicks) { router.settleAideSeat(in: model) }
+    .onChange(of: router.main.path) { router.pinAideSeatBesideThread(in: model) }
+    .onChange(of: router.root) { router.pinAideSeatBesideThread(in: model) }
   }
 
-  /// The drawer and the main stack. At regular width with room for both,
+  /// The drawer and the main stack. From `WeaveSize.sidebarBreakpoint` wide
   /// the drawer becomes a persistent column holding the native sidebar;
   /// otherwise it is the modal drawer. The main stack is the same subtree in
   /// both, so a fold or rotation keeps its navigation, draft, focus and
@@ -99,7 +131,9 @@ private struct AppScreens: View {
         bottom: max(proxy.safeAreaInsets.bottom, keyboardInset), trailing: proxy.safeAreaInsets.trailing
       )
       let chatColumn = router.besideCoordinator(in: model) != nil
-      DrawerContainer(isOpen: $router.isDrawerOpen, isCollapsed: $router.isSidebarCollapsed, isChatColumn: chatColumn, isContentCollapsed: router.showsColumnOnly(in: model), edgeSwipeEnabled: main.path.isEmpty && !model.machines.isEmpty, sceneInsets: insets) {
+      let nothingPaired = RootView.hidesEmptyColumn(machines: model.machines.count, isLoading: model.isLoading)
+      let collapsed = Binding(get: { nothingPaired || router.isSidebarCollapsed }, set: { router.isSidebarCollapsed = $0 })
+      DrawerContainer(isOpen: $router.isDrawerOpen, isCollapsed: collapsed, isChatColumn: chatColumn, isContentCollapsed: router.showsColumnOnly(in: model), edgeSwipeEnabled: main.path.isEmpty && !model.machines.isEmpty && !router.setup.isRunning, sceneInsets: insets) {
         NavigationColumn()
       } content: {
         NavigationStack(path: $main.path) {
@@ -111,8 +145,21 @@ private struct AppScreens: View {
       }
       .environment(\.headerTopPadding, insets.hasStatusRail ? WeaveSize.statusRailHeaderTop : headerTopPadding)
       .background { KeyboardInsetReader { keyboardInset = $0 } }
+      .background { settingsShortcut }
       .ignoresSafeArea()
     }
+  }
+
+  /// Command+comma for the whole app. It is mounted here once, because the
+  /// column may hold the list, a coordinator or nothing. Clear rather than
+  /// `hidden()`, so the button stays live for the keyboard. It never replaces
+  /// a sheet that is already open, which may hold unsaved edits.
+  private var settingsShortcut: some View {
+    Button("Settings") { if router.sheet == nil { router.sheet = .globalSettings } }
+      .keyboardShortcut(",")
+      .opacity(0)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
   }
 
   private var currentAppearance: AppearancePreference { router.appearanceOverride ?? model.appearance }
@@ -158,8 +205,10 @@ private struct RootContent: View {
   @Environment(\.isWideLayout) private var wide
 
   var body: some View {
-    if model.machines.isEmpty {
-      if model.isLoading { LoadingView() } else { PairWelcomeView() }
+    if router.showsSetup(in: model) {
+      SetupGuideView()
+    } else if model.machines.isEmpty {
+      LoadingView()
     } else if wide, router.showsThreadsBeside(in: model) {
       SidebarView()
         .environment(\.isThreadsPane, true)
@@ -169,7 +218,7 @@ private struct RootContent: View {
       // A machine still on its first attempt is connecting, not offline.
       LoadingView()
     } else if !model.allMachinesLoaded {
-      // An offline machine may hold Percy and the projects.
+      // An offline machine may hold Persi and the projects.
       OfflineMachinesView()
     } else {
       SetUpAideView()
@@ -235,7 +284,7 @@ private struct LoadingView: View {
         .weaveFont(.callout)
         .foregroundStyle(Color.weave.muted)
       if model.connect != nil {
-        WeaveButton("SpecWithCode Connect", kind: .secondary) { router.sheet = .globalSettings }
+        WeaveButton("Persi", kind: .secondary) { router.sheet = .globalSettings }
       }
       WeaveButton("Machines", kind: .secondary) { router.push(.machines) }
       WeaveButton("Settings", kind: .ghost) { router.sheet = .globalSettings }
@@ -246,7 +295,7 @@ private struct LoadingView: View {
   }
 }
 
-/// Shown when machines are paired, none of them shows Percy or a project, and
+/// Shown when machines are paired, none of them shows Persi or a project, and
 /// at least one is offline, so they may be on that machine.
 private struct OfflineMachinesView: View {
   @Environment(AppModel.self) private var model
@@ -258,8 +307,8 @@ private struct OfflineMachinesView: View {
         EmptyState(
           systemName: "wifi.slash",
           title: title,
-          message: "Percy and your projects appear when \(offline.count == 1 ? "it reconnects" : "they reconnect").",
-          actionTitle: model.connect != nil ? "SpecWithCode Connect" : offline.contains(where: \.canRetryConnection) ? "Reconnect" : nil,
+          message: "Persi and your projects appear when \(offline.count == 1 ? "it reconnects" : "they reconnect").",
+          actionTitle: model.connect != nil ? "Persi" : offline.contains(where: \.canRetryConnection) ? "Reconnect" : nil,
           action: model.connect != nil ? { router.sheet = .globalSettings } : reconnect
         )
         if model.connect != nil, offline.contains(where: \.canRetryConnection) {
@@ -274,7 +323,7 @@ private struct OfflineMachinesView: View {
       ScreenHeader {
         MenuButton()
       } center: {
-        HeaderTitle(title: "SpecWithCode")
+        HeaderTitle(title: "Persi")
       } trailing: {
         EmptyView()
       }
@@ -295,7 +344,7 @@ private struct OfflineMachinesView: View {
   }
 }
 
-/// Shown when every paired machine is online and none has Percy or a project yet.
+/// Shown when every paired machine is online and none has Persi or a project yet.
 private struct SetUpAideView: View {
   @Environment(AppModel.self) private var model
   @Environment(AppRouter.self) private var router
@@ -304,10 +353,10 @@ private struct SetUpAideView: View {
   var body: some View {
     ScrollView {
       EmptyState(
-        systemName: WeaveLucide.assistantSystemName,
-        title: "Set up Percy",
-        message: "Percy is your personal assistant. It answers questions and starts work in your projects on \(machineName).",
-        actionTitle: working ? nil : "Set up Percy",
+        mark: .lavender,
+        title: "Set up Persi",
+        message: "Persi is your personal assistant. It answers questions and starts work in your projects on \(machineName).",
+        actionTitle: working ? nil : "Set up Persi",
         action: working ? nil : { setUp() }
       )
       .padding(.top, WeaveSpacing.s8 * 2)
@@ -315,21 +364,21 @@ private struct SetUpAideView: View {
       if working {
         ProgressView()
           .padding(.top, WeaveSpacing.s4)
-          .accessibilityLabel("Setting up Percy")
+          .accessibilityLabel("Setting up Persi")
       }
     }
     .screenChrome {
       ScreenHeader {
         MenuButton()
       } center: {
-        HeaderTitle(title: "SpecWithCode")
+        HeaderTitle(title: "Persi")
       } trailing: {
         EmptyView()
       }
     }
   }
 
-  /// Percy goes on the machine with the lowest environment id, the same one
+  /// Persi goes on the machine with the lowest environment id, the same one
   /// every client picks.
   private var machineName: String {
     model.machines.min { $0.id < $1.id }?.displayName ?? "your machine"

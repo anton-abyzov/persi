@@ -42,6 +42,21 @@ const mocks = vi.hoisted(() => ({
   recordingTabIds: new Set<string>(),
   recordingRuntimeTabId: null as string | null,
   recordVisitForThread: vi.fn(),
+  controlActions: null as null | {
+    props: {
+      control: { controller: string } | null;
+      fullSize: boolean;
+      onTakeOver: (touch: boolean) => void;
+      onHandBack: () => void;
+      onToggleFullSize: () => void;
+    };
+  },
+  serverSurface: null as null | {
+    controlButton?: boolean;
+    onControl?: (control: unknown) => void;
+  },
+  takeControl: vi.fn(),
+  releaseControl: vi.fn(),
 }));
 
 const EMPTY_HISTORY: never[] = [];
@@ -251,7 +266,9 @@ vi.mock("./PreviewChromeRow", () => ({
     trailingActions?: {
       props: { actions?: { toggleNativePictureInPicture?: () => void } };
     };
+    controlActions?: typeof mocks.controlActions;
   }) => {
+    mocks.controlActions = props.controlActions ?? null;
     mocks.submittedUrl = props.onSubmit;
     mocks.toggleAnnotation = props.onPickElement ?? null;
     mocks.togglePictureInPicture = props.onPictureInPicture ?? null;
@@ -282,9 +299,20 @@ vi.mock("./AgentBrowserCursor", () => ({
 vi.mock("~/browser/BrowserSurfaceSlot", () => ({ BrowserSurfaceSlot: () => null }));
 vi.mock("./usePreviewSession", () => ({ usePreviewSession: vi.fn() }));
 vi.mock("~/browser/ServerBrowserSurface", () => ({
-  ServerBrowserSurface: ({ className }: { className?: string }) => (
-    <div data-server-surface className={className} />
-  ),
+  ServerBrowserSurface: (props: {
+    className?: string;
+    controlButton?: boolean;
+    onControl?: (control: unknown) => void;
+    ref?: { current: unknown };
+  }) => {
+    mocks.serverSurface = props;
+    if (props.ref)
+      props.ref.current = {
+        takeControl: mocks.takeControl,
+        releaseControl: mocks.releaseControl,
+      };
+    return <div data-server-surface className={props.className} />;
+  },
 }));
 vi.mock("~/browser/previewRuntime", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -294,6 +322,7 @@ vi.mock("~/browser/previewRuntime", async (importOriginal) => ({
 import { PreviewView } from "./PreviewView";
 import { toastManager } from "~/components/ui/toast";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
+import { useRightPanelMaximizeStore } from "~/rightPanelMaximizeStore";
 
 const TEST_THREAD_REF = {
   environmentId: EnvironmentId.make("environment-1"),
@@ -395,6 +424,51 @@ describe("PreviewView navigation", () => {
     mocks.recordingTabIds = new Set();
     mocks.recordingRuntimeTabId = null;
     mocks.recordVisitForThread.mockClear();
+    mocks.controlActions = null;
+    mocks.serverSurface = null;
+    mocks.takeControl.mockClear();
+    mocks.releaseControl.mockClear();
+    useRightPanelMaximizeStore.getState().setMaximizedThreadKey(null);
+  });
+
+  it("drives a streamed tab from the address row and restores its Full size on Hand back", async () => {
+    const document = installTestDom();
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(document.createElement("div") as unknown as Element);
+    const render = () =>
+      act(() => {
+        root.render(<PreviewView threadRef={TEST_THREAD_REF} tabId="tab-1" visible />);
+      });
+    const controls = () => mocks.controlActions!.props;
+    const maximized = () => useRightPanelMaximizeStore.getState().maximizedThreadKey;
+    try {
+      // A tab the desktop app renders itself keeps its own controls.
+      await render();
+      expect(mocks.controlActions).toBeNull();
+
+      mocks.idleServerTab = true;
+      await render();
+      expect(mocks.serverSurface?.controlButton).toBe(false);
+      await act(() => {
+        mocks.serverSurface?.onControl?.({
+          canOperate: true,
+          controller: "agent",
+          generation: 1,
+          dialog: null,
+        });
+      });
+      expect(controls().control?.controller).toBe("agent");
+      controls().onTakeOver(false);
+      expect(mocks.takeControl).toHaveBeenCalledWith({ touch: false });
+
+      await act(() => controls().onToggleFullSize());
+      expect(controls().fullSize).toBe(true);
+      await act(() => controls().onHandBack());
+      expect(mocks.releaseControl).toHaveBeenCalledOnce();
+      expect(maximized()).toBeNull();
+    } finally {
+      await act(() => root.unmount());
+    }
   });
 
   it("shows the cursor in a replacement browser while the old instance still records", async () => {
@@ -505,16 +579,6 @@ describe("PreviewView navigation", () => {
     });
   });
 
-  it("lets clicks reach the empty state over an idle server tab", () => {
-    mocks.idleServerTab = true;
-    const html = renderToStaticMarkup(
-      <PreviewView threadRef={TEST_THREAD_REF} tabId="tab-1" visible />,
-    );
-    // The local servers list sits under the streamed page's wrapper, which spans the panel.
-    expect(html).toMatch(/class="[^"]*pointer-events-none[^"]*" data-server-surface-wrapper/);
-    expect(html).toContain("data-server-surface");
-  });
-
   it("maps an empty-state localhost server onto the WSL host", async () => {
     mocks.showEmptyState = true;
     renderToStaticMarkup(
@@ -549,56 +613,6 @@ describe("PreviewView navigation", () => {
         expect.objectContaining({ threadId: expect.anything() }),
         "http://localhost:5173/app?mode=test#top",
       ),
-    );
-  });
-
-  it("opens and closes a thread-scoped floating preview for the active tab", async () => {
-    const props = {
-      threadRef: {
-        environmentId: EnvironmentId.make("environment-1"),
-        threadId: ThreadId.make("thread-1"),
-      },
-      tabId: "tab-1",
-      visible: true,
-    } as const;
-
-    renderToStaticMarkup(<PreviewView {...props} />);
-    expect(mocks.pictureInPicturePressed).toBe(false);
-    mocks.togglePictureInPicture?.();
-    expect(mocks.openMiniPlayer).toHaveBeenCalledWith(props.threadRef, {
-      kind: "browser",
-      tabId: "tab-1",
-    });
-    expect(mocks.closeRightPanel).toHaveBeenCalledWith(props.threadRef);
-
-    mocks.miniPlayerTabId = "tab-1";
-    renderToStaticMarkup(<PreviewView {...props} />);
-    expect(mocks.pictureInPicturePressed).toBe(true);
-    mocks.togglePictureInPicture?.();
-    expect(mocks.closeMiniPlayer).toHaveBeenCalledWith(props.threadRef);
-  });
-
-  it("keeps the native preview window as a secondary action", async () => {
-    const props = {
-      threadRef: {
-        environmentId: EnvironmentId.make("environment-1"),
-        threadId: ThreadId.make("thread-1"),
-      },
-      tabId: "tab-1",
-      visible: true,
-    } as const;
-
-    renderToStaticMarkup(<PreviewView {...props} />);
-    mocks.toggleNativePictureInPicture?.();
-    await vi.waitFor(() =>
-      expect(mocks.openPictureInPicture).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID),
-    );
-
-    mocks.pictureInPicture = true;
-    renderToStaticMarkup(<PreviewView {...props} />);
-    mocks.toggleNativePictureInPicture?.();
-    await vi.waitFor(() =>
-      expect(mocks.closePictureInPicture).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID),
     );
   });
 

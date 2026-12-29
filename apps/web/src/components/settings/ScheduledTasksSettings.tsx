@@ -1,3 +1,6 @@
+import { isPaidModelOn } from "@specweave-studio/shared/providerFallback";
+import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
+import { RoutineTrackPicker } from "./RoutineTrackPicker";
 import { useTx } from "../../i18n";
 import { useAtomValue } from "@effect/atom-react";
 import { Clock3Icon, CopyIcon, PlusIcon } from "lucide-react";
@@ -21,6 +24,7 @@ import {
   ProviderInstanceId,
   WS_METHODS,
   resolveEnvironmentMachineKind,
+  projectDisplayTitle,
 } from "@specweave-studio/contracts";
 import {
   createEnvironmentRpcCommand,
@@ -154,6 +158,7 @@ const EMPTY_DRAFT: DraftState = {
   existingWorktreePath: "",
   modelKey: "",
   modelPinned: false,
+  modelTrack: "project",
   runtimeMode: "full-access",
   interactionMode: "default",
   baseModelSelection: null,
@@ -355,7 +360,7 @@ export function ScheduledTasksSettings(target: {
                     }
                   }}
                 >
-                  <SelectTrigger className={SETTINGS_PICKER_TRIGGER_CLASSNAME}>
+                  <SelectTrigger className="min-w-0 max-w-none shrink-0">
                     <SelectValue>
                       {activeCopy === null
                         ? tx("No machine chosen")
@@ -611,7 +616,7 @@ function ScheduledTaskEditorDialog({
   );
   // Only the person's own projects are choices. A task whose project was since archived or
   // made by a check shows it apart (unavailableProject below), and saving needs another.
-  // Routines are Percy's too, so it is offered, first; a hidden Percy stays only while saved.
+  // Routines are Persi's too, so it is offered, first; a hidden Persi stays only while saved.
   const aideEnabled = useAideEnabled();
   const projects = useMemo(
     () =>
@@ -712,7 +717,7 @@ function ScheduledTaskEditorDialog({
     if (unavailableProject) {
       reportFailure(
         "Choose another project",
-        `${unavailableProject.project.title}: ${ineligibleProjectLabel(unavailableProject.reason)}.`,
+        `${projectDisplayTitle(unavailableProject.project, unavailableProject.project.title)}: ${ineligibleProjectLabel(unavailableProject.reason)}.`,
       );
       return;
     }
@@ -727,6 +732,20 @@ function ScheduledTaskEditorDialog({
         draft.modelPinned
           ? "Add a title, prompt, project, and model."
           : "Add a title, prompt, and project.",
+      );
+      return;
+    }
+    if (
+      draft.enabled &&
+      draft.modelPinned &&
+      isPaidModelOn(
+        providers.find((p) => p.instanceId === selection.instanceId),
+        selection.model,
+      )
+    ) {
+      reportFailure(
+        "This model bills per use",
+        "Select a subscription or a local model for this routine.",
       );
       return;
     }
@@ -800,6 +819,7 @@ function ScheduledTaskEditorDialog({
       workspaceStrategy,
       modelSelection,
       modelPinned: draft.modelPinned,
+      modelTrack: draft.modelTrack,
       // The form has no permission picker, so its default starts inside the rules.
       runtimeMode: teamRulesClampRoutineMode(teamRules.state, draft.runtimeMode),
       interactionMode: draft.interactionMode,
@@ -923,13 +943,22 @@ function ScheduledTaskEditorDialog({
                 >
                   <SelectTrigger size="sm" id="scheduled-task-project">
                     <SelectValue placeholder={tx("Select a project")}>
-                      {selectedProject?.title ?? unavailableProject?.project.title}
+                      {selectedProject
+                        ? projectDisplayTitle(selectedProject, selectedProject.title)
+                        : unavailableProject &&
+                          projectDisplayTitle(
+                            unavailableProject.project,
+                            unavailableProject.project.title,
+                          )}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
                     {unavailableProject ? (
                       <SelectItem value={unavailableProject.project.id} disabled>
-                        {unavailableProject.project.title}
+                        {projectDisplayTitle(
+                          unavailableProject.project,
+                          unavailableProject.project.title,
+                        )}
                         <span className="ms-2 text-muted-foreground text-xs">
                           {ineligibleProjectLabel(unavailableProject.reason)}
                         </span>
@@ -937,7 +966,7 @@ function ScheduledTaskEditorDialog({
                     ) : null}
                     {projects.map((project) => (
                       <SelectItem key={project.id} value={project.id}>
-                        {project.title}
+                        {projectDisplayTitle(project, project.title)}
                         {isPersonalAssistantProject(project) ? (
                           <span className="ms-2 text-muted-foreground text-xs">
                             {tx(PERSONAL_ASSISTANT_LABEL)}
@@ -1032,9 +1061,9 @@ function ScheduledTaskEditorDialog({
                   <Label htmlFor="scheduled-task-model-pinned">{tx("Use a specific model")}</Label>
                   <p className="text-sm text-muted-foreground">
                     {draft.modelPinned
-                      ? tx("Every run uses this model.")
+                      ? tx("Runs wait if this model is already at its limit.")
                       : tx(
-                          "The routine's thread starts on this model, then each run uses what its next turn would, switching to a provider with room when one runs out.",
+                          "Persi checks availability before each run, including in an existing thread.",
                         )}
                   </p>
                 </div>
@@ -1063,7 +1092,24 @@ function ScheduledTaskEditorDialog({
                     }
                   />
                 </Field>
-              ) : null}
+              ) : (
+                <RoutineTrackPicker
+                  value={draft.modelTrack}
+                  disabled={saving || !connected}
+                  projectDefault={
+                    draft.scheduleMode === "once" && !draft.ownThread
+                      ? "thread"
+                      : resolveProjectSettings(
+                            settings,
+                            selectedProject?.id ?? null,
+                            selectedProject,
+                          ).settings.threadModelMode === "tracks"
+                        ? "daily"
+                        : "model"
+                  }
+                  onChange={(modelTrack) => setDraft((current) => ({ ...current, modelTrack }))}
+                />
+              )}
             </div>
 
             <div className="space-y-3">

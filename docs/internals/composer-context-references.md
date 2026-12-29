@@ -1,6 +1,6 @@
 # Composer context references
 
-> For maintainers. Using SpecWithCode? See [docs/user](../user/).
+> For maintainers. Using Persi? See [docs/user](../user/).
 
 Inline context references let a user message point at a typed payload from an exact position in
 its prose: an image, a file, a terminal excerpt, a picked page element, a preview annotation, a
@@ -30,13 +30,13 @@ start or queue a turn; the orchestrator carries it through untouched.
 
 - `ComposerContextId`: durable payload identity. Branded. Values match `[a-z0-9_-]+` and do not
   require a `ctx_` prefix.
-- `ComposerContextReferenceId` (`ref_…`): one document occurrence. Branded. Lives in editor state,
-  not on the wire and is regenerated when canonical Markdown is reparsed.
 - `ChatAttachmentId`: the existing server-owned attachment resource. A record's `attachmentId` is
   a binding, not the chip's identity, so upload normalization can rename the resource without
   rewriting references.
 
-Clients mint context and reference ids. Shared code does not, because the Effect lint plugin
+An occurrence in the document has no id of its own.
+
+Clients mint context ids. Shared code does not, because the Effect lint plugin
 rejects direct `crypto.randomUUID()` there.
 
 ## Canonical reference syntax
@@ -91,13 +91,12 @@ transcript renderer moves to records.
 
 ## Editor model (web and desktop)
 
-`ComposerContextReferenceNode` (`apps/web/src/components/ComposerContextReferenceNode.tsx`) is
-the one inline Lexical node for every context kind. It stores `kind`, `contextId`, `label`, and a
-per-occurrence `referenceId`, and its text content is the canonical link. The prompt string carries
-payload identity and position, so rebuilding the editor restores equivalent chips; it does not
-preserve the editor-local occurrence ids. Old drafts that used the U+FFFC ordinal placeholder
-migrate on hydration: placeholders bind to the terminal contexts in array order, then any context
-the prompt does not mention is prepended as a link.
+`ComposerContextReferenceExtension` (`apps/web/src/components/ComposerPromptEditorTiptap.tsx`) is
+the one inline Tiptap node for every context kind. It stores `kind`, `contextId`, `label` and
+`source`, and it serializes to the canonical link. The prompt string carries payload identity and
+position, so rebuilding the editor restores equivalent chips. Old drafts that used the U+FFFC
+ordinal placeholder migrate on hydration: placeholders bind to the terminal contexts in array order,
+then any context the prompt does not mention is prepended as a link.
 
 Records stay in the draft store's typed arrays for now. The editor builds a `Map` keyed by
 `contextId` from them (`composerContextRecordsFromDraft`) and provides it through
@@ -166,15 +165,21 @@ In the transcript an image chip opens the gallery preview, a video chip opens th
 and another file chip opens or downloads the file. The gallery still shows every image; file rows
 remain only for files no chip references.
 
+Three image limits are easy to break. A macOS SnapShot is bounded in physical pixels (8000 × 8000,
+never upscaled), not in window points, or Retina text blurs. A preview annotation crop multiplies its
+CSS rectangle by the page's zoom factor before `capturePage()`, or it captures the wrong area. Pasted
+and dropped images are cut to 2000 px and 3.75 MiB, but SnapShots only to the 10 MiB provider limit.
+`node apps/desktop/tests/snapshot-quality/check.mjs <folder>` checks the first two headlessly.
+
 ## Clipboard
 
-Every copy path writes the canonical Markdown as `text/plain` and, when the selection holds
-chips, a structured fragment under `web application/x-studio-context-fragment+json`
-(`ComposerContextClipboardFragment`: version, source environment/thread/message, records; no
-bytes, no URLs). Composer copy and cut add it through a Lexical command listener; transcript
+Every copy path writes the canonical Markdown as `text/plain` and, when the selection holds chips, a
+structured fragment under `web application/x-studio-context-fragment+json`
+(`ComposerContextClipboardFragment`: version, source environment/thread/message, records; no bytes,
+no URLs). Composer copy and cut add it in the Tiptap editor's `handleCopyCut` handler; transcript
 selection copy adds it from an `onCopyCapture` on the user message body while chips re-emit their
-links through `data-markdown-copy`; the whole-message button writes both through `ClipboardItem`
-and falls back to plain text.
+links through `data-markdown-copy`; the whole-message button writes both through `ClipboardItem` and
+falls back to plain text.
 
 On paste the composer decodes the fragment before the plain text. Records the draft does not
 already hold are imported: terminal excerpts and review comments as they are, preview

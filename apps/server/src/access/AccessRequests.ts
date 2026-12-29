@@ -14,6 +14,7 @@
  */
 import {
   type AccessGrantListResult,
+  APP_BUNDLE_GRANT_KEY_PREFIX,
   AccessRequestError,
   type AccessRequestAnswerInput,
   type AccessRequestScope,
@@ -89,6 +90,15 @@ export function dropExpiredThreadGrants(file: GrantsFile, nowMs: number): Grants
   return changed ? { ...file, threads } : file;
 }
 
+/**
+ * An app grant from before 1973, keyed by the app's name (`app:<name>`).
+ * Nothing asks for those keys any more, so they never allow anything; they
+ * stay in the file untouched, so an older build still reads them, and
+ * Settings does not list them. Each app is asked about once more.
+ */
+export const isNameKeyedAppGrant = (grant: { readonly kind: string; readonly key: string }) =>
+  grant.kind === "app" && !grant.key.startsWith(APP_BUNDLE_GRANT_KEY_PREFIX);
+
 export class AccessRequests extends Context.Service<
   AccessRequests,
   {
@@ -98,10 +108,14 @@ export class AccessRequests extends Context.Service<
      * `answeredBy` is who answered, derived on this machine from the caller's
      * own session (1550). Only a person may Allow; anyone may deny. Missing
      * provenance counts as code, so it can deny but never allow.
+     *
+     * `mayOpenSignIn` is `isPersonHere` for the same session: a sign-in card
+     * (1488) is allowed only where its view may open. Absent means no.
      */
     readonly answer: (
       input: AccessRequestAnswerInput,
       answeredBy: CardAnswerProvenance | undefined,
+      mayOpenSignIn?: Effect.Effect<boolean>,
     ) => Effect.Effect<void, AccessRequestError>;
     /** Whether a subject key is allowed in this thread, by its own or a machine grant. */
     readonly isAllowed: (threadId: ThreadId, key: string) => Effect.Effect<boolean>;
@@ -171,11 +185,16 @@ const make = Effect.gen(function* () {
       ? Effect.succeed(true)
       : Effect.map(currentThreadGrants(threadId), (list) => grantedIn(list, key));
 
+  /** Old name-keyed app grants allow nothing, so they count as no grant (1973 AC-07). */
+  const counts = (
+    grant: { readonly kind: string; readonly key: string },
+    kind: AccessRequestSubject["kind"],
+  ) => grant.kind === kind && !isNameKeyedAppGrant(grant);
   const hasAnyGrant: AccessRequests["Service"]["hasAnyGrant"] = (threadId, kind) =>
-    grants.machine.some((grant) => grant.kind === kind)
+    grants.machine.some((grant) => counts(grant, kind))
       ? Effect.succeed(true)
       : Effect.map(currentThreadGrants(threadId), (list) =>
-          list.some((grant) => grant.kind === kind),
+          list.some((grant) => counts(grant, kind)),
         );
 
   /** Adds grants; returns the keys that were new, so a failed record can take them back. */
@@ -243,7 +262,7 @@ const make = Effect.gen(function* () {
             ),
           );
 
-  const answer: AccessRequests["Service"]["answer"] = (input, answeredBy) =>
+  const answer: AccessRequests["Service"]["answer"] = (input, answeredBy, mayOpenSignIn) =>
     // The card is read inside the lock, so an answer that waited sees the one before it.
     answerLock
       .withPermits(1)(
@@ -285,6 +304,18 @@ const make = Effect.gen(function* () {
           // A macOS permission is granted in System Settings, never by a click on the card.
           if (allowed !== null && item.subjects.some((subject) => subject.kind === "permission")) {
             return yield* new AccessRequestError({ reason: "system_settings_only" });
+          }
+          // Allow opens the sign-in view in the window that pressed it (1488). One that may not
+          // open it would use up the card, so the card stays for a window that may.
+          if (
+            allowed !== null &&
+            item.subjects.some((subject) => subject.kind === "sign-in") &&
+            !(yield* mayOpenSignIn ?? Effect.succeed(false))
+          ) {
+            const machineLabel = yield* thisMachineLabel.pipe(
+              Effect.catchCause(() => Effect.succeed(undefined)),
+            );
+            return yield* AccessRequestError.personOnly(machineLabel);
           }
           // Grants first: the card says allowed only once they are written.
           const added =
@@ -342,6 +373,7 @@ const make = Effect.gen(function* () {
   // Who allowed a grant stays in the file; the list shows only the grant.
   const listMachineGrants = Effect.sync((): AccessGrantListResult => ({
     grants: grants.machine
+      .filter((grant) => !isNameKeyedAppGrant(grant))
       .toReversed()
       .map(({ kind, key, label, grantedAt }) => ({ kind, key, label, grantedAt })),
   }));

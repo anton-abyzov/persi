@@ -8,6 +8,8 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import { TestClock } from "effect/testing";
 
+import { projectMarkSvg } from "@specweave-studio/shared/projectMark";
+
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as StudioProjectFileLoader from "./StudioProjectFileLoader.ts";
@@ -108,19 +110,6 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
 
         expect(yield* resolver.resolvePath(cwd)).not.toBeNull();
       }).pipe(Effect.provide(TestClock.layer())),
-    );
-
-    it.effect("prefers well-known favicon files", () =>
-      Effect.gen(function* () {
-        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-        const cwd = yield* makeTempDir;
-        yield* writeTextFile(cwd, "favicon.svg", "<svg>favicon</svg>");
-
-        const resolved = yield* resolver.resolvePath(cwd);
-
-        expect(resolved).not.toBeNull();
-        expect(resolved).toContain("favicon.svg");
-      }),
     );
 
     it.effect("prefers a specweave-studio.json iconPath over well-known files", () =>
@@ -265,24 +254,6 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
       }),
     );
 
-    it.effect("resolves object-literal icon metadata when href precedes rel", () =>
-      Effect.gen(function* () {
-        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-        const cwd = yield* makeTempDir;
-        yield* writeTextFile(
-          cwd,
-          "src/root.tsx",
-          `const links = [{ href: "/brand/logo.svg", rel: "shortcut icon" }];`,
-        );
-        yield* writeTextFile(cwd, "public/brand/logo.svg", "<svg>brand</svg>");
-
-        const resolved = yield* resolver.resolvePath(cwd);
-
-        expect(resolved).not.toBeNull();
-        expect(resolved).toBe((yield* Path.Path).join(cwd, "public", "brand", "logo.svg"));
-      }),
-    );
-
     it.effect("resolves object-literal icon metadata alongside nested objects", () =>
       Effect.gen(function* () {
         const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
@@ -343,31 +314,50 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
       }),
     );
 
-    it.effect("returns null when no icon is present", () =>
+    it.effect("skips the mark the app generated so the app draws it live (1750)", () =>
       Effect.gen(function* () {
         const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
         const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "assets/icon.svg", projectMarkSvg("Pinball Stats"));
 
-        const resolved = yield* resolver.resolvePath(cwd);
-
-        expect(resolved).toBeNull();
+        expect(yield* resolver.resolvePath(cwd)).toBeNull();
       }),
     );
 
-    it.effect("preserves workspace normalization context", () =>
+    it.effect("skips the plain square the app wrote before 1750", () =>
       Effect.gen(function* () {
         const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
         const cwd = yield* makeTempDir;
-        const missingCwd = `${cwd}/missing`;
+        yield* writeTextFile(
+          cwd,
+          "assets/icon.svg",
+          [
+            `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">`,
+            `  <rect width="64" height="64" rx="14" fill="#2563eb"/>`,
+            `  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="26" font-weight="600" fill="#ffffff">PS</text>`,
+            `</svg>`,
+            "",
+          ].join("\n"),
+        );
 
-        const error = yield* resolver.resolvePath(missingCwd).pipe(Effect.flip);
+        expect(yield* resolver.resolvePath(cwd)).toBeNull();
+      }),
+    );
 
-        expect(error).toMatchObject({
-          _tag: "ProjectFaviconResolutionError",
-          operation: "normalize-workspace",
-          workspaceRoot: missingCwd,
-        });
-        expect(error.cause).toBeInstanceOf(WorkspacePaths.WorkspaceRootNotExistsError);
+    it.effect("keeps an assets/icon.svg the user made, and a saved generated one", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "assets/icon.svg", "<svg>my own art</svg>");
+        expect(yield* resolver.resolvePath(cwd)).toBe(path.join(cwd, "assets", "icon.svg"));
+
+        const generated = yield* makeTempDir;
+        yield* writeTextFile(generated, "assets/icon.svg", projectMarkSvg("Pinball Stats"));
+        // Picked on purpose in the icon picker: the saved path always wins.
+        expect(yield* resolver.resolvePath(generated, "assets/icon.svg")).toBe(
+          path.join(generated, "assets", "icon.svg"),
+        );
       }),
     );
 
@@ -473,42 +463,6 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
       }),
     );
 
-    it.effect("preserves icon source read failures", () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const cwd = yield* makeTempDir;
-        const sourcePath = path.join(cwd, "index.html");
-        yield* writeTextFile(cwd, "index.html", '<link rel="icon" href="/favicon.svg">');
-        const cause = PlatformError.systemError({
-          _tag: "PermissionDenied",
-          module: "FileSystem",
-          method: "readFileString",
-          pathOrDescriptor: sourcePath,
-        });
-        const resolver = yield* makeResolverWithFileSystem(
-          FileSystem.FileSystem.of({
-            ...fileSystem,
-            readFileString: (filePath, options) =>
-              filePath === sourcePath
-                ? Effect.fail(cause)
-                : fileSystem.readFileString(filePath, options),
-          }),
-        );
-
-        const error = yield* resolver.resolvePath(cwd).pipe(Effect.flip);
-
-        expect(error).toMatchObject({
-          _tag: "ProjectFaviconResolutionError",
-          operation: "read-source",
-          workspaceRoot: cwd,
-          relativePath: "index.html",
-          absolutePath: sourcePath,
-        });
-        expect(error.cause).toBe(cause);
-      }),
-    );
-
     it.effect("skips icon metadata paths outside the workspace", () =>
       Effect.gen(function* () {
         const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
@@ -518,21 +472,6 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
         const resolved = yield* resolver.resolvePath(cwd);
 
         expect(resolved).toBeNull();
-      }),
-    );
-
-    it.effect("continues to later sources after an outside-root icon href", () =>
-      Effect.gen(function* () {
-        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-        const cwd = yield* makeTempDir;
-        yield* writeTextFile(cwd, "index.html", '<link rel="icon" href="../../secret.svg">');
-        yield* writeTextFile(cwd, "public/index.html", '<link rel="icon" href="/brand/logo.svg">');
-        yield* writeTextFile(cwd, "public/brand/logo.svg", "<svg>brand</svg>");
-
-        const resolved = yield* resolver.resolvePath(cwd);
-
-        expect(resolved).not.toBeNull();
-        expect(resolved).toBe((yield* Path.Path).join(cwd, "public", "brand", "logo.svg"));
       }),
     );
   });

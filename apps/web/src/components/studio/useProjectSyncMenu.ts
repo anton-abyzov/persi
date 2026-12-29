@@ -1,7 +1,7 @@
 /**
  * What the machine menu needs for Sync and Add: which machines the project can be synced
- * with and why one cannot, whether a paired machine lacks the project, and each row's sync
- * fact from the machines' last status.
+ * with and why one cannot, whether a paired machine lacks the project, each row's sync
+ * fact from the machines' last status, and the uncommitted files of the machine shown.
  *
  * @module useProjectSyncMenu
  */
@@ -16,6 +16,7 @@ import { useState } from "react";
 import { useEnvironmentsScopeAccess, type EnvironmentScopeAccess } from "../../state/session";
 import {
   machineSyncFact,
+  machineUncommitted,
   type MachineReach,
   type MachineRowText,
   type MachineSyncFact,
@@ -47,6 +48,11 @@ export type SyncAsk = (mode: "add" | "sync", target?: string, method?: "copy") =
 export interface SyncMenuRow {
   readonly sync: MachineSyncFact | null;
   readonly needsUpdate?: { readonly version: string | null } | null;
+  /**
+   * Only on a row of the machine shown: its own uncommitted files, the note on its row.
+   * Absent where it has none or its status is not known.
+   */
+  readonly uncommitted?: { readonly count: number | null };
 }
 
 /**
@@ -93,6 +99,8 @@ export function syncRowFact(input: {
   readonly shown: SyncStatusRead | undefined;
   readonly other: SyncStatusRead | undefined;
   readonly shownName: string;
+  /** The machine of the row, as the menu names it. */
+  readonly otherName: string;
   /** The other machine is offline: its status is the last one read in this session. */
   readonly offline: boolean;
   readonly version: string | null;
@@ -112,6 +120,7 @@ export function syncRowFact(input: {
       shown: status(shown),
       other: status(other),
       shownName: input.shownName,
+      otherName: input.otherName,
       // Its time is said whenever either status is not a current one: the machine is
       // offline, a read is older than a minute, or the last time a machine was asked it did
       // not answer.
@@ -256,15 +265,23 @@ export function useProjectSyncMenu(input: {
     const environmentId = environmentIdOf(key);
     const read = readOf(key);
     const version = input.versionOf(environmentId);
-    if (key === current || environmentId === project.environmentId)
+    if (key === current || environmentId === project.environmentId) {
+      // The machine shown is what the others are compared with: its own files are a note on
+      // its own row, never a difference on another.
+      const own = key === current ? readOf(syncMachineKey(shown)) : read;
+      const uncommitted = machineUncommitted(own?.kind === "status" ? own.status : null);
       return {
         sync: null,
         needsUpdate: read?.kind === "needs-update" ? { version } : null,
+        ...(uncommitted ? { uncommitted } : {}),
       };
+    }
     return syncRowFact({
       shown: readOf(syncMachineKey(shown)),
       other: read,
       shownName: input.label,
+      otherName:
+        input.copies.find((copy) => copy.key === key)?.machine ?? input.nameOf(environmentId),
       // Either machine: one that went offline is not asked again, so its read only ages.
       offline: input.reachOf(key) === "offline" || input.reachOf(current) === "offline",
       version,

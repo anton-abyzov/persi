@@ -1,3 +1,4 @@
+import { expiryObserver } from "./screenShareExpiry";
 /**
  * One view of another machine's screen, start to end (1490, 1519). Used by the
  * dialog over an app window and by a machine's own viewer window. A new view
@@ -17,8 +18,8 @@ import {
 } from "@specweave-studio/contracts";
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 
-import { useTx } from "../../i18n";
-import { Button } from "../ui/button";
+import { useServerConfigs } from "../../state/entities";
+import { useOwnDeviceLongId } from "../devices/ownDeviceId";
 import {
   browserMachineKeyPins,
   browserScreenViewerDeps,
@@ -26,6 +27,8 @@ import {
 } from "./screenShareBrowser";
 import { ScreenViewerSession } from "./screenShareClient";
 import { ScreenViewerView, clearScreenFrame, paintScreenFrame } from "./ScreenViewer";
+import { ScreenViewerClaimView } from "./ScreenViewerNotice";
+import { useEndViewsAsked } from "./useEndViewsAsked";
 import { useScreenControlInput } from "./useScreenControlInput";
 import {
   initialScreenViewer,
@@ -33,7 +36,13 @@ import {
   type ScreenViewerModel,
   type ScreenViewerStats,
 } from "./screenViewer.logic";
-import { ScreenViewerMeasure } from "./screenViewerMeasure.logic";
+import { ScreenViewerMeasure, measureDesktopInput } from "./screenViewerMeasure.logic";
+import {
+  screenViewerLockKeysReady,
+  screenViewerLockScreen,
+  screenViewerRelease,
+} from "./screenViewerLock.logic";
+import { screenViewerSurface } from "./screenViewerPlatform.logic";
 import {
   readKeysMode,
   readLayoutKeys,
@@ -60,7 +69,7 @@ const readPicture = (): ScreenSharePicture => {
 const newViewToken = (): string => `view-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
 
 /** `failed`: the app could not answer the ask at all, which says nothing about other windows. */
-type Claim = "asking" | "ok" | "elsewhere" | "failed";
+type Claim = "asking" | "ok" | "elsewhere" | "failed" | "not_confirmed";
 
 /** Ends the view in the main process, with what it measured; once only. */
 type FinishRef = MutableRefObject<(() => void) | null>;
@@ -120,7 +129,10 @@ function useViewClaim(
   receiptRef: ReceiptRef,
   finishRef: FinishRef,
   token: string,
+  machine: string,
 ): Claim {
+  // Named in this Mac's own dialog (2101). A rename while the view is open asks nobody again.
+  const machineRef = useRef(machine);
   const [claim, setClaim] = useState<Claim>(() =>
     window.desktopBridge?.screenShare?.beginView === undefined ? "ok" : "asking",
   );
@@ -149,16 +161,22 @@ function useViewClaim(
       void bridge.endView?.(token, measured());
     };
     finishRef.current = finish;
-    void bridge.beginView({ token, environmentId, picture: readPicture() }).then(
-      (answer) => {
-        // Only "elsewhere" means another window has it; anything else is a failed open.
-        if (live)
-          setClaim(answer === "ok" ? "ok" : answer === "elsewhere" ? "elsewhere" : "failed");
-      },
-      () => {
-        if (live) setClaim("failed");
-      },
-    );
+    void bridge
+      .beginView({ token, environmentId, picture: readPicture(), name: machineRef.current })
+      .then(
+        (answer) => {
+          // Only "elsewhere" means another window has it; anything else is a failed open.
+          if (live)
+            setClaim(
+              answer === "ok" || answer === "elsewhere" || answer === "not_confirmed"
+                ? answer
+                : "failed",
+            );
+        },
+        () => {
+          if (live) setClaim("failed");
+        },
+      );
     // A closing window runs no effect cleanup: the receipt goes out on the way.
     window.addEventListener("pagehide", finish);
     return () => {
@@ -174,16 +192,20 @@ function useViewClaim(
 function ScreenViewerSessionRun({
   environmentId,
   machine,
+  takeOver,
   onClose,
   onRetry,
+  onTakeOver,
   receiptRef,
   finishRef,
   token,
 }: {
   environmentId: EnvironmentId;
   machine: string;
+  takeOver?: string;
   onClose: () => void;
   onRetry: () => void;
+  onTakeOver: (token: string) => void;
   receiptRef: ReceiptRef;
   finishRef: FinishRef;
   token: string;
@@ -193,6 +215,17 @@ function ScreenViewerSessionRun({
   const sessionRef = useRef<ScreenViewerSession | null>(null);
   const statsRef = useRef<ScreenViewerStats>({ drawnAt: [], bytes: 0 });
   const [model, setModel] = useState<ScreenViewerModel>(() => initialScreenViewer(Date.now()));
+  const atLock = screenViewerLockScreen(model) !== null;
+  // For words until the machine itself says what it runs; keys and input wait for that.
+  const hostOs = useServerConfigs().get(environmentId)?.environment.platform.os;
+  const linux = model.platform === "linux";
+  const ownDeviceId = useOwnDeviceLongId();
+  const [panelSeen, setPanelSeen] = useState(false);
+  const [typeTextOpen, setTypeTextOpen] = useState(false);
+  const boundary = useRef({
+    surface: "desktop" as ReturnType<typeof screenViewerSurface>,
+    since: -Infinity,
+  });
   const [now, setNow] = useState(() => Date.now());
   const [picture, setPicture] = useState<ScreenSharePicture>(readPicture);
   const [showStats, setShowStats] = useState(false);
@@ -215,15 +248,36 @@ function ScreenViewerSessionRun({
   }, [over, finishRef]);
 
   useEffect(() => {
+    const expiry = expiryObserver(environmentId);
     const session = new ScreenViewerSession({
-      ...browserScreenViewerDeps(environmentId, (result) => {
-        measure.announce = result;
-      }),
-      onModel: setModel,
+      ...browserScreenViewerDeps(
+        environmentId,
+        (result) => {
+          measure.announce = result;
+        },
+        expiry.identify,
+      ),
+      onModel: (next) => {
+        expiry.observe(next, Date.now());
+        // Never auto-focus a remote app when the password field goes away.
+        const lock = screenViewerLockScreen(next) !== null;
+        if (lock) setPanelSeen(true);
+        if (lock || (next.phase.kind === "live" && next.phase.locked)) setTypeTextOpen(false);
+        const surface = screenViewerSurface(next);
+        if (boundary.current.surface !== surface)
+          boundary.current = { surface, since: performance.now() };
+        setModel(next);
+      },
       draw: async (header, jpeg) => {
         const arrived = performance.now();
         // A frame that was not painted is not counted, and times no input.
-        if (!(await paintScreenFrame(canvasRef.current, header, jpeg))) return;
+        const canvas = canvasRef.current;
+        const owned = () => canvasRef.current === canvas;
+        if (!(await paintScreenFrame(canvas, header, jpeg, owned))) {
+          if (sessionRef.current && screenViewerLockScreen(sessionRef.current.model))
+            throw new Error("Could not draw the lock screen.");
+          return;
+        }
         const stats = statsRef.current;
         const at = performance.now();
         measure.frame(header, jpeg.length, at - arrived, at);
@@ -232,19 +286,28 @@ function ScreenViewerSessionRun({
         stats.header = header;
       },
       clear: () => clearScreenFrame(canvasRef.current),
+      ...(takeOver === undefined ? {} : { takeOver }),
     });
     sessionRef.current = session;
     session.start();
+    // 2034: a page that goes away says its view ended. Its picture goes with it, and no frame still
+    // being read is painted after: the canvas it would land on is let go.
+    const leave = () => {
+      clearScreenFrame(canvasRef.current);
+      canvasRef.current = null;
+    };
+    window.addEventListener("pagehide", leave);
     return () => {
+      window.removeEventListener("pagehide", leave);
       sessionRef.current = null;
       session.dispose();
     };
-  }, [environmentId, measure]);
+  }, [environmentId, measure, takeOver]);
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    const timer = setInterval(() => setNow(Date.now()), atLock ? 1_000 : 15_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [atLock]);
 
   useEffect(() => {
     if (!showStats) return;
@@ -317,8 +380,9 @@ function ScreenViewerSessionRun({
   // they still act here. Outside the desktop app there are no such shortcuts to move.
   // 1519 `text`: while "Type text…" is open, its text box is this window's: the window gets its
   // shortcuts back (Cmd+V pastes there) and no key goes to the machine.
-  const [typeTextOpen, setTypeTextOpen] = useState(false);
-  const wantsControl = live !== null && model.control.mode !== "viewing" && !typeTextOpen;
+  // The login field belongs to this window, including its editing shortcuts.
+  const wantsControl =
+    live !== null && model.control.mode !== "viewing" && !typeTextOpen && (!atLock || keyboardHere);
   const controlling = live !== null && model.control.mode === "controlling";
   const [shortcuts, setShortcuts] = useState<"here" | "aside" | "failed">("here");
   useEffect(() => {
@@ -357,7 +421,8 @@ function ScreenViewerSessionRun({
       send: (typing, events, done) => {
         const displayId = displayRef.current;
         const session = sessionRef.current;
-        if (displayId === null || session === null || session === undefined) return done("unsent");
+        if (displayId === null || !session || !measureDesktopInput(session.model, session.model))
+          return done("unsent");
         const n = measure.input(events, performance.now());
         session.typeText(displayId, events, n, typing, (outcome, posted) => {
           // A record that never went is not timed.
@@ -372,10 +437,16 @@ function ScreenViewerSessionRun({
   const characters = text && keysMode === "characters";
   useScreenControlInput({
     token,
-    sendShortcuts,
+    // No native capture tap while this window offers a local password field.
+    sendShortcuts: sendShortcuts && !atLock,
+    autoFocus: !panelSeen,
     onCapture: setCaptured,
     onToggleCapture: toggleShortcuts,
-    enabled: controlling && shortcuts !== "here" && !live.locked && !typeTextOpen,
+    enabled:
+      controlling &&
+      !live.locked &&
+      !typeTextOpen &&
+      (atLock ? screenViewerLockKeysReady(model) : shortcuts !== "here"),
     characters,
     canvasRef,
     focusRef: areaRef,
@@ -384,11 +455,30 @@ function ScreenViewerSessionRun({
     keys2: live?.features.includes(SCREEN_SHARE_FEATURES.keys2) === true,
     heldKeys: live?.features.includes(SCREEN_SHARE_FEATURES.heldKeys) === true,
     fn: live?.features.includes(SCREEN_SHARE_FEATURES.fn) === true,
-    edge: live?.features.includes(SCREEN_SHARE_FEATURES.actions) === true,
+    linux,
+    edge: !atLock && !linux && live?.features.includes(SCREEN_SHARE_FEATURES.actions) === true,
     send: (displayId, events, pressedAt) => {
+      const session = sessionRef.current;
+      if (!session) return;
+      // The keyboard pacer may flush a press on blur or hook cleanup after
+      // the screen changed. Only release events may cross that boundary.
+      if (
+        screenViewerSurface(model) !== boundary.current.surface ||
+        (pressedAt !== undefined && pressedAt < boundary.current.since)
+      ) {
+        const releases = events.filter(screenViewerRelease);
+        if (releases.length) session.sendInput(displayId, releases);
+        return;
+      }
+      // Both the render and the session must agree it is a desktop before
+      // recording key counts or timings. The session may be one render ahead.
+      if (!measureDesktopInput(model, session.model)) {
+        session.sendInput(displayId, events);
+        return;
+      }
       const n = measure.input(events, pressedAt ?? performance.now());
       // A record dropped unsent (control, the lock or the display changed first) is not timed.
-      sessionRef.current?.sendInput(displayId, events, n, () => measure.dropped(n));
+      session.sendInput(displayId, events, n, () => measure.dropped(n));
     },
     busy: () => sessionRef.current?.inputBusy === true,
     onKeyboard: (here) => {
@@ -398,7 +488,9 @@ function ScreenViewerSessionRun({
     },
     onKeyPress: () => {
       setUnsentKey(false);
-      measure.keyPressed(blockedRef.current);
+      const session = sessionRef.current;
+      if (session && measureDesktopInput(model, session.model))
+        measure.keyPressed(blockedRef.current);
     },
     onUnsentKey: () => setUnsentKey(true),
   });
@@ -407,6 +499,8 @@ function ScreenViewerSessionRun({
     <ScreenViewerView
       machine={machine}
       model={model}
+      {...(hostOs === undefined ? {} : { hostOs })}
+      ownDeviceId={ownDeviceId}
       now={now}
       canvasRef={canvasRef}
       areaRef={areaRef}
@@ -423,7 +517,7 @@ function ScreenViewerSessionRun({
           : undefined
       }
       unsentKey={unsentKey}
-      controlStarting={controlling && shortcuts === "here" && !typeTextOpen}
+      controlStarting={controlling && !atLock && shortcuts === "here" && !typeTextOpen}
       shortcutsHere={controlling && shortcuts === "failed"}
       picture={picture}
       onPicture={(next) => {
@@ -442,6 +536,9 @@ function ScreenViewerSessionRun({
         sessionRef.current?.stopControl();
       }}
       onAction={(action) => sessionRef.current?.action(action)}
+      onSendKeys={(events) => {
+        if (displayRef.current !== null) sessionRef.current?.sendInput(displayRef.current, events);
+      }}
       keysMode={keysMode}
       onKeysMode={(mode) => {
         setKeysMode(mode);
@@ -449,15 +546,22 @@ function ScreenViewerSessionRun({
       }}
       ownLayout={ownLayout}
       typeText={typeText}
+      typeTextOpen={typeTextOpen}
       onTypeTextOpen={setTypeTextOpen}
       onTypedCode={(code) => sessionRef.current?.typedCode(code)}
       onChooseDisplay={(displayId) => sessionRef.current?.chooseDisplay(displayId)}
-      onEnd={() => {
+      onUnlock={(record) => {
+        const session = sessionRef.current;
+        if (session) session.unlock(record);
+        else record.fill(0);
+      }}
+      onEnd={(leaveUnlocked) => {
         areaRef.current?.blur();
-        sessionRef.current?.end();
+        sessionRef.current?.end(leaveUnlocked);
       }}
       onClose={onClose}
       onRetry={onRetry}
+      onTakeOver={onTakeOver}
       onForgetKey={() => {
         browserMachineKeyPins.forget(environmentId);
         onRetry();
@@ -470,14 +574,16 @@ function ScreenViewerSessionRun({
 function ScreenViewerClaimed(props: {
   environmentId: EnvironmentId;
   machine: string;
+  takeOver?: string;
   onClose: () => void;
   onRetry: () => void;
+  onTakeOver: (token: string) => void;
 }) {
-  const tx = useTx();
   const receiptRef: ReceiptRef = useRef(null);
   const finishRef: FinishRef = useRef(null);
   const [token] = useState(newViewToken);
-  const claim = useViewClaim(props.environmentId, receiptRef, finishRef, token);
+  useEndViewsAsked(token, props.onClose);
+  const claim = useViewClaim(props.environmentId, receiptRef, finishRef, token, props.machine);
   if (claim === "ok")
     return (
       <ScreenViewerSessionRun
@@ -488,38 +594,12 @@ function ScreenViewerClaimed(props: {
       />
     );
   return (
-    <div className="flex min-h-0 flex-1 items-center justify-center bg-muted p-6">
-      <div
-        className="w-full max-w-md rounded-xl border border-border bg-popover p-5 text-center text-popover-foreground shadow-lg"
-        role="status"
-        data-screen-elsewhere={claim}
-      >
-        <p className="text-sm">
-          {claim === "asking"
-            ? tx("Opening the screen of {machine}…", { machine: props.machine })
-            : claim === "failed"
-              ? tx("Could not open the screen of {machine}. Try again.", {
-                  machine: props.machine,
-                })
-              : tx("The screen of {machine} is already open in another window.", {
-                  machine: props.machine,
-                })}
-        </p>
-        {claim === "failed" ? (
-          <div className="mt-4 flex justify-center gap-2">
-            <Button onClick={props.onRetry}>{tx("View again")}</Button>
-            <Button variant="outline" onClick={props.onClose}>
-              {tx("Close")}
-            </Button>
-          </div>
-        ) : null}
-        {claim === "elsewhere" ? (
-          <Button className="mt-4" variant="outline" onClick={props.onClose}>
-            {tx("Close")}
-          </Button>
-        ) : null}
-      </div>
-    </div>
+    <ScreenViewerClaimView
+      claim={claim}
+      machine={props.machine}
+      onRetry={props.onRetry}
+      onClose={props.onClose}
+    />
   );
 }
 
@@ -533,14 +613,17 @@ export function ScreenViewerRun({
   machine: string;
   onClose: () => void;
 }) {
-  const [attempt, setAttempt] = useState(0);
+  const [attempt, setAttempt] = useState<{ count: number; takeOver?: string }>({ count: 0 });
   return (
     <ScreenViewerClaimed
-      key={attempt}
+      // Another machine is another view, with its own claim and its own check.
+      key={`${environmentId}:${attempt.count}`}
       environmentId={environmentId}
       machine={machine}
+      {...(attempt.takeOver === undefined ? {} : { takeOver: attempt.takeOver })}
       onClose={onClose}
-      onRetry={() => setAttempt((value) => value + 1)}
+      onRetry={() => setAttempt((prev) => ({ count: prev.count + 1 }))}
+      onTakeOver={(token) => setAttempt((prev) => ({ count: prev.count + 1, takeOver: token }))}
     />
   );
 }

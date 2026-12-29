@@ -256,6 +256,7 @@ const makeHarness = (
           )) as unknown as SqlClient.SqlClient),
     Layer.succeed(ProjectService.ProjectService, {
       getById: (pid: ProjectId) => Effect.succeed(Option.fromNullishOr(projects.get(pid))),
+      listShells: () => Effect.sync(() => [...projects.values()]),
       snapshot: Effect.sync(() => ({
         projects: [...projects.values()],
         updatedAt: "2026-11-14T00:00:00.000Z",

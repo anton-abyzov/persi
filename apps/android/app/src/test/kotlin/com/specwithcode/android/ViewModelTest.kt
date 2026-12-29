@@ -20,6 +20,7 @@ import com.specwithcode.android.ui.pairing.PairingViewModel
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.AppearancePreference
 import com.specwithcode.sync.ApprovalDecision
+import com.specwithcode.sync.CanonicalState
 import com.specwithcode.sync.ChatTarget
 import com.specwithcode.sync.FixtureEngine
 import com.specwithcode.sync.FixtureScenario
@@ -27,7 +28,6 @@ import com.specwithcode.sync.MachineStatus
 import com.specwithcode.sync.MachineSummary
 import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.RuntimeModeChoice
-import com.specwithcode.sync.ThreadActivity
 import com.specwithcode.sync.ThreadRef
 import com.specwithcode.sync.TranscriptRow.Kind
 import com.specwithcode.sync.UserMessageState
@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -98,6 +99,27 @@ class ViewModelTest {
         assertNull(vm.ui.value.error)
     }
 
+    /**
+     * As the iPhone router's `sendsInFlight`: a send is counted by the app, not the screen, so it
+     * still holds a Persi seat while another screen covers its chat, until a moment after it went out.
+     */
+    @Test fun aSendIsCountedByTheAppUntilAMomentAfterItWentOut() = runTest(dispatcher) {
+        val model = fixtureModel()
+        val sends = com.specwithcode.android.app.SendsInFlight()
+        val target = ChatTarget.Thread(release)
+        val vm = make(ChatViewModel::class) { ChatViewModel(model, target, sendsInFlight = sends) }
+        advanceUntilIdle()
+        vm.setDraft("Ship it")
+        advanceUntilIdle()
+        vm.send()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, sends.state.value[target])
+        advanceTimeBy(com.specwithcode.sync.PersiRouting.SEND_SETTLE_MILLIS / 2)
+        assertEquals(1, sends.state.value[target], "the send still holds while its reply can start")
+        advanceUntilIdle()
+        assertNull(sends.state.value[target])
+    }
+
     @Test fun approvingResolvesTheCard() = runTest(dispatcher) {
         val model = fixtureModel()
         val vm = make(ChatViewModel::class) { ChatViewModel(model, ChatTarget.Thread(release)) }
@@ -117,8 +139,9 @@ class ViewModelTest {
         val vm = make(ChatViewModel::class) { ChatViewModel(model, ChatTarget.Thread(release)) }
         advanceUntilIdle()
         assertTrue(vm.ui.value.showsStop)
-        assertTrue(vm.ui.value.canStop)
         vm.setDraft("Also update the changelog")
+        advanceUntilIdle()
+        assertFalse(vm.ui.value.showsStop, "Typing turns Stop back into Send, which queues")
         vm.send()
         advanceUntilIdle()
         val queued = vm.ui.value.chat.rows.last { it.kind is Kind.User }.kind as Kind.User
@@ -138,7 +161,10 @@ class ViewModelTest {
         advanceUntilIdle()
         assertNotNull(vm.ui.value.chat.sendBlockedReason)
         assertFalse(vm.ui.value.canSend)
-        assertEquals(vm.ui.value.chat.sendBlockedReason, vm.ui.value.notice)
+        assertFalse(vm.ui.value.canAttach)
+        // Typing stays on: the draft is kept and the reason shows above the field.
+        assertEquals("hello", vm.ui.value.draft)
+        assertNotNull(vm.ui.value.composerLine)
     }
 
     @Test fun pairingBuildsTheManualLink() = runTest(dispatcher) {
@@ -193,10 +219,10 @@ class ViewModelTest {
         val vm = make(PairingViewModel::class) { PairingViewModel({ l: String, e: String? -> model.engine.pair(l, e) }) }
         vm.connect()
         advanceUntilIdle()
-        assertEquals("Paste the pairing link from your computer.", vm.ui.value.error)
+        assertEquals("Paste the connection link from your computer.", vm.ui.value.error)
         vm.onScanned("https://bad.example/pair#token=ABCD2345EFGH")
         advanceUntilIdle()
-        assertTrue(vm.ui.value.error!!.startsWith("This pairing link didn't work"))
+        assertTrue(vm.ui.value.error!!.startsWith("This connection link didn't work"))
         assertNull(vm.ui.value.paired)
         vm.onScanned("studio://pair?pairingUrl=" + java.net.URLEncoder.encode("https://new-box.local:3773/pair#token=ABCD2345EFGH", "UTF-8"))
         advanceUntilIdle()
@@ -320,13 +346,16 @@ class ViewModelTest {
         assertNotNull(overview.aide)
         assertEquals(listOf("SpecWeave", "Verified Skill"), overview.pinned.map { it.project.title })
         val needs = model.threadsByProject.values.flatten().distinctBy { it.ref }
-            .count { it.activity == ThreadActivity.NeedsYou && !it.isResolved && !it.isUnknown }
+            .count { it.state == CanonicalState.NeedsYou }
         assertTrue(needs > 0)
         assertEquals(needs, overview.totalPending)
         assertEquals(overview.totalPending, overview.needsYou.size)
         assertTrue(overview.recent.none { it in overview.needsYou })
         val specweave = overview.pinned.first()
-        assertEquals(model.threads(specweave.project.ref).count { it.activity == ThreadActivity.NeedsYou && !it.isResolved }, specweave.pendingCount)
+        assertEquals(model.threads(specweave.project.ref).count { it.state == CanonicalState.NeedsYou }, specweave.pendingCount)
+        // The sample's failed threads are not counted: a failure alone is not Needs you.
+        assertTrue(model.threads(specweave.project.ref).any { it.state == CanonicalState.Failed })
+        assertTrue(overview.needsYou.none { it.state == CanonicalState.Failed })
         assertTrue(OverviewUi.from(fixtureModel(FixtureScenario.Empty).value).isEmpty)
     }
 
@@ -405,6 +434,21 @@ class ViewModelTest {
         app.handleDeepLink("specwithcode://thread/$studio/t-release")
         assertEquals(com.specwithcode.android.app.DeepLink.Thread(studio, "t-release"), app.pendingDeepLink.value)
         app.consumeDeepLink()
+        assertNull(app.pendingDeepLink.value)
+    }
+
+    /** A Talk link reaches navigation as a turn to start only from the launcher shortcut; from another app it waits for a tap. */
+    @Test fun aTalkLinkStartsATurnOnlyFromTheLauncherShortcut() = runTest(dispatcher) {
+        val settings = InMemorySettingsStore()
+        val holder = AppSessionHolder(settings, scopeFactory = { kotlinx.coroutines.CoroutineScope(dispatcher) }, fixtureDelays = false)
+        val app = make(AppViewModel::class) { AppViewModel(holder, settings, ConnectSignInUnavailable(), io = dispatcher) }
+        app.handleDeepLink("specwithcode://talk")
+        assertEquals(com.specwithcode.android.app.DeepLink.TalkReady, app.pendingDeepLink.value)
+        app.consumeDeepLink()
+        app.handleDeepLink("specwithcode://talk", fromShortcut = true)
+        assertEquals(com.specwithcode.android.app.DeepLink.Talk, app.pendingDeepLink.value)
+        app.consumeDeepLink()
+        app.handleDeepLink("specwithcode://talk", fromBrowser = true)
         assertNull(app.pendingDeepLink.value)
     }
 }

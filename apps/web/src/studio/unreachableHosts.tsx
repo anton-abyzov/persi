@@ -32,7 +32,7 @@ export const UnreachableHostsContext = createContext<ReadonlySet<string>>(NONE);
 export const MachineReachContext = createContext<MachineReachStates>(NO_STATES);
 /**
  * Saved machines whose address the primary fleet says now answers as a
- * different SpecWithCode. Empty without the fleet (a viewer that cannot read
+ * different Persi. Empty without the fleet (a viewer that cannot read
  * it), so every word stays as the reach state alone says.
  */
 export const IdentityMismatchContext = createContext<ReadonlySet<string>>(NONE);
@@ -40,7 +40,7 @@ export const IdentityMismatchContext = createContext<ReadonlySet<string>>(NONE);
 export const FleetReachableContext = createContext<ReadonlySet<string>>(NONE);
 /**
  * Why each saved machine would be out of reach beyond its reach state: this
- * window needs a SpecWithCode Connect sign-in for it, or this machine's server
+ * window needs a Persi Connect sign-in for it, or this machine's server
  * still reaches it. Words use a note only while the machine is down.
  */
 export const HostDownNoteContext = createContext<ReadonlyMap<string, HostDownNote>>(NO_NOTES);
@@ -48,7 +48,7 @@ export const HostDownNoteContext = createContext<ReadonlyMap<string, HostDownNot
 export function UnreachableHostsProvider({ children }: { children: ReactNode }) {
   const unreachable = useUnreachableEnvironmentIds();
   const states = useMachineReachStates();
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   // The same list the shell already reads for automatic connects; kept stable between reads.
   const fleet = usePrimaryFleetSnapshot(usePrimaryEnvironmentId());
   const mismatched = useMemo(() => identityMismatchedEnvironmentIds(fleet), [fleet]);
@@ -66,7 +66,12 @@ export function UnreachableHostsProvider({ children }: { children: ReactNode }) 
     return next.size === 0 ? NO_NOTES : next;
   }, [reachable, environments]);
   // Mounted for the whole shell, so it sees every machine leave "connected".
-  useEffect(() => recordMachinePhases(environments), [environments]);
+  useEffect(() => {
+    recordMachinePhases(environments);
+    // A machine that stays connected publishes nothing new, and its time must not grow old.
+    const timer = setInterval(() => recordMachinePhases(environments), 60_000);
+    return () => clearInterval(timer);
+  }, [environments]);
   return (
     <UnreachableHostsContext.Provider value={unreachable}>
       <MachineReachContext.Provider value={states}>
@@ -106,12 +111,12 @@ export function useFleetReachableHosts(): ReadonlySet<string> {
   return useContext(FleetReachableContext);
 }
 
-/** Saved machines whose address now answers as a different SpecWithCode. */
+/** Saved machines whose address now answers as a different Persi. */
 export function useIdentityMismatchedHosts(): ReadonlySet<string> {
   return useContext(IdentityMismatchContext);
 }
 
-/** Whether the fleet says this machine's address now answers as a different SpecWithCode. */
+/** Whether the fleet says this machine's address now answers as a different Persi. */
 export function useHostIdentityMismatch(environmentId: string | null | undefined): boolean {
   const mismatched = useContext(IdentityMismatchContext);
   return environmentId ? mismatched.has(environmentId) : false;

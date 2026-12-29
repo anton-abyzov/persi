@@ -5,7 +5,7 @@
  * The address that worked is remembered for a few minutes.
  *
  * Credentials (rule R1): a management or MCP token is sent over a
- * SpecWithCode Connect address only when it is bound to this machine's fleet
+ * Persi Connect address only when it is bound to this machine's fleet
  * proof key, and then only as `DPoP <token>` with a fresh proof per request.
  * An unbound token goes over the tailnet as a plain bearer, as it always has,
  * and never over Connect.
@@ -25,6 +25,7 @@ import {
 import { checkIdentity, FleetError, type FleetFetch, type FleetTarget } from "../studioFleet.ts";
 import { readMachineTeamRules } from "../teamRules/TeamRules.ts";
 import { type FleetOrigin, parseFleetOrigin } from "./fleetOrigin.ts";
+import { readFleetWorkFallback } from "./fleetWorkFallback.ts";
 import {
   type FleetProofKey,
   FleetProofKeyError,
@@ -57,6 +58,7 @@ export interface FleetAddressBook {
 export interface FleetPeerRules {
   readonly teamRules?: TeamRulesPeerRules;
   readonly carried: boolean;
+  readonly singleHopWorkers?: boolean;
   /** It keeps a review thread's reviewer lock (`handoffReviewLock`); absent or false: never sent one. */
   readonly reviewLock?: boolean;
 }
@@ -105,6 +107,12 @@ export interface FleetLink {
   readonly book: FleetAddressBook;
   readonly now?: () => number;
   readonly connectOnly?: boolean;
+  /**
+   * The Tailscale address saved for work calls to a machine added over Persi
+   * alone (`fleetWorkFallback.ts`). It is not one of the machine's addresses:
+   * only a caller that passes it to `reachFleetMachine` ever uses it.
+   */
+  readonly workFallback?: (target: Reachable) => Promise<string | undefined>;
   /** The rules this machine runs under. Tests provide another value. */
   readonly teamRules?: () => TeamRulesState;
 }
@@ -141,6 +149,7 @@ export function makeFleetLink(input: {
   return {
     fetch: input.fetch,
     book: input.book ?? makeFleetAddressBook(),
+    workFallback: (target) => readFleetWorkFallback(input.baseDir, target),
     proofKey: async () => {
       if (found !== undefined) return found;
       const key = await readFleetProofKey(input.baseDir).catch((error: unknown) => {
@@ -183,6 +192,78 @@ export const fleetMachineKey = (target: Pick<FleetTarget, "environmentId">) =>
   String(target.environmentId);
 const machineKeyOf = fleetMachineKey;
 
+type DiscoveryProbe =
+  | { readonly pending: Promise<FleetReached> }
+  | { readonly failedAt: number; readonly delayMs: number };
+
+const discovery = new WeakMap<FleetLink | FleetFetch, Map<string, DiscoveryProbe>>();
+
+/**
+ * Windows poll the same fleet every ten seconds. Share only their uncredentialed
+ * probes. Direct operations still use reachFleetMachine, so they can reconnect
+ * immediately and a fresh identity supersedes a failed poll.
+ */
+export async function discoverFleetMachine(
+  value: FleetLink | FleetFetch,
+  target: Reachable,
+): Promise<FleetReached> {
+  const link = toFleetLink(value);
+  const now = link.now ?? Date.now;
+  let probes = discovery.get(value);
+  if (!probes) {
+    probes = new Map();
+    discovery.set(value, probes);
+  }
+  const machine = machineKeyOf(target);
+  const connectOff = teamRulesReachOff(linkRules(link), "connect");
+  const key = JSON.stringify([
+    machine,
+    target.url,
+    target.connectUrl,
+    link.connectOnly,
+    connectOff,
+  ]);
+  const previous = probes.get(key);
+  if (previous && "pending" in previous) return previous.pending;
+  if (previous) {
+    const at = now();
+    const elapsed = at - previous.failedAt;
+    if (elapsed >= 0 && elapsed < previous.delayMs) {
+      const recovered = fleetAddresses(target).some(
+        ({ origin, transport }) =>
+          (transport === "connect" ? !connectOff : !link.connectOnly) &&
+          link.book.identityFresh(machine, origin, at),
+      );
+      if (!recovered) throw new FleetError("unreachable");
+    }
+  }
+
+  // The fleet holds at most 16 machines. Bound old entries across edits.
+  if (!previous && probes.size >= 32) {
+    for (const [route, probe] of probes) {
+      if ("failedAt" in probe) {
+        probes.delete(route);
+        break;
+      }
+    }
+  }
+  const pending = reachFleetMachine(link, target);
+  probes.set(key, { pending });
+  try {
+    const reached = await pending;
+    probes.delete(key);
+    return reached;
+  } catch (error) {
+    if (error instanceof FleetError && error.kind === "unreachable") {
+      probes.set(key, {
+        failedAt: now(),
+        delayMs: previous ? Math.min(previous.delayMs * 2, 60_000) : 15_000,
+      });
+    } else probes.delete(key);
+    throw error;
+  }
+}
+
 /** Why `token` may not be used on `address`, or null when it may. */
 async function tokenRefusal(
   link: FleetLink,
@@ -199,12 +280,17 @@ async function tokenRefusal(
  * The first address that answers as `target`: the one that last worked (while
  * fresh), then the configured order (Connect first). With `token`, only
  * addresses that token may be sent to are tried, so an unbound token never
- * leads to a Connect address being contacted at all.
+ * leads to a Connect address being contacted at all. `workFallback` is tried
+ * after them, and only for a token bound to this machine's key.
  */
 export async function reachFleetMachine(
   value: FleetLink | FleetFetch,
   target: Reachable,
-  options: { readonly token?: string; readonly exclude?: ReadonlySet<string> } = {},
+  options: {
+    readonly token?: string;
+    readonly exclude?: ReadonlySet<string>;
+    readonly workFallback?: string | undefined;
+  } = {},
 ): Promise<FleetReached> {
   const link = toFleetLink(value);
   const now = (link.now ?? Date.now)();
@@ -223,7 +309,18 @@ export async function reachFleetMachine(
   const connectOff = teamRulesReachOff(connectRules, "connect");
   if (options.token !== undefined && link.connectOnly && connectOff)
     throw new FleetError("team-rules", teamRulesReachRefusal(connectRules, "connect")?.message);
-  const configured = fleetAddresses(target).filter(
+  // A rule that turns Connect off stops work to a machine added over Connect; so it stays.
+  const fallback =
+    !connectOff &&
+    options.workFallback !== undefined &&
+    options.token !== undefined &&
+    tokenProofThumbprint(options.token) !== undefined
+      ? parseFleetOrigin(options.workFallback)
+      : null;
+  const configured = [
+    ...fleetAddresses(target),
+    ...(fallback?.transport === "tailnet" ? [fallback] : []),
+  ].filter(
     (address) =>
       !options.exclude?.has(address.origin) &&
       (!link.connectOnly || address.transport === "connect") &&
@@ -262,6 +359,7 @@ export async function reachFleetMachine(
       machineName = descriptor.label;
       peerRules = {
         ...(descriptor.teamRules === undefined ? {} : { teamRules: descriptor.teamRules }),
+        ...(descriptor.capabilities.singleHopWorkers === true ? { singleHopWorkers: true } : {}),
         carried: descriptor.capabilities.teamRulesCarried === true,
         reviewLock: descriptor.capabilities.handoffReviewLock === true,
       };

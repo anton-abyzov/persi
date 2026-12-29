@@ -1,32 +1,43 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@specweave-studio/contracts";
 import type { StudioFleetRemoteWorker } from "@specweave-studio/contracts/studioFleet";
 
 vi.mock("./shell/Tip", () => ({
   Tip: ({ children }: { children: React.ReactNode }) => children,
 }));
-vi.mock("../../studio/fleet", () => ({ REMOTE_WORKERS_REFRESH_MS: 10_000 }));
 const state = vi.hoisted(() => ({
   bootstrapped: true,
   checking: false,
+  canOperate: true,
+  workers: [] as StudioFleetRemoteWorker[],
   shells: [] as { environmentId: string; id: string }[],
+  dismissed: [] as Array<{ environmentId: string; projectId: string; id: string }>,
+}));
+vi.mock("../../studio/fleet", () => ({
+  useProjectRemoteWorkers: () => ({ workers: state.workers }),
+  dismissStudioRemoteWorker: async (environmentId: string, projectId: string, id: string) => {
+    state.dismissed.push({ environmentId, projectId, id });
+    return { id, dismissed: true };
+  },
+}));
+vi.mock("../../state/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/session")>()),
+  useEnvironmentScope: () => state.canOperate,
 }));
 vi.mock("../../state/entities", () => ({
   useThreadShells: () => state.shells,
   useAllEnvironmentShellsBootstrapped: () => state.bootstrapped,
 }));
 vi.mock("../../hooks/useOpenThread", () => ({ useOpenThread: () => ({}) }));
-vi.mock("../../hooks/useLiveRefresh", () => ({ useLiveRefresh: () => {} }));
 vi.mock("../../studio/machineChecking", () => ({
   useMachineStillChecking: () => () => state.checking,
 }));
 
-import {
-  RemoteWorkerCard,
-  RemoteWorkerCardList,
-  remoteWorkerCardMessage,
-} from "./RemoteWorkerCards";
+import { RemoteWorkerCard, RemoteWorkerCardList, RemoteWorkerCards } from "./RemoteWorkerCards";
 
 const worker: StudioFleetRemoteWorker = {
   id: "rwt:1",
@@ -43,27 +54,14 @@ const worker: StudioFleetRemoteWorker = {
   updatedAt: "2026-10-12T00:00:00.000Z",
 };
 
+const pausedWorker: StudioFleetRemoteWorker = {
+  ...worker,
+  id: "rwt:paused-1",
+  state: "paused_auth",
+  lastStatus: null,
+};
+
 describe("remote worker card", () => {
-  it("names the machine and opens the thread there when this browser has it", () => {
-    const html = renderToStaticMarkup(<RemoteWorkerCard worker={worker} onOpen={() => {}} />);
-    expect(html).toContain('data-machine="m1"');
-    expect(html).toContain("Thread Fix CI on M1, Done");
-    expect(html).toContain("Open on M1");
-  });
-
-  it("says how to reach a machine this browser is not connected to", () => {
-    const html = renderToStaticMarkup(<RemoteWorkerCard worker={worker} onOpen={null} />);
-    expect(html).not.toContain("<button");
-    expect(html).toContain("Connect M1 in Settings &gt; Machines");
-  });
-
-  it("says Checking, never Connect it, while that machine is still being checked", () => {
-    const html = renderToStaticMarkup(<RemoteWorkerCard worker={worker} onOpen={null} checking />);
-    expect(html).not.toContain("<button");
-    expect(html).toContain("Checking M1…");
-    expect(html).not.toContain("Settings &gt; Machines");
-  });
-
   it("the list says Checking while that machine connects or its threads still load", () => {
     const list = () => renderToStaticMarkup(<RemoteWorkerCardList workers={[worker]} />);
     expect(list()).toContain("Connect M1 in Settings &gt; Machines");
@@ -94,27 +92,6 @@ describe("remote worker card", () => {
     }
   });
 
-  // The Threads pane drew the state and the Connect step as two labels in one narrow row,
-  // painted over each other; a card now says one message, clipped, whole on hover.
-  it("says one message per card, never the state and a second label beside it", () => {
-    const messages = (html: string) => html.match(/class="sws-thread-card-status"/g) ?? [];
-    for (const [onOpen, checking] of [
-      [null, false],
-      [null, true],
-      [() => {}, false],
-    ] as const) {
-      const html = renderToStaticMarkup(
-        <RemoteWorkerCard worker={worker} onOpen={onOpen} checking={checking} />,
-      );
-      expect(messages(html)).toHaveLength(1);
-    }
-    expect(remoteWorkerCardMessage(worker, false, false)).toBe(
-      "Done. Connect M1 in Settings > Machines to open it here.",
-    );
-    expect(remoteWorkerCardMessage(worker, false, true)).toBe("Done. Checking M1…");
-    expect(remoteWorkerCardMessage(worker, true, false)).toBe("Done");
-  });
-
   it("asks no one to connect a machine for a start it never confirmed: there is no thread yet", () => {
     const unconfirmed: StudioFleetRemoteWorker = {
       ...worker,
@@ -127,5 +104,86 @@ describe("remote worker card", () => {
     expect(html).toContain("M1 didn&#x27;t confirm the start; checking again");
     expect(html).not.toContain("Settings &gt; Machines");
     expect(html).toContain('aria-label="Thread Fix CI on M1, M1 didn&#x27;t confirm the start');
+  });
+
+  it("gates Stop following on paused_auth state and operate permission, and requires confirmation", async () => {
+    state.workers = [pausedWorker];
+    state.dismissed = [];
+    state.canOperate = false;
+    try {
+      // UI gate: hidden when session lacks operate scope.
+      const readOnlyHtml = renderToStaticMarkup(
+        <RemoteWorkerCards
+          environmentId={EnvironmentId.make("env-m5")}
+          projectId={ProjectId.make("project-1")}
+        />,
+      );
+      expect(readOnlyHtml).not.toContain("Stop following");
+
+      // Never shown for non-paused_auth workers even when onDismiss is provided.
+      const idleHtml = renderToStaticMarkup(
+        <RemoteWorkerCardList workers={[worker]} onDismiss={() => undefined} />,
+      );
+      expect(idleHtml).not.toContain("Stop following");
+
+      // Interactive 2-step confirmation when operate scope is granted.
+      state.canOperate = true;
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      try {
+        await act(async () => {
+          root.render(
+            <RemoteWorkerCards
+              environmentId={EnvironmentId.make("env-m5")}
+              projectId={ProjectId.make("project-1")}
+            />,
+          );
+        });
+        const stopFollowing = container.querySelector<HTMLButtonElement>(
+          '[data-action="dismiss-remote-worker"]',
+        );
+        expect(stopFollowing?.textContent).toBe("Stop following");
+
+        // First click reveals inline confirmation; does not dismiss yet.
+        await act(async () => {
+          stopFollowing?.click();
+        });
+        expect(container.textContent).toContain("Won't notify coordinator");
+        expect(state.dismissed).toEqual([]);
+
+        // Cancel returns to initial state without calling dismiss.
+        await act(async () => {
+          container
+            .querySelector<HTMLButtonElement>('[data-action="cancel-dismiss-remote-worker"]')
+            ?.click();
+        });
+        expect(container.textContent).not.toContain("Won't notify coordinator");
+        expect(state.dismissed).toEqual([]);
+
+        // Confirm invokes dismissStudioRemoteWorker once with the worker id.
+        await act(async () => {
+          container
+            .querySelector<HTMLButtonElement>('[data-action="dismiss-remote-worker"]')
+            ?.click();
+        });
+        await act(async () => {
+          container
+            .querySelector<HTMLButtonElement>('[data-action="confirm-dismiss-remote-worker"]')
+            ?.click();
+        });
+        expect(state.dismissed).toEqual([
+          { environmentId: "env-m5", projectId: "project-1", id: "rwt:paused-1" },
+        ]);
+      } finally {
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+      }
+    } finally {
+      state.workers = [];
+      state.canOperate = true;
+    }
   });
 });

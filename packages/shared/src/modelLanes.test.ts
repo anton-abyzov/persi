@@ -13,11 +13,10 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   classifyLane,
   classifyLaneByRules,
-  describePreference,
   learnedPreferenceBillingBlock,
   preferenceMatch,
   resolveLaneRouting,
-  suggestPreferenceKeywords,
+  unlistedModelReason,
   withLearnedPreference,
 } from "./modelLanes.ts";
 import { classifyTask } from "./taskRouting.ts";
@@ -175,27 +174,48 @@ describe("classifyLaneByRules", () => {
     const text = "Translate the creative brief into Spanish";
     expect(classifyLaneByRules({ text }, classifyTask({ text })).lane).toBe("routine");
   });
+
+  it("routes 3D, shader, motion-guide and physics simulation work to the complex lane", () => {
+    for (const text of [
+      "Build a C++ Metal motion guide for a 25-second trailer",
+      "Build a C++ Metal motion-guide for a 25-second trailer",
+      "Build a grey box animatic for the launch video",
+      "Build a 3D rendering pipeline in OpenGL",
+      "Write a Metal compute shader for a 3D model",
+      "Port the WebGL2 renderer to DirectX and D3D12",
+      "Write a custom WGSL shader and Three.js physics simulation, then run the tests",
+      "Build a Blender 3D scene for the product reveal",
+      "Build an Unreal rendering pipeline for the launch reel",
+    ]) {
+      const result = classifyLaneByRules({ text }, classifyTask({ text }));
+      expect(result.lane).toBe("complex");
+      expect(
+        result.signals.some(
+          (signal) => signal === "3D or motion guide" || signal === "GPU or shaders",
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("keeps routine 3D-tool chores, non-3D UI tasks and plain 2D storyboard drafts in the routine lane", () => {
+    for (const text of [
+      "Fix a typo in the Blender README",
+      "Bump the Three.js dependency version",
+      "Translate the Blender tutorial into Spanish",
+      "Translate the motion guide into Spanish",
+      "Translate the motion-guide into Spanish",
+      "Add a Blender export button to the toolbar",
+      "Add a dark mode toggle on the Three.js demo page",
+      "Write unit tests for the shader cache",
+      "Set up greybox fuzzing for the parser",
+      "First draft of the explainer animation storyboard",
+    ]) {
+      expect(classifyLaneByRules({ text }, classifyTask({ text })).lane).toBe("routine");
+    }
+  });
 });
 
 describe("classifyLane", () => {
-  it("takes the caller's hint over everything", () => {
-    expect(classifyLane({ task: { text: "Fix the typo" }, hint: "complex" })).toMatchObject({
-      lane: "complex",
-      source: "hint",
-    });
-  });
-
-  it("uses a learned lane rule before the rules", () => {
-    const learned = preference({
-      id: "lane-video",
-      keywords: ["promo video"],
-      action: { kind: "lane", lane: "complex" },
-    });
-    expect(
-      classifyLane({ task: { text: "Cut a promo video from the demo" }, preferences: [learned] }),
-    ).toMatchObject({ lane: "complex", source: "learned", preferenceId: "lane-video" });
-  });
-
   it("uses the decision model's lane after a hint and a learned rule, before the rules", () => {
     const decision = { lane: "complex" as const, probability: 0.86 };
     expect(classifyLane({ task: { text: "Update the changelog" }, decision })).toMatchObject({
@@ -252,8 +272,46 @@ describe("resolveLaneRouting", () => {
     const complex = route("Design a new architecture for offline sync from scratch");
     expect(complex).toMatchObject({ lane: "complex", moved: true, selection: sol });
     expect(complex?.escalation).toEqual(fable);
+    const graphics = route("Build a C++ Metal motion guide for a 25-second trailer");
+    expect(graphics).toMatchObject({ lane: "complex", moved: true, selection: sol });
     const routine = route("Update the changelog for 1.0.73");
     expect(routine).toMatchObject({ lane: "routine", moved: true, selection: copilotOpus });
+  });
+
+  it("selects GPT-6.3 Astra on an Astra-first complex track while keeping motion-guide translation routine", () => {
+    const codexWithAstra63 = provider("codex", "codex", [
+      ...codex.models,
+      model("gpt-6.3-astra", "GPT-6.3 Astra"),
+    ]);
+    const astra63 = sel("codex", "gpt-6.3-astra");
+    const astraFirstLanes: ModelLanes = {
+      complex: [astra63, fable],
+      routine: [copilotOpus, opus],
+    };
+    const providersWithAstra63 = [claude, codexWithAstra63, copilot, gemini];
+    for (const text of [
+      "Build a C++ Metal motion guide for a 25-second trailer",
+      "Build a C++ Metal motion-guide for a 25-second trailer",
+    ]) {
+      const decision = route(text, {
+        lanes: astraFirstLanes,
+        providers: providersWithAstra63,
+        baseline: copilotOpus,
+      });
+      expect(decision).toMatchObject({ lane: "complex", moved: true, selection: astra63 });
+      expect(decision?.escalation).toEqual(fable);
+    }
+    for (const text of [
+      "Translate the motion guide into Spanish",
+      "Translate the motion-guide into Spanish",
+    ]) {
+      const decision = route(text, {
+        lanes: astraFirstLanes,
+        providers: providersWithAstra63,
+        baseline: astra63,
+      });
+      expect(decision).toMatchObject({ lane: "routine", moved: true, selection: copilotOpus });
+    }
   });
 
   it("routes on the decision model's lane and says so", () => {
@@ -406,6 +464,20 @@ describe("resolveLaneRouting", () => {
     });
     const off = { ...opus, options: [{ id: "ultracode", value: false }] };
     expect(route("Fix the typo", { ...over, baseline: off })?.selection).toEqual(off);
+    // The launch's explicit switch survives a move, but unrelated options do not.
+    const movedOff = { ...sonnet, options: [thinking, ...off.options] };
+    expect(route("Fix the typo", { ...over, baseline: movedOff })?.selection).toEqual(off);
+    const movedOn = { ...sonnet, options: [on] };
+    expect(
+      route("Fix the typo", {
+        ...over,
+        baseline: movedOn,
+        lanes: { complex: [], routine: [opus] },
+      })?.selection,
+    ).toEqual({ ...opus, options: [on] });
+    expect(route("Fix the typo", { lanes: over.lanes, baseline: movedOff })?.selection).toEqual(
+      opus,
+    );
     // Moved onto the entry: its options go along whole.
     expect(route("Fix the typo", over)).toMatchObject({
       moved: true,
@@ -442,14 +514,6 @@ describe("resolveLaneRouting", () => {
 });
 
 describe("preference helpers", () => {
-  it("suggests topic words from a title", () => {
-    expect(suggestPreferenceKeywords("Translate the onboarding copy into German")).toEqual([
-      "translate",
-      "onboarding",
-      "copy",
-    ]);
-  });
-
   it("replaces a rule with the same match and keeps the newest within the limit", () => {
     const first = preference({ id: "a", keywords: ["video"] });
     const second = preference({
@@ -462,12 +526,6 @@ describe("preference helpers", () => {
       preference({ id: `r${index}`, keywords: [`k${index}`] }),
     );
     expect(withLearnedPreference(many, first, 3).map((rule) => rule.id)).toEqual(["r1", "r2", "a"]);
-  });
-
-  it("describes a rule in words", () => {
-    expect(describePreference(preference({ keywords: ["translate"] }), providers)).toBe(
-      '"translate": use claudeAgent · Claude Sonnet 5.5',
-    );
   });
 });
 
@@ -736,5 +794,131 @@ describe("spending quota about to reset unused", () => {
       ],
     });
     expect(decision?.selection).toEqual(sol);
+  });
+});
+
+describe("unlistedModelReason", () => {
+  it("reports a CLI update gap instead of account entitlements when the CLI is behind latest", () => {
+    expect(
+      unlistedModelReason({
+        version: "0.172.0",
+        versionAdvisory: {
+          status: "behind_latest",
+          currentVersion: "0.172.0",
+          latestVersion: "0.177.1",
+          updateCommand: "npm install -g @openai/codex@latest",
+          canUpdate: true,
+          canInstallVersion: true,
+          checkedAt: "2026-12-11T20:00:00.000Z",
+          message: null,
+        },
+      }),
+    ).toBe("not listed by installed CLI v0.172.0 (update to v0.177.1)");
+
+    expect(
+      unlistedModelReason({
+        version: "0.177.1",
+        versionAdvisory: {
+          status: "current",
+          currentVersion: "0.177.1",
+          latestVersion: "0.177.1",
+          updateCommand: null,
+          canUpdate: false,
+          canInstallVersion: false,
+          checkedAt: "2026-12-11T20:00:00.000Z",
+          message: null,
+        },
+      }),
+    ).toBe("not offered by this account");
+  });
+});
+
+describe("an empty Complex track on Tracks (1934)", () => {
+  const full = (text: string, over: Partial<Parameters<typeof resolveLaneRouting>[0]> = {}) =>
+    resolveLaneRouting({
+      lanes,
+      preferences: [],
+      task: { text },
+      classification: classifyTask({ text }),
+      baseline: astra,
+      providers,
+      nowMs: now,
+      policy,
+      switchAtPercent: 95,
+      ...over,
+    });
+  const hard = "Design a new architecture for offline sync from scratch";
+  const emptied: ModelLanes = { complex: [], routine: lanes.routine, complexEmpty: true };
+
+  it("has nothing to say about it by default, as before", () => {
+    expect(full(hard, { lanes: emptied })).toBeNull();
+  });
+
+  it("is a miss that names the lane and the cause when asked to decide", () => {
+    const result = full(hard, { lanes: emptied, emptyComplexDecides: true });
+    expect(result).toMatchObject({
+      found: false,
+      emptyLane: true,
+      missReason: "the Complex track has no models",
+      decision: { lane: "complex", moved: false, selection: astra },
+    });
+    expect(result?.decision.reason).toContain("the Complex track has no models");
+  });
+
+  it("says no Complex model is installed when the built-in order fits to nothing here", () => {
+    expect(
+      full(hard, { lanes: { complex: [], routine: lanes.routine }, emptyComplexDecides: true }),
+    ).toMatchObject({
+      found: false,
+      emptyLane: true,
+      missReason: "no Complex model is installed here",
+    });
+  });
+
+  it("names the skipped entries when Complex has entries and none can run", () => {
+    const result = full(hard, {
+      lanes: { complex: [sel("claudeAgent", "claude-fable-9")], routine: lanes.routine },
+      emptyComplexDecides: true,
+    });
+    expect(result?.found).toBe(false);
+    expect(result?.emptyLane).toBeUndefined();
+    expect(result?.missReason).toContain("claude-fable-9: not offered by this account");
+  });
+
+  it("leaves routine work alone: an empty Daily list still has nothing to say", () => {
+    expect(
+      full("Update the changelog for 1.0.73", {
+        lanes: { ...emptied, routine: [] },
+        emptyComplexDecides: true,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("a learned preference saved with Claude Fast (2006)", () => {
+  it("picks the model without the credit-billed switch, moved or not", () => {
+    const fast = { id: "fastMode", value: true };
+    const fastClaude = {
+      ...claude,
+      models: claude.models.map((entry) => ({
+        ...entry,
+        capabilities: {
+          optionDescriptors: [{ id: "fastMode", label: "Fast Mode", type: "boolean" as const }],
+        },
+      })),
+    };
+    const learned = preference({
+      keywords: ["changelog"],
+      action: { kind: "prefer", model: { ...sonnet, options: [fast] } },
+    });
+    for (const baseline of [astra, sonnet]) {
+      const decision = route("Update the changelog", {
+        baseline,
+        preferences: [learned],
+        providers: [fastClaude, codex, copilot, gemini],
+      });
+      expect(decision?.selection.model).toBe(sonnet.model);
+      expect(decision?.selection.options ?? []).not.toContainEqual(fast);
+    }
   });
 });

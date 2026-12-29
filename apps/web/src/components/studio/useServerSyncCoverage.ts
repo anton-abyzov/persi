@@ -17,7 +17,7 @@ import {
 export function useServerSyncCoverage(): (
   pairs: ReadonlyArray<ServerSyncPair>,
 ) => Promise<ServerCoverage> {
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   const syncStatus = useAtomCommand(projectLink.syncStatus, { reportFailure: false });
   return useCallback(
     (pairs: ReadonlyArray<ServerSyncPair>) => {

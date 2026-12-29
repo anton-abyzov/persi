@@ -6,6 +6,8 @@
 import type { PullRequestState } from "@specweave-studio/contracts";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 
+import { sameInOrder } from "./threadRows";
+
 export const PROJECT_PANE_TABS = [
   "threads",
   // Designs sit in Artifacts with every other kind; `designs` in a link or a saved tab means it.
@@ -22,7 +24,7 @@ export function projectPaneTabOf(value: unknown): ProjectPaneTab | null {
   if (value === "designs") return "artifacts";
   return PROJECT_PANE_TABS.find((tab) => tab === value) ?? null;
 }
-export const PROJECT_PANE_TAB_LABELS: Record<ProjectPaneTab, string> = {
+const PROJECT_PANE_TAB_LABELS: Record<ProjectPaneTab, string> = {
   threads: "Threads",
   artifacts: "Artifacts",
   // SpecWeave increments by state; only projects that use SpecWeave show it.
@@ -32,6 +34,13 @@ export const PROJECT_PANE_TAB_LABELS: Record<ProjectPaneTab, string> = {
   // The tab keeps its id; routines also run only when asked, so it is not "Scheduled".
   scheduled: "Routines",
 };
+/**
+ * A tab's name. The personal assistant's routines read as an agenda (due today, this
+ * week, later), so its tab says Agenda; the tab id stays `scheduled`.
+ */
+export function projectPaneTabLabel(tab: ProjectPaneTab, personal?: boolean | undefined): string {
+  return personal && tab === "scheduled" ? "Agenda" : PROJECT_PANE_TAB_LABELS[tab];
+}
 
 /* Library ------------------------------------------------------------------ */
 
@@ -231,6 +240,40 @@ export function collectProjectPullRequests(
       const machines = machinesByKey.get(pullRequest.key);
       return machines ? { ...pullRequest, machines: [...machines].toSorted() } : pullRequest;
     });
+}
+
+/**
+ * True when collectProjectPullRequests gives the same list for both: it compares
+ * every thread field that function reads, so keep the two together.
+ */
+export function samePullRequestThreads(
+  kept: readonly EnvironmentThreadShell[],
+  next: readonly EnvironmentThreadShell[],
+): boolean {
+  return sameInOrder(
+    kept,
+    next,
+    (thread, other) =>
+      thread.id === other.id &&
+      thread.environmentId === other.environmentId &&
+      thread.title === other.title &&
+      thread.deletedAt === other.deletedAt &&
+      sameInOrder(
+        thread.pullRequests ?? [],
+        other.pullRequests ?? [],
+        (link, moved) =>
+          link.host === moved.host &&
+          link.repository === moved.repository &&
+          link.number === moved.number &&
+          link.url === moved.url &&
+          link.source === moved.source &&
+          link.linkedAt === moved.linkedAt &&
+          link.snapshot?.state === moved.snapshot?.state &&
+          link.snapshot?.isDraft === moved.snapshot?.isDraft &&
+          link.snapshot?.title === moved.snapshot?.title &&
+          link.snapshot?.updatedAt === moved.snapshot?.updatedAt,
+      ),
+  );
 }
 
 export function openPullRequestCount(pullRequests: readonly ProjectPullRequest[]): number {

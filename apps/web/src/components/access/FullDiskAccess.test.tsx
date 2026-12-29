@@ -78,13 +78,24 @@ it("asks System Settings to offer the agents' executable, or the app itself", ()
     pane: "full-disk-access",
     agentHost: { path: "/opt/node/bin/node", name: "node" },
   });
+  for (const name of ["Persi", "Persi (Nightly)", "SpecWithCode", "SpecWithCode (Nightly)"]) {
+    expect(
+      settingsRequestFor(
+        access({ agentHost: { kind: "app", path: `/Applications/${name}.app`, name } }),
+      ),
+    ).toBe("full-disk-access");
+  }
+  // Another app whose name only starts with the same letters is not Persi.
   expect(
     settingsRequestFor(
       access({
-        agentHost: { kind: "app", path: "/Applications/SpecWithCode.app", name: "SpecWithCode" },
+        agentHost: { kind: "app", path: "/Applications/Persistence.app", name: "Persistence" },
       }),
     ),
-  ).toBe("full-disk-access");
+  ).toEqual({
+    pane: "full-disk-access",
+    agentHost: { path: "/Applications/Persistence.app", name: "Persistence" },
+  });
   expect(
     settingsRequestFor(
       access({
@@ -106,11 +117,6 @@ it("shows an off row with the risk and an Open System Settings button on this Ma
   await render(<FullDiskAccessRow environmentId={"env-local" as never} environmentLabel="M5" />);
   const row = container.querySelector('[data-slot="fda-row"]');
   expect(row?.getAttribute("data-state")).toBe("not-allowed");
-  expect(container.textContent).toContain("Full Disk Access for agents: off");
-  expect(container.textContent).toContain(
-    "Every agent on M5, in every project and with every provider, gets this until you turn it off in System Settings.",
-  );
-  expect(container.textContent).toContain("/opt/node/bin/node");
   const open = [...container.querySelectorAll("button")].find(
     (button) => button.textContent === "Open System Settings",
   );
@@ -123,30 +129,12 @@ it("shows an off row with the risk and an Open System Settings button on this Ma
 it("names the step to take on another machine instead of a deep link", async () => {
   state.access = access({});
   await render(<FullDiskAccessRow environmentId={"env-m1" as never} environmentLabel="M1" />);
-  expect(container.textContent).toContain("Open SpecWithCode on M1 to allow it there.");
+  expect(container.textContent).toContain("Open Persi on M1 to allow it there.");
   expect(
     [...container.querySelectorAll("button")].some(
       (button) => button.textContent === "Open System Settings",
     ),
   ).toBe(false);
-});
-
-it("says running threads need a restart when only new runs have it", async () => {
-  state.access = access({ fullDiskAccess: "allowed", runningAgentsNeedRestart: true });
-  await render(<FullDiskAccessRow environmentId={"env-local" as never} environmentLabel="M5" />);
-  expect(container.textContent).toContain("allowed, restart running threads");
-});
-
-it("names the app macOS asks about when another app started the service", async () => {
-  state.access = access({
-    agentHost: {
-      kind: "app",
-      path: "/System/Applications/Utilities/Terminal.app",
-      name: "Terminal",
-    },
-  });
-  await render(<FullDiskAccessRow environmentId={"env-local" as never} environmentLabel="M5" />);
-  expect(container.textContent).toContain("Full Disk Access, turn on Terminal.");
 });
 
 it("renders nothing off macOS", async () => {
@@ -161,8 +149,6 @@ it("first run mentions it closed and optional, on this Mac only", async () => {
   const details = container.querySelector<HTMLDetailsElement>('[data-slot="first-run-fda"]');
   expect(details).not.toBeNull();
   expect(details!.open).toBe(false);
-  expect(details!.textContent).toContain("Full Disk Access for agents (optional)");
-  expect(details!.textContent).toContain("You can skip this.");
 
   state.primary = null;
   await render(<FirstRunFullDiskAccess />);

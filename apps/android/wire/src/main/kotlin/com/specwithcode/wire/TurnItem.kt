@@ -397,6 +397,18 @@ data class UserInputQuestion(
     ) {
         val answerValue: String get() = value ?: label
     }
+
+    /**
+     * The answer values a card opens with ticked, by the rule every client uses: only an
+     * optional multi-select has any, and they are the asker's recommended options. Everywhere
+     * else "Recommended" is a label and nothing is chosen until the person picks.
+     */
+    val openingChoices: List<String>
+        get() = if (multiSelect == true && required == false) {
+            options.filter { it.recommended == true }.map { it.answerValue }
+        } else {
+            emptyList()
+        }
 }
 
 /** One approval choice a provider offers. */

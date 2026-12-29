@@ -8,6 +8,7 @@ import { useEffect, useRef } from "react";
 
 import { cloudEnvironments } from "../state/cloudEnvironments";
 import { useAtomCommand } from "../state/use-atom-command";
+import { isClaimedConnectAccount, useClaimedConnectAccount } from "./connectAccountClaim";
 import { needsWindowToken } from "./cloudEnvironments.logic";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
 
@@ -26,7 +27,10 @@ export function useCloudLinkDriver(
   setSlots: (slots: CloudSlotUse | null) => void,
   refresh: () => void,
 ) {
-  const { getToken, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const { getToken, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
+  // Only the account this window accepted hands its token over (2005, AC-05).
+  const claimed = useClaimedConnectAccount();
+  const accepted = isSignedIn === true && typeof userId === "string" && userId === claimed;
   const linkStep = useAtomCommand(cloudEnvironments.linkStep, { reportFailure: false });
   // Clerk replaces getToken as the session refreshes; the loop reads the latest.
   const getTokenRef = useRef(getToken);
@@ -43,13 +47,14 @@ export function useCloudLinkDriver(
   // over SSH needs no Hetzner token at all.
   const ready = snapshot !== null && (snapshot.tokenStored || waiting);
   useEffect(() => {
-    if (environmentId === null || !ready || isSignedIn !== true) return;
+    if (environmentId === null || !ready || !accepted) return;
     let cancelled = false;
     const step = async () => {
+      if (!isClaimedConnectAccount(userId)) return;
       const clerkToken = await getTokenRef
         .current(resolveRelayClerkTokenOptions())
         .catch(() => null);
-      if (cancelled || !clerkToken) return;
+      if (cancelled || !clerkToken || !isClaimedConnectAccount(userId)) return;
       const result = await linkStep({
         environmentId,
         input: waitingId === null ? { clerkToken } : { id: waitingId, clerkToken },
@@ -65,5 +70,5 @@ export function useCloudLinkDriver(
       cancelled = true;
       clearInterval(timer);
     };
-  }, [environmentId, ready, isSignedIn, waiting, waitingId, linkStep, setSlots, refresh]);
+  }, [environmentId, ready, accepted, userId, waiting, waitingId, linkStep, setSlots, refresh]);
 }

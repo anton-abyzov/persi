@@ -4,7 +4,7 @@
  * and the machines, review every machine's files, then save. Each machine is
  * written through its own reviewed change and keeps its own Undo.
  */
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   type EnvironmentId,
   type NativeConnectionApplyInput,
@@ -17,7 +17,6 @@ import { useLocale, useTx } from "../../i18n";
 import { useEnvironments } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { projectWorkspace } from "../../studio/projectWorkspace";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
@@ -27,10 +26,13 @@ import {
   AddReview,
   machineDisabled,
   OtherMachineProbe,
-  SignInStep,
+  type AddMachineFacts,
   type ResultRow,
   type ReviewRow,
 } from "./AddServerParts";
+import type { AccountCheck } from "./AccountConnectors";
+import { ServerAvailability } from "./ServerAvailability";
+import { SignInStep } from "./SignInStep";
 import { toolLabels } from "./toolLabels";
 import {
   applyRefusal,
@@ -45,7 +47,6 @@ import {
   toolChoices,
   whereSentence,
   type BuiltInOverlap,
-  type MachineFacts,
   type ServerDraft,
 } from "./addServer.logic";
 import { BuiltInLink } from "./BuiltInLink";
@@ -60,18 +61,21 @@ const LINK_CLASS =
   "inline-flex min-h-8 items-center rounded-md px-1 text-sm text-foreground underline underline-offset-4 outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring";
 
 export function AddServerFlow({
+  account,
   environmentId,
   machine,
   snapshot,
   existing,
+  onManage,
   onChanged,
   onByHand,
 }: {
+  readonly account?: AccountCheck;
   readonly environmentId: EnvironmentId;
   /** The machine the page sets up. */
   readonly machine: string;
   readonly snapshot: NativeConnectionsSnapshot;
-  /** Server names already on the machine, for "Added" in the catalog. */
+  readonly onManage: (name: string) => void;
   readonly existing: ReadonlyArray<string>;
   /** A write happened on the page's machine, so its list is stale. */
   readonly onChanged: () => void;
@@ -91,15 +95,17 @@ export function AddServerFlow({
   const [renaming, setRenaming] = useState(false);
   const [tools, setTools] = useState<ReadonlyArray<NativeTool>>([]);
   const [ticked, setTicked] = useState<ReadonlyArray<EnvironmentId>>([]);
-  const [facts, setFacts] = useState<ReadonlyMap<EnvironmentId, MachineFacts>>(new Map());
+  const [facts, setFacts] = useState<ReadonlyMap<EnvironmentId, AddMachineFacts>>(new Map());
   const [review, setReview] = useState<ReadonlyArray<ReviewRow>>([]);
   const [results, setResults] = useState<ReadonlyArray<ResultRow>>([]);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
   // The save loop awaits each machine in turn, so it reads the latest facts, not those of the click.
   const liveFacts = useRef(facts);
-  liveFacts.current = facts;
-  const onFacts = useCallback((id: EnvironmentId, next: MachineFacts) => {
+  useLayoutEffect(() => {
+    liveFacts.current = facts;
+  }, [facts]);
+  const onFacts = useCallback((id: EnvironmentId, next: AddMachineFacts) => {
     setFacts((current) => {
       const previous = current.get(id);
       if (
@@ -108,6 +114,7 @@ export function AddServerFlow({
         previous.connected === next.connected &&
         previous.canChange === next.canChange &&
         previous.snapshot === next.snapshot &&
+        previous.account === next.account &&
         previous.failed === next.failed
       )
         return current;
@@ -255,7 +262,7 @@ export function AddServerFlow({
         change,
         refusal: unbound
           ? {
-              text: "Update SpecWithCode on {machine} to add servers from here.",
+              text: "Update Persi on {machine} to add servers from here.",
               values: { machine: target.label },
             }
           : change !== null
@@ -300,10 +307,20 @@ export function AddServerFlow({
         ...row.input,
         ...(row.change.review !== undefined ? { review: row.change.review } : {}),
       });
+      const entries = answer.ok ? (answer.value.otherTools ?? []) : [];
+      const added = (tool: "gemini" | "copilot") =>
+        rowTools.includes(tool)
+          ? entries
+              .find((entry) => entry.tool === tool)
+              ?.connections.find((item) => item.name === draft.name)
+          : undefined;
+      const copilot = added("copilot");
       rows.push({
         environmentId: row.environmentId,
         machine: row.machine,
         tools: rowTools,
+        copilotId: copilot?.copilotDisabled ? copilot.id : undefined,
+        geminiTrust: added("gemini")?.geminiTrust,
         state: answer.ok ? "added" : "failed",
         changeId: answer.ok ? (answer.value.change?.id ?? null) : null,
         reason: answer.ok
@@ -370,7 +387,7 @@ export function AddServerFlow({
   return (
     <section
       aria-labelledby="add-server-title"
-      className="space-y-3 rounded-lg border border-border p-4"
+      className="space-y-2 rounded-lg border border-border p-3"
       data-testid="add-server"
       data-step={step}
     >
@@ -398,7 +415,8 @@ export function AddServerFlow({
               </span>
               <Textarea
                 value={text}
-                rows={3}
+                rows={2}
+                className="[&_textarea]:min-h-12"
                 spellCheck={false}
                 autoComplete="off"
                 aria-label={tx("Web address, command or settings block")}
@@ -434,6 +452,7 @@ export function AddServerFlow({
                   key={entry.id}
                   entry={entry}
                   added={existing.includes(entry.id)}
+                  onManage={() => onManage(entry.id)}
                   onAdd={() => start(draftFromCatalog(entry))}
                 />
               ))}
@@ -539,7 +558,7 @@ export function AddServerFlow({
                       toolLabels[choice.tool]
                     ) : (
                       <span className="text-muted-foreground">
-                        {tx("SpecWithCode cannot add web addresses to {tool}", {
+                        {tx("Persi cannot add web addresses to {tool}", {
                           tool: toolLabels[choice.tool],
                         })}
                       </span>
@@ -625,6 +644,7 @@ export function AddServerFlow({
       {step === "review" ? (
         <AddReview
           rows={review}
+          accountFor={(id) => (id === environmentId ? account : facts.get(id)?.account)}
           saveText={(() => {
             const label = saveLabel(
               review.filter((row) => row.change !== null).map((row) => row.machine),
@@ -645,15 +665,46 @@ export function AddServerFlow({
       {step === "done" && draft ? (
         <div className="space-y-3">
           <AddResults rows={results} pendingId={pendingId} onUndo={(id) => void undo(id)} />
-          {needsSignInStep(draft) ? (
+          {results
+            .filter((row) => row.state === "added")
+            .map((row) => (
+              <ServerAvailability
+                key={row.environmentId}
+                machine={row.machine}
+                copilotDisabled={!!row.copilotId}
+                geminiTrust={row.geminiTrust}
+                target={
+                  row.copilotId
+                    ? {
+                        environmentId: row.environmentId,
+                        connectionId: row.copilotId,
+                        busy: pendingId !== null,
+                        onChanged: () => {
+                          setResults((items) =>
+                            items.map((item) =>
+                              item === row ? { ...item, copilotId: undefined } : item,
+                            ),
+                          );
+                          onChanged();
+                        },
+                      }
+                    : undefined
+                }
+              />
+            ))}
+          {draft.kind === "http" ? (
             <SignInStep
-              server={title}
+              server={needsSignInStep(draft) ? title : undefined}
               browser={draft.catalog?.signInKind === "browser"}
               machines={results
                 .filter((row) => row.state === "added")
                 .map((row) => ({
+                  id: row.environmentId,
                   machine: row.machine,
-                  commands: signInCommands(draft.name, row.tools),
+                  commands: signInCommands(
+                    draft.name,
+                    row.tools.filter((tool) => tool !== "copilot" || !row.copilotId),
+                  ),
                 }))}
             />
           ) : null}
@@ -685,34 +736,32 @@ export function AddServerFlow({
 function CatalogRow({
   entry,
   added,
+  onManage,
   onAdd,
 }: {
   readonly entry: CatalogEntry;
   readonly added: boolean;
+  readonly onManage: () => void;
   readonly onAdd: () => void;
 }) {
   const tx = useTx();
   return (
     <li
-      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1"
       data-testid="catalog-entry"
     >
       <div className="min-w-40 flex-1">
         <p className="text-sm text-foreground">{entry.name}</p>
         <p className="text-xs text-muted-foreground">{tx(entry.line)}</p>
       </div>
-      {added ? (
-        <Badge variant="outline">{tx("Added")}</Badge>
-      ) : (
-        <Button
-          size="sm"
-          variant="outline"
-          aria-label={`${tx("Add")}: ${entry.name}`}
-          onClick={onAdd}
-        >
-          {tx("Add")}
-        </Button>
-      )}
+      <Button
+        size="sm"
+        variant="outline"
+        aria-label={`${added ? tx("Manage") : tx("Add")}: ${entry.name}`}
+        onClick={added ? onManage : onAdd}
+      >
+        {added ? tx("Manage") : tx("Add")}
+      </Button>
     </li>
   );
 }

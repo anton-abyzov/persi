@@ -1,3 +1,4 @@
+import starterFiles from "./starters.json" with { type: "json" };
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -7,6 +8,8 @@ import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 
 import * as ServerConfig from "../config.ts";
+import * as ModsWatcher from "./ModsWatcher.ts";
+import * as ProjectMods from "./ProjectMods.ts";
 import * as StudioMods from "./StudioMods.ts";
 
 const MANIFEST = {
@@ -49,7 +52,11 @@ const withMods = <A, E>(
     }
     return yield* body(modsDir).pipe(
       Effect.provide(
-        StudioMods.layer.pipe(Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir))),
+        StudioMods.layer.pipe(
+          Layer.provide(ModsWatcher.layerSilent),
+          Layer.provide(ProjectMods.layerOf([])),
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
+        ),
       ),
     );
   }).pipe(Effect.scoped);
@@ -57,6 +64,67 @@ const withMods = <A, E>(
 const reviewQueue = { "mod.json": JSON.stringify(MANIFEST), "register.js": MODULE };
 
 it.layer(NodeServices.layer)("StudioMods", (it) => {
+  it.effect("ships seven inert starters and isolates approvals from same-name folders", () =>
+    withMods({}, (modsDir) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const service = yield* StudioMods.StudioMods;
+        const { mods } = yield* service.list;
+        assert.deepEqual(
+          mods.map((m) => m.name),
+          [
+            "quota-gauge",
+            "needs-me",
+            "pr-radar",
+            "headroom",
+            "morning-brief",
+            "focus-timer",
+            "new-year",
+          ],
+        );
+        assert.deepEqual(yield* fs.readDirectory(modsDir), []);
+        for (const [index, mod] of mods.entries()) {
+          assert.isTrue(mod.starter);
+          assert.equal(mod.status, "pending");
+          assert.isUndefined(mod.source);
+          const folder = path.resolve(import.meta.dirname, "../../../../examples/mods", mod.name);
+          assert.equal(
+            starterFiles[index]?.manifest,
+            yield* fs.readFileString(path.join(folder, "mod.json")),
+          );
+          const example = StudioMods.inspectModFolder(folder, mod.name);
+          assert.deepEqual(example.problems, []);
+          const approved = yield* service.approve({ name: mod.name, sha256: mod.sha256! });
+          const running = approved.mods.find((m) => m.name === mod.name)!;
+          assert.equal(running.source, example.source);
+          assert.deepEqual(running.permissions, example.manifest?.permissions ?? []);
+        }
+        const name = "focus-timer";
+        const folder = path.join(modsDir, name);
+        yield* fs.copy(
+          path.resolve(import.meta.dirname, "../../../../examples/mods", name),
+          folder,
+        );
+        const local = (yield* service.list).mods.filter((m) => m.name === name);
+        assert.lengthOf(local, 1);
+        assert.isUndefined(local[0]?.starter);
+        assert.equal(local[0]?.status, "pending");
+        assert.isUndefined(local[0]?.source);
+        yield* service.approve({ name, sha256: mods[5]!.sha256! }).pipe(Effect.flip);
+        yield* service.approve({ name, sha256: local[0]!.sha256! });
+        yield* fs.remove(folder, { recursive: true });
+        yield* fs.writeFileString(folder, "a file is not a mod");
+        const restored = (yield* service.list).mods.find((mod) => mod.name === name);
+        assert.isTrue(restored?.starter);
+        assert.equal(restored?.status, "pending");
+        assert.isUndefined(restored?.source);
+        const disabled = yield* service.disable({ name: "quota-gauge" });
+        assert.isUndefined(disabled.mods.find((m) => m.name === "quota-gauge")?.source);
+      }),
+    ),
+  );
+
   it.effect("lists a new mod as pending without sending its code", () =>
     withMods({ "review-queue": reviewQueue }, () =>
       Effect.gen(function* () {
@@ -172,6 +240,9 @@ it.layer(NodeServices.layer)("StudioMods", (it) => {
         const after = (yield* mods.list).mods.find((mod) => mod.name === "linked-folder");
         assert.equal(after?.status, "invalid");
         assert.isUndefined(after?.source);
+        const read = yield* mods.read({ name: "linked-folder" });
+        assert.isNull(read.source);
+        assert.isNull(read.sha256);
       }),
     ),
   );
@@ -202,5 +273,55 @@ it.layer(NodeServices.layer)("StudioMods", (it) => {
           assert.include(error.message, "cannot be loaded");
         }),
     ),
+  );
+
+  it.effect(
+    "refuses a proposal for a folder past the limit instead of writing a mod nobody can list",
+    () => {
+      // 33 folders placed by hand: the list holds the first 32 in name order.
+      const seeds = Object.fromEntries(
+        Array.from({ length: StudioMods.MAX_MODS + 1 }, (_, index) => {
+          const name = `mine-${String(index).padStart(2, "0")}`;
+          return [
+            name,
+            { "mod.json": JSON.stringify({ ...MANIFEST, name }), "register.js": MODULE },
+          ];
+        }),
+      );
+      const proposal = (name: string) => ({
+        name,
+        manifestText: JSON.stringify({ ...MANIFEST, name }),
+        source: `${MODULE}// proposed\n`,
+      });
+      return withMods(seeds, (modsDir) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const mods = yield* StudioMods.StudioMods;
+          const left = "mine-32";
+          assert.isUndefined((yield* mods.list).mods.find((mod) => mod.name === left));
+          // An update for the folder the list leaves out.
+          const update = yield* mods.propose(proposal(left));
+          assert.isFalse(update.written);
+          assert.match(
+            String(!update.written && update.problems[0]),
+            /holds more than 32 mods, the most Persi loads, and "mine-32" is one of those left out/u,
+          );
+          assert.equal(
+            yield* fs.readFileString(path.join(modsDir, left, "register.js")),
+            MODULE,
+            "the folder is not rewritten",
+          );
+          // A new name is refused as before, and nothing is created.
+          const fresh = yield* mods.propose(proposal("zz-new"));
+          assert.isFalse(fresh.written);
+          assert.match(String(!fresh.written && fresh.problems[0]), /already holds 32 mods/u);
+          assert.isFalse(yield* fs.exists(path.join(modsDir, "zz-new")));
+          // A folder the list holds is still updated at capacity.
+          const listed = yield* mods.propose(proposal("mine-00"));
+          assert.isTrue(listed.written);
+        }),
+      );
+    },
   );
 });

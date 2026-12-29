@@ -1,7 +1,13 @@
 import { parseJson, stringifyJson } from "../json.ts";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
-import { ProjectWorkspaceError, type ProjectId, type ThreadId } from "@specweave-studio/contracts";
+import {
+  ProjectWorkspaceError,
+  type MessageId,
+  type ProjectId,
+  type RunId,
+  type ThreadId,
+} from "@specweave-studio/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,7 +18,9 @@ import {
   projectContextDelta,
   type ProjectContextSnapshot,
 } from "./ProjectContextSnapshot.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as Workspace from "./ProjectWorkspaceService.ts";
+import { ownerCheckWords } from "./workerFollowUp.ts";
 import * as ProjectKnowledge from "./knowledge/ProjectKnowledge.ts";
 import { isKnowledgeDocumentSection } from "./knowledge/knowledgeSections.ts";
 
@@ -43,6 +51,7 @@ type Row = {
   pending_json: string | null;
   pending_epoch: string | null;
   pending_text: string | null;
+  updated_at: string;
 };
 export class ProjectContextDelivery extends Context.Service<
   ProjectContextDelivery,
@@ -54,6 +63,18 @@ export class ProjectContextDelivery extends Context.Service<
     readonly restore: (
       identity: ProjectContextIdentity,
     ) => Effect.Effect<string, ProjectWorkspaceError>;
+    /**
+     * The personal assistant coordinator's owner-check note for the words the
+     * person typed in the run's message, read as stored (1771); "" elsewhere.
+     * Outside the receipt: it is computed again for each message, so no
+     * section revision changes.
+     */
+    readonly ownerNote?: (input: {
+      readonly projectId: ProjectId;
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly messageId: MessageId;
+    }) => Effect.Effect<string>;
   }
 >()("specweave-studio/project/ProjectContextDelivery") {}
 
@@ -88,6 +109,28 @@ function receiptOf(snapshot: ProjectContextSnapshot): ProjectContextSnapshot {
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const workspace = yield* Workspace.ProjectWorkspaceService;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  /**
+   * The words the person typed in the message the run answers, from the stored
+   * message: the provider text can carry handoff history, child results and
+   * notes in front of it. A restart continuation repeats no typed words.
+   */
+  const typedWords = (threadId: ThreadId, runId: RunId, messageId: MessageId) =>
+    projections
+      .getThreadRecords(threadId, ["messages", "runs"], {
+        messageIds: [messageId],
+        runIds: [runId],
+      })
+      .pipe(
+        Effect.map(({ messages, runs }) => {
+          const run = runs.find((candidate) => candidate.id === runId);
+          if (run === undefined || run.restartContinuationOfRunId !== undefined) return null;
+          const stored = messages.find((candidate) => candidate.id === messageId);
+          if (stored === undefined || stored.role !== "user") return null;
+          return ownerCheckWords({ ...stored, messageId: stored.id });
+        }),
+        Effect.orElseSucceed(() => null),
+      );
   const knowledge = yield* Effect.serviceOption(ProjectKnowledge.ProjectKnowledge);
   /** Index work happens here, before the transaction; the snapshot only reads the result. */
   const knowledgeReady = (projectId: ProjectId) =>
@@ -110,6 +153,14 @@ const make = Effect.gen(function* () {
         identity.nativeThreadId ?? `unknown:${identity.providerThreadId}:${identity.runId}`,
       ]),
     );
+  // `updated_at` orders the thread's receipts across projects, by when each context was
+  // prepared. Two in one millisecond, or a clock set back, must not tie or reorder them.
+  const nextStamp = (threadId: ThreadId) => {
+    const now = DateTime.formatIso(DateTime.nowUnsafe());
+    return sql`(SELECT CASE WHEN MAX(updated_at) >= ${now}
+      THEN strftime('%Y-%m-%dT%H:%M:%fZ', MAX(updated_at), '+0.001 seconds') ELSE ${now} END
+      FROM project_context_deliveries WHERE thread_id = ${threadId})`;
+  };
   const prepare = (identity: ProjectContextIdentity) =>
     knowledgeReady(identity.projectId).pipe(
       // Compute the memory/knowledge snapshot before opening the SQLite write
@@ -153,6 +204,13 @@ const make = Effect.gen(function* () {
             const rows =
               yield* sql<Row>`SELECT * FROM project_context_deliveries WHERE scope_key=${key}`;
             const previous = rows[0];
+            // The thread was in another project since: that context, or a chat's, is what the
+            // model read last, so an old receipt for this project says nothing about it.
+            const wasElsewhere =
+              previous !== undefined &&
+              (yield* sql`SELECT 1 FROM project_context_deliveries
+      WHERE thread_id = ${threadId} AND project_id <> ${projectId} AND updated_at >= ${previous.updated_at}
+      LIMIT 1`).length > 0;
             // A retry of the same run reuses its immutable snapshot even if memory was edited meanwhile.
             // A different real prompt after ambiguous acceptance restores the current full snapshot.
             const pendingSameRun =
@@ -164,6 +222,7 @@ const make = Effect.gen(function* () {
               ? previous.pending_json!
               : stringifyJson(receiptOf(next));
             const baseline =
+              !wasElsewhere &&
               previous?.accepted_json &&
               previous.accepted_epoch === epoch &&
               previous.pending_run_id === null
@@ -173,10 +232,10 @@ const make = Effect.gen(function* () {
               ? previous.pending_text!
               : projectContextDelta(projectId, next, baseline);
             yield* sql`INSERT INTO project_context_deliveries (scope_key,project_id,thread_id,accepted_json,accepted_epoch,pending_run_id,pending_json,pending_epoch,pending_text,updated_at)
-      VALUES (${key},${projectId},${threadId},${previous?.accepted_json ?? null},${previous?.accepted_epoch ?? null},${runId},${snapshotJson},${epoch},${text},${DateTime.formatIso(DateTime.nowUnsafe())})
+      VALUES (${key},${projectId},${threadId},${previous?.accepted_json ?? null},${previous?.accepted_epoch ?? null},${runId},${snapshotJson},${epoch},${text},${nextStamp(threadId)})
       ON CONFLICT(scope_key) DO UPDATE SET pending_run_id=excluded.pending_run_id,pending_json=excluded.pending_json,pending_epoch=excluded.pending_epoch,pending_text=excluded.pending_text,updated_at=excluded.updated_at`;
             const accepted =
-              sql`UPDATE project_context_deliveries SET accepted_json=pending_json,accepted_epoch=pending_epoch,pending_run_id=NULL,pending_json=NULL,pending_epoch=NULL,pending_text=NULL,updated_at=${DateTime.formatIso(DateTime.nowUnsafe())}
+              sql`UPDATE project_context_deliveries SET accepted_json=pending_json,accepted_epoch=pending_epoch,pending_run_id=NULL,pending_json=NULL,pending_epoch=NULL,pending_text=NULL
       WHERE scope_key=${key} AND pending_run_id=${runId} AND pending_json=${snapshotJson} AND pending_epoch=${epoch}`.pipe(
                 Effect.asVoid,
                 failure(projectId),
@@ -189,6 +248,8 @@ const make = Effect.gen(function* () {
     );
   return ProjectContextDelivery.of({
     prepare,
+    ownerNote: ({ projectId, threadId, runId, messageId }) =>
+      workspace.assistantOwnerNote(projectId, threadId, typedWords(threadId, runId, messageId)),
     // Hook delivery is deliberately not an acceptance receipt. A crash/compaction race may
     // restore context once more on the next real prompt, but never replays user work.
     restore: ({ projectId, threadId, ...identity }) =>
@@ -204,7 +265,7 @@ const make = Effect.gen(function* () {
         // theirs. Codex makes the next turn wait for the injection, so that
         // full snapshot reaches the model after this one.
         Effect.tap(() =>
-          sql`UPDATE project_context_deliveries SET accepted_epoch = accepted_epoch || ':restored', pending_epoch = pending_epoch || ':restored', updated_at=${DateTime.formatIso(DateTime.nowUnsafe())}
+          sql`UPDATE project_context_deliveries SET accepted_epoch = accepted_epoch || ':restored', pending_epoch = pending_epoch || ':restored', updated_at=${nextStamp(threadId)}
       WHERE scope_key=${scopeKey({ projectId, threadId, ...identity })}`.pipe(failure(projectId)),
         ),
       ),

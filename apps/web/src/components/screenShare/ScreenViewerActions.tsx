@@ -9,7 +9,8 @@
  * as keys, a line under the bar says when the same keys type other characters on the Mac.
  */
 import { SCREEN_SHARE_FEATURES, type ScreenShareAction } from "@specweave-studio/contracts";
-import { ChevronDownIcon, KeyboardIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, KeyboardIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 
 import { useTx } from "../../i18n";
 import { Button } from "../ui/button";
@@ -26,11 +27,16 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import {
-  SCREEN_VIEWER_KEY_BUTTONS,
-  SCREEN_VIEWER_KEY_MENU,
   screenViewerActionNote,
+  screenViewerCanSendAction,
+  screenViewerKeyItems,
   type ScreenViewerModel,
 } from "./screenViewer.logic";
+import { SpaceSwipe } from "./screenViewerSpaces.logic";
+import {
+  screenViewerKeysMenuFocus,
+  type ScreenViewerKeysMenuClose,
+} from "./screenViewerShortcuts.logic";
 import {
   screenViewerLayoutHint,
   screenViewerLayoutHintText,
@@ -45,6 +51,7 @@ export function ScreenViewerActions({
   onKeysMode,
   ownLayout = null,
   onTypeText,
+  pictureRef,
 }: {
   machine: string;
   model: ScreenViewerModel;
@@ -56,9 +63,49 @@ export function ScreenViewerActions({
   ownLayout?: ReadonlyArray<string> | null;
   /** Opens "Type text…"; absent where it is not offered. */
   onTypeText?: () => void;
+  /** 1975: the picture, which gets the keyboard back when the Keys menu closes on an action. */
+  pictureRef?: RefObject<HTMLElement | null>;
 }) {
   const tx = useTx();
+  // Where the keyboard goes when the Keys menu closes: a named action gives it to the picture,
+  // "Type text…" leaves it with the box it opened, anything else is an ordinary close.
+  const menuClose = useRef<ScreenViewerKeysMenuClose>("plain");
+  const menuReason = useRef<string | undefined>(undefined);
   const actions = model.actions;
+  const spaces = actions !== undefined && screenViewerCanSendAction(model, "space_left");
+  const barRef = useRef<HTMLDivElement>(null);
+  const switchSpace = useEffectEvent((name: "space_left" | "space_right") => {
+    if (spaces) onAction({ name });
+  });
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!spaces || !bar) return;
+    const swipe = new SpaceSwipe();
+    const cancel = () => swipe.cancel();
+    const wheel = (event: WheelEvent) => {
+      // The open apps scroll horizontally. The picture has its own wheel and pinch handling.
+      if (
+        event.defaultPrevented ||
+        document.hidden ||
+        !document.hasFocus() ||
+        (event.target instanceof Element && event.target.closest("[data-screen-apps]"))
+      ) {
+        swipe.cancel(event.timeStamp);
+        return;
+      }
+      const direction = swipe.take(event);
+      if (event.deltaX !== 0 && !event.ctrlKey && event.cancelable) event.preventDefault();
+      if (direction) switchSpace(direction);
+    };
+    bar.addEventListener("wheel", wheel, { passive: false });
+    window.addEventListener("blur", cancel);
+    document.addEventListener("visibilitychange", cancel);
+    return () => {
+      bar.removeEventListener("wheel", wheel);
+      window.removeEventListener("blur", cancel);
+      document.removeEventListener("visibilitychange", cancel);
+    };
+  }, [spaces]);
   if (actions === undefined) return null;
   const note = screenViewerActionNote(model);
   const phase = model.phase;
@@ -68,6 +115,7 @@ export function ScreenViewerActions({
     phase.features.includes(SCREEN_SHARE_FEATURES.text) &&
     model.control.text === true;
   const mode = text ? keysMode : "keys";
+  const items = screenViewerKeyItems(model);
   const hint = text
     ? screenViewerLayoutHint({
         source: model.control.inputSource,
@@ -79,20 +127,69 @@ export function ScreenViewerActions({
     <>
       <div
         className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-3 py-1 sm:px-4"
+        ref={barRef}
         data-screen-actions=""
       >
-        {SCREEN_VIEWER_KEY_BUTTONS.map((button) => (
+        {spaces ? (
+          <div
+            role="group"
+            aria-label={tx("Spaces on {machine}", { machine })}
+            title={tx(
+              "Swipe with two fingers over the shortcut buttons to switch Spaces on {machine}",
+              { machine },
+            )}
+            className="flex h-7 shrink-0 items-center rounded-md border border-input bg-popover text-xs font-medium dark:bg-input/32"
+            data-screen-spaces=""
+          >
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={tx("Move one Space left on {machine}", { machine })}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => onAction({ name: "space_left" })}
+              data-screen-action="space_left"
+            >
+              <ChevronLeftIcon />
+            </Button>
+            <span className="select-none px-1">{tx("Spaces")}</span>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={tx("Move one Space right on {machine}", { machine })}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => onAction({ name: "space_right" })}
+              data-screen-action="space_right"
+            >
+              <ChevronRightIcon />
+            </Button>
+          </div>
+        ) : null}
+        {items.buttons.map((button) => (
           <Button
             key={button.name}
             size="compact"
             variant="outline"
+            // The picture keeps focus through the click, so the Mac shortcut capture stays armed.
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => onAction({ name: button.name })}
             data-screen-action={button.name}
           >
             {tx(button.label)}
           </Button>
         ))}
-        <Menu>
+        <Menu
+          onOpenChange={(open, details) => {
+            // A menu opened again before the last close finished starts as an ordinary one.
+            if (open) menuClose.current = "plain";
+            menuReason.current = open ? undefined : details.reason;
+          }}
+          onOpenChangeComplete={(open) => {
+            if (open) return;
+            // Once the menu is gone: its closing leaves the keyboard on nothing, or on its button.
+            const after = screenViewerKeysMenuFocus(menuClose.current, menuReason.current);
+            if (after === "picture") pictureRef?.current?.focus({ preventScroll: true });
+          }}
+        >
           <MenuTrigger
             render={<Button size="compact" variant="ghost" />}
             aria-label={tx("Keys")}
@@ -102,11 +199,20 @@ export function ScreenViewerActions({
             {tx("Keys")}
             <ChevronDownIcon className="size-3 opacity-50" />
           </MenuTrigger>
-          <MenuPopup align="start">
-            {SCREEN_VIEWER_KEY_MENU.map((item) => (
+          <MenuPopup
+            align="start"
+            // Its own button only after Escape; the picture is focused once the menu is gone.
+            finalFocus={() =>
+              screenViewerKeysMenuFocus(menuClose.current, menuReason.current) === "trigger"
+            }
+          >
+            {items.menu.map((item) => (
               <MenuItem
                 key={item.name}
-                onClick={() => onAction({ name: item.name })}
+                onClick={() => {
+                  menuClose.current = "action";
+                  onAction({ name: item.name });
+                }}
                 data-screen-action={item.name}
               >
                 {tx(item.label)}
@@ -136,13 +242,20 @@ export function ScreenViewerActions({
                     </MenuRadioGroup>
                   ) : null}
                   {onTypeText !== undefined ? (
-                    <MenuItem disabled={!text} onClick={onTypeText} data-screen-type-text-item="">
+                    <MenuItem
+                      disabled={!text}
+                      onClick={() => {
+                        menuClose.current = "type_text";
+                        onTypeText();
+                      }}
+                      data-screen-type-text-item=""
+                    >
                       {tx("Type text…")}
                     </MenuItem>
                   ) : null}
                   {!text ? (
                     <MenuHint data-screen-text-unavailable="">
-                      {tx("Update SpecWithCode on {machine} to type characters and text.", {
+                      {tx("Update Persi on {machine} to type characters and text.", {
                         machine,
                       })}
                     </MenuHint>
@@ -152,9 +265,9 @@ export function ScreenViewerActions({
             ) : null}
           </MenuPopup>
         </Menu>
-        {actions.apps.length > 0 ? <span className="mx-1 h-5 w-px bg-border" aria-hidden /> : null}
+        {/* Wrap the strip before it shrinks below two app icons. */}
         <div
-          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
+          className="ml-1 flex min-w-20 flex-1 items-center gap-0.5 overflow-x-auto border-l border-border pl-2 empty:hidden"
           role="toolbar"
           aria-label={tx("Apps open on {machine}", { machine })}
           data-screen-apps=""
@@ -169,6 +282,7 @@ export function ScreenViewerActions({
                 aria-label={app.name}
                 aria-current={app.active ? "true" : undefined}
                 className="relative flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => onAction({ name: "activate", bundleId: app.bundleId })}
                 data-screen-app={app.bundleId}
               >

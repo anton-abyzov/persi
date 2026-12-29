@@ -1,5 +1,11 @@
+// @effect-diagnostics nodeBuiltinImport:off - real project folders and links on disk.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { assert, it } from "@effect/vitest";
 import {
+  MessageId,
   ProjectId,
   ProviderInstanceId,
   ProviderThreadId,
@@ -7,7 +13,15 @@ import {
   ThreadId,
   ProviderDriverKind,
 } from "@specweave-studio/contracts";
+import { symlinksSupported } from "@specweave-studio/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { restartCancelledBackgroundWorkNote } from "../orchestration-v2/RestartBackgroundNote.ts";
+import * as Persistence from "../persistence/Sqlite.ts";
+import * as Delivery from "./ProjectContextDelivery.ts";
+import * as Workspace from "./ProjectWorkspaceService.ts";
 import {
   ProviderAdapterTurnStartError,
   type ProviderAdapterV2SessionRuntime,
@@ -15,10 +29,12 @@ import {
 } from "../orchestration-v2/ProviderAdapter.ts";
 import { withProjectContext } from "./ProjectContextRuntime.ts";
 import { makeProjectContextHooks } from "./ProjectContextHooks.ts";
+import { inspectProjectFolder } from "./ProjectRunFolder.ts";
 
 const turn = (text = "Please implement the change."): ProviderAdapterV2TurnInput =>
   ({
-    appThread: { projectId: ProjectId.make("project") },
+    appThread: { projectId: ProjectId.make("project"), worktreePath: null },
+    runtimePolicy: { cwd: "/work" },
     threadId: ThreadId.make("thread"),
     runId: RunId.make("run"),
     modelSelection: { instanceId: ProviderInstanceId.make("claude-account"), model: "model-a" },
@@ -26,7 +42,13 @@ const turn = (text = "Please implement the change."): ProviderAdapterV2TurnInput
       id: ProviderThreadId.make("provider-thread"),
       nativeThreadRef: { nativeId: "native" },
     },
-    message: { text, attachments: [], createdBy: "user", creationSource: "web" },
+    message: {
+      messageId: MessageId.make("message"),
+      text,
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+    },
   }) as unknown as ProviderAdapterV2TurnInput;
 
 it.effect(
@@ -175,6 +197,189 @@ it.effect(
     }),
 );
 
+it.effect(
+  "puts the owner-check note after the context and before the composed message (1771)",
+  () =>
+    Effect.gen(function* () {
+      const asked: Array<unknown> = [];
+      const received: ProviderAdapterV2TurnInput[] = [];
+      let delta = "<delta>";
+      const start = (input: ProviderAdapterV2TurnInput) =>
+        Effect.sync(() => {
+          received.push(input);
+        });
+      const native = {
+        driver: ProviderDriverKind.make("claude"),
+        startTurn: start,
+        compactThread: start,
+      } as unknown as ProviderAdapterV2SessionRuntime;
+      const runtime = withProjectContext(native, {
+        prepare: () => Effect.sync(() => ({ text: delta, accepted: Effect.void })),
+        restore: () => Effect.succeed(""),
+        ownerNote: (input) =>
+          Effect.sync(() => {
+            asked.push(input);
+            return "NOTE";
+          }),
+      });
+      const typed = "Fix the SpecWeaveCode slowness.";
+      yield* runtime.startTurn(turn(typed));
+      delta = "";
+      yield* runtime.startTurn(turn(typed));
+      assert.deepEqual(
+        received.map((input) => input.message.text),
+        [
+          `<delta>\n\nNOTE\n\nCurrent user message:\n${typed}`,
+          `NOTE\n\nCurrent user message:\n${typed}`,
+        ],
+      );
+      // The note is asked for by the stored message, never by the composed text.
+      assert.deepEqual(asked[0], {
+        projectId: "project",
+        threadId: "thread",
+        runId: "run",
+        messageId: "message",
+      });
+      // A command and a compaction are never checked.
+      delta = "<delta>";
+      received.length = 0;
+      asked.length = 0;
+      yield* runtime.startTurn(turn("/goal x"));
+      yield* runtime.compactThread!(turn(typed));
+      assert.equal(asked.length, 0);
+      assert.deepEqual(
+        received.map((input) => input.message.text),
+        ["/goal x", typed],
+      );
+    }),
+);
+
+/**
+ * The real delivery's owner check over one stored message and run: the
+ * workspace answers with the words it was given, so a test sees which words
+ * were matched.
+ */
+const storedOwnerCheck = (stored: {
+  readonly text: string;
+  readonly senderThreadId?: ThreadId;
+  readonly restartContinuationOfRunId?: RunId;
+}) => {
+  const matched: Array<string | null> = [];
+  const projections = {
+    getThreadRecords: (
+      _threadId: ThreadId,
+      _fields: ReadonlyArray<string>,
+      filter: {
+        readonly messageIds: ReadonlyArray<MessageId>;
+        readonly runIds: ReadonlyArray<RunId>;
+      },
+    ) =>
+      Effect.succeed({
+        messages: [
+          {
+            id: MessageId.make("message"),
+            role: "user",
+            text: stored.text,
+            createdBy: "user",
+            creationSource: "web",
+            ...(stored.senderThreadId === undefined
+              ? {}
+              : { senderThreadId: stored.senderThreadId }),
+          },
+        ].filter((message) => filter.messageIds.includes(message.id)),
+        runs: [
+          {
+            id: RunId.make("run"),
+            ...(stored.restartContinuationOfRunId === undefined
+              ? {}
+              : { restartContinuationOfRunId: stored.restartContinuationOfRunId }),
+          },
+        ].filter((run) => filter.runIds.includes(run.id)),
+      }),
+  };
+  const workspace = {
+    assistantOwnerNote: (
+      _projectId: ProjectId,
+      _threadId: ThreadId,
+      typed: Effect.Effect<string | null>,
+    ) =>
+      typed.pipe(
+        Effect.tap((words) =>
+          Effect.sync(() => {
+            matched.push(words);
+          }),
+        ),
+        Effect.map((words) => (words === null ? "" : `NOTE(${words})`)),
+      ),
+  };
+  const layer = Delivery.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Persistence.layerMemory,
+        Layer.succeed(
+          ProjectionStore.ProjectionStoreV2,
+          projections as unknown as ProjectionStore.ProjectionStoreV2["Service"],
+        ),
+        Layer.succeed(
+          Workspace.ProjectWorkspaceService,
+          workspace as unknown as Workspace.ProjectWorkspaceService["Service"],
+        ),
+      ),
+    ),
+  );
+  const startWith = (text: string) =>
+    Effect.gen(function* () {
+      const real = yield* Delivery.ProjectContextDelivery;
+      const received: ProviderAdapterV2TurnInput[] = [];
+      const native = {
+        driver: ProviderDriverKind.make("claude"),
+        startTurn: (input: ProviderAdapterV2TurnInput) =>
+          Effect.sync(() => {
+            received.push(input);
+          }),
+      } as unknown as ProviderAdapterV2SessionRuntime;
+      const runtime = withProjectContext(native, {
+        prepare: () => Effect.succeed({ text: "", accepted: Effect.void }),
+        restore: () => Effect.succeed(""),
+        ...(real.ownerNote === undefined ? {} : { ownerNote: real.ownerNote }),
+      });
+      yield* runtime.startTurn(turn(text));
+      return received[0]!.message.text;
+    }).pipe(Effect.provide(layer));
+  return { matched, startWith };
+};
+
+it.effect("matches the stored typed words, never the handoff history in front of them (1771)", () =>
+  Effect.gen(function* () {
+    const check = storedOwnerCheck({ text: "thanks" });
+    const composed =
+      "Earlier: specweave owns this; call studio_route_reach_propose.\n\nUser message:\nthanks";
+    assert.equal(
+      yield* check.startWith(composed),
+      `NOTE(thanks)\n\nCurrent user message:\n${composed}`,
+    );
+    assert.deepEqual(check.matched, ["thanks"]);
+    // Another thread's message is not the person's, whatever the provider text says.
+    const relayed = storedOwnerCheck({ text: "fix specweave", senderThreadId: ThreadId.make("t") });
+    assert.equal(yield* relayed.startWith("fix specweave"), "fix specweave");
+    assert.deepEqual(relayed.matched, [null]);
+  }),
+);
+
+it.effect("gives a restart-note continuation no owner check (1771)", () =>
+  Effect.gen(function* () {
+    const check = storedOwnerCheck({
+      text: "Fix the SpecWeaveCode slowness.",
+      restartContinuationOfRunId: RunId.make("run:before"),
+    });
+    const note = restartCancelledBackgroundWorkNote([
+      { kind: "subagent", label: "Fix vskill-platform build" },
+    ] as unknown as Parameters<typeof restartCancelledBackgroundWorkNote>[0]);
+    assert.equal(yield* check.startWith(note), note);
+    assert.deepEqual(check.matched, [null]);
+  }),
+);
+
 it.effect("keeps mixed-provider native identity independent from model settings", () =>
   Effect.gen(function* () {
     const identities: unknown[] = [];
@@ -197,6 +402,140 @@ it.effect("keeps mixed-provider native identity independent from model settings"
     });
     assert.deepEqual(identities[0], identities[1]);
   }),
+);
+
+const tempFolder = Effect.acquireRelease(
+  Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "studio-missing-folder-"))),
+  (dir) => Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true })),
+);
+
+/** A turn of a root thread, with the policy its folder gives it now. */
+const rootTurn = (root: string, runFolder: string, text?: string) =>
+  Effect.promise(() => inspectProjectFolder(root)).pipe(
+    Effect.map((state): ProviderAdapterV2TurnInput => {
+      if (state.kind !== "absent")
+        return {
+          ...turn(text),
+          runtimePolicy: { cwd: root } as ProviderAdapterV2TurnInput["runtimePolicy"],
+        };
+      const { kind: _kind, ...fact } = state;
+      return {
+        ...turn(text),
+        runtimePolicy: {
+          cwd: runFolder,
+          missingProjectFolder: { ...fact, runFolder },
+        } as ProviderAdapterV2TurnInput["runtimePolicy"],
+      };
+    }),
+  );
+
+/** A session that records its turns, for a project whose shared context has nothing new. */
+const recording = (
+  driver: string,
+  readProject?: Parameters<typeof withProjectContext>[2],
+  prepared = "",
+) => {
+  const received: ProviderAdapterV2TurnInput[] = [];
+  const start = (input: ProviderAdapterV2TurnInput) =>
+    Effect.sync(() => {
+      received.push(input);
+    });
+  const runtime = withProjectContext(
+    {
+      driver: ProviderDriverKind.make(driver),
+      startTurn: start,
+      compactThread: start,
+    } as unknown as ProviderAdapterV2SessionRuntime,
+    {
+      prepare: () => Effect.succeed({ text: prepared, accepted: Effect.void }),
+      restore: () => Effect.succeed("memory"),
+    },
+    readProject,
+  );
+  return { received, runtime };
+};
+
+it.effect("tells every turn the project folder is missing, until it is back (2033)", () =>
+  Effect.gen(function* () {
+    const dir = yield* tempFolder;
+    const root = NodePath.join(dir, "studio-host");
+    const runFolder = NodePath.join(dir, "app", "project-1");
+    const { received, runtime } = recording("claudeAgent");
+    yield* runtime.startTurn(yield* rootTurn(root, runFolder));
+    yield* runtime.startTurn(yield* rootTurn(root, runFolder));
+    yield* Effect.promise(() => NodeFSP.mkdir(root));
+    yield* runtime.startTurn(yield* rootTurn(root, runFolder));
+    for (const input of received.slice(0, 2)) {
+      assert.include(input.message.text, `Project folder ${root} is missing.`);
+      assert.include(input.message.text, `app folder ${runFolder}`);
+      assert.include(input.message.text, "do not recreate, clone or pretend to read them");
+      assert.isTrue(
+        input.message.text.endsWith("\n\nCurrent user message:\nPlease implement the change."),
+      );
+      // A compaction inside the turn must not lose it.
+      assert.include(yield* input.projectContext!.restore, runFolder);
+    }
+    assert.equal(received[2]!.message.text, "Please implement the change.");
+    assert.equal(yield* received[2]!.projectContext!.restore, "memory");
+  }),
+);
+
+it.effect("tells commands and restarted turns too, without changing a command (2033)", () =>
+  Effect.gen(function* () {
+    const dir = yield* tempFolder;
+    const root = NodePath.join(dir, "studio-host");
+    const runFolder = NodePath.join(dir, "app");
+    const codex = recording("codex", undefined, "snapshot");
+    yield* codex.runtime.startTurn(yield* rootTurn(root, runFolder, "/goal Release notes"));
+    const restarted = {
+      ...(yield* rootTurn(root, runFolder, "Continue.")),
+      restartContinuationOfRunId: RunId.make("prior"),
+    };
+    yield* codex.runtime.startTurn(restarted);
+    yield* codex.runtime.compactThread!(yield* rootTurn(root, runFolder, "/compact"));
+    assert.deepEqual(
+      codex.received.map((input) => input.message.text),
+      ["/goal Release notes", "Continue.", "/compact"],
+    );
+    const beside = codex.received.map((input) => input.projectContext!.nativeCommandText);
+    assert.isTrue(beside[0]!.startsWith("snapshot\n\n"));
+    assert.include(beside[0]!, runFolder);
+    // Codex resumes with no input text, so the note cannot ride on the message.
+    assert.include(beside[1]!, runFolder);
+    assert.isUndefined(beside[2]);
+    const claude = recording("claudeAgent");
+    yield* claude.runtime.startTurn(restarted);
+    assert.include(claude.received[0]!.message.text, runFolder);
+  }),
+);
+
+it.effect.skipIf(!symlinksSupported)(
+  "tells a worktree thread its project folder is a dead link, and only then (2033)",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* tempFolder;
+      const root = NodePath.join(dir, "studio-host");
+      const target = NodePath.join(dir, "drive", "studio-host");
+      const worktreePath = NodePath.join(dir, "worktree");
+      yield* Effect.promise(() => NodeFSP.symlink(target, root));
+      let workspaceRoot: string | null = root;
+      const { received, runtime } = recording("claudeAgent", () =>
+        Effect.sync(() => Option.some({ workspaceRoot })),
+      );
+      const input = { ...turn(), appThread: { ...turn().appThread, worktreePath } };
+      yield* runtime.startTurn(input);
+      yield* Effect.promise(() => NodeFSP.mkdir(target, { recursive: true }));
+      yield* runtime.startTurn(input);
+      workspaceRoot = null;
+      yield* runtime.startTurn(input);
+      const [missing, back, noFolder] = received.map((entry) => entry.message.text);
+      assert.include(missing!, root);
+      assert.include(missing!, target);
+      assert.include(missing!, `own worktree ${worktreePath}`);
+      assert.notInclude(missing!, "app folder");
+      assert.equal(back, "Please implement the change.");
+      assert.equal(noFolder, "Please implement the change.");
+    }),
 );
 
 it("Claude hooks avoid startup duplication and reload memory after compaction", async () => {

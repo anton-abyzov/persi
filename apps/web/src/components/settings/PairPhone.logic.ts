@@ -93,13 +93,14 @@ export function buildPhonePairingUrl(address: PhonePairingAddress, credential: s
   return resolveDesktopPairingUrl(address.httpBaseUrl, credential);
 }
 
+/** The step that lets the phone reach this computer. */
 export function describePhoneNetworkHint(hint: PhoneNetworkHint): string {
   switch (hint) {
     case "tailnet":
-      return "Your phone needs the Tailscale app, signed in to the same Tailscale network as this computer.";
+      return "Install Tailscale on your phone. Sign in to the same Tailscale network as this computer and turn the VPN on.";
     case "same-network":
-      return "Your phone needs to be on the same Wi-Fi as this computer. To reach it from anywhere, sign in to SpecWithCode Connect instead.";
+      return "Connect the phone to the same Wi-Fi as this computer.";
     case "anywhere":
-      return "Your phone must be able to open this address. Keep this computer awake and online.";
+      return "Keep this computer awake and online.";
   }
 }

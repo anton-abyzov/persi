@@ -17,7 +17,10 @@ vi.mock("~/viewerOverlayStore", () => ({
 }));
 const calls = vi.hoisted(() => [] as string[]);
 vi.mock("~/lib/openInFront", () => ({
-  stepOutOfViewerOverlay: () => calls.push("step out"),
+  stepOutOfViewerOverlay: () => {
+    calls.push("step out");
+    return true;
+  },
 }));
 vi.mock("react-dom", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-dom")>()),
@@ -122,57 +125,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const byLabel = (label: string) => renderer!.root.findByProps({ "aria-label": label });
-
-it("opens a thread's image in the viewer overlay beside that thread, not a lightbox", async () => {
-  const onClose = vi.fn();
-  await act(async () => {
-    renderer = create(
-      <ExpandedImageDialog preview={preview} onClose={onClose} threadRef={threadRef} />,
-    );
-  });
-  expect(renderer!.root.findAll((node) => node.props["data-dialog"] === "open")).toHaveLength(0);
-  expect(overlay.last).toMatchObject({
-    open: true,
-    title: "chart-light.png",
-    kind: "Image",
-    badge: "PNG",
-    threadRef,
-  });
-  expect(overlay.last!.onClose).toBe(onClose);
-  expect(renderer!.root.findByProps({ "data-viewer-image-stage": "true" }).props.src).toBe(
-    "https://host.test/a.png",
-  );
-  expect(
-    renderer!.root.findByProps({ "data-file-actions": "/tmp/shots/chart-light.png" }),
-  ).toBeDefined();
-
-  // Download goes through the media actions, which mint a fresh URL for host files.
-  await act(async () => byLabel("Download chart-light.png").props.onClick());
-  expect(media.save).toHaveBeenCalledTimes(1);
-
-  // The header steps through the message's media, and the header follows.
-  expect(
-    renderer!.root.findAll((node) => node.type === "span" && node.children.join("") === "1 of 2"),
-  ).toHaveLength(1);
-  await act(async () => byLabel("Next media").props.onClick());
-  expect(overlay.last).toMatchObject({ title: "chart-dark.png", kind: "Image" });
-  expect(renderer!.root.findByProps({ "data-viewer-image-stage": "true" }).props.src).toBe(
-    "https://host.test/b.png",
-  );
-});
-
-it("keeps media no thread owns in the lightbox", async () => {
-  await act(async () => {
-    renderer = create(<ExpandedImageDialog preview={preview} onClose={() => {}} />);
-  });
-  expect(overlay.last).toBeNull();
-  expect(renderer!.root.findAll((node) => node.props["data-dialog"] === "open")).toHaveLength(1);
-  expect(renderer!.root.findByProps({ "data-lightbox-image": "true" }).props.src).toBe(
-    "https://host.test/a.png",
-  );
-});
-
 it("opens the file in the panel only after the overlay is out of the way", async () => {
   calls.length = 0;
   const onClose = vi.fn(() => calls.push("close"));
@@ -202,4 +154,23 @@ it("opens the file in the panel only after the overlay is out of the way", async
     );
   await act(async () => item!.props.onClick());
   expect(calls).toEqual(["step out", "open file", "close"]);
+});
+
+it("previews an incoming reply above unsaved video work without claiming the overlay", async () => {
+  vi.stubGlobal("document", {
+    activeElement: null,
+    querySelector: (selector: string) =>
+      selector === "[data-viewer-overlay-content] [data-unsaved-video]" ? {} : null,
+  });
+  const reply = {
+    index: 0,
+    images: [{ name: "new-cut.webm", src: "https://host.test/new.webm", type: "video" as const }],
+  };
+  await act(async () => {
+    renderer = create(
+      <ExpandedImageDialog preview={reply} onClose={vi.fn()} threadRef={threadRef} />,
+    );
+  });
+  expect(overlay.last).toBeNull();
+  expect(renderer!.root.findByType("video").props.src).toBe(reply.images[0]!.src);
 });

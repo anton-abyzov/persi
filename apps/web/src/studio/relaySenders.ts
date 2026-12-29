@@ -5,6 +5,7 @@
  *
  * @module relaySenders
  */
+import { sameThreadRows } from "./threadRows";
 
 /** What a relay line reads of a thread. */
 export interface RelaySenderShell {
@@ -16,8 +17,6 @@ export interface RelaySenderShell {
   readonly executionMachineLabel?: string;
 }
 
-const relayKey = (thread: RelaySenderShell) => `${thread.environmentId}:${thread.id}`;
-
 /**
  * The same senders as far as a relay line can tell: the same threads with the same titles,
  * living and running on the same machines. A status change keeps the list, so the
@@ -27,18 +26,15 @@ export function sameRelaySenders(
   kept: readonly RelaySenderShell[],
   next: readonly RelaySenderShell[],
 ): boolean {
-  if (kept.length !== next.length) return false;
-  const byKey = new Map(kept.map((thread) => [relayKey(thread), thread]));
-  return next.every((other) => {
-    const thread = byKey.get(relayKey(other));
-    return (
-      thread !== undefined &&
+  return sameThreadRows(
+    kept,
+    next,
+    (thread, other) =>
       thread.title === other.title &&
       thread.ownerMachineId === other.ownerMachineId &&
       thread.executionMachineId === other.executionMachineId &&
-      thread.executionMachineLabel === other.executionMachineLabel
-    );
-  });
+      thread.executionMachineLabel === other.executionMachineLabel,
+  );
 }
 
 /**

@@ -25,6 +25,23 @@ vi.mock("./ui/toast", async (importOriginal) => {
 vi.mock("../rightPanelStore", () => ({
   useRightPanelStore: { getState: () => ({ openFile: state.openFile }) },
 }));
+vi.mock("./chat/ExpandedImageDialog", () => ({
+  ExpandedImageDialog: (props: {
+    preview: {
+      images: ReadonlyArray<{ src: string | null; type?: string; name: string }>;
+      index: number;
+    };
+  }) => {
+    const item = props.preview.images[props.preview.index];
+    return (
+      <div
+        data-expanded-media={item?.src ?? ""}
+        data-expanded-media-type={item?.type ?? "image"}
+        data-expanded-media-name={item?.name ?? ""}
+      />
+    );
+  },
+}));
 vi.mock("./chat/MarkdownDocumentReader", () => ({
   MARKDOWN_DOCUMENT_PATTERN: /\.(?:md|mdx|markdown)$/i,
   MarkdownDocumentReader: (props: { target: { path: string } }) => (
@@ -132,6 +149,7 @@ vi.mock("~/lib/openPullRequestLink", () => ({
   useOpenChangeRequestLink: () => vi.fn(),
 }));
 
+import { hostFocusedFiles, useFocusedFileStore } from "~/lib/openInFront";
 import { InViewerOverlay, useViewerOverlayStore } from "~/viewerOverlayStore";
 import ChatMarkdown from "./ChatMarkdown";
 import { clearSettledFileLinkCache } from "./chat/useExistingFileLinks";
@@ -222,15 +240,6 @@ it("resolves a sibling worktree folder without a `..` that reads as inside the w
   expect(state.openFile).not.toHaveBeenCalled();
 });
 
-it("opens a folder outside the workspace in the file manager", async () => {
-  await render();
-  await click("shots");
-  expect(state.openInEditor).toHaveBeenCalledWith({
-    environmentId: threadRef.environmentId,
-    input: { cwd: "/Users/me/specwithcode-promo/shots", editor: "file-manager" },
-  });
-});
-
 it("opens the provenance markdown from the worktree it names, in the docked reader", async () => {
   await render();
   expect(chip("coordinator-capture-source.md").props.href).toBe(`${WORKTREE}/${SOURCE}`);
@@ -284,24 +293,6 @@ function useMachineLabelHost() {
   ]);
 }
 
-it("opens the worktree folder the machine-label report names in the file manager", async () => {
-  useMachineLabelHost();
-  await render(MACHINE_LABEL_REPORT, STUDIO);
-  await click("studio-machine-label");
-  expect(state.openInEditor).toHaveBeenCalledWith({
-    environmentId: threadRef.environmentId,
-    input: { cwd: LABEL_WORKTREE, editor: "file-manager" },
-  });
-});
-
-it("resolves a worktree-relative script in the worktree, not the workspace", async () => {
-  useMachineLabelHost();
-  await render(MACHINE_LABEL_REPORT, STUDIO);
-  expect(chip("machine-label-check.mjs").props.href).toBe(CHECK);
-  await click("machine-label-check.mjs");
-  expect(viewer().props["data-file-viewer"]).toBe(CHECK);
-});
-
 it("finds a bare screenshot name in the folder of the screenshot named before it", async () => {
   useMachineLabelHost();
   await render(MACHINE_LABEL_REPORT, STUDIO);
@@ -316,15 +307,6 @@ it("finds a bare screenshot name in the folder of the screenshot named before it
   expect(viewer().props["data-links"]).toContain(
     "/tmp/studio-machine-label/machine-label-1440-light.png",
   );
-});
-
-it("finds a bare file:line by name in the worktree and opens it at that line", async () => {
-  useMachineLabelHost();
-  await render(MACHINE_LABEL_REPORT, STUDIO);
-  expect(chip("CoordinatorConversation.tsx · L615").props.href).toBe(`${CONVERSATION}:615`);
-  await click("CoordinatorConversation.tsx · L615");
-  expect(viewer().props["data-file-viewer"]).toBe(CONVERSATION);
-  expect(viewer().props["data-line"]).toBe(615);
 });
 
 // November 24, 2026: a bare `llms.txt` the coordinator meant as a web
@@ -429,13 +411,6 @@ it("keeps a name pattern as written when nothing, or too much, matches", async (
   expect(codeTexts()).toEqual(["~/.specwithcode/audits/2026-10-20/log-*.md"]);
 });
 
-it("keeps brace shorthand of patterns as written, never a chip per pattern", async () => {
-  useAuditHost();
-  await render("Shots: `~/.specwithcode/audits/2026-10-20/findings-{A,B}-*.md`.");
-  expect(chipLabels()).toEqual([]);
-  expect(codeTexts()).toEqual(["~/.specwithcode/audits/2026-10-20/findings-{A,B}-*.md"]);
-});
-
 it("never drops shorthand for folders the host cannot list", async () => {
   useAuditHost();
   await render("Caches: `~/.specwithcode/audits/2026-10-20/{logs,cache}`.");
@@ -492,18 +467,38 @@ it("opens a file link in a Library document in the overlay, with no thread", asy
   }
 });
 
-it("offers only the file menu for a thread-less link outside the overlay", async () => {
-  await renderLibrary(false);
-  expect(renderer!.root.findAllByType("a")).toHaveLength(0);
-  expect(
-    renderer!.root.findAll(
-      (node) =>
-        node.type === "button" && node.props["aria-label"] === "File options for code.tsx · L42",
-    ),
-  ).toHaveLength(1);
+it("opens a thread-less local HTML or code link outside the overlay in the focused viewer", async () => {
+  const release = hostFocusedFiles();
+  try {
+    await renderLibrary(
+      false,
+      "Open [Library](file:///Users/me/work/gallery.html) or `docs-site/src/pages/code.tsx:42`.",
+    );
+    await click("gallery.html");
+    expect(useFocusedFileStore.getState().file).toMatchObject({
+      environmentId: threadRef.environmentId,
+      threadRef: null,
+      cwd: WORKTREE,
+      path: "/Users/me/work/gallery.html",
+    });
+    await click("code.tsx · L42");
+    expect(useFocusedFileStore.getState().file).toMatchObject({
+      environmentId: threadRef.environmentId,
+      threadRef: null,
+      cwd: WORKTREE,
+      path: "docs-site/src/pages/code.tsx",
+      line: 42,
+    });
+  } finally {
+    useFocusedFileStore.setState({ file: null, from: null });
+    release();
+  }
 });
 
-it("leaves a media link in a Library document to the file menu, not the text pane", async () => {
+it("plays local file:// videos and images in a Library document via draft-workspace-file", async () => {
+  state.mint.mockResolvedValue(
+    AsyncResult.success({ relativeUrl: "/api/assets/video-1", expiresAt: 1 }),
+  );
   useViewerOverlayStore.getState().open({
     key: "library",
     title: "report.md",
@@ -516,16 +511,33 @@ it("leaves a media link in a Library document to the file menu, not the text pan
     onBack: null,
   });
   try {
-    await renderLibrary(true, "The hero is `docs-site/static/img/studio/hero.png`.");
-    expect(renderer!.root.findAllByType("a")).toHaveLength(0);
+    await renderLibrary(
+      true,
+      "Watch [Wide v10](file:///Users/me/renders/demo-v10.mp4) and `docs-site/static/img/studio/hero.png`.",
+    );
+    expect(renderer!.root.findAllByType("a")).toHaveLength(2);
+    await click("demo-v10.mp4");
+    expect(state.mint).toHaveBeenCalledWith({
+      environmentId: threadRef.environmentId,
+      input: {
+        resource: {
+          _tag: "draft-workspace-file",
+          cwd: WORKTREE,
+          path: "/Users/me/renders/demo-v10.mp4",
+        },
+      },
+    });
+    // Media opens in its lightbox rather than replacing the open document with raw text.
+    expect(useViewerOverlayStore.getState().linked).toBeNull();
     expect(
       renderer!.root.findAll(
         (node) =>
-          node.type === "button" && node.props["aria-label"] === "File options for hero.png",
+          node.props["data-expanded-media"] === "https://host.test/api/assets/video-1" &&
+          node.props["data-expanded-media-type"] === "video",
       ),
     ).toHaveLength(1);
-    expect(useViewerOverlayStore.getState().linked).toBeNull();
   } finally {
+    state.mint.mockReset();
     useViewerOverlayStore.getState().close("library");
   }
 });

@@ -39,6 +39,7 @@ import { createContext, useCallback, useMemo } from "react";
 import { environmentServerConfigsAtom } from "../state/server";
 import { fleetMachinesAtom } from "./knownMachines";
 import {
+  labelSameComputerAccount,
   resolveMachineNickname,
   useKnownMachineSources,
   useMachineNameSources,
@@ -96,6 +97,8 @@ interface MachineIdentitySources {
   readonly saved?: ReadonlyMap<string, string> | undefined;
   /** Machines removed here, which a fleet list may still name. */
   readonly removed?: ReadonlySet<string> | undefined;
+  /** This computer's servers in its other Persi accounts, with each account's label. */
+  readonly siblings?: ReadonlyMap<string, string> | undefined;
 }
 
 /**
@@ -118,13 +121,23 @@ export function knownMachineIds(input: MachineIdentitySources): readonly string[
   ];
 }
 
-const machineNameOf =
-  (input: MachineIdentitySources) => (environmentId: string, fallbackLabel?: string | null) =>
+const machineNameOf = (input: MachineIdentitySources) => {
+  const stored = (environmentId: string, fallbackLabel?: string | null) =>
     resolveMachineNickname(
       input.nicknames,
       environmentId,
       fallbackLabel ?? input.labels.get(environmentId) ?? input.saved?.get(environmentId),
     );
+  const siblings = input.siblings;
+  if (siblings === undefined || siblings.size === 0) return stored;
+  let others: ReadonlyArray<readonly [string, string]> | null = null;
+  return (environmentId: string, fallbackLabel?: string | null) => {
+    const name = stored(environmentId, fallbackLabel);
+    if (!siblings.has(environmentId)) return name;
+    others ??= knownMachineIds(input).map((id) => [id, stored(id)] as const);
+    return labelSameComputerAccount(name, environmentId, siblings, others);
+  };
+};
 
 /**
  * The chip letters a machine gets once saved under `name`: the same fleet-wide
@@ -223,7 +236,7 @@ export function withFleetLabels(
 }
 
 function useMachineIdentitySources(): MachineIdentitySources {
-  const { nicknames, labels: connected } = useMachineNameSources();
+  const { nicknames, labels: connected, siblings } = useMachineNameSources();
   const kinds = kindsOf(useAtomValue(machineKindsAtom));
   const listed = fleetOf(useAtomValue(fleetMachinesAtom));
   const { saved, removed } = useKnownMachineSources();
@@ -239,8 +252,9 @@ function useMachineIdentitySources(): MachineIdentitySources {
       fleet: [...listed.keys()],
       saved,
       removed,
+      siblings,
     }),
-    [nicknames, connected, kinds, listed, saved, removed],
+    [nicknames, connected, kinds, listed, saved, removed, siblings],
   );
 }
 

@@ -3,7 +3,6 @@ import {
   type ConnectionCatalogDocument as ConnectionCatalogDocumentType,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
-  StoredOrchestrationShellSnapshot,
   StoredOrchestrationThreadSnapshot,
   decodeOrDiscardOrchestrationCache,
   putRemoteDpopTokenInCatalog,
@@ -33,6 +32,7 @@ import {
   VcsListRefsResult,
 } from "@specweave-studio/contracts";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -43,8 +43,11 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { makeBrowserLastConnectedStore } from "./lastConnectedStore";
+import { fingerprintText, isHeapUnderPressure, readHeap } from "./cacheWriteGuard";
+import { accountScopedName } from "./accountNamespace";
+import { decodeStoredShellSnapshot, makeShellEncoder, shellFingerprint } from "./shellEncoding";
 
-const DATABASE_NAME = "studio:connection-runtime";
+const DATABASE_NAME = accountScopedName("studio:connection-runtime");
 const DATABASE_VERSION = 4;
 const CATALOG_STORE_NAME = "catalog";
 const SHELL_STORE_NAME = "shell";
@@ -55,8 +58,6 @@ const CATALOG_KEY = "document";
 const THREAD_LRU_KEY = "thread-lru";
 /** Maximum thread snapshots retained in IndexedDB across environments. */
 export const MAX_CACHED_THREADS = 200;
-const StoredShellSnapshot = StoredOrchestrationShellSnapshot;
-const StoredShellSnapshotJson = Schema.fromJsonString(StoredShellSnapshot);
 const StoredThreadSnapshot = StoredOrchestrationThreadSnapshot;
 const StoredThreadSnapshotJson = Schema.fromJsonString(StoredThreadSnapshot);
 const StoredServerConfig = Schema.Struct({
@@ -75,8 +76,6 @@ const StoredVcsRefsJson = Schema.fromJsonString(StoredVcsRefs);
 const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocumentJson);
 const encodeConnectionCatalogDocument = Schema.encodeEffect(ConnectionCatalogDocumentJson);
-const decodeStoredShellSnapshot = Schema.decodeUnknownEffect(StoredShellSnapshotJson);
-const encodeStoredShellSnapshot = Schema.encodeEffect(StoredShellSnapshotJson);
 const decodeStoredThreadSnapshot = Schema.decodeUnknownEffect(StoredThreadSnapshotJson);
 const encodeStoredThreadSnapshot = Schema.encodeEffect(StoredThreadSnapshotJson);
 const decodeStoredServerConfig = Schema.decodeUnknownEffect(StoredServerConfigJson);
@@ -347,20 +346,42 @@ function readDatabaseValue(database: DatabaseHandle, storeName: string, key: IDB
   return withDatabase(database, (opened) => readDatabaseValueOnConnection(opened, storeName, key));
 }
 
+/** Where the fingerprint of a cached value is kept, in the catalog store. */
+const cacheFingerprintKey = (storeName: string, key: string) =>
+  `cache-fingerprint:${storeName}:${key}`;
+
+/**
+ * Writes a cache value unless the store already holds the same text. The
+ * stored copy is never read back to compare (1748): at the sizes a busy
+ * machine reaches, that read was one of the two places the window ran out of
+ * memory. One transaction checks that the key exists and reads its short
+ * fingerprint, so another window that cleared or replaced the value is seen.
+ */
 function writeDatabaseValueIfChangedOnConnection(
   database: IDBDatabase,
   storeName: string,
-  key: IDBValidKey,
+  key: string,
   value: string,
+  fingerprint: string,
 ) {
   return Effect.callback<void, ConnectionTransientError>((resume) => {
     try {
-      const transaction = database.transaction(storeName, "readwrite");
+      const fingerprintKey = cacheFingerprintKey(storeName, key);
+      const transaction = database.transaction([storeName, CATALOG_STORE_NAME], "readwrite");
       const store = transaction.objectStore(storeName);
+      const catalogStore = transaction.objectStore(CATALOG_STORE_NAME);
       let settled = false;
       const fail = (cause: unknown) => {
         if (settled) return;
         settled = true;
+        // Value and fingerprint are written together or not at all: a value
+        // stored without its fingerprint would make a later save of the old
+        // value look unchanged.
+        try {
+          transaction.abort();
+        } catch {
+          // Already finished or aborted.
+        }
         resume(Effect.fail(catalogError("write", cause)));
       };
       transaction.addEventListener("abort", () => {
@@ -371,19 +392,40 @@ function writeDatabaseValueIfChangedOnConnection(
         settled = true;
         resume(Effect.void);
       });
-      const existingRequest = store.get(key);
-      existingRequest.addEventListener("error", () => {
-        fail(existingRequest.error ?? "Unknown IndexedDB read error");
-      });
-      existingRequest.addEventListener("success", () => {
-        if (existingRequest.result === value) {
-          return;
-        }
+
+      // Without getKey the value counts as missing and is written again.
+      let exists: boolean | null = typeof store.getKey === "function" ? null : false;
+      let storedFingerprint: unknown;
+      let fingerprintRead = false;
+      const applyWrite = () => {
+        if (exists === null || !fingerprintRead) return;
+        if (exists && storedFingerprint === fingerprint) return;
         try {
           store.put(value, key);
+          catalogStore.put(fingerprint, fingerprintKey);
         } catch (cause) {
           fail(cause);
         }
+      };
+
+      if (exists === null) {
+        const keyRequest = store.getKey(key);
+        keyRequest.addEventListener("error", () => {
+          fail(keyRequest.error ?? "Unknown IndexedDB read error");
+        });
+        keyRequest.addEventListener("success", () => {
+          exists = keyRequest.result !== undefined;
+          applyWrite();
+        });
+      }
+      const fingerprintRequest = catalogStore.get(fingerprintKey);
+      fingerprintRequest.addEventListener("error", () => {
+        fail(fingerprintRequest.error ?? "Unknown IndexedDB read error");
+      });
+      fingerprintRequest.addEventListener("success", () => {
+        storedFingerprint = fingerprintRequest.result;
+        fingerprintRead = true;
+        applyWrite();
       });
     } catch (cause) {
       resume(Effect.fail(catalogError("write", cause)));
@@ -391,14 +433,20 @@ function writeDatabaseValueIfChangedOnConnection(
   }).pipe(Effect.withSpan("web.connectionStorage.writeDatabaseValueIfChanged"));
 }
 
+/** Drops a cached value's fingerprint when the value itself is removed. */
+function removeCacheFingerprint(database: DatabaseHandle, storeName: string, key: string) {
+  return removeDatabaseValue(database, CATALOG_STORE_NAME, cacheFingerprintKey(storeName, key));
+}
+
 function writeDatabaseValueIfChanged(
   database: DatabaseHandle,
   storeName: string,
-  key: IDBValidKey,
+  key: string,
   value: string,
+  fingerprint = fingerprintText(value),
 ) {
   return withDatabase(database, (opened) =>
-    writeDatabaseValueIfChangedOnConnection(opened, storeName, key, value),
+    writeDatabaseValueIfChangedOnConnection(opened, storeName, key, value, fingerprint),
   );
 }
 
@@ -827,11 +875,54 @@ function withCrossContextLock<A, E>(effect: Effect.Effect<A, E>): Effect.Effect<
   });
 }
 
+const CATALOG_READ_CACHE_TTL_MS = 5_000;
+const CATALOG_CHANGED_CHANNEL = "studio:connection-catalog-changed";
+let catalogWriteGeneration = 0;
+let catalogBroadcastChannel: BroadcastChannel | null | undefined;
+let catalogStorageListenerRegistered = false;
+
+function registerCatalogStorageListener(): void {
+  if (catalogStorageListenerRegistered) return;
+  catalogStorageListenerRegistered = true;
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  window.addEventListener("storage", () => {
+    catalogWriteGeneration += 1;
+  });
+}
+
+function getCatalogBroadcastChannel(): BroadcastChannel | null {
+  if (catalogBroadcastChannel !== undefined) return catalogBroadcastChannel;
+  if (typeof BroadcastChannel === "undefined") {
+    catalogBroadcastChannel = null;
+    return null;
+  }
+  try {
+    const channel = new BroadcastChannel(CATALOG_CHANGED_CHANNEL);
+    channel.addEventListener("message", () => {
+      catalogWriteGeneration += 1;
+    });
+    catalogBroadcastChannel = channel;
+    return channel;
+  } catch {
+    catalogBroadcastChannel = null;
+    return null;
+  }
+}
+
+function notifyCatalogUpdated(): void {
+  catalogWriteGeneration += 1;
+  try {
+    getCatalogBroadcastChannel()?.postMessage(catalogWriteGeneration);
+  } catch {
+    /* best-effort cross-renderer cache invalidation */
+  }
+}
+
 /**
- * Every renderer and tab shares one stored catalog, so nothing is cached:
- * each read and each read-modify-write loads the stored document inside the
- * lock. A cached copy written back whole would erase what another renderer
- * saved, such as its Connect token, and that renderer would sign in again.
+ * Every renderer and tab shares one stored catalog. Reads are cached briefly
+ * with cross-renderer invalidation to avoid repeated IPC and schema decoding,
+ * while every read-modify-write (`update`) still loads the stored document
+ * inside the lock so one renderer can never erase what another saved.
  */
 export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStore")(function* (
   backend: CatalogBackend,
@@ -840,13 +931,28 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
   const locked = <A, E>(effect: Effect.Effect<A, E>) =>
     localLock.withPermits(1)(withCrossContextLock(effect));
 
+  // Ensure this renderer subscribes to cross-window catalog invalidations.
+  getCatalogBroadcastChannel();
+  registerCatalogStorageListener();
+
+  let cachedDocument: ConnectionCatalogDocument | undefined;
+  let cachedAt = 0;
+  let cachedGeneration = -1;
+  let lastRaw: string | null | undefined;
+  let lastDecoded: ConnectionCatalogDocument | undefined;
+
   const loadUnlocked = Effect.fn("web.connectionStorage.loadCatalog")(function* () {
     const raw = yield* backend.read;
+    if (lastRaw !== undefined && raw === lastRaw && lastDecoded !== undefined) {
+      return lastDecoded;
+    }
     let catalog = EMPTY_CONNECTION_CATALOG_DOCUMENT;
+    let validRaw: string | null | undefined = raw;
     if (raw !== null && raw.trim() !== "") {
       catalog = yield* decodeCatalog(raw).pipe(
         Effect.catch((error) =>
           Effect.gen(function* () {
+            validRaw = undefined;
             yield* Effect.logWarning("Discarding a corrupt web connection catalog.", {
               error: error.message,
             });
@@ -867,21 +973,53 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
                 }),
               ),
             );
+            validRaw = encoded;
             return EMPTY_CONNECTION_CATALOG_DOCUMENT;
           }),
         ),
       );
     }
+    if (validRaw !== undefined) {
+      lastRaw = validRaw;
+      lastDecoded = catalog;
+    }
     return catalog;
   });
 
-  const read = locked(loadUnlocked());
+  const read = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    if (
+      cachedDocument !== undefined &&
+      cachedGeneration === catalogWriteGeneration &&
+      now - cachedAt < CATALOG_READ_CACHE_TTL_MS
+    ) {
+      return cachedDocument;
+    }
+    return yield* locked(
+      Effect.gen(function* () {
+        const generation = catalogWriteGeneration;
+        const catalog = yield* loadUnlocked();
+        cachedDocument = catalog;
+        cachedAt = yield* Clock.currentTimeMillis;
+        cachedGeneration = generation;
+        return catalog;
+      }),
+    );
+  });
+
   const update: CatalogStore["update"] = Effect.fn("web.connectionStorage.updateCatalog")(
     function* (transform) {
       yield* locked(
         Effect.gen(function* () {
           const next = transform(yield* loadUnlocked());
-          yield* backend.write(yield* encodeCatalog(next));
+          const encoded = yield* encodeCatalog(next);
+          yield* backend.write(encoded);
+          notifyCatalogUpdated();
+          lastRaw = encoded;
+          lastDecoded = next;
+          cachedDocument = next;
+          cachedAt = yield* Clock.currentTimeMillis;
+          cachedGeneration = catalogWriteGeneration;
         }),
       );
     },
@@ -890,7 +1028,7 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
   return { read, update } satisfies CatalogStore;
 });
 
-const GITHUB_ROUTING_KEY_PREFIX = "studio:github-routing:";
+const GITHUB_ROUTING_KEY_PREFIX = `${accountScopedName("studio:github-routing")}:`;
 const GITHUB_ROUTING_CHANGED = "studio:github-routing-changed";
 const isStoredGitHubRoutingPermission = Schema.is(StoredGitHubRoutingPermission);
 const encodeStoredGitHubRoutingPermission = Schema.encodeSync(
@@ -1106,6 +1244,21 @@ export function layerWithOptions(options?: { readonly maxCachedThreads?: number 
             ),
           })),
       });
+      // A save that would run with the heap near its limit fails instead, so the
+      // caller keeps the snapshot as unsaved and tries again at its next window.
+      const refuseUnderHeapPressure = (
+        operation: "save-shell" | "save-thread" | "save-server-config",
+      ) =>
+        Effect.suspend(() =>
+          isHeapUnderPressure(readHeap())
+            ? Effect.fail(
+                persistenceError(operation, "Skipped: the window's memory is nearly full."),
+              )
+            : Effect.void,
+        );
+      // A clear or a newer save must not overtake an encoding in progress.
+      const shellWrites = yield* Semaphore.make(1);
+      const encodeStoredShellSnapshot = makeShellEncoder();
       const cacheStore = Persistence.EnvironmentCacheStore.of({
         loadShell: (environmentId) =>
           readDatabaseValue(database, SHELL_STORE_NAME, environmentId).pipe(
@@ -1123,20 +1276,32 @@ export function layerWithOptions(options?: { readonly maxCachedThreads?: number 
                       : Option.none(),
                   ),
                 ),
-                removeDatabaseValue(database, SHELL_STORE_NAME, environmentId),
+                removeDatabaseValue(database, SHELL_STORE_NAME, environmentId).pipe(
+                  Effect.andThen(removeCacheFingerprint(database, SHELL_STORE_NAME, environmentId)),
+                ),
               );
             }),
             Effect.mapError((cause) => persistenceError("load-shell", cause)),
           ),
         saveShell: (environmentId, snapshot) =>
           Effect.gen(function* () {
+            yield* refuseUnderHeapPressure("save-shell");
             const encoded = yield* encodeStoredShellSnapshot({
               schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
               environmentId,
               snapshot,
             }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
-            yield* writeDatabaseValueIfChanged(database, SHELL_STORE_NAME, environmentId, encoded);
+            const fingerprint = yield* shellFingerprint(encoded);
+            yield* refuseUnderHeapPressure("save-shell");
+            yield* writeDatabaseValueIfChanged(
+              database,
+              SHELL_STORE_NAME,
+              environmentId,
+              encoded,
+              fingerprint,
+            );
           }).pipe(
+            shellWrites.withPermits(1),
             Effect.mapError((cause) =>
               cause._tag === "ConnectionPersistenceError"
                 ? cause
@@ -1166,6 +1331,7 @@ export function layerWithOptions(options?: { readonly maxCachedThreads?: number 
           ),
         saveServerConfig: (environmentId, config) =>
           Effect.gen(function* () {
+            yield* refuseUnderHeapPressure("save-server-config");
             const encoded = yield* encodeStoredServerConfig({
               schemaVersion: 1,
               environmentId,
@@ -1211,6 +1377,7 @@ export function layerWithOptions(options?: { readonly maxCachedThreads?: number 
         },
         saveThread: (environmentId, snapshot) =>
           Effect.gen(function* () {
+            yield* refuseUnderHeapPressure("save-thread");
             const key = threadCacheKey(environmentId, snapshot.projection.thread.id);
             const encoded = yield* encodeStoredThreadSnapshot({
               schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
@@ -1301,6 +1468,8 @@ export function layerWithOptions(options?: { readonly maxCachedThreads?: number 
                 clearEnvironmentThreadsOnConnection(opened, environmentId),
               ),
               removeDatabaseValue(database, SERVER_CONFIG_STORE_NAME, environmentId),
+              removeCacheFingerprint(database, SHELL_STORE_NAME, environmentId),
+              removeCacheFingerprint(database, SERVER_CONFIG_STORE_NAME, environmentId),
               removeDatabaseValuesInRange(
                 database,
                 VCS_REFS_STORE_NAME,
@@ -1308,7 +1477,10 @@ export function layerWithOptions(options?: { readonly maxCachedThreads?: number 
               ),
             ],
             { concurrency: "unbounded", discard: true },
-          ).pipe(Effect.mapError((cause) => persistenceError("clear-environment", cause))),
+          ).pipe(
+            shellWrites.withPermits(1),
+            Effect.mapError((cause) => persistenceError("clear-environment", cause)),
+          ),
       });
 
       return Context.make(Persistence.ConnectionTargetStore, targetStore).pipe(

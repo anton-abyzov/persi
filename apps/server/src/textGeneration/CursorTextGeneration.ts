@@ -16,7 +16,10 @@ import {
 import * as TextGenerationOperations from "./TextGenerationOperations.ts";
 import { cursorSdkModelSelection } from "../provider/cursorSdkModel.ts";
 import { redactProviderFailureText } from "../orchestration-v2/ProviderFailure.ts";
-import { cursorSdkErrorInCause } from "../orchestration-v2/Adapters/cursorFailure.ts";
+import {
+  cursorSandboxUnsupported,
+  cursorSdkErrorInCause,
+} from "../orchestration-v2/Adapters/cursorFailure.ts";
 import type { CursorAuth } from "../provider/CursorAuth.ts";
 
 const CURSOR_TIMEOUT_MS = 180_000;
@@ -47,24 +50,6 @@ function cursorThrownDetail(cause: unknown): string {
 }
 
 /**
- * The SDK throws this when `sandboxOptions.enabled` is set and local sandboxing
- * is unavailable. That happens on hosts that cannot launch `cursorsandbox`, and
- * also after an unsandboxed run caches "unsupported" for the process.
- */
-function cursorSandboxUnsupported(cause: unknown): boolean {
-  const seen = new Set<object>();
-  let current = cause;
-  while (typeof current === "object" && current !== null && !seen.has(current)) {
-    seen.add(current);
-    if (current instanceof Error && current.message.includes("sandboxing is not supported")) {
-      return true;
-    }
-    current = Reflect.get(current, "cause");
-  }
-  return false;
-}
-
-/**
  * Build a Cursor text-generation closure bound to a specific `CursorSettings`
  * payload. See `makeCodexAdapter` for the overall per-instance rationale.
  */
@@ -82,7 +67,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
       if (!cursorSettings.enabled) {
         return yield* new TextGenerationError({
           operation,
-          detail: "Cursor is disabled in SpecWithCode settings.",
+          detail: "Cursor is disabled in Persi settings.",
         });
       }
 

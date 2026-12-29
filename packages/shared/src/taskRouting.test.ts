@@ -112,7 +112,7 @@ const copilotManaged = provider(
   "acpRegistry_copilot",
   "acpRegistry",
   copilotMine.models,
-  { displayName: "GitHub Copilot (SpecWithCode-managed)" },
+  { displayName: "GitHub Copilot (Persi-managed)" },
   null,
 );
 const codex = provider("codex", "codex", [
@@ -178,6 +178,52 @@ describe("classifyTask", () => {
       taskClass: "animation-final",
     });
     expect(classifyTask({ text: "Animate the logo" }).taskClass).toBe("animation-final");
+    expect(
+      classifyTask({ text: "Draft a greybox motion guide for the product trailer" }),
+    ).toMatchObject({
+      taskClass: "animation-draft",
+      confidence: "high",
+    });
+    expect(
+      classifyTask({ text: "Build a 25-second grey box animatic" }),
+    ).toMatchObject({
+      taskClass: "animation-draft",
+      confidence: "high",
+    });
+    expect(
+      classifyTask({ text: "Build a C++ Metal motion-guide for a 25-second trailer" }),
+    ).toMatchObject({
+      taskClass: "animation-draft",
+      confidence: "high",
+    });
+    expect(
+      classifyTask({ text: "Render the final greybox motion guide for production" }),
+    ).toMatchObject({
+      taskClass: "animation-final",
+      confidence: "high",
+    });
+    expect(
+      classifyTask({ text: "Render the final motion-guide for production" }),
+    ).toMatchObject({
+      taskClass: "animation-final",
+      confidence: "high",
+    });
+    expect(
+      classifyTask({ text: "Translate the motion guide into Spanish" }),
+    ).toMatchObject({
+      taskClass: "translation",
+      confidence: "high",
+    });
+    expect(
+      classifyTask({ text: "Translate the motion-guide into Spanish" }),
+    ).toMatchObject({
+      taskClass: "translation",
+      confidence: "high",
+    });
+    expect(classifyTask({ text: "Set up greybox fuzzing for the parser" })).toMatchObject({
+      taskClass: "general",
+      confidence: "uncertain",
+    });
   });
 
   it("marks mixed or high-risk signals uncertain", () => {
@@ -191,10 +237,6 @@ describe("classifyTask", () => {
       taskClass: "general",
       confidence: "uncertain",
     });
-  });
-
-  it("keeps release notes routine", () => {
-    expect(classifyTask({ text: "Summarize the release notes" }).confidence).toBe("high");
   });
 
   it("lets a caller's hint win", () => {

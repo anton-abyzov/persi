@@ -39,6 +39,11 @@ import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
 import { DeepMutable } from "effect/Types";
 import { createModelSelection, normalizeModelSlug } from "@specweave-studio/shared/model";
+import {
+  isEffortSelection,
+  withoutLongRunningEffort,
+  withoutLongRunningEffortOptions,
+} from "@specweave-studio/shared/effortLevel";
 import { useMemo } from "react";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { resolveAppModelSelection, resolveAppModelSelectionForInstance } from "./modelSelection";
@@ -76,10 +81,12 @@ import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
+import { flushComposerTyping } from "./composerTypingRelease";
 import { getDefaultServerModel } from "./providerModels";
 import { replaceComposerContextReferences } from "@specweave-studio/shared/composerContextReferences";
 import { UnifiedSettings } from "@specweave-studio/contracts/settings";
 import { ReviewCommentContextSchema, type ReviewCommentContext } from "./reviewCommentContext";
+import { accountScopedName } from "./connection/accountNamespace";
 const isRuntimeMode = Schema.is(RuntimeMode);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
 const isReviewCommentContext = Schema.is(ReviewCommentContextSchema);
@@ -87,7 +94,7 @@ const isThreadContextRecord = Schema.is(ThreadContextRecord);
 const isSnapShotSource = Schema.is(SnapShotSource);
 const isPreviewAnnotationPayload = Schema.is(PreviewAnnotationPayloadSchema);
 
-export const COMPOSER_DRAFT_STORAGE_KEY = "studio:composer-drafts:v1";
+export const COMPOSER_DRAFT_STORAGE_KEY = accountScopedName("studio:composer-drafts:v1");
 const COMPOSER_DRAFT_STORAGE_VERSION = 9;
 const DraftThreadEnvModeSchema = Schema.Literals(["local", "worktree"]);
 export type DraftThreadEnvMode = typeof DraftThreadEnvModeSchema.Type;
@@ -102,16 +109,49 @@ type ComposerPersistState =
   | { capturedState: ComposerDraftStoreState }
   | PersistedComposerDraftStoreState;
 
+/**
+ * The stored string for a persist write: byte for byte what
+ * `JSON.stringify({ state: partializeComposerDraftStoreState(state), version })`
+ * gives, but each draft's JSON is reused while the draft object is unchanged.
+ * Drafts are replaced, never mutated, so after a typing pause only the drafts
+ * that changed are serialized again, not every draft the window holds.
+ */
+export function serializeComposerPersistValue(value: StorageValue<ComposerPersistState>): string {
+  if (!("capturedState" in value.state)) {
+    return JSON.stringify({ state: value.state, version: value.version });
+  }
+  const state = value.state.capturedState;
+  const keptSessionKeys = keptComposerDraftSessionKeys(state);
+  let drafts = "";
+  for (const [threadKey, draft] of Object.entries(state.draftsByThreadKey)) {
+    // Assigning "__proto__" on a plain object sets its prototype, so
+    // JSON.stringify of the partialized state never shows that key.
+    if (threadKey === "__proto__") continue;
+    if (!isPersistedComposerDraftKey(state, keptSessionKeys, threadKey)) continue;
+    let json = persistedComposerDraftJsonCache.get(draft);
+    if (json === undefined) {
+      const persisted = persistedComposerDraftFor(draft);
+      json = persisted === null ? null : JSON.stringify(persisted);
+      persistedComposerDraftJsonCache.set(draft, json);
+    }
+    if (json === null) continue;
+    drafts += `${drafts.length === 0 ? "" : ","}${JSON.stringify(threadKey)}:${json}`;
+  }
+  // Everything after the drafts, in the same key order as the partialized
+  // state; draftThreadsByThreadKey is always present, so `rest` is never "{}".
+  const rest = JSON.stringify(partializeComposerDraftStoreRest(state, keptSessionKeys));
+  const stateJson = `{"draftsByThreadKey":{${drafts}},${rest.slice(1)}`;
+  return value.version === undefined
+    ? `{"state":${stateJson}}`
+    : `{"state":${stateJson},"version":${JSON.stringify(value.version)}}`;
+}
+
+/** Each draft's persisted JSON, or null when it persists nothing. */
+const persistedComposerDraftJsonCache = new WeakMap<ComposerThreadDraftState, string | null>();
+
 const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPersistState>>(
   typeof localStorage !== "undefined" ? localStorage : createMemoryStorage(),
-  (value) =>
-    JSON.stringify({
-      state:
-        "capturedState" in value.state
-          ? partializeComposerDraftStoreState(value.state.capturedState)
-          : value.state,
-      version: value.version,
-    }),
+  serializeComposerPersistValue,
   COMPOSER_PERSIST_DEBOUNCE_MS,
 );
 
@@ -773,6 +813,23 @@ function cloneModelSelection(selection: ModelSelection): DeepMutable<ModelSelect
   } as DeepMutable<ModelSelection>;
 }
 
+/**
+ * The options to remember from a trait edit. A long-running effort is replaced
+ * by the effort remembered before it (or dropped), so it never becomes the
+ * level later threads start on; every other option is remembered as picked.
+ */
+function stickyProviderOptions(
+  picked: ReadonlyArray<ProviderOptionSelection>,
+  remembered: ReadonlyArray<ProviderOptionSelection> | undefined,
+): ReadonlyArray<ProviderOptionSelection> {
+  const kept = withoutLongRunningEffortOptions(picked);
+  if (kept.length === picked.length) return picked;
+  const previous = withoutLongRunningEffortOptions(remembered ?? []).filter(
+    (option) => isEffortSelection(option) && !kept.some((other) => other.id === option.id),
+  );
+  return [...kept, ...previous];
+}
+
 function compactModelSelectionByProvider(
   selections: Partial<Record<ProviderInstanceId, ModelSelection>>,
 ): DeepMutable<Record<ProviderInstanceId, ModelSelection>> {
@@ -791,9 +848,10 @@ function compactStickyOptionsByModel(
   const result: Record<string, Record<string, ReadonlyArray<ProviderOptionSelection>>> = {};
   for (const [instanceId, optionsByModel] of Object.entries(optionsByModelByProvider)) {
     for (const [modelSlug, options] of Object.entries(optionsByModel ?? {})) {
-      if (options === undefined || options.length === 0) continue;
+      const kept = withoutLongRunningEffortOptions(options ?? []);
+      if (kept.length === 0) continue;
       result[instanceId] ??= {};
-      result[instanceId][modelSlug] = options;
+      result[instanceId][modelSlug] = kept;
     }
   }
   return result as NonNullable<PersistedComposerDraftStoreState["stickyOptionsByModelByProvider"]>;
@@ -816,7 +874,8 @@ function seedStickyOptionsByModel(
     ) {
       continue;
     }
-    result[instanceId] = { [selection.model]: selection.options };
+    const kept = withoutLongRunningEffortOptions(selection.options);
+    if (kept.length > 0) result[instanceId] = { [selection.model]: kept };
   }
   return result as NonNullable<PersistedComposerDraftStoreState["stickyOptionsByModelByProvider"]>;
 }
@@ -2172,19 +2231,18 @@ function migratePersistedComposerDraftStoreState(
   };
 }
 
-/** Select the persisted draft fields when the storage write is ready to flush. */
-export function partializeComposerDraftStoreState(
-  state: ComposerDraftStoreState,
-): PersistedComposerDraftStoreState {
-  // Draft sessions worth persisting: mapped (a new-thread flow targets
-  // them), promoting (mid-send), or holding real user content (they back a
-  // sidebar row). Everything else is a zombie — and its composer blob must
-  // be dropped WITH it, or model/mode-only entries would persist forever
-  // keyed to a session that no longer exists.
+/**
+ * Draft sessions worth persisting: mapped (a new-thread flow targets them),
+ * promoting (mid-send), or holding real user content (they back a sidebar
+ * row). Everything else is a zombie — and its composer blob must be dropped
+ * WITH it, or model/mode-only entries would persist forever keyed to a
+ * session that no longer exists.
+ */
+function keptComposerDraftSessionKeys(state: ComposerDraftStoreState): Set<string> {
   const mappedDraftKeys = new Set(
     Object.values(state.logicalProjectDraftThreadKeyByLogicalProjectKey),
   );
-  const keptSessionKeys = new Set(
+  return new Set(
     Object.entries(state.draftThreadsByThreadKey)
       .filter(
         ([threadKey, draftThread]) =>
@@ -2194,100 +2252,115 @@ export function partializeComposerDraftStoreState(
       )
       .map(([threadKey]) => threadKey),
   );
-  const persistedDraftsByThreadKey: DeepMutable<
-    PersistedComposerDraftStoreState["draftsByThreadKey"]
-  > = {};
-  for (const [threadKey, draft] of Object.entries(state.draftsByThreadKey)) {
-    if (typeof threadKey !== "string" || threadKey.length === 0) {
-      continue;
-    }
-    // Composer content keyed to a dropped draft session goes with it.
-    // Server-thread keys have no session entry and are unaffected.
-    if (state.draftThreadsByThreadKey[threadKey] !== undefined && !keptSessionKeys.has(threadKey)) {
-      continue;
-    }
-    const hasModelData =
-      Object.keys(draft.modelSelectionByProvider).length > 0 || draft.activeProvider !== null;
-    if (
-      draft.prompt.length === 0 &&
-      draft.persistedAttachments.length === 0 &&
-      draft.files.length === 0 &&
-      draft.terminalContexts.length === 0 &&
-      draft.previewAnnotations.length === 0 &&
-      draft.reviewComments.length === 0 &&
-      draft.threadContexts.length === 0 &&
-      !hasModelData &&
-      draft.runtimeMode === null &&
-      draft.interactionMode === null
-    ) {
-      continue;
-    }
-    const persistedDraft: DeepMutable<PersistedComposerThreadDraftState> = {
-      prompt: draft.prompt,
-      attachments: draft.persistedAttachments,
-      ...(draft.files.length > 0
-        ? {
-            // A file whose upload has not finished has no serializable bytes.
-            // It persists as a metadata-only marker so it can surface as a
-            // needs-reattach row after reload instead of silently vanishing.
-            files: draft.files.map((file) => ({
-              id: file.id,
-              name: file.name,
-              mimeType: file.mimeType,
-              sizeBytes: file.sizeBytes,
-              ...(file.source ? { source: file.source } : {}),
-              ...(file.uploadedAttachmentId && file.uploadEnvironmentId
-                ? {
-                    attachmentId: file.uploadedAttachmentId,
-                    environmentId: file.uploadEnvironmentId,
-                  }
-                : {}),
-            })),
-          }
-        : {}),
-      ...(draft.terminalContexts.length > 0
-        ? {
-            terminalContexts: draft.terminalContexts.map((context) => ({
-              id: context.id,
-              threadId: context.threadId,
-              createdAt: context.createdAt,
-              terminalId: context.terminalId,
-              terminalLabel: context.terminalLabel,
-              lineStart: context.lineStart,
-              lineEnd: context.lineEnd,
-              text: context.text,
-            })),
-          }
-        : {}),
-      ...(draft.previewAnnotations.length > 0
-        ? {
-            previewAnnotations: draft.previewAnnotations.map(
-              (annotation) => ({ ...annotation }) as DeepMutable<PreviewAnnotationPayload>,
-            ),
-          }
-        : {}),
-      ...(draft.reviewComments.length > 0
-        ? {
-            reviewComments: draft.reviewComments.map((comment) => ({ ...comment })),
-          }
-        : {}),
-      ...(draft.threadContexts.length > 0
-        ? { threadContexts: draft.threadContexts.map((record) => ({ ...record })) }
-        : {}),
-      ...(hasModelData
-        ? {
-            modelSelectionByProvider: compactModelSelectionByProvider(
-              draft.modelSelectionByProvider,
-            ),
-            activeProvider: draft.activeProvider,
-            ...(draft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
-          }
-        : {}),
-      ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
-      ...(draft.interactionMode ? { interactionMode: draft.interactionMode } : {}),
-    };
-    persistedDraftsByThreadKey[threadKey] = persistedDraft;
+}
+
+/** Whether a draft's key may persist at all (its own content decides the rest). */
+function isPersistedComposerDraftKey(
+  state: ComposerDraftStoreState,
+  keptSessionKeys: ReadonlySet<string>,
+  threadKey: string,
+): boolean {
+  if (typeof threadKey !== "string" || threadKey.length === 0) {
+    return false;
   }
+  // Composer content keyed to a dropped draft session goes with it.
+  // Server-thread keys have no session entry and are unaffected.
+  return state.draftThreadsByThreadKey[threadKey] === undefined || keptSessionKeys.has(threadKey);
+}
+
+/**
+ * One draft's persisted shape, or null when it holds nothing worth keeping.
+ * It reads only the draft, so its result can be reused while the draft
+ * object is unchanged.
+ */
+function persistedComposerDraftFor(
+  draft: ComposerThreadDraftState,
+): DeepMutable<PersistedComposerThreadDraftState> | null {
+  const hasModelData =
+    Object.keys(draft.modelSelectionByProvider).length > 0 || draft.activeProvider !== null;
+  if (
+    draft.prompt.length === 0 &&
+    draft.persistedAttachments.length === 0 &&
+    draft.files.length === 0 &&
+    draft.terminalContexts.length === 0 &&
+    draft.previewAnnotations.length === 0 &&
+    draft.reviewComments.length === 0 &&
+    draft.threadContexts.length === 0 &&
+    !hasModelData &&
+    draft.runtimeMode === null &&
+    draft.interactionMode === null
+  ) {
+    return null;
+  }
+  return {
+    prompt: draft.prompt,
+    attachments: draft.persistedAttachments,
+    ...(draft.files.length > 0
+      ? {
+          // A file whose upload has not finished has no serializable bytes.
+          // It persists as a metadata-only marker so it can surface as a
+          // needs-reattach row after reload instead of silently vanishing.
+          files: draft.files.map((file) => ({
+            id: file.id,
+            name: file.name,
+            mimeType: file.mimeType,
+            sizeBytes: file.sizeBytes,
+            ...(file.source ? { source: file.source } : {}),
+            ...(file.uploadedAttachmentId && file.uploadEnvironmentId
+              ? {
+                  attachmentId: file.uploadedAttachmentId,
+                  environmentId: file.uploadEnvironmentId,
+                }
+              : {}),
+          })),
+        }
+      : {}),
+    ...(draft.terminalContexts.length > 0
+      ? {
+          terminalContexts: draft.terminalContexts.map((context) => ({
+            id: context.id,
+            threadId: context.threadId,
+            createdAt: context.createdAt,
+            terminalId: context.terminalId,
+            terminalLabel: context.terminalLabel,
+            lineStart: context.lineStart,
+            lineEnd: context.lineEnd,
+            text: context.text,
+          })),
+        }
+      : {}),
+    ...(draft.previewAnnotations.length > 0
+      ? {
+          previewAnnotations: draft.previewAnnotations.map(
+            (annotation) => ({ ...annotation }) as DeepMutable<PreviewAnnotationPayload>,
+          ),
+        }
+      : {}),
+    ...(draft.reviewComments.length > 0
+      ? {
+          reviewComments: draft.reviewComments.map((comment) => ({ ...comment })),
+        }
+      : {}),
+    ...(draft.threadContexts.length > 0
+      ? { threadContexts: draft.threadContexts.map((record) => ({ ...record })) }
+      : {}),
+    ...(hasModelData
+      ? {
+          modelSelectionByProvider: compactModelSelectionByProvider(draft.modelSelectionByProvider),
+          activeProvider: draft.activeProvider,
+          ...(draft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
+        }
+      : {}),
+    ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
+    ...(draft.interactionMode ? { interactionMode: draft.interactionMode } : {}),
+  };
+}
+
+/** The persisted state after `draftsByThreadKey`, in its stored key order. */
+function partializeComposerDraftStoreRest(
+  state: ComposerDraftStoreState,
+  keptSessionKeys: ReadonlySet<string>,
+): Omit<PersistedComposerDraftStoreState, "draftsByThreadKey"> {
   const persistedDraftThreadsByThreadKey: DeepMutable<
     PersistedComposerDraftStoreState["draftThreadsByThreadKey"]
   > = {};
@@ -2298,7 +2371,6 @@ export function partializeComposerDraftStoreState(
     persistedDraftThreadsByThreadKey[threadKey] = draftThread;
   }
   return {
-    draftsByThreadKey: persistedDraftsByThreadKey,
     draftThreadsByThreadKey: persistedDraftThreadsByThreadKey,
     logicalProjectDraftThreadKeyByLogicalProjectKey:
       state.logicalProjectDraftThreadKeyByLogicalProjectKey,
@@ -2309,6 +2381,30 @@ export function partializeComposerDraftStoreState(
       state.stickyOptionsByModelByProvider,
     ),
     stickyActiveProvider: state.stickyActiveProvider,
+  };
+}
+
+/** Select the persisted draft fields when the storage write is ready to flush. */
+export function partializeComposerDraftStoreState(
+  state: ComposerDraftStoreState,
+): PersistedComposerDraftStoreState {
+  const keptSessionKeys = keptComposerDraftSessionKeys(state);
+  const persistedDraftsByThreadKey: DeepMutable<
+    PersistedComposerDraftStoreState["draftsByThreadKey"]
+  > = {};
+  for (const [threadKey, draft] of Object.entries(state.draftsByThreadKey)) {
+    if (!isPersistedComposerDraftKey(state, keptSessionKeys, threadKey)) {
+      continue;
+    }
+    const persistedDraft = persistedComposerDraftFor(draft);
+    if (persistedDraft === null) {
+      continue;
+    }
+    persistedDraftsByThreadKey[threadKey] = persistedDraft;
+  }
+  return {
+    draftsByThreadKey: persistedDraftsByThreadKey,
+    ...partializeComposerDraftStoreRest(state, keptSessionKeys),
   };
 }
 
@@ -2605,8 +2701,19 @@ function toHydratedDraftThreadState(
 
 const composerDraftStore = create<ComposerDraftStoreState>()(
   persist(
-    (setBase, get) => {
-      const set = setBase;
+    (setBase, get, api) => {
+      // The editor reports typing a frame late. A change to the store first takes what
+      // it still holds, so no update is worked out from a prompt missing typed text.
+      const set = ((...change: Parameters<typeof setBase>) => {
+        flushComposerTyping();
+        setBase(...change);
+      }) as typeof setBase;
+      // The same for a change made from outside the actions, through `setState`.
+      const setStateBase = api.setState;
+      api.setState = ((...change: Parameters<typeof setStateBase>) => {
+        flushComposerTyping();
+        setStateBase(...change);
+      }) as typeof setStateBase;
 
       return {
         draftsByThreadKey: {},
@@ -3018,7 +3125,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           });
         },
         setStickyModelSelection: (modelSelection) => {
-          const normalized = normalizeModelSelection(modelSelection);
+          const given = normalizeModelSelection(modelSelection);
+          // What later threads start on never keeps a long-running effort.
+          const normalized = given ? withoutLongRunningEffort(given) : given;
           set((state) => {
             if (!normalized) {
               return state;
@@ -3056,7 +3165,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const stickyActiveProvider = state.stickyActiveProvider;
             const existing = state.draftsByThreadKey[threadKey];
             const base = existing ?? createEmptyThreadDraft();
-            const nextMap = compactModelSelectionByProvider(stickyMap);
+            // Selections remembered before long-running levels were kept per thread may hold one.
+            const nextMap = Object.fromEntries(
+              Object.entries(compactModelSelectionByProvider(stickyMap)).map(([key, selection]) => [
+                key,
+                selection ? withoutLongRunningEffort(selection) : selection,
+              ]),
+            ) as typeof stickyMap;
             if (
               Equal.equals(base.modelSelectionByProvider, nextMap) &&
               base.activeProvider === stickyActiveProvider &&
@@ -3285,11 +3400,20 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               // itself keeps preserving its current model on trait changes.
               const rememberedModel =
                 normalizeModelSlug(options?.model, normalizedProvider) ?? stickyBase.model;
-              if (providerOpts) {
+              // A long-running level stays with this thread: what is remembered
+              // keeps the effort it had before, so later threads do not start on it.
+              const stickyOpts = providerOpts
+                ? stickyProviderOptions(
+                    providerOpts,
+                    state.stickyOptionsByModelByProvider[instanceKey]?.[rememberedModel] ??
+                      stickyBase.options,
+                  )
+                : undefined;
+              if (stickyOpts && stickyOpts.length > 0) {
                 nextStickyMap[instanceKey] = createModelSelection(
                   instanceKey,
                   stickyBase.model,
-                  providerOpts,
+                  stickyOpts,
                 );
                 // Remember the pick for this model so switching models and
                 // coming back restores it instead of another model's effort.
@@ -3297,10 +3421,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   ...state.stickyOptionsByModelByProvider,
                   [instanceKey]: {
                     ...state.stickyOptionsByModelByProvider[instanceKey],
-                    [rememberedModel]: providerOpts,
+                    [rememberedModel]: stickyOpts,
                   },
                 };
-              } else if ((stickyBase.options?.length ?? 0) > 0) {
+              } else if (
+                (stickyBase.options?.length ?? 0) > 0 ||
+                state.stickyOptionsByModelByProvider[instanceKey]?.[rememberedModel] !== undefined
+              ) {
+                // Nothing left to remember, also when only a long-running effort remained.
                 const { options: _, ...rest } = stickyBase;
                 nextStickyMap[instanceKey] = rest as ModelSelection;
                 const rememberedByModel = {
@@ -4403,6 +4531,17 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
 );
 
 export const useComposerDraftStore = composerDraftStore;
+
+/**
+ * The store with everything typed so far in it. The editor reports typing a frame
+ * late, so code that reads a draft on its own (after an await, when the server
+ * answers, on a timer) asks here. Components read through the hook, and the handler
+ * of a key or a click already sees the text.
+ */
+export function settledComposerDraftStore(): ComposerDraftStoreState {
+  flushComposerTyping();
+  return useComposerDraftStore.getState();
+}
 
 export function beginBackgroundDraftSubmissionByRef(threadRef: ScopedThreadRef): void {
   const threadKey = scopedThreadKey(threadRef);

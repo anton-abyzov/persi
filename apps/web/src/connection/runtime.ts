@@ -10,6 +10,7 @@ import { Atom } from "effect/reactivity";
 
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import * as ConnectionPlatform from "./platform";
 
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
@@ -53,4 +54,10 @@ const layerConnection = BackgroundActivityReporter.layer.pipe(
 export const connectionAtomRuntime: Atom.AtomRuntime<
   Layer.Success<ConnectionLayerSource>,
   Layer.Error<ConnectionLayerSource>
-> = Atom.runtime(layerConnection);
+> = Atom.runtime((get) => {
+  // Each registry that reads this opens its own sockets and keeps its own copy
+  // of every machine's threads and settings. Nothing on screen shows it.
+  if (get.registry !== appAtomRegistry)
+    console.error("Machine connections were opened a second time, outside the app's registry.");
+  return layerConnection;
+});

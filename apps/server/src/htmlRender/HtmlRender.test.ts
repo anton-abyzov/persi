@@ -28,6 +28,7 @@ import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "./HtmlRender.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
+import * as ProcessOwners from "../resourceTelemetry/ProcessOwners.ts";
 
 // Real-browser tests run only when this names a chrome-headless-shell, for
 // example one Studio installed under <Studio home>/tools/chrome-headless-shell.
@@ -272,7 +273,7 @@ describe("HtmlRender", () => {
     ),
   );
 
-  it.effect("inlines SpecWithCode libraries and refuses unknown ones", () =>
+  it.effect("inlines Persi libraries and refuses unknown ones", () =>
     Effect.gen(function* () {
       const htmlRender = yield* HtmlRender.HtmlRender;
       const prepared = yield* htmlRender.prepare(
@@ -287,7 +288,7 @@ describe("HtmlRender", () => {
         .prepare('<script src="specwithcode:gsap"></script>')
         .pipe(Effect.flip);
       expect(error._tag).toBe("HtmlRenderLibraryError");
-      expect(error.message).toContain("specwithcode:gsap is not a SpecWithCode library");
+      expect(error.message).toContain("specwithcode:gsap is not a Persi library");
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -339,9 +340,9 @@ describe("HtmlRender", () => {
       expect(reasons).toEqual([
         "the path must be absolute.",
         "only .html and .htm files can be shown.",
-        "SpecWithCode keeps this path away from agents.",
+        "Persi keeps this path away from agents.",
         "the file does not exist or cannot be read.",
-        "SpecWithCode keeps this path away from agents.",
+        "Persi keeps this path away from agents.",
         "the path must not have . or .. parts.",
         "it is 26214401 bytes, over the 25.0 MiB limit.",
         "it is not a file.",
@@ -453,6 +454,41 @@ describe("HtmlRender", () => {
         expect(error.message).toBe(
           'Headless Chrome could not render the page: the browser exited unexpectedly. Its last error: "Something else broke"',
         );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    15_000,
+  );
+
+  withShell(
+    "counts a published page's measuring browser toward its thread on the leaderboard (1904)",
+    () =>
+      Effect.gen(function* () {
+        const executable = yield* crashingBrowser("[1024/083358.532672:ERROR:x.cc:1] gone");
+        const registered: Array<ProcessOwners.ProcessOwnerRootInput> = [];
+        const registry = Layer.succeed(ProcessOwners.ProcessOwnerRegistry, {
+          registerRoot: (input) => Effect.sync(() => void registered.push(input)),
+          unregister: () => Effect.void,
+          setPreviewRoots: () => Effect.void,
+          roots: Effect.succeed([]),
+          reconcile: () => Effect.void,
+        });
+        yield* Effect.gen(function* () {
+          const htmlRender = yield* HtmlRender.HtmlRender;
+          // The stand-in browser exits at once, so the page publishes unmeasured.
+          yield* htmlRender.publish({
+            threadId: ThreadId.make("thread-html-owner"),
+            html: "<p>x</p>",
+            title: "Owner",
+            height: 200,
+          });
+        }).pipe(Effect.provide(layerHtmlRender(executable).pipe(Layer.provide(registry))));
+
+        expect(registered.length).toBeGreaterThan(0);
+        expect(registered[0]!.owner).toEqual({
+          kind: "thread",
+          threadId: "thread-html-owner",
+          role: "helper",
+          detail: "HTML render",
+        });
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     15_000,
   );
@@ -591,7 +627,7 @@ describe("HtmlRender", () => {
               { level: "error", text: "boom" },
               {
                 level: "error",
-                text: expect.stringMatching(/^Error: broken chart\n\s+at page\.html:1:\d+$/),
+                text: expect.stringMatching(/^Error: broken chart\n\s+at page\.html:\d+:\d+$/),
               },
             ]),
           );

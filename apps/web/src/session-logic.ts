@@ -18,6 +18,7 @@ import {
   type ToolActivitySurface,
   type ToolActivityIcon,
   type ToolActivitySource,
+  isModApprovalCard,
 } from "@specweave-studio/contracts";
 import { extractToolActivityPresentation } from "@specweave-studio/client-runtime/work-log/tool-presentation";
 import { hasQuestionAnswer } from "@specweave-studio/client-runtime/work-log/user-input";
@@ -56,6 +57,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
+
+import { isModApprovalItem } from "./mods/modApproval";
 
 export { formatDuration } from "@specweave-studio/shared/orchestrationTiming";
 export {
@@ -246,10 +249,17 @@ export function derivePendingApprovals(
   return [...approvals].toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
 
+/**
+ * The questions the composer's panel asks, oldest first. A mod approval card
+ * is left out: it is answered only on its own card in the conversation, which
+ * shows the mod's source and whether its files changed.
+ */
 export function derivePendingUserInputs(
   inputs: ReadonlyArray<ThreadPendingUserInput>,
 ): ThreadPendingUserInput[] {
-  return [...inputs].toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
+  return inputs
+    .filter((input) => !isModApprovalCard(input.requestId))
+    .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
 
 export function deriveActivePlanState(
@@ -321,10 +331,14 @@ export function hasActionableProposedPlan(plan: LatestProposedPlanState | null):
 }
 
 /**
- * Notices that are no alert: the finish action's opened, merged and auto-merge ones, and
- * project folders that are only behind origin.
+ * Notices that are no alert: the finish action's opened, merged and auto-merge ones, project
+ * folders that are only behind origin, and a saved voice conversation (1795).
  */
-const CALM_NOTICE = /:signal:(?:finish-(?:opened|merged|auto-merge)|repositories-behind)$/;
+const CALM_NOTICE =
+  /:signal:(?:finish-(?:opened|merged|auto-merge)|repositories-behind|voice-transcript-[0-9a-f]+)$/;
+
+/** A blocked finish notice the server rewrote once its pull requests opened (1926). */
+const RESOLVED_NOTICE = /^Resolved: /;
 
 /**
  * A system notice's row text: its first paragraph (for a blocked finish notice, the cause and
@@ -546,7 +560,9 @@ function projectedWorkEntry(row: OrchestrationV2ProjectedTurnItem): WorkLogEntry
       return {
         ...common,
         label: systemNoticeLabel(item.message),
-        ...(CALM_NOTICE.test(item.id) ? {} : { sourceActivityKind: "runtime.warning" }),
+        ...(CALM_NOTICE.test(item.id) || RESOLVED_NOTICE.test(item.message)
+          ? {}
+          : { sourceActivityKind: "runtime.warning" }),
       };
     case "error": {
       const presentation = providerErrorPresentation(item);
@@ -798,7 +814,12 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
 
-    if (STANDALONE_V2_ITEM_TYPES.has(item.type) || isAnsweredQuestionItem(item)) {
+    if (
+      STANDALONE_V2_ITEM_TYPES.has(item.type) ||
+      isAnsweredQuestionItem(item) ||
+      // A mod approval card stands alone while it waits too: it is where the mod is reviewed.
+      isModApprovalItem(item)
+    ) {
       entries.push({
         id: item.id,
         kind: "event",
@@ -1018,20 +1039,24 @@ function reuseTimelineEntries(
     OrchestrationV2ProjectedTurnItem,
     OrchestrationV2ProjectedTurnItem
   >();
-  for (const [index, previousItem] of before.visibleTurnItems.entries()) {
+  // Avoid allocating an iterator pair per history item on each text delta.
+  for (let index = 0; index < before.visibleTurnItems.length; index++) {
+    const previousItem = before.visibleTurnItems[index]!;
     const item = input.visibleTurnItems[index]!;
     if (item === previousItem) continue;
     if (!isStreamingTurnItemTextUpdate(previousItem, item)) return null;
     replacements.set(previousItem, item);
   }
   if (replacements.size === 0 && !appended) return previous.entries;
-  const entries = previous.entries.map((entry): TimelineEntry => {
+  const entries = previous.entries.slice();
+  for (let index = 0; index < entries.length && replacements.size > 0; index++) {
+    const entry = entries[index]!;
     const row =
       entry.kind === "message" && entry.projectedItem !== undefined
         ? replacements.get(entry.projectedItem)
         : undefined;
-    if (entry.kind !== "message" || row?.item.type !== "assistant_message") return entry;
-    return {
+    if (entry.kind !== "message" || row?.item.type !== "assistant_message") continue;
+    entries[index] = {
       ...entry,
       projectedItem: row,
       message: {
@@ -1040,7 +1065,7 @@ function reuseTimelineEntries(
         updatedAt: DateTime.formatIso(row.item.updatedAt),
       },
     };
-  });
+  }
   if (appended) {
     entries.push(
       ...deriveTimelineEntriesFromVisibleTurnItems({

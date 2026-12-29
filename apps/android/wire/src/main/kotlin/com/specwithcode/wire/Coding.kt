@@ -179,6 +179,34 @@ open class LenientListSerializer<T>(element: KSerializer<T>) : LossyListSerializ
     }
 }
 
+/**
+ * A value a key held, kept apart from a missing key: the property is null when the key was
+ * left out, and [value] is null when the server sent null (or a value this build cannot read).
+ */
+data class Sent<out T>(val value: T?)
+
+/** Reads a [Sent] field. */
+open class SentSerializer<T : Any>(private val inner: KSerializer<T>) : KSerializer<Sent<T>?> {
+    override val descriptor: SerialDescriptor = inner.descriptor.nullable
+
+    override fun deserialize(decoder: Decoder): Sent<T>? {
+        val input = decoder.json()
+        val element = input.decodeJsonElement()
+        if (element is JsonNull) return Sent(null)
+        return try {
+            Sent(input.json.decodeFromJsonElement(inner, element))
+        } catch (_: IllegalArgumentException) {
+            Sent(null)
+        }
+    }
+
+    override fun serialize(encoder: Encoder, value: Sent<T>?) {
+        val output = encoder.json()
+        val sent = value?.value
+        if (sent == null) output.encodeJsonElement(JsonNull) else output.encodeSerializableValue(inner, sent)
+    }
+}
+
 object LenientString : LenientSerializer<String>(serializer())
 object LenientBool : LenientSerializer<Boolean>(serializer())
 object LenientInt : LenientSerializer<Int>(serializer())

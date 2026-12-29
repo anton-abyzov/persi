@@ -3,6 +3,7 @@ export { project, TUTORIALS_ID } from "./mockData";
 const {
   recovery,
   recoveryFailureId,
+  missingFolder,
   fresh,
   failedTurn,
   minutesAgo,
@@ -72,15 +73,27 @@ import {
   knowledgeServerConfig,
   knowledgeStatus,
 } from "./knowledge-fixture";
+import { artifactFileContents, artifactsLibrary } from "./artifacts-fixture";
+import {
+  hotThreadSummary,
+  quietSummary,
+} from "../../src/components/machineResources/machineResources.fixtures";
 let shells = recovery
   ? [
       shell("coord", "Project coordinator", {
         latestRun: { runId: recoveryFailureId, status: "failed" },
         runtime: {
-          lastError:
-            recovery === "full-access"
-              ? "The previous provider session ended before answering. Retry the message."
-              : "This provider cannot enforce additional project folder access. Choose a Codex, Claude or Muse Code coordinator for this project.",
+          ...(recovery === "limit" || recovery === "alone"
+            ? { lastErrorClass: "usage_limit" }
+            : {}),
+          lastError: missingFolder
+            ? // What releases before 2033 stored; it must read the same as a new failure.
+              `This thread's workspace folder no longer exists or is not a directory: ${project.workspaceRoot}. Restore the folder at this path before retrying; switching models will fail the same way.`
+            : recovery === "limit" || recovery === "alone"
+              ? "This profile has reached its weekly usage limit."
+              : recovery === "full-access"
+                ? "The previous provider session ended before answering. Retry the message."
+                : "This provider cannot enforce additional project folder access. Choose a Codex, Claude or Muse Code coordinator for this project.",
         },
         modelSelection: settings.coordinatorModelSelection,
         runtimeMode: recovery === "full-access" ? "full-access" : "approval-required",
@@ -129,6 +142,16 @@ let shells = recovery
           shell("resolved", "Fix history pagination", { settledOverride: "settled" }),
           shell("archived", "Initial exploration", { archivedAt: "2026-10-08T00:00:00Z" }),
         ];
+// `?pinned`: one pinned thread on a host that pins, so a row's own menu and pin can unpin it.
+const pinnedFixture = new URLSearchParams(window.location.search).has("pinned");
+if (pinnedFixture)
+  shells = shells.map((s) => (s.id === "idle" ? { ...s, pinnedAt: "2026-10-08T00:00:00Z" } : s));
+function pinFixture(ref, pinnedAt) {
+  shells = shells.map((s) => (s.id === ref.threadId ? { ...s, pinnedAt } : s));
+  shellListeners.forEach((notify) => notify());
+  window.__projectCalls.push({ command: pinnedAt === null ? "unpin" : "pin", args: { ref } });
+  return { _tag: "Success", value: undefined };
+}
 const resolutionFixture = new URLSearchParams(window.location.search).has("resolution");
 if (resolutionFixture)
   shells = [
@@ -382,6 +405,7 @@ const beaconProject = {
   workspaceRoot: "/scratch/beacon",
 };
 const switchFixture = new URLSearchParams(window.location.search).has("switch");
+export const readSettingsProjectGroups = () => useSettingsProjectGroups();
 export const useSettingsProjectGroups = () => [
   {
     projectKey: "atlas",
@@ -432,6 +456,7 @@ export const useThreadLinkTargets = (environmentId: string | null) => {
     [all, environmentId],
   );
 };
+const fallbackPicker = new URLSearchParams(window.location.search).get("fallback") === "picker";
 if (fallbackFixture) {
   project.workspaceSettings = {
     ...settings,
@@ -519,15 +544,22 @@ const withRequests = new WeakMap();
 export const useThreadProjection = (ref) => {
   const result = fixtureThreadProjection(ref);
   const projection = result?.projection;
-  if (!projection || projection.runtimeRequests) return result;
+  if (!projection || (projection.runtimeRequests && projection.thread && projection.turnItems))
+    return result;
+  // The header reads the thread's routing from its projection; older fixtures carry none.
   if (!withRequests.has(projection))
-    withRequests.set(projection, { runtimeRequests: [], ...projection });
+    withRequests.set(projection, { runtimeRequests: [], turnItems: [], thread: {}, ...projection });
   return { ...result, projection: withRequests.get(projection) };
 };
+export const useThreadPart = (ref, select) => select(useThreadProjection(ref));
 export const useThreadHistory = () => ({ hasMoreHistory: switchFixture, loading: false });
 export const useThreadStatus = () => "live";
 export const useEnvironment = (environmentId) => ({
-  label: memberProjects.length > 1 ? machineLabels[environmentId] : "Development Mac",
+  label: missingFolder
+    ? "studio-host"
+    : memberProjects.length > 1
+      ? machineLabels[environmentId]
+      : "Development Mac",
   connection: reachFixture && environmentId === "m1" ? reachConnection() : { phase: "connected" },
   ...(recovery
     ? {
@@ -551,39 +583,55 @@ export const useEnvironment = (environmentId) => ({
               displayName: "Copilot",
               models: [{ slug: "claude-opus-5.5", name: "Opus 5.5", isDefault: true }],
             }),
-          ],
+          ].filter((entry) => recovery !== "alone" || entry.instanceId === "claudeAgent"),
         },
       }
-    : legacy === null || legacy === "loading"
-      ? {}
-      : {
+    : fallbackPicker
+      ? {
+          // `?fallback=picker`: the host's providers are in, so the chip opens its popover.
           serverConfig: {
+            settings: DEFAULT_SERVER_SETTINGS,
             environment: { capabilities: {} },
             providers: [
               fixtureProvider("claudeAgent", {
-                // Right after a restart the host sends its config before Claude's first check.
-                ...(legacy === "checking"
-                  ? {
-                      installed: false,
-                      version: null,
-                      status: "warning",
-                      auth: { status: "unknown" },
-                      message: "Claude provider status has not been checked in this session yet.",
-                    }
-                  : {}),
-                models: [
-                  {
-                    slug: "claude-sonnet-5-5",
-                    name: "Sonnet 5.5",
-                    isCustom: false,
-                    isDefault: true,
-                  },
-                  { slug: "claude-opus-5-5", name: "Opus 5.5", isCustom: false },
-                ],
+                models: [{ slug: "claude-opus-5-5", name: "Opus 5.5", isDefault: true }],
+              }),
+              fixtureProvider("codex", {
+                models: [{ slug: "gpt-6.1-sol", name: "GPT-6.1 Sol", isDefault: true }],
               }),
             ],
           },
-        }),
+        }
+      : legacy === null || legacy === "loading"
+        ? {}
+        : {
+            serverConfig: {
+              environment: { capabilities: {} },
+              providers: [
+                fixtureProvider("claudeAgent", {
+                  // Right after a restart the host sends its config before Claude's first check.
+                  ...(legacy === "checking"
+                    ? {
+                        installed: false,
+                        version: null,
+                        status: "warning",
+                        auth: { status: "unknown" },
+                        message: "Claude provider status has not been checked in this session yet.",
+                      }
+                    : {}),
+                  models: [
+                    {
+                      slug: "claude-sonnet-5-5",
+                      name: "Sonnet 5.5",
+                      isCustom: false,
+                      isDefault: true,
+                    },
+                    { slug: "claude-opus-5-5", name: "Opus 5.5", isCustom: false },
+                  ],
+                }),
+              ],
+            },
+          }),
   ...(knowledgeServerConfig ? { serverConfig: knowledgeServerConfig } : {}),
 });
 export const useEnvironmentScope = () => true;
@@ -798,7 +846,9 @@ export const useEnvironmentQuery = (q) => ({
                           }
                         : q?.kind === "knowledge"
                           ? knowledgeStatus()
-                          : undefined,
+                          : q?.kind === "library"
+                            ? artifactsLibrary
+                            : undefined,
   dataUpdatedAt: knowledgeLoadedAt,
   error: null,
   refresh: () => {},
@@ -812,8 +862,70 @@ export const useAtomCommand = (command) => {
   if (!atomCommands.has(command)) atomCommands.set(command, runAtomCommand(command));
   return atomCommands.get(command);
 };
+// The repository instruction file: missing until saved, with a draft a host would give.
+const instructionCommand = (name) => ({
+  permissionAtom: () => INSTRUCTION_ALLOWED_ATOM,
+  toString: () => name,
+});
+const instructionFileRead = instructionCommand("instructionFileRead");
+const instructionFileSave = instructionCommand("instructionFileSave");
+const instructionFileDraft = instructionCommand("instructionFileDraft");
+const instructionDraft = {
+  rules: [
+    {
+      id: "rule-1",
+      text: "Run `pnpm test` before every commit.",
+      source: "README.md",
+    },
+    {
+      id: "rule-2",
+      text: "Use Node 22.20.0 and pnpm 11; never change the shared toolchain.",
+      source: "package.json",
+    },
+    {
+      id: "rule-3",
+      text: "Format with `pnpm fmt`; CI fails on unformatted files.",
+      source: ".github/workflows/ci.yml",
+    },
+    {
+      id: "rule-4",
+      text: "Keep database migrations in `db/migrations`, one file per change.",
+      source: "docs/contributing.md",
+    },
+  ],
+  leftOut: [{ text: "Skip review for documentation changes.", reason: "skips_check" }],
+  model: "Claude Opus 5.5",
+  sampledFiles: 7,
+};
+let instructionFile = {
+  name: "AGENTS.md",
+  reason: "none_exists",
+  exists: false,
+  contents: "",
+  hash: null,
+  locked: null,
+  ruleSources: [],
+};
+export const useAbortableAtomCommand = (command) => useAtomCommand(command);
 const runAtomCommand = (command) => async (args) => {
   window.__projectCalls.push({ command, args });
+  if (command === instructionFileRead) return { _tag: "Success", value: instructionFile };
+  if (command === instructionFileDraft) return { _tag: "Success", value: instructionDraft };
+  if (command === instructionFileSave) {
+    instructionFile = {
+      ...instructionFile,
+      reason: "agents_exists",
+      exists: true,
+      contents: args.input.contents,
+      hash: "saved",
+      ruleSources: (args.input.draftedRules ?? []).map((rule) => ({
+        text: rule.text,
+        source: instructionDraft.rules.find((item) => item.id === rule.id)?.source ?? "",
+        state: "found",
+      })),
+    };
+    return { _tag: "Success", value: instructionFile };
+  }
   if (command === "knowledgeSearch")
     return { _tag: "Success", value: knowledgeSearchResult(args.input.query) };
   if (command === knowledgeReindex) return { _tag: "Success", value: knowledgeStatus("indexing") };
@@ -881,13 +993,34 @@ const runAtomCommand = (command) => async (args) => {
     };
   if (command === "folderCheck") {
     const target = args.input.workspaceRoot;
+    // The check puts the folder back with `window.__folderBack = true`.
+    const away = missingFolder !== null && window.__folderBack !== true;
     return {
       _tag: "Success",
       value: {
         targetRoot: target,
         currentRoot: project.workspaceRoot,
         unchanged: target === project.workspaceRoot,
-        targetExists: !target.includes("missing"),
+        targetExists: !target.includes("missing") && !away,
+        ...(away
+          ? {
+              missing: {
+                ...(missingFolder === "deleted"
+                  ? {
+                      reason: "deleted",
+                      firstMissing: target,
+                      cloneUrl: "https://github.com/example/release-notes.git",
+                    }
+                  : {
+                      reason: "dangling_link",
+                      linkTarget: "/Volumes/Example Drive/release-notes",
+                      firstMissing: "/Volumes/Example Drive",
+                      volume: "Example Drive",
+                    }),
+                runFolder: "/Users/example/Persi/Projects/release-notes",
+              },
+            }
+          : {}),
         conflictingProject: target.includes("taken")
           ? { id: "p2", title: "SpecWeave umbrella", threadCount: 4, archived: true }
           : null,
@@ -963,6 +1096,8 @@ const withFallback = <T extends object>(known: T): T =>
         ? (target as Record<PropertyKey, unknown>)[key]
         : Object.assign(() => ({ kind: key }), { toString: () => key }),
   }) as T;
+const INSTRUCTION_ALLOWED_ATOM = Atom.make(true);
+const THREAD_INCREMENT_PROGRESS_ATOM = Atom.make(AsyncResult.success({ threads: [] }));
 export const projectWorkspace = withFallback({
   environmentRead: () => ({ kind: "environment" }),
   environmentPrepare: "environmentPrepare",
@@ -974,7 +1109,7 @@ export const projectWorkspace = withFallback({
   read: (args) => ({ kind: "read", projectId: args?.input?.projectId }),
   starterSuggestions: () => ({ kind: "starters" }),
   threadReports: () => ({ kind: "threadReports" }),
-  threadIncrementProgress: () => ({ kind: "threadIncrementProgress" }),
+  threadIncrementProgress: () => THREAD_INCREMENT_PROGRESS_ATOM,
   threadReportSave: "threadReportSave",
   memoryRead: (args) => ({ kind: "memory", name: args?.input?.name }),
   usage: () => ({ kind: "usage" }),
@@ -984,9 +1119,18 @@ export const projectWorkspace = withFallback({
   memoryFetch: "memoryFetch",
   knowledge: () => ({ kind: "knowledge" }),
   knowledgeSearch: "knowledgeSearch",
+  instructionFileRead,
+  instructionFileSave,
+  instructionFileDraft,
   knowledgeReindex,
 });
+// Settings reads each member's project file; in the fixture that read never settles.
+const projectFileStillLoading = Atom.make(AsyncResult.initial(true));
+// The same read asks for an unsaved edit of that file, through the real atom hook: there is none.
+const noUnsavedFile = Atom.make(null);
 export const projectEnvironment = withFallback({
+  readFile: () => projectFileStillLoading,
+  optimisticFile: () => noUnsavedFile,
   update: "update",
   delete: "delete",
   folderCheck: "folderCheck",
@@ -1017,6 +1161,8 @@ export const threadEnvironment = withFallback({
 export const useThreadActions = () => ({
   settleThread: (ref) => settleFixture(ref, "settled"),
   unsettleThread: (ref) => settleFixture(ref, "active"),
+  pinThread: (ref) => pinFixture(ref, "2026-10-09T00:00:00Z"),
+  confirmAndUnpinThread: (ref) => pinFixture(ref, null),
   unarchiveThread: (ref) => {
     const restored = historyShells.find((s) => s.id === ref.threadId);
     if (restored) {
@@ -1031,7 +1177,8 @@ export const isElectron = false;
 export const useNavigate = () => (target) => {
   window.__attentionNavigation = target;
 };
-export const useParams = () => ({});
+export const useParams = (options?: { select?: (params: object) => unknown }) =>
+  missingFolder && options?.select ? options.select({ projectKey: "atlas" }) : {};
 // Resolves `$param` segments like the router, so a check can read where a link goes.
 export const Link = ({ children, to, params, search, className, ...rest }) => {
   const path = String(to).replace(/\$(\w+)/g, (_, key) =>
@@ -1042,15 +1189,14 @@ export const Link = ({ children, to, params, search, className, ...rest }) => {
     <a
       href={search ? `${path}?${new URLSearchParams(search)}` : path}
       className={className}
+      aria-current={rest["aria-current"]}
+      onClick={rest.onClick}
       {...data}
     >
       {children}
     </a>
   );
 };
-export const WorkspacePageHeader = ({ children, className }) => (
-  <header className={`flex items-center px-5 ${className}`}>{children}</header>
-);
 export const SidebarInset = ({ children, className }) => (
   <main className={`flex flex-col ${className}`}>{children}</main>
 );
@@ -1158,42 +1304,56 @@ export function NativeThreadFixture({ environmentId, threadId, transcriptOnly = 
 const FIXTURE_INLINE =
   /(\[[^\]]+\]\((?:studio-context:\/\/v1\/thread\/|studio:\/\/thread\/)[^)\s]+\)|\*\*[^*]+\*\*)/;
 export function MarkdownFixture({ text, renderContextReference, renderThreadLink, environmentId }) {
-  // Paragraphs, thread links and **bold**: enough Markdown to judge the turn layout.
+  // Paragraphs, bullet lists, thread links and **bold**: enough Markdown to judge the turn layout.
+  const renderInline = (content) =>
+    content.split(FIXTURE_INLINE).map((part, index) => {
+      const context = /^\[([^\]]+)\]\(studio-context:\/\/v1\/thread\/([^)]+)\)$/.exec(part);
+      if (context)
+        return (
+          <span key={index}>
+            {renderContextReference({
+              kind: "thread",
+              contextId: decodeURIComponent(context[2]),
+              label: context[1],
+            })}
+          </span>
+        );
+      const link = /^\[([^\]]+)\]\((studio:\/\/thread\/[^)]+)\)$/.exec(part);
+      const candidates = link ? parseStudioThreadHref(link[2]) : null;
+      if (candidates)
+        return (
+          <span key={index}>
+            {renderThreadLink?.({ candidates, label: link[1] }) ?? (
+              <StudioThreadLink
+                environmentId={environmentId ?? "host"}
+                candidates={candidates}
+                label={link[1]}
+              />
+            )}
+          </span>
+        );
+      const bold = /^\*\*([^*]+)\*\*$/.exec(part);
+      return bold ? <strong key={index}>{bold[1]}</strong> : part;
+    });
   return (
     <div className="chat-markdown">
-      {text.split(/\n\n+/).map((paragraph, p) => (
-        <p key={p} className="leading-7">
-          {paragraph.split(FIXTURE_INLINE).map((part, index) => {
-            const context = /^\[([^\]]+)\]\(studio-context:\/\/v1\/thread\/([^)]+)\)$/.exec(part);
-            if (context)
-              return (
-                <span key={index}>
-                  {renderContextReference({
-                    kind: "thread",
-                    contextId: decodeURIComponent(context[2]),
-                    label: context[1],
-                  })}
-                </span>
-              );
-            const link = /^\[([^\]]+)\]\((studio:\/\/thread\/[^)]+)\)$/.exec(part);
-            const candidates = link ? parseStudioThreadHref(link[2]) : null;
-            if (candidates)
-              return (
-                <span key={index}>
-                  {renderThreadLink?.({ candidates, label: link[1] }) ?? (
-                    <StudioThreadLink
-                      environmentId={environmentId ?? "host"}
-                      candidates={candidates}
-                      label={link[1]}
-                    />
-                  )}
-                </span>
-              );
-            const bold = /^\*\*([^*]+)\*\*$/.exec(part);
-            return bold ? <strong key={index}>{bold[1]}</strong> : part;
-          })}
-        </p>
-      ))}
+      {text.split(/\n\n+/).map((paragraph, p) => {
+        const lines = paragraph.split("\n");
+        if (lines.every((line) => /^\s*-\s+/.test(line))) {
+          return (
+            <ul key={p} className="leading-7">
+              {lines.map((line, i) => (
+                <li key={i}>{renderInline(line.replace(/^\s*-\s+/, ""))}</li>
+              ))}
+            </ul>
+          );
+        }
+        return (
+          <p key={p} className="leading-7">
+            {renderInline(paragraph)}
+          </p>
+        );
+      })}
     </div>
   );
 }
@@ -1204,6 +1364,11 @@ export const refreshArchivedThreadsForEnvironment = (environmentId: string) => {
     args: environmentId,
   });
 };
+/** The fixture's archived shells are already presented: hand them back as they are. */
+export const presentArchivedSnapshot = <Thread,>(
+  _environmentId: string,
+  snapshot: { readonly threads: ReadonlyArray<Thread> },
+): ReadonlyArray<Thread> => snapshot.threads;
 export const useArchivedThreadSnapshots = () => {
   const history = useSyncExternalStore(subscribeShells, () => historyShells);
   return {
@@ -1387,6 +1552,7 @@ export const environmentSession = {
 };
 export const primaryServerSettingsAtom = fixtureAtom("serverSettings", DEFAULT_SERVER_SETTINGS);
 export const readEnvironmentScope = () => true;
+export const useEnvironmentCardAnswerPresence = () => null;
 export const awaitEnvironmentScope = async () => true;
 export const readPreparedConnection = () => (recovery ? { httpBaseUrl: location.origin } : null);
 export const usePreparedConnection = () => Option.none();
@@ -1463,7 +1629,9 @@ export const useEnvironments = () => ({
     ? REACH_ENVIRONMENTS
     : overridesFixture
       ? OVERRIDES_ENVIRONMENTS
-      : new URLSearchParams(location.search).has("attention")
+      : resolutionFixture ||
+          new URLSearchParams(location.search).has("projectRows") ||
+          new URLSearchParams(location.search).has("attention")
         ? [{ environmentId: "host", label: "Fixture host", connection: { phase: "connected" } }]
         : [],
   presentationById: new Map(),
@@ -1472,14 +1640,38 @@ export const usePrimaryEnvironmentId = () => (fallbackFixture ? "this-mac" : "ho
 // One stable array, as the real atom gives, so effects keyed on it do not re-run.
 const FIXTURE_ENVIRONMENT_IDS = ["host"];
 export const useEnvironmentIds = () => FIXTURE_ENVIRONMENT_IDS;
+export const useEnvironmentIdentities = () => useEnvironments().environments;
+const FIXTURE_MACHINE_PLACES = Object.entries(machineLabels).map(([environmentId, label]) => ({
+  environmentId,
+  label: memberProjects.length > 1 ? label : "Development Mac",
+  desktopLocal: false,
+  wsl: false,
+}));
+export const useMachinePlaces = () => FIXTURE_MACHINE_PLACES;
+const CONNECTED_FIXTURE_MACHINES =
+  reachFixture && reachConnection().phase !== "connected" ? ["host"] : Object.keys(machineLabels);
+export const useConnectedEnvironmentIds = () => CONNECTED_FIXTURE_MACHINES;
 export const usePrimaryEnvironment = () => ({ environmentId: "host" });
-export const useServerConfigs = () => new Map();
+export const useServerConfigs = () =>
+  resolutionFixture
+    ? new Map([["host", { environment: { capabilities: { threadSettlement: true } } }]])
+    : new Map();
+export const useServerConfigFacts = () => null;
+const EMPTY_FACTS_ATOM = Atom.make(null);
+export const environmentFacts = {
+  factsAtom: () => EMPTY_FACTS_ATOM,
+  configFactsAtom: () => EMPTY_FACTS_ATOM,
+};
 export const environmentProjects = fixtureAnything("environmentProjects");
 export const environmentThreadDetails = fixtureAnything("environmentThreadDetails");
 export const environmentThreadShells = fixtureAnything("environmentThreadShells");
+export const environmentThreadState = () => attentionShellAtom;
 export const projectContentSearch = fixtureAnything("projectContentSearch");
 export const readProjects = fixtureAnything("readProjects");
-export const readThreadShell = fixtureAnything("readThreadShell");
+export const readThreadShell = pinnedFixture
+  ? (ref) =>
+      shells.find((s) => s.environmentId === ref.environmentId && s.id === ref.threadId) ?? null
+  : fixtureAnything("readThreadShell");
 export const useThreadShell = (ref) =>
   useThreadShells().find(
     (shell) => shell.environmentId === ref?.environmentId && shell.id === ref?.threadId,
@@ -1487,7 +1679,12 @@ export const useThreadShell = (ref) =>
 export const readEnvironmentSupportsAutoSettleOptOut = fixtureAnything(
   "readEnvironmentSupportsAutoSettleOptOut",
 );
-export const readEnvironmentSupportsPinning = fixtureAnything("readEnvironmentSupportsPinning");
+export const readEnvironmentSupportsMoveToChats = fixtureAnything(
+  "readEnvironmentSupportsMoveToChats",
+);
+export const readEnvironmentSupportsPinning = pinnedFixture
+  ? () => true
+  : fixtureAnything("readEnvironmentSupportsPinning");
 export const readEnvironmentSupportsSettlement = fixtureAnything(
   "readEnvironmentSupportsSettlement",
 );
@@ -1503,7 +1700,12 @@ window.__recoveryAssets = [];
 window.__recoveryReleases = [];
 window.__recoveryPendingReads = [];
 export const assetEnvironment = { createUrl: "recoveryAsset" };
-export const useAtomQueryRunner = () => async (target) => {
+export const useAtomQueryRunner = (query) => async (target) => {
+  if (query === projectEnvironment.readFile)
+    return {
+      _tag: "Success",
+      value: { contents: artifactFileContents(target.input.relativePath) },
+    };
   window.__recoveryAssets.push(target);
   if (recovery === "missing" && target.input.resource.attachmentId === "captured-notes")
     return { _tag: "Failure" };
@@ -1542,6 +1744,7 @@ export const getUploadedAttachments = ({ images }) =>
         sizeBytes: image.sizeBytes,
       }));
 export const releaseDraftAttachment = (attachment) => window.__recoveryReleases.push(attachment.id);
+export * from "./upload-queue-stubs";
 export const projectFaviconUrlAtom = () => Atom.make(null);
 export const EMPTY_SERVER_PROVIDERS = [];
 
@@ -1576,6 +1779,8 @@ export const environmentShell = {
   stateAtom: () => attentionShellAtom,
 };
 export const allEnvironmentProjectSnapshotsReadyAtom = Atom.make(true);
+// The real entities module, reached through the "~" alias, reads what each machine sent.
+export const environmentShellReportsAtom = Atom.make(new Map());
 export const allEnvironmentShellsBootstrappedAtom = Atom.make(true);
 export const attentionFixtureProject = {
   ...project,
@@ -1833,3 +2038,41 @@ export const updateOutdatedServer = fixtureAnything("updateOutdatedServer");
 
 /** state/threads: the page reloads a thread whose pending question has no card (1676). */
 export const useReloadEnvironmentThread = () => () => {};
+export const readEnvironments = () => [];
+export const readEnvironmentSupportsServerBrowser = () => false;
+export const useEnvironmentSupportsServerBrowser = () => false;
+export const resolveAssetUrl = fixtureAnything("resolveAssetUrl");
+export const useEnvironmentSessionReadFailed = () => false;
+
+// `?resources`: the top bar's CPU and RAM pill, at a quiet reading, both full, or one busy owner.
+const RESOURCE_SUMMARIES = {
+  quiet: quietSummary,
+  full: {
+    ...quietSummary,
+    totals: {
+      ...quietSummary.totals,
+      cpuCoresBusy: quietSummary.totals.cpuCount,
+      memoryUsedBytes: quietSummary.totals.memoryTotalBytes,
+      byKind: {
+        ...quietSummary.totals.byKind,
+        thread: {
+          ...quietSummary.totals.byKind.thread,
+          cpuCores: quietSummary.totals.cpuCount,
+          memoryBytes: quietSummary.totals.memoryTotalBytes,
+        },
+      },
+    },
+  },
+  hot: hotThreadSummary,
+};
+const resourceSummary =
+  RESOURCE_SUMMARIES[new URLSearchParams(location.search).get("resources")] ?? null;
+export const useDocumentVisible = () => true;
+export const useMachineResourcesHot = () => false;
+export const useMachineResources = () => ({
+  supported: resourceSummary !== null,
+  summary: resourceSummary,
+  snapshot: null,
+  error: null,
+});
+export const readScratchWorkspaceRoot = fixtureAnything("readScratchWorkspaceRoot");

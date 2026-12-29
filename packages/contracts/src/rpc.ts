@@ -14,12 +14,18 @@ import { LINKED_MEMORY_RPC_METHODS, linkedMemoryRpcs } from "./linkedMemoryRpc.t
 import { HANDOFF_MODE_RPC_METHODS, handoffModeRpcs } from "./handoffModeRpc.ts";
 import { AWAY_RPC_METHODS, awayRpcs } from "./awayRpc.ts";
 import { HANDOFF_BATCH_RPC_METHODS, handoffBatchRpcs } from "./handoffBatchRpc.ts";
+import { ARTIFACT_SNAPSHOTS_RPC_METHODS, artifactSnapshotsRpcs } from "./artifactSnapshotsRpc.ts";
+import { SHARE_BUNDLES_RPC_METHODS, shareBundlesRpcs } from "./shareBundlesRpc.ts";
 import { projectSyncRpcs } from "./projectSync.ts";
+import { projectCopiesRpcs } from "./projectCopies.ts";
 import { documentSessionRpcs } from "./documentSession.ts";
 import { PROJECT_PLAN_LINK_RPC_METHODS, projectPlanLinkRpcs } from "./projectPlanLinkRpc.ts";
 import { LIMIT_HANDOFF_RPC_METHODS, limitHandoffRpcs } from "./limitHandoff.ts";
 import { USAGE_LIMIT_HISTORY_RPC_METHODS, usageLimitHistoryRpcs } from "./usageLimitHistory.ts";
 import { TEAM_USAGE_RPC_METHODS, teamUsageRpcs } from "./teamUsage.ts";
+import { SLACK_RPC_METHODS, slackRpcs } from "./slack.ts";
+import { WRITING_STYLE_RPC_METHODS, writingStyleRpcs } from "./writingStyle.ts";
+import { SPEECH_MODEL_RPC_METHODS, speechModelRpcs } from "./speechModel.ts";
 import { USAGE_MACHINE_REPORT_RPC_METHODS, usageMachineReportRpcs } from "./usageMachineReport.ts";
 import { USAGE_DELIVERED_RPC_METHODS, usageDeliveredRpcs } from "./usageDelivered.ts";
 import { USAGE_RESET_LEDGER_RPC_METHODS, usageResetLedgerRpcs } from "./usageResetLedger.ts";
@@ -27,6 +33,7 @@ import { RESET_ANNOUNCEMENT_RPC_METHODS, resetAnnouncementRpcs } from "./resetAn
 import { provisionRpcs } from "./provision.ts";
 import { machineToolsRpcs } from "./machineTools.ts";
 import { cloudEnvironmentRpcs } from "./cloudEnvironment.ts";
+import { voiceRpcs } from "./voice.ts";
 import { projectCredentialsRpcs } from "./projectCredentials.ts";
 import { GITHUB_SIGN_IN_RPC_METHODS, gitHubSignInRpcs } from "./gitHubSignIn.ts";
 import { MCP_SIGN_IN_RPC_METHODS, mcpSignInRpcs } from "./mcpSignIn.ts";
@@ -51,6 +58,8 @@ import {
   projectPlanningRpcs,
   projectKnowledgeRpcs,
   projectSkillsActionRpcs,
+  skillEvalsRpcs,
+  ProjectAssistantReachProposeRpc,
   ProjectCoordinatorMessagesRpc,
   projectWorkspaceRpcs,
 } from "./projectWorkspaceRpc.ts";
@@ -69,6 +78,11 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import { TeamRulesSummary } from "./teamRules.ts";
 import { StorageCleanupPlan, StorageCleanupRunResult } from "./storageCleanupPlan.ts";
+import {
+  StorageReclaim,
+  StorageReclaimRunInput,
+  StorageReclaimRunResult,
+} from "./storageReclaim.ts";
 import { NonNegativeInt, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   CodexAuthCallbackInput,
@@ -82,6 +96,7 @@ import {
   ProviderInstallState,
   ProviderSetupError,
   ProviderSetupInput,
+  ProviderAuthLogoutInput,
 } from "./providerSetup.ts";
 
 import {
@@ -109,6 +124,7 @@ import {
   AcpRegistrySetProviderInput,
   AcpRegistrySetProviderResult,
 } from "./acpRegistry.ts";
+import { OpenModelListInput, OpenModelListResult } from "./openModels.ts";
 import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import {} from "./serviceUpdatePreparation.ts";
 import {
@@ -199,6 +215,10 @@ import {
 } from "./review.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
 import {
+  PROJECT_INSTRUCTION_FILE_RPC_METHODS,
+  projectInstructionFileRpcs,
+} from "./projectInstructionFile.ts";
+import {
   ModsApproveInput,
   ModsDisableInput,
   ModsError,
@@ -207,6 +227,8 @@ import {
   MOD_SUMMARY_RPC_METHODS,
   modSummaryRpcs,
 } from "./mods.ts";
+import { ModsChangeCount, ModsReadInput, ModsReadResult } from "./modProposals.ts";
+import { MOD_INSTALL_LINK_RPC_METHODS, modInstallLinkRpcs } from "./modInstallLink.ts";
 import {
   ComposerDraftError,
   ComposerDraftGetResult,
@@ -219,6 +241,8 @@ import {
   GoogleAccountCompleteSignInInput,
   GoogleAccountConfigureClientInput,
   GoogleAccountDisconnectInput,
+  GoogleAccountDrivePickerInput,
+  GoogleAccountDrivePickerResult,
   GoogleAccountError,
   GoogleAccountSetLabelInput,
   GoogleAccountSetProjectAccessInput,
@@ -231,7 +255,14 @@ import {
   TelegramChannelStatus,
 } from "./telegramChannel.ts";
 import { StatusPageError, StatusSnapshot } from "./statusPage.ts";
-import { VoiceSpeechError, VoiceSpeechInput, VoiceSpeechResult } from "./desktopVoice.ts";
+import {
+  VoiceSpeechError,
+  VoiceSpeechInput,
+  VoiceSpeechResult,
+  VoiceTranscribeError,
+  VoiceTranscribeInput,
+  VoiceTranscribeResult,
+} from "./desktopVoice.ts";
 import {
   OrchestrationSearchThreadsError,
   OrchestrationSearchThreadsInput,
@@ -305,6 +336,17 @@ import {
   ProjectListEntriesInput,
   ProjectListEntriesResult,
   ProjectReadFileError,
+  ProjectFileChange,
+  ProjectResolvePathError,
+  ProjectWatchFileError,
+  ProjectWatchFileInput,
+  ProjectLooseFileError,
+  ProjectReadLooseFileInput,
+  ProjectReadLooseFileResult,
+  ProjectWriteLooseFileInput,
+  ProjectWriteLooseFileResult,
+  ProjectResolvePathInput,
+  ProjectResolvePathResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectSearchContentsError,
@@ -396,6 +438,12 @@ import {
   ResourceTelemetrySnapshot,
 } from "./resourceTelemetry.ts";
 import {
+  MachineResourceActionInput,
+  MachineResourceActionResult,
+  MachineResourcesFrame,
+  MachineResourcesSubscribeInput,
+} from "./machineResources.ts";
+import {
   LocalUsageHubAdoptInput,
   LocalUsageHubsResult,
   UsageLimitSourceError,
@@ -460,6 +508,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
   ...PROJECT_WORKSPACE_RPC_METHODS,
+  ...PROJECT_INSTRUCTION_FILE_RPC_METHODS,
   ...MACHINE_HANDOFF_RPC_METHODS,
   ...GITHUB_SIGN_IN_RPC_METHODS,
   ...MCP_SIGN_IN_RPC_METHODS,
@@ -470,11 +519,17 @@ export const WS_METHODS = {
   ...HANDOFF_MODE_RPC_METHODS,
   ...AWAY_RPC_METHODS,
   ...HANDOFF_BATCH_RPC_METHODS,
+  ...ARTIFACT_SNAPSHOTS_RPC_METHODS,
+  ...SHARE_BUNDLES_RPC_METHODS,
   ...PROJECT_PLAN_LINK_RPC_METHODS,
   ...LIMIT_HANDOFF_RPC_METHODS,
   ...USAGE_LIMIT_HISTORY_RPC_METHODS,
   ...MOD_SUMMARY_RPC_METHODS,
+  ...MOD_INSTALL_LINK_RPC_METHODS,
   ...TEAM_USAGE_RPC_METHODS,
+  ...SLACK_RPC_METHODS,
+  ...WRITING_STYLE_RPC_METHODS,
+  ...SPEECH_MODEL_RPC_METHODS,
   ...USAGE_MACHINE_REPORT_RPC_METHODS,
   ...USAGE_DELIVERED_RPC_METHODS,
   ...USAGE_RESET_LEDGER_RPC_METHODS,
@@ -496,6 +551,10 @@ export const WS_METHODS = {
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
+  projectsResolvePath: "projects.resolvePath",
+  projectsWatchFile: "projects.watchFile",
+  projectsReadLooseFile: "projects.readLooseFile",
+  projectsWriteLooseFile: "projects.writeLooseFile",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
@@ -602,6 +661,7 @@ export const WS_METHODS = {
   serverDetectLocalUsageHubs: "server.detectLocalUsageHubs",
   serverAdoptLocalUsageHub: "server.adoptLocalUsageHub",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
+  serverListOpenModels: "server.listOpenModels",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
   serverAcceptAcpRegistryUrlAuth: "server.acceptAcpRegistryUrlAuth",
@@ -619,6 +679,8 @@ export const WS_METHODS = {
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
   serverSignalProcess: "server.signalProcess",
+  serverSubscribeMachineResources: "server.subscribeMachineResources",
+  serverRunMachineResourceAction: "server.runMachineResourceAction",
   serverReportClientActivity: "server.reportClientActivity",
   serverReportHostPowerState: "server.reportHostPowerState",
   serverGetBackgroundPolicy: "server.getBackgroundPolicy",
@@ -630,6 +692,8 @@ export const WS_METHODS = {
   modsSpecweave: "mods.specweave",
   modsApprove: "mods.approve",
   modsDisable: "mods.disable",
+  modsRead: "mods.read",
+  modsSubscribeChanges: "mods.subscribeChanges",
 
   // Unsent composer drafts
   composerDraftsGet: "composerDrafts.get",
@@ -638,6 +702,7 @@ export const WS_METHODS = {
 
   // Voice calls
   voiceSynthesize: "voice.synthesize",
+  voiceTranscribe: "voice.transcribe",
 
   // Status page
   statusPageSnapshot: "statusPage.snapshot",
@@ -656,6 +721,7 @@ export const WS_METHODS = {
   googleAccountDisconnect: "googleAccount.disconnect",
   googleAccountRemove: "googleAccount.remove",
   googleAccountSetLabel: "googleAccount.setLabel",
+  googleAccountDrivePicker: "googleAccount.drivePicker",
 
   // Scheduled tasks
   scheduledTasksList: "scheduledTasks.list",
@@ -674,6 +740,8 @@ export const WS_METHODS = {
   serverCleanOldAppVersions: "server.cleanOldAppVersions",
   serverGetStorageCleanupPlan: "server.getStorageCleanupPlan",
   serverRunStorageCleanup: "server.runStorageCleanup",
+  serverGetStorageReclaim: "server.getStorageReclaim",
+  serverRunStorageReclaim: "server.runStorageReclaim",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
 
@@ -855,7 +923,7 @@ const WsProviderAuthCancelRpc = Rpc.make(WS_METHODS.providerAuthCancel, {
 });
 
 const WsProviderAuthLogoutRpc = Rpc.make(WS_METHODS.providerAuthLogout, {
-  payload: ProviderSetupInput,
+  payload: ProviderAuthLogoutInput,
   success: ProviderAuthState,
   error: ProviderSetupRpcError,
 });
@@ -939,6 +1007,13 @@ const WsServerSearchAcpRegistryRpc = Rpc.make(WS_METHODS.serverSearchAcpRegistry
   payload: AcpRegistrySearchInput,
   success: AcpRegistrySearchResult,
   error: Schema.Union([AcpRegistryOperationError, EnvironmentAuthorizationError]),
+});
+
+/** Never fails: a refused key or an unreachable vendor comes back as a bundled list. */
+const WsServerListOpenModelsRpc = Rpc.make(WS_METHODS.serverListOpenModels, {
+  payload: OpenModelListInput,
+  success: OpenModelListResult,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsServerPrepareAcpRegistryAgentRpc = Rpc.make(WS_METHODS.serverPrepareAcpRegistryAgent, {
@@ -1031,6 +1106,19 @@ const WsModsDisableRpc = Rpc.make(WS_METHODS.modsDisable, {
   error: Schema.Union([ModsError, EnvironmentAuthorizationError]),
 });
 
+const WsModsReadRpc = Rpc.make(WS_METHODS.modsRead, {
+  payload: ModsReadInput,
+  success: ModsReadResult,
+  error: Schema.Union([ModsError, EnvironmentAuthorizationError]),
+});
+
+const WsModsSubscribeChangesRpc = Rpc.make(WS_METHODS.modsSubscribeChanges, {
+  payload: Schema.Struct({}),
+  success: ModsChangeCount,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsComposerDraftsGetRpc = Rpc.make(WS_METHODS.composerDraftsGet, {
   payload: ComposerDraftGetInput,
   success: ComposerDraftGetResult,
@@ -1053,6 +1141,12 @@ const WsVoiceSynthesizeRpc = Rpc.make(WS_METHODS.voiceSynthesize, {
   payload: VoiceSpeechInput,
   success: VoiceSpeechResult,
   error: Schema.Union([VoiceSpeechError, EnvironmentAuthorizationError]),
+});
+
+const WsVoiceTranscribeRpc = Rpc.make(WS_METHODS.voiceTranscribe, {
+  payload: VoiceTranscribeInput,
+  success: VoiceTranscribeResult,
+  error: Schema.Union([VoiceTranscribeError, EnvironmentAuthorizationError]),
 });
 
 const WsStatusPageSnapshotRpc = Rpc.make(WS_METHODS.statusPageSnapshot, {
@@ -1139,6 +1233,12 @@ const WsGoogleAccountSetLabelRpc = Rpc.make(WS_METHODS.googleAccountSetLabel, {
   error: Schema.Union([GoogleAccountError, EnvironmentAuthorizationError]),
 });
 
+const WsGoogleAccountDrivePickerRpc = Rpc.make(WS_METHODS.googleAccountDrivePicker, {
+  payload: GoogleAccountDrivePickerInput,
+  success: GoogleAccountDrivePickerResult,
+  error: Schema.Union([GoogleAccountError, EnvironmentAuthorizationError]),
+});
+
 const WsServerGetTraceDiagnosticsRpc = Rpc.make(WS_METHODS.serverGetTraceDiagnostics, {
   payload: Schema.Struct({}),
   success: ServerTraceDiagnosticsResult,
@@ -1197,6 +1297,21 @@ const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates
 const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
   payload: ServerSignalProcessInput,
   success: ServerSignalProcessResult,
+  error: EnvironmentAuthorizationError,
+});
+
+/** Whole-machine CPU and memory by owner; "summary" stays cheap, "full" only while a leaderboard is open. */
+const WsServerSubscribeMachineResourcesRpc = Rpc.make(WS_METHODS.serverSubscribeMachineResources, {
+  payload: MachineResourcesSubscribeInput,
+  success: MachineResourcesFrame,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+/** Owner-level actions on work Persi started (close or pause a preview, stop a thread, close a terminal). */
+const WsServerRunMachineResourceActionRpc = Rpc.make(WS_METHODS.serverRunMachineResourceAction, {
+  payload: MachineResourceActionInput,
+  success: MachineResourceActionResult,
   error: EnvironmentAuthorizationError,
 });
 
@@ -1516,6 +1631,31 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   payload: ProjectWriteFileInput,
   success: ProjectWriteFileResult,
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsResolvePathRpc = Rpc.make(WS_METHODS.projectsResolvePath, {
+  payload: ProjectResolvePathInput,
+  success: ProjectResolvePathResult,
+  error: Schema.Union([ProjectResolvePathError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsWatchFileRpc = Rpc.make(WS_METHODS.projectsWatchFile, {
+  payload: ProjectWatchFileInput,
+  success: ProjectFileChange,
+  error: Schema.Union([ProjectWatchFileError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsProjectsReadLooseFileRpc = Rpc.make(WS_METHODS.projectsReadLooseFile, {
+  payload: ProjectReadLooseFileInput,
+  success: ProjectReadLooseFileResult,
+  error: Schema.Union([ProjectLooseFileError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsWriteLooseFileRpc = Rpc.make(WS_METHODS.projectsWriteLooseFile, {
+  payload: ProjectWriteLooseFileInput,
+  success: ProjectWriteLooseFileResult,
+  error: Schema.Union([ProjectLooseFileError, EnvironmentAuthorizationError]),
 });
 
 const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
@@ -1933,6 +2073,12 @@ const WsOrchestrationV2GetThreadProjectionRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2GetThreadShellRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.getThreadShell, {
+  payload: OrchestrationV2RpcSchemas.getThreadShell.input,
+  success: OrchestrationV2RpcSchemas.getThreadShell.output,
+  error: Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]),
+});
+
 const WsOrchestrationV2GetWorkflowScriptRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getWorkflowScript,
   {
@@ -2019,6 +2165,8 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
      * client would send it to the provider as an ordinary prompt.
      */
     usageLimitsCommand: Schema.optional(Schema.Boolean),
+    /** Whether this client understands `providerStatusesPatched` events. */
+    providerStatusPatches: Schema.optional(Schema.Boolean),
   }),
   success: ServerConfigStreamEvent,
   error: Schema.Union([KeybindingsConfigError, ServerSettingsError, EnvironmentAuthorizationError]),
@@ -2144,6 +2292,20 @@ const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup
   error: EnvironmentAuthorizationError,
 });
 
+/** Settings > Machines > Storage's Reclaim view: held, safe and offered per category. Removes nothing. */
+const WsServerGetStorageReclaimRpc = Rpc.make(WS_METHODS.serverGetStorageReclaim, {
+  payload: Schema.Struct({}),
+  success: StorageReclaim,
+  error: EnvironmentAuthorizationError,
+});
+
+/** Removes what the server itself calls safe in one category, or one offered scratch folder. */
+const WsServerRunStorageReclaimRpc = Rpc.make(WS_METHODS.serverRunStorageReclaim, {
+  payload: StorageReclaimRunInput,
+  success: StorageReclaimRunResult,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsScheduledTasksListWebhookDeliveriesRpc = Rpc.make(
   WS_METHODS.scheduledTasksListWebhookDeliveries,
   {
@@ -2249,6 +2411,7 @@ export const WsCoreRpcGroup = RpcGroup.make(
   WsGoogleAccountDisconnectRpc,
   WsGoogleAccountRemoveRpc,
   WsGoogleAccountSetLabelRpc,
+  WsGoogleAccountDrivePickerRpc,
   WsServerGetProcessDiagnosticsRpc,
   WsServerGetHostResourcesRpc,
   WsServerGetProcessResourceHistoryRpc,
@@ -2257,6 +2420,8 @@ export const WsCoreRpcGroup = RpcGroup.make(
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
+  WsServerSubscribeMachineResourcesRpc,
+  WsServerRunMachineResourceActionRpc,
   WsScheduledTasksListRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
@@ -2397,6 +2562,7 @@ export const WsCoreRpcGroup = RpcGroup.make(
   WsOrchestrationV2SearchThreadsRpc,
   WsOrchestrationV2GetArchivedShellSnapshotRpc,
   WsOrchestrationV2GetThreadProjectionRpc,
+  WsOrchestrationV2GetThreadShellRpc,
   WsOrchestrationV2LaunchThreadRpc,
   WsOrchestrationV2StartAdversarialReviewRpc,
   WsOrchestrationV2SubscribeArchivedShellRpc,
@@ -2426,15 +2592,16 @@ export const WsStatusPageRpcGroup = RpcGroup.make(
 ).middleware(RpcScopeAuthorization);
 
 /** Cloud voice for calls; its own group for the same depth reason. */
-export const WsVoiceRpcGroup =
-  RpcGroup.make(WsVoiceSynthesizeRpc).middleware(RpcScopeAuthorization);
+export const WsVoiceRpcGroup = RpcGroup.make(WsVoiceSynthesizeRpc, WsVoiceTranscribeRpc).middleware(
+  RpcScopeAuthorization,
+);
 
 /** Chrome checks for agents; their own group for the same depth reason. */
 export const WsBrowserBridgeRpcGroup = RpcGroup.make(...browserBridgeRpcs).middleware(
   RpcScopeAuthorization,
 );
 
-/** The SpecWithCode Browser extension; its own group for the same depth reason. */
+/** The Persi Browser extension; its own group for the same depth reason. */
 export const WsBrowserExtensionRpcGroup = RpcGroup.make(...browserExtensionRpcs).middleware(
   RpcScopeAuthorization,
 );
@@ -2455,7 +2622,7 @@ export const WsPersonalLinkRpcGroup = RpcGroup.make(...personalLinkRpcs).middlew
   RpcScopeAuthorization,
 );
 
-/** The owner's "Use my Percy on this machine" switch; its own group for the same depth reason. */
+/** The owner's "Use my Persi on this machine" switch; its own group for the same depth reason. */
 export const WsPersonalShareRpcGroup = RpcGroup.make(...personalShareRpcs).middleware(
   RpcScopeAuthorization,
 );
@@ -2475,8 +2642,18 @@ export const WsUsageLimitHistoryRpcGroup = RpcGroup.make(...usageLimitHistoryRpc
   RpcScopeAuthorization,
 );
 
+/** The repository instruction file editor (1688); its own group for the same depth reason. */
+export const WsProjectInstructionFileRpcGroup = RpcGroup.make(
+  ...projectInstructionFileRpcs,
+).middleware(RpcScopeAuthorization);
+
 /** Usage and Git summaries for mods (1626); its own group for the same depth reason. */
 export const WsModSummariesRpcGroup = RpcGroup.make(...modSummaryRpcs).middleware(
+  RpcScopeAuthorization,
+);
+
+/** Installing a catalog mod from a link (1627); its own group for the same depth reason. */
+export const WsModInstallLinkRpcGroup = RpcGroup.make(...modInstallLinkRpcs).middleware(
   RpcScopeAuthorization,
 );
 
@@ -2484,6 +2661,9 @@ export const WsModSummariesRpcGroup = RpcGroup.make(...modSummaryRpcs).middlewar
 export const WsTeamUsageRpcGroup = RpcGroup.make(...teamUsageRpcs).middleware(
   RpcScopeAuthorization,
 );
+
+/** Slack (1769): sign-in, project access and disconnect; its own group for the same depth reason. */
+export const WsSlackRpcGroup = RpcGroup.make(...slackRpcs).middleware(RpcScopeAuthorization);
 
 /** Recorded usage per account on one machine (1357); its own group for the same depth reason. */
 export const WsUsageMachineReportRpcGroup = RpcGroup.make(...usageMachineReportRpcs).middleware(
@@ -2516,6 +2696,10 @@ export const WsCloneDestinationRpcGroup = RpcGroup.make(
   WsSourceControlInspectDestinationRpc,
 ).middleware(RpcScopeAuthorization);
 
+/** Open-model vendor lists for the Add open model dialog; its own group for the same depth reason. */
+const WsOpenModelsRpcGroup =
+  RpcGroup.make(WsServerListOpenModelsRpc).middleware(RpcScopeAuthorization);
+
 /** Folder checks and SpecWeave increments; their own group for the same depth reason. */
 export const WsProjectPlanningRpcGroup = RpcGroup.make(...projectPlanningRpcs).middleware(
   RpcScopeAuthorization,
@@ -2527,6 +2711,18 @@ export const WsProjectKnowledgeRpcGroup = RpcGroup.make(...projectKnowledgeRpcs)
 );
 
 /** The Skills control center (versions, switches, fleet push), its own group for depth. */
+/**
+ * Files the operating system hands to the app (1728): which project a path
+ * belongs to. Its own group, so the core group's handler type stays within
+ * what the compiler can expand.
+ */
+export const WsProjectFilesRpcGroup = RpcGroup.make(
+  WsProjectsResolvePathRpc,
+  WsProjectsWatchFileRpc,
+  WsProjectsReadLooseFileRpc,
+  WsProjectsWriteLooseFileRpc,
+).middleware(RpcScopeAuthorization);
+
 export const WsProjectSkillsActionsRpcGroup = RpcGroup.make(...projectSkillsActionRpcs).middleware(
   RpcScopeAuthorization,
 );
@@ -2552,8 +2748,23 @@ export const WsAwayRpcGroup = RpcGroup.make(...awayRpcs, ...handoffBatchRpcs).mi
   RpcScopeAuthorization,
 );
 
+/** Artifact snapshots (1747); its own group for the same depth reason. */
+export const WsArtifactSnapshotsRpcGroup = RpcGroup.make(...artifactSnapshotsRpcs).middleware(
+  RpcScopeAuthorization,
+);
+
+/** Share bundles (1930); its own group for the same depth reason. */
+export const WsShareBundlesRpcGroup = RpcGroup.make(...shareBundlesRpcs).middleware(
+  RpcScopeAuthorization,
+);
+
 /** Project sync between machines (`projectSync.ts`); its own group for the same depth reason. */
 export const WsProjectSyncRpcGroup = RpcGroup.make(...projectSyncRpcs).middleware(
+  RpcScopeAuthorization,
+);
+
+/** Bounded project-copy discovery and guarded adoption (`projectCopies.ts`); its own group for depth. */
+export const WsProjectCopiesRpcGroup = RpcGroup.make(...projectCopiesRpcs).middleware(
   RpcScopeAuthorization,
 );
 
@@ -2577,6 +2788,7 @@ export const WsCloudEnvironmentsRpcGroup = RpcGroup.make(...cloudEnvironmentRpcs
   RpcScopeAuthorization,
 );
 
+export const WsVoiceTalkRpcGroup = RpcGroup.make(...voiceRpcs).middleware(RpcScopeAuthorization);
 /** The sign-ins a project uses and whether a machine has them; its own group for the same depth reason. */
 export const WsProjectCredentialsRpcGroup = RpcGroup.make(...projectCredentialsRpcs).middleware(
   RpcScopeAuthorization,
@@ -2599,6 +2811,16 @@ export const WsPersonalDataRpcGroup = RpcGroup.make(
   WsPersonalDataSetAccessRpc,
 ).middleware(RpcScopeAuthorization);
 
+/** Reference my writing style (1903), owner-only; its own group for the same depth reason. */
+export const WsWritingStyleRpcGroup = RpcGroup.make(...writingStyleRpcs).middleware(
+  RpcScopeAuthorization,
+);
+
+/** Persi Jarvis's local speech model download (1923); its own group for the same depth reason. */
+export const WsSpeechModelRpcGroup = RpcGroup.make(...speechModelRpcs).middleware(
+  RpcScopeAuthorization,
+);
+
 /** Old app versions in `runtime/versions`; its own group for the same depth reason. */
 export const WsAppVersionsRpcGroup = RpcGroup.make(WsServerCleanOldAppVersionsRpc).middleware(
   RpcScopeAuthorization,
@@ -2608,6 +2830,8 @@ export const WsAppVersionsRpcGroup = RpcGroup.make(WsServerCleanOldAppVersionsRp
 export const WsStorageCleanupRpcGroup = RpcGroup.make(
   WsServerGetStorageCleanupPlanRpc,
   WsServerRunStorageCleanupRpc,
+  WsServerGetStorageReclaimRpc,
+  WsServerRunStorageReclaimRpc,
 ).middleware(RpcScopeAuthorization);
 
 /** Messages between linked coordinators (1427); its own group for the same depth reason. */
@@ -2615,7 +2839,23 @@ export const WsCoordinatorMessagesRpcGroup = RpcGroup.make(
   ProjectCoordinatorMessagesRpc,
 ).middleware(RpcScopeAuthorization);
 
+/** Skill evals (1928); its own group for the same depth reason. */
+export const WsSkillEvalsRpcGroup = RpcGroup.make(...skillEvalsRpcs).middleware(
+  RpcScopeAuthorization,
+);
+
+/** The assistant's "Use all my projects" card (1687); its own group for the same depth reason. */
+export const WsAssistantReachRpcGroup = RpcGroup.make(ProjectAssistantReachProposeRpc).middleware(
+  RpcScopeAuthorization,
+);
+/** Reviewing a proposed mod and hearing that mods changed (1626); its own group for the same depth reason. */
+export const WsModsLiveRpcGroup = RpcGroup.make(
+  WsModsReadRpc,
+  WsModsSubscribeChangesRpc,
+).middleware(RpcScopeAuthorization);
+
 export const WsRpcGroup = WsCoreRpcGroup.merge(WsComposerDraftsRpcGroup)
+  .merge(WsModsLiveRpcGroup)
   .merge(WsNativeConnectionsRpcGroup)
   .merge(WsStatusPageRpcGroup)
   .merge(WsVoiceRpcGroup)
@@ -2629,29 +2869,42 @@ export const WsRpcGroup = WsCoreRpcGroup.merge(WsComposerDraftsRpcGroup)
   .merge(WsLimitHandoffRpcGroup)
   .merge(WsUsageLimitHistoryRpcGroup)
   .merge(WsModSummariesRpcGroup)
+  .merge(WsModInstallLinkRpcGroup)
   .merge(WsTeamUsageRpcGroup)
+  .merge(WsSlackRpcGroup)
   .merge(WsUsageMachineReportRpcGroup)
   .merge(WsUsageDeliveredRpcGroup)
   .merge(WsUsageResetLedgerRpcGroup)
   .merge(WsResetAnnouncementRpcGroup)
   .merge(WsFolderCopyRpcGroup)
   .merge(WsProjectKnowledgeRpcGroup)
+  .merge(WsProjectInstructionFileRpcGroup)
   .merge(WsProjectPlanningRpcGroup)
   .merge(WsProjectSkillsActionsRpcGroup)
+  .merge(WsProjectFilesRpcGroup)
   .merge(WsHandoffModeRpcGroup)
   .merge(WsAwayRpcGroup)
+  .merge(WsArtifactSnapshotsRpcGroup)
+  .merge(WsShareBundlesRpcGroup)
   .merge(WsProjectSyncRpcGroup)
+  .merge(WsProjectCopiesRpcGroup)
   .merge(WsCloneDestinationRpcGroup)
+  .merge(WsOpenModelsRpcGroup)
   .merge(WsProvisionRpcGroup)
   .merge(WsMachineToolsRpcGroup)
   .merge(WsCloudEnvironmentsRpcGroup)
+  .merge(WsVoiceTalkRpcGroup)
   .merge(WsProjectCredentialsRpcGroup)
   .merge(WsGitHubSignInRpcGroup)
   .merge(WsMcpSignInRpcGroup)
   .merge(WsDesignRpcGroup)
   .merge(WsDesignSystemImportRpcGroup)
   .merge(WsPersonalDataRpcGroup)
+  .merge(WsWritingStyleRpcGroup)
+  .merge(WsSpeechModelRpcGroup)
   .merge(WsAppVersionsRpcGroup)
   .merge(WsStorageCleanupRpcGroup)
   .merge(WsCoordinatorMessagesRpcGroup)
+  .merge(WsAssistantReachRpcGroup)
+  .merge(WsSkillEvalsRpcGroup)
   .merge(WsDocumentSessionRpcGroup);

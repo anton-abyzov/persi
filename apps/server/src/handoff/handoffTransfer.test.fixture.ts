@@ -22,10 +22,10 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type HandoffCheckpoint,
+  type HandoffChildDisposition,
   type HandoffRunEnding,
   ProjectId,
   type ThreadId,
-  threadTurnKey,
 } from "@specweave-studio/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -44,7 +44,9 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { writeCheckpoint } from "./checkpointGit.ts";
 import { HandoffConnectivity } from "./handoffConnectivity.ts";
+import { threadTurnKey } from "./handoffIds.ts";
 import { HandoffMode } from "./HandoffMode.ts";
+import { checkpointFolder } from "./HandoffSetMoves.ts";
 import {
   type FolderWorkReceiver,
   HandoffBatchAdmission,
@@ -99,6 +101,7 @@ export const modelSelection = { instanceId: "claudeAgent", model: "claude-opus-5
 export type PeerCallPath =
   | "negotiate"
   | "replicate"
+  | "bundle-part"
   | "preflight"
   | "takeover"
   | "heartbeat"
@@ -125,6 +128,8 @@ export type NetworkVerdict =
   | "pass"
   | "lose-request"
   | "lose-answer"
+  /** The other machine handles it and answers in a form this version cannot read. */
+  | "garble-answer"
   | "hang"
   | "deliver-then-hang"
   | { readonly wait: Effect.Effect<void> }
@@ -132,9 +137,18 @@ export type NetworkVerdict =
   | { readonly refuse: HandoffReceiver.HandoffRefusal };
 
 export interface RigThread {
+  opening?: string;
+  machineNeeds?: import("@specweave-studio/contracts").MachineNeeds;
   readonly title: string;
   activeRunId: string | null;
   worktreePath: string | null;
+  /** Its newest run, for the thread and its checkpoints; absent means none is named. */
+  latestRunId?: string | null;
+  /** The run's stop request when it replaced the handoff's own, as the thread stores it. */
+  stoppedBy?: { readonly cause?: string; readonly message: string };
+  /** What its next checkpoint says of its children and receipts; absent means none. */
+  children?: ReadonlyArray<HandoffChildDisposition>;
+  sideEffects?: HandoffCheckpoint["sideEffects"];
   /** A question, approval or sign-in the thread waits on; absent means none. */
   /** Messages held behind its turn; absent means none. */
   heldQueuedCount?: number;
@@ -174,6 +188,8 @@ export interface RigMachine {
     | null;
   /** Runs after each change to the handoff document, with the document as written. */
   onDocument: ((document: HandoffDocument) => Effect.Effect<void>) | null;
+  /** Asked before each change to the handoff document; true makes that write fail. */
+  failDocument: ((next: HandoffDocument) => boolean) | null;
   /** Makes this machine's thread lookups fail, as an unreadable projection does. */
   threadLookupFails: boolean;
   /** How many times this machine was started. */
@@ -232,6 +248,14 @@ const silent = (label: string) =>
     uncertain: true,
   });
 
+const garbled = (label: string) =>
+  new HandoffPeerError({
+    code: "unreachable",
+    message: `${label} sent an answer this version cannot read.`,
+    uncertain: true,
+    answered: true,
+  });
+
 const refused = (refusal: HandoffReceiver.HandoffRefusal) =>
   new HandoffPeerError({
     code: refusal.code,
@@ -245,7 +269,7 @@ const unknownPath = (label: string) =>
   new HandoffPeerError({
     code: "invalid",
     check: "version",
-    message: `Needs update: ${label} runs a SpecWithCode from before handoff transfer records. Update SpecWithCode on ${label} first.`,
+    message: `Needs update: ${label} runs a Persi from before handoff transfer records. Update Persi on ${label} first.`,
     uncertain: false,
     needsUpdate: true,
   });
@@ -277,6 +301,11 @@ export const makeRig = (
       } else {
         git(base, "clone", "-q", NodePath.join(base, `${shape[0]!.name}-repo`), root);
       }
+      // A bundle fetch would otherwise start Git's own maintenance as a detached
+      // process that repacks objects after the case has ended, so the temporary
+      // folder could not be removed (ENOTEMPTY). The servers' own Git runs here.
+      git(root, "config", "maintenance.auto", "false");
+      git(root, "config", "gc.auto", "0");
       return {
         environmentId: EnvironmentId.make(`env-${entry.name}`),
         label: entry.name.toUpperCase(),
@@ -293,6 +322,7 @@ export const makeRig = (
         onDispatch: null,
         onLaunch: null,
         onDocument: null,
+        failDocument: null,
         threadLookupFails: false,
         boots: 0,
         stateDir: NodeFS.mkdtempSync(NodePath.join(base, "state-")),
@@ -324,6 +354,9 @@ export const makeRig = (
         updateDocument: <A>(change: (document: HandoffDocument) => readonly [A, HandoffDocument]) =>
           Effect.suspend(() => {
             const [result, next] = change(target.document);
+            if (target.failDocument?.(next) === true) {
+              return Effect.fail(new Error("The document could not be written.") as never);
+            }
             target.document = next;
             return (target.onDocument?.(next) ?? Effect.void).pipe(Effect.as(result));
           }),
@@ -331,7 +364,10 @@ export const makeRig = (
         checkpoint: (threadId: ThreadId) =>
           Effect.promise(async () => {
             const thread = target.threads.get(threadId);
-            const cwd = thread?.worktreePath ?? target.root;
+            const { path: cwd, inSet } =
+              thread?.worktreePath == null
+                ? { path: target.root, inSet: false }
+                : await checkpointFolder(thread.worktreePath);
             const written = await writeCheckpoint({ cwd, threadId });
             const key = `${target.environmentId}/${threadId}`;
             const sequence = (sequences.get(key) ?? 0) + 1;
@@ -358,11 +394,12 @@ export const makeRig = (
               },
               pushedToOrigin: false,
               epoch: record.lease?.epoch ?? 0,
-              latestRunId: null,
+              latestRunId: (thread?.latestRunId ?? null) as HandoffCheckpoint["latestRunId"],
               turnKey: threadTurnKey(threadId, "run-1"),
               runEnding:
                 record.fencedBy ?? (thread?.activeRunId == null ? target.runEnding : "active"),
-              sideEffects: [],
+              sideEffects: thread?.sideEffects ?? [],
+              ...(thread?.children === undefined ? {} : { children: thread.children }),
               sourceRoot: {
                 environmentId: target.environmentId,
                 machineLabel: target.label,
@@ -371,6 +408,7 @@ export const makeRig = (
                 workspaceRoot: written.root,
                 branch: written.branch,
               },
+              ...(inSet ? { worktreeSet: true } : {}),
             };
             target.document = {
               ...target.document,
@@ -395,9 +433,10 @@ export const makeRig = (
             id,
             projectId: target.projectId,
             title: thread.title,
+            machineNeeds: thread.machineNeeds,
             worktreePath: thread.worktreePath,
             activeRunId: thread.activeRunId,
-            latestRunId: null,
+            latestRunId: thread.latestRunId ?? null,
             pendingRuntimeRequest: thread.pendingRuntimeRequest ?? null,
             status: thread.activeRunId === null ? "idle" : "running",
             archivedAt: null,
@@ -420,6 +459,8 @@ export const makeRig = (
         Layer.succeed(ServerSettings.ServerSettingsService, {
           getSettings: Effect.succeed({
             ...DEFAULT_SERVER_SETTINGS,
+            // The rig's copies run one fixed model; tracks scenarios opt in.
+            threadModelMode: "model" as const,
             projectSettingsOverrides: {
               [target.projectId]: { defaultThreadEnvMode: "worktree" as const },
             },
@@ -544,10 +585,31 @@ export const makeRig = (
               }),
             })),
           getThread: () => Effect.succeed({ execution: null }),
-          getThreadRecords: () =>
-            Effect.succeed({
-              messages: [{ role: "user", text: "Fix the build", streaming: false }],
-            }),
+          getThreadRecords: (
+            id: ThreadId,
+            _fields: ReadonlyArray<string>,
+            only?: { readonly runIds?: ReadonlyArray<string> },
+          ) =>
+            Effect.sync(() => ({
+              messages: [
+                {
+                  role: "user",
+                  text: target.threads.get(id)?.opening ?? "Fix the build",
+                  streaming: false,
+                },
+              ],
+              runs: (only?.runIds ?? []).map((run) => ({ id: run, status: "interrupted" })),
+              // One request is kept per run: a later one replaces it.
+              turnItems: [
+                target.threads.get(id)?.stoppedBy ??
+                  target.dispatched
+                    .filter((sent) => sent.type === "run.interrupt" && sent.threadId === id)
+                    .map((sent) => ({ cause: sent.cause, message: sent.reason }))
+                    .at(-1),
+              ].flatMap((request) =>
+                request === undefined ? [] : [{ type: "run_interrupt_request", ...request }],
+              ),
+            })),
         } as never),
       );
 
@@ -651,6 +713,8 @@ export const makeRig = (
           return to.receiver.negotiate(caller, request as never);
         case "replicate":
           return to.receiver.replicate(caller, request as never, bundle as never);
+        case "bundle-part":
+          return to.receiver.bundlePart(caller, request as never, bundle as never);
         case "preflight":
           return to.receiver
             .preflight(caller, request as never)
@@ -670,7 +734,15 @@ export const makeRig = (
         case "transfer-pull":
           return to.receiver.transferPull(caller, request as never);
         case "check":
-          return to.receiver.check(caller, request as never);
+          return to.receiver
+            .check(caller, request as never)
+            .pipe(
+              Effect.map((response) =>
+                to.capabilities === null
+                  ? response
+                  : { ...response, capabilities: to.capabilities },
+              ),
+            );
         case "folder-work":
           return to.folderWork(caller, request as never);
       }
@@ -709,6 +781,9 @@ export const makeRig = (
         if (verdict === "deliver-then-hang") {
           return timed.pipe(Effect.result, Effect.andThen(Effect.never));
         }
+        if (verdict === "garble-answer") {
+          return timed.pipe(Effect.result, Effect.andThen(Effect.fail(garbled(to.label))));
+        }
         return verdict === "lose-answer"
           ? timed.pipe(Effect.result, Effect.andThen(Effect.fail(silent(to.label))))
           : timed;
@@ -737,6 +812,7 @@ export const makeRig = (
         targets: Effect.succeed(others),
         negotiate: (to, request) => send(self, to, "negotiate", request),
         replicate: (to, meta, bundle) => send(self, to, "replicate", meta, bundle),
+        bundlePart: (to, meta, bytes) => send(self, to, "bundle-part", meta, bytes),
         preflight: (to, request) => send(self, to, "preflight", request),
         takeover: (to, request) => send(self, to, "takeover", request),
         heartbeat: (to, request) => send(self, to, "heartbeat", request),
@@ -753,6 +829,7 @@ export const makeRig = (
         linkedReplica: unused,
         linkedSupersede: unused,
         linkedMembers: unused,
+        personalContinuation: unused,
         personalShare: unused,
         reachable: unused,
         planExport: unused,

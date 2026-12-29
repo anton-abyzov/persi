@@ -6,6 +6,8 @@ import type {
   ServerSettings,
   ThreadId,
 } from "@specweave-studio/contracts";
+import { isProjectCoordinatorThreadId } from "@specweave-studio/contracts";
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { isHeldSource, withTrackRowOptions } from "@specweave-studio/shared/modelTracks";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import { liveQuotaBoosts } from "@specweave-studio/shared/quotaBoost";
@@ -159,6 +161,21 @@ export function projectLimitRule(
 }
 
 /**
+ * `projectLimitRule` for one thread: the project's coordinator falls back
+ * along Daily and never onto a Complex-only model (1997).
+ */
+export function threadLimitRule(
+  settings: ServerSettings,
+  project: Pick<Project, "id" | "defaultModelSelection" | "workspaceSettings">,
+  threadId: string,
+): ServerSettings & { readonly coordinatorThread?: boolean } {
+  const rule = projectLimitRule(settings, project);
+  return isProjectCoordinatorThreadId(threadId, project)
+    ? { ...rule, coordinatorThread: true }
+    : rule;
+}
+
+/**
  * The project model a caller's unnamed worker takes under its work grant. A
  * caller other than the coordinator whose grant excludes that model's sign-in
  * keeps its own model instead (null here), as it did before the project model
@@ -237,7 +254,8 @@ export function projectDelegationTarget(
 ): OrchestratorMcpTarget | undefined {
   const preferred = callerWorkerModel(project, callerThreadId, hostDefault);
   if (!preferred || namesModel(target)) return target;
-  const selected = launchSelection ?? preferred;
+  // A long-running effort saved on a default stays out; `target.effort` can name it.
+  const selected = withoutLongRunningEffort(launchSelection ?? preferred);
   return {
     providerInstanceId: selected.instanceId,
     model: selected.model,

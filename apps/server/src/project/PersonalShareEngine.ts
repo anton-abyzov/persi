@@ -35,6 +35,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import { crossMachineCliName, currentCliName } from "../cli/cliName.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { type ConnectAccount, connectAccountReaderStored } from "../cloud/connectAccount.ts";
 import * as FleetWorkerGrants from "../fleet/FleetWorkerGrants.ts";
@@ -85,6 +86,11 @@ import {
   sharedMemoryOf,
   startLink,
 } from "./personalShareLink.ts";
+import {
+  noPersonalRemovalNotes,
+  type PersonalRemovalNotes,
+  personalRemovalNotes,
+} from "./personalRemovalNotes.ts";
 import { PersonalShareStates } from "./PersonalShareState.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as ProjectWorkspaceService from "./ProjectWorkspaceService.ts";
@@ -112,6 +118,8 @@ export interface PersonalShareEngineDeps extends ShareLinkServices {
   };
   readonly peers: Pick<HandoffPeers["Service"], "personalShare">;
   readonly states: PersonalShareStates["Service"];
+  /** The machines the owner removed from this one's list (AC-07). */
+  readonly removedHere?: PersonalRemovalNotes["all"];
 }
 
 export class PersonalShareEngine extends Context.Service<
@@ -132,6 +140,8 @@ export class PersonalShareEngine extends Context.Service<
     readonly candidates: Effect.Effect<ReadonlyArray<EnvironmentId>>;
     /** Whether the owner's switch is on here now; a failed read counts as off. */
     readonly switchOn: Effect.Effect<boolean>;
+    /** When the owner last turned it on here; undefined while it is off, null when unreadable. */
+    readonly switchedOnAt: Effect.Effect<string | undefined | null>;
   }
 >()("specweave-studio/project/PersonalShareEngine") {}
 
@@ -148,34 +158,34 @@ interface SelfView {
   /** The machines removed from this seat's link, or that left it, with when. */
   readonly removals: ReadonlyArray<ShareRemoval>;
   readonly removed: ReadonlySet<string>;
+  /** Those of them the owner removed from this machine's own list. */
+  readonly removedHere: ReadonlySet<string>;
 }
 
 const OWN_REFUSAL_DETAIL: Readonly<Record<PersonalShareRefusalReason, string>> = {
   switch_off:
-    "Percy is off on this machine, or it is not linked to SpecWithCode Connect, or the assistant is turned off.",
-  not_confirmed:
-    "This machine has not confirmed the other one. Run `specwithcode percy on --with <machine>` here.",
+    "Check that remote access is on, this machine is linked to your Persi account and the assistant is enabled.",
+  not_confirmed: `This machine has not confirmed the other one. Run \`${currentCliName()} percy on --with <machine>\` here.`,
   legacy_grant: "The only access between the two machines is an older kind. Pair them again.",
   no_grant:
-    "Neither machine holds access it may use on the other. Press Allow on its row in Settings > General > Use my Percy.",
-  other_account: "The other machine is linked to another SpecWithCode Connect account.",
-  older_version: "The other machine runs a version without the shared Percy. Update it.",
+    "Neither machine holds access it may use on the other. Press Allow on its row in Settings > Persi > Use my Persi.",
+  other_account: "The other machine is linked to another Persi account.",
+  older_version: "The other machine runs a version without the shared Persi. Update it.",
 };
 const PEER_REFUSAL_DETAIL: Readonly<Record<PersonalShareRefusalReason, string>> = {
-  switch_off: "Percy is off on the other machine, or it cannot use it right now.",
-  not_confirmed:
-    "The other machine has not confirmed this one. Run `specwithcode percy on --with <machine>` there.",
+  switch_off: "Persi is off on the other machine, or it cannot use it right now.",
+  not_confirmed: `The other machine has not confirmed this one. Run \`${crossMachineCliName(currentCliName())} percy on --with <machine>\` there.`,
   legacy_grant: "The other machine has only an older kind of access for this one. Pair them again.",
   no_grant: "The other machine refused this machine's access.",
-  other_account: "The other machine is linked to another SpecWithCode Connect account.",
+  other_account: "The other machine is linked to another Persi account.",
   older_version: "The other machine says this one runs an older version. Update it.",
 };
 const FOREIGN_LINK_DETAIL =
-  "This machine's Percy is still in a link from before your account's Percy. Turn Percy off and on again here to join it.";
+  "This machine's Persi is still in a link from before your account's Persi. Turn Persi off and on again here to join it.";
 const REMOVED_DETAIL =
-  "This machine was removed from Percy here, or left it. It joins again once Percy is turned on there again.";
+  "This machine was removed from Persi here, or left it. It joins again once Persi is turned on there again.";
 const PAUSED_DETAIL =
-  "Paused: this machine could not read its SpecWithCode Connect sign-in or settings. Nothing changed.";
+  "Paused: this machine could not read its Persi sign-in or settings. Nothing changed.";
 
 const isShareLinkError = Schema.is(PersonalShareLinkError);
 
@@ -203,6 +213,10 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
       Effect.map((current) => current.shared.enabled),
       Effect.orElseSucceed(() => false),
     );
+    const switchedOnAt: Effect.Effect<string | undefined | null> = deps.settings.pipe(
+      Effect.map((current) => (current.shared.enabled ? current.shared.enabledAt : undefined)),
+      Effect.orElseSucceed(() => null),
+    );
     const peerSync = personalPeerSyncDeps(deps.projects, {
       getEnvironmentId: Effect.succeed(self),
     });
@@ -217,6 +231,8 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
       const read = yield* deps.settings.pipe(Effect.result);
       if (Result.isFailure(read)) return null;
       const { shared, aideEnabled } = read.success;
+      const noted = yield* (deps.removedHere ?? noPersonalRemovalNotes.all).pipe(Effect.result);
+      if (Result.isFailure(noted)) return null;
       const snapshot = yield* deps.projects.snapshot.pipe(Effect.result);
       if (Result.isFailure(snapshot)) return null;
       const assistant = machineAssistantOf(snapshot.success.projects);
@@ -235,9 +251,20 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
       vouched.delete(self);
       // A seat removed from this link, or that left it, stays out until its owner turns its
       // switch on again (`removalStands`); a later link of it clears the entry.
-      const removals = (assistant?.workspaceSettings?.coordinatorBinding?.removedMembers ?? []).map(
-        (entry) => ({ environmentId: entry.environmentId as string, removedAt: entry.removedAt }),
+      // One whose removal still waits stays out whatever its switch says (no time); one
+      // this seat lists again since came back by its owner's newer word.
+      const notes = noted.success.filter(
+        (note) => note.waiting || !members.includes(note.environmentId),
       );
+      const removals: ReadonlyArray<ShareRemoval> = [
+        ...(assistant?.workspaceSettings?.coordinatorBinding?.removedMembers ?? []).map(
+          (entry) => ({ environmentId: entry.environmentId, removedAt: entry.removedAt }),
+        ),
+        ...notes.map((note) => ({
+          environmentId: note.environmentId,
+          ...(note.waiting ? {} : { removedAt: note.removedAt }),
+        })),
+      ];
       const confirmed = new Set<string>(shared.machines);
       const files =
         assistant === undefined
@@ -264,6 +291,7 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
         },
         removals,
         removed: new Set(removals.map((entry) => entry.environmentId)),
+        removedHere: new Set(notes.map((note) => note.environmentId)),
         shared,
         assistant,
         linked,
@@ -380,7 +408,7 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
           const seat = view.seat;
           if (project === undefined || seat === null || view.facts.linkId === null)
             return yield* recordOwnRefusal(peer, view, "switch_off");
-          // The owner may have turned Percy off or dropped the peer while the calls ran.
+          // The owner may have turned Persi off or dropped the peer while the calls ran.
           const still = shareAccess(
             factsFor(view, peer, checks.switchedOnAt),
             { environmentId: peer, protocolVersion: checks.protocolVersion, linkId: checks.linkId },
@@ -392,7 +420,7 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
             return yield* record(
               peer,
               "waiting",
-              "The other machine sent another machine's Percy.",
+              "The other machine sent another machine's Persi.",
             );
           const step: ShareStep = decideShareStep(seatViewOf(self, seat), peerViewOf(peerState));
           const now = yield* nowIso;
@@ -410,6 +438,7 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
                   project: fresh,
                   peer: peerContent,
                   nowIso: now,
+                  removedHere: view.removedHere,
                 }).pipe(Effect.ignore);
                 return yield* record(peer, "joined", undefined, true);
               }
@@ -426,7 +455,9 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
                   machineLabel: yield* deps.selfLabel,
                   linkId: view.facts.linkId!,
                   title,
+                  start: seat.start,
                   peer: peerContent,
+                  removedHere: view.removedHere,
                   nowIso: now,
                   ...(seat.switchedOnAt === undefined ? {} : { switchedOnAt: seat.switchedOnAt }),
                   switchOn,
@@ -443,6 +474,7 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
                   selfEnvironmentId: self,
                   linkId: view.facts.linkId!,
                   peer: peerContent,
+                  removedHere: view.removedHere,
                   nowIso: now,
                   ...(seat.switchedOnAt === undefined ? {} : { switchedOnAt: seat.switchedOnAt }),
                   switchOn,
@@ -493,7 +525,7 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
         }),
       ).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning("Percy could not drop a seat that left", { peer, cause }),
+          Effect.logWarning("Persi could not drop a seat that left", { peer, cause }),
         ),
       );
 
@@ -515,8 +547,7 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
           return yield* new HandoffRefusal({
             status: 503,
             code: "unreachable",
-            message:
-              "This machine could not read its SpecWithCode Connect sign-in; try again later.",
+            message: "This machine could not read its Persi sign-in; try again later.",
           });
         }
         // Both the header and the body must name this account: either alone is the caller's word.
@@ -681,7 +712,7 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
         });
       }).pipe(
         Effect.catchCause((cause) =>
-          Effect.logDebug("Percy share exchange failed", { cause }).pipe(
+          Effect.logDebug("Persi share exchange failed", { cause }).pipe(
             Effect.andThen(
               record(peer, "waiting", "The exchange failed on this machine; it tries again."),
             ),
@@ -708,7 +739,14 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
       return [...ids].map((id) => id as EnvironmentId);
     });
 
-    return PersonalShareEngine.of({ answer, exchange, reach, candidates, switchOn });
+    return PersonalShareEngine.of({
+      answer,
+      exchange,
+      reach,
+      candidates,
+      switchOn,
+      switchedOnAt,
+    });
   });
 
 /** The grant this machine issued to `peer`, as the share rule reads it; unreadable is none. */
@@ -735,7 +773,9 @@ export const make = Effect.gen(function* () {
   const workers = yield* FleetWorkerGrants.FleetWorkerGrants;
   const peers = yield* HandoffPeers;
   const states = yield* PersonalShareStates;
+  const removalNotes = yield* personalRemovalNotes;
   return yield* makePersonalShareEngine({
+    removedHere: removalNotes.all,
     selfEnvironmentId: yield* environment.getEnvironmentId,
     selfLabel: environment.getDescriptor.pipe(
       Effect.map((descriptor) => descriptor.label ?? "This machine"),

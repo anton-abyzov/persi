@@ -45,7 +45,9 @@ suspend fun LiveEngine.connectPhonesOnAccount(): List<ConnectPhone> {
 suspend fun LiveEngine.connectRemovePhoneFromAccount(phoneId: String) {
     val runtime = connect ?: return
     val result = try {
-        withContext(Dispatchers.IO) { runtime.relay.removePhone(phoneId) }
+        // Once asked, the relay may remove this phone: wait for its answer even if the screen
+        // that asked goes away, so a removal it made is finished here too.
+        withContext(Dispatchers.IO + NonCancellable) { runtime.relay.removePhone(phoneId) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -68,7 +70,7 @@ suspend fun LiveEngine.connectRemovePhoneFromAccount(phoneId: String) {
  * the person signed in and shows the relay's reason.
  */
 suspend fun LiveEngine.connectDeleteThisAccount() {
-    val runtime = connect ?: throw SyncError.SendBlocked("SpecWithCode Connect is not set up in this build.")
+    val runtime = connect ?: throw SyncError.SendBlocked("Persi remote access is not set up in this build.")
     try {
         val result = withContext(Dispatchers.IO) { runtime.relay.deleteAccount() }
         syncLog.log(Level.INFO, "Account deleted; ${result.environmentCount} computers unlinked")
@@ -86,23 +88,25 @@ suspend fun LiveEngine.connectDeleteThisAccount() {
 }
 
 /**
- * After the account is gone: a computer known only through it is removed from this phone, and
- * one paired directly keeps its pairing (sign-out already dropped its Connect route). Port of the
- * iPhone's `forgetConnect`.
+ * After a sign-out or with the account gone: a computer known only through it is removed from
+ * this phone, with its cached thread list and fleet entries on disk, and one paired directly
+ * keeps its pairing (sign-out already dropped its Connect route). Port of the iPhone's
+ * `forgetConnect`, whose `removeMachine` dismisses the machine from its `FleetCache` too.
  */
 internal suspend fun LiveEngine.connectForgetAccountMachines() {
     val ids = runCatching { registry.all() }.getOrDefault(emptyList()).filter { it.connectRoute != null }.map { it.environmentId }
     withContext(engineDispatcher) {
         for (id in ids) {
-            // The same per-machine order as Remove and pairing; no removal mark is left, so a
-            // later account can link this computer again.
+            // The same per-machine order as Remove and pairing; no registry removal mark is left,
+            // so a later account can link this computer again (its adoption undoes the dismissal).
             bumpPairingGeneration(id)
             machineLock(id).withLock {
                 val record = runCatching { registry.machine(id) }.getOrNull() ?: return@withLock
                 if (record.connectRoute == null) return@withLock
                 if (record.routes.isEmpty()) {
-                    machines.remove(id)?.close()
                     runCatching { registry.remove(id) }
+                    dismissFromFleet(id)
+                    machines.remove(id)?.close()
                     runCatching { credentials.remove(id) }
                     sessions.machineRemoved(id)
                     return@withLock
@@ -126,10 +130,20 @@ internal suspend fun LiveEngine.connectHandleRemoval(error: Throwable) {
         is TransportException.Connect -> error.error.isDeviceRemoved
         else -> false
     }
-    if (!removed || !runtime.isSignedIn()) return
-    syncLog.log(Level.INFO, "This phone was removed from the Connect account; signing out")
-    withContext(NonCancellable) {
-        connectForgetRegistration()
-        connectSignOut()
+    val session = runtime.session
+    if (!removed || session.handlingRemoval || session.flags.wasRemoved || runtime.push.signingOut) return
+    // The account may already have dropped the session the removal ended; the refusal still
+    // counts while this phone was signed in. One after a sign-out here is a stale request.
+    if (!runtime.isSignedIn() && !session.flags.wasSignedIn && !session.sessionEndedElsewhere) return
+    session.handlingRemoval = true
+    try {
+        syncLog.log(Level.INFO, "This phone was removed from the Connect account; signing out")
+        session.setRemoved(true)
+        withContext(NonCancellable) {
+            connectForgetRegistration()
+            connectSignOut()
+        }
+    } finally {
+        session.handlingRemoval = false
     }
 }

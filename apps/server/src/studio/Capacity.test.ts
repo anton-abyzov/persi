@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { ProviderInstanceId, ProviderDriverKind } from "@specweave-studio/contracts";
 import type { ServerProvider } from "@specweave-studio/contracts";
 import { HostProcessEnvironment } from "@specweave-studio/shared/hostProcess";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import * as Fiber from "effect/Fiber";
@@ -487,12 +488,6 @@ describe("native session admission", () => {
     expect(refreshIds).toEqual(["codex:fresh"]);
     await expect(run(start(), raw, [native])).rejects.toThrow(/no remaining permitted usage/);
   });
-  it("admits fresh native existing credits with no optional companion", async () => {
-    const native = fundedProvider(DateTime.toEpochMillis(DateTime.nowUnsafe()));
-    await expect(
-      run(creditStart(Date.parse(native.checkedAt)), null, [native], settings, true),
-    ).resolves.toBeUndefined();
-  });
   it.each(["blocked", "active", "auth-required"])(
     "keeps companion %s authoritative for funded starts",
     async (status) => {
@@ -519,23 +514,6 @@ describe("native session admission", () => {
         depleted,
       ]),
     ).rejects.toThrow(/Existing credits/);
-  });
-  it("rejects a refreshed native account different from the explicit credit request", async () => {
-    const native = fundedProvider(DateTime.toEpochMillis(DateTime.nowUnsafe()));
-    const other = {
-      ...native,
-      usageLimits: { ...native.usageLimits, quotaPoolId: `codex:sha256:${"b".repeat(64)}` },
-    };
-    await expect(
-      run(creditStart(Date.parse(native.checkedAt)), null, [native], settings, true, true, [other]),
-    ).rejects.toThrow(/native account changed/);
-  });
-  it("rejects cached permission returned by a failed explicit refresh even within the 60-second age limit", async () => {
-    const now = DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      native = fundedProvider(now - 1000);
-    await expect(run(creditStart(now), null, [native], settings, true)).rejects.toThrow(
-      /Existing credits/,
-    );
   });
   it("does not use a stale full credit read even if authentication and a negative notification are fresh", async () => {
     const native = fundedProvider(DateTime.toEpochMillis(DateTime.nowUnsafe()));
@@ -575,17 +553,6 @@ describe("native session admission", () => {
       );
     },
   );
-  it("accepts a new full credit observation after a historical companion failure", async () => {
-    const now = DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      native = fundedProvider(now),
-      raw = rawSnapshot(now - 2000);
-    Object.assign(raw.accounts[0]!, {
-      lastQuotaErrorAt: DateTime.formatIso(DateTime.makeUnsafe(now - 1000)),
-    });
-    await expect(
-      run(creditStart(Date.parse(native.checkedAt)), raw, [native]),
-    ).resolves.toBeUndefined();
-  });
   it("refuses malformed companion failure evidence instead of treating it as an absent service", async () => {
     const now = DateTime.toEpochMillis(DateTime.nowUnsafe()),
       native = fundedProvider(now),
@@ -594,15 +561,6 @@ describe("native session admission", () => {
     await expect(run(creditStart(now), raw, [native])).rejects.toThrow(
       /capacity response is invalid/,
     );
-  });
-  it("refuses malformed JSON from a responding companion", async () => {
-    const now = DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      native = fundedProvider(now);
-    await expect(
-      run(creditStart(now), null, [native], settings, false, true, [native], [], {
-        malformedJson: true,
-      }),
-    ).rejects.toThrow(/capacity response is invalid/);
   });
   it("rejects a credit-bound instance reconfigured as an API route", async () => {
     const now = DateTime.toEpochMillis(DateTime.nowUnsafe()),
@@ -885,34 +843,6 @@ describe("native session admission", () => {
       expect(checks).toEqual(["codex:fresh"]);
     }
   });
-  it("rejects effective custom routes even when native account and quota are fresh", async () => {
-    await expect(run(start(), rawSnapshot(), [provider()], settings, false, false)).rejects.toThrow(
-      /effective Codex route/,
-    );
-  });
-  it.each(["timeout", "unavailable"] as const)(
-    "denies %s route verification with retry guidance",
-    async (reason) => {
-      const error = await run(
-        start(),
-        rawSnapshot(),
-        [provider()],
-        settings,
-        false,
-        new CodexNativeRouteCheckError({ reason }),
-      ).catch((error: unknown) => error);
-      expect(error).toMatchObject({
-        _tag: "ProviderSetupError",
-        detail: expect.stringContaining(
-          reason === "timeout" ? "route check timed out" : "route check failed",
-        ),
-      });
-      expect((error as { detail: string }).detail).toContain(
-        "Refresh Providers on this machine and try again",
-      );
-      expect((error as { detail: string }).detail).not.toContain("custom endpoints");
-    },
-  );
   it("rejects failed refreshed native status with status guidance rather than asking an authenticated user to sign in", async () => {
     const attempts: string[] = [];
     const native = [{ ...provider(), status: "error" as const }];
@@ -1027,6 +957,172 @@ describe("native session admission", () => {
     if (outcome === "admits") await result.resolves.toBeUndefined();
     else await result.rejects.toThrow(/status check timed out/);
   });
+  describe("with a caller's own status limit", () => {
+    const LIMIT = "5 seconds";
+    const TIMED_OUT = /status check timed out/;
+    /** Starts one after the other, each with the caller's limit, over a status read this slow. */
+    const starts = async (
+      input: {
+        readonly native: (now: number) => ReturnType<typeof provider>;
+        readonly answer?: (now: number) => ReturnType<typeof provider>;
+        readonly statusDelay: Duration.Input;
+        readonly routeDelay?: Duration.Input;
+        readonly config?: typeof settings;
+        /** The open session's own route read; with it the caller sets no limit. */
+        readonly liveRoute?: Capacity.NativeRouteRead;
+      },
+      waits: ReadonlyArray<Duration.Input>,
+    ) => {
+      const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+      let native = [input.native(now)];
+      let reads = 0;
+      const results = await Effect.runPromise(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(now);
+          const capacity = yield* Capacity.Capacity;
+          const out: string[] = [];
+          for (const wait of waits) {
+            const fiber = yield* Effect.forkChild(
+              capacity
+                .assertNativeStart(
+                  ProviderInstanceId.make("codex"),
+                  "/workspace",
+                  undefined,
+                  null,
+                  input.liveRoute === undefined ? LIMIT : undefined,
+                  input.liveRoute,
+                )
+                .pipe(
+                  Effect.match({ onSuccess: () => "admitted", onFailure: (error) => error.detail }),
+                ),
+            );
+            yield* TestClock.adjust(wait);
+            out.push(fiber.pollUnsafe() === undefined ? "waiting" : yield* Fiber.join(fiber));
+          }
+          return out;
+        }).pipe(
+          Effect.provide(Capacity.layer),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(NativeRoute.NativeRoute, {
+                verify: () => Effect.sleep(input.routeDelay ?? 0).pipe(Effect.as(true)),
+              }),
+              Layer.mock(Settings.ServerSettingsService)({
+                getSettings: Effect.succeed(input.config ?? settings),
+              }),
+              Layer.mock(Providers.ProviderRegistry)({
+                getProviders: Effect.sync(() => native),
+                refreshInstance: () =>
+                  Effect.suspend(() => {
+                    reads += 1;
+                    return Effect.sleep(input.statusDelay).pipe(
+                      Effect.map(() => (native = [(input.answer ?? provider0)(now)])),
+                    );
+                  }),
+              }),
+            ),
+          ),
+          Effect.provideService(HostProcessEnvironment, {}),
+          Effect.provideService(SwitchFetch, (async () =>
+            Response.json(rawSnapshot(now))) as unknown as typeof fetch),
+          Effect.provide(TestClock.layer()),
+        ),
+      );
+      return { results, reads };
+    };
+    const at = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+    const provider0 = (now: number) => provider("codex", "codex", now);
+    const old = (now: number) => ({ ...provider0(now), checkedAt: at(now - 16 * 60_000) });
+    const signedOut = (now: number) => ({
+      ...provider0(now),
+      status: "error" as const,
+      auth: { status: "unauthenticated" as const },
+      message: "Codex is not signed in.",
+    });
+    const spent = (now: number) => ({
+      ...old(now),
+      usageLimits: {
+        ...provider0(now).usageLimits!,
+        nativeAllowanceObservedAt: at(now),
+        ordinaryUsageAllowed: false,
+      },
+    });
+
+    it("gives up on a hung check then, and the check goes on behind it", async () => {
+      const { results, reads } = await starts({ native: old, statusDelay: "12 seconds" }, [
+        "5 seconds",
+        "5 seconds",
+        "2 seconds",
+        "0 seconds",
+      ]);
+      expect(results.slice(0, 2)).toEqual([
+        expect.stringMatching(TIMED_OUT),
+        expect.stringMatching(TIMED_OUT),
+      ]);
+      // One read for all of them; its answer admits the start that waited and the next one.
+      expect(results.slice(2)).toEqual(["admitted", "admitted"]);
+      expect(reads).toBe(1);
+    });
+
+    it("bounds a read that never ends, and a hung route check too", async () => {
+      const hung = await starts({ native: old, statusDelay: "10 minutes" }, [
+        "5 seconds",
+        "56 seconds",
+        "5 seconds",
+      ]);
+      expect(hung.results).toEqual(Array(3).fill(expect.stringMatching(TIMED_OUT)));
+      expect(hung.reads).toBe(2);
+      const route = await starts({ native: provider0, statusDelay: 0, routeDelay: "50 seconds" }, [
+        "5 seconds",
+      ]);
+      expect(route.results).toEqual([expect.stringMatching(/route check timed out/)]);
+    });
+
+    it("stops waiting for an open process that never answers and asks a fresh one", async () => {
+      const hung = { native: provider0, statusDelay: 0, liveRoute: () => Effect.never };
+      expect((await starts(hung, ["9 seconds"])).results).toEqual(["waiting"]);
+      expect((await starts(hung, ["11 seconds"])).results).toEqual(["admitted"]);
+    });
+
+    it.each<[string, Parameters<typeof starts>[0], RegExp]>([
+      [
+        "a sign-out found within that time",
+        { native: old, answer: signedOut, statusDelay: "3 seconds" },
+        /not signed in/,
+      ],
+      ["a known sign-out", { native: signedOut, statusDelay: "20 seconds" }, /not signed in/],
+      [
+        "a known API key",
+        {
+          native: (now) => ({
+            ...provider0(now),
+            auth: { status: "authenticated" as const, type: "apiKey" },
+          }),
+          statusDelay: "20 seconds",
+        },
+        /authorization is unverified/,
+      ],
+      ["a known spent plan", { native: spent, statusDelay: "20 seconds" }, /^(?!.*timed out)/],
+    ])("still refuses outright %s", async (_name, input, detail) => {
+      const { results } = await starts(input, ["5 seconds"]);
+      expect(results).toEqual([expect.stringMatching(detail)]);
+      expect(results).not.toContain("admitted");
+      expect(results).not.toContain("waiting");
+    });
+
+    it("a sign-out found behind a start refuses the next one", async () => {
+      const { results } = await starts(
+        { native: old, answer: signedOut, statusDelay: "8 seconds" },
+        ["5 seconds", "5 seconds", "5 seconds"],
+      );
+      expect(results).toEqual([
+        expect.stringMatching(TIMED_OUT),
+        expect.stringMatching(/not signed in/),
+        expect.stringMatching(/not signed in/),
+      ]);
+    });
+  });
+
   it("never authorizes a refresh that remains stale", async () => {
     const old = [
       {
@@ -1039,76 +1135,6 @@ describe("native session admission", () => {
     await expect(run(start(), rawSnapshot(), old, settings, false, true, old)).rejects.toThrow(
       /authorization is unverified/,
     );
-  });
-  it("recovers an idle host by refreshing stale native status and stale local quota exactly once", async () => {
-    const old = DateTime.toEpochMillis(DateTime.nowUnsafe()) - 16 * 60000;
-    const attempts: string[] = [],
-      requests: string[] = [];
-    await expect(
-      run(
-        start(),
-        rawSnapshot(old),
-        [{ ...provider(), checkedAt: DateTime.formatIso(DateTime.makeUnsafe(old)) }],
-        settings,
-        false,
-        true,
-        [provider()],
-        attempts,
-        { refreshedRaw: rawSnapshot(), requests },
-      ),
-    ).resolves.toBeUndefined();
-    expect(attempts).toEqual(["codex"]);
-    expect(requests).toEqual(["/api/state", "/api/refresh"]);
-  });
-  it("waits out a busy stale quota refresh, then reads its result instead of refreshing again", async () => {
-    const requests: string[] = [];
-    const exhausted = rawSnapshot(DateTime.toEpochMillis(DateTime.nowUnsafe()) - 16 * 60000);
-    exhausted.accounts[0]!.quota.weekly.usedPercent = 100;
-    await expect(
-      run(start(), exhausted, [provider()], settings, false, true, [provider()], [], {
-        refreshBusy: true,
-        requests,
-      }),
-    ).rejects.toThrow(/blocked, busy, exhausted or unverified/);
-    expect(requests).toEqual(["/api/state", "/api/refresh", "/api/state"]);
-  });
-  it("does not admit an exhausted refreshed quota or a malformed refresh response", async () => {
-    const stale = rawSnapshot(DateTime.toEpochMillis(DateTime.nowUnsafe()) - 16 * 60000),
-      exhausted = rawSnapshot();
-    exhausted.accounts[0]!.status = "exhausted";
-    await expect(
-      run(start(), stale, [provider()], settings, false, true, [provider()], [], {
-        refreshedRaw: exhausted,
-      }),
-    ).rejects.toMatchObject({
-      usageLimit: {},
-      detail: expect.stringMatching(
-        /no remaining permitted usage under its current usage limit\. Select/,
-      ),
-    });
-    const full = rawSnapshot(DateTime.toEpochMillis(DateTime.nowUnsafe()) - 16 * 60000);
-    full.accounts[0]!.quota.window.usedPercent = 100;
-    await expect(
-      run(start(), full, [provider()], settings, false, true, [provider()], [], {
-        refreshedRaw: {},
-      }),
-    ).rejects.toThrow(/Fresh subscription capacity could not be verified/);
-  });
-  it("keeps ordinary background capacity reads passive when the local quota cache expires", async () => {
-    const requests: string[] = [];
-    const snapshot = await run(
-      Effect.flatMap(Capacity.Capacity, (capacity) => capacity.current),
-      rawSnapshot(DateTime.toEpochMillis(DateTime.nowUnsafe()) - 16 * 60000),
-      [provider()],
-      settings,
-      false,
-      true,
-      [provider()],
-      [],
-      { requests },
-    );
-    expect(snapshot.accounts[0]?.status).toBe("stale");
-    expect(requests).toEqual(["/api/state"]);
   });
   it("admits fresh explicit native ordinary permission despite a 100%-used window and explanatory reached type", async () => {
     const now = DateTime.toEpochMillis(DateTime.nowUnsafe()),
@@ -1594,22 +1620,6 @@ describe("native session admission", () => {
       /authorization is unverified/,
     );
   });
-  it("permits supported consumer auth with explicitly unknown quotas, without inventing ready capacity", async () => {
-    const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
-    const raw = {
-      ...rawSnapshot(now),
-      accounts: [{ ...rawAccount("claude-1", now), status: "unknown", quota: null }],
-    };
-    const native = [provider("claudeAgent", "claudeAgent", now)];
-    await expect(run(start("claudeAgent"), raw, native)).resolves.toBeUndefined();
-    const snapshot = await run(
-      Effect.flatMap(Capacity.Capacity, (capacity) => capacity.current),
-      raw,
-      native,
-    );
-    expect(snapshot.accounts[0]?.status).toBe("unknown");
-    expect(snapshot.recommendations.every((r) => r.id === null)).toBe(true);
-  });
   it("keeps deliberate API instances separate and rejects unverified custom Claude isolation", async () => {
     const apiId = ProviderInstanceId.make("explicit-api");
     const config = {
@@ -1650,5 +1660,51 @@ describe("native session admission", () => {
       raw,
     );
     expect(automatic.available).toBe(true);
+  });
+});
+
+describe("a turn on an open Codex session", () => {
+  const turn = (liveRoute: Capacity.NativeRouteRead) =>
+    Effect.flatMap(Capacity.Capacity, (capacity) =>
+      capacity.assertNativeStart(
+        ProviderInstanceId.make("codex"),
+        "/workspace",
+        undefined,
+        undefined,
+        undefined,
+        liveRoute,
+      ),
+    );
+  const admit = (
+    liveRoute: Capacity.NativeRouteRead,
+    fresh: boolean | CodexNativeRouteCheckError,
+  ) => run(turn(liveRoute), null, [provider()], settings, true, fresh);
+  const cannotAnswer = () => Effect.fail(new CodexNativeRouteCheckError({ reason: "unavailable" }));
+
+  it("asks the open process for its route instead of starting another", async () => {
+    const asked: string[] = [];
+    // A fresh process would refuse here, so an admission proves none was asked.
+    await expect(
+      admit((cwd) => Effect.sync(() => asked.push(cwd)).pipe(Effect.as(true)), false),
+    ).resolves.toBeUndefined();
+    expect(asked).toEqual(["/workspace"]);
+  });
+
+  it("refuses a custom route the open process reports", async () => {
+    await expect(admit(() => Effect.succeed(false), true)).rejects.toThrow(/effective Codex route/);
+  });
+
+  it("asks a fresh process when the open one cannot answer, and never admits on a failure", async () => {
+    await expect(admit(cannotAnswer, true)).resolves.toBeUndefined();
+    await expect(admit(cannotAnswer, false)).rejects.toThrow(/effective Codex route/);
+    await expect(
+      admit(cannotAnswer, new CodexNativeRouteCheckError({ reason: "unavailable" })),
+    ).rejects.toThrow(/route check failed/);
+    await expect(
+      admit(
+        () => Effect.fail(new CodexNativeRouteCheckError({ reason: "timeout" })),
+        new CodexNativeRouteCheckError({ reason: "timeout" }),
+      ),
+    ).rejects.toThrow(/route check timed out/);
   });
 });

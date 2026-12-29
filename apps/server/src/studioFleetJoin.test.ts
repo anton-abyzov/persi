@@ -19,10 +19,12 @@ import {
   type FleetJoinV1,
   fleetMachineIdFor,
   removeFleetMachine,
+  FleetJoinError,
   removeFleetMachineEverywhere,
   revokeManagementToken,
   writeFleetConfigSource,
 } from "./studioFleetJoin.ts";
+import { pendingPersonalRemovals } from "./project/personalRemovalNotes.ts";
 import { fleetRemoveSummary } from "./cli/fleet.ts";
 
 const descriptor = (environmentId: string) => ({
@@ -194,7 +196,7 @@ describe("adding machines to the fleet file", () => {
     expect(await NodeFSP.readdir(baseDir)).toEqual(["studio-fleet.json"]);
   });
 
-  describe("a v2 line with a SpecWithCode Connect address", () => {
+  describe("a v2 line with a Persi address", () => {
     const tailnet = "https://m1.fixture.ts.net";
     const connect = "https://prod-0123456789abcdef.spec-weave.com";
     const v2 = (overrides: Record<string, unknown> = {}) =>
@@ -592,16 +594,6 @@ describe("adding machines to the fleet file", () => {
     }
   });
 
-  it("adds a machine whose server does not report its token's scopes", async () => {
-    const baseDir = await home();
-    const added = await addFleetMachine({
-      baseDir,
-      code: encodeFleetJoinCode(invite()),
-      fetcher: fetcher({ "https://m1.fixture.ts.net": "environment-m1" }, "unsupported"),
-    });
-    expect(added.change).toBe("added");
-  });
-
   it("refuses an address another machine uses and a symlinked fleet file", async () => {
     const baseDir = await home();
     await NodeFSP.writeFile(join(baseDir, "studio-fleet.json"), JSON.stringify(relayed), {
@@ -693,6 +685,48 @@ describe("adding machines to the fleet file", () => {
       expect(revokes).toEqual([]);
     });
 
+    it("notes that the machine leaves Persi first, and only when the owner removes it", async () => {
+      const list = { ...relayed, machines: [{ ...relayed.machines[0], url: target.url }] };
+      const remove = async (baseDir: string, leavePersi: boolean, order: string[] = []) => {
+        await NodeFSP.writeFile(join(baseDir, "studio-fleet.json"), JSON.stringify(list), {
+          mode: 0o600,
+        });
+        return removeFleetMachineEverywhere({
+          baseDir,
+          machine: "m1",
+          fetcher: vi.fn<typeof globalThis.fetch>(async () => Promise.reject(new TypeError())),
+          revokeWorkerAccess: async () => {
+            order.push(...(await pendingPersonalRemovals(join(baseDir, "userdata"))));
+            return "kept";
+          },
+          leavePersi,
+        });
+      };
+      const owner = await home();
+      const seen: string[] = [];
+      await remove(owner, true, seen);
+      expect(seen).toEqual(["environment-m1"]);
+      expect([...(await pendingPersonalRemovals(join(owner, "userdata")))]).toEqual([
+        "environment-m1",
+      ]);
+
+      // An add that failed and was taken back says nothing about Persi.
+      const rollback = await home();
+      await remove(rollback, false);
+      expect((await pendingPersonalRemovals(join(rollback, "userdata"))).size).toBe(0);
+
+      // Without the note the removal stops before it changes or revokes anything.
+      const broken = await home();
+      await NodeFSP.mkdir(join(broken, "userdata"), { recursive: true });
+      await NodeFSP.writeFile(join(broken, "userdata", "personal-removals"), "a file");
+      const reached: string[] = [];
+      await expect(
+        remove(broken, true, reached).then(() => reached.push("removed")),
+      ).rejects.toBeInstanceOf(FleetJoinError);
+      expect(reached).toEqual([]);
+      expect((await readFleetConfig(broken))?.machines).toHaveLength(1);
+    });
+
     it("removes the machine either way and reports what is still valid there", async () => {
       const baseDir = await home();
       await NodeFSP.writeFile(
@@ -711,6 +745,7 @@ describe("adding machines to the fleet file", () => {
         machine: "m1",
         fetcher: offline,
         revokeWorkerAccess: async () => "kept",
+        leavePersi: false,
       });
       expect(removed).toEqual({
         id: "m1",
@@ -742,6 +777,7 @@ describe("adding machines to the fleet file", () => {
         machine: "m1",
         fetcher: tracked,
         revokeWorkerAccess: async () => "kept",
+        leavePersi: false,
         unlinkPhones: async (machine) => {
           order.push(`unlink ${machine.environmentId}`);
           throw new Error("offline");

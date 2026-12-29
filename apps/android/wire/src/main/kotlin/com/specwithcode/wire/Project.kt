@@ -1,5 +1,6 @@
 package com.specwithcode.wire
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import java.time.Instant
@@ -40,8 +41,12 @@ data class ProjectShell(
     val coordinatorThreadId: String
         get() = workspaceSettings?.coordinatorThreadId ?: defaultCoordinatorThreadId(id)
 
-    /** The logical project title when the project belongs to one. */
-    val displayTitle: String get() = workspaceSettings?.logicalProject?.title ?: title
+    /** The visible project name, with an alias for former personal-assistant defaults. */
+    val displayTitle: String
+        get() {
+            val name = workspaceSettings?.logicalProject?.title ?: title
+            return if (isPersonal && (name == "Percy" || name == "Persy")) "Persi" else name
+        }
 
     val createdDate: Instant? get() = WireDates.parse(createdAt)
     val updatedDate: Instant? get() = WireDates.parse(updatedAt)
@@ -207,6 +212,8 @@ data class CoordinatorBinding(
     @Serializable(with = LenientString::class) val takenOverBy: String? = null,
     /** Set only on an active binding while automatic takeover is on. A newer shape reads as off. */
     @Serializable(with = LenientStandby::class) val standby: CoordinatorStandby? = null,
+    /** True on the copy that runs the project's routines; absent on a binding from before machines settled a runner. */
+    @Serializable(with = LenientBool::class) val routineOwner: Boolean? = null,
 )
 
 /** The member the owner chose to take over the coordinator automatically when it goes quiet. */
@@ -282,6 +289,25 @@ data class RepositoryIdentity(
 
 // MARK: - Project RPC payloads
 
+/**
+ * Words said aloud, as `SpokenMessageOrigin` in `packages/contracts/src/voice.ts`: where, in
+ * what language, and whether a short reply to hear suits.
+ */
+@Serializable
+data class SpokenOrigin(
+    /** `phone` or `watch`. */
+    val surface: String,
+    /** A language tag such as `en` or `ru`. */
+    val locale: String? = null,
+    val reply: Reply,
+) {
+    @Serializable
+    enum class Reply {
+        @SerialName("short") Short,
+        @SerialName("full") Full,
+    }
+}
+
 /** `projects.coordinatorSend`: a message for the project's coordinator. */
 @Serializable
 data class CoordinatorSendInput(
@@ -291,6 +317,8 @@ data class CoordinatorSendInput(
     val prompt: String,
     val attachments: List<ChatAttachment>? = null,
     val sourceThreadId: String? = null,
+    /** Only to a machine reporting `spokenCoordinatorSend`; [prompt] is then the words alone. */
+    val spoken: SpokenOrigin? = null,
 )
 
 /** `projects.coordinatorStart`: makes sure the coordinator thread exists, optionally with a prompt. */

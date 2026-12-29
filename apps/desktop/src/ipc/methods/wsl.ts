@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { isExtraAccount } from "../../accounts/accountRole.ts";
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
@@ -21,13 +22,15 @@ const readWslState: Effect.Effect<
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
   const settings = yield* appSettings.get;
-  const available = settings.localEnvironmentEnabled && (yield* wslEnvironment.isAvailable);
+  // The Linux server's home in the distro is one per computer: only the main account uses it.
+  const available =
+    !isExtraAccount && settings.localEnvironmentEnabled && (yield* wslEnvironment.isAvailable);
   // Only enumerate distros when WSL is actually available — listDistros on a
   // non-WSL host would spawn wsl.exe and hit the timeout for nothing.
   const distros = available ? yield* wslEnvironment.listDistros : [];
   const preflightError = yield* wslBackend.lastPreflightError;
   return {
-    enabled: settings.wslBackendEnabled,
+    enabled: !isExtraAccount && settings.wslBackendEnabled,
     distro: settings.wslDistro,
     available,
     wslOnly: settings.wslOnly,
@@ -52,6 +55,7 @@ export const setWslBackendEnabled = makeIpcMethod({
   payload: Schema.Boolean,
   result: DesktopWslStateSchema,
   handler: Effect.fn("desktop.ipc.wsl.setEnabled")(function* (enabled) {
+    if (isExtraAccount) return yield* readWslState;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
@@ -83,6 +87,7 @@ export const setWslDistro = makeIpcMethod({
   payload: Schema.NullOr(Schema.String),
   result: DesktopWslStateSchema,
   handler: Effect.fn("desktop.ipc.wsl.setDistro")(function* (distro) {
+    if (isExtraAccount) return yield* readWslState;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
@@ -106,6 +111,7 @@ export const setWslOnly = makeIpcMethod({
   payload: Schema.Boolean,
   result: DesktopWslStateSchema,
   handler: Effect.fn("desktop.ipc.wsl.setOnly")(function* (enabled) {
+    if (isExtraAccount) return yield* readWslState;
     // wsl-only decides which backend the pool spins up as "primary", and that
     // decision is captured once at layer init. A disabled WSL backend always
     // leaves Windows primary active, so mode changes can be staged without a

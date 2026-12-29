@@ -40,6 +40,7 @@ import {
   scopedSettingsSource,
 } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
+import { useProjectPartMode } from "./projectPartMode";
 import {
   SettingInheritance,
   type SettingInheritanceState,
@@ -124,6 +125,14 @@ function scrollAndFocusSettingsTarget(target: HTMLElement, highlight = true): vo
 /** The row id a settings-search jump is currently trying to reach, if any. */
 export function useSettingsSearchTargetId(): string | null {
   return useContext(SettingsSearchTargetContext).targetId;
+}
+
+/**
+ * Ends a settings-search jump that a component landed itself, for rows that are plain ids
+ * and so never go through `useSettingsSearchTarget`. Clears the jump from the address.
+ */
+export function useSettingsSearchTargetHandled(): () => void {
+  return useContext(SettingsSearchTargetContext).onTargetHandled;
 }
 
 export function useSettingsSearchTarget<T extends HTMLElement>(id: string | undefined) {
@@ -496,12 +505,15 @@ export function SettingsRow({
     isProjectFieldSettingKey(scopedKeys[0]!)
       ? scopedKeys[0]
       : undefined;
+  // Inside a project's model part the part names its source and resets as a whole.
+  const projectPart = useProjectPartMode() !== null;
   const mixed =
-    mixedOverride ??
-    (context !== null &&
-      (fieldKey !== undefined && settingField !== undefined
-        ? scopedSettingFieldMixed(context.targets, fieldKey, settingField)
-        : scopedSettingsAreMixed(context.targets, settingKeys)));
+    !projectPart &&
+    (mixedOverride ??
+      (context !== null &&
+        (fieldKey !== undefined && settingField !== undefined
+          ? scopedSettingFieldMixed(context.targets, fieldKey, settingField)
+          : scopedSettingsAreMixed(context.targets, settingKeys))));
   const source =
     context && isProjectScope
       ? fieldKey !== undefined && settingField !== undefined
@@ -560,17 +572,18 @@ export function SettingsRow({
       ];
     });
   }, [context, isProjectScope, navigate, scopedKeys]);
-  const renderedReset = unavailable ? null : isProjectScope && scopedKeys.length > 0 ? (
-    source === "project" || source === "mixed" ? (
-      <SettingResetButton
-        label={typeof shownTitle === "string" ? shownTitle : tx("override")}
-        tooltip={tx("Reset to inherited value")}
-        onClick={() => (onResetOverride ? onResetOverride() : clearOverrides(scopedKeys))}
-      />
-    ) : null
-  ) : (
-    resetAction
-  );
+  const renderedReset =
+    unavailable || projectPart ? null : isProjectScope && scopedKeys.length > 0 ? (
+      source === "project" || source === "mixed" ? (
+        <SettingResetButton
+          label={typeof shownTitle === "string" ? shownTitle : tx("override")}
+          tooltip={tx("Reset to inherited value")}
+          onClick={() => (onResetOverride ? onResetOverride() : clearOverrides(scopedKeys))}
+        />
+      ) : null
+    ) : (
+      resetAction
+    );
   const inertControl = (message: string) => (
     <Tooltip>
       <TooltipTrigger
@@ -644,7 +657,7 @@ export function SettingsRow({
             ? { state: "environment", summary: tx("Set on the environment") }
             : { state: "default", summary: tx("Built-in default") };
   const renderedInheritance =
-    context && serverScoped && settingKeys.length > 0 ? (
+    context && serverScoped && settingKeys.length > 0 && !projectPart ? (
       <SettingInheritance
         state={inheritance.state}
         summary={inheritance.summary}

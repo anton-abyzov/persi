@@ -221,6 +221,13 @@ const make = Effect.gen(function* () {
       );
       if (
         verified.sub !== verified.environmentId ||
+        !(yield* RelayConfiguration.permitsLink(
+          config.connectVerification,
+          input.userId,
+          verified.environmentId,
+          verified.environmentPublicKey,
+          nowSeconds,
+        )) ||
         !proofAuthorizesRequestedCapabilities(verified, input.request)
       ) {
         return yield* new EnvironmentLinkProofInvalid({

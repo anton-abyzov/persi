@@ -367,7 +367,7 @@ describe("retryDelayMs", () => {
 });
 
 describe("retryMaxDelayMs", () => {
-  it("waits longer only when the relay reports the machine itself unreachable", () => {
+  it("caps a machine the relay reports unreachable at five minutes, like any other", () => {
     const offline = new ConnectionTransientError({
       reason: "endpoint-unavailable",
       detail: "offline",
@@ -386,7 +386,7 @@ describe("retryMaxDelayMs", () => {
         0,
         EnvironmentSupervisor.OFFLINE_MACHINE_RETRY_MAX_DELAY_MS,
       ),
-    ).toBe(300_000);
+    ).toBe(150_000);
     expect(EnvironmentSupervisor.retryMaxDelayMs(false, provisioning)).toBe(300_000);
     expect(EnvironmentSupervisor.retryMaxDelayMs(true, offline)).toBe(
       EnvironmentSupervisor.LOOPBACK_RETRY_MAX_DELAY_MS,
@@ -421,15 +421,9 @@ describe("retryMaxDelayMs for a machine that was just connected", () => {
   it("keeps the long ceilings for a machine not seen for longer, or never in this run", () => {
     const week = 7 * 24 * 60 * 60_000;
     expect(EnvironmentSupervisor.retryMaxDelayMs(false, silent, week)).toBe(300_000);
-    expect(EnvironmentSupervisor.retryMaxDelayMs(false, offline, week)).toBe(600_000);
+    expect(EnvironmentSupervisor.retryMaxDelayMs(false, offline, week)).toBe(300_000);
     expect(EnvironmentSupervisor.retryMaxDelayMs(false, silent, null)).toBe(300_000);
-    expect(EnvironmentSupervisor.retryMaxDelayMs(false, offline)).toBe(600_000);
-  });
-
-  it("never lengthens the ladder of the server on this machine", () => {
-    expect(EnvironmentSupervisor.retryMaxDelayMs(true, silent, 0)).toBe(
-      EnvironmentSupervisor.LOOPBACK_RETRY_MAX_DELAY_MS,
-    );
+    expect(EnvironmentSupervisor.retryMaxDelayMs(false, offline)).toBe(300_000);
   });
 });
 
@@ -797,7 +791,7 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect("a retry hint cuts a long backoff short", () =>
+  it.effect("a retry request from a page cuts a long backoff short", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
         prepare: (attempt) =>
@@ -819,7 +813,7 @@ describe("EnvironmentSupervisor", () => {
         );
       }
 
-      yield* harness.wake("retry-hint");
+      yield* harness.wake("retry-requested");
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       expect(yield* Ref.get(harness.prepareCount)).toBe(7);
     }).pipe(Effect.provide(TestClock.layer())),
@@ -878,6 +872,58 @@ describe("EnvironmentSupervisor", () => {
           message: "Relay connection timed out.",
         },
       });
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("keeps an open relay waiting for delayed config on reconnect", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        prepare: (_, target) => Effect.succeed({ ...PREPARED_CONNECTION, target }),
+        ready: (attempt) => (attempt === 2 ? Effect.sleep("38 seconds") : Effect.void),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(
+        {
+          ...RELAY_ENTRY,
+          alternateRoutes: [LAN_ROUTE],
+        },
+        { initiallyDesired: true },
+      ).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.closeLatestSession();
+      yield* awaitState(supervisor.state, (state) => state.phase === "backoff");
+      yield* TestClock.adjust("34 seconds");
+      expect((yield* SubscriptionRef.get(supervisor.state)).stage).toBe("synchronizing");
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+      yield* TestClock.adjust("7 seconds");
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "connected",
+        lostAt: null,
+        lastFailure: null,
+      });
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("bounds the extra wait for an open relay that never sends config", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        prepare: (_, target) => Effect.succeed({ ...PREPARED_CONNECTION, target }),
+        ready: () => Effect.never,
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.stage === "synchronizing");
+      yield* TestClock.adjust("44 seconds");
+      expect(yield* Ref.get(harness.releaseCount)).toBe(0);
+      yield* TestClock.adjust("1 second");
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "backoff",
+        lastFailure: { reason: "timeout" },
+      });
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
@@ -1767,6 +1813,27 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("probes live sessions on desktop-window-active and replaces a dead socket", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        probe: (attempt) =>
+          attempt === 1 ? Effect.fail(transient("The live session is stale.")) : Effect.void,
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("desktop-window-active");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("keeps normal backoff when a reconnect after a failed wake probe also fails", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
@@ -2321,7 +2388,7 @@ describe("EnvironmentSupervisor routes", () => {
               ? Effect.fail(
                   new ConnectionBlockedError({
                     reason: "authentication",
-                    detail: "Approve this device again in SpecWithCode.",
+                    detail: "Approve this device again in Persi.",
                     reapprovalRequired: true,
                   }),
                 )

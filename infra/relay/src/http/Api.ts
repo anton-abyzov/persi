@@ -1,4 +1,5 @@
 import { sql as drizzleSql } from "drizzle-orm";
+import * as Clock from "effect/Clock";
 import * as Crypto from "effect/Crypto";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -17,6 +18,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiError from "effect/http-api/HttpApiError";
+import { hasVerification } from "@specweave-studio/shared/connectVerification";
 import { encodeOAuthScope } from "@specweave-studio/shared/oauthScope";
 import * as HttpObservability from "@specweave-studio/shared/httpObservability";
 
@@ -72,6 +74,7 @@ import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
 import * as EnvironmentPublishSignatures from "../environments/EnvironmentPublishSignatures.ts";
 import * as MobileRegistrations from "../agentActivity/MobileRegistrations.ts";
 import { withSpanAttributes } from "../spanAttributes.ts";
+import { RelayRequestDeadlineAt } from "../requestDeadline.ts";
 import { isRelayHookPath, redactRelayHookUrl } from "../hooks/HookForwarder.ts";
 import * as AccountDeletion from "../account/AccountDeletion.ts";
 import * as RelayDb from "../db.ts";
@@ -231,7 +234,11 @@ const relayRequestDeadline = <E, R>(
   >,
   deadlineMs = RELAY_REQUEST_DEADLINE_MS,
 ) =>
-  httpEffect.pipe(
+  Effect.gen(function* () {
+    // Steps late in the request read this to fit inside the time left.
+    const deadlineAt = (yield* Clock.currentTimeMillis) + deadlineMs;
+    return yield* httpEffect.pipe(Effect.provideService(RelayRequestDeadlineAt, deadlineAt));
+  }).pipe(
     Effect.timeoutOption(Duration.millis(deadlineMs)),
     Effect.flatMap(
       Option.match({
@@ -349,6 +356,7 @@ export const layerClientAuth = Layer.effect(
   Effect.gen(function* () {
     const config = yield* RelayConfiguration.RelayConfiguration;
     const removals = yield* PhoneRemovals.PhoneRemovals;
+    const replay = yield* Effect.serviceOption(DpopProofs.DpopProofReplay);
     return {
       clientBearer: Effect.fn("relay.auth.client.bearer")(function* (httpEffect, { credential }) {
         const token = readHttpAuthorizationCredential(credential);
@@ -371,6 +379,35 @@ export const layerClientAuth = Layer.effect(
           "relay.auth.mode": verified.mode,
           "relay.auth.subject": verified.sub,
         });
+        const policy = config.connectVerification;
+        if (policy && policy.userId === verified.sub) {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          // Discovery is read-only. Linking requires the verified machine key
+          // in EnvironmentLinker. All other writes need independent admin proof.
+          const link =
+            request.method === "POST" &&
+            ["/v1/client/environment-link-challenges", "/v1/client/environment-links"].includes(
+              request.url.split("?")[0] ?? "",
+            );
+          if (request.method !== "GET" && !link) {
+            if (Option.isNone(replay))
+              return yield* relayAuthInvalidError("not_authorized", false, true);
+            const key = yield* requireDpopProof({ expectedAccessToken: token }).pipe(
+              Effect.provideService(DpopProofs.DpopProofReplay, replay.value),
+              Effect.catch(() => relayAuthInvalidError("not_authorized", false, true)),
+            );
+            if (
+              !hasVerification(
+                policy,
+                (yield* DateTime.now).epochMilliseconds / 1000,
+                "admin",
+                key,
+                "relay",
+              )
+            )
+              return yield* relayAuthInvalidError("not_authorized", false, true);
+          }
+        }
         // A removed phone's Clerk session is refused even before Clerk ends it,
         // and a deleted account's token as long as it is valid.
         const session = yield* PhoneRemovalApi.clerkSessionStatus({
@@ -448,6 +485,7 @@ export const layerDpopClientAuth = Layer.effect(
   RelayDpopClientAuth,
   Effect.gen(function* () {
     const relayTokens = yield* RelayTokens.RelayTokens;
+    const config = yield* RelayConfiguration.RelayConfiguration;
     return {
       relayDpop: Effect.fn("relay.auth.dpop_client")(function* (httpEffect, { credential }) {
         yield* appendRelayDpopChallengeHeader;
@@ -461,7 +499,13 @@ export const layerDpopClientAuth = Layer.effect(
           token,
           nowEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
         });
-        if (!verified) {
+        const policy = config.connectVerification;
+        if (
+          !verified ||
+          (policy &&
+            policy.userId === verified.sub &&
+            !hasVerification(policy, now.epochMilliseconds / 1000, "device", verified.cnf.jkt))
+        ) {
           return yield* relayAuthInvalidError("invalid_bearer");
         }
         yield* Effect.annotateCurrentSpan({
@@ -654,7 +698,25 @@ export const layerClientApi = HttpApiBuilder.group(
           const managedTunnelPolicy = ManagedTunnelLimits.toManagedTunnelPolicy(
             yield* limits.resolve({ userId }),
           );
-          return { environments, managedTunnelPolicy };
+          const policy = config.connectVerification;
+          if (!policy || policy.userId !== userId) return { environments, managedTunnelPolicy };
+          const now = (yield* DateTime.now).epochMilliseconds / 1000;
+          return {
+            environments,
+            managedTunnelPolicy,
+            independentVerification:
+              now >= policy.issuedAt &&
+              now < policy.expiresAt &&
+              policy.grants.some(
+                (grant) =>
+                  grant.purpose === "device" &&
+                  environments.some(
+                    (environment) => environment.environmentId === grant.destination,
+                  ),
+              )
+                ? ("active" as const)
+                : ("blocked" as const),
+          };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
@@ -905,6 +967,18 @@ export const layerTokenApi = HttpApiBuilder.group(
           const proofKeyThumbprint = yield* requireDpopProof().pipe(
             Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs),
           );
+          const policy = config.connectVerification;
+          if (
+            policy &&
+            policy.userId === verified.sub &&
+            !hasVerification(
+              policy,
+              (yield* DateTime.now).epochMilliseconds / 1000,
+              "device",
+              proofKeyThumbprint,
+            )
+          )
+            return yield* relayAuthInvalidError("not_authorized", false, true);
           const clerkSessionId = clerkSessionIdClaim(verified).sid;
           const refused = yield* PhoneRemovalApi.admitTokenExchange({
             userId: verified.sub,
@@ -949,8 +1023,28 @@ export const layerDpopClientApi = HttpApiBuilder.group(
   "dpopClient",
   Effect.fnUntraced(function* (handlers) {
     const connector = yield* EnvironmentConnector.EnvironmentConnector;
+    const config = yield* RelayConfiguration.RelayConfiguration;
     const dpopProofs = yield* DpopProofs.DpopProofReplay;
     const devices = yield* Devices.Devices;
+    const requireVerifiedDestination = Effect.fnUntraced(function* (
+      userId: string,
+      proofKeyThumbprint: string,
+      destination: string,
+    ) {
+      const policy = config.connectVerification;
+      if (
+        policy &&
+        policy.userId === userId &&
+        !hasVerification(
+          policy,
+          (yield* DateTime.now).epochMilliseconds / 1000,
+          "device",
+          proofKeyThumbprint,
+          destination,
+        )
+      )
+        return yield* relayAuthInvalidError("not_authorized", false, true);
+    });
     return handlers
       .handle(
         "connectEnvironment",
@@ -959,9 +1053,8 @@ export const layerDpopClientApi = HttpApiBuilder.group(
             const { params, payload } = args;
             yield* appendRelayCredentialResponseHeaders;
             const { userId, token, clerkSessionId } = yield* RelayClientPrincipal;
-            const proofKeyThumbprint = yield* requireDpopPrincipalScope("environment:connect", {
-              deviceId: payload.deviceId,
-            });
+            const scope = payload.scope ?? "environment:connect"; // voice:converse mints voice only
+            const proofKeyThumbprint = yield* requireDpopPrincipalScope(scope, payload);
             const requestedThumbprint = resolveConnectClientKeyThumbprint(payload);
             if (!requestedThumbprint || requestedThumbprint !== proofKeyThumbprint) {
               return yield* new HttpApiError.Unauthorized({});
@@ -969,6 +1062,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
             const clientProofKeyThumbprint = yield* requireDpopThumbprint(proofKeyThumbprint, {
               expectedAccessToken: token,
             }).pipe(Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs));
+            yield* requireVerifiedDestination(userId, proofKeyThumbprint, params.environmentId);
             if (payload.deviceId) {
               // Best effort: "Your phones" shows when it was last used.
               yield* devices
@@ -980,6 +1074,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
               environmentId: params.environmentId,
               clientProofKeyThumbprint,
               ...(payload.deviceId ? { deviceId: payload.deviceId } : {}),
+              ...(payload.scope ? { scope: payload.scope } : {}),
             });
           },
           mapRelayCommonApiErrors("invalid_dpop"),
@@ -1020,6 +1115,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
             yield* requireDpopThumbprint(proofKeyThumbprint, {
               expectedAccessToken: token,
             }).pipe(Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs));
+            yield* requireVerifiedDestination(userId, proofKeyThumbprint, params.environmentId);
             return yield* connector.status({
               userId,
               environmentId: params.environmentId,
@@ -1338,6 +1434,8 @@ export const layerServerApi = HttpApiBuilder.group(
             environmentId: params.environmentId,
             environmentPublicKey: principal.environmentPublicKey,
             proofKeyThumbprint: payload.proofKeyThumbprint,
+            requestedAt: payload.requestedAt,
+            operationId: payload.operationId,
           });
         }, mapRelayCommonApiErrors("not_authorized")),
       )
@@ -1549,6 +1647,7 @@ const requireDpopPrincipalScope = Effect.fn("relay.api.require_dpop_principal_sc
 const relayAuthInvalidError = Effect.fnUntraced(function* (
   reason: RelayAuthInvalidReason,
   environmentLinkRevoked = false,
+  independentVerificationRequired = false,
 ) {
   const traceId = yield* currentTraceId;
   yield* Effect.annotateCurrentSpan({
@@ -1561,6 +1660,7 @@ const relayAuthInvalidError = Effect.fnUntraced(function* (
     code: "auth_invalid",
     reason,
     ...(environmentLinkRevoked ? { environmentLink: "revoked" as const } : {}),
+    ...(independentVerificationRequired ? { independentVerificationRequired: true as const } : {}),
     traceId,
   });
 });

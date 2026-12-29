@@ -122,8 +122,11 @@ const layerFor = (
   // By default launchd does not have the service loaded.
   readLaunchdJob: DesktopLocalService.LaunchdJobStateReader = () => Effect.succeed("absent"),
   kickstart: DesktopLocalService.LaunchdKickstarter = () => Effect.succeed(true),
+  // By default this computer started long before any fixture's server did.
+  bootedAt = 0,
 ) =>
   DesktopLocalService.layer.pipe(
+    Layer.provide(Layer.succeed(DesktopLocalService.BootedAt, Effect.succeed(bootedAt))),
     Layer.provide(Layer.succeed(DesktopLocalService.LaunchdJob, readLaunchdJob)),
     Layer.provide(Layer.succeed(DesktopLocalService.LaunchdKickstart, kickstart)),
     Layer.provide(
@@ -1452,6 +1455,145 @@ describe("DesktopLocalService.discover", () => {
       );
     }),
   );
+});
+
+describe("DesktopLocalService.discover right after a restart", () => {
+  const JUST_BOOTED = Date.parse("2026-12-23T19:47:50.000Z");
+  const removeHome = (home: string) =>
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(home, { recursive: true, force: true })));
+
+  /** The app's own default home, with the agent `persi service install` writes. */
+  const makeHomeWithBootAgent = (agentHome?: string) => {
+    const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "studio-boot-agent-"));
+    const studioHome = NodePath.join(home, ".specwithcode");
+    NodeFS.mkdirSync(NodePath.join(studioHome, "userdata"), { recursive: true });
+    const agents = NodePath.join(home, "Library", "LaunchAgents");
+    NodeFS.mkdirSync(agents, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(agents, "com.specweave.studio.service.plist"),
+      `<dict><key>STUDIO_HOME</key>\n    <string>${agentHome ?? studioHome}</string></dict>`,
+    );
+    return { home, runtimePath: NodePath.join(studioHome, "userdata", "server-runtime.json") };
+  };
+
+  it.effect("attaches to a `persi service install` service that starts beside the app", () =>
+    withDescriptorServer((origin) => {
+      const { home, runtimePath } = makeHomeWithBootAgent();
+      // launchd loads the agent only after the limit for a service that stays down.
+      let state: DesktopLocalService.LaunchdJobState = "absent";
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(JUST_BOOTED + 20_000);
+        const service = yield* DesktopLocalService.DesktopLocalService;
+        const discovering = yield* Effect.forkChild(service.discover());
+        yield* TestClock.adjust("17 seconds");
+        state = "running";
+        yield* TestClock.adjust("90 seconds");
+        assert.isUndefined(discovering.pollUnsafe());
+        writeJson(runtimePath, {
+          version: 1,
+          pid: process.ppid,
+          port: Number(new URL(origin).port),
+          origin,
+          startedAt: "2026-12-23T19:49:40.000Z",
+          serviceManaged: true,
+        });
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* Fiber.join(discovering))._tag, "running");
+      }).pipe(
+        Effect.provide(
+          layerFor(
+            home,
+            {},
+            undefined,
+            undefined,
+            "darwin",
+            () => Effect.sync(() => state),
+            undefined,
+            JUST_BOOTED,
+          ),
+        ),
+        removeHome(home),
+      );
+    }),
+  );
+
+  it.effect("starts its own server when that service keeps crashing", () => {
+    const { home } = makeHomeWithBootAgent();
+    // launchd restarts it every 10 seconds, and each run lasts one.
+    let asked = 0;
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(JUST_BOOTED + 20_000);
+      const service = yield* DesktopLocalService.DesktopLocalService;
+      const discovering = yield* Effect.forkChild(service.discover());
+      yield* TestClock.adjust("60 seconds");
+      assert.equal((yield* Fiber.join(discovering))._tag, "none");
+      // Not a claim that would refuse the app's own server.
+      assert.deepEqual(yield* service.installedServices, []);
+    }).pipe(
+      Effect.provide(
+        layerFor(
+          home,
+          {},
+          undefined,
+          undefined,
+          "darwin",
+          () => Effect.sync(() => (asked++ % 10 === 9 ? "running" : "stopped")),
+          undefined,
+          JUST_BOOTED,
+        ),
+      ),
+      removeHome(home),
+    );
+  });
+
+  it.effect("does not wait for an agent that was unloaded or serves another home", () => {
+    const unloaded = makeHomeWithBootAgent();
+    const elsewhere = makeHomeWithBootAgent("/Users/someone/other-home");
+    const discoverIn = (home: string, state: DesktopLocalService.LaunchdJobState) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(JUST_BOOTED + 3_600_000);
+        const service = yield* DesktopLocalService.DesktopLocalService;
+        assert.equal((yield* service.discover())._tag, "none");
+      }).pipe(
+        Effect.provide(
+          layerFor(
+            home,
+            {},
+            undefined,
+            undefined,
+            "darwin",
+            () => Effect.succeed(state),
+            undefined,
+            JUST_BOOTED,
+          ),
+        ),
+        removeHome(home),
+      );
+    return Effect.andThen(
+      discoverIn(unloaded.home, "absent"),
+      discoverIn(elsewhere.home, "running"),
+    );
+  });
+
+  it.effect("ignores a record from before the restart whose pid another program now has", () => {
+    const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "studio-stale-runtime-"));
+    writeJson(NodePath.join(home, ".specwithcode", "userdata", "server-runtime.json"), {
+      version: 1,
+      pid: process.ppid,
+      port: 9,
+      origin: "http://127.0.0.1:9",
+      startedAt: "2026-12-23T01:26:00.000Z",
+    });
+    return Effect.gen(function* () {
+      const service = yield* DesktopLocalService.DesktopLocalService;
+      assert.equal((yield* service.discover())._tag, "none");
+    }).pipe(
+      Effect.provide(
+        layerFor(home, {}, undefined, undefined, "darwin", undefined, undefined, JUST_BOOTED),
+      ),
+      removeHome(home),
+    );
+  });
 });
 
 describe("parseLaunchdJobState", () => {

@@ -20,6 +20,7 @@ import {
   EnvironmentHttpApi,
   AUTH_PAIRING_CREDENTIAL_MAX_TTL_SECONDS,
 } from "@specweave-studio/contracts";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -47,7 +48,7 @@ export const livePairingTtl = (ttl: Option.Option<Duration.Duration>) => {
     ? Effect.succeed({ ttlSeconds })
     : Effect.fail(
         new LiveServiceUnsupportedError({
-          reason: `--ttl ${Duration.format(ttl.value)} is outside what the running SpecWithCode issues (1 second to 30 days).`,
+          reason: `--ttl ${Duration.format(ttl.value)} is outside what the running Persi issues (1 second to 30 days).`,
         }),
       );
 };
@@ -85,9 +86,15 @@ export type LiveServiceConfig = Pick<
   "serverRuntimeStatePath" | "secretsDir" | "environmentIdPath"
 >;
 
-/** The service running from this home, if one is (pid and start time checked). */
+/**
+ * The service running from this home, if one is (pid and start time checked).
+ * On Windows the start time takes a PowerShell start, too slow for every
+ * command: a live pid counts there, and a call to it confirms its identity.
+ */
 export const runningService = (config: Pick<LiveServiceConfig, "serverRuntimeStatePath">) =>
-  runningServiceOf(config.serverRuntimeStatePath);
+  Effect.flatMap(HostProcessPlatform, (platform) =>
+    runningServiceOf(config.serverRuntimeStatePath, "running", platform !== "win32"),
+  );
 
 /** Says what to do instead, for a refusal that names the service. */
 export const liveServiceRefusal = (
@@ -97,7 +104,7 @@ export const liveServiceRefusal = (
 ) =>
   new LiveServiceUnsupportedError({
     reason:
-      `SpecWithCode is running (pid ${state.pid}, ${state.origin}). ${what} ` +
+      `Persi is running (pid ${state.pid}, ${state.origin}). ${what} ` +
       `would need to open its live database, which this CLI does not do while the service runs. ${instead}`,
   });
 
@@ -115,8 +122,8 @@ export const readLocalCliToken = Effect.fn("cli.liveService.readLocalCliToken")(
   const missing = () =>
     new LiveServiceCredentialError({
       reason:
-        `The running SpecWithCode (pid ${state.pid}) has not published a credential for this CLI at ${file}. ` +
-        "It is older than this CLI, or could not write the file: restart SpecWithCode (update it if it is older), then try again.",
+        `The running Persi (pid ${state.pid}) has not published a credential for this CLI at ${file}. ` +
+        "It is older than this CLI, or could not write the file: restart Persi (update it if it is older), then try again.",
     });
   const token = yield* fs.readFileString(file).pipe(
     Effect.map((text) => text.trim()),
@@ -149,8 +156,8 @@ export const localServiceOrigin = (
   return Effect.fail(
     new LiveServiceUnsupportedError({
       reason:
-        `SpecWithCode (pid ${state.pid}) listens on ${host}, not on a loopback address. ` +
-        "This CLI sends its credential only to 127.0.0.1 or ::1; do this in the SpecWithCode app instead.",
+        `Persi (pid ${state.pid}) listens on ${host}, not on a loopback address. ` +
+        "This CLI sends its credential only to 127.0.0.1 or ::1; do this in the Persi app instead.",
     }),
   );
 };
@@ -180,7 +187,7 @@ export const confirmLiveServiceIdentity = Effect.fn("cli.liveService.confirmIden
   );
   if (probed._tag !== "descriptor") {
     return yield* new LiveServiceRequestError({
-      reason: `Nothing at ${origin} answers as SpecWithCode (${probed._tag}); the CLI credential was not sent.`,
+      reason: `Nothing at ${origin} answers as Persi (${probed._tag}); the CLI credential was not sent.`,
     });
   }
   if (probed.descriptor.environmentId !== expected) {
@@ -246,9 +253,9 @@ const looksUnauthorized = (cause: unknown): boolean => {
 export const liveServiceRequestError = (origin: string, what: string) => (cause: unknown) =>
   new LiveServiceRequestError({
     reason:
-      `The running SpecWithCode at ${origin} did not ${what}: ${describeFailure(cause)}` +
+      `The running Persi at ${origin} did not ${what}: ${describeFailure(cause)}` +
       (looksUnauthorized(cause)
-        ? " The CLI credential it published was refused; restart SpecWithCode to publish a new one."
+        ? " The CLI credential it published was refused; restart Persi to publish a new one."
         : ""),
     cause,
   });
@@ -272,7 +279,7 @@ export const pairingGrantScopes = (scopes: ReadonlyArray<AuthEnvironmentScope>) 
     ? Effect.succeed(scopes.filter(isGrantScope))
     : Effect.fail(
         new LiveServiceUnsupportedError({
-          reason: `The running SpecWithCode does not grant ${refused.join(", ")} through a pairing token.`,
+          reason: `The running Persi does not grant ${refused.join(", ")} through a pairing token.`,
         }),
       );
 };

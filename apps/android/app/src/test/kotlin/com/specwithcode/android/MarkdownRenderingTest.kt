@@ -1,19 +1,32 @@
 package com.specwithcode.android
 
 import com.specwithcode.android.ui.chat.TranscriptWindow
+import androidx.compose.ui.text.LinkAnnotation
+import com.specwithcode.android.ui.components.ImageZoom
 import com.specwithcode.android.ui.components.LinkTarget
+import com.specwithcode.android.ui.components.MarkdownCollapse
 import com.specwithcode.android.ui.components.MarkdownParser
 import com.specwithcode.android.ui.components.MarkdownParser.Block
 import com.specwithcode.android.ui.components.MarkdownParser.ListItem
+import com.specwithcode.android.ui.components.MarkdownParser.Span
+import com.specwithcode.android.ui.components.inlineString
 import com.specwithcode.android.ui.components.linkTarget
 import com.specwithcode.android.ui.components.markdown.HostFileLink
 import com.specwithcode.android.ui.components.markdown.MarkdownImageSource
 import com.specwithcode.android.ui.components.markdown.MarkdownMedia
+import com.specwithcode.android.ui.components.markdown.MarkdownProperty
 import com.specwithcode.android.ui.components.markdown.MarkdownTableLayout
 import com.specwithcode.android.ui.components.markdown.MarkdownThreadLink
 import com.specwithcode.android.ui.components.markdown.MermaidConfig
 import com.specwithcode.android.ui.components.markdown.MermaidOutcome
+import com.specwithcode.android.ui.theme.WeaveColors
 import com.specwithcode.sync.TranscriptRow
+import java.io.File
+import java.text.NumberFormat
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Test
@@ -25,6 +38,55 @@ import kotlin.test.assertTrue
 
 class MarkdownRenderingTest {
     // Parser parity with the iPhone
+
+    @Test fun aReplyOpeningWithFrontmatterShowsATitleAndAPropertyCard() {
+        // iOS MarkdownDocumentTests.replyFrontmatter: never a rule and one heading made of every key.
+        assertEquals(
+            listOf(Block.Heading(1, "Status"), Block.Properties(listOf(MarkdownProperty("Verdict", MarkdownProperty.Value.Text("ship")))), Block.Paragraph("All green.")),
+            MarkdownParser.parse("---\ntitle: Status\nverdict: ship\n---\n\nAll green."),
+        )
+        assertEquals(MarkdownParser.parse("---\ntitle: Status\n---\nBody"), MarkdownParser.parse("---\r\ntitle: Status\r\n---\r\nBody"))
+        // Frontmatter too rich for a table stays visible as YAML; a rule around prose stays a rule.
+        val rich = MarkdownParser.parse("---\nowner:\n  name: x\n---\nBody")
+        assertEquals(Block.Code("yaml", "owner:\n  name: x"), rich.first())
+        assertEquals(Block.Rule, MarkdownParser.parse("---\nJust prose\n\nMore").first())
+        // A properties card is prose for the media fallback, never a picture.
+        assertEquals("/srv/a.png", MarkdownMedia.fallbackImage("---\nverdict: ship\n---\n\nSaved `/srv/a.png`"))
+    }
+
+    @Test fun strikethroughAndAngleAutolinksReadAsTheIphoneDoes() {
+        assertEquals(listOf(Span("done", strike = true)), MarkdownParser.inline("~~done~~"))
+        assertEquals(listOf(Span("a ~~ b ~~")), MarkdownParser.inline("a ~~ b ~~"))
+        assertEquals(listOf(Span("https://example.com", url = "https://example.com")), MarkdownParser.inline("<https://example.com>"))
+        assertEquals(listOf(Span("me@example.com", url = "mailto:me@example.com")), MarkdownParser.inline("<me@example.com>"))
+        assertEquals(listOf(Span("a < b > c")), MarkdownParser.inline("a < b > c"))
+        // Every ASCII punctuation escape drops its backslash.
+        assertEquals(listOf(Span("~ \" $ & ~~x~~")), MarkdownParser.inline("\\~ \\\" \\$ \\& \\~~x\\~~"))
+        // The app's own schemes parse as autolinks but never open.
+        val styled = inlineString("<specwithcode://pair/x> <studio-dev://pair/y>", WeaveColors.Light)
+        assertTrue(styled.getLinkAnnotations(0, styled.length).isEmpty())
+        assertEquals("specwithcode://pair/x studio-dev://pair/y", styled.text)
+    }
+
+    @Test fun bareLinksSurviveMessageMarkdownWithoutLinkifyingCode() {
+        // iOS WeaveBehaviorTests.bareLinksSurviveMessageMarkdownWithoutLinkifyingCode.
+        fun urls(text: String) = inlineString(text, WeaveColors.Light).let { s ->
+            s.getLinkAnnotations(0, s.length).map { (it.item as LinkAnnotation.Url).url }
+        }
+        assertEquals(listOf("https://example.com/check"), urls("See https://example.com/check"))
+        assertEquals(listOf("http://www.example.com"), urls("See www.example.com"))
+        assertEquals(emptyList(), urls("Run `https://example.com/check`"))
+        assertEquals(emptyList(), urls("specwithcode://pair/token"))
+        assertEquals(emptyList(), urls("studio://thread/a/b and /Users/me/www.notes.md"))
+        // Sentence punctuation stays outside; brackets the address opened stay in.
+        assertEquals(listOf("https://example.com/a"), urls("(see https://example.com/a)."))
+        assertEquals(listOf("https://en.wikipedia.org/wiki/Foo_(bar)"), urls("At https://en.wikipedia.org/wiki/Foo_(bar), read."))
+        assertEquals(listOf("mailto:me@example.com", "tel:+1-555-0100"), urls("Write me@example.com or call tel:+1-555-0100."))
+        // A written link keeps its own target; the bare address inside its label is not linked twice.
+        assertEquals(listOf("https://a.example"), urls("[https://b.example](https://a.example)"))
+        val text = inlineString("Go to https://example.com now", WeaveColors.Light).text
+        assertEquals("Go to https://example.com now", text)
+    }
 
     @Test fun tablesParseWithPaddedAndTrimmedRows() {
         val md = "| Check | Result |\n|---|:---:|\n| Unit tests | Passed |\n| Lint |\n| A | B | extra |\n\nAfter"
@@ -47,6 +109,38 @@ class MarkdownRenderingTest {
         assertEquals(listOf(Block.Diagram("flowchart TD\n  A --> B")), MarkdownParser.parse("```mermaid\nflowchart TD\n  A --> B\n```"))
         assertEquals(listOf(Block.Code("mermaid", "flowchart TD\n  A --> B")), MarkdownParser.parse("```mermaid\nflowchart TD\n  A --> B"))
         assertEquals(listOf(Block.Code("mermaid", "")), MarkdownParser.parse("```mermaid\n```"))
+    }
+
+    @Test fun chartTotalsAndSharesReflectTheAmounts() {
+        val number = NumberFormat.getNumberInstance()
+        val split = "```Chart\nstack | Split | GB\nA | 1\nB | 1\nC | 1\n```"
+        val chart = assertIs<Block.Chart>(MarkdownParser.parse(split).single()).chart
+        assertEquals(number.format(3) + " GB", chart.total)
+        assertEquals(number.format(1) + " GB", chart.rows.first().amount)
+        assertEquals(listOf(33.4, 33.3, 33.3).map { number.format(it) + "%" }, chart.rows.mapNotNull { it.share })
+        val tiny = "```chart\nstack | Tiny | GB\nA | 0.001\nB | 99.999\n```"
+        val rows = assertIs<Block.Chart>(MarkdownParser.parse(tiny).single()).chart.rows
+        assertEquals("<" + number.format(0.1) + "%", rows.first().share)
+        assertEquals(">" + number.format(99.9) + "%", rows.last().share)
+    }
+
+    @Test fun chartFencesMatchWebAndIPhoneAndStayCodeUntilClosed() {
+        val vectors = File("../../../packages/shared/test-fixtures/markdown-charts.json").readText()
+        for (vector in Json.parseToJsonElement(vectors).jsonArray) {
+            val source = vector.jsonObject.getValue("source").jsonPrimitive.content
+            val widths = vector.jsonObject.getValue("widths").jsonArray.map { it.jsonPrimitive.double }
+            val open = "```chart\n" + source
+            val raw = Block.Code("chart", source)
+            assertEquals(raw, MarkdownParser.parse(open).single())
+            val block = MarkdownParser.parse(open + "\n```").single()
+            if (widths.isEmpty()) {
+                assertEquals(raw, block)
+            } else {
+                val rows = assertIs<Block.Chart>(block).chart.rows
+                assertEquals(widths.size, rows.size)
+                rows.zip(widths).forEach { (row, width) -> assertEquals(width, row.fraction, 0.0000001) }
+            }
+        }
     }
 
     @Test fun nestedListsAndTaskMarkers() {
@@ -114,6 +208,32 @@ class MarkdownRenderingTest {
         assertNull(HostFileLink.hostPath("relative/x.png"))
         assertNull(HostFileLink.pathForTarget("https://example.com/x.png"))
         assertEquals("/srv/report.md", HostFileLink.pathForTarget("/srv/report.md"))
+    }
+
+    @Test fun remoteAudioImageEmbedsBecomeLinksWithoutTouchingCodeOrImageQueries() {
+        val url = "https://example.com/take.MP3?download=1#t=2"
+        assertEquals(listOf(Block.Paragraph("Hear [Take]($url) here.")), MarkdownParser.parse("Hear ![Take]($url) here."))
+        assertEquals(listOf(Block.Paragraph("[Audio](https://example.com/clip.wav)")), MarkdownParser.parse("![](//example.com/clip.wav)"))
+        assertEquals(listOf(Block.Paragraph("`![Take]($url)`")), MarkdownParser.parse("`![Take]($url)`"))
+        assertEquals(listOf(Block.Paragraph("[Take](https://example.com)")), MarkdownParser.parse("[![Take]($url)](https://example.com)"))
+        assertEquals(url, MarkdownParser.inline("[Take]($url)").single().url)
+        val art = "https://example.com/art.png?name=a.mp3"
+        assertEquals(listOf(Block.Image("art", MarkdownImageSource.Web(art))), MarkdownParser.parse("![art]($art)"))
+    }
+
+    @Test fun audioDestinationsSurviveInlineParsing() {
+        for (url in listOf(
+            "https://example.com/Voice Memo (1).m4a",
+            "https://example.com/a)b.mp3?sig=x%2Fy#t=2",
+            "https://audio_host.example/clip.mp3?filter[type]=a|b{c}",
+            "https://example.com/clip%2Emp3?x=1",
+        )) {
+            val block = MarkdownParser.parse("![Take](<$url>)").single() as Block.Paragraph
+            assertEquals(url.replace(" ", "%20"), MarkdownParser.inline(block.text).single().url)
+        }
+        for (url in listOf("https://example.com/folder.mp3/", "https://example.com/.mp3")) {
+            assertEquals(listOf(Block.Image("Art", MarkdownImageSource.Web(url))), MarkdownParser.parse("![Art]($url)"))
+        }
     }
 
     @Test fun mediaFallbackPicksTheFirstNamedPictureUnlessOneIsEmbedded() {
@@ -193,10 +313,10 @@ class MarkdownRenderingTest {
             assertTrue(MermaidConfig.bootstrap.contains(needle), needle)
         }
         val vars = MermaidConfig.themeVariables(dark = false)
-        assertEquals("#4a56e2", vars["primaryBorderColor"])
-        assertEquals("#4a56e2", vars["pie1"])
+        assertEquals("#6d4fb5", vars["primaryBorderColor"])
+        assertEquals("#6d4fb5", vars["pie1"])
         assertEquals("transparent", vars["background"])
-        assertEquals("#8f9bff", MermaidConfig.themeVariables(dark = true)["nodeBorder"])
+        assertEquals("#a88cf6", MermaidConfig.themeVariables(dark = true)["nodeBorder"])
     }
 
     @Test fun mermaidResultsDecode() {
@@ -212,6 +332,59 @@ class MarkdownRenderingTest {
     }
 
     // Transcript window
+
+    // Collapsing long replies and messages
+
+    @Test fun aCollapsedReplyKeepsOnlyItsOpening() {
+        // iOS TranscriptWindowTests.aCollapsedReplyKeepsOnlyItsOpening.
+        val paragraph = Block.Paragraph("word ".repeat(40))
+        val opening = MarkdownCollapse.opening(List(60) { paragraph })
+        assertTrue(opening.cut)
+        assertTrue(opening.blocks.size < 10)
+        assertTrue(opening.blocks.sumOf(MarkdownCollapse::length) <= MarkdownCollapse.BUDGET)
+    }
+
+    @Test fun oneHugeBlockIsShortenedAtALineBreak() {
+        val code = (1..2000).joinToString("\n") { "line $it" }
+        val opening = MarkdownCollapse.opening(listOf(Block.Code("text", code)))
+        assertTrue(opening.cut)
+        val kept = assertIs<Block.Code>(opening.blocks.single())
+        assertTrue(kept.code.length <= MarkdownCollapse.BUDGET)
+        assertTrue(code.startsWith(kept.code + "\n"))
+        // A huge table that leads the reply shows as its text, cut at a word.
+        val table = Block.Table(listOf("A", "B"), List(400) { listOf("cell $it", "more words here") })
+        val shown = assertIs<Block.Paragraph>(MarkdownCollapse.opening(listOf(table)).blocks.single())
+        assertTrue(shown.text.length <= MarkdownCollapse.BUDGET && shown.text.startsWith("A | B\ncell 0 | more words here"))
+        // A list keeps whole items; too little room left drops the block.
+        val items = List(50) { ListItem("item number $it with words", 0, ListItem.Marker.Bullet) }
+        val list = assertIs<Block.ListBlock>(MarkdownCollapse.opening(listOf(Block.Paragraph("x".repeat(1000)), Block.ListBlock(items))).blocks.last())
+        assertTrue(list.items.isNotEmpty() && items.take(list.items.size) == list.items)
+        assertEquals(1, MarkdownCollapse.opening(listOf(Block.Paragraph("x".repeat(1450)), Block.Paragraph("y".repeat(400)))).blocks.size)
+    }
+
+    @Test fun aReplyWithinTheBudgetIsWhole() {
+        val blocks = listOf(Block.Heading(2, "Status"), Block.Paragraph("Short."), Block.Rule)
+        assertEquals(MarkdownCollapse.Opening(blocks, cut = false), MarkdownCollapse.opening(blocks))
+        // A picture takes about a third of a collapsed reply; its text is its alt.
+        val image = Block.Image("A chart", MarkdownImageSource.Host("/srv/chart.png"))
+        assertEquals(500, MarkdownCollapse.length(image))
+        assertEquals("A chart", MarkdownCollapse.plainText(image))
+        assertEquals(
+            "Verdict".length + "ship".length + "Tags".length + "a, b".length,
+            MarkdownCollapse.length(Block.Properties(listOf(MarkdownProperty("Verdict", MarkdownProperty.Value.Text("ship")), MarkdownProperty("Tags", MarkdownProperty.Value.Chips(listOf("a", "b")))))),
+        )
+    }
+
+    @Test fun messagePicturesZoomWithinRangeAndDoubleTapToggles() {
+        // iOS AttachmentViewerTests.zoomStaysInRange and doubleTapZoomsInThenBackOut.
+        assertEquals(1f, ImageZoom.clamped(0.2f))
+        assertEquals(3f, ImageZoom.clamped(3f))
+        assertEquals(5f, ImageZoom.clamped(40f))
+        assertEquals(8f, ImageZoom.clamped(40f, max = 8f))
+        assertEquals(2.5f, ImageZoom.afterDoubleTap(1f))
+        assertEquals(1f, ImageZoom.afterDoubleTap(2.5f))
+        assertEquals(1f, ImageZoom.afterDoubleTap(4f))
+    }
 
     @Test fun transcriptWindowShowsTheNewestRowsAndRevealsMore() {
         val rows = (1..320).map { TranscriptRow("r$it", TranscriptRow.Kind.Notice("$it")) }

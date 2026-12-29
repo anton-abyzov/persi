@@ -61,6 +61,8 @@ import {
   CoordinatorLeaseResponse,
   CoordinatorReplicaRequest,
   CoordinatorReplicaResponse,
+  BundlePartMeta,
+  BundlePartResponse,
   encodeFrame,
   ExtrasNegotiateRequest,
   ExtrasReplicateMeta,
@@ -106,12 +108,21 @@ import {
   LinkedSupersedeRequest,
   LinkedSupersedeResponse,
 } from "./linkedSyncWire.ts";
+import {
+  PersonalContinuationRequest,
+  PersonalContinuationResponse,
+  CONTINUATION_CONTROL_BYTES,
+  CONTINUATION_DELIVERY_BYTES,
+  CONTINUATION_DELIVERY_HEADER,
+} from "./personalContinuationWire.ts";
 import { PersonalShareRequest, PersonalShareResponse } from "./personalShareWire.ts";
 
 const IDENTITY_TTL_MS = 5 * 60_000;
 /** The calls that move work off this machine: they need readable Team rules. */
 const LEAVES_THIS_MACHINE: ReadonlySet<PeerPath> = new Set([
+  "personal-continuation",
   "replicate",
+  "bundle-part",
   "takeover",
   "extras-replicate",
   "review-replicate",
@@ -134,9 +145,16 @@ const encodeLocal = <S extends Schema.Top>(schema: S, value: S["Type"]) =>
         }),
     ),
   );
+const encoder =
+  <S extends Schema.Top & { readonly EncodingServices: never }>(schema: S) =>
+  (value: S["Type"]) =>
+    encodeLocal(schema, value);
+
 const TIMEOUT_MS: Record<PeerPath, number> = {
-  negotiate: 15_000,
+  // The destination may look for its checkout and ask its origin (8 s) first.
+  negotiate: 25_000,
   replicate: 120_000,
+  "bundle-part": 120_000,
   preflight: 30_000,
   takeover: 180_000,
   heartbeat: 10_000,
@@ -151,6 +169,7 @@ const TIMEOUT_MS: Record<PeerPath, number> = {
   "linked-members": 15_000,
   // The callee may save its copies and merge before it answers (1448 T-14).
   "personal-share": 180_000,
+  "personal-continuation": 120_000,
   "plan-export": 60_000,
   "plan-merge": 60_000,
   "extras-negotiate": 15_000,
@@ -169,15 +188,17 @@ const TIMEOUT_MS: Record<PeerPath, number> = {
 };
 /** A memory page, a coordinator's content or a plan answers with up to the link cap; the rest is small. */
 const answerLimit = (path: PeerPath) =>
-  path === "memory-export"
-    ? LINKED_MEMORY_PEER_MAX_BYTES
-    : path === "linked-content" ||
-        path === "plan-export" ||
-        path === "linked-digest" ||
-        path === "linked-supersede" ||
-        path === "personal-share"
-      ? LINKED_SYNC_PEER_MAX_BYTES
-      : HANDOFF_JSON_MAX_BYTES;
+  path === "personal-continuation"
+    ? CONTINUATION_CONTROL_BYTES
+    : path === "memory-export"
+      ? LINKED_MEMORY_PEER_MAX_BYTES
+      : path === "linked-content" ||
+          path === "plan-export" ||
+          path === "linked-digest" ||
+          path === "linked-supersede" ||
+          path === "personal-share"
+        ? LINKED_SYNC_PEER_MAX_BYTES
+        : HANDOFF_JSON_MAX_BYTES;
 
 /**
  * Header with the calling machine's Connect user id. A consistency check for
@@ -190,12 +211,15 @@ export const PEER_CLOUD_USER_HEADER = "x-specwithcode-cloud-user-id";
 const PERSONAL_SYNC_PATHS: ReadonlySet<string> = new Set([
   "linked-digest",
   "personal-share",
+  "personal-continuation",
   "memory-export",
   "memory-merge",
 ]);
 
 /** A linked-copy call about a personal assistant seat: only it sends this machine's Connect user id. */
 export interface PersonalSyncCallOptions {
+  readonly beforeDelivery?: Effect.Effect<void, HandoffPeerError>;
+  readonly delivery?: boolean;
   readonly personal?: boolean;
 }
 
@@ -219,8 +243,12 @@ export class HandoffPeerError extends Data.TaggedError("HandoffPeerError")<{
    * whether the grant it held was revoked there or expired.
    */
   readonly grant?: "none" | "revoked" | "expired" | undefined;
+  /** The destination answered, in a form this version cannot read. Still in doubt, but not silent. */
+  readonly answered?: boolean | undefined;
   /** The destination runs a version from before this call existed. */
   readonly needsUpdate?: boolean | undefined;
+  /** When the destination removed this machine's personal seat, on a refusal that says so. */
+  readonly removedAt?: string | undefined;
 }> {}
 
 const unreachable = (label: string, uncertain: boolean, local = false) =>
@@ -271,6 +299,12 @@ export class HandoffPeers extends Context.Service<
       meta: ReplicateMeta,
       bundle: Uint8Array | null,
     ) => Effect.Effect<ReplicateResponse, HandoffPeerError>;
+    /** One part of a bundle over one frame, to a machine that names `handoff.bundle-parts`. */
+    readonly bundlePart: (
+      environmentId: EnvironmentId,
+      meta: BundlePartMeta,
+      bytes: Uint8Array,
+    ) => Effect.Effect<BundlePartResponse, HandoffPeerError>;
     readonly preflight: (
       environmentId: EnvironmentId,
       request: PeerPreflightRequest,
@@ -310,6 +344,11 @@ export class HandoffPeers extends Context.Service<
       request: LinkedDigestRequest,
       options?: PersonalSyncCallOptions,
     ) => Effect.Effect<LinkedDigestResponse, HandoffPeerError>;
+    readonly personalContinuation: (
+      environmentId: EnvironmentId,
+      request: PersonalContinuationRequest,
+      beforeDelivery?: Effect.Effect<void, HandoffPeerError>,
+    ) => Effect.Effect<PersonalContinuationResponse, HandoffPeerError>;
     /** The `personal-share` exchange (1448 T-14); always sends this machine's Connect user id. */
     readonly personalShare: (
       environmentId: EnvironmentId,
@@ -374,32 +413,34 @@ export class HandoffPeers extends Context.Service<
   }
 >()("specweave-studio/handoff/handoffPeers") {}
 
-const encodeNegotiate = Schema.encodeSync(NegotiateRequest);
-const encodeExtrasNegotiate = Schema.encodeSync(ExtrasNegotiateRequest);
-const encodeExtrasMeta = Schema.encodeSync(ExtrasReplicateMeta);
+const encodeNegotiate = encoder(NegotiateRequest);
+const encodeExtrasNegotiate = encoder(ExtrasNegotiateRequest);
+const encodeExtrasMeta = encoder(ExtrasReplicateMeta);
 const decodeExtrasReplicate = Schema.decodeUnknownOption(ExtrasReplicateResponse);
-const encodeMeta = Schema.encodeSync(ReplicateMeta);
-const encodePreflight = Schema.encodeSync(PeerPreflightRequest);
-const encodeFolderWork = Schema.encodeSync(FolderWorkRequest);
+const encodeMeta = encoder(ReplicateMeta);
+const encodePartMeta = encoder(BundlePartMeta);
+const decodePart = Schema.decodeUnknownOption(BundlePartResponse);
+const encodePreflight = encoder(PeerPreflightRequest);
+const encodeFolderWork = encoder(FolderWorkRequest);
 const decodeFolderWork = Schema.decodeUnknownOption(FolderWorkResponse);
-const encodeCheck = Schema.encodeSync(PeerCheckRequest);
+const encodeCheck = encoder(PeerCheckRequest);
 const decodeCheck = Schema.decodeUnknownOption(PeerCheckResponse);
-const encodeTakeover = Schema.encodeSync(TakeoverRequest);
-const encodeHeartbeat = Schema.encodeSync(HeartbeatRequest);
-const encodeCoordinatorLease = Schema.encodeSync(CoordinatorLeaseRequest);
-const encodeCoordinatorReplica = Schema.encodeSync(CoordinatorReplicaRequest);
-const encodeMemoryExport = Schema.encodeSync(LinkedMemoryExportInput);
-const encodeMemoryMerge = Schema.encodeSync(LinkedMemoryMergeInput);
+const encodeTakeover = encoder(TakeoverRequest);
+const encodeHeartbeat = encoder(HeartbeatRequest);
+const encodeCoordinatorLease = encoder(CoordinatorLeaseRequest);
+const encodeCoordinatorReplica = encoder(CoordinatorReplicaRequest);
+const encodeMemoryExport = encoder(LinkedMemoryExportInput);
+const encodeMemoryMerge = encoder(LinkedMemoryMergeInput);
 const decodeMemoryExport = Schema.decodeUnknownOption(LinkedMemoryExport);
 const decodeMemoryMerge = Schema.decodeUnknownOption(LinkedMemoryMergeResult);
 const decodeError = Schema.decodeUnknownOption(PeerErrorBody);
-const encodeLinkedDigest = Schema.encodeSync(LinkedDigestRequest);
-const encodeLinkedContent = Schema.encodeSync(LinkedContentRequest);
-const encodeLinkedReplica = Schema.encodeSync(LinkedReplicaRequest);
-const encodeLinkedSupersede = Schema.encodeSync(LinkedSupersedeRequest);
-const encodeLinkedMembers = Schema.encodeSync(LinkedMembersRequest);
-const encodePlanExport = Schema.encodeSync(LinkedPlanExportRequest);
-const encodePlanMerge = Schema.encodeSync(LinkedPlanMergeRequest);
+const encodeLinkedDigest = encoder(LinkedDigestRequest);
+const encodeLinkedContent = encoder(LinkedContentRequest);
+const encodeLinkedReplica = encoder(LinkedReplicaRequest);
+const encodeLinkedSupersede = encoder(LinkedSupersedeRequest);
+const encodeLinkedMembers = encoder(LinkedMembersRequest);
+const encodePlanExport = encoder(LinkedPlanExportRequest);
+const encodePlanMerge = encoder(LinkedPlanMergeRequest);
 const decodeLinkedDigest = Schema.decodeUnknownOption(LinkedDigestResponse);
 const decodeLinkedContent = Schema.decodeUnknownOption(LinkedContentResponse);
 const decodeLinkedReplica = Schema.decodeUnknownOption(LinkedReplicaResponse);
@@ -412,13 +453,13 @@ const decodeReplicate = Schema.decodeUnknownOption(ReplicateResponse);
 const decodePreflight = Schema.decodeUnknownOption(PeerPreflightResponse);
 const decodeTakeover = Schema.decodeUnknownOption(TakeoverResponse);
 const decodeHeartbeat = Schema.decodeUnknownOption(HeartbeatResponse);
-const encodeTransferStatus = Schema.encodeSync(TransferStatusRequest);
+const encodeTransferStatus = encoder(TransferStatusRequest);
 const decodeTransferStatus = Schema.decodeUnknownOption(TransferStatusResponse);
-const encodeTransferPull = Schema.encodeSync(TransferPullRequest);
+const encodeTransferPull = encoder(TransferPullRequest);
 const decodeCoordinatorLease = Schema.decodeUnknownOption(CoordinatorLeaseResponse);
 const decodeCoordinatorReplica = Schema.decodeUnknownOption(CoordinatorReplicaResponse);
 
-const encodePersonalShare = Schema.encodeSync(PersonalShareRequest);
+const encodePersonalShare = encoder(PersonalShareRequest);
 const decodePersonalShare = Schema.decodeUnknownOption(PersonalShareResponse);
 const jsonBody = (value: unknown) => new TextEncoder().encode(stringifyJson(value));
 
@@ -437,6 +478,7 @@ export const refusedAnswer = (label: string, status: number, json: unknown): Han
       check: refusal.value.check,
       // The machine says it may have acted: no "no" to release a hold on.
       uncertain: refusal.value.uncertain === true,
+      ...(refusal.value.removedAt === undefined ? {} : { removedAt: refusal.value.removedAt }),
     });
   }
   return status >= 500
@@ -487,8 +529,8 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const credentialFor = (target: FleetTarget) =>
-    grants.credential(target.id).pipe(
+  const credentialFor = (target: FleetTarget, currentOnly = false) =>
+    grants.credential(target.id, { currentOnly }).pipe(
       Effect.mapError((error) =>
         error.reason === "not_allowed" || error.reason === "revoked" || error.reason === "expired"
           ? new HandoffPeerError({
@@ -506,7 +548,13 @@ export const make = Effect.gen(function* () {
                 uncertain: false,
                 local: true,
               })
-            : unreachable(target.label, false, true),
+            : // Nothing was sent, so this machine's own reason is the one to show.
+              new HandoffPeerError({
+                code: "unreachable",
+                message: `${target.label}: ${error.message}`,
+                uncertain: false,
+                local: true,
+              }),
       ),
     );
 
@@ -553,7 +601,7 @@ export const make = Effect.gen(function* () {
               : error instanceof FleetError && error.kind === "connect-unbound"
                 ? new HandoffPeerError({
                     code: "needs_grant",
-                    message: `${target.label} answers only through SpecWithCode Connect, and this machine's work grant there works only over Tailscale.`,
+                    message: `${target.label} answers only through Persi, and this machine's work grant there works only over Tailscale.`,
                     check: "grant",
                     uncertain: false,
                     local: true,
@@ -586,7 +634,7 @@ export const make = Effect.gen(function* () {
       if (link.book.peerRules?.(fleetMachineKey(target))?.carried === true) return;
       return yield* new HandoffPeerError({
         code: "invalid",
-        message: `Team rules travel with this thread, and ${target.label} runs a SpecWithCode too old to enforce them. Update SpecWithCode on ${target.label}.`,
+        message: `Team rules travel with this thread, and ${target.label} runs a Persi too old to enforce them. Update Persi on ${target.label}.`,
         uncertain: false,
         local: true,
       });
@@ -630,17 +678,56 @@ export const make = Effect.gen(function* () {
           });
         }
       }
-      const credential = yield* credentialFor(target);
+      const credential = yield* credentialFor(target, path === "personal-continuation");
       const address = yield* reachPeer(target, credential.accessToken);
       const url = `${address.origin}${HANDOFF_PEER_PREFIX}/${path}`;
       const authorization = yield* Effect.tryPromise({
         try: () => fleetAuthorization(link, address, "POST", url, credential.accessToken),
-        catch: () => unreachable(target.label, false, true),
+        catch: () =>
+          new HandoffPeerError({
+            code: "unreachable",
+            message: `This machine could not sign its request to ${target.label}.`,
+            uncertain: false,
+            local: true,
+          }),
       });
       const callerCloudUserId =
         options?.personal === true && PERSONAL_SYNC_PATHS.has(path)
           ? cloudUserIdOf(yield* readAccount)
           : null;
+      if (path === "personal-continuation") {
+        const delivery = options?.delivery === true;
+        if (
+          body.byteLength > (delivery ? CONTINUATION_DELIVERY_BYTES : CONTINUATION_CONTROL_BYTES)
+        ) {
+          return yield* new HandoffPeerError({
+            code: "too_large",
+            message: "This conversation is too large to copy.",
+            uncertain: false,
+            local: true,
+          });
+        }
+        if (delivery && options?.beforeDelivery === undefined) {
+          return yield* new HandoffPeerError({
+            code: "invalid",
+            message: "Confirm the copy again.",
+            uncertain: false,
+            local: true,
+          });
+        }
+        // Credential resolution, discovery, signing and account lookup are all
+        // asynchronous. Validate the source after them, just before fetch.
+        if (options?.beforeDelivery) yield* options.beforeDelivery;
+        const expires = Date.parse(credential.expiresAt);
+        if (!Number.isFinite(expires) || expires <= (yield* Clock.currentTimeMillis))
+          return yield* new HandoffPeerError({
+            code: "needs_grant",
+            message:
+              "The paired machine credential expired. Check Settings > Machines and try again.",
+            uncertain: false,
+            local: true,
+          });
+      }
       // Sent once: a call that may have arrived is never repeated at another address.
       const answer = yield* Effect.tryPromise({
         try: (signal) =>
@@ -650,6 +737,9 @@ export const make = Effect.gen(function* () {
             headers: {
               ...authorization,
               "content-type": contentType,
+              ...(path === "personal-continuation" && options?.delivery
+                ? { [CONTINUATION_DELIVERY_HEADER]: "1" }
+                : {}),
               ...(callerCloudUserId !== null
                 ? { [PEER_CLOUD_USER_HEADER]: callerCloudUserId }
                 : {}),
@@ -660,7 +750,8 @@ export const make = Effect.gen(function* () {
         catch: () => unreachable(target.label, true),
       }).pipe(Effect.tapError(() => dropAddress(target, address.origin)));
       if (answer.status === 401) {
-        yield* grants.reportRejected(target.id, credential.accessToken);
+        if (path !== "personal-continuation")
+          yield* grants.reportRejected(target.id, credential.accessToken);
         return yield* new HandoffPeerError({
           code: "needs_grant",
           message: `${target.label}: this machine's work grant there was revoked`,
@@ -672,11 +763,20 @@ export const make = Effect.gen(function* () {
         try: () => readBoundedJson(answer, answerLimit(path)),
         catch: () => null,
       }).pipe(Effect.orElseSucceed(() => undefined));
+      if (answer.status === 404 && path === "personal-continuation") {
+        return yield* new HandoffPeerError({
+          code: "invalid",
+          message: `Update Persi on ${target.label} to continue this conversation there.`,
+          check: "version",
+          uncertain: false,
+          needsUpdate: true,
+        });
+      }
       // A machine from before Sync extras has no such path.
       if (answer.status === 404 && (path === "extras-negotiate" || path === "extras-replicate")) {
         return yield* new HandoffPeerError({
           code: "failed",
-          message: `${target.label} runs a SpecWithCode from before Sync. Update SpecWithCode on ${target.label}.`,
+          message: `${target.label} runs a Persi from before Sync. Update Persi on ${target.label}.`,
           uncertain: false,
           needsUpdate: true,
         });
@@ -685,7 +785,7 @@ export const make = Effect.gen(function* () {
       if (answer.status === 404 && (path === "transfer-status" || path === "transfer-pull")) {
         return yield* new HandoffPeerError({
           code: "invalid",
-          message: `Needs update: ${target.label} runs a SpecWithCode from before handoff transfer records. Update SpecWithCode on ${target.label} first.`,
+          message: `Needs update: ${target.label} runs a Persi from before handoff transfer records. Update Persi on ${target.label} first.`,
           check: "version",
           uncertain: false,
           needsUpdate: true,
@@ -723,13 +823,13 @@ export const make = Effect.gen(function* () {
       ) {
         return yield* new HandoffPeerError({
           code: "invalid",
-          message: `Needs update: ${target.label} runs a SpecWithCode from before coordinator messages. Update SpecWithCode on ${target.label}.`,
+          message: `Needs update: ${target.label} runs a Persi from before coordinator messages. Update Persi on ${target.label}.`,
           check: "version",
           uncertain: false,
           needsUpdate: true,
         });
       }
-      // A machine from before the shared Percy has no such path (1448 AC-17: older version).
+      // A machine from before the shared Persi has no such path (1448 AC-17: older version).
       if (
         answer.status === 404 &&
         path === "personal-share" &&
@@ -740,7 +840,7 @@ export const make = Effect.gen(function* () {
       ) {
         return yield* new HandoffPeerError({
           code: "invalid",
-          message: `Needs update: ${target.label} runs a SpecWithCode from before the shared Percy. Update SpecWithCode on ${target.label}.`,
+          message: `Needs update: ${target.label} runs a Persi from before the shared Persi. Update Persi on ${target.label}.`,
           check: "version",
           uncertain: false,
           needsUpdate: true,
@@ -754,16 +854,22 @@ export const make = Effect.gen(function* () {
         code: "unreachable",
         message: `${target.label} sent an answer this version cannot read.`,
         uncertain: true,
+        answered: true,
       });
     });
 
   const postJson = <A>(
     environmentId: EnvironmentId,
     path: PeerPath,
-    value: unknown,
+    value: Effect.Effect<unknown, HandoffPeerError>,
     decode: (input: unknown) => Option.Option<A>,
     options?: PersonalSyncCallOptions,
-  ) => post(environmentId, path, jsonBody(value), "application/json", decode, options);
+  ) =>
+    value.pipe(
+      Effect.flatMap((body) =>
+        post(environmentId, path, jsonBody(body), "application/json", decode, options),
+      ),
+    );
 
   return HandoffPeers.of({
     target: (environmentId) => findTarget(environmentId).pipe(Effect.map(toPeerTarget)),
@@ -780,16 +886,19 @@ export const make = Effect.gen(function* () {
     negotiate: (environmentId, request) =>
       postJson(environmentId, "negotiate", encodeNegotiate(request), decodeNegotiate),
     replicate: (environmentId, meta, bundle) =>
-      Effect.try({
-        try: () => encodeFrame(encodeMeta(meta), bundle),
-        catch: (cause) =>
-          new HandoffPeerError({
-            code: "too_large",
-            message: cause instanceof Error ? cause.message : "The checkpoint is too large.",
-            uncertain: false,
-            local: true,
+      encodeMeta(meta).pipe(
+        Effect.flatMap((encoded) =>
+          Effect.try({
+            try: () => encodeFrame(encoded, bundle),
+            catch: (cause) =>
+              new HandoffPeerError({
+                code: "too_large",
+                message: cause instanceof Error ? cause.message : "The checkpoint is too large.",
+                uncertain: false,
+                local: true,
+              }),
           }),
-      }).pipe(
+        ),
         Effect.tap(() =>
           meta.carried === undefined ? Effect.void : refuseUncarried(environmentId),
         ),
@@ -802,6 +911,24 @@ export const make = Effect.gen(function* () {
             "application/octet-stream",
             decodeReplicate,
           ),
+        ),
+      ),
+    bundlePart: (environmentId, meta, bytes) =>
+      encodePartMeta(meta).pipe(
+        Effect.flatMap((encoded) =>
+          Effect.try({
+            try: () => encodeFrame(encoded, bytes),
+            catch: (cause) =>
+              new HandoffPeerError({
+                code: "invalid",
+                message: cause instanceof Error ? cause.message : "The part could not be sent.",
+                uncertain: false,
+                local: true,
+              }),
+          }),
+        ),
+        Effect.flatMap((frame) =>
+          post(environmentId, "bundle-part", frame, "application/octet-stream", decodePart),
         ),
       ),
     preflight: (environmentId, request) =>
@@ -820,37 +947,25 @@ export const make = Effect.gen(function* () {
     heartbeat: (environmentId, request) =>
       postJson(environmentId, "heartbeat", encodeHeartbeat(request), decodeHeartbeat),
     coordinatorMessageReceipt: (environmentId, request) =>
-      encodeLocal(CoordinatorMessageReceiptRequest, request).pipe(
-        Effect.flatMap((body) =>
-          postJson(
-            environmentId,
-            "coordinator-message-receipt",
-            body,
-            Schema.decodeUnknownOption(CoordinatorMessageReceiptResponse),
-          ),
-        ),
+      postJson(
+        environmentId,
+        "coordinator-message-receipt",
+        encodeLocal(CoordinatorMessageReceiptRequest, request),
+        Schema.decodeUnknownOption(CoordinatorMessageReceiptResponse),
       ),
     coordinatorMessageRead: (environmentId, request) =>
-      encodeLocal(CoordinatorMessageReadRequest, request).pipe(
-        Effect.flatMap((body) =>
-          postJson(
-            environmentId,
-            "coordinator-message-read",
-            body,
-            Schema.decodeUnknownOption(CoordinatorMessageReadResponse),
-          ),
-        ),
+      postJson(
+        environmentId,
+        "coordinator-message-read",
+        encodeLocal(CoordinatorMessageReadRequest, request),
+        Schema.decodeUnknownOption(CoordinatorMessageReadResponse),
       ),
     coordinatorMessage: (environmentId, request) =>
-      encodeLocal(CoordinatorMessageDeliverRequest, request).pipe(
-        Effect.flatMap((body) =>
-          postJson(
-            environmentId,
-            "coordinator-message",
-            body,
-            Schema.decodeUnknownOption(CoordinatorMessageDeliverResponse),
-          ),
-        ),
+      postJson(
+        environmentId,
+        "coordinator-message",
+        encodeLocal(CoordinatorMessageDeliverRequest, request),
+        Schema.decodeUnknownOption(CoordinatorMessageDeliverResponse),
       ),
     coordinatorLease: (environmentId, request) =>
       postJson(
@@ -890,6 +1005,18 @@ export const make = Effect.gen(function* () {
         decodeLinkedDigest,
         options,
       ),
+    personalContinuation: (environmentId, request, beforeDelivery) =>
+      postJson(
+        environmentId,
+        "personal-continuation",
+        Effect.succeed(request),
+        Schema.decodeUnknownOption(PersonalContinuationResponse),
+        {
+          personal: true,
+          delivery: !!request.snapshot,
+          ...(beforeDelivery ? { beforeDelivery } : {}),
+        },
+      ),
     personalShare: (environmentId, request) =>
       postJson(environmentId, "personal-share", encodePersonalShare(request), decodePersonalShare, {
         personal: true,
@@ -923,16 +1050,19 @@ export const make = Effect.gen(function* () {
     extrasNegotiate: (environmentId, request) =>
       postJson(environmentId, "extras-negotiate", encodeExtrasNegotiate(request), decodeNegotiate),
     extrasReplicate: (environmentId, meta, bundle) =>
-      Effect.try({
-        try: () => encodeFrame(encodeExtrasMeta(meta), bundle),
-        catch: (cause) =>
-          new HandoffPeerError({
-            code: "too_large",
-            message: cause instanceof Error ? cause.message : "The bundle is too large.",
-            uncertain: false,
-            local: true,
+      encodeExtrasMeta(meta).pipe(
+        Effect.flatMap((encoded) =>
+          Effect.try({
+            try: () => encodeFrame(encoded, bundle),
+            catch: (cause) =>
+              new HandoffPeerError({
+                code: "too_large",
+                message: cause instanceof Error ? cause.message : "The bundle is too large.",
+                uncertain: false,
+                local: true,
+              }),
           }),
-      }).pipe(
+        ),
         Effect.flatMap((frame) =>
           post(
             environmentId,

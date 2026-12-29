@@ -63,9 +63,18 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 30_000,
       idleTtlMs: 60_000,
     }),
+    /** One thread's list entry by id; the live list omits archived and idle nested threads. */
+    threadShellLookup: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:thread-shell-lookup",
+      tag: ORCHESTRATION_V2_WS_METHODS.getThreadShell,
+      staleTimeMs: 5_000,
+      idleTtlMs: 30_000,
+    }),
     archivedShellSnapshot: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:archived-shell-snapshot",
       tag: ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot,
+      staleTimeMs: 60_000,
+      idleTtlMs: 60_000,
     }),
   };
 }

@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";
 import { useTx } from "../i18n";
 import { usePrimaryEnvironmentId } from "../state/environments";
-import { useStudioFleet } from "../studio/fleet";
+import { usePrimaryFleetSnapshot } from "../studio/fleet";
 import { accountJoinsToAnnounce } from "../studio/fleetJoinNotice";
 import { toastManager } from "./ui/toast";
 
@@ -14,7 +14,7 @@ const announced = new Set<string>();
 
 /**
  * Tells the owner that another of their machines joined this one through
- * their SpecWithCode Connect account, once its app was approved here (1327).
+ * their Persi Connect account, once its app was approved here (1327).
  */
 export function FleetJoinNotice() {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -23,7 +23,7 @@ export function FleetJoinNotice() {
 }
 
 function PrimaryFleetJoinNotice({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const { snapshot } = useStudioFleet(environmentId);
+  const snapshot = usePrimaryFleetSnapshot(environmentId);
   const tx = useTx();
   useEffect(() => {
     const key = `studio:fleet-account-joins-seen:v1:${environmentId}`;

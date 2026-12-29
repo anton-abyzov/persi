@@ -1,9 +1,11 @@
+import { accountScopedName } from "../connection/accountNamespace";
+
 // The page the desktop main window last showed, so a restart (an update
 // restart included) reopens it: the same project with the same open thread,
 // the same thread, or the same page. Kept in this machine's renderer storage;
 // the app origin (studio://app) is the same across versions.
 
-const STORAGE_KEY = "studio:last-location:v1";
+const STORAGE_KEY = accountScopedName("studio:last-location:v1");
 
 // Pages that are steps or other windows' surfaces, never a place to return to.
 const NOT_REOPENED: readonly RegExp[] = [

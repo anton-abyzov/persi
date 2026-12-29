@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { importJWK, SignJWT, type JWK } from "jose";
+import { accountScopedName } from "../connection/accountNamespace";
 
 export interface BrowserDpopKey {
   readonly privateKey: CryptoKey;
@@ -21,7 +22,7 @@ export class BrowserDpopError extends Data.TaggedError("BrowserDpopError")<{
   readonly cause?: unknown;
 }> {}
 
-const DPOP_DATABASE_NAME = "studio:cloud-auth";
+const DPOP_DATABASE_NAME = accountScopedName("studio:cloud-auth");
 const DPOP_DATABASE_VERSION = 1;
 const DPOP_KEY_STORE_NAME = "keys";
 const DPOP_KEY_ID = "relay-dpop-proof-key";

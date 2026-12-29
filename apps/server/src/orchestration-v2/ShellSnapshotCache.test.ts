@@ -28,32 +28,6 @@ const countingRead = () => {
 
 const maxAgeMs = ShellSnapshotCache.SWEEP_SHELL_SNAPSHOT_MAX_AGE_MS;
 
-it.effect("serves sweeps within the age from one read", () =>
-  Effect.gen(function* () {
-    const { calls, read } = countingRead();
-    const cache = yield* ShellSnapshotCache.make(read);
-    const first = yield* cache.get({ location: "active", maxAgeMs });
-    yield* cache.invalidate;
-    yield* TestClock.adjust(maxAgeMs - 1);
-    const second = yield* cache.get({ location: "active", maxAgeMs });
-    assert.strictEqual(second, first);
-    assert.deepEqual(calls, [{ location: "active" }]);
-  }),
-);
-
-it.effect("reads again once a write is older than the age", () =>
-  Effect.gen(function* () {
-    const { calls, read } = countingRead();
-    const cache = yield* ShellSnapshotCache.make(read);
-    yield* cache.get({ location: "active", maxAgeMs });
-    yield* cache.invalidate;
-    yield* TestClock.adjust(maxAgeMs);
-    const next = yield* cache.get({ location: "active", maxAgeMs });
-    assert.equal(next.snapshotSequence, 2);
-    assert.equal(calls.length, 2);
-  }),
-);
-
 it.effect("keeps reusing a snapshot no write has touched, up to the cap", () =>
   Effect.gen(function* () {
     const { calls, read } = countingRead();
@@ -176,6 +150,37 @@ it.effect("always reads for a caller that names no age, and shares what it read"
   }),
 );
 
+it.effect("a purge retires cached and in-flight reads even at the same clock time", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let reads = 0;
+    const cache = yield* ShellSnapshotCache.make(
+      () =>
+        Effect.gen(function* () {
+          const sequence = ++reads;
+          if (sequence === 2) {
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(release);
+          }
+          return snapshotOf(sequence);
+        }),
+      ({ previous }) => Effect.succeed(previous),
+    );
+    const active = { location: "active", maxAgeMs } as const;
+    yield* cache.get({ maxAgeMs });
+    const pending = yield* Effect.forkChild(cache.get(active));
+    yield* Deferred.await(started);
+    yield* cache.reset;
+    const fresh = yield* cache.get(active);
+    yield* Deferred.succeed(release, undefined);
+    assert.equal((yield* Fiber.join(pending)).snapshotSequence, 2);
+    assert.equal(fresh.snapshotSequence, 3);
+    assert.strictEqual(yield* cache.get(active), fresh);
+    assert.equal((yield* cache.get({ maxAgeMs })).snapshotSequence, 4);
+  }),
+);
+
 it.effect("lets concurrent sweeps wait on the read already running", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
@@ -206,38 +211,179 @@ it.effect("lets concurrent sweeps wait on the read already running", () =>
   }),
 );
 
-it.effect("a waiting sweep reads for itself when the running read is interrupted", () =>
+it.effect("a caller that accepts no age sees a write saved during the running read", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
     let reads = 0;
-    const cache = yield* ShellSnapshotCache.make(() =>
-      Effect.gen(function* () {
-        reads += 1;
-        if (reads === 1) {
+    const cache = yield* ShellSnapshotCache.make(
+      () =>
+        Effect.gen(function* () {
+          reads += 1;
           yield* Deferred.succeed(started, undefined);
-          return yield* Effect.never;
-        }
-        return snapshotOf(reads);
+          yield* Deferred.await(release);
+          return snapshotOf(reads);
+        }),
+      ({ previous }) => Effect.succeed(snapshotOf(previous.snapshotSequence + 10)),
+    );
+    const sweep = yield* Effect.forkChild(cache.get({ maxAgeMs }));
+    yield* Deferred.await(started);
+    // An agent starts a thread, then asks for the list twice.
+    yield* cache.invalidate;
+    yield* cache.committed;
+    const agent = yield* Effect.forkChild(
+      Effect.all([cache.get({ maxAgeMs: 0 }), cache.get({ maxAgeMs: 0 })], {
+        concurrency: "unbounded",
       }),
     );
-    const leader = yield* Effect.forkChild(cache.get({ location: "active", maxAgeMs }));
-    yield* Deferred.await(started);
-    const follower = yield* Effect.forkChild(cache.get({ location: "active", maxAgeMs }));
     yield* Effect.yieldNow;
-    yield* Fiber.interrupt(leader);
-    const snapshot = yield* Fiber.join(follower);
-    assert.equal(snapshot.snapshotSequence, 2);
-    assert.equal(reads, 2);
+    yield* Deferred.succeed(release, undefined);
+    assert.equal((yield* Fiber.join(sweep)).snapshotSequence, 1);
+    const [first, second] = yield* Fiber.join(agent);
+    assert.equal(first.snapshotSequence, 11);
+    assert.strictEqual(second, first);
+    assert.equal(reads, 1);
   }),
 );
 
-it.effect("counts writes for sweeps that skip a repeat read", () =>
+it.effect("waiting callers share one read however many writes land meanwhile", () =>
   Effect.gen(function* () {
-    const { read } = countingRead();
-    const cache = yield* ShellSnapshotCache.make(read);
-    assert.equal(yield* cache.writeCount, 0);
-    yield* cache.invalidate;
-    yield* cache.invalidate;
-    assert.equal(yield* cache.writeCount, 2);
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    // A read shows the writes saved before it started.
+    let saved = 0;
+    let save: Effect.Effect<void> = Effect.void;
+    let refreshes = 0;
+    const cache = yield* ShellSnapshotCache.make(
+      () =>
+        Effect.gen(function* () {
+          const seen = saved;
+          yield* Deferred.succeed(started, undefined);
+          yield* Deferred.await(release);
+          return snapshotOf(seen);
+        }),
+      () =>
+        Effect.gen(function* () {
+          const seen = saved;
+          refreshes += 1;
+          // A busy server: another write is saved during every read.
+          yield* save;
+          yield* Effect.yieldNow;
+          return snapshotOf(seen);
+        }),
+    );
+    save = Effect.gen(function* () {
+      yield* cache.invalidate;
+      saved += 1;
+      yield* cache.committed;
+    });
+    const sweep = yield* Effect.forkChild(cache.get({ maxAgeMs }));
+    yield* Deferred.await(started);
+    yield* save;
+    const agent = Effect.forkChild(cache.get({ maxAgeMs: 0 }), { startImmediately: true });
+    const agents = [yield* agent, yield* agent, yield* agent, yield* agent];
+    yield* Deferred.succeed(release, undefined);
+    assert.equal((yield* Fiber.join(sweep)).snapshotSequence, 0);
+    for (const fiber of agents) {
+      assert.equal((yield* Fiber.join(fiber)).snapshotSequence, 1);
+    }
+    assert.equal(refreshes, 1);
+    // A caller that asks after the later write still sees it.
+    assert.equal((yield* cache.get({ maxAgeMs: 0 })).snapshotSequence, 2);
+  }),
+);
+
+it.effect("a read that finishes late never replaces one that started after it", () =>
+  Effect.gen(function* () {
+    // The clock stands still, and without a write the counts are equal too.
+    for (const writes of [0, 1]) {
+      const release = yield* Deferred.make<void>();
+      let reads = 0;
+      const cache = yield* ShellSnapshotCache.make(() =>
+        Effect.gen(function* () {
+          const sequence = ++reads;
+          if (sequence === 1) yield* Deferred.await(release);
+          return snapshotOf(sequence);
+        }),
+      );
+      const late = yield* Effect.forkChild(cache.get(), { startImmediately: true });
+      for (let write = 0; write < writes; write += 1) {
+        yield* cache.invalidate;
+        yield* cache.committed;
+      }
+      const newer = yield* cache.get();
+      yield* Deferred.succeed(release, undefined);
+      assert.equal((yield* Fiber.join(late)).snapshotSequence, 1);
+      assert.strictEqual(yield* cache.get({ maxAgeMs }), newer);
+      assert.equal(reads, 2);
+    }
+  }),
+);
+
+/** A cache whose first `held` reads never finish, and a way to start sweeps that wait on them. */
+const heldReads = (held: number) =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const cache = yield* ShellSnapshotCache.make(() =>
+      Effect.suspend(() => (++reads <= held ? Effect.never : Effect.succeed(snapshotOf(reads)))),
+    );
+    return {
+      sweep: Effect.forkChild(cache.get({ location: "active", maxAgeMs }), {
+        startImmediately: true,
+      }),
+      reads: () => reads,
+    };
+  });
+
+it.effect("waiting sweeps share one new read when the running read is interrupted", () =>
+  Effect.gen(function* () {
+    const { sweep, reads } = yield* heldReads(1);
+    const leader = yield* sweep;
+    const waiting = [yield* sweep, yield* sweep, yield* sweep];
+    assert.equal(reads(), 1);
+    yield* Fiber.interrupt(leader);
+    for (const fiber of waiting) {
+      assert.equal((yield* Fiber.join(fiber)).snapshotSequence, 2);
+    }
+    assert.equal(reads(), 2);
+  }),
+);
+
+it.effect("a waiting sweep reads alone once two reads it shared were cut short", () =>
+  Effect.gen(function* () {
+    // Reads 1 to 3 never finish: sharing a third time would wait forever.
+    const { sweep } = yield* heldReads(3);
+    const first = yield* sweep;
+    const second = yield* sweep;
+    const third = yield* sweep;
+    const last = yield* sweep;
+    yield* Fiber.interrupt(first);
+    yield* Effect.yieldNow;
+    yield* Fiber.interrupt(second);
+    assert.equal((yield* Fiber.join(last)).snapshotSequence, 4);
+    yield* Fiber.interrupt(third);
+  }),
+);
+
+it.effect("reads in full at least once per base age while refreshes keep succeeding", () =>
+  Effect.gen(function* () {
+    const { calls, read } = countingRead();
+    let refreshes = 0;
+    const cache = yield* ShellSnapshotCache.make(read, ({ previous }) =>
+      Effect.sync(() => {
+        refreshes += 1;
+        return snapshotOf(previous.snapshotSequence);
+      }),
+    );
+    yield* cache.get({ maxAgeMs });
+    // A write and a sweep every 31 seconds: a busy server, refreshed each time.
+    const sweeps = Math.ceil(ShellSnapshotCache.REFRESH_BASE_MAX_AGE_MS / 31_000) + 1;
+    for (let sweep = 0; sweep < sweeps; sweep += 1) {
+      yield* cache.invalidate;
+      yield* TestClock.adjust("31 seconds");
+      yield* cache.get({ maxAgeMs });
+    }
+    assert.isAbove(refreshes, 0);
+    assert.equal(calls.length, 2);
   }),
 );

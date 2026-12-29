@@ -1,3 +1,4 @@
+import { useParams } from "@tanstack/react-router";
 import { Check, Copy } from "lucide";
 import { RotateCcwIcon, TriangleAlertIcon } from "lucide-react";
 
@@ -6,11 +7,14 @@ import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import {
+  coordinatorFailureActions,
   coordinatorFailureResetAt,
   coordinatorFailureText,
+  coordinatorFailureTitle,
   type CoordinatorFixAction,
 } from "../../studio/coordinatorFailure";
 import type { CoordinatorTurnFailure } from "../../studio/coordinatorTurnState";
+import { requestProjectSettings } from "../../studio/projectSettingsRequests";
 import { useNowUntil } from "../chat/UsageLimitRecoveryBanner";
 import { Button } from "../ui/button";
 
@@ -69,12 +73,39 @@ export function CoordinatorFixButton({
   );
 }
 
+/** Opens the settings of the project page this card is on, at its Project folder row. */
+function RelinkProjectFolderButton() {
+  const projectKey = useParams({
+    strict: false,
+    select: (params) => params.projectKey ?? null,
+  });
+  if (projectKey === null) return null;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      data-coordinator-relink=""
+      onClick={() =>
+        requestProjectSettings(projectKey, Date.now(), {
+          tab: "environment",
+          row: "project-folder",
+        })
+      }
+    >
+      Relink…
+    </Button>
+  );
+}
+
 /** "The coordinator did not answer.": why in one sentence, the fix, a retry, and the run's ID to copy. */
 export function CoordinatorFailureCard({
   failure,
   machineLabel,
   profileLabel,
   onRetry,
+  onSwitchModel,
+  switchDisabled,
   retrying,
   retryDisabled,
   fix,
@@ -84,6 +115,8 @@ export function CoordinatorFailureCard({
   /** The profile and model the failed run used, such as "Claude Code · Opus 5.5". */
   readonly profileLabel: string | null;
   readonly onRetry: () => void;
+  readonly onSwitchModel?: (() => void) | undefined;
+  readonly switchDisabled?: boolean;
   readonly retrying: boolean;
   readonly retryDisabled: boolean;
   readonly fix?: CoordinatorFix | null;
@@ -92,12 +125,14 @@ export function CoordinatorFailureCard({
   const resetAt = coordinatorFailureResetAt(failure);
   // Ticks while the reset is ahead, so "in 1d 9h" stays true.
   const nowMs = useNowUntil(resetAt ? Date.parse(resetAt) : Number.NaN);
+  const actions = coordinatorFailureActions(failure, Boolean(onSwitchModel));
   const text = coordinatorFailureText({
     failure,
     machineLabel,
     profileLabel,
     nowMs,
     dates: { timestampFormat },
+    canSwitchModel: Boolean(onSwitchModel),
   });
   const { copyToClipboard, isCopied } = useCopyToClipboard({ timeout: 1500, target: "run ID" });
   return (
@@ -114,7 +149,9 @@ export function CoordinatorFailureCard({
         />
         <div className="min-w-0 flex-1 space-y-3">
           <div>
-            <p className="font-medium">The coordinator did not answer.</p>
+            <p className="font-medium" data-coordinator-failure-title="">
+              {coordinatorFailureTitle(failure)}
+            </p>
             <p
               className="mt-1 leading-relaxed text-muted-foreground"
               data-coordinator-failure-body=""
@@ -124,16 +161,31 @@ export function CoordinatorFailureCard({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {fix ? <CoordinatorFixButton fix={fix} /> : null}
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={retryDisabled || retrying || fix?.pending === true}
-              aria-busy={retrying}
-              onClick={onRetry}
-            >
-              <RotateCcwIcon aria-hidden />
-              {retrying ? "Checking and retrying…" : "Retry last message"}
-            </Button>
+            {actions.retryLabel === null ? null : (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={retryDisabled || retrying || fix?.pending === true}
+                aria-busy={retrying}
+                onClick={onRetry}
+              >
+                <RotateCcwIcon aria-hidden />
+                {retrying ? "Checking and retrying…" : actions.retryLabel}
+              </Button>
+            )}
+            {actions.relink ? <RelinkProjectFolderButton /> : null}
+            {actions.switchModel ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-switch-coordinator-model=""
+                disabled={switchDisabled || retrying || fix?.pending === true}
+                onClick={onSwitchModel}
+              >
+                Switch model
+              </Button>
+            ) : null}
           </div>
           <details className="text-muted-foreground">
             <summary className="w-fit cursor-pointer rounded-sm text-xs underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">

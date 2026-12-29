@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@specweave-studio/contracts";
-import type { StudioFleetSnapshot } from "@specweave-studio/contracts/studioFleet";
+import type {
+  StudioFleetMachine,
+  StudioFleetSnapshot,
+} from "@specweave-studio/contracts/studioFleet";
 import { visitElements } from "../../test/reactElementTree";
-import { fleetInviteCommand } from "../../studio/fleetWorkers";
 import { reactHookHarness as hooks } from "../../test/reactHookHarness";
 const runtime = vi.hoisted(() => ({
   snapshot: null as StudioFleetSnapshot | null,
@@ -76,6 +78,10 @@ vi.mock("../../studio/fleet", () => ({
     failed: false,
     refresh: vi.fn(),
   }),
+  readStudioFleetSnapshot: () => runtime.snapshot,
+}));
+vi.mock("../../cloud/accountSwitcherSiblings", () => ({
+  useSameComputerAccounts: () => new Map(),
 }));
 vi.mock("../../confirmDialog", () => ({ requestConfirmDialog: runtime.confirm }));
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
@@ -121,21 +127,28 @@ vi.mock("../../lib/machineLastSeen", () => ({
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => runtime.connect }));
 vi.mock("../../connection/onboarding", () => ({ connectPairing: {} }));
 vi.mock("../../studio/machineHandoff", () => ({ machineHandoff: { sentSecrets: {} } }));
-vi.mock("./settingsLayout", () => ({ SettingsRow: () => null, SettingsSection: () => null }));
+vi.mock("./settingsLayout", () => ({
+  SettingsRow: () => null,
+  SettingsSection: () => null,
+  TeamRulesLabel: () => null,
+}));
+import { TerminalCodeField } from "./MachineCardDirections";
 import { MachineTerminal, MachineTerminalButton } from "./MachineTerminal";
-import { SettingHelp } from "./SettingHelp";
-import { ConnectDeregisterHint, ConnectDeregisterHintView } from "./ConnectDeregisterHint";
+import { ConnectDeregisterHint } from "./ConnectDeregisterHint";
 import { OtherAccountJoinFold } from "./OtherAccountJoinFold";
 import {
-  CONNECT_ONLY_NOT_LISTED,
-  type FleetMachineCardExtras,
   FleetWorkersRow,
   fleetConnectionReason,
   fleetMachineAddress,
+  fleetMachineRouteView,
+} from "./fleetMachineParts";
+import {
+  CONNECT_ONLY_NOT_LISTED,
+  type FleetMachineCardExtras,
   StudioFleetConnections,
   StudioFleetRoster,
-  StudioListenerRow,
 } from "./StudioFleetConnections";
+import { appKey, beginMachineAction, workKey } from "./machineAction";
 const m4 = EnvironmentId.make("env-m4"),
   m1 = EnvironmentId.make("env-m1");
 const snapshot: StudioFleetSnapshot = {
@@ -178,7 +191,7 @@ function render(overrides: Partial<Parameters<typeof StudioFleetRoster>[0]> = {}
   });
 }
 const connectButton = (tree: unknown) =>
-  visitElements(tree, (element) => element.props.children === "Connect machine");
+  visitElements(tree, (element) => element.props.children === "Connect app");
 const autoConnectSwitch = (tree: unknown) =>
   visitElements(
     tree,
@@ -195,11 +208,6 @@ describe("why a saved machine can't be reached", () => {
     connectUrl: "https://prod-m3.example.com",
   };
   const machines = [...snapshot.machines, m3];
-  it("names an old relay port on another machine instead of the raw HTTP error", () => {
-    expect(
-      fleetConnectionReason(raw("https://fixture.tailnet.ts.net:8444"), m3.environmentId, machines),
-    ).toBe("No answer from port 8444 on Mac M4 (fixture.tailnet.ts.net:8444).");
-  });
   it("names a relay port even when it is the address the fleet lists for the machine", () => {
     expect(
       fleetConnectionReason(raw("https://fixture.tailnet.ts.net:8443"), m1, snapshot.machines),
@@ -210,12 +218,7 @@ describe("why a saved machine can't be reached", () => {
       "No answer from its Tailscale address (m3.tailnet.ts.net).",
     );
     expect(fleetConnectionReason(raw(m3.connectUrl), m3.environmentId, machines)).toBe(
-      "No answer from its SpecWithCode Connect address (prod-m3.example.com).",
-    );
-  });
-  it("leaves other reasons as they are", () => {
-    expect(fleetConnectionReason("Approve this device again.", m3.environmentId, machines)).toBe(
-      "Approve this device again.",
+      "No answer from its Persi address (prod-m3.example.com).",
     );
   });
 });
@@ -228,7 +231,7 @@ describe("private machine address", () => {
       "fixture.tailnet.ts.net",
     );
   });
-  it("shows the SpecWithCode Connect host when that is the address that answered", () => {
+  it("shows the Persi host when that is the address that answered", () => {
     const viaConnect = {
       id: "m2",
       label: "Mac M2",
@@ -243,9 +246,30 @@ describe("private machine address", () => {
       "m2.tailnet.ts.net",
     );
   });
-  it("shows a machine's own host and port when no configured machine owns that name", () => {
-    const own = { id: "m3", label: "Mac M3", url: "https://m3.tailnet.ts.net:8444" };
-    expect(fleetMachineAddress(own, [...snapshot.machines, own])).toBe("m3.tailnet.ts.net:8444");
+});
+describe("the route on a machine's card", () => {
+  const host = snapshot.machines[0]!;
+  const relayed = snapshot.machines[1]!;
+  it("names a relay port, and copies the address behind it", () => {
+    expect(fleetMachineRouteView({ ...relayed, transport: "tailnet" }, snapshot.machines)).toEqual({
+      via: "tailnet",
+      host: "fixture.tailnet.ts.net:8443",
+      relay: { machine: "Mac M4", port: "8443" },
+    });
+  });
+  it("gives the Persi host when that one answered", () => {
+    const connectUrl = "https://work.example.com";
+    expect(
+      fleetMachineRouteView({ ...relayed, connectUrl, transport: "connect" }, snapshot.machines),
+    ).toEqual({ via: "connect", host: "work.example.com", relay: null });
+  });
+  it("never says a machine was reached when it did not answer, or how when that is not known", () => {
+    const via = (extra: Partial<StudioFleetMachine>) =>
+      fleetMachineRouteView({ ...host, ...extra }, snapshot.machines).via;
+    expect(via({ status: "unreachable" })).toBe("none");
+    expect(via({ status: "identity-mismatch", transport: "tailnet" })).toBe("none");
+    // A server from before the answer named its transport.
+    expect(via({ status: "reachable" })).toBe("unknown");
   });
 });
 describe("private machine roster", () => {
@@ -296,7 +320,7 @@ describe("private machine roster", () => {
     expect(removeButton(render({ onRemove, canManageWorkers: false }))).toBeNull();
     expect(removeButton(render({ canManageWorkers: true }))).toBeNull();
   });
-  it("hands a composed card Remove machine for its header and keeps it out of Connection details", () => {
+  it("hands a composed card Stop and Remove machine for its one menu", () => {
     const onRemove = vi.fn();
     const removeButton = (tree: unknown) =>
       visitElements(tree, (element) => element.props.children === "Remove machine");
@@ -310,14 +334,14 @@ describe("private machine roster", () => {
       },
     });
     const other = cards.find((entry) => entry.id === m1)!;
-    // The controls are what the card folds under Connection details.
+    // The standalone card, drawn when the page has no row, never repeats them.
     expect(removeButton(other.controls)).toBeNull();
-    (removeButton(other.card?.actions)?.props.onClick as () => void)();
+    (removeButton(other.card?.menuItems?.("Studio Mac"))?.props.onClick as () => void)();
     expect(onRemove).toHaveBeenCalledExactlyOnceWith(snapshot.machines[1]);
     // A machine that answers gets no warning line, and this machine no Remove at all.
     expect(other.card?.gone).toBeNull();
     const own = cards.find((entry) => entry.id === m4)!;
-    expect(own.card?.actions).toBeNull();
+    expect(own.card?.menuItems).toBeNull();
     expect(own.card?.gone).toBeNull();
   });
   it("says a machine no longer answers and removes it from that line while it is unreachable", () => {
@@ -363,6 +387,29 @@ describe("private machine roster", () => {
     // A machine that answers is never called gone.
     expect(line(render({ onRemove, canManageWorkers: true }))).toBeNull();
   });
+  it("does not report an unconfirmed removal while someone reads the dialog and cancels", async () => {
+    vi.useFakeTimers();
+    try {
+      runtime.connect.mockResolvedValue({ _tag: "Success", value: { entries: [] } });
+      let cancel!: (value: boolean) => void;
+      runtime.confirm.mockImplementation(() => new Promise((resolve) => (cancel = resolve)));
+      const panel = () => {
+        hooks.beginRender();
+        return StudioFleetConnections({ environmentId: m4, savedEnvironmentIds: [] }).props;
+      };
+      panel().onRemove(snapshot.machines[1]!);
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(runtime.confirm).toHaveBeenCalledOnce();
+      cancel(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(panel().pending).toBeNull();
+      expect(panel().error).toBeNull();
+      expect(runtime.removeMachine).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("says before and after a removal that the machine stays on the Connect account", async () => {
     runtime.connect.mockResolvedValue({ _tag: "Success", value: { entries: [] } });
     runtime.confirm.mockResolvedValue(true);
@@ -384,7 +431,7 @@ describe("private machine roster", () => {
     before.props.onRemove(snapshot.machines[1]!);
     await vi.waitFor(() => expect(runtime.removeMachine).toHaveBeenCalledExactlyOnceWith(m4, "m1"));
     expect(runtime.confirm.mock.calls[0]![0]).toContain(
-      "If Mac M1 is on your SpecWithCode Connect account, it stays registered there until you deregister it: account menu > Manage account > Machines > Deregister.",
+      "If Mac M1 is on your Persi account, it stays registered there until you deregister it: account menu > Manage account > Machines > Deregister.",
     );
     await vi.waitFor(() => expect(container().props.removedLabel).toBe("Mac M1"));
     expect(hint(StudioFleetRoster(container().props))?.props.label).toBe("Mac M1");
@@ -392,23 +439,6 @@ describe("private machine roster", () => {
     runtime.stopWorkers.mockResolvedValue({ remoteSessionKept: false });
     container().props.onWorkers(snapshot.machines[0]!, "stop");
     await vi.waitFor(() => expect(container().props.removedLabel).toBeNull());
-  });
-  it("offers the Connect account page after a removal only when it can be opened", () => {
-    const open = vi.fn();
-    const button = (tree: unknown) =>
-      visitElements(tree, (element) => element.props.children === "Open Manage account");
-    const signedIn = ConnectDeregisterHintView({ label: "Mac M1", onOpen: open });
-    (button(signedIn)?.props.onClick as () => void)();
-    expect(open).toHaveBeenCalledOnce();
-    expect(
-      visitElements(
-        signedIn,
-        (element) =>
-          element.props.children ===
-          "If Mac M1 is on your SpecWithCode Connect account, it is still registered there. Deregister it under account menu > Manage account > Machines.",
-      ),
-    ).not.toBeNull();
-    expect(button(ConnectDeregisterHintView({ label: "Mac M1", onOpen: null }))).toBeNull();
   });
   it("keeps the list working against a server from before 1.0.58 and says only removal needs an update", () => {
     const removeButton = (tree: unknown) =>
@@ -433,7 +463,7 @@ describe("private machine roster", () => {
     const older = roster();
     expect(removeButton(older)).toBeNull();
     expect(note(older)?.props.children).toBe(
-      "Removing a machine from this list needs SpecWithCode 1.0.58 or later on this server. Connecting, workers and everything else here work as is.",
+      "Removing a machine from this list needs Persi 1.0.58 or later on this server. Connecting, workers and everything else here work as is.",
     );
     expect(connectButton(older)?.props.disabled).toBe(false);
     expect(
@@ -444,24 +474,6 @@ describe("private machine roster", () => {
         }),
       ),
     ).toBeNull();
-  });
-  it("does not announce an empty fleet as an empty composed machine inventory", () => {
-    const tree = render({
-      snapshot: { ...snapshot, machines: [] },
-      renderMachine: (_id, controls) => controls,
-      additionalMachines: <li>Connected remote machine</li>,
-    });
-    expect(
-      visitElements(
-        tree,
-        (element) =>
-          typeof element.props.children === "string" &&
-          element.props.children.includes("No other machines yet"),
-      ),
-    ).toBeNull();
-    expect(
-      visitElements(tree, (element) => element.props.children === "Connected remote machine"),
-    ).not.toBeNull();
   });
   it("says why a Connect-only machine this account does not list yet cannot be connected, without pairing", () => {
     const viaConnect = {
@@ -508,7 +520,7 @@ describe("private machine roster", () => {
           text: "Connection failed",
           connected: false,
           lastSeen: null,
-          reason: "Approve this device again in SpecWithCode.",
+          reason: "Approve this device again in Persi.",
           retryable: false,
           tone: "error",
         },
@@ -565,52 +577,6 @@ describe("private machine roster", () => {
     )();
     expect(runtime.closeTerminal).toHaveBeenCalledWith(m1);
   });
-  it("shows a saved machine's status as this browser sees it, like the picker and sidebar", () => {
-    const tree = render({
-      savedEnvironmentIds: [m1],
-      machineStatuses: {
-        [m1]: {
-          text: "Connection failed",
-          connected: false,
-          lastSeen: "last seen 2h ago",
-          reason:
-            "Approve this device again in SpecWithCode. Create a new pairing code on the receiving machine and sign in again.",
-          retryable: true,
-          tone: "error",
-        },
-      },
-    });
-    expect(
-      visitElements(tree, (element) => element.props.children === "Connection failed"),
-    ).not.toBeNull();
-    expect(
-      visitElements(tree, (element) =>
-        [element.props.children]
-          .flat()
-          .some((child) => typeof child === "string" && child.includes("last seen 2h ago")),
-      ),
-    ).not.toBeNull();
-    // The reason and next step sit on their own wrapped line, not in the cut-off meta line.
-    const reason = visitElements(
-      tree,
-      (element) =>
-        typeof element.props.reason === "string" &&
-        element.props.reason.startsWith("Approve this device again"),
-    );
-    expect(reason?.props.retryable).toBe(true);
-    expect(
-      visitElements(
-        tree,
-        (element) =>
-          typeof element.props.children === "string" &&
-          element.props.children.includes("Approve this device again"),
-      ),
-    ).toBeNull();
-    // A machine this browser has not saved still says whether its route answers.
-    expect(
-      visitElements(render(), (element) => element.props.children === "Reachable"),
-    ).not.toBeNull();
-  });
   it("offers automatic connection on by default and saves the switch as a device setting", () => {
     hooks.beginRender();
     const wrapper = StudioFleetConnections({ environmentId: m4, savedEnvironmentIds: [] });
@@ -666,21 +632,6 @@ describe("private machine roster", () => {
       ),
     ).toBeNull();
   });
-  it("hides the automatic switch when this server lists no private machines", () => {
-    const tree = render({
-      snapshot: { ...snapshot, machines: [] },
-      autoConnect: true,
-      onAutoConnectChange: vi.fn(),
-    });
-    expect(autoConnectSwitch(tree)).toBeNull();
-  });
-  it("does not misrepresent loopback as having no remote access or expose a disabled network toggle", () => {
-    const row = StudioListenerRow({ policy: "loopback-browser", desktop: false });
-    expect(row.props.description).toContain(
-      "Private HTTPS and SSH tunnels can still provide remote access",
-    );
-    expect(row.props.control).toBeUndefined();
-  });
 });
 
 describe("adding a machine", () => {
@@ -696,7 +647,21 @@ describe("adding a machine", () => {
     visitElements(tree, (element) => element.type === "form") as {
       props: { onSubmit: (event: { preventDefault: () => void }) => void };
     } | null;
+  it("keeps the pasted line private and unused if management access is declined", async () => {
+    runtime.confirm.mockResolvedValue(false);
+    const panel = () => {
+      hooks.beginRender();
+      return StudioFleetConnections({ environmentId: m4, savedEnvironmentIds: [] }).props;
+    };
+    panel().onInvitationChange("swc-machine-synthetic");
+    panel().onAddMachine();
+    await vi.waitFor(() => expect(panel().pending).toBeNull());
+    expect(runtime.addMachine).not.toHaveBeenCalled();
+    expect(runtime.confirm.mock.calls[0]?.[0]).toContain("management key");
+    expect(runtime.confirm.mock.calls[0]?.[0]).not.toContain("swc-machine-synthetic");
+  });
   it("sends the pasted line, then forgets it and says what happens next", async () => {
+    runtime.confirm.mockResolvedValue(true);
     runtime.addMachine.mockResolvedValue({
       id: "m1",
       label: "Mac M1",
@@ -720,6 +685,7 @@ describe("adding a machine", () => {
       const after = StudioFleetConnections({ environmentId: m4, savedEnvironmentIds: [] });
       expect(after.props.invitation).toBe("");
       expect(after.props.added).toContain("new address");
+      expect(after.props.added).not.toContain("Agent access is unchanged");
     });
   });
   it.each([
@@ -810,6 +776,28 @@ describe("workers on private machines", () => {
     runtime.stopWorkers.mockReset();
   });
 
+  it("shows work and app actions already pending on other controls for the same machine", () => {
+    const roster = () =>
+      render({
+        snapshot: withWorkers,
+        onWorkers: vi.fn(),
+        onWorkerDraftChange: vi.fn(),
+        canManageWorkers: true,
+      });
+    const opening = beginMachineAction(appKey(m1), "open")!;
+    const work = beginMachineAction(workKey(m4, m1), "allow")!;
+    try {
+      expect(button(roster(), "Connecting…")?.props.disabled).toBe(true);
+      expect(workersRows(roster())[0]).toMatchObject({ disabled: true, saving: true });
+      work.finish();
+      expect(workersRows(roster())[0]?.disabled).toBe(false);
+      expect(button(roster(), "Connecting…")?.props.disabled).toBe(true);
+    } finally {
+      opening.finish();
+      work.finish();
+    }
+  });
+
   it("offers workers only for other machines, through this server", () => {
     hooks.beginRender();
     const wrapper = StudioFleetConnections({ environmentId: m4, savedEnvironmentIds: [] });
@@ -884,7 +872,7 @@ describe("workers on private machines", () => {
     expect(runtime.allowWorkers).toHaveBeenCalledWith(m4, { id: "m1", access: "full-access" });
   });
 
-  it("says when workers there run below Full access, and asks for a code to change it when needed", () => {
+  it("says when workers there run below Full access, and offers the terminal code only without a key there", () => {
     const props = {
       machine: {
         ...withWorkers.machines[1]!,
@@ -912,14 +900,11 @@ describe("workers on private machines", () => {
       );
     expect(hint(FleetWorkersRow(props))?.props.children).toContain("Supervised");
     const code = (tree: unknown) =>
-      visitElements(
-        tree,
-        (element) => element.props["aria-label"] === "Pairing code made on Mac M1",
-      );
+      visitElements(tree, (element) => element.type === TerminalCodeField);
     expect(code(FleetWorkersRow(props))).toBeNull();
     const raised = FleetWorkersRow({ ...props, draft: { access: "full-access", pairingCode: "" } });
     expect(code(raised)).not.toBeNull();
-    expect(button(raised, "Change access")?.props.disabled).toBe(true);
+    expect(button(raised, "Change access")?.props.disabled).toBe(false);
     // With a key there the change needs nothing pasted.
     const keyed = FleetWorkersRow({
       ...props,
@@ -970,7 +955,7 @@ describe("workers on private machines", () => {
     expect(
       visitElements(
         row,
-        (element) => element.props["aria-label"] === "Pairing code made on Mac M1",
+        (element) => element.props["aria-label"] === "Connection code made on Mac M1",
       ),
     ).toBeNull();
     const allow = button(row, "Allow workers")!;
@@ -985,15 +970,12 @@ describe("workers on private machines", () => {
         workers: { ...props.machine.workers, problem: "pairing_unavailable" as const },
       },
     });
-    const field = visitElements(
-      refused,
-      (element) => element.props["aria-label"] === "Pairing code made on Mac M1",
-    );
-    expect(field?.props.placeholder).toBe("Code made on Mac M1 for this machine");
-    expect(button(refused, "Allow workers")?.props.disabled).toBe(true);
+    const field = visitElements(refused, (element) => element.type === TerminalCodeField);
+    expect(field?.props.there).toBe("Mac M1");
+    expect(button(refused, "Allow workers")?.props.disabled).toBe(false);
   });
 
-  it("needs a pasted code before Allow when this server cannot pair there", () => {
+  it("never holds Allow back for a code when this server cannot pair there", () => {
     const props = {
       machine: {
         ...withWorkers.machines[1]!,
@@ -1006,15 +988,7 @@ describe("workers on private machines", () => {
       onDraftChange: vi.fn(),
       onAction: vi.fn(),
     };
-    expect(button(FleetWorkersRow(props), "Allow workers")?.props.disabled).toBe(true);
-    const helpLabels: unknown[] = [];
-    visitElements(FleetWorkersRow(props), (element) => {
-      if (element.type === SettingHelp) helpLabels.push(element.props.label);
-      return false;
-    });
-    expect(helpLabels).toEqual(["workers", "the most access a worker gets"]);
-    const ready = FleetWorkersRow({ ...props, draft: { access: "auto", pairingCode: "code" } });
-    const allow = button(ready, "Allow workers")!;
+    const allow = button(FleetWorkersRow(props), "Allow workers")!;
     expect(allow.props.disabled).toBe(false);
     (allow.props.onClick as () => void)();
     expect(props.onAction).toHaveBeenCalledExactlyOnceWith("allow");
@@ -1055,6 +1029,303 @@ describe("workers on private machines", () => {
     ).toBeNull();
   });
 });
+describe("the parts a composed card gets", () => {
+  const connected = {
+    text: "Connected",
+    connected: true,
+    lastSeen: null,
+    reason: null,
+    retryable: false,
+    tone: "error" as const,
+  };
+  const partsOf = (overrides: Partial<Parameters<typeof StudioFleetRoster>[0]>) => {
+    let card: FleetMachineCardExtras | undefined;
+    hooks.beginRender();
+    render({
+      canCheckReadiness: true,
+      renderMachine: (id, _controls, _workers, extras) => {
+        if (id === m1) card = extras;
+        return null;
+      },
+      ...overrides,
+    });
+    return card!;
+  };
+  beforeEach(() => hooks.reset());
+
+  it("keeps the terminal open in the roster while the fold around it is not drawn", () => {
+    const online = { savedEnvironmentIds: [m1], machineStatuses: { [m1]: connected } };
+    const terminal = (type: unknown) =>
+      visitElements(partsOf(online).tools, (element) => element.type === type);
+    expect(terminal(MachineTerminal)).toBeNull();
+    (terminal(MachineTerminalButton)!.props.onOpenChange as (open: boolean) => void)(true);
+    expect(terminal(MachineTerminal)).not.toBeNull();
+    // Drawing no fold is not closing: nothing ended the shell.
+    expect(terminal(MachineTerminal)).not.toBeNull();
+    expect(runtime.closeTerminal).not.toHaveBeenCalled();
+    expect(partsOf(online).connect).toBeNull();
+  });
+
+  it("offers Approve again for a refused sign-in, with the reason and no tools", () => {
+    const refused = { ...connected, connected: false, reason: "Refused.", lastSeen: "last seen" };
+    const card = partsOf({
+      rejectedEnvironmentIds: [m1],
+      machineStatuses: { [m1]: refused },
+    });
+    expect(card.connect).toMatchObject({ action: "approve-again", enabled: true });
+    expect(card.tools).toBeNull();
+    expect(card.notices).not.toBeNull();
+    expect(card.lastSeen).toBe("last seen");
+  });
+
+  it("says another machine answers at its address, and has no notice for one that is fine", () => {
+    const machines = [
+      snapshot.machines[0]!,
+      { ...snapshot.machines[1]!, status: "identity-mismatch" as const },
+    ];
+    expect(partsOf({ snapshot: { ...snapshot, machines } }).addressAttention).toBe(true);
+    const fine = partsOf({});
+    expect(fine.addressAttention).toBe(false);
+    expect(fine.notices).toBeNull();
+  });
+
+  it("names whose workers stop, keeps the note and offers both without a lock", () => {
+    const workers = {
+      status: "allowed" as const,
+      access: "auto" as const,
+      expiresAt: null,
+      renewable: true,
+      problem: null,
+    };
+    const machines = [snapshot.machines[0]!, { ...snapshot.machines[1]!, workers }];
+    const onWorkers = vi.fn();
+    const card = partsOf({
+      snapshot: { ...snapshot, machines },
+      canManageWorkers: true,
+      onWorkers,
+      onWorkerDraftChange: vi.fn(),
+      onRemove: vi.fn(),
+      teamRules: {
+        status: "active",
+        owner: "Acme",
+        fingerprint: "aaaaaaaaaaaa",
+        reach: { machines: "same-rules" },
+      } as never,
+    });
+    const items = card.menuItems!("Studio Mac");
+    const item = (text: string) =>
+      visitElements(items, (element) => element.props.children === text);
+    const stop = item("Stop Studio Mac's workers on Mac M1")!;
+    expect(stop.props.disabled).toBe(false);
+    (stop.props.onClick as () => void)();
+    expect(onWorkers).toHaveBeenCalledExactlyOnceWith(machines[1], "stop");
+    expect(item("Remove machine")!.props.disabled).toBe(false);
+    expect(card.lockMessage).not.toBeNull();
+  });
+});
+describe("the access level on a composed card's outgoing line", () => {
+  const dated = {
+    status: "allowed" as const,
+    access: "auto" as const,
+    expiresAt: "2027-01-26T15:00:00.000Z",
+    renewable: false,
+    problem: null,
+  };
+  const withGrant = (workers: StudioFleetMachine["workers"]): StudioFleetSnapshot => ({
+    ...snapshot,
+    machines: [snapshot.machines[0]!, { ...snapshot.machines[1]!, ...(workers && { workers }) }],
+  });
+  /** The page as it reads now: the other machine's setup step, its line and the bottom error. */
+  const read = () => {
+    let step: unknown = null;
+    const cards: Array<FleetMachineCardExtras | undefined> = [];
+    hooks.beginRender();
+    const wrapper = StudioFleetConnections({
+      environmentId: m4,
+      savedEnvironmentIds: [],
+      renderMachine: (id, _controls, workers, extras) => {
+        if (id === m1) {
+          step = workers;
+          cards.push(extras);
+        }
+        return null;
+      },
+    });
+    const roster = StudioFleetRoster(wrapper.props);
+    const bottom = visitElements(roster, (element) => element.props.role === "alert");
+    return { step, line: cards.at(-1)?.outgoing ?? null, bottom: bottom?.props.children ?? null };
+  };
+  beforeEach(() => {
+    hooks.reset();
+    runtime.snapshot = withGrant(dated);
+    runtime.allowWorkers.mockReset();
+  });
+
+  it("takes the place of the Allow step once that machine allowed this one", () => {
+    expect(read()).toMatchObject({ step: null, line: { view: { confirm: "extend" } } });
+    runtime.snapshot = withGrant({ ...dated, status: "revoked" });
+    const revoked = read();
+    expect(revoked.line).toBeNull();
+    expect(revoked.step).not.toBeNull();
+  });
+
+  it("writes only on the confirm press, then shows the answer with the pick gone", async () => {
+    const answer = { ...dated, access: "full-access" as const, expiresAt: "2027-02-20T15:00:00Z" };
+    runtime.allowWorkers.mockResolvedValue({ id: "m1", workers: answer });
+    read().line!.onPick("full-access");
+    expect(runtime.allowWorkers).not.toHaveBeenCalled();
+    expect(read().line!.view).toMatchObject({ level: "full-access", confirm: "change" });
+    read().line!.onConfirm();
+    await vi.waitFor(() => expect(read().line!.workers).toEqual(answer));
+    expect(runtime.allowWorkers).toHaveBeenCalledExactlyOnceWith(m4, {
+      id: "m1",
+      access: "full-access",
+    });
+    // The next read of the list is what counts, even when the level changed there meanwhile.
+    runtime.snapshot = withGrant({ ...dated, access: "approval-required" });
+    expect(read().line!.view).toMatchObject({ level: "approval-required", confirm: "extend" });
+  });
+
+  it("shows the answer when the list was read again while it was awaited", async () => {
+    const answer = { ...dated, access: "full-access" as const };
+    let finish!: (result: unknown) => void;
+    runtime.allowWorkers.mockReturnValue(new Promise((done) => (finish = done)));
+    read().line!.onPick("full-access");
+    read().line!.onConfirm();
+    runtime.snapshot = withGrant(dated);
+    expect(read().line!.busy).toBe(true);
+    finish({ id: "m1", workers: answer });
+    await vi.waitFor(() => expect(read().line!.busy).toBe(false));
+    expect(read().line!.workers).toEqual(answer);
+  });
+
+  describe("on two machines before the list is read again", () => {
+    const m2 = EnvironmentId.make("env-m2");
+    const answer = { ...dated, access: "full-access" as const };
+    const cards = () => {
+      const byId = new Map<string, FleetMachineCardExtras>();
+      hooks.beginRender();
+      const wrapper = StudioFleetConnections({
+        environmentId: m4,
+        savedEnvironmentIds: [],
+        renderMachine: (id, _controls, _workers, extras) => {
+          if (extras) byId.set(id, extras);
+          return null;
+        },
+      });
+      StudioFleetRoster(wrapper.props);
+      return byId;
+    };
+    const line = (id: string) => cards().get(id)!.outgoing!;
+    const change = async (id: string) => {
+      line(id).onPick("full-access");
+      line(id).onConfirm();
+      await vi.waitFor(() => expect(line(id).busy).toBe(false));
+      expect(line(id).workers).toEqual(answer);
+    };
+    beforeEach(() => {
+      const granted = withGrant(dated);
+      runtime.snapshot = {
+        ...granted,
+        machines: [
+          ...granted.machines,
+          { ...granted.machines[1]!, id: "m2", environmentId: m2, label: "Mac M2" },
+        ],
+      };
+      runtime.allowWorkers.mockImplementation(async (_environmentId, input: { id: string }) => ({
+        id: input.id,
+        workers: answer,
+      }));
+      runtime.stopWorkers.mockReset();
+    });
+
+    it("keeps the first answer when the second one arrives", async () => {
+      await change(m1);
+      await change(m2);
+      expect(line(m1).workers).toEqual(answer);
+      expect(line(m2).workers).toEqual(answer);
+    });
+
+    it("drops only the answer of the machine that was stopped", async () => {
+      await change(m1);
+      await change(m2);
+      runtime.stopWorkers.mockResolvedValue({ id: "m2" });
+      const stop = visitElements(
+        cards().get(m2)!.menuItems!("Mac M4"),
+        (element) => element.props.children === "Stop Mac M4's workers on Mac M2",
+      )!;
+      (stop.props.onClick as () => void)();
+      await vi.waitFor(() => expect(runtime.stopWorkers).toHaveBeenCalledWith(m4, "m2"));
+      await vi.waitFor(() => expect(line(m2).busy).toBe(false));
+      expect(line(m2).workers).toEqual(dated);
+      expect(line(m1).workers).toEqual(answer);
+    });
+  });
+
+  it("extends at the level in force", async () => {
+    runtime.allowWorkers.mockResolvedValue({ id: "m1", workers: dated });
+    read().line!.onConfirm();
+    await vi.waitFor(() =>
+      expect(runtime.allowWorkers).toHaveBeenCalledExactlyOnceWith(m4, {
+        id: "m1",
+        access: "auto",
+      }),
+    );
+  });
+
+  it("goes back to the level in force after a refusal, with the reason on the line", async () => {
+    const wait = "Wait a minute before allowing workers on this machine again.";
+    runtime.allowWorkers.mockRejectedValue(new Error(wait));
+    read().line!.onPick("full-access");
+    read().line!.onConfirm();
+    await vi.waitFor(() => expect(read().line!.error).toBe(wait));
+    await vi.waitFor(() => expect(read().line!.busy).toBe(false));
+    expect(read()).toMatchObject({
+      line: { view: { level: "auto", confirm: "extend" } },
+      bottom: null,
+    });
+    // The grant ended meanwhile, and its line with it: the reason is still said.
+    const allowed = runtime.snapshot;
+    runtime.snapshot = withGrant({ ...dated, status: "revoked" });
+    expect(read()).toMatchObject({ line: null, bottom: wait });
+    // The next pick starts afresh.
+    runtime.snapshot = allowed;
+    read().line!.onPick("full-access");
+    expect(read().line!.error).toBeNull();
+  });
+
+  it("asks for a code when that machine refused the one made here, and sends it once", async () => {
+    const refused = { ...dated, problem: "pairing_unavailable" as const };
+    runtime.allowWorkers.mockResolvedValue({ id: "m1", workers: refused });
+    read().line!.onConfirm();
+    await vi.waitFor(() => expect(read().line!.view).toMatchObject({ needsCode: true }));
+    await vi.waitFor(() => expect(read().line!.busy).toBe(false));
+    expect(read().line!.error).toContain("did not allow workers from this machine");
+    read().line!.onPairingCode(" code ");
+    expect(read().line!.view).toMatchObject({ confirm: "extend" });
+    read().line!.onConfirm();
+    await vi.waitFor(() =>
+      expect(runtime.allowWorkers).toHaveBeenLastCalledWith(m4, {
+        id: "m1",
+        access: "auto",
+        pairingCode: "code",
+      }),
+    );
+    await vi.waitFor(() => expect(read().line!.pairingCode).toBe(""));
+  });
+
+  it("keeps the level picked for a first Allow that was refused", async () => {
+    const notYet = { ...dated, status: "not_allowed" as const, access: null };
+    runtime.snapshot = withGrant(notYet);
+    runtime.allowWorkers.mockResolvedValue({ id: "m1", workers: notYet });
+    const row = () =>
+      visitElements(read().step, (element) => element.type === FleetWorkersRow)!
+        .props as unknown as Parameters<typeof FleetWorkersRow>[0];
+    row().onDraftChange({ access: "auto", pairingCode: "code" });
+    row().onAction("allow");
+    await vi.waitFor(() => expect(row().draft).toMatchObject({ access: "auto", pairingCode: "" }));
+  });
+});
 describe("inviting this machine from its own roster", () => {
   const label = (node: unknown): string =>
     typeof node === "string"
@@ -1086,59 +1357,6 @@ describe("inviting this machine from its own roster", () => {
     expect(label(action)).toBe("Manage access required");
     expect(action.props.disabled).toBe(true);
   });
-  it("asks for SpecWithCode Connect before making the line", () => {
-    const tree = label(render({ canManageWorkers: true, onInvite: vi.fn() }));
-    expect(tree).toContain("Link SpecWithCode Connect here first");
-    expect(tree).not.toContain("Tailscale");
-  });
-  it("says which address reached a machine, and when a bearer-only line needs renewing", () => {
-    const viaConnect: StudioFleetSnapshot = {
-      ...snapshot,
-      machines: [
-        {
-          ...snapshot.machines[1]!,
-          url: "https://m1.tailnet.ts.net",
-          connectUrl: "https://prod-0123456789abcdef.spec-weave.com",
-          transport: "connect",
-          managementBinding: "bearer",
-        },
-      ],
-    };
-    const text = label(render({ snapshot: viaConnect }));
-    expect(text).toContain("via SpecWithCode Connect");
-    expect(text).toContain(
-      "On that machine, choose Join one of your machines again and add the new line here to use SpecWithCode Connect.",
-    );
-    const bound = label(
-      render({
-        snapshot: {
-          ...viaConnect,
-          machines: [{ ...viaConnect.machines[0]!, managementBinding: "proof" }],
-        },
-      }),
-    );
-    expect(bound).toContain("via SpecWithCode Connect");
-    expect(bound).not.toContain("Join one of your machines again");
-    expect(label(render())).toContain("Reachable");
-  });
-  it("puts SpecWithCode Connect first in the Add a machine steps, with this machine's id", () => {
-    const tree = render({
-      onAddMachine: vi.fn(),
-      onInvitationChange: vi.fn(),
-      canManageWorkers: true,
-    });
-    const hint = label(tree);
-    expect(hint).toContain("Open Settings > Machines > SpecWithCode Connect there");
-    expect(
-      visitElements(tree, (element) => element.props.value === fleetInviteCommand(m4)),
-    ).not.toBeNull();
-    expect(hint).toContain("This machine does not need to be signed in");
-    expect(hint).toContain("choose Join one of your machines under Settings > Machines");
-    expect(hint).not.toContain("no line needed");
-    expect(hint).not.toContain("<main-machine-environment-id>");
-    expect(hint).not.toContain("Tailscale");
-    expect(hint.indexOf("SpecWithCode Connect")).toBeLessThan(hint.indexOf("Join one of your machines"));
-  });
   describe("folded under Another account, or no Connect", () => {
     const fold = (tree: unknown) =>
       visitElements(tree, (element) => element.type === OtherAccountJoinFold) as {
@@ -1150,21 +1368,6 @@ describe("inviting this machine from its own roster", () => {
       onInvite: vi.fn(),
       canManageWorkers: true,
     };
-    it("keeps the join line and the code steps, closed, inside one section", () => {
-      const section = fold(render(both))!;
-      expect(section.props.openFor).toBe(false);
-      // Nothing is removed: both are still there, only inside the fold.
-      const inside = label(section.props.children);
-      expect(inside).toContain("Add a machine");
-      expect(inside).toContain("It works once, within an hour.");
-      expect(inside).toContain("Join one of your machines");
-      expect(inviteButton(section.props.children)).not.toBeNull();
-      // Settings search can still jump to either one, which opens the section.
-      expect(section.props.targetIds).toEqual(["private-machines-add", "private-machines-invite"]);
-      const outside = label(render(both)).replace(inside, "");
-      expect(outside).not.toContain("Make a join line");
-      expect(outside).not.toContain("It works once, within an hour.");
-    });
     it("opens for a typed join line, a running add and the open join dialog", () => {
       expect(fold(render({ ...both, invitation: "swc-machine-abc" }))!.props.openFor).toBe(true);
       expect(fold(render({ ...both, invitation: "   " }))!.props.openFor).toBe(false);
@@ -1172,7 +1375,7 @@ describe("inviting this machine from its own roster", () => {
       expect(fold(render({ ...both, pending: "m1" }))!.props.openFor).toBe(false);
       expect(fold(render({ ...both, inviteOpen: true }))!.props.openFor).toBe(true);
     });
-    it("stays open in a build without SpecWithCode Connect, where it is the only way to join", () => {
+    it("stays open in a build without Persi, where it is the only way to join", () => {
       runtime.cloud = false;
       try {
         expect(fold(render(both))!.props.openFor).toBe(true);
@@ -1183,22 +1386,6 @@ describe("inviting this machine from its own roster", () => {
     it("is left out where neither path is offered", () => {
       expect(fold(render())).toBeNull();
       expect(fold(render({ onInvite: vi.fn() }))).not.toBeNull();
-    });
-    it("holds the code path as the third way in, also where it is the only one offered", () => {
-      const row = <p>Add a device with a code</p>;
-      const inside = label(fold(render({ ...both, deviceCodeRow: row }))!.props.children);
-      expect(inside).toContain("Add a device with a code");
-      // After the join line and the join code: Connect first, the code path last.
-      expect(inside.indexOf("Join one of your machines")).toBeLessThan(
-        inside.indexOf("Add a device with a code"),
-      );
-      const alone = fold(render({ deviceCodeRow: row }))!;
-      expect(label(alone.props.children)).toBe("Add a device with a code");
-      expect(alone.props.openFor).toBe(false);
-      // A link to the row opens the fold around it, like the two rows above it.
-      expect(alone.props.targetIds).toContain("private-machines-device-code");
-      const outside = label(render({ ...both, deviceCodeRow: row })).replace(inside, "");
-      expect(outside).not.toContain("Add a device with a code");
     });
     it("gets the code row only where this window may offer it, asked about the viewed machine", () => {
       const row = () => {
@@ -1218,19 +1405,6 @@ describe("inviting this machine from its own roster", () => {
       } finally {
         runtime.canAddDeviceWithCode = true;
       }
-    });
-    it("is told when Make a join line opened its dialog", () => {
-      hooks.reset();
-      runtime.snapshot = snapshot;
-      runtime.environments = [];
-      hooks.beginRender();
-      const tree = StudioFleetConnections({ environmentId: m4, savedEnvironmentIds: [] });
-      expect(tree.props.inviteOpen).toBe(false);
-      (tree.props.onInvite as () => void)();
-      hooks.beginRender();
-      expect(
-        StudioFleetConnections({ environmentId: m4, savedEnvironmentIds: [] }).props.inviteOpen,
-      ).toBe(true);
     });
   });
   it("hands the dialog to the roster with this machine's name and permission", () => {

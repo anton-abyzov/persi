@@ -1,6 +1,22 @@
 import { assert, it } from "@effect/vitest";
 
-import { folderlessAcceptsStrategy, folderlessFallbackStrategy } from "./ThreadLaunchFolder.ts";
+import {
+  folderlessAcceptsStrategy,
+  folderlessFallbackStrategy,
+  isInMissingProjectFolder,
+} from "./ThreadLaunchFolder.ts";
+
+it("counts a folder behind the missing folder's link as inside it", () => {
+  const missing = {
+    path: "/repos/studio-host",
+    reason: "dangling_link",
+    linkTarget: "/drive/studio-host",
+  } as const;
+  assert.isTrue(isInMissingProjectFolder(missing, "/repos/studio-host"));
+  assert.isTrue(isInMissingProjectFolder(missing, "/drive/studio-host/repositories/app"));
+  assert.isFalse(isInMissingProjectFolder(missing, "/repos/studio-host-2"));
+  assert.isFalse(isInMissingProjectFolder(missing, "/drive"));
+});
 
 it("lets a project with no folder launch only plainly in its own folder", () => {
   assert.isTrue(folderlessAcceptsStrategy({ type: "root" }));

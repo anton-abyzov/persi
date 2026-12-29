@@ -21,7 +21,8 @@ public struct DrawerContainer<Drawer: View, Content: View>: View {
   @Binding var isOpen: Bool
   @Binding var isCollapsed: Bool
   /// The column holds a conversation rather than a list, so it opens at half
-  /// the scene, on the Duo's hinge, and may grow further.
+  /// the scene, on the Duo's hinge, up to a readable width on an iPad, and may
+  /// grow further.
   let isChatColumn: Bool
   /// The chat column takes the whole width and the content waits off screen,
   /// laid out at its usual size so it comes back unchanged.
@@ -103,7 +104,7 @@ public struct DrawerContainer<Drawer: View, Content: View>: View {
             .frame(maxHeight: .infinity)
             // Above the content under Reduce Motion, so it needs its own fill.
             .background(persistent || reduceMotion ? Color.weave.sunken : Color.clear)
-            .shadow(color: .black.opacity(reduceMotion ? 0.14 * progress : 0), radius: 24, x: 4)
+            .cardShadow(opacity: reduceMotion ? 0.14 * progress : 0, x: 4, cornerRadius: 0, fill: Color.weave.sunken)
             .offset(x: persistent || reduceMotion ? 0 : (progress - 1) * width * 0.25)
             .opacity(persistent ? 1 : reduceMotion ? progress : 0.4 + 0.6 * progress)
             .allowsHitTesting(persistent || progress > 0.99)
@@ -134,7 +135,7 @@ public struct DrawerContainer<Drawer: View, Content: View>: View {
         }
           .frame(width: max(0, proxy.size.width - (persistent ? split : 0)), height: proxy.size.height)
           .clipShape(RoundedRectangle(cornerRadius: reduceMotion ? 0 : WeaveRadius.drawerContent * progress, style: .continuous))
-          .shadow(color: .black.opacity(reduceMotion ? 0 : 0.14 * progress), radius: 24, x: -4)
+          .cardShadow(opacity: reduceMotion ? 0 : 0.14 * progress, x: -4, cornerRadius: WeaveRadius.drawerContent * progress, fill: Color.weave.canvas)
           .scaleEffect(reduceMotion ? 1 : 1 - 0.06 * progress, anchor: .leading)
           .offset(x: persistent ? width : reduceMotion ? 0 : (width + 8) * progress)
           .allowsHitTesting(!columnOnly)
@@ -192,7 +193,8 @@ public struct DrawerContainer<Drawer: View, Content: View>: View {
   /// Width bounds of the wide column: a list stays wide enough for project
   /// names and at most 45% of the scene; a chat may take up to 62%. Both always
   /// leave 340 points for the chat beside them.
-  private var minColumn: CGFloat { isChatColumn ? 280 : 240 }
+  /// A chat column fits its header: the pane switch, a title and two actions.
+  private var minColumn: CGFloat { isChatColumn ? 328 : 240 }
   private func maxColumn(scene: CGFloat) -> CGFloat {
     let limit = isChatColumn ? scene * 0.62 : min(440, scene * 0.45)
     return max(minColumn, min(limit, scene - 340 - sceneInsets.trailing))
@@ -205,7 +207,7 @@ public struct DrawerContainer<Drawer: View, Content: View>: View {
   }
 
   private func restingWidth(scene: CGFloat) -> CGFloat {
-    savedWidth ?? (isChatColumn ? scene * 0.5 : min(max(scene * 0.42, 288), 420))
+    savedWidth ?? DrawerColumn.restingWidth(scene: scene, isChat: isChatColumn)
   }
 
   private func columnWidth(scene: CGFloat) -> CGFloat {
@@ -257,6 +259,7 @@ public struct DrawerContainer<Drawer: View, Content: View>: View {
           }
           .buttonStyle(.plain)
           .accessibilityLabel("Close menu")
+          .accessibilitySortPriority(-1)
           .simultaneousGesture(closeGesture(drawerWidth: drawerWidth))
         }
       }
@@ -299,6 +302,15 @@ public struct DrawerContainer<Drawer: View, Content: View>: View {
 
   private func close() {
     withAnimation(animation) { isOpen = false }
+  }
+}
+
+/// The wide column's width until the person drags its divider.
+nonisolated enum DrawerColumn {
+  /// A chat takes half the scene up to 1,120 points and stays at 560 beyond,
+  /// so on a large iPad the screen beside it gets the rest.
+  static func restingWidth(scene: CGFloat, isChat: Bool) -> CGFloat {
+    isChat ? min(scene * 0.5, 560) : min(max(scene * 0.42, 288), 420)
   }
 }
 
@@ -425,13 +437,13 @@ private struct DrawerContainerPreview: View {
   var body: some View {
     DrawerContainer(isOpen: $open) {
       VStack(alignment: .leading, spacing: 0) {
-        Text("SpecWithCode")
+        Text("Persi")
           .weaveFont(.title)
           .padding(.horizontal, WeaveSpacing.gutter)
           .padding(.vertical, WeaveSpacing.s4)
         SectionHeader("Pinned").padding(.horizontal, WeaveSpacing.gutter)
-        WeaveRow("Percy", action: { open = false }) {
-          ProjectAvatar(icon: .lucide(name: "concierge-bell", tint: "violet"), title: "Percy", size: 24, style: .plain)
+        WeaveRow("Persi", action: { open = false }) {
+          ProjectAvatar(icon: .mark(.lavender), title: "Persi", size: 24, style: .plain)
         } trailing: {
           StatusDot(.working)
         }
@@ -448,7 +460,7 @@ private struct DrawerContainerPreview: View {
         HStack {
           WeaveIconButton("line.3.horizontal", label: "Menu") { open.toggle() }
           Spacer()
-          TitleCapsule(title: "Percy")
+          TitleCapsule(title: "Persi")
           Spacer()
           WeaveIconButton("checklist", label: "Overview") {}
         }
@@ -467,7 +479,9 @@ private struct DrawerContainerPreview: View {
 /// The divider between the wide column and the content: a wide invisible
 /// grab area with a short grip that shows while dragging.
 private struct ResizeHandle: View {
-  static let width: CGFloat = 16
+  /// As wide as the gutters on both sides of the divider, and no wider.
+  static let width = WeaveSpacing.gutter * 2
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let active: Bool
   let adjust: (CGFloat) -> Void
   let reset: () -> Void
@@ -477,14 +491,18 @@ private struct ResizeHandle: View {
       Rectangle()
         .fill(Color.weave.line)
         .frame(width: WeaveSize.hairline)
+        // Keep the full-height drag strip clear of controls on both sides.
+        .frame(width: 16)
+        .contentShape(Rectangle())
       Capsule()
         .fill(active ? Color.weave.iris : Color.weave.muted.opacity(0.35))
         .frame(width: active ? 4 : 3, height: 36)
-        .animation(.easeOut(duration: 0.15), value: active)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: active)
+        // 44 pt tall, but no wider than the gutters beside the divider, so
+        // the grip never takes a tap meant for a row or a line of the chat.
+        .frame(width: Self.width, height: WeaveSize.minTap)
+        .contentShape(Rectangle())
     }
-    .frame(width: Self.width)
-    .frame(maxHeight: .infinity)
-    .contentShape(Rectangle())
     .onTapGesture(count: 2, perform: reset)
     .accessibilityElement()
     .accessibilityLabel("Sidebar width")
@@ -498,5 +516,24 @@ private struct ResizeHandle: View {
     }
     .accessibilityAction(named: "Reset width", reset)
     .accessibilityIdentifier("sidebar.resize")
+  }
+}
+
+extension View {
+  /// A shadow cast by a plain shape behind the view, drawn only while it can
+  /// be seen. `.shadow` on the view itself renders the whole subtree offscreen
+  /// to find its outline, on every frame anything in it changes, even at
+  /// opacity 0. Under the drawer that subtree is a chat whose reply streams,
+  /// with glass and a soft scroll edge inside it, and on iPhone the lower part
+  /// of the screen flickered while an agent worked.
+  fileprivate func cardShadow(opacity: Double, x: CGFloat, cornerRadius: CGFloat, fill: Color) -> some View {
+    background {
+      if opacity > 0 {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+          .fill(fill)
+          .shadow(color: .black.opacity(opacity), radius: 24, x: x)
+          .allowsHitTesting(false)
+      }
+    }
   }
 }

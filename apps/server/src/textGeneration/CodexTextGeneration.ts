@@ -24,6 +24,7 @@ import {
   resolveCodexLaunchArgs,
 } from "../provider/codexLaunchArgs.ts";
 import { withHeadlessBrowserEnvironment } from "../provider/RuntimeInstructions.ts";
+import { codexMcpAndNotifyOff } from "./codexMcpOff.ts";
 import * as TextGenerationOperations from "./TextGenerationOperations.ts";
 import { normalizeCliError, toJsonSchemaObject } from "./TextGenerationUtils.ts";
 import {
@@ -34,6 +35,7 @@ import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 
 const CODEX_TIMEOUT_MS = 180_000;
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 /**
  * Build a Codex text-generation closure bound to a specific `CodexSettings`
  * payload. See `makeCodexAdapter` for the overall per-instance rationale.
@@ -192,13 +194,33 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         getModelSelectionStringOptionValue(modelSelection, "reasoningEffort") ??
         DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
       const serviceTier = resolved ? undefined : getCodexServiceTierOptionValue(modelSelection);
+      const childEnvironment = withHeadlessBrowserEnvironment({
+        ...effectiveEnvironment,
+        ...(effectiveConfig.homePath
+          ? { CODEX_HOME: expandHomePath(effectiveConfig.homePath) }
+          : {}),
+      });
+      const binaryPath = effectiveConfig.binaryPath || "codex";
+      const execFlags = [
+        ...codexExecLaunchArgs(launchArgs),
+        // After the launch args, so a user's override cannot turn them back on.
+        ...CODEX_TEXT_GENERATION_FEATURES_OFF,
+      ];
+      // Fails closed: without these, exec does not run.
+      const mcpAndNotifyOff = yield* codexMcpAndNotifyOff({
+        operation,
+        binaryPath,
+        execFlags,
+        spawnEnvironment: effectiveEnvironment,
+        environment: childEnvironment,
+        cwd,
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, commandSpawner));
       const spawnCommand = yield* resolveSpawnCommand(
-        effectiveConfig.binaryPath || "codex",
+        binaryPath,
         [
           "exec",
-          ...codexExecLaunchArgs(launchArgs),
-          // After the launch args, so a user's override cannot turn them back on.
-          ...CODEX_TEXT_GENERATION_FEATURES_OFF,
+          ...execFlags,
+          ...mcpAndNotifyOff,
           "--ephemeral",
           "--skip-git-repo-check",
           "-s",
@@ -218,12 +240,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         { env: effectiveEnvironment },
       );
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        env: withHeadlessBrowserEnvironment({
-          ...effectiveEnvironment,
-          ...(effectiveConfig.homePath
-            ? { CODEX_HOME: expandHomePath(effectiveConfig.homePath) }
-            : {}),
-        }),
+        env: childEnvironment,
         cwd,
         shell: spawnCommand.shell,
         stdin: {

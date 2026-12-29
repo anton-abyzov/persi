@@ -17,6 +17,7 @@ public enum ThreadTitle {
   public static func isHarnessMarkup(_ title: String) -> Bool {
     let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.range(of: #"^#+ AGENTS\.md instructions"#, options: .regularExpression) != nil { return true }
+    if isAppLead(trimmed) { return true }
     guard trimmed.first == "<" else { return false }
     let rest = trimmed.dropFirst()
     // ASCII only, as the server's `\w` reads a tag name.
@@ -28,6 +29,16 @@ public enum ThreadTitle {
       return trimmed == "<\(name)>" || trimmed.hasPrefix("<\(name) \(attribute)")
     }
     return harnessBlocks.contains(String(name)) || name.hasPrefix("command-")
+  }
+
+  /// The heading of the project context the desktop puts in front of a turn, or one of
+  /// its `[Persi: …]` notes, as an earlier import stored it. Mirrors `isAppLeadTitle`.
+  private static func isAppLead(_ title: String) -> Bool {
+    let patterns = [
+      #"^Project context \([^)\n]+\)( — (current snapshot|changed sections)|$)"#,
+      #"^\[Persi(: (the agent in thread "|the coordinator on linked machine "|routine "|a tool caller sent this message|this thread still shows the user a decision)| owner check, from project names, not the user's words:)"#,
+    ]
+    return patterns.contains { title.range(of: $0, options: .regularExpression) != nil }
   }
 
   /// Block names that are also words a person types count only with the attribute

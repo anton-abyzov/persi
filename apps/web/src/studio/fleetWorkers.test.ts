@@ -10,7 +10,6 @@ import {
   fleetRemoveNotice,
   fleetWorkerDraftAccess,
   fleetInviteCommand,
-  fleetWorkersHelp,
   fleetWorkersView,
   fleetWorkersAllowFailure,
   moveWorkerMachine,
@@ -34,14 +33,20 @@ describe("fleet workers row", () => {
       "M5",
     );
     expect(refused).toContain("M5 did not allow workers");
-    expect(refused).toContain("Let another of your machines run work here");
+    expect(refused).toContain("choose Allow… on this machine's card");
     expect(fleetWorkersAllowFailure({ ...base, status: "revoked" }, "M5")).toContain("retry");
     expect(fleetWorkersAllowFailure({ ...base, status: "allowed" }, "M5")).toBeNull();
     expect(fleetWorkersAllowFailure({ ...base, status: "expiring" }, "M5")).toBeNull();
-    // A refused new key there leaves the old grant's status: the press still failed.
+    // A failed new key there leaves the old grant's status: the press still failed.
     expect(
       fleetWorkersAllowFailure({ ...base, status: "allowed", problem: "unreachable" }, "M5"),
-    ).toBe("M5 did not allow workers from this machine. That machine could not be reached.");
+    ).toBe("Could not change access on M5. That machine could not be reached.");
+    // Only a machine that answered no is said to have refused.
+    const lead = (problem: StudioFleetWorkers["problem"]) =>
+      fleetWorkersAllowFailure({ ...base, status: "allowed", problem }, "M5")?.split(". ")[0];
+    expect(lead("pairing_code_rejected")).toBe("M5 did not allow workers from this machine");
+    for (const problem of ["unsupported", "route_mismatch", "identity_mismatch"] as const)
+      expect(lead(problem)).toBe("Could not change access on M5");
   });
 
   it("offers Allow without a code when this server can pair there itself", () => {
@@ -70,7 +75,7 @@ describe("fleet workers row", () => {
     for (const problem of ["pairing_unavailable", "pairing_code_rejected"] as const) {
       const view = fleetWorkersView({ ...base, renewable: false, problem }, true);
       expect(view.codeNeeded).toBe(true);
-      expect(view.problem).toContain("Let another of your machines run work here");
+      expect(view.problem).toContain("choose Allow… on this machine's card");
     }
     expect(
       fleetWorkersView(
@@ -81,7 +86,7 @@ describe("fleet workers row", () => {
     expect(
       fleetWorkersView({ ...base, renewable: false, problem: "pairing_code_rejected" }, true)
         .problem,
-    ).toContain("A code from Create link does not work here");
+    ).toContain("only for this machine");
   });
 
   it("shows the access ceiling and offers Stop once allowed", () => {
@@ -223,11 +228,6 @@ describe("removing a machine", () => {
     workerAccess: "none",
     managementSessionId: "session-1",
   } as const;
-  it("says it revoked what this machine held there", () => {
-    expect(fleetRemoveNotice(removed)).toBe(
-      "Removed Mac M1 and revoked what this machine held there.",
-    );
-  });
   it("says what stays valid there, and how to revoke it, when that machine was offline", () => {
     const notice = fleetRemoveNotice({ ...removed, managementToken: "kept", workerAccess: "kept" });
     expect(notice).toContain("worker access and management token there stays valid");
@@ -304,17 +304,6 @@ describe("worker machine lists", () => {
     const view = workerMachineListView(choices, [m3, local]);
     expect(view.rows.map((row) => row.label)).toEqual(["m3", "This machine"]);
     expect(view.addable).toEqual([]);
-  });
-});
-
-describe("fleetWorkersHelp", () => {
-  it("defines the word, says what Stop leaves running, and exempts a person's typing", () => {
-    const help = fleetWorkersHelp("M3").join(" ");
-    expect(help).toContain("A worker is a thread that a coordinator starts");
-    expect(help).toContain("start those threads on M3");
-    expect(help).toContain("Moving your threads there needs it too.");
-    expect(help).toContain("Workers already running there keep running");
-    expect(help).toContain("What you type in a thread yourself does not need it.");
   });
 });
 

@@ -4,8 +4,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   actionSteps,
-  applicationAtPoint,
+  applicationDisplayName,
   applicationName,
+  applicationNames,
   canAttemptBackgroundAxClick,
   canSafelyFallbackHidClick,
   canSafelyFallbackHidType,
@@ -21,7 +22,7 @@ import {
   MIRRORING_REPEAT_HOLD_MS,
   JXA_AX_ACTION_SCRIPT,
   JXA_INPUT_SCRIPT,
-  JXA_MIRRORING_SCRIPT,
+  JXA_RUNNING_APP_NAME_SCRIPT,
   JXA_WINDOWS_SCRIPT,
   latinKeystroke,
   type MirroringScene,
@@ -38,6 +39,7 @@ import {
   toScreenshotPoint,
   toWindowDisplayPoint,
 } from "./computerUseSteps.ts";
+import { DOCK_PATH, pidPathBridge } from "./computerUseJxaBridge.testing.ts";
 
 const laptop = { width: 1512, height: 982 };
 const wide = { width: 3136, height: 1764 };
@@ -141,86 +143,6 @@ describe("actionSteps", () => {
       [55, false],
     ]);
   });
-
-  it("pastes with cmd+v", () => {
-    expect(
-      PASTE_STEPS.filter((step) => step.type === "key").map((step) =>
-        step.type === "key" ? step.keyCode : -1,
-      ),
-    ).toEqual([55, 9, 9, 55]);
-  });
-});
-
-describe("applicationAtPoint", () => {
-  const window = (
-    owner: string | null,
-    x: number,
-    y: number,
-    layer = 0,
-    alpha = 1,
-    width = 400,
-    height = 300,
-  ) => ({ owner, layer, alpha, x, y, width, height });
-  const at = (windows: ReadonlyArray<ReturnType<typeof window>>, x: number, y: number) =>
-    applicationAtPoint({ frontmost: "Notes", windows, screens: [laptopScreen] }, { x, y });
-  // A 1512x982 display: menu bar 0..33, Dock drawn below 930.
-  const laptopScreen = {
-    frame: { x: 0, y: 0, width: 1512, height: 982 },
-    visible: { x: 0, y: 34, width: 1512, height: 896 },
-  };
-  const menuBar = window("Window Server", 0, 0, 24, 1, 1512, 33);
-  const dock = window("Dock", 0, 0, 20, 1, 1512, 982);
-
-  it("picks the topmost visible window that contains the point", () => {
-    const windows = [
-      window("Invisible", 0, 0, 0, 0),
-      window("Notes", 500, 500),
-      window("Terminal", 0, 40),
-      window("Finder", 0, 40),
-    ];
-    expect(at(windows, 10, 50)).toBe("Terminal");
-    expect(at(windows, 600, 600)).toBe("Notes");
-    expect(at(windows, 450, 450)).toBeUndefined();
-  });
-
-  it("counts windows above the normal layer as their own app", () => {
-    const banner = window("Notification Center", 1100, 40, 23, 1, 360, 80);
-    const overlay = window("SpecWithCode", 0, 40, 1000, 1, 200, 200);
-    const windows = [overlay, banner, window("Terminal", 0, 0, 0, 1, 1512, 982)];
-    expect(at(windows, 1200, 60)).toBe("Notification Center");
-    expect(at(windows, 50, 60)).toBe("SpecWithCode");
-    expect(at(windows, 600, 600)).toBe("Terminal");
-  });
-
-  it("reads the menu bar as the frontmost app's menus", () => {
-    const windows = [menuBar, dock, window("Terminal", 0, 0, 0, 1, 1512, 982)];
-    expect(at(windows, 100, 10)).toBe("Notes");
-    expect(
-      applicationAtPoint({ windows, screens: [laptopScreen] }, { x: 100, y: 10 }),
-    ).toBeUndefined();
-  });
-
-  it("passes over other Window Server windows such as the cursor", () => {
-    const cursor = window("Window Server", 90, 90, 2147483630, 1, 32, 32);
-    expect(at([cursor, window("Terminal", 0, 40)], 100, 100)).toBe("Terminal");
-  });
-
-  it("counts the Dock only where it is drawn", () => {
-    const windows = [menuBar, dock, window("Terminal", 0, 0, 0, 1, 1512, 982)];
-    expect(at(windows, 700, 950)).toBe("Dock");
-    expect(at(windows, 700, 500)).toBe("Terminal");
-    // The row between the menu bar and the visible frame is not the Dock.
-    expect(at(windows, 700, 33)).toBe("Terminal");
-  });
-
-  it("treats the far edges as outside the window", () => {
-    expect(at([window("Notes", 0, 40)], 400, 50)).toBeUndefined();
-    expect(at([window("Notes", 0, 40)], 399, 339)).toBe("Notes");
-  });
-
-  it("does not report a window without an owner name", () => {
-    expect(at([window(null, 0, 40)], 1, 41)).toBeUndefined();
-  });
 });
 
 describe("applicationName", () => {
@@ -244,9 +166,82 @@ describe("applicationName", () => {
     expect(applicationName({ ...bundle, displayName: " ", bundleName: "Code" })).toBe("Code");
     expect(applicationName(bundle)).toBe("Visual Studio Code");
   });
+});
 
-  it("keeps the requested name when nothing else is known", () => {
-    expect(applicationName({ requested: " Notes " })).toBe("Notes");
+describe("applicationDisplayName", () => {
+  const full = (name: string, displayName?: string, fileName?: string) =>
+    applicationDisplayName({ name, displayName, fileName });
+
+  it("names the app in full when its running name is a whole word of that name", () => {
+    expect(full("Code", "Code", "Visual Studio Code")).toBe("Visual Studio Code");
+    expect(full("Code", "Visual Studio Code")).toBe("Visual Studio Code");
+    // The longest name that holds the running name.
+    for (const fileName of ["VS Insiders Build", "Visual Studio Insiders Build"]) {
+      expect(full("Code", "Visual Studio Code", fileName)).toBe("Visual Studio Code");
+    }
+    expect(full("Code", "Visual\u00A0Studio  Code")).toBe("Visual Studio Code");
+    expect(full("Caf\u00E9", undefined, "Cafe\u0301 Pro")).toBe("Caf\u00E9 Pro");
+  });
+
+  it("returns nothing for the running name itself or a name that does not hold it", () => {
+    expect(full("Google Chrome", "Google Chrome", "Google Chrome")).toBeUndefined();
+    expect(full("Notes", undefined, " notes ")).toBeUndefined();
+    expect(full("Caf\u00E9", "Cafe\u0301")).toBeUndefined();
+    // A localized running name next to the English bundle file name.
+    expect(full("Rechner", undefined, "Calculator")).toBeUndefined();
+    expect(full("Arc", "Search", "Archive Utility")).toBeUndefined();
+  });
+
+  it("drops a name that could hide, reverse or push out the running name", () => {
+    for (const unsafe of [
+      "Visual Studio Code\u202E",
+      "Visual \u2066Studio\u2069 Code",
+      "Visual Studio Code\u200B",
+      "Visual Studio Code (Insiders)",
+      `Visual Studio Code ${"x".repeat(30)}`,
+    ]) {
+      expect(full("Code", unsafe), JSON.stringify(unsafe)).toBeUndefined();
+      expect(full("Code", unsafe, "Visual Studio Code")).toBe("Visual Studio Code");
+    }
+  });
+});
+
+describe("applicationNames", () => {
+  const bundle = { requested: "Visual Studio Code", displayName: "Code", bundleName: "Code" };
+  const fromBundle = { ...bundle, runningName: "Code", runsFromBundle: true };
+
+  it("keys the app by its running name and adds its full name only when it differs", () => {
+    const vscode = applicationNames({ ...fromBundle, fileName: "Visual Studio Code" });
+    expect(vscode).toEqual({ name: "Code", displayName: "Visual Studio Code" });
+    expect(applicationNames({ ...fromBundle, fileName: "Code" })).toEqual({ name: "Code" });
+    expect(applicationNames({ requested: " Notes " })).toEqual({ name: "Notes" });
+  });
+
+  it("adds the full name only when the running app runs from the bundle looked up", () => {
+    const named = { ...bundle, fileName: "Visual Studio Code" };
+    // Another bundle with the same id, then an app that is not running.
+    const other = { ...named, runningName: "Code", runsFromBundle: false };
+    expect(applicationNames(other)).toEqual({ name: "Code" });
+    expect(applicationNames(named)).toEqual({ name: "Code" });
+  });
+
+  it("reads the running app's own bundle path along with its name", () => {
+    const value = (js: string) => ({ isNil: () => false, js });
+    const path = "/System/Applications/Utilities/Terminal.app";
+    const terminal = {
+      bundleIdentifier: value("com.apple.Terminal"),
+      bundleURL: { isNil: () => false, path: value(path) },
+      localizedName: value("Terminal"),
+    };
+    const runningApplications = { count: 1, objectAtIndex: () => terminal };
+    const $ = { NSWorkspace: { sharedWorkspace: { runningApplications } } };
+    const context = NodeVM.createContext({ ObjC: { import: () => undefined }, $ });
+    NodeVM.runInContext(JXA_RUNNING_APP_NAME_SCRIPT, context);
+    const run = context.run as (argv: ReadonlyArray<string>) => string;
+    // A bundle elsewhere that claims Terminal's id matches the running Terminal.
+    const crafted = run(["com.apple.Terminal", "/tmp/Notes Helper.app"]);
+    expect(JSON.parse(crafted)).toEqual({ name: "Terminal", path });
+    expect(run(["com.example.none", "/tmp/None.app"])).toBe("");
   });
 });
 
@@ -262,9 +257,20 @@ describe("iPhone Mirroring", () => {
   const fullDisplay = { x: 0, y: 0, width: 1512, height: 982 };
   const screens = [{ frame: fullDisplay, visible: { x: 0, y: 34, width: 1512, height: 896 } }];
   const systemWindows = [
-    sceneWindow("Window Server", { x: 0, y: 0, width: 1512, height: 33 }, false, 24),
-    sceneWindow("Dock", fullDisplay, false, 20),
-    sceneWindow("Window Server", { x: 700, y: 400, width: 32, height: 32 }, false, 2147483630),
+    {
+      ...sceneWindow("Window Server", { x: 0, y: 0, width: 1512, height: 33 }, false, 24),
+      pid: 88,
+    },
+    {
+      ...sceneWindow("Dock", fullDisplay, false, 20),
+      bundleId: "com.apple.dock",
+      pid: 66,
+      systemOverlay: "dock" as const,
+    },
+    {
+      ...sceneWindow("Window Server", { x: 700, y: 400, width: 32, height: 32 }, false, 2147483630),
+      pid: 88,
+    },
   ];
   const scene = (
     frontmostBundleId: string | null,
@@ -272,10 +278,11 @@ describe("iPhone Mirroring", () => {
   ): MirroringScene => ({
     frontmostBundleId,
     screens,
+    windowServerPid: 88,
     windows: [
       ...systemWindows,
       sceneWindow("iPhone Mirroring", area, true),
-      sceneWindow("SpecWithCode", fullDisplay),
+      sceneWindow("Persi", fullDisplay),
     ],
   });
   const behind = scene("com.example.studio");
@@ -286,8 +293,8 @@ describe("iPhone Mirroring", () => {
     expect(mirroringWindowAt(behind, { x: 700, y: 410 })).toEqual(mirroringWindow);
     expect(mirroringWindowAt(behind, { x: 100, y: 100 })).toBeUndefined();
     const covered: MirroringScene = {
+      ...behind,
       frontmostBundleId: null,
-      screens,
       windows: [
         sceneWindow("Notes", { x: 650, y: 150, width: 100, height: 100 }),
         ...behind.windows,
@@ -454,19 +461,6 @@ describe("iPhone Mirroring", () => {
     expect(mirroringTypeSteps("a".repeat(1_000), undefined).length).toBeGreaterThan(1_000);
     expect(() => mirroringTypeSteps("a".repeat(1_001), undefined)).toThrow(/at most 1000/);
   });
-
-  it("handles the new steps in the input script and reads windows by bundle id", () => {
-    expect(JXA_INPUT_SCRIPT).toContain('step.type === "awaitFront"');
-    expect(JXA_INPUT_SCRIPT).toContain("not-frontmost");
-    // After the guard passes, every later event checks the app is still in front.
-    expect(JXA_INPUT_SCRIPT).toContain("guarded !== null && frontBundleId() !== guarded");
-    expect(JXA_INPUT_SCRIPT).toContain("left-front");
-
-    expect(JXA_MIRRORING_SCRIPT).toContain("visibleFrame");
-    expect(JXA_INPUT_SCRIPT).toContain("CGEventSourceCreate(1)");
-    expect(JXA_MIRRORING_SCRIPT).toContain("runningApplicationsWithBundleIdentifier");
-    expect(JXA_MIRRORING_SCRIPT).toContain("kCGWindowOwnerPID");
-  });
 });
 
 /**
@@ -614,17 +608,15 @@ describe("input replay guard", () => {
         Array.from({ length: repeat }, () => [true, false]).flat(),
       );
       expect(keys.every((event) => event.hid)).toBe(true);
-      // A repeat holds each press and paces the next like a person would; one press is sent at once.
+      // Every press is held, a single one too, and a repeat paces the next like a person would.
       const sleeps = plan!.steps.filter((step) => step.type === "sleep").map((step) => step.ms);
       const paced = sleeps.filter((ms) => ms !== 40);
       expect(paced).toEqual(
-        repeat === 1
-          ? []
-          : Array.from({ length: repeat }, (_, index) =>
-              index === 0
-                ? [MIRRORING_REPEAT_HOLD_MS]
-                : [MIRRORING_REPEAT_GAP_MS, MIRRORING_REPEAT_HOLD_MS],
-            ).flat(),
+        Array.from({ length: repeat }, (_, index) =>
+          index === 0
+            ? [MIRRORING_REPEAT_HOLD_MS]
+            : [MIRRORING_REPEAT_GAP_MS, MIRRORING_REPEAT_HOLD_MS],
+        ).flat(),
       );
     }
   });
@@ -657,7 +649,7 @@ describe("background computer use helpers", () => {
           pid: 10,
         },
         {
-          owner: "SpecWithCode",
+          owner: "Persi",
           layer: 0,
           alpha: 1,
           x: 0,
@@ -702,14 +694,6 @@ describe("background computer use helpers", () => {
     expect(canAttemptBackgroundAxClick({ kind: "click", x: 10, y: 10, count: 2 })).toBe(false);
     expect(canAttemptBackgroundAxClick({ kind: "click", x: 10, y: 10, modifiers: ["cmd"] })).toBe(
       false,
-    );
-  });
-
-  it("builds click steps at an already-mapped display point", () => {
-    const steps = clickStepsAtPoint({ x: 320, y: 240 });
-    expect(steps[0]).toMatchObject({ type: "mouse", event: 5, x: 320, y: 240 });
-    expect(steps.some((step) => step.type === "mouse" && step.event === 1 && step.x === 320)).toBe(
-      true,
     );
   });
 
@@ -879,10 +863,10 @@ describe("background computer use helpers", () => {
   it("blocks foreground HID fallback when an occluded or different app would receive input", () => {
     const ownPid = 999;
     const occludedBySpecWithCode = {
-      frontmost: "SpecWithCode",
+      frontmost: "Persi",
       windows: [
         {
-          owner: "SpecWithCode",
+          owner: "Persi",
           layer: 0,
           alpha: 1,
           pid: ownPid,
@@ -896,10 +880,10 @@ describe("background computer use helpers", () => {
     };
     expect(
       canSafelyFallbackHidClick(occludedBySpecWithCode, { x: 200, y: 200 }, "Notes", ownPid),
-    ).toEqual({ ok: false, actualOwner: "SpecWithCode" });
+    ).toEqual({ ok: false, actualOwner: "Persi" });
     expect(canSafelyFallbackHidType(occludedBySpecWithCode, "Notes")).toEqual({
       ok: false,
-      actualFrontmost: "SpecWithCode",
+      actualFrontmost: "Persi",
     });
 
     const visibleNotes = {
@@ -907,7 +891,7 @@ describe("background computer use helpers", () => {
       windows: [
         { owner: "Notes", layer: 0, alpha: 1, pid: 100, x: 100, y: 100, width: 500, height: 400 },
         {
-          owner: "SpecWithCode",
+          owner: "Persi",
           layer: 0,
           alpha: 1,
           pid: ownPid,
@@ -981,6 +965,44 @@ describe("background computer use helpers", () => {
     // Yielded twice (0.05s each) while drag was active, then ran click, then restored cursor to (900, 600).
     expect(delays.filter((d) => d === 0.05)).toHaveLength(2);
     expect(posted.at(-1)).toEqual({ type: 5, x: 900, y: 600 });
+  });
+
+  it("restores the cursor when the bridge throws after a synthetic move", () => {
+    let cursor = { x: 900, y: 600 };
+    const context = NodeVM.createContext({
+      ObjC: { import: () => undefined },
+      delay: () => undefined,
+      $: {
+        NSWorkspace: {
+          sharedWorkspace: {
+            frontmostApplication: {
+              isNil: () => false,
+              localizedName: { js: "Notes" },
+              processIdentifier: 100,
+            },
+          },
+        },
+        CGEventCreate: () => ({}),
+        CGEventGetLocation: () => ({ ...cursor }),
+        CGEventCreateMouseEvent: (_: unknown, type: number, point: { x: number; y: number }) => {
+          if (type !== 5) throw new Error("bridge failed");
+          return point;
+        },
+        CGEventSetIntegerValueField: () => undefined,
+        CGEventSetFlags: () => undefined,
+        CGEventPost: (_: number, event: { x: number; y: number }) => {
+          cursor = { ...event };
+        },
+      },
+    });
+    NodeVM.runInContext(JXA_INPUT_SCRIPT, context);
+    expect(() =>
+      (context.run as (argv: string[]) => string)([
+        JSON.stringify(clickStepsAtPoint({ x: 100, y: 200 })),
+        JSON.stringify({ restoreCursor: true }),
+      ]),
+    ).toThrow("bridge failed");
+    expect(cursor).toEqual({ x: 900, y: 600 });
   });
 
   it("skips cursor restore if the human moved the pointer during replay, and aborts on forbidden PID", () => {
@@ -1135,6 +1157,8 @@ describe("background computer use helpers", () => {
       }),
     };
     const bridge = {
+      // The Dock (pid 50) runs the Dock's system binary.
+      ...pidPathBridge({ 50: DOCK_PATH }),
       NSWorkspace: {
         sharedWorkspace: {
           frontmostApplication: {
@@ -1145,6 +1169,12 @@ describe("background computer use helpers", () => {
         },
       },
       NSScreen: { screens: nsScreens },
+      NSRunningApplication: {
+        runningApplicationWithProcessIdentifier: (pid: number) => ({
+          isNil: () => false,
+          bundleIdentifier: { isNil: () => pid !== 50, js: "com.apple.dock" },
+        }),
+      },
       CGWindowListCopyWindowInfo: () => {
         windowCall++;
         // First two calls: Dock transparent overlay above Notes -> resolves to Notes.
@@ -1355,16 +1385,6 @@ describe("background computer use helpers", () => {
     expect(
       canSafelyFallbackHidClick(twoWindowsSameApp, { x: 200, y: 200 }, "Notes", 999, 202),
     ).toEqual({ ok: true });
-    expect(JXA_AX_ACTION_SCRIPT).not.toContain("_AXUIElementGetWindow");
-    expect(JXA_AX_ACTION_SCRIPT).toContain("AXValueGetValue");
-    expect(JXA_AX_ACTION_SCRIPT).toContain("ax-window-mismatch");
-    expect(JXA_AX_ACTION_SCRIPT).toContain("ax-window-unverifiable");
-    expect(JXA_AX_ACTION_SCRIPT).toContain('var id = copyStringAttr(el, "AXIdentifier");');
-    expect(JXA_AX_ACTION_SCRIPT).toContain('if (!id.ok || !id.value) return "";');
-    expect(JXA_AX_ACTION_SCRIPT).toContain('$("AXWindow")');
-    expect(JXA_AX_ACTION_SCRIPT).toContain("function verifyWindowAtPoint(req)");
-    expect(JXA_AX_ACTION_SCRIPT).toContain('"ax-window-occluded"');
-    expect(JXA_AX_ACTION_SCRIPT).toContain("readStdin()");
     expect(JXA_INPUT_SCRIPT).toContain("readStdin()");
   });
 

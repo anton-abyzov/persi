@@ -7,6 +7,7 @@ import {
 } from "@specweave-studio/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
@@ -672,7 +673,7 @@ it.live("1050 delegated managers cannot change their coordinator when minting ap
   ),
 );
 
-/** A request that came through this machine's SpecWithCode Connect tunnel. */
+/** A request that came through this machine's Persi tunnel. */
 const MANAGED_HOST = "prod-0123456789abcdef.spec-weave.com";
 const viaConnect = (path: string, init?: RequestInit) =>
   new Request(`http://127.0.0.1${path}`, {
@@ -843,7 +844,7 @@ it.live("binds an MCP grant to the key whose proof came with the token request",
   ),
 );
 
-it.live("refuses another machine's unbound MCP grant over SpecWithCode Connect only", () =>
+it.live("refuses another machine's unbound MCP grant over Persi only", () =>
   withRoutes((handler, auth) =>
     Effect.gen(function* () {
       const coordinator = yield* approvedCode(handler, auth, "coordinator");
@@ -918,6 +919,49 @@ const mcpAuthenticate = (auth: EnvironmentAuth.EnvironmentAuth["Service"], reque
       ),
     ),
   );
+
+it.effect(
+  "maps DPoP proof errors to McpDpopProofFailed and internal errors to McpAuthUnavailable",
+  () =>
+    Effect.gen(function* () {
+      const dpopAuth = {
+        authenticateMcpClient: () =>
+          Effect.fail(
+            new EnvironmentAuth.ServerAuthInvalidCredentialError({
+              diagnostic: "clock skew",
+              dpopFailureReason: "time_window",
+            }),
+          ),
+      } as unknown as EnvironmentAuth.EnvironmentAuth["Service"];
+      const dpopExit = yield* mcpAuthenticate(dpopAuth, at("/mcp", { method: "POST" }));
+      expect(dpopExit._tag).toBe("Failure");
+      if (dpopExit._tag === "Failure") {
+        expect(Cause.squash(dpopExit.cause)).toMatchObject({
+          _tag: "McpDpopProofFailed",
+          reason: "time_window",
+        });
+      }
+
+      const unavailableAuth = {
+        authenticateMcpClient: () =>
+          Effect.fail(
+            new EnvironmentAuth.ServerAuthDpopReplayStateRecordError({
+              cause: new Error("sqlite busy"),
+            }),
+          ),
+      } as unknown as EnvironmentAuth.EnvironmentAuth["Service"];
+      const unavailableExit = yield* mcpAuthenticate(
+        unavailableAuth,
+        at("/mcp", { method: "POST" }),
+      );
+      expect(unavailableExit._tag).toBe("Failure");
+      if (unavailableExit._tag === "Failure") {
+        expect(Cause.squash(unavailableExit.cause)).toMatchObject({
+          _tag: "McpAuthUnavailable",
+        });
+      }
+    }),
+);
 
 it.live("admits a static MCP client token at /mcp, over Connect too, until it is revoked", () =>
   withRoutes((_handler, auth) =>

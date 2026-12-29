@@ -36,9 +36,37 @@ it("refusals and exceptions can retry", async () => {
   for (let i = 0; i < 4; i++) await deliverNotificationOnce("event", deliver);
   expect(deliver).toHaveBeenCalledTimes(3);
 });
-it("serializes browser tabs with the origin lock", async () => {
-  const request = vi.fn(async (_key: string, action: () => Promise<void>) => action());
-  vi.stubGlobal("navigator", { locks: { request } });
-  await deliverNotificationOnce("event", async () => true);
-  expect(request).toHaveBeenCalledWith("specwithcode:notification-delivery", expect.any(Function));
+it("leaves the stored history alone for an event this window already handled", async () => {
+  const deliver = vi.fn().mockResolvedValue(true);
+  await deliverNotificationOnce("a:t:r1", deliver);
+  const read = vi.spyOn(window.localStorage, "getItem");
+  await deliverNotificationOnce("a:t:r1", deliver);
+  expect(read).not.toHaveBeenCalled();
+  // A second caller still waits for a delivery that is running and can be refused.
+  let refuse = (_delivered: boolean) => {};
+  const first = deliverNotificationOnce(
+    "a:t:r2",
+    () => new Promise((resolve) => (refuse = resolve)),
+  );
+  refuse(false);
+  await first;
+  await deliverNotificationOnce("a:t:r2", deliver);
+  expect(deliver).toHaveBeenCalledTimes(2);
+});
+it("skips JSON.parse when localStorage is unchanged between checks and re-parses when another tab updates it", async () => {
+  const deliver = vi.fn().mockResolvedValue(true);
+  await deliverNotificationOnce("a:t:r1", deliver);
+  const parseSpy = vi.spyOn(JSON, "parse");
+  await deliverNotificationOnce("a:t:r1", deliver);
+  await deliverNotificationOnce("a:t:r2", deliver);
+  expect(parseSpy).not.toHaveBeenCalled();
+
+  window.localStorage.setItem(
+    "specwithcode.notifications.events.v1",
+    JSON.stringify([["other-tab:event", Date.now()]]),
+  );
+  await deliverNotificationOnce("other-tab:event", deliver);
+  expect(parseSpy).toHaveBeenCalledTimes(1);
+  expect(deliver).toHaveBeenCalledTimes(2);
+  parseSpy.mockRestore();
 });

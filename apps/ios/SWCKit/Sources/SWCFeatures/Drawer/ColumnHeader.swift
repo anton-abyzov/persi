@@ -7,6 +7,7 @@ import Weave
 /// project you are in with a way back to all of them; and, with one of its
 /// threads open, what the column holds beside it.
 struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ViewBuilder let actions: Actions
   @ViewBuilder let modeTrailing: ModeTrailing
   @Environment(AppModel.self) private var model
@@ -21,6 +22,7 @@ struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
           WeaveIconButton("sidebar.left", label: "Hide sidebar") {
             router.isSidebarCollapsed = true
           }
+          .keyboardShortcut("s", modifiers: [.control, .command])
           .accessibilityIdentifier("sidebar.collapse")
         }
         title
@@ -50,14 +52,14 @@ struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
   private var currentTitle: String? {
     guard !router.sidebarShowsAllProjects else { return nil }
     if let scope = router.sidebarScope(in: model).flatMap({ model.project($0) }) { return scope.title }
-    if case .aide? = router.besideCoordinator(in: model) { return "Percy" }
+    if case .aide? = router.besideCoordinator(in: model) { return "Persi" }
     return nil
   }
 
   @ViewBuilder private var title: some View {
     if let currentTitle {
       Button {
-        withAnimation(.snappy) { router.sidebarShowsAllProjects = true }
+        withAnimation(reduceMotion ? nil : .snappy) { router.sidebarShowsAllProjects = true }
       } label: {
         HStack(spacing: WeaveSpacing.s1) {
           Image(systemName: "chevron.left")
@@ -69,7 +71,7 @@ struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
             .foregroundStyle(Color.weave.ink)
             .lineLimit(1)
         }
-        .frame(minHeight: WeaveSize.minTap)
+        .frame(minWidth: WeaveSize.minTap, minHeight: WeaveSize.minTap)
         .contentShape(Rectangle())
       }
       .buttonStyle(PressableStyle())
@@ -86,19 +88,19 @@ struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
 
   private var waitingOnYou: Int {
     guard let scope = router.followedProject(in: model) else { return 0 }
-    return ThreadGroups(model.threads(in: scope).filter { !$0.isResolved }).needsYou.count
+    return model.threads(in: scope).count(where: \.needsAttention)
   }
 
   private var modes: some View {
     HStack(spacing: WeaveSpacing.s1) {
       ColumnChip(selected: router.showsCoordinatorBeside) {
-        withAnimation(.snappy) { router.showsCoordinatorBeside = true }
+        withAnimation(reduceMotion ? nil : .snappy) { router.showsCoordinatorBeside = true }
       } label: {
         Text("Coordinator").font(.weave(.callout, weight: .medium))
       }
       .accessibilityIdentifier("column.coordinator")
       ColumnChip(selected: !router.showsCoordinatorBeside) {
-        withAnimation(.snappy) { router.showsCoordinatorBeside = false }
+        withAnimation(reduceMotion ? nil : .snappy) { router.showsCoordinatorBeside = false }
       } label: {
         HStack(spacing: WeaveSpacing.s1) {
           Text("Threads").font(.weave(.callout, weight: .medium))
@@ -118,6 +120,7 @@ struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
 /// Coordinator only, both, or the screen beside it only, in one glass
 /// capsule. The last choice is remembered; opening a thread brings both back.
 struct PaneSwitch: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(AppModel.self) private var model
   @Environment(AppRouter.self) private var router
 
@@ -127,6 +130,8 @@ struct PaneSwitch: View {
       choice(.column, symbol: "rectangle.lefthalf.inset.filled", label: "Coordinator only")
       choice(.both, symbol: "rectangle.split.2x1", label: "Coordinator and \(detail.lowercased())")
       choice(.detail, symbol: "rectangle.righthalf.inset.filled", label: "\(detail) only")
+        // Hides the column, as "Hide sidebar" does over the list.
+        .keyboardShortcut("s", modifiers: [.control, .command])
     }
     .padding(.horizontal, 2)
     .weaveGlass(in: Capsule(), interactive: true)
@@ -141,12 +146,12 @@ struct PaneSwitch: View {
     let current: WidePanes = router.showsColumnOnly(in: model) ? .column : router.widePanes == .detail ? .detail : .both
     let selected = current == panes
     return Button {
-      withAnimation(.snappy) { router.choosePanes(panes, in: model) }
+      withAnimation(reduceMotion ? nil : .snappy) { router.choosePanes(panes, in: model) }
     } label: {
       Image(systemName: symbol)
         .font(.system(size: 15, weight: .semibold))
-        .foregroundStyle(selected ? Color.weave.iris : Color.weave.muted)
-        .frame(width: 36, height: WeaveSize.minTap)
+        .foregroundStyle(selected ? Color.weave.gold : Color.weave.muted)
+        .frame(width: WeaveSize.minTap, height: WeaveSize.minTap)
         .contentShape(Rectangle())
     }
     .buttonStyle(PressableStyle())
@@ -168,7 +173,7 @@ struct ColumnChip<Label: View>: View {
         .foregroundStyle(selected ? Color.weave.ink : Color.weave.muted)
         .lineLimit(1)
         .padding(.horizontal, WeaveSpacing.s3)
-        .frame(minHeight: WeaveSize.minTap)
+        .frame(minWidth: WeaveSize.minTap, minHeight: WeaveSize.minTap)
         .background(selected ? Color.weave.line : Color.clear, in: Capsule())
         .contentShape(Capsule())
     }
@@ -179,15 +184,18 @@ struct ColumnChip<Label: View>: View {
 
 /// Search and New chat, in one glass capsule.
 struct ColumnActions: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(AppModel.self) private var model
   @Environment(AppRouter.self) private var router
 
   var body: some View {
     HStack(spacing: 0) {
       action("magnifyingglass", label: "Search projects and threads") {
-        withAnimation(.snappy) { router.isDrawerSearching = true }
+        withAnimation(reduceMotion ? nil : .snappy) { router.isDrawerSearching = true }
       }
+      .keyboardShortcut("f")
       action("plus", label: "New chat") { router.startNewChat(in: model) }
+        .keyboardShortcut("n")
         .disabled(model.machines.isEmpty)
     }
     .padding(.horizontal, 2)

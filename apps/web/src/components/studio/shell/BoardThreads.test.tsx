@@ -47,7 +47,7 @@ vi.mock("../../../studio/machineNickname", () => ({ useMachineNicknames: () => n
 const identity = (id: string) => ({ color: id === "host" ? "violet" : "teal" });
 vi.mock("../../../studio/machineIdentity", () => ({ useMachineIdentities: () => identity }));
 
-const { BOARD_THREAD_PAGES, useBoardThreads } = await import("./BoardThreads");
+const { BOARD_THREAD_PAGES, BoardThreadLines, useBoardThreads } = await import("./BoardThreads");
 
 const thread = (id: string, environmentId: string, extra: object = {}) =>
   ({
@@ -73,8 +73,21 @@ describe("useBoardThreads", () => {
   let root: Root;
   let container: HTMLDivElement;
   let seen: ReturnType<typeof useBoardThreads>;
-  function Probe({ threads }: { threads: EnvironmentThreadShell[] }) {
-    seen = useBoardThreads({ environmentId: "host" as EnvironmentId, threads });
+  function Probe({
+    threads,
+    allShells,
+    coordinatorIds,
+  }: {
+    threads: EnvironmentThreadShell[];
+    allShells?: EnvironmentThreadShell[];
+    coordinatorIds?: ReadonlySet<string>;
+  }) {
+    seen = useBoardThreads({
+      environmentId: "host" as EnvironmentId,
+      threads,
+      allShells,
+      coordinatorIds,
+    });
     return <>{seen.loaders}</>;
   }
   beforeEach(() => {
@@ -191,5 +204,148 @@ describe("useBoardThreads", () => {
     expect(Array.from({ length: 40 }, (_, index) => read.has(`t${index}`))).not.toContain(false);
     expect(seen.cut).toBe(false);
     expect(seen.answered).toBe(true);
+  });
+
+  it("keeps a custom coordinator worker in Needs you while suppressing a nested subagent question", async () => {
+    runtime.links = new Map([
+      ["host:coord-worker", "0003-notify"],
+      ["host:nested-sub", "0003-notify"],
+    ]);
+    const customCoordinator = thread("custom-coord", "host", {
+      runtime: { status: "running" },
+    });
+    const coordinatorWorker = thread("coord-worker", "host", {
+      runtime: { status: "running" },
+      hasPendingUserInput: true,
+      lineage: {
+        rootThreadId: "custom-coord",
+        parentThreadId: "custom-coord",
+        relationshipToParent: "subagent",
+      },
+      source: {
+        creationSource: "mcp",
+        pendingRuntimeRequest: {
+          id: "ask-user:worker:1",
+          kind: "user_input",
+          createdAt: "2026-11-14T09:00:00Z",
+        },
+      },
+    });
+    const nestedSubagent = thread("nested-sub", "host", {
+      hasPendingUserInput: true,
+      lineage: {
+        rootThreadId: "custom-coord",
+        parentThreadId: "coord-worker",
+        relationshipToParent: "subagent",
+      },
+      source: {
+        creationSource: "mcp",
+        pendingRuntimeRequest: {
+          id: "ask-user:nested:1",
+          kind: "user_input",
+          createdAt: "2026-11-14T09:00:00Z",
+        },
+      },
+    });
+    await act(async () =>
+      root.render(
+        <Probe
+          threads={[customCoordinator, coordinatorWorker, nestedSubagent]}
+          coordinatorIds={new Set(["custom-coord"])}
+        />,
+      ),
+    );
+    const lines = seen.byIncrement.get("0003-notify")!;
+    const workerLine = lines.find((line) => line.thread.id === "coord-worker");
+    const nestedLine = lines.find((line) => line.thread.id === "nested-sub");
+    expect(workerLine?.needsYou).toBe(true);
+    expect(workerLine?.wait?.reason).toBe("input");
+    expect(nestedLine?.needsYou).toBe(false);
+    expect(nestedLine?.wait).toBeNull();
+  });
+
+  it("classifies a thread waiting on a peer thread or watched PR as background waiting on Board", async () => {
+    runtime.links = new Map([
+      ["host:parent", "0004-deps"],
+      ["host:pr-watch", "0004-deps"],
+    ]);
+    const freshNow = new Date().toISOString();
+    const peer = thread("peer-1", "host", {
+      title: "Build pipeline",
+      updatedAt: freshNow,
+      runtime: { status: "running", activityStartedAt: freshNow, updatedAt: freshNow },
+    });
+    const waitingOnPeer = thread("parent", "host", {
+      runtime: { status: "waiting", updatedAt: new Date().toISOString() },
+      activeWork: {
+        kind: "wait",
+        label: "Waiting on peer",
+        startedAt: new Date().toISOString(),
+        waitThreadId: "peer-1",
+      },
+    });
+    const waitingOnPr = thread("pr-watch", "host", {
+      pullRequests: [
+        {
+          number: 42,
+          watch: { startedAt: new Date().toISOString(), nextCheckAt: new Date().toISOString() },
+          snapshot: { state: "open" },
+        },
+      ],
+    });
+    await act(async () =>
+      root.render(
+        <Probe
+          threads={[waitingOnPeer, waitingOnPr]}
+          allShells={[waitingOnPeer, waitingOnPr, peer]}
+        />,
+      ),
+    );
+    const lines = seen.byIncrement.get("0004-deps")!;
+    const peerLine = lines.find((line) => line.thread.id === "parent");
+    const prLine = lines.find((line) => line.thread.id === "pr-watch");
+    expect(peerLine).toMatchObject({ tone: "background", status: "Waiting on Build pipeline" });
+    expect(prLine).toMatchObject({ tone: "background", status: "Waiting on PR #42" });
+  });
+
+  it("renders Planned and Finished labels distinctly on Board cards without falling back to Idle", async () => {
+    runtime.links = new Map([
+      ["host:planned-1", "1957-board-alignment"],
+      ["host:finished-1", "1957-board-alignment"],
+    ]);
+    const threads = [
+      thread("planned-1", "host", {
+        title: "Planned work",
+        latestRun: null,
+        runtime: null,
+      }),
+      thread("finished-1", "host", {
+        title: "Finished unverified work",
+        latestRun: {
+          runId: "run-finished-1",
+          status: "completed",
+          startedAt: "2026-11-14T08:00:00Z",
+          completedAt: "2026-11-14T08:30:00Z",
+        },
+        runtime: { status: "completed", activeRunId: null },
+      }),
+    ];
+    await act(async () => root.render(<Probe threads={threads} />));
+    const entries = seen.byIncrement.get("1957-board-alignment") ?? [];
+    expect(entries).toHaveLength(2);
+    expect(entries.map((entry) => entry.canonicalState).sort()).toEqual(["finished", "planned"]);
+
+    await act(async () =>
+      root.render(<BoardThreadLines threads={entries} showMachine={false} onOpen={() => {}} />),
+    );
+    const statusLabels = [...container.querySelectorAll(".sws-board-thread-status")].map(
+      (node) => node.textContent,
+    );
+    expect(statusLabels.sort()).toEqual(["Finished", "Planned"]);
+    expect(container.textContent).not.toContain("Idle");
+    const ariaLabels = [...container.querySelectorAll("button")].map(
+      (node) => node.getAttribute("aria-label") ?? "",
+    );
+    expect(ariaLabels.join(" ")).not.toContain("Idle");
   });
 });

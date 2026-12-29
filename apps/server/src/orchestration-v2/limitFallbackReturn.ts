@@ -11,6 +11,7 @@ import {
 } from "@specweave-studio/contracts";
 import {
   canTakeTurn,
+  hasUsableFallbackCapacity,
   isClaudeApiKeyProvider,
   type ProviderFallbackRule,
   providerUsedPercent,
@@ -31,6 +32,7 @@ import {
   PROVIDER_FALLBACK_CONTINUE_TEXT,
   threadIsFree,
 } from "./unopenableFallback.ts";
+import { accountChangeShowsRoom } from "./usageLimitRecovery.ts";
 
 export {
   API_CREDIT_MESSAGE_PREFIX,
@@ -248,6 +250,10 @@ export function limitFallbackReturnCommand(
   providers: ReadonlyArray<ServerProvider>,
   nowMs: number,
   attempt = 0,
+  rule?: Pick<
+    ProviderFallbackRule,
+    "providerLimitAction" | "providerLimitSwitchAtPercent" | "providerLimitWaitUnderMinutes"
+  >,
 ): Extract<
   OrchestrationV2ServerCommand,
   { type: "thread.model-selection.set" | "message.dispatch" }
@@ -274,15 +280,28 @@ export function limitFallbackReturnCommand(
   // spent, and a Claude read can carry the account's windows without the
   // spent model's own (Fable's weekly), so room there proves nothing (1579).
   const sameAccountMove = origin.modelSelection.instanceId === thread.providerInstanceId;
-  const resetAhead = Number.isFinite(resetMs) && resetMs > nowMs;
+  // Home was signed in to another subscription since it stopped the thread (and
+  // since any way back that stopped there), and a complete read of that one
+  // shows room. The recorded reset, the spent model window and the failed way
+  // back all describe the account that was signed out, so none of them holds
+  // the thread any longer (1684).
+  const evidenceAtMs = Math.max(
+    origin.stoppedAtMs ?? Number.NaN,
+    origin.stoppedOnWayBack === true ? (origin.wayBackStoppedAtMs ?? Number.NaN) : -Infinity,
+  );
+  const lifted =
+    Number.isFinite(evidenceAtMs) &&
+    accountChangeShowsRoom(home, evidenceAtMs, nowMs, origin.modelSelection.model);
+  const resetAhead = !lifted && Number.isFinite(resetMs) && resetMs > nowMs;
   // A way back that already hit the limit again proved an account reading
   // wrong: from then on only the home model's own window, or the recorded
   // reset, sends the thread home, so a read that omits the spent window
   // cannot loop it (1579).
   const needsModelWindow =
-    sameAccountMove ||
-    origin.stoppedOnWayBack === true ||
-    (resetAhead && home.driver === "claudeAgent");
+    !lifted &&
+    (sameAccountMove ||
+      origin.stoppedOnWayBack === true ||
+      (resetAhead && home.driver === "claudeAgent"));
   const readsHomeModel =
     !needsModelWindow ||
     (limits?.windows.some(
@@ -301,11 +320,21 @@ export function limitFallbackReturnCommand(
   // thread back (1579).
   const wayBackStoppedAtMs = origin.wayBackStoppedAtMs ?? Number.NaN;
   const readAfterWayBack =
+    lifted ||
     origin.stoppedOnWayBack !== true ||
     !Number.isFinite(wayBackStoppedAtMs) ||
     (Date.parse(limits?.checkedAt ?? "") > wayBackStoppedAtMs &&
       nowMs - wayBackStoppedAtMs >= LIMIT_STOP_MAX_AGE_MS);
+  // A recovered model must also be below the threshold that would move
+  // this thread away again. A new refusal outranks an old reset time.
+  const model = origin.modelSelection.model;
+  if (
+    rule?.providerLimitAction === "switch" &&
+    usageAtThreshold({ provider: home, model, rule, nowMs })
+  )
+    return null;
   const readShowsNoLimit =
+    hasUsableFallbackCapacity(home, nowMs, model) &&
     readAfterWayBack &&
     limits !== undefined &&
     limits.unavailable === undefined &&
@@ -313,6 +342,12 @@ export function limitFallbackReturnCommand(
     readsHomeModel &&
     reachedLimitWindow(home, nowMs, origin.modelSelection.model) === null;
   if (!readShowsNoLimit && !(Number.isFinite(resetMs) && resetMs <= nowMs)) return null;
+  if (
+    !readShowsNoLimit &&
+    Date.parse(limits?.checkedAt ?? "") >= resetMs &&
+    (usageDeniesTurn(home, model) || reachedLimitWindow(home, nowMs, model) !== null)
+  )
+    return null;
   const suffix = attempt === 0 ? "" : `:${attempt}`;
   const failedAtMs = epochMs(thread.latestRunCompletedAt);
   if (
@@ -415,23 +450,21 @@ export function preswitchReturnCommand(
     limits !== undefined &&
     limits.unavailable === undefined &&
     limits.windows.length > 0 &&
-    providerUsedPercent(home, nowMs, model) !== null;
-  // A live reading decides: below the threshold goes back, at it stays, so
-  // the next turn does not move straight off again. With no live window (the
-  // one it moved in has reset and nothing has read the account since), the
-  // reset passing is enough; a stale denial must not strand the thread.
-  if (read) {
-    if (
-      usageDeniesTurn(home) ||
-      reachedLimitWindow(home, nowMs, model) !== null ||
-      (rule.providerLimitAction === "switch" &&
-        usageAtThreshold({ provider: home, model, rule, nowMs }))
-    )
-      return null;
-  } else {
-    const resetMs = Date.parse(origin.resetAt ?? "");
-    if (!(Number.isFinite(resetMs) && resetMs <= nowMs)) return null;
-  }
+    hasUsableFallbackCapacity(home, nowMs, model);
+  // An expired session reset is evidence even if an old weekly window
+  // remains visible. A current denial or another exhausted window still wins.
+  const resetMs = Date.parse(origin.resetAt ?? "");
+  if (!read && !(Number.isFinite(resetMs) && resetMs <= nowMs)) return null;
+  if (
+    reachedLimitWindow(home, nowMs, model) !== null ||
+    (rule.providerLimitAction === "switch" &&
+      usageAtThreshold({ provider: home, model, rule, nowMs })) ||
+    (usageDeniesTurn(home, model) &&
+      (limits?.spendControlReached === true ||
+        Date.parse(limits?.nativeDenialObservedAt ?? limits?.checkedAt ?? "") >= resetMs ||
+        !Number.isFinite(resetMs)))
+  )
+    return null;
   const key = origin.commandId.slice(LIMIT_PRESWITCH_COMMAND_PREFIX.length);
   return {
     type: "thread.model-selection.set",
@@ -491,7 +524,7 @@ export function launchReturnCommand(
   const read =
     limits !== undefined &&
     limits.unavailable === undefined &&
-    providerUsedPercent(provider, nowMs, home.model) !== null;
+    hasUsableFallbackCapacity(provider, nowMs, home.model);
   if (!read && (!launchPickReportsNoUsage(provider) || !canTakeTurn(provider, home.model)))
     return null;
   if (

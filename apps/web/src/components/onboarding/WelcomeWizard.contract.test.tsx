@@ -43,6 +43,11 @@ vi.mock("@clerk/react", () => ({
   useUser: () => ({ user: null }),
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: (value: unknown) => value }));
+// This window has accepted whoever is signed in (2005, AC-05).
+vi.mock("../../cloud/connectAccountClaim", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../cloud/connectAccountClaim")>()),
+  useClaimedConnectAccount: () => world.auth.userId,
+}));
 vi.mock("../clerk/useStudioConnectAuthPrompt", () => ({
   useStudioConnectAuthPrompt: () => ({
     authPrompt: null,
@@ -182,7 +187,6 @@ vi.mock("../cloud/CloudEnvironmentConnectList", () => ({
 vi.mock("../ui/toast", () => ({ toastManager: { add: vi.fn(), close: vi.fn(), update: vi.fn() } }));
 
 import { WelcomeWizard } from "./WelcomeWizard";
-import { WizardStepFooter } from "./WizardFrame";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -367,18 +371,4 @@ it("keeps the import step's neutral control while projects load, and none while 
   await act(async () => button("Import 1 project")!.click());
   expect(contract().step).toBe("import");
   expect(contract().neutral).toHaveLength(0);
-});
-
-it("fails a footer that marks two neutral controls", async () => {
-  await act(async () =>
-    root.render(
-      <div data-wizard-step="agents">
-        <WizardStepFooter
-          skip={{ label: "One", onClick: () => {}, neutral: true }}
-          primary={{ label: "Two", onClick: () => {}, neutral: true }}
-        />
-      </div>,
-    ),
-  );
-  expect(() => contract()).toThrow();
 });

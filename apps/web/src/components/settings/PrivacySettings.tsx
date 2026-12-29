@@ -1,3 +1,4 @@
+import { useMixedSwitch } from "./useMixedSwitch";
 import { useTx } from "../../i18n";
 import { DownloadIcon, FileSearchIcon, ShieldCheckIcon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -101,6 +102,7 @@ export function CrashReportsSettingRow({
 }) {
   const tx = useTx();
   const enabled = useScopedSettings(selectCrashReportsEnabled);
+  const crashWords = useMixedSwitch(selectCrashReportsEnabled);
   const updateSettings = useUpdateScopedSettings();
   const forcedOff = observability?.crashReportsForcedOff === true;
   const unsupported =
@@ -126,7 +128,9 @@ export function CrashReportsSettingRow({
       }
       control={
         <Switch
-          checked={forcedOff ? false : enabled}
+          mixed={!forcedOff && crashWords !== null}
+          mixedWords={crashWords}
+          checked={forcedOff || crashWords !== null ? false : enabled}
           disabled={forcedOff || unsupported}
           onCheckedChange={(checked) => {
             if (forcedOff || unsupported) return;
@@ -246,8 +250,8 @@ export function PrivacySettingsPanel() {
               <CollapsibleTrigger render={<Button size="sm" variant="outline" />}>
                 {tx("Technical details")}
               </CollapsibleTrigger>
-              <CollapsiblePanel className="pt-3">
-                <p className="text-xs leading-relaxed text-muted-foreground">
+              <CollapsiblePanel>
+                <p className="pt-3 text-xs leading-relaxed text-muted-foreground">
                   {tx(
                     "There is no built-in analytics destination. Enabling collection requires STUDIO_TELEMETRY_ENABLED=true and a PostHog host and key on the server. To disable it, set STUDIO_TELEMETRY_ENABLED=false and restart the server. External OpenTelemetry export is configured separately. These indicators show startup settings, not confirmed delivery.",
                   )}
@@ -266,7 +270,7 @@ export function PrivacySettingsPanel() {
         ) : null}
         <SettingsSection
           id="privacy-report"
-          title="Help improve SpecWithCode"
+          title="Help improve Persi"
           icon={<FileSearchIcon className="size-4" />}
         >
           <div className="space-y-3 p-4 sm:p-5">

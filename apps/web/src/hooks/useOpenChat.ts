@@ -1,8 +1,8 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@specweave-studio/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback } from "react";
 
-import { useSettingsProjectGroups } from "../components/settings/useSettingsProjectGroups";
+import { readSettingsProjectGroups } from "../components/settings/useSettingsProjectGroups";
 import { readThreadShell } from "../state/entities";
 import { chatNavigationTarget } from "../studio/projectPaneThreads";
 
@@ -19,12 +19,7 @@ export interface OpenChatTarget {
  * The callback keeps one identity, so effects that hold it do not re-run.
  */
 export function useOpenChat() {
-  const groups = useSettingsProjectGroups();
   const navigate = useNavigate();
-  const groupsRef = useRef(groups);
-  useLayoutEffect(() => {
-    groupsRef.current = groups;
-  });
   return useCallback(
     (target: OpenChatTarget) => {
       const shell = readThreadShell({
@@ -35,7 +30,7 @@ export function useOpenChat() {
       const group =
         projectId === null
           ? undefined
-          : groupsRef.current.find((candidate) =>
+          : readSettingsProjectGroups().find((candidate) =>
               candidate.memberProjects.some(
                 (member) =>
                   member.environmentId === target.environmentId && member.id === projectId,

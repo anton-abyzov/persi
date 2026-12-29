@@ -250,12 +250,13 @@ export function accountLabel(account: StudioWorkGrantsSnapshot["accounts"][numbe
 }
 
 /**
- * Whether a non-active grant has lost the management key that would let the
- * sending machine mint a fresh worker grant: the owner must invite it again
- * from this machine ("Let another of your machines run work here" or Allow…).
+ * A missing session or a stopped grant without a renewing key needs explicit
+ * setup. Changing its policy alone cannot get work running again.
  */
 export function workGrantNeedsRejoin(grant: Pick<StudioWorkGrant, "status" | "renews">): boolean {
-  return grant.status !== "active" && grant.renews === false;
+  // Older servers report the presence of a management key as "renews" even
+  // after the session expired. A duration update cannot issue a new session.
+  return grant.status === "expired" || (grant.status === "revoked" && grant.renews === false);
 }
 
 /** The status line: active until a date, revoked with its grace, or lapsed. */
@@ -284,9 +285,9 @@ export function workGrantStatus(
       .join(" · ");
   const parts = [
     grant.status === "expired"
-      ? workGrantNeedsRejoin(grant)
-        ? tx("Expired: allow it again under Let another of your machines run work here")
-        : tx("Expired: that machine must allow workers here again")
+      ? tx("Expired. Choose Allow… on {machine}’s card to review a new grant.", {
+          machine: grant.machineLabel,
+        })
       : grant.endsAt
         ? tx("Active until {time}", { time: formatTime(grant.endsAt) })
         : // An owner's limit of "until stopped" is null; an older machine sends none.
@@ -329,15 +330,10 @@ export function signInChoices(
 
 export interface WorkGrantHopStop {
   readonly label: string;
-  /** sender: where the work starts. here: this machine. onward: a further machine. blocked: not allowed. */
-  readonly kind: "sender" | "here" | "onward" | "blocked";
+  readonly kind: "sender" | "here" | "earlier" | "blocked";
 }
 
-/**
- * How far work from a machine may travel, as stops and one plain sentence.
- * The hop limit counts machines after the sender: 1 ends here, 2 lets the work
- * it starts here start work on one more machine.
- */
+/** The receiving grant limits the whole incoming route, including earlier hops. */
 export function workGrantHopPath(
   grant: Pick<StudioWorkGrant, "machineLabel" | "hopLimit">,
   tx: TranslatePhrase = englishPhrase,
@@ -346,37 +342,21 @@ export function workGrantHopPath(
   readonly text: string;
 } {
   const machine = grant.machineLabel;
-  const further = Math.max(0, grant.hopLimit - 1);
-  const sender: WorkGrantHopStop = { label: machine, kind: "sender" };
-  const here: WorkGrantHopStop = { label: tx("This machine"), kind: "here" };
-  if (further === 0)
-    return {
-      stops: [sender, here, { label: tx("Another machine"), kind: "blocked" }],
-      text: tx(
-        "Work {machine} starts here stays here: it cannot start work on another machine from this one.",
-        { machine },
-      ),
-    };
+  const direct = grant.hopLimit === 1;
   return {
     stops: [
-      sender,
-      here,
-      {
-        label:
-          further === 1 ? tx("1 more machine") : tx("{count} more machines", { count: further }),
-        kind: "onward",
-      },
+      { label: tx("Another machine"), kind: direct ? "blocked" : "earlier" },
+      { label: machine, kind: "sender" },
+      { label: tx("This machine"), kind: "here" },
     ],
-    text:
-      further === 1
-        ? tx(
-            "Work {machine} starts here may itself start work on one more machine, and no further. It can never loop back to {machine}.",
-            { machine },
-          )
-        : tx(
-            "Work {machine} starts here may itself start work on {count} more machines, and no further. It can never loop back to {machine}.",
-            { machine, count: further },
-          ),
+    text: direct
+      ? tx("Only work started on {machine} can arrive here through it. The limit is one hop.", {
+          machine,
+        })
+      : tx(
+          "Work from {machine} can arrive here directly or after one earlier hop. A return trip counts toward the two-hop limit.",
+          { machine },
+        ),
   };
 }
 
@@ -397,6 +377,23 @@ export function workGrantRoutinesNote(
       )
     : tx(
         "Off: agents on {machine} can start work here, but cannot create, change, run or delete scheduled routines on this machine. Turn it on if {machine} should set up recurring work here.",
+        { machine },
+      );
+}
+
+/** What the Messages switch does in its current position. */
+export function workGrantMessagesNote(
+  grant: Pick<StudioWorkGrant, "machineLabel" | "messageThreads">,
+  tx: TranslatePhrase = englishPhrase,
+): string {
+  const machine = grant.machineLabel;
+  return grant.messageThreads
+    ? tx(
+        "On: agents on {machine} may message and stop threads this machine started itself, in the projects and with the sign-ins it may use, except this machine's coordinator. They cannot answer a thread's open questions or run messages held in its queue. A thread that gets a message keeps its own access level, and Stop for {machine} does not end it.",
+        { machine },
+      )
+    : tx(
+        "Off: agents on {machine} can read threads on this machine, but can message or stop only the ones they started here.",
         { machine },
       );
 }

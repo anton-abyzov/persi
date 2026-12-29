@@ -1,5 +1,4 @@
 import type { EnvironmentId, PullRequestRef, ScopedThreadRef } from "@specweave-studio/contracts";
-import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { type MouseEvent, useCallback, useMemo } from "react";
 
@@ -20,7 +19,7 @@ import { openPullRequestInFront } from "./openInFront";
 import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/shell";
 
 import { useProjects, useServerConfigs } from "../state/entities";
-import { serverEnvironment } from "../state/server";
+import { useServerConfigFacts } from "../state/presentation";
 import { usePrimaryEnvironmentId } from "../state/environments";
 
 export {
@@ -131,7 +130,7 @@ export function resolvePullRequestPreviewTarget({
 
 export function usePullRequestPreviewTarget(environmentId: EnvironmentId | null, url: string) {
   const projects = useProjects();
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const serverConfig = useServerConfigFacts(environmentId);
   return useMemo(
     () =>
       resolvePullRequestPreviewTarget({
@@ -222,7 +221,7 @@ export function useOpenChangeRequestLink(
 ) => boolean {
   const navigate = useNavigate();
   const allProjects = useProjects();
-  const serverConfigs = useServerConfigs();
+  const serverConfigs = useServerConfigs({ providers: false });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   return useCallback(
     (event, targetUrl, targetThreadRef, targetEnvironmentId) => {

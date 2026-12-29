@@ -104,6 +104,10 @@ export interface ClerkOAuthTransportDependencies {
   /** The channel the window listens on for `DesktopConnectSignInState`. */
   readonly stateChannel: string;
   readonly log: (entry: ClerkOAuthLogEntry) => void;
+  /** Hands the link to another account's process when that one asked for it last. */
+  readonly routeElsewhere?: (callbackUrl: string) => boolean;
+  /** This process started or stopped waiting for a link. */
+  readonly onWaiting?: (waiting: boolean) => void;
   readonly timers?: {
     readonly set: (callback: () => void, delayMs: number) => unknown;
     readonly clear: (timer: unknown) => void;
@@ -239,6 +243,7 @@ export function installClerkOAuthTransport(
   const release = (request: WaitingRequest): boolean => {
     if (waiting !== request) return false;
     waiting = null;
+    dependencies.onWaiting?.(false);
     timers.clear(request.timer);
     return true;
   };
@@ -271,6 +276,7 @@ export function installClerkOAuthTransport(
   };
 
   const deliverCallback = (callbackUrl: string): void => {
+    if (dependencies.routeElsewhere?.(callbackUrl) === true) return;
     const request = waiting;
     if (request === null || !release(request)) {
       log({ event: "callback-ignored", request: 0, reason: "no sign-in is waiting" });
@@ -341,6 +347,7 @@ export function installClerkOAuthTransport(
         CLERK_OAUTH_CALLBACK_TIMEOUT_MS,
       );
       waiting = request;
+      dependencies.onWaiting?.(true);
       log({ event: "waiting", request: id, host });
       // Said before the browser answers: on Linux the open call can stay
       // unsettled for as long as the browser it started keeps running.

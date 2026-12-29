@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import type { DraftId } from "~/composerDraftStore";
@@ -155,7 +156,7 @@ export function DraftHeroHeadline({
     [environments],
   );
   // A machine's "No project" folder stays, as its own item; archived projects and projects
-  // a check or agent made for itself are not destinations. Percy is never offered to
+  // a check or agent made for itself are not destinations. Persi is never offered to
   // another project's draft, but a draft that already targets it keeps it as its choice.
   // Recent activity re-sorts projects; the open menu keeps its order.
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
@@ -310,7 +311,7 @@ export function DraftHeroHeadline({
             resolveProjectSettings(environmentSettings, project.id, project).settings,
             environmentConfig?.providers ?? [],
           )
-        : project.defaultModelSelection;
+        : project.defaultModelSelection && withoutLongRunningEffort(project.defaultModelSelection);
       if (defaultModelSelection) {
         setModelSelection(draftId, defaultModelSelection, {
           replaceOptions: true,

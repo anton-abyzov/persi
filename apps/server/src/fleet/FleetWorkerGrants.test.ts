@@ -25,6 +25,7 @@ import {
 import { loadOrCreateFleetProofKey, tokenProofThumbprint } from "./fleetProofKey.ts";
 import { type FleetLink, makeFleetLink } from "./fleetTransport.ts";
 import * as FleetTargets from "./FleetTargets.ts";
+import { askForWork, readWorkerAsks } from "./workerAsks.ts";
 import * as FleetWorkerGrants from "./FleetWorkerGrants.ts";
 
 const NOW = Date.parse("2026-10-12T00:00:00.000Z");
@@ -364,6 +365,45 @@ describe("FleetWorkerGrants", () => {
     }).pipe(Effect.provide(makeLayer({ machine })));
   });
 
+  it.effect("ends an ask when access is gained or renewed, never when Allow is refused", () => {
+    const base = fakeMachine({ sessionTokens: true });
+    let offline = false;
+    const machine = {
+      ...base,
+      fetcher: (async (input, init) => {
+        if (offline) throw new TypeError("offline");
+        return base.fetcher(input, init);
+      }) as typeof fetch,
+    };
+    return Effect.gen(function* () {
+      yield* setNow(NOW);
+      const grants = yield* FleetWorkerGrants.FleetWorkerGrants;
+      const { baseDir } = yield* ServerConfig.ServerConfig;
+      const ask = Effect.promise(() =>
+        askForWork(baseDir, { environmentId: target.environmentId, heldUntil: null }),
+      );
+      const asked = Effect.promise(async () => (await readWorkerAsks(baseDir)).sent.length);
+      yield* ask;
+      yield* grants.allow({ machineId: "m1", access: "auto" });
+      expect(yield* asked).toBe(0);
+
+      yield* ask;
+      yield* setNow(NOW + Duration.toMillis(Duration.days(25)));
+      offline = true;
+      // The access held before still works, but this Allow was refused.
+      expect(yield* grants.allow({ machineId: "m1", access: "full-access" })).toMatchObject({
+        status: "allowed",
+        problem: "unreachable",
+      });
+      expect(yield* asked).toBe(1);
+      offline = false;
+      yield* TestClock.adjust(Duration.seconds(61));
+      yield* grants.renewDue;
+      expect(base.renewed()).toBe(1);
+      expect(yield* asked).toBe(0);
+    }).pipe(Effect.provide(makeLayer({ machine })));
+  });
+
   it.effect("rate-limits minting to once a minute per machine", () => {
     const machine = fakeMachine();
     return Effect.gen(function* () {
@@ -430,6 +470,65 @@ describe("FleetWorkerGrants", () => {
         expect(machine.issued()).toBe(1);
         expect(machine.revokedSessions).toEqual(revokedBefore);
         expect((yield* grants.credential("m1")).accessToken).toContain(".sig");
+      }).pipe(Effect.provide(makeLayer({ machine })));
+    },
+  );
+
+  it.effect(
+    "uses only an existing credential for personal continuation, even when renewal is due",
+    () => {
+      const machine = fakeMachine({ sessionTokens: true });
+      return Effect.gen(function* () {
+        yield* setNow(NOW);
+        const grants = yield* FleetWorkerGrants.FleetWorkerGrants;
+        yield* grants.allow({ machineId: "m1", access: "auto" });
+        const existing = yield* grants.credential("m1");
+        yield* setNow(Date.parse("2026-11-07T00:00:00.000Z"));
+        expect(yield* grants.credential("m1", { currentOnly: true })).toEqual(existing);
+        yield* setNow(Date.parse(existing.expiresAt));
+        expect(
+          (yield* grants.credential("m1", { currentOnly: true }).pipe(Effect.flip)).reason,
+        ).toBe("expired");
+        expect(machine.issued()).toBe(1);
+        expect(machine.renewed()).toBe(0);
+      }).pipe(Effect.provide(makeLayer({ machine })));
+    },
+  );
+
+  it.effect(
+    "warns after a failed renewal while the grant still works and recovers on retry",
+    () => {
+      const base = fakeMachine({ sessionTokens: true });
+      let offline = false;
+      const machine = {
+        ...base,
+        fetcher: (async (input, init) => {
+          if (offline) throw new TypeError("offline");
+          return base.fetcher(input, init);
+        }) as typeof fetch,
+      };
+      return Effect.gen(function* () {
+        yield* setNow(NOW);
+        const grants = yield* FleetWorkerGrants.FleetWorkerGrants;
+        yield* grants.allow({ machineId: "m1", access: "auto" });
+        const original = yield* grants.credential("m1");
+        yield* setNow(NOW + Duration.toMillis(Duration.days(25)));
+        offline = true;
+        // A failed request for different access says nothing about the current renewal.
+        const change = yield* grants.allow({ machineId: "m1", access: "full-access" });
+        expect(change).toMatchObject({ status: "allowed", access: "auto", problem: "unreachable" });
+        yield* grants.renewDue;
+        expect(yield* grants.status("m1")).toMatchObject({
+          status: "expiring",
+          renewable: true,
+          problem: "unreachable",
+        });
+        expect(yield* grants.credential("m1")).toEqual(original);
+        offline = false;
+        yield* TestClock.adjust(Duration.seconds(61));
+        yield* grants.renewDue;
+        expect(yield* grants.status("m1")).toMatchObject({ status: "allowed", problem: null });
+        expect(base.renewed()).toBe(1);
       }).pipe(Effect.provide(makeLayer({ machine })));
     },
   );
@@ -614,7 +713,7 @@ describe("FleetWorkerGrants", () => {
   });
 });
 
-describe("FleetWorkerGrants over SpecWithCode Connect", () => {
+describe("FleetWorkerGrants over Persi", () => {
   /** A machine on both addresses with DPoP, and this server's key and bound management token. */
   const connectSetup = async () => {
     const offline = new Set<string>();

@@ -18,6 +18,12 @@ import {
   mayHoldSecret,
 } from "./finishedWorktrees.ts";
 import { onlyDependencyIgnores } from "./orphanWorktrees.ts";
+import {
+  generatedOutputDir,
+  type GeneratedOutputKind,
+  generatedOutputHoldsMedia,
+  isGeneratedInfoPlist,
+} from "./worktreeGeneratedOutput.ts";
 
 /** Maximum byte size for a known package fixture file (covers bundled wordlists). */
 const MAX_KNOWN_DEPENDENCY_FIXTURE_BYTES = 1024 * 1024;
@@ -577,8 +583,84 @@ export async function verifyRebuildableBuildOutput(
   snapshot?: Array<TreeStatEntry>,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  if (signal?.aborted) return false;
   if (!isRebuildableBuildOutputDir(relativeDir)) return false;
+  return walkBuildOutput(root, relativeDir, budget, snapshot, signal);
+}
+
+/**
+ * A generated-output folder (worktreeGeneratedOutput.ts) through the same walk;
+ * "media" when a "checked" one holds media or a test result bundle.
+ */
+export async function verifyGeneratedOutput(
+  root: string,
+  relativeDir: string,
+  budget: { remaining: number },
+  signal: AbortSignal,
+): Promise<"generated" | "media" | "blocked"> {
+  const kind = generatedOutputDir(relativeDir);
+  if (kind === null) return "blocked";
+  const found = { media: false };
+  const clean = await walkBuildOutput(root, relativeDir, budget, undefined, signal, (rel, dir) => {
+    found.media = kind === "checked" && generatedOutputHoldsMedia(relativeDir, rel, dir);
+    return !found.media;
+  });
+  return found.media ? "media" : clean ? "generated" : "blocked";
+}
+
+/**
+ * A generated-output folder that was set aside under another name before it
+ * is removed from a kept worktree (idleRebuildablePrune.ts). The walk runs on
+ * where the folder is now (`stagedDir`, relative to `root`), and media is
+ * judged by the name Git listed it under (`listedDir`), since a renamed
+ * folder no longer says what it is. Returns the snapshot of every folder
+ * walked, for the check right before removal; "media" when a "checked"
+ * folder holds media or a test result bundle; "blocked" on a secret, a
+ * nested repository, a protected folder, a link out, a special file or a
+ * walk past its budget.
+ */
+/**
+ * An installer, an archive or a document in generated output: packaging or an
+ * export made it, and making it again may need signing or the data it came from.
+ */
+const MADE_ARTIFACT =
+  /\.(dmg|pkg|msi|exe|appimage|deb|rpm|apk|aab|ipa|zip|7z|csv|xlsx|docx|pptx)$/i;
+
+export async function verifyStagedGeneratedOutput(input: {
+  readonly root: string;
+  readonly stagedDir: string;
+  readonly listedDir: string;
+  readonly kind: GeneratedOutputKind;
+  readonly budget: { remaining: number };
+  readonly signal: AbortSignal;
+}): Promise<ReadonlyArray<TreeStatEntry> | "media" | "blocked"> {
+  const found = { media: false };
+  const snapshot: Array<TreeStatEntry> = [];
+  const clean = await walkBuildOutput(
+    input.root,
+    input.stagedDir,
+    input.budget,
+    snapshot,
+    input.signal,
+    (rel, dir) => {
+      found.media =
+        input.kind === "checked" &&
+        (generatedOutputHoldsMedia(input.listedDir, rel, dir) || (!dir && MADE_ARTIFACT.test(rel)));
+      return !found.media;
+    },
+  );
+  return found.media ? "media" : clean ? snapshot : "blocked";
+}
+
+async function walkBuildOutput(
+  root: string,
+  relativeDir: string,
+  budget: { remaining: number },
+  snapshot: Array<TreeStatEntry> | undefined,
+  signal: AbortSignal | undefined,
+  /** Sees each directory and file by its path inside the walked folder; false stops the walk. */
+  visit?: (relative: string, isDirectory: boolean) => boolean,
+): Promise<boolean> {
+  if (signal?.aborted) return false;
   const normalized = relativeDir.replace(/\/$/, "");
   if (normalized === "" || NodePath.isAbsolute(normalized) || normalized.split("/").includes(".."))
     return false;
@@ -653,8 +735,10 @@ export async function verifyRebuildableBuildOutput(
             return false;
           }
         }
+        const inWalk = () => NodePath.relative(dirReal, childPath).split(NodePath.sep).join("/");
         if (isDir) {
           if (isProtectedSegment(dirent.name)) return false;
+          if (visit !== undefined && !visit(inWalk(), true)) return false;
           pending.push(childPath);
           continue;
         }
@@ -674,6 +758,7 @@ export async function verifyRebuildableBuildOutput(
         }
         if (isFile) {
           if (isBuildOutputSecretFile(dirent.name)) return false;
+          if (visit !== undefined && !visit(inWalk(), false)) return false;
           continue;
         }
         return false;
@@ -1055,10 +1140,18 @@ export async function classifyIgnored(
   entries: ReadonlyArray<string>,
   buildMaxEntries: number = BUILD_OUTPUT_WALK_MAX_ENTRIES,
   signal?: AbortSignal,
-): Promise<{ readonly other: ReadonlyArray<string>; readonly media: ReadonlyArray<MediaFile> }> {
+): Promise<{
+  readonly other: ReadonlyArray<string>;
+  readonly media: ReadonlyArray<MediaFile>;
+  /** Generated output folders holding media; present only when there is one. */
+  readonly generatedWithMedia?: ReadonlyArray<string>;
+}> {
   const activeSignal = signal ?? AbortSignal.timeout(DEFAULT_DEPENDENCY_WALK_TIMEOUT_MS);
   const other: Array<string> = [];
   const media: Array<MediaFile> = [];
+  const generatedWithMedia: Array<string> = [];
+  const done = () =>
+    generatedWithMedia.length > 0 ? { other, media, generatedWithMedia } : { other, media };
   const buildBudget = { remaining: buildMaxEntries };
   let seen = 0;
   const file = async (relative: string) => {
@@ -1084,12 +1177,13 @@ export async function classifyIgnored(
       return;
     }
     if (!normalized.includes("\\") && onlyDependencyIgnores(normalized)) return;
+    if (stat.isFile() && isGeneratedInfoPlist(normalized, entries)) return;
     other.push(base);
   };
   for (const entry of entries) {
     if (activeSignal.aborted) {
       other.push(NodePath.basename(entry.replace(/\/$/, "")) || "ignored");
-      return { other, media };
+      return done();
     }
     if (!entry.endsWith("/")) {
       await file(entry);
@@ -1107,18 +1201,24 @@ export async function classifyIgnored(
       other.push(NodePath.basename(entry.replace(/\/$/, "")));
       continue;
     }
+    if (generatedOutputDir(entry) !== null) {
+      const held = await verifyGeneratedOutput(root, entry, buildBudget, activeSignal);
+      if (held === "media") generatedWithMedia.push(entry);
+      else if (held === "blocked") other.push(NodePath.basename(entry.replace(/\/$/, "")));
+      continue;
+    }
     const pending = [entry.replace(/\/$/, "")];
     while (pending.length > 0) {
       if (activeSignal.aborted) {
         other.push(NodePath.basename(entry.replace(/\/$/, "")));
-        return { other, media };
+        return done();
       }
       const folder = pending.pop()!;
       const dirents = await NodeFSP.readdir(NodePath.join(root, folder), { withFileTypes: true });
       seen += dirents.length;
       if (seen > IGNORED_WALK_MAX_ENTRIES) {
         other.push(NodePath.basename(entry.replace(/\/$/, "")));
-        return { other, media };
+        return done();
       }
       for (const dirent of dirents) {
         const relative = `${folder}/${dirent.name}`;
@@ -1134,7 +1234,7 @@ export async function classifyIgnored(
       }
     }
   }
-  return { other, media };
+  return done();
 }
 
 /** A `.git` entry, or the HEAD, objects and refs of a bare repository. */
@@ -1175,9 +1275,16 @@ export async function findRepository(
 
 /**
  * Bytes on disk outside dependency installs, without following links; null
- * when the walk passes its entry limit or is aborted.
+ * when the walk passes its entry limit or is aborted. With `dependencies` it
+ * measures an install itself, leaving out files another hard link (a package
+ * store) also holds, since removing this link frees nothing. A copy-on-write
+ * clone (pnpm on APFS) reads as a plain file, so its blocks count in full.
  */
-export async function folderBytes(root: string, signal: AbortSignal): Promise<number | null> {
+export async function folderBytes(
+  root: string,
+  signal: AbortSignal,
+  dependencies = false,
+): Promise<number | null> {
   const pending = [root];
   let bytes = 0;
   let seen = 0;
@@ -1190,11 +1297,13 @@ export async function folderBytes(root: string, signal: AbortSignal): Promise<nu
       if (seen > SIZE_WALK_MAX_ENTRIES) return null;
       const target = NodePath.join(folder, dirent.name);
       if (dirent.isDirectory()) {
-        if (dirent.name !== "node_modules") pending.push(target);
+        if (dependencies || dirent.name !== "node_modules") pending.push(target);
         continue;
       }
       const stat = await NodeFSP.lstat(target).catch(() => null);
       if (stat === null) continue;
+      // A file hard-linked from a package store too frees nothing when this link goes.
+      if (dependencies && stat.nlink > 1) continue;
       bytes += stat.blocks > 0 ? stat.blocks * 512 : stat.size;
     }
   }

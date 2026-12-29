@@ -27,6 +27,14 @@ struct AccessRequestCopyTests {
     #expect(AccessRequestCopy.headline(agentLabel: " Claude ", subjects: []) == "Claude wants to use something on your computer")
   }
 
+  @Test func signInIsForAnotherDevice() {
+    let site = Name(kind: "sign-in", label: "app.squareup.com")
+    #expect(AccessRequestCopy.isSignIn([site]) && !AccessRequestCopy.isSignIn([Self.app]))
+    #expect(AccessRequestCopy.headline(agentLabel: "Claude", subjects: [site]) == "Claude needs you to sign in to app.squareup.com")
+    #expect(AccessRequestCopy.subjectTag(site) == "You only")
+    #expect(AccessRequestCopy.note([site]) == "You type the password yourself, in a view this phone cannot show. Open this thread in Persi on a computer to sign in.")
+  }
+
   @Test func tagIsAll() {
     #expect(AccessRequestCopy.subjectTag(Self.app) == "All")
     #expect(AccessRequestCopy.subjectTag(Self.iphone) == "All")

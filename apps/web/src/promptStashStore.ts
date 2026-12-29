@@ -7,8 +7,9 @@ import {
   PersistedComposerImageAttachment,
 } from "./composerDraftStore";
 import { createMemoryStorage, type StateStorage } from "./lib/storage";
+import { accountScopedName } from "./connection/accountNamespace";
 
-export const PROMPT_STASH_STORAGE_KEY = "studio:prompt-stash:v2";
+export const PROMPT_STASH_STORAGE_KEY = accountScopedName("studio:prompt-stash:v2");
 /**
  * v1 bucketed entries into per-provider-instance queues and stored a model
  * selection with each prompt. The stash is provider-agnostic now, so the old

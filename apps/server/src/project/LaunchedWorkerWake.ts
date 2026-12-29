@@ -23,6 +23,7 @@ import {
   type OrchestrationV2Notification,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
+  type ProjectId,
   type ThreadId,
 } from "@specweave-studio/contracts";
 import { formatStudioThreadLink } from "@specweave-studio/shared/studioThreadLinks";
@@ -37,6 +38,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { threadHasQueuedTurnStart } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ProjectCoordinatorService from "./ProjectCoordinatorService.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 export const LAUNCHED_WORKER_WAKE_PREFIX = "launched-worker-wake:";
@@ -179,9 +181,27 @@ export function launchedWorkerWake(input: {
   };
 }
 
+/**
+ * Picks the model a wake of `threadId` runs on: a coordinator's wake picks it
+ * like a person's message does, so it leaves a fallback once its saved model
+ * has room again (1997). Undefined for any other thread, which keeps its own.
+ */
+export const wakeModelPicker = Effect.suspend(() =>
+  // Read when a reactor is built, not when this module loads: the service's
+  // module reaches this one through its imports.
+  Effect.map(
+    Effect.serviceOption(ProjectCoordinatorService.ProjectCoordinatorService),
+    (coordinators) => (projectId: ProjectId, threadId: ThreadId) =>
+      Option.isSome(coordinators)
+        ? coordinators.value.nextTurnModel(projectId, threadId)
+        : Effect.succeed(undefined),
+  ),
+);
+
 export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
+  const wakeModel = yield* wakeModelPicker;
 
   /** The thread that sent `threadId`'s first message, if an agent's thread did. */
   const launcherOf = (threadId: ThreadId) =>
@@ -230,6 +250,7 @@ export const make = Effect.gen(function* () {
       const message = launchedWorkerWake({ threadId: worker.id, title: worker.title, status });
       // One wake per run: the orchestrator ignores a command id it already took.
       const id = `${LAUNCHED_WORKER_WAKE_PREFIX}${run.id}`;
+      const modelSelection = yield* wakeModel(launcher.projectId, launcher.id);
       yield* threads.sendToThread({
         projectId: launcher.projectId,
         commandId: CommandId.make(id),
@@ -238,6 +259,7 @@ export const make = Effect.gen(function* () {
         text: message.text,
         notification: message.notification,
         attachments: [],
+        ...(modelSelection === undefined ? {} : { modelSelection }),
         // Never interrupts what the launcher is doing.
         mode: "queue",
         // The orchestrator shows a server's queued agent-facing message as a notice.

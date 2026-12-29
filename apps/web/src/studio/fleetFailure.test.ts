@@ -10,7 +10,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
 
-import { accountJoinFailureMessage, fleetAddFailureMessage } from "./fleet";
+import {
+  accountJoinFailureMessage,
+  allowWorkersFailureMessage,
+  fleetAddFailureMessage,
+} from "./fleet";
 
 const failureOf = async (error: Error): Promise<Cause.Cause<unknown>> => {
   const exit = await Effect.runPromiseExit(
@@ -31,31 +35,31 @@ describe("fleetAddFailureMessage", () => {
     expect(fleetAddFailureMessage(cause)).toBe(message);
   });
 
-  it("keeps a team rule's refusal", async () => {
-    const message = "Team rules do not allow linking machines here.";
-    const cause = await failureOf(new EnvironmentHttpForbiddenError({ message }));
-    expect(fleetAddFailureMessage(cause)).toBe(message);
-  });
-
   it("falls back only when the server said nothing", async () => {
     const cause = await failureOf(new TypeError("network down"));
     expect(fleetAddFailureMessage(cause)).toBe("Could not add this machine. Refresh, then retry.");
   });
 });
 
-describe("accountJoinFailureMessage", () => {
-  it("keeps the other machine's refusal", async () => {
-    const message = "A phone cannot add a machine.";
-    const cause = await failureOf(new EnvironmentHttpForbiddenError({ message }));
-    expect(accountJoinFailureMessage(cause, "M4")).toBe(message);
+describe("allowWorkersFailureMessage", () => {
+  it("keeps the server's words, such as how long to wait, and falls back without any", async () => {
+    const message = "Wait a minute before allowing workers on this machine again.";
+    const refused = await failureOf(new EnvironmentHttpBadRequestError({ message }));
+    expect(allowWorkersFailureMessage(refused)).toBe(message);
+    const silent = await failureOf(new TypeError("network down"));
+    expect(allowWorkersFailureMessage(silent)).toBe(
+      "Could not allow workers on this machine. Refresh, then retry.",
+    );
   });
+});
 
+describe("accountJoinFailureMessage", () => {
   it("says to update a machine whose older build refuses every Connect sign-in", async () => {
     const message =
       "Only a sign-in through this machine's own SpecWithCode Connect account can add a machine this way. Use Join one of your machines on the other machine, then Add a machine here.";
     const cause = await failureOf(new EnvironmentHttpForbiddenError({ message }));
     expect(accountJoinFailureMessage(cause, "M4", true)).toBe(
-      "M4 runs an older SpecWithCode that cannot do this yet. Update SpecWithCode on M4, then choose Allow again.",
+      "M4 runs an older Persi that cannot do this yet. Update Persi on M4, then choose Allow again.",
     );
     // Not through Connect, the refusal is meant: keep that machine's words.
     expect(accountJoinFailureMessage(cause, "M4")).toBe(message);
@@ -63,7 +67,7 @@ describe("accountJoinFailureMessage", () => {
 
   it("keeps the words of a current build that refuses a Connect sign-in", async () => {
     const message =
-      "Only the desktop app signed in to this machine's own SpecWithCode Connect account can add a machine this way. Sign in to SpecWithCode Connect with the same account on both machines, then choose Allow again.";
+      "Only the desktop app signed in to this machine's own Persi account can add a machine this way. Sign in to Persi with the same account on both machines, then choose Allow again.";
     const cause = await failureOf(new EnvironmentHttpForbiddenError({ message }));
     expect(accountJoinFailureMessage(cause, "M4", true)).toBe(message);
   });

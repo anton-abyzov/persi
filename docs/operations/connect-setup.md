@@ -1,17 +1,17 @@
-# SpecWithCode Connect setup
+# Persi setup
 
-Deployment and client configuration for SpecWithCode Connect. The [architecture note](../internals/studio-connect.md)
+Deployment and client configuration for Persi. The [architecture note](../internals/studio-connect.md)
 explains the trust boundaries; the [relay README](../../infra/relay/README.md#deployment) owns relay
 provisioning instructions. To launch the hosted service on spec-weave.com, follow
 [connect-launch.md](./connect-launch.md).
 
 ## Public application configuration
 
-SpecWithCode Connect is disabled in a fresh clone, and the repository configures no hosted deployment
+Persi remote access is disabled in a fresh clone, and the repository configures no hosted deployment
 to build against. Every value in the repository-root `.env.example` is empty, so
 `cp .env.example .env` builds the same app as a checkout with no `.env`.
 
-To run SpecWithCode Connect against a Clerk instance and relay you operate, set these values in the
+To run Persi against a Clerk instance and relay you operate, set these values in the
 repository-root `.env` or `.env.local`:
 
 ```dotenv
@@ -35,7 +35,7 @@ that check it:
 
 `vp run dev` loads the root `.env` and `.env.local` into the environment it starts the server and
 web client with, so both lines can go there during development. Any other value, or none, leaves
-SpecWithCode Connect off and direct private pairing working.
+Persi off and direct private pairing working.
 
 Client and bundled-server builds embed the public values, so set them before building.
 EAS preview and production environments need the publishable key, JWT template name, and relay URL.
@@ -53,7 +53,7 @@ depend on. The stack's `PublishClientConfig` action writes the resulting relay U
 
 In Clerk's OAuth applications settings:
 
-1. Create a public OAuth application for the SpecWithCode CLI, using authorization-code exchange with PKCE.
+1. Create a public OAuth application for the Persi CLI, using authorization-code exchange with PKCE.
 2. Allow the redirect URI `http://127.0.0.1:34338/callback`.
 3. Enable the `openid`, `profile`, `email`, and `offline_access` scopes.
 4. Enable **Device authorization grant** on the application. Headless and SSH authorization use
@@ -71,9 +71,8 @@ Create a Clerk JWT template named `studio-relay` with claims:
 ```
 
 Set `STUDIO_CLERK_JWT_TEMPLATE=studio-relay` for clients and
-`CLERK_JWT_AUDIENCE=studio-code-relay` for the relay. The production relay deployment environment
-also defines `CLERK_JWT_TEMPLATE`. The audience stays the same across relay stages; the relay
-URL selects the deployment.
+`CLERK_JWT_AUDIENCE=studio-code-relay` for the relay. The audience stays the same across relay
+stages; the relay URL selects the deployment.
 
 ## Desktop OAuth redirects
 
@@ -121,7 +120,7 @@ For a production macOS app with bundle ID `com.specweave.studio`:
    This setting also configures Electron/macOS passkeys.
 4. Check `https://<frontend-api>/.well-known/apple-app-site-association`. Its
    `webcredentials.apps` must include `<TEAM_ID>.com.specweave.studio`.
-5. Configure signing as described in the [release runbook](./release.md#2-apple-signing--notarization-setup-macos).
+5. Configure signing as described in the [release runbook](./release.md#signing).
 
 Local signed builds additionally use:
 
@@ -143,15 +142,15 @@ actual web and server ports. For example, with the default ports:
 ```sh
 VITE_DEV_SERVER_URL=http://127.0.0.1:5733 \
 STUDIO_PORT=13773 \
-  "/Applications/SpecWithCode.app/Contents/MacOS/SpecWithCode"
+  "/Applications/Persi.app/Contents/MacOS/Persi"
 ```
 
 Rebuild the signed app after native dependency, main-process, preload, entitlement, provisioning,
 or signing changes. Renderer edits can reuse it. Verify the installed bundle before testing:
 
 ```sh
-codesign --verify --deep --strict "/Applications/SpecWithCode.app"
-codesign -d --entitlements :- "/Applications/SpecWithCode.app"
+codesign --verify --deep --strict "/Applications/Persi.app"
+codesign -d --entitlements :- "/Applications/Persi.app"
 ```
 
 ## Restricting sign-ups

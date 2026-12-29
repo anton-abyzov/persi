@@ -12,7 +12,8 @@
 //
 // --app   Windows: %LOCALAPPDATA%\Programs\SpecWithCode\SpecWithCode.exe
 //         Linux:   /opt/SpecWithCode/specweave-studio-desktop (or an extracted AppImage binary)
-//         macOS:   /Applications/SpecWithCode.app/Contents/MacOS/SpecWithCode
+//         macOS:   /Applications/Persi.app/Contents/MacOS/Persi (SpecWithCode.app/Contents/MacOS/SpecWithCode
+//                  before the rename)
 // --out   Directory for results.json, screenshots and logs.
 //
 // Needs playwright-core (resolved from apps/server/node_modules) and its
@@ -534,11 +535,11 @@ const main = async () => {
     await page.goto(pairUrl, { waitUntil: "domcontentloaded", timeout: TIMEOUT_MS });
     const nav = page.getByRole("navigation", { name: "Projects and chats" });
     // First-run setup, on each step's neutral action (scripts/studio-verify/first-run-walk.mjs).
-    const ready = () => nav.isVisible().catch(() => false);
+    // This home is always new. The sidebar can mount before setup opens over it.
     try {
       wizardSteps.push(
         ...(await walkFirstRun(page, {
-          until: ready,
+          requireSetup: true,
           appearTimeoutMs: TIMEOUT_MS,
           timeoutMs: TIMEOUT_MS,
         })),
@@ -814,7 +815,7 @@ const main = async () => {
     const sidebar = page.getByRole("navigation", { name: "Projects and chats" });
     const projectLink = sidebar.getByRole("link", { name: PROJECT_TITLE }).first();
     // A project in a temporary folder (/tmp on Linux) counts as made by checks, so the
-    // sidebar leaves it out; Settings > Archive lists it. Open it from there, the way a
+    // sidebar leaves it out; Settings > Projects > Archive lists it. Open it from there, the way a
     // person would, when the sidebar does not show it.
     const listed = await projectLink
       .waitFor({ state: "visible", timeout: 30_000 })

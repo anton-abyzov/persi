@@ -10,6 +10,8 @@ import type { ClientSettings } from "@specweave-studio/contracts/settings";
 import { ArrowUpIcon, PlusIcon } from "lucide-react";
 import { useRef, useSyncExternalStore, type ReactNode } from "react";
 
+import { shelterFromSnow } from "../../mods/scenes/snowShelter";
+import { WinterComposerTrim } from "../../mods/scenes/WinterScene";
 import { composerSendButtonLabel, composerSubmissionIntentForKey } from "../../composer-logic";
 import { parseAwayAppCommand, parseComposerAppCommand } from "../../studio/composerAppCommands";
 import { openComposerAppDialog } from "../../studio/useComposerAppCommands";
@@ -30,6 +32,7 @@ import { useEnvironment, usePrimaryEnvironmentId } from "../../state/environment
 import { machineColorProps, useMachineIdentity } from "../../studio/machineIdentity";
 import { DRAFT_SENT_ELSEWHERE_MESSAGE } from "../../lib/durableComposerDraftBindings";
 import type { ComposerSubmitOutcome } from "../../lib/heldSend";
+import { outgoingText } from "../../lib/sendIdentity";
 import { composerFailureText } from "../../lib/transientSendRetry";
 import { useCoordinatorHeldSend } from "./useCoordinatorHeldSend";
 
@@ -94,12 +97,16 @@ export async function submitCoordinatorDraft(input: {
     if (after.promptRevision !== promptRevision || after.attachments !== images) return "skipped";
     const attachments = await attached.prepare(images);
     release = attached.hold(images);
+    // Whitespace after the message is not part of it: the same words with one more
+    // space are the same message, to the host and to a retry.
     const sent = await onSend(
-      input.resolveText?.(text) ?? text,
+      outgoingText(input.resolveText?.(text) ?? text),
       attachments.length ? attachments : undefined,
     );
     release();
-    composer.clearSentPrompt(promptRevision);
+    // The box stays open for the next message while this runs. The sent text leaves
+    // even when a key landed after it, or the next press would send it again.
+    composer.clearSentPrompt(promptRevision, text);
     attached.clearSent(images, { keepUploads: sent?.keepUploads === true });
     return "sent";
   } catch (e) {
@@ -284,6 +291,7 @@ function CoordinatorComposerForm(props: {
   };
   return (
     <form
+      ref={shelterFromSnow}
       className="project-composer sws-composer"
       data-send-held={heldSend.held ? "" : undefined}
       onSubmit={(e) => {
@@ -295,6 +303,11 @@ function CoordinatorComposerForm(props: {
       <CoordinatorAttachmentNotice problem={attached.problem} onDismiss={attached.dismissProblem} />
       {props.notices}
       {props.question}
+      {preparing ? (
+        <p className="project-muted" role="status" data-composer-sending="">
+          Sending…
+        </p>
+      ) : null}
       <div
         className={machine ? "sws-composer-card machine-composer" : "sws-composer-card"}
         {...machineColorProps(machine)}
@@ -396,6 +409,7 @@ function CoordinatorComposerForm(props: {
             <span className="sr-only">{sending || preparing ? "Sending…" : "Send"}</span>
           </button>
         </Tip>
+        <WinterComposerTrim />
       </div>
       <div className="sws-composer-foot" data-model-fallback={props.modelFallback ? "" : undefined}>
         <span className="sws-composer-meta">

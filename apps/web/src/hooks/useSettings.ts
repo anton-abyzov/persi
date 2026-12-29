@@ -17,8 +17,8 @@ import {
   requiredScopesForServerSettingsPatch,
   type EnvironmentId,
   type ProviderInstanceMutation,
-  ServerSettings,
-  type ServerSettingsPatch,
+  type ServerSettings,
+  ServerSettingsPatch,
   sessionGrantsScope,
 } from "@specweave-studio/contracts";
 import {
@@ -204,9 +204,10 @@ const CLIENT_SETTINGS_LOCK = "specwithcode:client-settings";
  * them as stored, so a window or tab holding an older copy never puts back a
  * request another one queued or cancelled.
  */
-const STORED_OWNED_KEYS = ["pendingModelReplacements"] as const satisfies ReadonlyArray<
-  keyof ClientSettings
->;
+const STORED_OWNED_KEYS = [
+  "pendingModelReplacements",
+  "machineSetupSnapshots",
+] as const satisfies ReadonlyArray<keyof ClientSettings>;
 
 function storedOwned(stored: Partial<ClientSettings>): Partial<ClientSettings> {
   const owned: Record<string, unknown> = {};
@@ -341,6 +342,21 @@ export async function readStoredClientSetting<K extends keyof ClientSettings>(
 }
 
 /**
+ * Read one client setting directly from persistence without falling back to
+ * this window's optimistic snapshot. Returns null when storage is unreadable
+ * or omits `key`.
+ */
+export async function readPersistedClientSetting<K extends keyof ClientSettings>(
+  key: K,
+): Promise<ClientSettings[K] | null> {
+  const stored = await ensureLocalApi()
+    .persistence.getClientSettings()
+    .catch(() => null);
+  if (stored === null || stored[key] === undefined) return null;
+  return stored[key] as ClientSettings[K];
+}
+
+/**
  * Change one client setting from its value as stored, not this window's copy,
  * and write it into the settings as stored: desktop windows and browser tabs
  * share one store, so a change another one saved a moment ago is never
@@ -376,7 +392,9 @@ export function updateStoredClientSetting<K extends keyof ClientSettings>(
 
 // ── Key sets for routing patches ─────────────────────────────────────
 
-const SERVER_SETTINGS_KEYS = new Set<string>(Struct.keys(ServerSettings.fields));
+// The write schema includes operations such as projectSettingsOverrideChanges
+// that never appear in a settings snapshot.
+const SERVER_SETTINGS_KEYS = new Set<string>(Struct.keys(ServerSettingsPatch.fields));
 
 function splitPatch(patch: UnifiedSettingsPatch): {
   serverPatch: ServerSettingsPatch;
@@ -510,7 +528,7 @@ export function useEnvironmentIdentificationMode(): EnvironmentIdentificationMod
 }
 
 /**
- * Whether the legacy sidebar (Settings → General → Legacy features) replaces
+ * Whether the legacy sidebar (Settings → App → General → Legacy features) replaces
  * the default one.
  *
  * Held at the default sidebar until client settings hydrate: the pre-hydration
@@ -532,17 +550,20 @@ export function useInboxSidebarEnabled(): boolean {
 }
 
 /**
- * Whether the personal assistant (Percy) is shown (Settings → General → Personal
+ * Whether the personal assistant (Persi) is shown (Settings → Persi → Personal
  * assistant). Saved per machine on the primary server and on by default; while
  * off, its sidebar rows, setup offers and pages are hidden, and nothing is deleted.
  * Stays off until the primary's saved value arrives, and where primary settings
  * have nowhere to live, so a machine that turned it off never sees it flash in.
  */
+/** Whether a machine's config arrived, for a reader that needs nothing else from it. */
+const isLoaded = (config: unknown): boolean => config !== null;
+
 export function useAideEnabled(): boolean {
   const aideEnabled = usePrimarySettings((settings) => settings.aideEnabled);
-  const config = useAtomValue(primaryServerConfigAtom);
+  const loaded = useAtomValue(primaryServerConfigAtom, isLoaded);
   const available = usePrimarySettingsAvailable();
-  return available && config !== null && aideEnabled;
+  return available && loaded && aideEnabled;
 }
 
 /**
@@ -551,9 +572,9 @@ export function useAideEnabled(): boolean {
  * so nothing should be sent away for it.
  */
 export function useAideSettingSettled(): boolean {
-  const config = useAtomValue(primaryServerConfigAtom);
+  const loaded = useAtomValue(primaryServerConfigAtom, isLoaded);
   const available = usePrimarySettingsAvailable();
-  return !available || config !== null;
+  return !available || loaded;
 }
 
 /** Read current settings for one environment, merged with client-local preferences. */
@@ -613,13 +634,13 @@ export const PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE =
  * to go. Desktop and server-served web always have one.
  */
 export function usePrimarySettingsAvailable(): boolean {
-  const primaryEnvironment = usePrimaryEnvironment();
+  const primaryEnvironment = usePrimaryEnvironment({ providers: false });
   return primaryEnvironment !== null || !isHostedStaticApp();
 }
 
 /** Connected sync targets, excluding grants already known to forbid settings writes. */
 function useSharedSettingsSyncTargetIds(includePending = false): ReadonlyArray<EnvironmentId> {
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   const writableTargetsAtom = useMemo(
     () =>
       Atom.make((get) =>
@@ -658,7 +679,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
     serverEnvironment.updateSettings,
     "server settings update",
   );
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   const sharedSettingsSyncTargetIds = useSharedSettingsSyncTargetIds(true);
   const updateSettings = useCallback(
     (patch: UnifiedSettingsPatch) => {
@@ -757,7 +778,9 @@ export function useUpdateEnvironmentSettings(environmentId: EnvironmentId) {
 }
 
 export function useUpdatePrimarySettings() {
-  return useUpdateSettingsTarget(usePrimaryEnvironment()?.environmentId ?? null);
+  return useUpdateSettingsTarget(
+    usePrimaryEnvironment({ providers: false })?.environmentId ?? null,
+  );
 }
 
 export function useUpdateClientSettings() {

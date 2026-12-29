@@ -9,7 +9,13 @@
  *
  * @module storageCleanupTriggers
  */
-import type { OrchestrationV2DomainEvent, ServerSettings } from "@specweave-studio/contracts";
+import type {
+  OrchestrationV2DomainEvent,
+  ProjectId,
+  ServerSettings,
+  WorktreeCleanupRules,
+} from "@specweave-studio/contracts";
+import * as Equal from "effect/Equal";
 
 import { anyWorktreePolicy } from "./worktreeCleanupRules.ts";
 
@@ -157,4 +163,29 @@ export class LowDiskBackoff {
     this.waitMs = 0;
     this.notBefore = Number.NEGATIVE_INFINITY;
   }
+}
+
+const worktreeCleanupEnabled = (rules: WorktreeCleanupRules) =>
+  rules.worktreeAfterDays !== null ||
+  rules.worktreeOnMerge ||
+  rules.worktreeOnDelete ||
+  rules.worktreeUnchanged;
+
+/** Whether any switched-on rule can remove a chat's worktree, so a sweep has that work to do. */
+export const worktreeRulesOn = (settings: ServerSettings) =>
+  settings.storageCleanup.removeResolvedWorktrees ||
+  anyWorktreePolicy(settings, worktreeCleanupEnabled);
+
+export function sameProjectWorktreePolicies(left: ServerSettings, right: ServerSettings): boolean {
+  return [
+    ...new Set([
+      ...Object.keys(left.projectSettingsOverrides),
+      ...Object.keys(right.projectSettingsOverrides),
+    ]),
+  ].every((projectId) =>
+    Equal.equals(
+      left.projectSettingsOverrides[projectId as ProjectId]?.worktreeCleanup,
+      right.projectSettingsOverrides[projectId as ProjectId]?.worktreeCleanup,
+    ),
+  );
 }

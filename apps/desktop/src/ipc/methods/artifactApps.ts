@@ -12,9 +12,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { isExtraAccount } from "../../accounts/accountRole.ts";
 import * as ArtifactAppInstaller from "../../artifactApps/ArtifactAppInstaller.ts";
 import * as ArtifactAppPowerService from "../../artifactApps/ArtifactAppPowerService.ts";
 import * as ArtifactAppRecords from "../../artifactApps/ArtifactAppRecords.ts";
+import { artifactAppInstallRequest } from "../../artifactApps/ArtifactAppSource.ts";
 import * as ArtifactAppWindows from "../../artifactApps/ArtifactAppWindows.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";
@@ -25,6 +27,12 @@ export const installArtifactApp = DesktopIpc.makeIpcMethod({
   payload: DesktopArtifactAppInstallInputSchema,
   result: DesktopArtifactAppInstallResultSchema,
   handler: Effect.fn("desktop.ipc.artifactApps.install")(function* (input, event) {
+    if (isExtraAccount) {
+      return {
+        status: "failed" as const,
+        message: "Pages install from the first account you added to Persi. Switch to it first.",
+      };
+    }
     const installer = yield* ArtifactAppInstaller.ArtifactAppInstaller;
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     // The confirmation attaches to the window that asked.
@@ -32,7 +40,10 @@ export const installArtifactApp = DesktopIpc.makeIpcMethod({
       event === undefined
         ? Option.none()
         : yield* electronWindow.appWindowForWebContents(event.sender.id);
-    return yield* installer.install(input, { owner });
+    // A file app's path is checked and its ids are set here, whatever the window sent.
+    const request = artifactAppInstallRequest(input);
+    if (!request.ok) return { status: "failed" as const, message: request.message };
+    return yield* installer.install(request.input, { owner });
   }),
 });
 

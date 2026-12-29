@@ -8,13 +8,14 @@
  */
 import {
   DEFAULT_MODEL_TRACKS,
+  isComplexTrackEmpty,
   type ModelLanes,
   type ModelSelection,
   type ProviderInstanceId,
   type ServerProvider,
 } from "@specweave-studio/contracts";
 import { isSameModel } from "./modelIdentity.ts";
-import { fallbackSelectionKey, modelFamily } from "./modelTiers.ts";
+import { fallbackSelectionKey, laneEntryCovers, modelFamily } from "./modelTiers.ts";
 import {
   type ContextFitRequirement,
   type ExcludedFallbackModel,
@@ -181,6 +182,8 @@ export function reviewOnlyModel(
   const onReviewTrack = reviewTrackLine(rule);
   const builtInLines = new Set<string>();
   const lane = (saved: ReadonlyArray<ModelSelection> | undefined, track: "daily" | "complex") => {
+    // A Complex track emptied by choice has no models: its built-in ones are not regular work.
+    if (track === "complex" && isComplexTrackEmpty(rule.modelLanes)) return [];
     if (saved !== undefined && saved.length > 0) {
       // An entry saved from a built-in row follows its family, so it counts by its line too.
       for (const entry of saved)
@@ -191,17 +194,18 @@ export function reviewOnlyModel(
     for (const entry of DEFAULT_MODEL_TRACKS[track]) builtInLines.add(modelLine(entry.model));
     return [];
   };
-  const legacy = rule.threadModelMode === "tracks"
-    ? []
-    : [
-        ...(rule.providerLimitFallbackModels ?? []),
-        rule.providerLimitFallbackModelSelection,
-        rule.defaultModelSelection,
-      ];
+  const legacy =
+    rule.threadModelMode === "tracks"
+      ? []
+      : [
+          ...(rule.providerLimitFallbackModels ?? []),
+          rule.providerLimitFallbackModelSelection,
+          rule.defaultModelSelection,
+        ];
   const regular = [
     ...lane(rule.modelLanes?.routine, "daily"),
     ...lane(rule.modelLanes?.complex, "complex"),
-    ...legacy.flatMap((entry) => entry == null ? [] : [entry.model]),
+    ...legacy.flatMap((entry) => (entry == null ? [] : [entry.model])),
   ];
   return ({ model }) => {
     const line = modelLine(model);
@@ -211,4 +215,26 @@ export function reviewOnlyModel(
       !regular.some((named) => isSameModel({ slug: named }, { slug: model }))
     );
   };
+}
+
+/**
+ * Whether `model` is on the Complex track and not on Daily (the person's
+ * tracks, else the built-in ones): Claude Fable 5.2 next to a Daily list that
+ * starts with Opus 5.5. A project coordinator routes and tracks work, so its
+ * automatic fallback never lands on such a model; a person may still pick it.
+ */
+export function complexOnlyModel(
+  rule: Pick<RegularTrackRule, "modelLanes">,
+): (selection: Pick<ModelSelection, "model">) => boolean {
+  const saved = (entries: ReadonlyArray<ModelSelection> | undefined) =>
+    entries !== undefined && entries.length > 0 ? entries : null;
+  const complex = isComplexTrackEmpty(rule.modelLanes)
+    ? []
+    : (saved(rule.modelLanes?.complex) ?? DEFAULT_MODEL_TRACKS.complex);
+  const daily = saved(rule.modelLanes?.routine) ?? DEFAULT_MODEL_TRACKS.daily;
+  // A track entry stands for newer releases of its family too, as in
+  // `tierOfModel`: Fable 5.3 is Complex-only next to a Fable 5.2 entry (1997).
+  const lists = (entries: ReadonlyArray<Pick<ModelSelection, "model">>, model: string) =>
+    entries.some((entry) => laneEntryCovers(entry.model, model));
+  return ({ model }) => lists(complex, model) && !lists(daily, model);
 }

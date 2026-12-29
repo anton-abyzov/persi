@@ -349,6 +349,7 @@ import {
   COORDINATOR_MESSAGE_REPORT_PATH,
   type CoordinatorMessageBody,
   type EnvironmentId,
+  RunId,
   type ThreadId,
   coordinatorMessageDedupeKey,
   orchestrationV2RunStartMessageId,
@@ -552,16 +553,25 @@ export const layer = Layer.effect(
             new CoordinatorMessageOutboxError({ message: "The destination is no longer linked." }),
           );
         const rows = yield* store.all;
+        // Only an unresolved wake needs the message that started this run.
+        const pendingWake = rows.some(
+          (row) =>
+            row.direction === "incoming" &&
+            row.projectId === input.projectId &&
+            row.wakePending?.threadId === input.threadId,
+        );
         const runStart =
-          threads === undefined
+          !pendingWake || threads === undefined
             ? undefined
-            : yield* threads.getThreadProjection(input.threadId).pipe(
-                Effect.map((projection) => {
-                  const run = projection.runs.find((each) => each.id === input.runId);
-                  return run === undefined ? undefined : orchestrationV2RunStartMessageId(run);
-                }),
-                Effect.orElseSucceed(() => undefined),
-              );
+            : yield* threads
+                .getThreadRecords(input.threadId, ["runs"], { runIds: [RunId.make(input.runId)] })
+                .pipe(
+                  Effect.map((projection) => {
+                    const run = projection.runs.find((each) => each.id === input.runId);
+                    return run === undefined ? undefined : orchestrationV2RunStartMessageId(run);
+                  }),
+                  Effect.orElseSucceed(() => undefined),
+                );
         // Every message that woke this run, from any machine: a woken turn only answers.
         const wakes = rows.filter(
           (row) =>

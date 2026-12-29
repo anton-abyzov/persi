@@ -98,8 +98,22 @@ export interface ProviderInstance {
   readonly snapshot: ServerProviderShape;
   readonly snapshotForCwd?: (
     cwd: string,
+    /** `untrustedCheckout`: the folder's project does not trust its agent settings. */
+    options?: { readonly untrustedCheckout?: boolean },
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;
   readonly refreshModels?: () => Effect.Effect<void, ProviderDriverError>;
+  /**
+   * Read the account's usage again when a person or the picker asks for a
+   * fresh reading and the provider only reports usage from a live agent.
+   * Implementations throttle themselves and never fail.
+   */
+  readonly refreshUsage?: Effect.Effect<void>;
+  /**
+   * Start a usage read nobody asked for, when a view opens and the provider's
+   * reading is missing or old. Returns at once; the read runs in the
+   * background, throttles itself, costs no model call and never fails.
+   */
+  readonly readStaleUsage?: Effect.Effect<void>;
   /** Invalidate Studio-owned discovery caches before an explicit provider refresh. */
   readonly invalidateCaches?: Effect.Effect<void>;
   /**
@@ -124,26 +138,32 @@ export interface ProviderInstance {
   readonly textGeneration: TextGeneration["Service"];
   readonly auth?: ProviderAuthController;
   readonly acpSessionManagement?: {
+    // `untrustedCheckout`: the person does not trust the checkout at `cwd`.
     readonly listSessions: (input: {
       readonly cwd: string;
       readonly cursor?: string;
+      readonly untrustedCheckout?: boolean;
     }) => Effect.Effect<AcpRegistryListSessionsResult, AcpRegistryOperationError>;
     readonly logout: (cwd: string) => Effect.Effect<void, AcpRegistryOperationError>;
     readonly deleteSession: (input: {
       readonly cwd: string;
       readonly sessionId: string;
+      readonly untrustedCheckout?: boolean;
     }) => Effect.Effect<void, AcpRegistryOperationError>;
     readonly listProviders: (
       cwd: string,
+      options?: { readonly untrustedCheckout?: boolean },
     ) => Effect.Effect<AcpRegistryListProvidersResult, AcpRegistryOperationError>;
     readonly setProvider: (
       input: Omit<AcpRegistrySetProviderInput, "instanceId" | "projectId"> & {
         readonly cwd: string;
+        readonly untrustedCheckout?: boolean;
       },
     ) => Effect.Effect<void, AcpRegistryOperationError>;
     readonly disableProvider: (input: {
       readonly cwd: string;
       readonly providerId: string;
+      readonly untrustedCheckout?: boolean;
     }) => Effect.Effect<void, AcpRegistryOperationError>;
   };
 }

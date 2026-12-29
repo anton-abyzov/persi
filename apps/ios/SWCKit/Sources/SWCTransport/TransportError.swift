@@ -26,7 +26,7 @@ public enum TransportError: Error, Sendable, Hashable {
   case http(status: Int, code: String?)
   /// A 2xx answer the app could not read.
   case invalidResponse(String)
-  /// SpecWithCode Connect could not hand out access to the machine.
+  /// Persi could not hand out access to the machine.
   case connect(ConnectError)
   /// The machine's Team rules refuse this phone or route. Nothing was revoked,
   /// so the app keeps trying and connects again once the rule is removed.
@@ -51,19 +51,19 @@ extension TransportError: LocalizedError {
     case .invalidAddress:
       "That computer address is not valid."
     case .unreachable:
-      "The computer could not be reached. Check that it is awake and on the same network or tailnet."
+      "The computer could not be reached. Check that it is awake and Persi is running on it. Persi keeps trying."
     case .timedOut:
       "The computer took too long to answer."
     case .closed:
       "The connection to the computer closed."
     case .needsRepair:
-      "This computer no longer accepts the app's sign-in. Pair it again."
+      "This computer no longer accepts the app's sign-in. Connect it again."
     case .pairingCodeRejected:
-      "That pairing code expired or was already used. Create a new one on your computer."
+      "That QR code or link expired or was already used. Show a new one on your computer."
     case let .appTooOld(descriptor):
-      "\(descriptor.label) runs a newer SpecWithCode. Update the app to connect."
+      "\(descriptor.label) runs a newer Persi. Update the app to connect."
     case let .serverTooOld(descriptor):
-      "Update SpecWithCode on \(descriptor.label) to connect."
+      "Update Persi on \(descriptor.label) to connect."
     case .environmentMismatch:
       "That address belongs to a different computer."
     case .upgradeFailed:

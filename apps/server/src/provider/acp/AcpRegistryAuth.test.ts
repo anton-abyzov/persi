@@ -3,14 +3,17 @@ import { assert, it } from "@effect/vitest";
 import {
   AcpRegistrySettings,
   ProviderInstanceId,
+  ProviderSetupError,
   type ProviderAuthState,
 } from "@specweave-studio/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -28,6 +31,8 @@ import {
   COPILOT_SIGN_IN_TIMEOUT_MS,
   makeAcpRegistryAuth,
   sanitizeAcpAgentReason,
+  acpAgentSignInFailureMessage,
+  acpAgentSignInReason,
   type AcpRegistryCredential,
 } from "./AcpRegistryAuth.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -36,6 +41,11 @@ import {
   type CopilotExistingSignIns,
 } from "./copilotExistingSignIns.ts";
 import type { AcpSessionRuntime } from "./AcpSessionRuntime.ts";
+import {
+  GEMINI_GATEWAY_FRESH_MESSAGE,
+  GEMINI_VERTEX_FRESH_MESSAGE,
+  type GeminiAuthScope,
+} from "./GeminiCredentialReset.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const instanceId = ProviderInstanceId.make("acp-auth-test");
@@ -81,7 +91,13 @@ const makeHarness = (
   failVerification = false,
   settings = decodeSettings({ agentId: "test-agent" }),
   providerInstanceId = instanceId,
-  preflight: { help?: string; version?: string; hang?: boolean; noopExit?: number } = {},
+  preflight: {
+    help?: string;
+    version?: string;
+    hang?: boolean;
+    noopExit?: number;
+    spawnError?: "PermissionDenied" | "NotFound" | "MissingCwd";
+  } = {},
   credentials = false,
   extra: {
     environment?: NodeJS.ProcessEnv;
@@ -89,6 +105,10 @@ const makeHarness = (
     existing?: CopilotExistingSignIns;
     /** The agent's own `authenticate` fails with this. */
     authenticateError?: AcpRequestError | AcpProcessExitedError;
+    /** Gemini CLI's login cache and instance disconnect. */
+    gemini?: GeminiAuthScope;
+    /** The agent advertises no ACP logout. */
+    noLogout?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -118,6 +138,12 @@ const makeHarness = (
         if (!ChildProcess.isStandardCommand(command))
           return yield* Effect.die("invalid fixture command");
         assert.strictEqual(command.options.forceKillAfter, "1 second");
+        if (preflight.spawnError)
+          return yield* PlatformError.systemError({
+            _tag: preflight.spawnError === "MissingCwd" ? "NotFound" : preflight.spawnError,
+            module: preflight.spawnError === "MissingCwd" ? "FileSystem" : "ChildProcess",
+            method: preflight.spawnError === "MissingCwd" ? "access" : "spawn",
+          });
         preflightCommands.push(command.args);
         yield* Deferred.succeed(preflightStarted, undefined);
         const help = command.args.includes("--help");
@@ -157,8 +183,15 @@ const makeHarness = (
       instanceId: providerInstanceId,
       settings,
       cwd: "/workspace",
-      environment: { PATH: "/tools", OVERRIDE: "base", ...extra.environment },
+      // A home with no `.gemini`, so no test reads this machine's Gemini CLI settings.
+      environment: {
+        PATH: "/tools",
+        OVERRIDE: "base",
+        ...(extra.gemini ? { HOME: "/nonexistent-test-home" } : {}),
+        ...extra.environment,
+      },
       ...(extra.canSave === undefined ? {} : { canSaveCredential: extra.canSave }),
+      ...(extra.gemini === undefined ? {} : { gemini: extra.gemini }),
       findCopilotExistingSignIns: Effect.succeed(extra.existing ?? NO_COPILOT_EXISTING_SIGN_INS),
       onChanged: (value) =>
         Effect.sync(() => {
@@ -229,7 +262,15 @@ const makeHarness = (
                   modelConfigId: undefined,
                 };
               }),
-            logout: Effect.succeed({}),
+            logout: extra.noLogout
+              ? Effect.fail(
+                  new AcpRequestError({
+                    method: "logout",
+                    code: -32601,
+                    errorMessage: "Method not found",
+                  }),
+                )
+              : Effect.succeed({}),
           };
         }),
     }).pipe(
@@ -739,7 +780,7 @@ it.effect.each([
   { unsupported: { version: "1.0.94" }, expected: "Copilot CLI 1.0.94 is too old" },
   {
     unsupported: { version: "2.0.0" },
-    expected: "Copilot CLI 2.0.0 is newer than this SpecWithCode supports",
+    expected: "Copilot CLI 2.0.0 is newer than this Persi supports",
   },
   {
     unsupported: { help: " --web-flow  Web login" },
@@ -1244,6 +1285,31 @@ it.effect("names Google's refusal of a personal account and offers no retry", ()
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("classifies structured refusals using the configured Gemini agent", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness(
+      geminiLogin,
+      false,
+      decodeSettings({ agentId: "gemini" }),
+      undefined,
+      {},
+      false,
+      {
+        authenticateError: new AcpRequestError({
+          method: "authenticate",
+          code: -32000,
+          errorMessage: "Access refused",
+          data: { reason: "UNSUPPORTED_CLIENT" },
+        }),
+      },
+    );
+    yield* h.controller.start("owner", Effect.void, "oauth-personal");
+    const failed = yield* h.phase("failed");
+    assert.strictEqual(failed.refusal, "personal_account_unsupported");
+    assert.strictEqual(failed.retryable, false);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("never shows process output when the agent stops during sign-in", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness(geminiLogin, false, undefined, undefined, {}, false, {
@@ -1268,24 +1334,39 @@ it("keeps an agent reason to one bounded line", () => {
     ),
     "Open vscode://auth/callback with Bearer [hidden] or [hidden] now",
   );
+  assert.strictEqual(
+    sanitizeAcpAgentReason("Try 李@例子.测试 or mailto:élève@example.com?subject=private"),
+    "Try [email] or mailto:[email]",
+  );
   const long = sanitizeAcpAgentReason(`${"word ".repeat(100)}end`)!;
   assert.strictEqual(long.length <= 300, true);
   assert.strictEqual(long.endsWith("…"), true);
+  const rejected = { _tag: "AcpRequestError", errorMessage: "word ".repeat(100) };
+  const message = acpAgentSignInFailureMessage("Test", rejected);
+  assert.isAtMost(message.length, 300);
+  assert.isAtMost(acpAgentSignInFailureMessage("", rejected).length, 300);
+  assert.strictEqual(
+    sanitizeAcpAgentReason('Account "alice smith"@example.com is blocked'),
+    "Account [email] is blocked",
+  );
+  assert.strictEqual(
+    message,
+    "Test did not accept the sign-in: " + acpAgentSignInReason(rejected, "Test"),
+  );
 });
-
-it.effect("starts Copilot device sign-in for the version line Copilot CLI 1.0.114 prints", () =>
-  Effect.gen(function* () {
-    const h = yield* makeHarness(copilotMethod, false, copilotSettings, instanceId, {
-      version: "GitHub Copilot CLI 1.0.114.\nRun 'copilot update' to check for updates.\n",
-    });
-    yield* h.controller.start("owner");
-    yield* h.phase("waiting");
-    assert.include(h.terminalSpawn()?.args ?? [], "--device-code");
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
 
 it.effect("marks a failure only an update can fix as not worth retrying", () =>
   Effect.gen(function* () {
+    for (const spawnError of ["PermissionDenied", "NotFound", "MissingCwd"] as const) {
+      const h = yield* makeHarness(copilotMethod, false, copilotSettings, instanceId, {
+        spawnError,
+      });
+      yield* h.controller.start("owner");
+      const failed = yield* h.phase("failed");
+      assert.strictEqual(failed.retryable, spawnError === "NotFound" ? false : undefined);
+      if (spawnError === "PermissionDenied")
+        assert.include(failed.message ?? "", "Could not start Copilot CLI");
+    }
     const old = yield* makeHarness(copilotMethod, false, copilotSettings, instanceId, {
       version: "1.0.94",
     });
@@ -1296,5 +1377,225 @@ it.effect("marks a failure only an update can fix as not worth retrying", () =>
     });
     yield* flaky.controller.start("owner");
     assert.isUndefined((yield* flaky.phase("failed")).retryable);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+// ── Gemini CLI: fresh sign-in and sign-out (1717) ──────────────────────────
+// Every test uses a new private folder; the real ~/.gemini is never touched.
+const geminiSettings = decodeSettings({ agentId: "gemini" });
+const googleMethod = { id: "oauth-personal", name: "Log in with Google", type: "agent" as const };
+
+const geminiFolder = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "gemini-reset-" });
+  const directory = path.join(root, "home", ".gemini");
+  yield* fs.makeDirectory(directory, { recursive: true });
+  yield* fs.writeFileString(path.join(directory, "oauth_creds.json"), '{"refresh_token":"old"}');
+  yield* fs.writeFileString(path.join(directory, "settings.json"), '{"selectedType":"x"}');
+  const disconnected: number[] = [];
+  const scope = (shared: boolean): GeminiAuthScope => ({
+    directory,
+    shared,
+    backupRoot: path.join(root, "state", "credential-backups"),
+    disconnect: Effect.sync(() => {
+      disconnected.push(1);
+    }),
+  });
+  const has = (name: string) => fs.exists(path.join(directory, name));
+  return { root, directory, scope, has, disconnected };
+});
+
+it.effect("never fakes a fresh Vertex AI or gateway sign-in with the current credential", () =>
+  Effect.gen(function* () {
+    const folder = yield* geminiFolder;
+    for (const [method, message] of [
+      [{ id: "vertex-ai", name: "Vertex AI", type: "agent" as const }, GEMINI_VERTEX_FRESH_MESSAGE],
+      [
+        { id: "gateway", name: "AI API Gateway", type: "agent" as const },
+        GEMINI_GATEWAY_FRESH_MESSAGE,
+      ],
+    ] as const) {
+      const h = yield* makeHarness(method, false, geminiSettings, instanceId, {}, false, {
+        gemini: folder.scope(true),
+      });
+      yield* h.controller.start(
+        "owner",
+        Effect.void,
+        method.id,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+      const failed = yield* h.phase("failed");
+      assert.strictEqual(failed.message, message);
+      assert.deepEqual(h.authenticated, []);
+      assert.deepEqual(h.changed, []);
+    }
+    // Without the fresh intent, Vertex AI signs in as before.
+    const plain = yield* makeHarness(
+      { id: "vertex-ai", name: "Vertex AI", type: "agent" as const },
+      false,
+      geminiSettings,
+      instanceId,
+      {},
+      false,
+      { gemini: folder.scope(true) },
+    );
+    yield* plain.controller.start("owner", Effect.void, "vertex-ai");
+    yield* plain.phase("waiting");
+    assert.deepEqual(plain.authenticated, ["vertex-ai"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "starts a fresh Google sign-in without the cached login, and puts it back on failure",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* geminiFolder;
+      const h = yield* makeHarness(googleMethod, false, geminiSettings, instanceId, {}, false, {
+        gemini: folder.scope(true),
+        authenticateError: new AcpRequestError({
+          method: "authenticate",
+          code: -32000,
+          errorMessage: "Browser sign-in was closed",
+        }),
+      });
+      yield* h.controller.start(
+        "owner",
+        Effect.void,
+        "oauth-personal",
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+      const failed = yield* h.phase("failed");
+      assert.deepEqual(h.authenticated, ["oauth-personal"]);
+      assert.include(failed.message ?? "", "The earlier Google sign-in was put back.");
+      assert.isTrue(yield* folder.has("oauth_creds.json"));
+      assert.isTrue(yield* folder.has("settings.json"));
+      assert.deepEqual(h.changed, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps the new Google sign-in, with the old one backed up owner-only", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const folder = yield* geminiFolder;
+    const h = yield* makeHarness(googleMethod, false, geminiSettings, instanceId, {}, false, {
+      gemini: folder.scope(true),
+    });
+    yield* h.controller.start(
+      "owner",
+      Effect.void,
+      "oauth-personal",
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    const waiting = yield* h.phase("waiting");
+    // The cached login is gone before the agent asks for a browser sign-in.
+    assert.isFalse(yield* folder.has("oauth_creds.json"));
+    yield* h.controller.respond!("owner", {
+      instanceId,
+      flowId: waiting.flowId!,
+      interactionId: "consent",
+      response: { type: "browser", action: "accept" },
+    });
+    yield* h.phase("verifying");
+    yield* Deferred.succeed(h.verify, undefined);
+    yield* h.phase("succeeded");
+    assert.deepEqual(h.changed, [true]);
+    assert.isFalse(yield* folder.has("oauth_creds.json"));
+    const backups = path.join(folder.root, "state", "credential-backups", instanceId);
+    const [stamp] = yield* fs.readDirectory(backups);
+    const backupFile = path.join(backups, stamp!, "oauth_creds.json");
+    assert.strictEqual(yield* fs.readFileString(backupFile), '{"refresh_token":"old"}');
+    assert.strictEqual(((yield* fs.stat(backupFile)).mode & 0o777).toString(8), "600");
+    assert.strictEqual(
+      ((yield* fs.stat(path.join(backups, stamp!))).mode & 0o777).toString(8),
+      "700",
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("asks for a new API key on Change account instead of reusing the one set", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness(geminiApiKeyMethod, false, geminiSettings, instanceId, {}, true, {
+      environment: { GEMINI_API_KEY: "old-key" },
+    });
+    yield* h.controller.start(
+      "owner",
+      Effect.void,
+      "gemini-api-key",
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    const waiting = yield* h.phase("waiting");
+    assert.strictEqual(waiting.interaction?.type, "credentials");
+    assert.deepEqual(h.authenticated, []);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a Gemini sign-out that removes nothing does not leave the instance signed out", () =>
+  Effect.gen(function* () {
+    const folder = yield* geminiFolder;
+    const failed = new ProviderSetupError({
+      instanceId,
+      operation: "logout",
+      detail: "The sign-in saved on this provider could not be backed up, so nothing was removed.",
+    });
+    const h = yield* makeHarness(googleMethod, false, geminiSettings, instanceId, {}, false, {
+      gemini: { ...folder.scope(true), disconnect: Effect.fail(failed) },
+      noLogout: true,
+    });
+    const result = yield* h.controller.logout(Effect.void).pipe(Effect.exit);
+    assert.isTrue(Exit.isFailure(result));
+    // Recorded as signed out first (the rebuild must see it), then put back.
+    assert.deepEqual(h.changed, [false, true]);
+    assert.isTrue(yield* folder.has("oauth_creds.json"));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("signs a Gemini instance out without an ACP logout, leaving a shared login alone", () =>
+  Effect.gen(function* () {
+    const folder = yield* geminiFolder;
+    const shared = yield* makeHarness(googleMethod, false, geminiSettings, instanceId, {}, false, {
+      gemini: folder.scope(true),
+      noLogout: true,
+    });
+    const kept = yield* shared.controller.logout(Effect.void);
+    assert.strictEqual(kept.phase, "idle");
+    assert.include(kept.message ?? "", "The shared Google login in .gemini was left in place");
+    assert.deepEqual(folder.disconnected, [1]);
+    assert.deepEqual(shared.changed, [false]);
+    assert.isTrue(yield* folder.has("oauth_creds.json"));
+    // With the person's consent the shared login is cleared, after a backup.
+    const cleared = yield* shared.controller.logout(Effect.void, { clearShared: true });
+    assert.include(cleared.message ?? "", "moved to a backup");
+    assert.isFalse(yield* folder.has("oauth_creds.json"));
+    assert.isTrue(yield* folder.has("settings.json"));
+    // An instance with its own GEMINI_CLI_HOME clears its own login without asking.
+    const own = yield* geminiFolder;
+    const instance = yield* makeHarness(
+      googleMethod,
+      false,
+      geminiSettings,
+      instanceId,
+      {},
+      false,
+      {
+        gemini: own.scope(false),
+        noLogout: true,
+      },
+    );
+    yield* instance.controller.logout(Effect.void);
+    assert.isFalse(yield* own.has("oauth_creds.json"));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

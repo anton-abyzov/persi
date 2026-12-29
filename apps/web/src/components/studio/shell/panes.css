@@ -71,6 +71,19 @@
 .sws-columns[data-expanded="true"] > .sws-coordinator {
   display: none;
 }
+.sws-pane-head .sws-icon-button.sws-show-chat {
+  width: auto;
+  padding: 0 8px;
+  gap: 4px;
+  color: var(--primary);
+  font-size: var(--text-compact);
+  font-weight: 500;
+}
+@container (max-width: 470px) {
+  .sws-pane-head .sws-show-chat svg {
+    display: none;
+  }
+}
 
 .sws-pane-group-heading {
   height: 32px;
@@ -477,17 +490,6 @@ button.sws-chip:hover {
   width: 6px;
   height: 6px;
   margin-inline-start: 1px;
-  animation: sws-subagent-pulse 1.6s ease-in-out infinite;
-}
-@keyframes sws-subagent-pulse {
-  50% {
-    opacity: 0.35;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .sws-subagents-chip .sws-dot {
-    animation: none;
-  }
 }
 .sws-subagents-popover {
   display: flex;
@@ -1133,12 +1135,6 @@ button.sws-subagent-row:focus-visible {
 }
 .sws-artifact-shelf-toggle[aria-expanded="false"] .sws-artifact-shelf-chevron {
   transform: rotate(-90deg);
-}
-.sws-artifact-shelf-count {
-  margin-inline-start: 2px;
-  font-size: var(--text-xs);
-  color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
 }
 .sws-artifact-shelf-empty {
   margin-inline-start: 8px;

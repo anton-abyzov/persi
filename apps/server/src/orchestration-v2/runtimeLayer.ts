@@ -29,16 +29,19 @@ import * as ProjectPlanService from "../project/ProjectPlanService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectUsageService from "../usage/ProjectUsageService.ts";
 import * as ProjectSkillsService from "../project/ProjectSkillsService.ts";
+import * as DeclaredRepositories from "../project/DeclaredRepositories.ts";
 import * as ProjectWorkspaceService from "../project/ProjectWorkspaceService.ts";
 import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
 import * as ProjectStarterSuggestions from "../project/ProjectStarterSuggestions.ts";
 import * as ProjectCoordinatorService from "../project/ProjectCoordinatorService.ts";
 import * as OfficeArtifactService from "../project/OfficeArtifactService.ts";
 import * as ThreadReportService from "../project/ThreadReportService.ts";
+import * as BoardAutoStartService from "../project/BoardAutoStartService.ts";
 import * as ThreadIncrementProgressService from "../project/ThreadIncrementProgressService.ts";
 import * as AdversarialReviewService from "../review/AdversarialReviewService.ts";
 import * as UsageLimitAvailability from "./UsageLimitAvailability.ts";
 import * as LostBackgroundWorkWake from "./LostBackgroundWorkWake.ts";
+import * as BenchEventWriter from "./BenchEventWriter.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as ProviderFallbackWorker from "./ProviderFallbackWorker.ts";
 import * as ContextOverflowRecoveryWorker from "./ContextOverflowRecoveryWorker.ts";
@@ -48,7 +51,7 @@ import * as Layer from "effect/Layer";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
-import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { layerTextGenerationWithCheckoutTrust } from "./textGenerationCheckoutTrust.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
@@ -261,7 +264,14 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
   Layer.provide(
     Layer.mergeAll(
       ProjectContextDelivery.layer.pipe(
-        Layer.provide(Layer.merge(layerProjectWorkspaceProvided, layerProjectKnowledgeProvided)),
+        Layer.provide(
+          Layer.mergeAll(
+            layerProjectWorkspaceProvided,
+            layerProjectKnowledgeProvided,
+            // The owner check reads the stored message (1771).
+            ProjectionStore.layer,
+          ),
+        ),
       ),
       layerContextHandoffServiceProvided,
       layerEventSinkProvided,
@@ -365,9 +375,14 @@ export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe
 const layerManagedProjectFoldersProvided = ManagedProjectFolders.layer.pipe(
   Layer.provide(Layer.merge(layerProjectService, layerSpecweaveSetupProvided)),
 );
+/** Needs the server's identity resolver, source control and config, which the server provides. */
+export const layerDeclaredRepositories = DeclaredRepositories.layer.pipe(
+  Layer.provide(layerProjectWorkspaceProvided),
+);
 const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerDeclaredRepositories,
       layerProjectService,
       layerProjectSetupScriptRunner,
       layerManagedProjectFoldersProvided,
@@ -391,6 +406,8 @@ const layerAdversarialReviewProvided = AdversarialReviewService.layer.pipe(
 const layerThreadMoveProvided = ThreadMoveService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      HandoffTurnGate.layer,
+      layerCommandReceiptStoreProvided,
       layerProjectService,
       layerThreadLaunchProvided,
       layerThreadManagementProvided,
@@ -476,7 +493,11 @@ const layerProviderContinuationWorkerProvided = ProviderContinuationService.laye
 );
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(layerThreadManagementProvided, ProjectStore.layer, TextGeneration.layer),
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      ProjectStore.layer,
+      layerTextGenerationWithCheckoutTrust,
+    ),
   ),
 );
 const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
@@ -542,7 +563,7 @@ const layerPersonalLinkProvided = PersonalLinkService.layer.pipe(
 );
 
 /**
- * The one Percy per Connect account (1448 T-14): its restore points, the
+ * The one Persi per Connect account (1448 T-14): its restore points, the
  * share engine, the peer states and the reconciler. The server uses this one
  * constant wherever it needs them, so the peer route, the linked-sync loop
  * and `PersonalShare` share one engine and one set of states. The server
@@ -586,6 +607,18 @@ const layerProjectLinkProvided = ProjectLink.layer.pipe(
 const layerLinkedMemorySyncProvided = LinkedMemorySync.layer.pipe(
   Layer.provide(
     Layer.mergeAll(layerProjectService, layerProjectWorkspaceProvided, LinkedMemoryHistory.layer),
+  ),
+);
+
+export const layerUsageLimitRecoveryWorker = UsageLimitRecoveryWorker.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      ProjectStore.layer,
+      ProjectionStore.layer,
+      layerProviderSessionManagerProvided,
+      layerThreadManagementProvided,
+      layerMachineLimitHandoffProvided,
+    ),
   ),
 );
 
@@ -638,7 +671,13 @@ export const layerProduction = Layer.mergeAll(
     ),
   ),
   HandoffMode.layer.pipe(
-    Layer.provide(Layer.mergeAll(ProjectionStore.layer, layerProjectService, TextGeneration.layer)),
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectionStore.layer,
+        layerProjectService,
+        layerTextGenerationWithCheckoutTrust,
+      ),
+    ),
   ),
   ProjectConnectionService.layer.pipe(
     Layer.provide(Layer.merge(ProjectStore.layer, ProjectConnectionTransport.layer)),
@@ -658,6 +697,16 @@ export const layerProduction = Layer.mergeAll(
   layerProjectService,
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
+  BoardAutoStartService.layerStart.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectStore.layer,
+        CoordinatorWakeGate.layer,
+        layerCoordinatorRoleProvided,
+        layerThreadLaunchProvided,
+      ),
+    ),
+  ),
   layerAdversarialReviewProvided,
   layerThreadMoveProvided,
   ThreadWorkspaceRestore.layer.pipe(
@@ -672,16 +721,7 @@ export const layerProduction = Layer.mergeAll(
   layerProjectFolderProvided,
   layerProjectActionRequestsProvided,
   layerMachineLimitHandoffProvided,
-  UsageLimitRecoveryWorker.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        ProjectStore.layer,
-        ProjectionStore.layer,
-        layerThreadManagementProvided,
-        layerMachineLimitHandoffProvided,
-      ),
-    ),
-  ),
+  layerUsageLimitRecoveryWorker,
   ProviderFallbackWorker.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -702,6 +742,8 @@ export const layerProduction = Layer.mergeAll(
       ),
     ),
   ),
+  // Benchmark-only event writer; inert unless the hill-climb probe is preloaded.
+  BenchEventWriter.layer.pipe(Layer.provide(layerEventSinkProvided)),
   // Starts a turn on a thread whose awaited background work was cut off.
   LostBackgroundWorkWake.layer.pipe(
     Layer.provide(

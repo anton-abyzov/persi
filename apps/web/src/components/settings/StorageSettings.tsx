@@ -27,6 +27,7 @@ import {
 } from "./settingsLayout";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { StorageCleanupPlanSection } from "./StorageCleanupPlanSection";
+import { StorageReclaimSection } from "./StorageReclaimSection";
 import {
   AppFolderSizeWarningControl,
   AppFolderUsage,
@@ -514,7 +515,7 @@ export function StorageSettingsPanel() {
             title={tx("Delete worktrees of resolved chats")}
             status={ruleStatus("removeResolvedWorktrees")}
             mixed={ruleMixed("removeResolvedWorktrees")}
-            description="Removes the worktree of a resolved or archived chat after 2 quiet days once everything in it is committed and pushed, including verified Git-ignored build outputs (dist, dist-electron, .astro, .build, .generated, plugins/*/lib, *.tsbuildinfo). When a project has automatic worktree cleanup enabled, kept finished worktrees still prune idle Git-ignored node_modules after 2 quiet days (reinstall dependencies if reopened). The branch stays, so a reopened chat gets its folder back."
+            description="Removes the worktree of a resolved or archived chat after 2 quiet days, once everything in it is committed and pushed. A chat that finished without being resolved loses its worktree after 7 quiet days, once its work is pushed. Generated build output never blocks removal (dist, dist-electron, .astro, .build, .generated, plugins/*/lib, *.tsbuildinfo, DerivedData, .gradle, *.xcodeproj, Generated, and build folders without media). Screenshots, videos and test results still keep the folder. Dependency installs (node_modules) in worktrees idle for 3 days are removed, even when the chat is still open. Reinstall dependencies if you reopen it. The branch stays, so a reopened chat gets its folder back."
             serverScoped
             control={
               <Switch
@@ -528,7 +529,26 @@ export function StorageSettingsPanel() {
             }
           />
         )}
+        {!isProjectScope && (
+          <SettingsRow
+            title={tx("Remove dependencies and build output of idle worktrees")}
+            status={ruleStatus("removeIdleRebuildable")}
+            mixed={ruleMixed("removeIdleRebuildable")}
+            description="After 3 days without use, removes build output from chat worktrees; dependencies and build output from worktrees no chat records and from worktrees in scratch folders; and dependencies from old chat folders without a worktree and, with Delete merged scratch clones on, from clones in each machine's scratch folder. An install or a build brings them back. Changed, new and tracked files are never touched. Turned off, the worktree rules still remove dependencies from chat worktrees after 3 days, and from finished worktrees no chat records."
+            serverScoped
+            control={
+              <Switch
+                aria-label={tx("Remove dependencies and build output of idle worktrees")}
+                mixed={ruleMixed("removeIdleRebuildable")}
+                checked={!ruleMixed("removeIdleRebuildable") && settings.removeIdleRebuildable}
+                onCheckedChange={(removeIdleRebuildable) => update({ removeIdleRebuildable })}
+              />
+            }
+          />
+        )}
       </SettingsSection>
+
+      {!isProjectScope && <StorageReclaimSection />}
 
       {!isProjectScope && <StorageCleanupPlanSection />}
 
@@ -536,6 +556,36 @@ export function StorageSettingsPanel() {
         <SettingsSection id="storage-app-folder" title="App folder">
           <AppFolderUsage />
           <RoomierVolumeAdvice />
+          <SettingsRow
+            title={tx("Delete merged scratch clones")}
+            status={ruleStatus("removeMergedClones")}
+            mixed={ruleMixed("removeMergedClones")}
+            description="Remove unused scratch clones whose commits are already on the default branch or in a merged pull request."
+            serverScoped
+            control={
+              <Switch
+                aria-label={tx("Delete merged scratch clones")}
+                mixed={ruleMixed("removeMergedClones")}
+                checked={!ruleMixed("removeMergedClones") && settings.removeMergedClones}
+                onCheckedChange={(removeMergedClones) => update({ removeMergedClones })}
+              />
+            }
+          />
+          <SettingsRow
+            title={tx("Remove idle checks copies and old downloads")}
+            status={ruleStatus("removeIdleAppData")}
+            mixed={ruleMixed("removeIdleAppData")}
+            description="Checks copies after 14 idle days; old tool versions, update downloads and leftover review folders after 7 days."
+            serverScoped
+            control={
+              <Switch
+                aria-label={tx("Remove idle checks copies and old downloads")}
+                mixed={ruleMixed("removeIdleAppData")}
+                checked={!ruleMixed("removeIdleAppData") && settings.removeIdleAppData}
+                onCheckedChange={(removeIdleAppData) => update({ removeIdleAppData })}
+              />
+            }
+          />
           <SettingsRow
             title={tx("Warn when the app folder is large")}
             status={ruleStatus("homeSizeWarningGb")}
@@ -554,7 +604,7 @@ export function StorageSettingsPanel() {
             title={tx("Delete old scratch folders")}
             status={ruleStatus("scratchAfterDays")}
             mixed={ruleMixed("scratchAfterDays")}
-            description="Delete folders in the scratch folder that nothing changed in for this many days. Folders a thread, project, agent session, terminal or running process uses are always kept. Deleted folders are not copied anywhere. Off unless you turn it on."
+            description="Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Only a folder that holds nothing but dependency installs, or a clean, pushed Git clone with its installs and build output, is deleted. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder with files of its own, such as scripts, notes, media or unsaved Git work, is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere."
             serverScoped
             control={
               <RetentionControl

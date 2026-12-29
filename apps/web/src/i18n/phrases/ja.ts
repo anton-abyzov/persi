@@ -1,42 +1,84 @@
+import { jarvisSettingsJa } from "./jarvisSettings/ja";
+import { shareBundlesJa } from "./shareBundles/ja";
 import type { PhraseCatalog } from "../phrases";
+import { sharedModelSetupJa } from "./sharedModelSetup/ja";
+import { projectModelsJa } from "./projectModels/ja";
+import { settingsAreasJa } from "./settingsAreas/ja";
 import { syncJa } from "./sync/ja";
 import { handoffJa } from "./handoff/ja";
 import { iphoneJa } from "./iphone/ja";
+import { machineAccessJa } from "./machineAccess/ja";
 import { machineLabelsJa } from "./machineLabels/ja";
+import { machineAccountsJa } from "./machineAccounts/ja";
 import { actionMachineJa } from "./actionMachine/ja";
 import { coordinatorMessagesJa } from "./coordinatorMessages/ja";
 import { providerSignInJa } from "./providerSignIn/ja";
 import { limitHopsJa } from "./limitHops/ja";
+import { modelUsageCardsJa } from "./modelUsageCards/ja";
 import { installedPagesJa } from "./installedPages/ja";
 import { guidedTourJa } from "./guidedTour/ja";
 import { helperChatsJa } from "./helperChats/ja";
 import { skillInstallScopeJa } from "./skillInstallScope/ja";
 import { accountConnectorsJa } from "./accountConnectors/ja";
 import { mcpSignInJa } from "./mcpSignIn/ja";
+import { slackJa } from "./slack/ja";
+import { writingStyleJa } from "./writingStyle/ja";
 import { deviceStepsJa } from "./deviceSteps/ja";
 import { previewUnreachableJa } from "./previewUnreachable/ja";
 import { guidedAddJa } from "./guidedAdd/ja";
+import { newYearJa } from "./newYear/ja";
 import { starNoticeJa } from "./starNotice/ja";
+import { allowedDevicesJa } from "./allowedDevices/ja";
+import { screenAccessJa } from "./screenAccess/ja";
+import { phoneInstallsJa } from "./phoneInstalls/ja";
 import { featureLoadJa } from "./featureLoad/ja";
+import { connectAdminFiltersJa } from "./connectAdminFilters/ja";
+import { anotherAccountJa } from "./anotherAccount/ja";
+import { serverListJa } from "./serverList/ja";
+import { storageReclaimJa } from "./storageReclaim/ja";
+import { accountSwitcherJa } from "./accountSwitcher/ja";
+import { sharedFolderJa } from "./sharedFolder/ja";
+import { usageAccountsJa } from "./usageAccounts/ja";
 
 /** Japanese Settings titles and labels. "スレッド" for thread, as in the message catalog. */
 export const ja: PhraseCatalog = {
+  ...jarvisSettingsJa,
+  ...shareBundlesJa,
+  ...sharedModelSetupJa,
+  ...projectModelsJa,
+  ...settingsAreasJa,
   ...syncJa,
   ...skillInstallScopeJa,
   ...accountConnectorsJa,
   ...mcpSignInJa,
+  ...slackJa,
+  ...writingStyleJa,
   ...deviceStepsJa,
   ...previewUnreachableJa,
   ...guidedAddJa,
+  ...newYearJa,
   ...starNoticeJa,
+  ...allowedDevicesJa,
+  ...screenAccessJa,
+  ...phoneInstallsJa,
   ...featureLoadJa,
+  ...connectAdminFiltersJa,
+  ...anotherAccountJa,
+  ...serverListJa,
+  ...storageReclaimJa,
+  ...accountSwitcherJa,
+  ...sharedFolderJa,
+  ...usageAccountsJa,
   ...handoffJa,
   ...iphoneJa,
+  ...machineAccessJa,
   ...machineLabelsJa,
+  ...machineAccountsJa,
   ...actionMachineJa,
   ...coordinatorMessagesJa,
   ...providerSignInJa,
   ...limitHopsJa,
+  ...modelUsageCardsJa,
   ...installedPagesJa,
   ...guidedTourJa,
   ...helperChatsJa,
@@ -44,7 +86,6 @@ export const ja: PhraseCatalog = {
   "Accent color": "アクセントカラー",
   Account: "アカウント",
   "Account name": "アカウント名",
-  "Accounts & integrations": "アカウントと連携",
   Actions: "アクション",
   "Add a device with a code": "コードでデバイスを追加",
   "Add this project on another machine. Every machine runs its own coordinator.":
@@ -61,10 +102,10 @@ export const ja: PhraseCatalog = {
     "{joining} はプロジェクトに参加しました。再試行して {kept} への登録を完了してください。",
   "Runs its own coordinator for this project.":
     "このプロジェクト用に自分のコーディネーターを実行します。",
-  "Update SpecWithCode on {machine} to link projects.":
-    "プロジェクトをリンクするには {machine} の SpecWithCode を更新してください。",
-  "Use this machine from a browser on a phone or another computer, also when SpecWithCode Connect is off or cannot be reached. The SpecWithCode app signed in to the same Connect account needs no code.":
-    "スマートフォンや別のコンピューターのブラウザーからこのマシンを使います。SpecWithCode Connect がオフのとき、または接続できないときにも使えます。同じ Connect アカウントでサインインした SpecWithCode アプリにコードは不要です。",
+  "Update Persi on {machine} to link projects.":
+    "プロジェクトをリンクするには {machine} の Persi を更新してください。",
+  "Use this machine from a browser on a phone or another computer, also when Persi remote access is off or cannot be reached. The Persi app signed in to the same Connect account needs no code.":
+    "スマートフォンや別のコンピューターのブラウザーからこのマシンを使います。Persi のリモートアクセス がオフのとき、または接続できないときにも使えます。同じ Connect アカウントでサインインした Persi アプリにコードは不要です。",
   "Add a device": "デバイスを追加",
   "Add a machine": "マシンを追加",
   "Add project starts in": "プロジェクト追加時の開始フォルダー",
@@ -124,7 +165,6 @@ export const ja: PhraseCatalog = {
   "Claude in Chrome (optional)": "Chrome の Claude（任意）",
   "Claude workflow mode": "Claude ワークフローモード",
   "Claude workflows": "Claude ワークフロー",
-  "Code & machines": "コードとマシン",
   "Code font": "コードのフォント",
   "Codex runtime": "Codex ランタイム",
   "Collapse composer on scroll": "スクロール時に入力欄を折りたたむ",
@@ -137,7 +177,7 @@ export const ja: PhraseCatalog = {
   "Context window indicator": "コンテキストウィンドウの表示",
   "Continue threads after restarts": "再起動後にスレッドを続行",
   Contrast: "コントラスト",
-  "Could not check SpecWithCode Connect": "SpecWithCode Connect を確認できませんでした",
+  "Could not check Persi": "Persi を確認できませんでした",
   "Could not load your phones": "スマートフォンを読み込めませんでした",
   "Cursor account": "Cursor アカウント",
   "Cursor account usage": "Cursor アカウントの使用量",
@@ -189,7 +229,7 @@ export const ja: PhraseCatalog = {
   "Google account": "Google アカウント",
   "Hardest work": "最も難しい作業",
   "Health check interval": "ヘルスチェックの間隔",
-  "Help improve SpecWithCode": "SpecWithCode の改善に協力",
+  "Help improve Persi": "Persi の改善に協力",
   "Hide whitespace changes": "空白の変更を隠す",
   "Hold webhooks while offline": "オフライン中は Webhook を保留",
   "Host & collection": "ホストと収集",
@@ -201,6 +241,16 @@ export const ja: PhraseCatalog = {
   Interface: "インターフェース",
   "Interface font": "インターフェースのフォント",
   "Keep active chats per project": "プロジェクトごとのアクティブなチャット数",
+  "Open Persi when you sign in": "サインイン時にPersiを開く",
+  "Persi starts when you sign in to this Mac, so threads, routines and remote access come back after a restart.":
+    "このMacにサインインするとPersiが起動し、再起動後もスレッド、ルーチン、リモートアクセスが戻ります。",
+  "macOS is blocking this. Allow Persi in Login Items.":
+    "macOSがブロックしています。「ログイン項目」でPersiを許可してください。",
+  "macOS did not add Persi to Login Items. Try again, or add Persi there yourself.":
+    "macOSがPersiを「ログイン項目」に追加しませんでした。もう一度試すか、そこで自分で追加してください。",
+  "Move Persi to the Applications folder first.":
+    "先にPersiを「アプリケーション」フォルダに移動してください。",
+  "Open Login Items": "「ログイン項目」を開く",
   "Keep awake while sessions work": "セッションの実行中はスリープしない",
   "Keep this project's threads ready to move":
     "このプロジェクトのスレッドをいつでも移動できるようにする",
@@ -244,8 +294,8 @@ export const ja: PhraseCatalog = {
   "Other thread alerts": "そのほかのスレッド通知",
   Overrides: "上書き",
   "Paid API models": "有料 API モデル",
-  "Pair a phone": "スマートフォンをペアリング",
-  "Pair a phone with a private QR code": "プライベート QR コードでスマートフォンをペアリング",
+  "Connect a phone": "スマートフォンを接続",
+  "Connect a phone with a QR code": "QR コードでスマートフォンを接続",
   "Panel animations": "パネルのアニメーション",
   "Pause running work after": "実行中の作業を一時停止するまでの時間",
   Permissions: "権限",
@@ -271,6 +321,7 @@ export const ja: PhraseCatalog = {
   "Reconnect the selected environment to change this setting.":
     "この設定を変更するには、選択した環境に再接続してください。",
   "Refresh upstreams at startup": "起動時にアップストリームを更新",
+  "Keep checkouts up to date": "チェックアウトを最新に保つ",
   "Regular and frontier models": "通常モデルと最先端モデル",
   "Remove agent credits when merging": "マージ時にエージェントのクレジット表記を削除",
   "Resource History": "リソース履歴",
@@ -316,10 +367,10 @@ export const ja: PhraseCatalog = {
   "Source control writer model": "ソース管理の文章用モデル",
   "Source control writing style": "ソース管理の文章スタイル",
   "Span Logs": "スパンのログ",
-  "SpecWithCode Browser extension": "SpecWithCode ブラウザー拡張機能",
-  "SpecWithCode Connect": "SpecWithCode Connect",
-  "SpecWithCode Connect account": "SpecWithCode Connect アカウント",
-  "SpecWithCode service": "SpecWithCode サービス",
+  "Persi browser extension": "Persi ブラウザー拡張機能",
+  "Persi remote access": "Persi のリモートアクセス",
+  "Persi account": "Persi アカウント",
+  "Persi service": "Persi サービス",
   "Start from origin": "origin から開始",
   Storage: "ストレージ",
   Submodules: "サブモジュール",
@@ -409,8 +460,8 @@ export const ja: PhraseCatalog = {
     "選択した環境で、アップデート、クラッシュ、マシンの再起動の後に中断されたスレッドを自動で再開します。",
   "Balanced uses the tiers below. Save usage moves routine text work (translation, transcripts, summaries, research) to Economy models. Best model always keeps every task on its usual model.":
     "「バランス」は下のティアを使います。「使用量を節約」は定型的なテキスト作業（翻訳、文字起こし、要約、調査）を Economy モデルに回します。「常に最高のモデル」は各タスクをいつものモデルで実行します。",
-  "CLIProxyAPI hubs report Codex account quotas and skip Claude accounts. Adding a hub does not connect its models to SpecWithCode chats.":
-    "CLIProxyAPI ハブは Codex アカウントのクォータを報告し、Claude アカウントはスキップします。ハブを追加しても、そのモデルは SpecWithCode のチャットにはつながりません。",
+  "CLIProxyAPI hubs report Codex account quotas and skip Claude accounts. Adding a hub does not connect its models to Persi chats.":
+    "CLIProxyAPI ハブは Codex アカウントのクォータを報告し、Claude アカウントはスキップします。ハブを追加しても、そのモデルは Persi のチャットにはつながりません。",
   "Check installed provider CLIs for newer available versions.":
     "インストール済みのプロバイダー CLI に新しいバージョンがあるか確認します。",
   "Choose alerts for completions, failures and stalls. Input-needed alerts have their own switch below. Disconnect turns off all system alerts.":
@@ -442,8 +493,8 @@ export const ja: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "このプロジェクトのワークツリーを、ローカルブランチではなく origin 上の一致する最新ブランチから作成します。",
   "Current version of the application.": "アプリケーションの現在のバージョンです。",
-  "Delete folders in the scratch folder that nothing changed in for this many days. Folders a thread, project, agent session, terminal or running process uses are always kept. Deleted folders are not copied anywhere. Off unless you turn it on.":
-    "作業用フォルダー内で、この日数のあいだ変更がないフォルダーを削除します。スレッド、プロジェクト、エージェントセッション、ターミナル、実行中のプロセスが使っているフォルダーは常に残ります。削除したフォルダーはどこにもコピーされません。オンにするまではオフです。",
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Only a folder that holds nothing but dependency installs, or a clean, pushed Git clone with its installs and build output, is deleted. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder with files of its own, such as scripts, notes, media or unsaved Git work, is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    "作業用フォルダー内で、この日数のあいだ変更がないフォルダーを削除します。既定は 14 日です。削除するのは、インストールされた依存関係だけを含むフォルダーか、インストールとビルド出力を含む、変更がなくプッシュ済みの Git クローンだけです。スレッド、プロジェクト、エージェントセッション、ターミナル、実行中のプロセスが使っているフォルダーは常に残ります。スクリプト、メモ、メディア、保存されていない Git の作業など、独自のファイルを含むフォルダーは自動では削除しません。「空き容量を増やす」に表示されるので、あなたが判断します。各マシン自身の作業用フォルダー内の古いフォルダーも自動では削除せず、同じくそこに表示されます。削除したフォルダーはどこにもコピーされません。",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "非アクティブなローテーション済みログを、この日数が過ぎたら削除します。現在のログは残ります。",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":
@@ -484,8 +535,7 @@ export const ja: PhraseCatalog = {
     "スレッドの開始後も、入力欄の下にブランチとワークツリーの操作を表示します。",
   "Keep every chat's raw event log (replay detail) this many days. Older activity folds into the chat itself: messages, steps, titles and pull request links stay readable. Chats linked to another machine or still working are never folded. 7 days by default.":
     "各チャットの生のイベントログ（再生用の詳細）をこの日数保持します。それより古いアクティビティはチャット本体にまとめられ、メッセージ、ステップ、タイトル、プルリクエストのリンクは引き続き読めます。別のマシンにリンクされたチャットや作業中のチャットはまとめられません。既定は 7 日です。",
-  "Link SpecWithCode Connect on the other machine":
-    "もう一方のマシンで SpecWithCode Connect をリンク",
+  "Make the other machine reachable": "もう一方のマシンに接続できるようにする",
   "Make a join line there": "そこで参加用の行を作成",
   "Mark the app folder here when it passes this size, or when a part of it grows by 10 GB or more between checks. The size is checked every six hours. A notice appears only when the disk itself runs low.":
     "アプリフォルダーがこのサイズを超えたとき、またはその一部がチェックの間に 10 GB 以上増えたときに、ここに印を付けます。サイズは 6 時間ごとに確認します。通知が表示されるのは、ディスク自体の空きが少なくなったときだけです。",
@@ -504,8 +554,8 @@ export const ja: PhraseCatalog = {
     "このマシンとプロジェクトの選択に一致するルーティンはありません。",
   "No task routes below this tier, whatever its class allows.":
     "タスクのクラスが何を許していても、このティアより下には回しません。",
-  "Notices for dependencies, assets, and optional tools used by SpecWithCode.":
-    "SpecWithCode が使用する依存関係、アセット、任意のツールに関する通知です。",
+  "Notices for dependencies, assets, and optional tools used by Persi.":
+    "Persi が使用する依存関係、アセット、任意のツールに関する通知です。",
   "Notify when a thread needs your answer or approval. Connect notifications above first. Disconnect overrides this switch on this device.":
     "スレッドで回答や承認が必要なときに通知します。先に上で通知を接続してください。このデバイスでは「切断」がこのスイッチより優先されます。",
   "Off by default. The server sends product usage events only when STUDIO_TELEMETRY_ENABLED is set to true in its environment.":
@@ -536,8 +586,8 @@ export const ja: PhraseCatalog = {
   "Pushes each sync to origin under refs/specwithcode/handoff, including uncommitted and untracked files. Moves don't need it. Your branches are never pushed.":
     "各同期を origin の refs/specwithcode/handoff にプッシュします。未コミットや未追跡のファイルも含みます。移動には不要です。あなたのブランチがプッシュされることはありません。",
   Query: "クエリ",
-  "Show Cursor plan limits and history by reading this machine's Cursor sign-in. Cursor has no public usage API, so this stays off until you turn it on.":
-    "このマシンの Cursor のサインイン情報を読み取り、Cursor のプランの上限と履歴を表示します。Cursor には公開の使用量 API がないため、オンにするまではオフのままです。",
+  "Show Cursor plan limits and history by reading this machine's Cursor sign-in. Off by default: Cursor has no public usage API and says calling its private endpoints breaks its terms and can get your account banned.":
+    "このマシンの Cursor のサインイン情報を読み取り、Cursor のプランの上限と履歴を表示します。既定ではオフです。Cursor には公開の使用量 API がなく、非公開エンドポイントの呼び出しは利用規約違反でアカウント停止につながる可能性があるとしています。",
   "Turn on Cursor account usage?": "Cursor アカウントの使用量をオンにしますか？",
   "Cursor has no public usage API. The app reads your Cursor sign-in and calls Cursor's private endpoints, which Cursor says breaks its terms and can get your account banned.":
     "Cursor には公開の使用量 API がありません。アプリはあなたの Cursor のサインイン情報を読み取り、Cursor の非公開エンドポイントを呼び出します。Cursor はこれが利用規約違反であり、アカウント停止につながる可能性があるとしています。",
@@ -562,21 +612,21 @@ export const ja: PhraseCatalog = {
     "既定のフラットなサイドバーの代わりに、プロジェクトごとのスレッドツリーを復活させます。",
   "Restore the Projects and Recent tabs with pinning and snooze instead of projects and chats.":
     "プロジェクトとチャットの代わりに、固定とスヌーズのある「プロジェクト」タブと「最近」タブを復活させます。",
-  "Resume agent-owned conversations as SpecWithCode threads.":
-    "エージェントが所有する会話を SpecWithCode のスレッドとして再開します。",
+  "Resume agent-owned conversations as Persi threads.":
+    "エージェントが所有する会話を Persi のスレッドとして再開します。",
   "Resume usage-limit stops at the reported reset time. Each thread can cancel its scheduled continuation.":
     "使用量の上限で止まったスレッドを、報告されたリセット時刻に再開します。各スレッドで予定された続行を取り消せます。",
   "Run the selected WSL distro alongside Windows. Projects remain on their current filesystem.":
     "選択した WSL ディストリビューションを Windows と並行して実行します。プロジェクトは現在のファイルシステムに残ります。",
-  "Selected by SpecWithCode.": "SpecWithCode が選択します。",
+  "Selected by Persi.": "Persi が選択します。",
   "Set how fast panels open and close.": "パネルが開閉する速さを設定します。",
   "Set how wide messages and the composer can grow on large screens.":
     "大きな画面でメッセージと入力欄が広がる最大幅を設定します。",
   "Set whether the diff panel ignores whitespace-only edits by default.":
     "差分パネルで空白だけの変更を既定で無視するかを設定します。",
   "Shared Codex config, sessions, and state.": "共有の Codex 設定、セッション、状態です。",
-  "Show Percy, your personal assistant, in the sidebar and command palette. Off hides it without deleting its chats.":
-    "パーソナルアシスタント Percy をサイドバーとコマンドパレットに表示します。「オフ」にするとチャットを削除せずに非表示にします。",
+  "Show Persi, your personal assistant, in the sidebar and command palette. Off hides it without deleting its chats.":
+    "パーソナルアシスタント Persi をサイドバーとコマンドパレットに表示します。「オフ」にするとチャットを削除せずに非表示にします。",
   "Show a gentle cue on the captured window.":
     "キャプチャしたウィンドウに控えめな合図を表示します。",
   "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.":
@@ -712,8 +762,8 @@ export const ja: PhraseCatalog = {
   "This device": "このデバイス",
   "This machine: {name}": "このマシン：{name}",
   "This project": "このプロジェクト",
-  "This provider is installed but disabled for new sessions in SpecWithCode.":
-    "このプロバイダーはインストール済みですが、SpecWithCode の新しいセッションでは無効になっています。",
+  "This provider is installed but disabled for new sessions in Persi.":
+    "このプロバイダーはインストール済みですが、Persi の新しいセッションでは無効になっています。",
   Unavailable: "利用不可",
   "Waiting for the server to report installation and authentication details.":
     "サーバーからインストールと認証の情報が届くのを待っています。",
@@ -762,6 +812,10 @@ export const ja: PhraseCatalog = {
   "Its machine": "そのマシン",
   Machine: "マシン",
   "Move to project…": "プロジェクトに移動…",
+  "Move to Chats…": "チャットに移動…",
+  "Show only in the project": "プロジェクトにのみ表示",
+  "Show in Chats": "チャットに表示",
+  "Could not change where this thread is listed": "このスレッドの表示場所を変更できませんでした",
   "Chat settings": "チャットの設定",
   "New chat": "新しいチャット",
   "New project": "新しいプロジェクト",
@@ -864,8 +918,8 @@ export const ja: PhraseCatalog = {
   "Not checked": "未確認",
   "Other declarations": "その他の宣言",
   "Not declared in any tool shown.": "表示中のどのツールにも宣言されていません。",
-  "Project trust, account permissions and runtime policy may prevent use. SpecWithCode project grants apply only to SpecWithCode-managed calls.":
-    "プロジェクトの信頼設定、アカウントの権限、実行時のポリシーによって使えない場合があります。SpecWithCode のプロジェクト権限は、SpecWithCode が管理する呼び出しにのみ適用されます。",
+  "Project trust, account permissions and runtime policy may prevent use. Persi project grants apply only to Persi-managed calls.":
+    "プロジェクトの信頼設定、アカウントの権限、実行時のポリシーによって使えない場合があります。Persi のプロジェクト権限は、Persi が管理する呼び出しにのみ適用されます。",
   "Some sources could not be inspected: {value}. Results are incomplete.":
     "一部のソースを確認できませんでした: {value}。結果は不完全です。",
   "Connection limit reached. Results are incomplete.":
@@ -929,8 +983,8 @@ export const ja: PhraseCatalog = {
   "No proposals are waiting for review.": "レビュー待ちの提案はありません。",
   "New: ": "新規: ",
   "Update: ": "更新: ",
-  "Design systems give designs in SpecWithCode your real tokens and components. A project's systems are saved in its folder and travel with the repository; Playground systems stay on this machine.":
-    "デザインシステムは、SpecWithCode のデザインに実際のトークンとコンポーネントを提供します。プロジェクトのシステムはプロジェクトのフォルダーに保存され、リポジトリと一緒に移動します。Playground のシステムはこのマシンに残ります。",
+  "Design systems give designs in Persi your real tokens and components. A project's systems are saved in its folder and travel with the repository; Playground systems stay on this machine.":
+    "デザインシステムは、Persi のデザインに実際のトークンとコンポーネントを提供します。プロジェクトのシステムはプロジェクトのフォルダーに保存され、リポジトリと一緒に移動します。Playground のシステムはこのマシンに残ります。",
   "Loading design systems…": "デザインシステムを読み込んでいます…",
   "No design systems yet. Start one with New design system.":
     "デザインシステムはまだありません。「新しいデザインシステム」から作成してください。",
@@ -1014,16 +1068,36 @@ export const ja: PhraseCatalog = {
   "e.g. Personal or Work": "例: 個人、仕事",
   "Add an account or configure a provider on {environmentLabel}.":
     "{environmentLabel} にアカウントを追加するか、プロバイダーを設定します。",
-  "Built-in providers": "組み込みプロバイダー",
-  "Grok Build CLI runs the grok CLI already on {environmentLabel}. No CLI there? Add the Grok Build registry agent below instead; it installs its own copy.":
-    "Grok Build CLI は {environmentLabel} にすでにある grok CLI を実行します。CLI がない場合は、下のレジストリ エージェント Grok Build を追加してください。専用のコピーをインストールします。",
-  "How to connect": "接続方法",
-  "Grok Build CLI": "Grok Build CLI",
-  "Cursor account (SDK)": "Cursor アカウント (SDK)",
-  "Runs the grok command on this machine, with its own sign-in or an xAI API key.":
-    "このマシンで grok コマンドを実行します。独自のサインインまたは xAI の API キーを使います。",
-  "For a Cursor plan or a Cursor API key. Uses the Cursor SDK; no CLI needed.":
-    "Cursor のプランまたは Cursor の API キー向け。Cursor SDK を使うため、CLI は不要です。",
+  "Choose a provider for {environmentLabel}.":
+    "{environmentLabel} のプロバイダーを選択してください。",
+  "Search providers and models": "プロバイダーとモデルを検索",
+  "Coding agents": "コーディングエージェント",
+  "API keys and local models": "API キーとローカルモデル",
+  "No matching providers or models.": "一致するプロバイダーやモデルはありません。",
+  "Show all providers": "すべてのプロバイダーを表示",
+  "ChatGPT or Codex CLI": "ChatGPT または Codex CLI",
+  "Claude account or CLI": "Claude アカウントまたは CLI",
+  "Sign in or use an API key": "ログインまたは API キー",
+  "Use or install the CLI": "CLI を使用またはインストール",
+  "Meta \u00b7 Preview": "Meta · プレビュー",
+  "Pi coding agent": "Pi コーディングエージェント",
+  "Local runtime": "ローカルランタイム",
+  "Add Cursor": "Cursor を追加",
+  "Cursor added": "Cursor を追加しました",
+  "Go back to Add provider and search by name.":
+    "「プロバイダーを追加」に戻り、名前で検索してください。",
+  "Choose models for Claude Code from your local runtime.":
+    "Claude Code で使うローカルモデルを選択してください。",
+  "Use your own API key with Claude Code. The provider bills you for usage.":
+    "Claude Code で自分の API キーを使用します。料金は使用量に応じてプロバイダーが請求します。",
+  "Connect ChatGPT or configure an existing Codex CLI.":
+    "ChatGPT を接続するか、既存の Codex CLI を設定してください。",
+  "Add a Claude account or configure Claude Code manually.":
+    "Claude アカウントを追加するか、Claude Code を手動で設定してください。",
+  "Choose Next to use the installed Grok Build CLI, or install the registry agent below.":
+    "「次へ」で既存の Grok Build CLI を使用するか、下のレジストリエージェントをインストールしてください。",
+  "After adding Cursor, sign in or enter your Cursor API key in Providers. Choose this account in the chat model picker. Usage reporting is optional.":
+    "追加後に「プロバイダー」でログインするか、Cursor API キーを入力します。チャットのモデル選択でこのアカウントを選びます。使用状況の表示は任意です。",
   "Enter an official registry ID and any local executable or auth override.":
     "公式のレジストリ ID と、必要ならローカルの実行ファイルや認証の上書きを入力してください。",
   "Search registry": "レジストリを検索",
@@ -1075,8 +1149,8 @@ export const ja: PhraseCatalog = {
   "Add project conventions, goals, and verification rules.":
     "プロジェクトの規約、目標、検証ルールを追加します。",
   "Add your working preferences and shared rules.": "作業の好みと共通のルールを追加します。",
-  "SpecWithCode adds its own rules (response style, safety and orchestration) after these; editing or clearing this text never removes them. Native project instructions remain included. These reach every coordinator and worker on Claude Code, Codex, Grok Build, OpenCode and ACP agents, and Claude workflow workers. New sessions and resumed turns use the saved rules; running workers keep their launch context.":
-    "SpecWithCode はこれらの後に独自のルール（応答スタイル、安全性、オーケストレーション）を追加します。このテキストを編集・消去しても、それらは削除されません。ネイティブのプロジェクト指示も引き続き含まれます。これらは Claude Code、Codex、Grok Build、OpenCode、ACP エージェントのすべてのコーディネーターとワーカー、そして Claude のワークフロー ワーカーに届きます。新しいセッションと再開したターンは保存したルールを使い、実行中のワーカーは起動時のコンテキストを保ちます。",
+  "Persi adds its own rules (response style, safety and orchestration) after these; editing or clearing this text never removes them. Native project instructions remain included. These reach every coordinator and worker on Claude Code, Codex, Grok Build, OpenCode and ACP agents, and Claude workflow workers. New sessions and resumed turns use the saved rules; running workers keep their launch context.":
+    "Persi はこれらの後に独自のルール（応答スタイル、安全性、オーケストレーション）を追加します。このテキストを編集・消去しても、それらは削除されません。ネイティブのプロジェクト指示も引き続き含まれます。これらは Claude Code、Codex、Grok Build、OpenCode、ACP エージェントのすべてのコーディネーターとワーカー、そして Claude のワークフロー ワーカーに届きます。新しいセッションと再開したターンは保存したルールを使い、実行中のワーカーは起動時のコンテキストを保ちます。",
   "Effective instructions preview": "有効な指示のプレビュー",
   "Global instructions": "グローバルな指示",
   "Global instructions + project additions": "グローバルな指示 + プロジェクトの追加分",
@@ -1115,8 +1189,8 @@ export const ja: PhraseCatalog = {
   "You are on {b}. This sets up Chrome on {b2}, a different computer; its pairing code does not work in Chrome here.":
     "現在 {b} にいます。ここでは別のコンピューター {b2} の Chrome を設定します。そのペアリングコードはこの Chrome では使えません。",
   "Set up Chrome on {thisComputer}": "{thisComputer} の Chrome を設定",
-  "Every chat, project thread and Percy on {machine}, with any provider, uses the paired Chrome profile at the same time. Each works in its own tabs, in the blue SpecWithCode tab group. Threads on your other connected machines can use it too, once you allow that machine here.":
-    "{machine} のすべてのチャット、プロジェクトのスレッド、Percy は、どのプロバイダーでも、ペアリング済みの Chrome プロファイルを同時に使います。それぞれ青い SpecWithCode のタブグループ内の自分のタブで作業します。ここで許可すれば、接続済みの他のマシンのスレッドも使えます。",
+  "Every chat, project thread and Persi on {machine}, with any provider, uses the paired Chrome profile at the same time. Each works in its own tabs, in the blue Persi tab group. Threads on your other connected machines can use it too, once you allow that machine here.":
+    "{machine} のすべてのチャット、プロジェクトのスレッド、Persi は、どのプロバイダーでも、ペアリング済みの Chrome プロファイルを同時に使います。それぞれ青い Persi のタブグループ内の自分のタブで作業します。ここで許可すれば、接続済みの他のマシンのスレッドも使えます。",
   "Test connection": "接続をテスト",
   Reconnect: "再接続",
   "This device can view {machine}'s Chrome but not pair or test it.":
@@ -1130,7 +1204,7 @@ export const ja: PhraseCatalog = {
   "Checked {value}": "確認: {value}",
   Answered: "応答あり",
   "No answer": "応答なし",
-  "Use SpecWithCode Browser in Claude threads": "Claude のスレッドで SpecWithCode Browser を使う",
+  "Use the Persi extension in Claude threads": "Claude のスレッドで Persi を使う",
   "While a Chrome profile is paired with {machine}, Claude threads there start without Claude in Chrome, so agents use the profile named above instead of asking you to pick a browser. Off keeps Claude in Chrome. Applies from a thread's next message.":
     "Chrome プロファイルが {machine} とペアリングされている間、そこの Claude スレッドは Claude in Chrome なしで開始されるため、エージェントはブラウザーの選択を求めずに上記のプロファイルを使います。オフにすると Claude in Chrome を使い続けます。スレッドの次のメッセージから適用されます。",
   "A thread no longer listed": "一覧にないスレッド",
@@ -1150,13 +1224,13 @@ export const ja: PhraseCatalog = {
   "{name} is open, so its cookies can’t be read yet. Quit it, then continue.":
     "{name} が開いているため、Cookie をまだ読み取れません。終了してから続けてください。",
   "I’ve quit it": "終了しました",
-  "Let SpecWithCode read {name}’s cookies": "SpecWithCode に {name} の Cookie の読み取りを許可",
-  "To import cookies from {name}, SpecWithCode needs Full Disk Access. Turn it on in System Settings, then come back to finish the import — you can revoke it again once the import is done.":
-    "{name} から Cookie をインポートするには、SpecWithCode にフルディスクアクセスが必要です。システム設定でオンにしてから戻り、インポートを完了してください。インポート後はまた取り消せます。",
-  "Access is still required. Quit and reopen SpecWithCode if you just allowed it, then retry the import.":
-    "まだアクセス権が必要です。許可したばかりなら、SpecWithCode を終了して開き直し、インポートをやり直してください。",
-  "If access doesn't update after you allow it, quit and reopen SpecWithCode, then retry the import.":
-    "許可してもアクセス権が更新されない場合は、SpecWithCode を終了して開き直し、インポートをやり直してください。",
+  "Let Persi read {name}’s cookies": "Persi に {name} の Cookie の読み取りを許可",
+  "To import cookies from {name}, Persi needs Full Disk Access. Turn it on in System Settings, then come back to finish the import — you can revoke it again once the import is done.":
+    "{name} から Cookie をインポートするには、Persi にフルディスクアクセスが必要です。システム設定でオンにしてから戻り、インポートを完了してください。インポート後はまた取り消せます。",
+  "Access is still required. Quit and reopen Persi if you just allowed it, then retry the import.":
+    "まだアクセス権が必要です。許可したばかりなら、Persi を終了して開き直し、インポートをやり直してください。",
+  "If access doesn't update after you allow it, quit and reopen Persi, then retry the import.":
+    "許可してもアクセス権が更新されない場合は、Persi を終了して開き直し、インポートをやり直してください。",
   "Import from {name}": "{name} からインポート",
   "Choose which cookies to import for {destinationEnvironmentName}.":
     "{destinationEnvironmentName} にインポートする Cookie を選んでください。",
@@ -1193,19 +1267,19 @@ export const ja: PhraseCatalog = {
     "保存されるのはこれらの変更だけです。バックアップを残します。",
   "Save shortcut": "ショートカットを保存",
   "Remove shortcut": "ショートカットを削除",
-  "Allow SpecWithCode to read your desktop settings. You'll review any changes here before saving.":
-    "SpecWithCode にデスクトップの設定の読み取りを許可してください。変更は保存前にここで確認できます。",
+  "Allow Persi to read your desktop settings. You'll review any changes here before saving.":
+    "Persi にデスクトップの設定の読み取りを許可してください。変更は保存前にここで確認できます。",
   "Preparing changes…": "変更を準備しています…",
   "Review changes": "変更を確認",
-  "Update SpecWithCode to finish setting up your shortcut.":
-    "ショートカットの設定を完了するには SpecWithCode を更新してください。",
+  "Update Persi to finish setting up your shortcut.":
+    "ショートカットの設定を完了するには Persi を更新してください。",
   "Connecting to your desktop…": "デスクトップに接続しています…",
-  "Restart SpecWithCode to finish connecting your shortcut.":
-    "ショートカットの接続を完了するには SpecWithCode を再起動してください。",
+  "Restart Persi to finish connecting your shortcut.":
+    "ショートカットの接続を完了するには Persi を再起動してください。",
   Troubleshooting: "トラブルシューティング",
   "Settings file": "設定ファイル",
-  "SpecWithCode also reads any files included by this file.":
-    "SpecWithCode はこのファイルが読み込むファイルも読み取ります。",
+  "Persi also reads any files included by this file.":
+    "Persi はこのファイルが読み込むファイルも読み取ります。",
   "Linked to {resolvedPath}. The link will be kept.":
     "{resolvedPath} にリンクしています。リンクは維持されます。",
   "Choose a different file…": "別のファイルを選択…",
@@ -1216,8 +1290,8 @@ export const ja: PhraseCatalog = {
   "Manual setup": "手動設定",
   "{value} Change the keys if needed.": "{value} 必要に応じてキーを変更してください。",
   "Copy shortcut": "ショートカットをコピー",
-  "Turn capture off in SpecWithCode to stop it. Remove the shortcut from {desktop} to free up the keys.":
-    "停止するには SpecWithCode でキャプチャをオフにします。キーを解放するには {desktop} からショートカットを削除します。",
+  "Turn capture off in Persi to stop it. Remove the shortcut from {desktop} to free up the keys.":
+    "停止するには Persi でキャプチャをオフにします。キーを解放するには {desktop} からショートカットを削除します。",
   "I've added the shortcut": "ショートカットを追加しました",
   "Reconnect ChatGPT": "ChatGPT に再接続",
   "On OpenAI, sign in with the account you choose here.":
@@ -1227,11 +1301,11 @@ export const ja: PhraseCatalog = {
   "Continue with ChatGPT": "ChatGPT で続ける",
   "Manage usage": "使用量を管理",
   "Your ChatGPT plan is connected": "ChatGPT プランが接続されています",
-  "Eligible usage in SpecWithCode uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.":
-    "SpecWithCode での対象となる使用量には ChatGPT プランが使われます。共有の使用量とクレジットの設定は ChatGPT で管理してください。",
+  "Eligible usage in Persi uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.":
+    "Persi での対象となる使用量には ChatGPT プランが使われます。共有の使用量とクレジットの設定は ChatGPT で管理してください。",
   "{providerName} on {environmentLabel}": "{environmentLabel} の {providerName}",
-  "Agents publish, read dashboards and fill forms in your real Chrome, signed in as you. Pick the computer whose Chrome you are setting up: Chrome pairs only with SpecWithCode on its own computer.":
-    "エージェントは、あなたとしてサインインした実際の Chrome で、投稿、ダッシュボードの閲覧、フォーム入力を行います。設定する Chrome があるコンピューターを選んでください。Chrome は同じコンピューター上の SpecWithCode とだけペアリングします。",
+  "Agents publish, read dashboards and fill forms in your real Chrome, signed in as you. Pick the computer whose Chrome you are setting up: Chrome pairs only with Persi on its own computer.":
+    "エージェントは、あなたとしてサインインした実際の Chrome で、投稿、ダッシュボードの閲覧、フォーム入力を行います。設定する Chrome があるコンピューターを選んでください。Chrome は同じコンピューター上の Persi とだけペアリングします。",
   "Connect a machine to set up Chrome on it.": "マシンを接続すると、そこで Chrome を設定できます。",
   "This computer": "このコンピューター",
   "Not needed with the extension above. Open only if you also use Anthropic's Claude in Chrome extension on {machine}.":
@@ -1259,15 +1333,14 @@ export const ja: PhraseCatalog = {
   "Retry connection": "接続を再試行",
   "Open ChatGPT sign-in": "ChatGPT のサインインを開く",
   "Signing in...": "サインインしています...",
-  "If sign-in doesn't return to SpecWithCode, paste the URL from the final localhost page.":
-    "サインイン後に SpecWithCode に戻らない場合は、最後の localhost ページの URL を貼り付けてください。",
+  "If sign-in doesn't return to Persi, paste the URL from the final localhost page.":
+    "サインイン後に Persi に戻らない場合は、最後の localhost ページの URL を貼り付けてください。",
   "ChatGPT sign-in redirect URL": "ChatGPT サインインのリダイレクト URL",
   "Paste the URL from the sign-in tab": "サインインのタブの URL を貼り付け",
   Connect: "接続",
   "Try sign-in in your browser": "ブラウザーでサインインを試す",
   "Other ways to connect": "その他の接続方法",
-  "Use SpecWithCode desktop for automatic return":
-    "自動で戻るには SpecWithCode デスクトップ版を使う",
+  "Use Persi desktop for automatic return": "自動で戻るには Persi デスクトップ版を使う",
   "Having trouble signing in?": "サインインできませんか？",
   "Connected to ChatGPT.": "ChatGPT に接続しました。",
   "Setting up...": "設定しています...",
@@ -1283,32 +1356,32 @@ export const ja: PhraseCatalog = {
   "Codex home path": "Codex のホームのパス",
   "Codex shadow home path": "Codex のシャドウホームのパス",
   "Not used": "未使用",
-  "Sign in to SpecWithCode Connect": "SpecWithCode Connect にサインイン",
-  "Use SpecWithCode Connect": "SpecWithCode Connect を使う",
+  "Sign in to Persi": "Persi にサインイン",
+  "Use Persi": "Persi を使う",
   "Retrying…": "再試行しています…",
   "Retry now": "今すぐ再試行",
   "Show less": "表示を減らす",
   "Connect a machine to see its MCP servers.": "マシンを接続すると MCP サーバーを確認できます。",
   "Granted scopes": "付与された権限",
-  "Pairing link scopes": "ペアリングリンクの権限",
+  "Connection link scopes": "接続リンクの権限",
   "Create a new link to share from this client.":
     "このクライアントから共有する新しいリンクを作成します。",
-  "No address another machine can open yet. Turn on SpecWithCode Connect, Tailscale HTTPS or Network access above for a shareable link, or copy the code and enter it with this machine's address.":
-    "他のマシンが開けるアドレスがまだありません。共有できるリンクを作るには、上で SpecWithCode Connect、Tailscale HTTPS、またはネットワークアクセスをオンにするか、コードをコピーしてこのマシンのアドレスと一緒に入力してください。",
+  "No address another machine can open yet. Turn on Persi remote access, Tailscale HTTPS or Network access above for a shareable link, or copy the code and enter it with this machine's address.":
+    "他のマシンが開けるアドレスがまだありません。共有できるリンクを作るには、上で Persi のリモートアクセス、Tailscale HTTPS、またはネットワークアクセスをオンにするか、コードをコピーしてこのマシンのアドレスと一緒に入力してください。",
   Share: "共有",
   "Copy code": "コードをコピー",
   "Show link": "リンクを表示",
   "Show code": "コードを表示",
-  "Hosted app pairing link": "ホスト版アプリのペアリングリンク",
-  "Pairing link": "ペアリングリンク",
+  "Hosted app connection link": "ホスト版アプリの接続リンク",
+  "Connection code": "接続コード",
+  "Connection link": "接続リンク",
   "Clipboard copy is unavailable here. Open or manually copy this hosted app link on the device you want to connect.":
     "ここではクリップボードにコピーできません。接続したいデバイスで、このホスト版アプリのリンクを開くか手動でコピーしてください。",
-  "Clipboard copy is unavailable here. Open or manually copy this full pairing URL on the device you want to connect.":
-    "ここではクリップボードにコピーできません。接続したいデバイスで、この完全なペアリング URL を開くか手動でコピーしてください。",
+  "Clipboard copy is unavailable here. Open or manually copy this full connection link on the device you want to connect.":
+    "ここではクリップボードにコピーできません。接続したいデバイスで、この完全な接続リンクを開くか手動でコピーしてください。",
   "Clipboard copy is unavailable here. Manually copy this code into another client.":
     "ここではクリップボードにコピーできません。このコードを手動で別のクライアントにコピーしてください。",
-  "Pairing link — scan to open on another device":
-    "ペアリングリンク — スキャンして別のデバイスで開く",
+  "QR code to open on another device": "別のデバイスで開くための QR コード",
   "Revoking…": "取り消しています…",
   Revoke: "取り消す",
   "Endpoint the pairing QR code and URL use": "ペアリングの QR コードと URL が使うアドレス",
@@ -1322,14 +1395,14 @@ export const ja: PhraseCatalog = {
   "Revoke {count} unused": "未使用の {count} 件を取り消す",
   "Computer sign-ins paired by link or code with no connection for 24 hours":
     "リンクまたはコードでペアリングされ、24 時間接続のないコンピューターのサインイン",
-  "Revoke {count} computer sign-ins that have had no connection for 24 hours? A computer that was only switched off for a day is among them and will need a new pairing link or code. This app, connected clients, phones, your other machines and their keys are kept.":
-    "24 時間接続のないコンピューターのサインイン {count} 件を取り消しますか？1 日電源を切っていただけのコンピューターも含まれ、新しいペアリングリンクまたはコードが必要になります。このアプリ、接続中のクライアント、スマートフォン、ほかのマシンとそのキーは残ります。",
+  "Revoke {count} computer sign-ins that have had no connection for 24 hours? A computer that was only switched off for a day is among them and will need a new connection link or code. This app, connected clients, phones, your other machines and their keys are kept.":
+    "24 時間接続のないコンピューターのサインイン {count} 件を取り消しますか？1 日電源を切っていただけのコンピューターも含まれ、新しい接続リンクまたはコードが必要になります。このアプリ、接続中のクライアント、スマートフォン、ほかのマシンとそのキーは残ります。",
   "Revoked {count} unused sign-ins": "未使用のサインイン {count} 件を取り消しました",
   "Could not revoke {count} sign-ins": "サインイン {count} 件を取り消せませんでした",
   "Create link": "リンクを作成",
-  "Create pairing link": "ペアリングリンクを作成",
-  "Generate a one-time link that another device can use to pair with this backend as an authorized client.":
-    "別のデバイスが承認済みクライアントとしてこのバックエンドとペアリングするための、1 回限りのリンクを生成します。",
+  "Create connection link": "接続リンクを作成",
+  "Make a one-time link that connects another device to this computer.":
+    "別のデバイスをこのコンピューターに接続する 1 回限りのリンクを作成します。",
   "Client label (optional)": "クライアントのラベル（任意）",
   "e.g. Living room iPad": "例: リビングの iPad",
   "Limit what the paired client can do.": "ペアリングしたクライアントにできることを制限します。",
@@ -1339,7 +1412,7 @@ export const ja: PhraseCatalog = {
   "This client can create or revoke access for other devices.":
     "このクライアントは、他のデバイスのアクセスを作成・取り消しできます。",
   "Creating…": "作成しています…",
-  "No pairing links or client sessions.": "ペアリングリンクもクライアントセッションもありません。",
+  "No connection links or client sessions.": "接続リンクもクライアントセッションもありません。",
   "Setup required": "設定が必要",
   "Set as default": "既定に設定",
   "Reachable at": "接続先",
@@ -1358,11 +1431,11 @@ export const ja: PhraseCatalog = {
   "Remove from this device…": "このデバイスから削除…",
   "Sign in": "サインイン",
   Host: "ホスト",
-  "Paste a full pairing URL here to fill both fields automatically.":
-    "完全なペアリング URL をここに貼り付けると、両方の欄が自動で入力されます。",
-  "This machine is on your SpecWithCode Connect account. This app can open it through Connect too.":
-    "このマシンは SpecWithCode Connect アカウントに登録されています。このアプリは Connect 経由でも開けます。",
-  "Add SpecWithCode Connect": "SpecWithCode Connect を追加",
+  "Paste a full connection link here to fill in both fields.":
+    "完全な接続リンクをここに貼り付けると、両方の欄が入力されます。",
+  "This machine is on your Persi account. This app can open it through Connect too.":
+    "このマシンは Persi アカウントに登録されています。このアプリは Connect 経由でも開けます。",
+  "Add Persi": "Persi を追加",
   "Add route": "ルートを追加",
   "SSH host or alias": "SSH ホストまたはエイリアス",
   "Search hosts or type devbox": "ホストを検索、または devbox と入力",
@@ -1385,10 +1458,10 @@ export const ja: PhraseCatalog = {
     "この接続ではアクセスリンクを作成できますが、承認済みクライアントは表示できません。",
   "Enable network access?": "ネットワークアクセスを有効にしますか？",
   "Disable network access?": "ネットワークアクセスを無効にしますか？",
-  "Let your other devices connect to SpecWithCode over your local network. This mode uses plain HTTP, so its traffic is not encrypted: anyone on the same network can capture the sign-in and use it to control the app. Turn it on only on a network you trust, and use SpecWithCode Connect or Tailscale HTTPS for remote access. Pair devices to give them access. The app will restart.":
-    "他のデバイスからローカルネットワーク経由で SpecWithCode に接続できるようにします。このモードは通常の HTTP を使うため通信は暗号化されません。同じネットワーク上の誰でもサインイン情報を取得し、アプリを操作できてしまいます。信頼できるネットワークでのみオンにし、リモートアクセスには SpecWithCode Connect か Tailscale HTTPS を使ってください。アクセスを許可するにはデバイスをペアリングします。アプリは再起動します。",
-  "Devices connected over your local network will disconnect. Existing tunnels, such as SpecWithCode Connect or Tailscale HTTPS, keep working. SpecWithCode will restart.":
-    "ローカルネットワーク経由で接続しているデバイスは切断されます。SpecWithCode Connect や Tailscale HTTPS などの既存のトンネルは引き続き動作します。SpecWithCode は再起動します。",
+  "Let your other devices connect to Persi over your local network. This mode uses plain HTTP, so its traffic is not encrypted: anyone on the same network can capture the sign-in and use it to control the app. Turn it on only on a network you trust, and use Persi or Tailscale HTTPS for remote access. Pair devices to give them access. The app will restart.":
+    "他のデバイスからローカルネットワーク経由で Persi に接続できるようにします。このモードは通常の HTTP を使うため通信は暗号化されません。同じネットワーク上の誰でもサインイン情報を取得し、アプリを操作できてしまいます。信頼できるネットワークでのみオンにし、リモートアクセスには Persi か Tailscale HTTPS を使ってください。アクセスを許可するにはデバイスをペアリングします。アプリは再起動します。",
+  "Devices connected over your local network will disconnect. Existing tunnels, such as Persi or Tailscale HTTPS, keep working. Persi will restart.":
+    "ローカルネットワーク経由で接続しているデバイスは切断されます。Persi や Tailscale HTTPS などの既存のトンネルは引き続き動作します。Persi は再起動します。",
   "Restarting…": "再起動しています…",
   "Restart and enable": "再起動して有効にする",
   "Restart and disable": "再起動して無効にする",
@@ -1398,40 +1471,40 @@ export const ja: PhraseCatalog = {
   "Start the WSL backend": "WSL バックエンドを起動",
   "Run only the WSL backend?": "WSL バックエンドのみ実行しますか？",
   "Re-enable the Windows backend?": "Windows バックエンドを再び有効にしますか？",
-  "SpecWithCode will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.":
-    "SpecWithCode は Windows バックエンドで再起動します。WSL で開いたスレッドとプロジェクトはディストリビューション内に安全に残り、WSL を再び有効にすると使えるようになります。",
-  "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in SpecWithCode until you re-enable WSL.":
-    "WSL バックエンドは停止します。WSL で開いたスレッドとプロジェクトはディストリビューション内に安全に残りますが、WSL を再び有効にするまで SpecWithCode では使えません。",
-  "SpecWithCode will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.":
-    "SpecWithCode は新しいディストリビューションで WSL バックエンドを再起動します。現在のディストリビューションで実行中のセッションは中断されます。",
+  "Persi will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.":
+    "Persi は Windows バックエンドで再起動します。WSL で開いたスレッドとプロジェクトはディストリビューション内に安全に残り、WSL を再び有効にすると使えるようになります。",
+  "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in Persi until you re-enable WSL.":
+    "WSL バックエンドは停止します。WSL で開いたスレッドとプロジェクトはディストリビューション内に安全に残りますが、WSL を再び有効にするまで Persi では使えません。",
+  "Persi will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.":
+    "Persi は新しいディストリビューションで WSL バックエンドを再起動します。現在のディストリビューションで実行中のセッションは中断されます。",
   "Run the WSL backend alongside the Windows one, or stop the Windows backend and use only WSL? You can change this later from Settings.":
     "WSL バックエンドを Windows バックエンドと並行して実行しますか、それとも Windows バックエンドを止めて WSL のみ使いますか？ 後から設定で変更できます。",
-  "SpecWithCode will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.":
-    "SpecWithCode は再起動して WSL バックエンドのみを起動します。これをオフに戻すまで、Windows 側のプロジェクトにはアクセスできません。",
-  "SpecWithCode will restart and bring the Windows backend back up alongside WSL.":
-    "SpecWithCode は再起動し、WSL と並行して Windows バックエンドを再び起動します。",
+  "Persi will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.":
+    "Persi は再起動して WSL バックエンドのみを起動します。これをオフに戻すまで、Windows 側のプロジェクトにはアクセスできません。",
+  "Persi will restart and bring the Windows backend back up alongside WSL.":
+    "Persi は再起動し、WSL と並行して Windows バックエンドを再び起動します。",
   "Applying…": "適用しています…",
   "Use only WSL": "WSL のみ使う",
   "Run both backends": "両方のバックエンドを実行",
   "Disable WSL": "WSL を無効にする",
   "Switch distro": "ディストリビューションを切り替え",
   "Disable Tailscale HTTPS?": "Tailscale HTTPS を無効にしますか？",
-  "SpecWithCode will restart the local backend without Tailscale Serve.":
-    "SpecWithCode は Tailscale Serve なしでローカルバックエンドを再起動します。",
-  "Tailscale will stop serving HTTPS for the SpecWithCode service on this computer.":
-    "Tailscale は、このコンピューターの SpecWithCode サービス向けの HTTPS 提供を停止します。",
+  "Persi will restart the local backend without Tailscale Serve.":
+    "Persi は Tailscale Serve なしでローカルバックエンドを再起動します。",
+  "Tailscale will stop serving HTTPS for the Persi service on this computer.":
+    "Tailscale は、このコンピューターの Persi サービス向けの HTTPS 提供を停止します。",
   "Set up Tailscale HTTPS?": "Tailscale HTTPS を設定しますか？",
-  "SpecWithCode will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.":
-    "SpecWithCode は Tailscale Serve を有効にしてローカルバックエンドを再起動し、このバックエンドへの HTTPS 通信のプロキシを Tailscale に依頼します。",
-  "Tailscale will serve HTTPS on your tailnet and forward it to the SpecWithCode service on this computer.":
-    "Tailscale は tailnet 上で HTTPS を提供し、このコンピューターの SpecWithCode サービスへ転送します。",
+  "Persi will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.":
+    "Persi は Tailscale Serve を有効にしてローカルバックエンドを再起動し、このバックエンドへの HTTPS 通信のプロキシを Tailscale に依頼します。",
+  "Tailscale will serve HTTPS on your tailnet and forward it to the Persi service on this computer.":
+    "Tailscale は tailnet 上で HTTPS を提供し、このコンピューターの Persi サービスへ転送します。",
   "HTTPS port": "HTTPS ポート",
   "Enter a port from 1 to 65535.": "1 から 65535 までのポートを入力してください。",
   "HTTPS endpoint": "HTTPS のアドレス",
   "Pending MagicDNS endpoint": "保留中の MagicDNS アドレス",
   Enable: "有効にする",
-  "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.":
-    "このマシンを、Tailscale 名など別のアドレスで再度ペアリングします。2 台目のマシンとして追加するのではなく、既存のルートに加わります。",
+  "Connect this computer again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second computer.":
+    "Tailscale 名など別のアドレスで、このコンピューターをもう一度接続します。2 台目として追加されず、既存の経路に加わります。",
   value: "値",
   "Choice value": "選択肢の値",
   "Choice label": "選択肢のラベル",
@@ -1518,8 +1591,8 @@ export const ja: PhraseCatalog = {
   "Server PID": "サーバーの PID",
   "Loading live processes...": "実行中のプロセスを読み込んでいます...",
   "Refresh resource history": "リソース履歴を更新",
-  "Approximate active CPU time for the SpecWithCode server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.":
-    "選択した期間における SpecWithCode サーバーのルートプロセスとその子孫の、おおよそのアクティブ CPU 時間です。サンプル対象のプロセスが CPU を使っている間だけ増え、期間の移動に伴い古いサンプルは外れます。",
+  "Approximate active CPU time for the Persi server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.":
+    "選択した期間における Persi サーバーのルートプロセスとその子孫の、おおよそのアクティブ CPU 時間です。サンプル対象のプロセスが CPU を使っている間だけ増え、期間の移動に伴い古いサンプルは外れます。",
   Samples: "サンプル",
   "In-memory process samples retained by the server. This resets when the server restarts.":
     "サーバーがメモリに保持しているプロセスのサンプル。サーバーの再起動でリセットされます。",
@@ -1588,8 +1661,8 @@ export const ja: PhraseCatalog = {
     "取り消しました。その行はもうどこでも使えません。",
   "Making the line…": "行を作成しています…",
   "Manage access required": "アクセス管理の権限が必要です",
-  "Tailscale is off here, so the line uses SpecWithCode Connect.":
-    "ここでは Tailscale がオフのため、行は SpecWithCode Connect を使います。",
+  "Tailscale is off here, so the line uses Persi.":
+    "ここでは Tailscale がオフのため、行は Persi を使います。",
   "Install Tailscale": "Tailscale をインストール",
   "Or in Terminal:": "またはターミナルで:",
   "Command that installs Tailscale with Homebrew":
@@ -1597,14 +1670,12 @@ export const ja: PhraseCatalog = {
   "Opening Tailscale…": "Tailscale を開いています…",
   "Sign in to Tailscale": "Tailscale にサインイン",
   "Open the sign-in page again": "サインインページをもう一度開く",
-  "Checking SpecWithCode Connect…": "SpecWithCode Connect を確認しています…",
-  "Link SpecWithCode Connect first": "先に SpecWithCode Connect をリンクしてください",
-  "The line carries this machine’s SpecWithCode Connect address, so your main machine can reach it from anywhere. This updates on its own once Connect is linked here. Your main machine does not need to be signed in.":
-    "この行にはこのマシンの SpecWithCode Connect アドレスが含まれるため、メインマシンはどこからでもアクセスできます。ここで Connect をリンクすると自動で更新されます。メインマシンでのサインインは不要です。",
-  "SpecWithCode Connect is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
-    "このマシンでは SpecWithCode Connect がリンク済みなので、今すぐ行を作成できます。このウィンドウでのサインインは不要です。",
-  "Your main machine can then start work here. The line carries this machine’s SpecWithCode Connect address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "その後、メインマシンからここで作業を開始できます。この行にはこのマシンの SpecWithCode Connect アドレスが含まれるため、先にここで Connect をリンクしてください。以降はメインマシン自身の鍵でこのマシンにアクセスでき、誰もサインインしたままでいる必要はありません。",
+  "Checking Persi…": "Persi を確認しています…",
+  "Link Persi first": "先に Persi をリンクしてください",
+  "The line carries this machine’s Persi address, so your main machine can reach it from anywhere. This updates on its own once Connect is linked here. Your main machine does not need to be signed in.":
+    "この行にはこのマシンの Persi アドレスが含まれるため、メインマシンはどこからでもアクセスできます。ここで Connect をリンクすると自動で更新されます。メインマシンでのサインインは不要です。",
+  "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
+    "このマシンでは Persi がリンク済みなので、今すぐ行を作成できます。このウィンドウでのサインインは不要です。",
   "Search fonts…": "フォントを検索…",
   "No fonts found.": "フォントが見つかりません。",
   "Hidden account": "非表示のアカウント",
@@ -1618,19 +1689,33 @@ export const ja: PhraseCatalog = {
     "選んだログインはサインインが切れているため、アクティブな gh ログインを使います。",
   "Use active login": "アクティブなログインを使う",
   "can't be used: {value}": "使用できません: {value}",
-  "{environmentVariable} is set on the server, so it overrides the account chosen here until it is unset.":
-    "サーバーで {environmentVariable} が設定されているため、解除されるまでここで選んだアカウントより優先されます。",
+  "{environmentVariable} is set on the server, so it overrides the host default. Repository rules still apply.":
+    "サーバーに {environmentVariable} が設定されているため、ホストの既定のアカウントより優先されます。リポジトリのルールは引き続き適用されます。",
+  "Repository accounts": "リポジトリのアカウント",
+  "Use owner/repo for one repository or owner/* for all its repositories. A repository rule takes priority across all worktrees.":
+    "特定のリポジトリには owner/repo を、同じ所有者の全リポジトリには owner/* を使います。すべてのワークツリーで個別のリポジトリのルールが優先されます。",
+  "Login unavailable": "アカウントを利用できません",
+  "Remove rule for {target}": "{target} のルールを削除",
+  "Repository or owner": "リポジトリまたは所有者",
+  "Repository account": "リポジトリのアカウント",
+  "Choose login": "アカウントを選択",
+  "Account {number}": "アカウント {number}",
+  "Update rule": "ルールを更新",
+  "Add rule": "ルールを追加",
+  "Enter owner/repo or owner/* without a URL.":
+    "URL を含めずに owner/repo または owner/* を入力してください。",
+  "Could not save this rule. Try again.": "ルールを保存できませんでした。もう一度お試しください。",
   "When adding a machine, copy this machine's GitHub sign-in":
     "マシンを追加するときに、このマシンの GitHub サインインをコピーする",
-  "The token goes to that machine's secret store over the tailnet and is used by SpecWithCode only. Off: a one-time code is offered first.":
-    "トークンは tailnet 経由でそのマシンのシークレットストアに送られ、SpecWithCode だけが使います。オフの場合は、まずワンタイムコードを提示します。",
+  "The token goes to that machine's secret store over the tailnet and is used by Persi only. Off: a one-time code is offered first.":
+    "トークンは tailnet 経由でそのマシンのシークレットストアに送られ、Persi だけが使います。オフの場合は、まずワンタイムコードを提示します。",
   "Ask before copying": "コピーする前に確認",
   "Ask before copying this machine's GitHub sign-in":
     "このマシンの GitHub サインインをコピーする前に確認",
-  "gh on {environmentLabel}: {value}. SpecWithCode never switches or removes it.":
-    "{environmentLabel} の gh: {value}。SpecWithCode が切り替えたり削除したりすることはありません。",
-  "SpecWithCode's pull requests and reviews on {environmentLabel}, and the agents, terminals and git it starts there, use the copied sign-in for github.com over HTTPS; it wins over GH_TOKEN and gh there. {environmentLabel2}'s gh logins, git config and credential helpers stay as they were, and SSH remotes keep using SSH keys.":
-    "{environmentLabel} での SpecWithCode のプルリクエストとレビュー、そこで起動するエージェント、ターミナル、git は、HTTPS 経由の github.com にコピーしたサインインを使い、そこでの GH_TOKEN や gh より優先されます。{environmentLabel2} の gh ログイン、git の設定、認証情報ヘルパーはそのままで、SSH のリモートは引き続き SSH 鍵を使います。",
+  "gh on {environmentLabel}: {value}. Persi never switches or removes it.":
+    "{environmentLabel} の gh: {value}。Persi が切り替えたり削除したりすることはありません。",
+  "Persi's pull requests and reviews on {environmentLabel}, and the agents, terminals and git it starts there, use the copied sign-in for github.com over HTTPS; it wins over GH_TOKEN and gh there. {environmentLabel2}'s gh logins, git config and credential helpers stay as they were, and SSH remotes keep using SSH keys.":
+    "{environmentLabel} での Persi のプルリクエストとレビュー、そこで起動するエージェント、ターミナル、git は、HTTPS 経由の github.com にコピーしたサインインを使い、そこでの GH_TOKEN や gh より優先されます。{environmentLabel2} の gh ログイン、git の設定、認証情報ヘルパーはそのままで、SSH のリモートは引き続き SSH 鍵を使います。",
   " (one for github.com)": " （github.com 用に 1 つ）",
   "Confirm copying the GitHub sign-in": "GitHub サインインのコピーを確認",
   "Copy {login}'s GitHub sign-in ({value}) from {sourceLabel}? It is stored only in {environmentLabel}'s secret store and can be removed here; revoking it on GitHub signs out every machine using it.{value2}":
@@ -1639,8 +1724,7 @@ export const ja: PhraseCatalog = {
   "{checkbox}Don't ask again": "{checkbox}今後は確認しない",
   "Don't ask again": "今後は確認しない",
   "Remove copied sign-in": "コピーしたサインインを削除",
-  "Use gh's {otherGhLogin} for SpecWithCode instead":
-    "代わりに gh の {otherGhLogin} を SpecWithCode に使う",
+  "Use gh's {otherGhLogin} for Persi instead": "代わりに gh の {otherGhLogin} を Persi に使う",
   "Machines you trust here can read PR data through each other's GitHub access. Enable both machines. Read and act may use broader permissions than the machine that owns them. This applies only to this device.":
     "ここで信頼するマシン同士は、互いの GitHub アクセスを通じて PR データを読めます。両方のマシンを有効にしてください。読み取りと操作には、所有するマシンより広い権限が使われる場合があります。このデバイスにのみ適用されます。",
   "Sign in from here: {environmentLabel} runs gh, you approve it on github.com in this browser. The sign-in stays on {environmentLabel2}.":
@@ -1663,12 +1747,9 @@ export const ja: PhraseCatalog = {
   "Make default": "既定にする",
   "Morning briefing": "朝のブリーフィング",
   "Not connected": "未接続",
-  "The SpecWithCode service this app is connected to (version {serverVersion}) is older than Google account support. Update that service to use it.":
-    "このアプリが接続している SpecWithCode サービス（バージョン {serverVersion}）は Google アカウントに対応する前のものです。使うにはそのサービスを更新してください。",
+  "The Persi service this app is connected to (version {serverVersion}) is older than Google account support. Update that service to use it.":
+    "このアプリが接続している Persi サービス（バージョン {serverVersion}）は Google アカウントに対応する前のものです。使うにはそのサービスを更新してください。",
   "Your own OAuth client": "独自の OAuth クライアント",
-  "{value}In Google Cloud Console, enable the Gmail, Google Calendar and Google Drive APIs, set up the consent screen, then create credentials of type {span} and application type {span2}. Paste its ID and secret here.":
-    "{value}Google Cloud Console で Gmail、Google Calendar、Google Drive の API を有効にし、同意画面を設定してから、種類が {span}、アプリケーションの種類が {span2} の認証情報を作成します。その ID とシークレットをここに貼り付けてください。",
-  "OAuth client ID": "OAuth クライアント ID",
   "Desktop app": "デスクトップ アプリ",
   "Google OAuth client ID": "Google OAuth クライアント ID",
   "Google OAuth client secret": "Google OAuth クライアント シークレット",
@@ -1684,13 +1765,13 @@ export const ja: PhraseCatalog = {
   "Connect your Google account": "Google アカウントを接続",
   "Connect Google": "Google を接続",
   "Add another Google account": "別の Google アカウントを追加",
-  "If Google says it has not verified SpecWithCode yet, choose Advanced, then Go to SpecWithCode.":
-    "Google が SpecWithCode をまだ確認していないと表示した場合は、「詳細」を選び、「SpecWithCode に移動」を選んでください。",
+  "If Google says it has not verified Persi yet, choose Advanced, then Go to Persi.":
+    "Google が Persi をまだ確認していないと表示した場合は、「詳細」を選び、「Persi に移動」を選んでください。",
   "Finish in the {a}. This page updates when Google sends you back.":
     "{a}で完了してください。Google から戻るとこのページが更新されます。",
   "Google sign-in tab": "Google のサインインタブ",
-  "Google returns to {redirectUri}. If SpecWithCode runs on another machine, that page will not load: copy the address from the browser and paste it here.":
-    "Google は {redirectUri} に戻ります。SpecWithCode が別のマシンで動いている場合、そのページは読み込まれません。ブラウザーからアドレスをコピーしてここに貼り付けてください。",
+  "Google returns to {redirectUri}. If Persi runs on another machine, that page will not load: copy the address from the browser and paste it here.":
+    "Google は {redirectUri} に戻ります。Persi が別のマシンで動いている場合、そのページは読み込まれません。ブラウザーからアドレスをコピーしてここに貼り付けてください。",
   "Address Google sent you to": "Google から送られたアドレス",
   "Finish sign-in": "サインインを完了",
   "Agents use the default account unless asked for another, and may read every account turned on here.":
@@ -1698,8 +1779,8 @@ export const ja: PhraseCatalog = {
   "Hidden on this machine. You can still turn its access off here.":
     "このマシンでは非表示です。ここからアクセスをオフにすることはできます。",
   "Proactive briefing": "プロアクティブなブリーフィング",
-  "No projects yet. Percy above can already use this account.":
-    "まだプロジェクトはありません。上の Percy はすでにこのアカウントを使えます。",
+  "No projects yet. Persi above can already use this account.":
+    "まだプロジェクトはありません。上の Persi はすでにこのアカウントを使えます。",
   "No projects yet. Add one to let its agents read this account.":
     "まだプロジェクトはありません。追加すると、そのエージェントがこのアカウントを読み取れます。",
   "Enable {service} for all active projects":
@@ -1708,8 +1789,8 @@ export const ja: PhraseCatalog = {
   "{service} for {title}": "{title} の {service}",
   "Make {account} the default for {title}": "{account} を {title} の既定にする",
   "this account": "このアカウント",
-  "Percy is opened from its own entry, not as a project":
-    "Percy はプロジェクトとしてではなく、専用の入口から開きます",
+  "Persi is opened from its own entry, not as a project":
+    "Persi はプロジェクトとしてではなく、専用の入口から開きます",
   "Enable for all active projects": "すべてのアクティブなプロジェクトで有効にする",
   "Not now": "今はしない",
   "{span} · {onCount} of {length} active": "{span} · アクティブ {length} 件中 {onCount} 件",
@@ -1740,11 +1821,6 @@ export const ja: PhraseCatalog = {
   "Not allowed": "許可されていません",
   Revoked: "取り消し済み",
   Expired: "期限切れ",
-  "On {coordinatorLabel}: done": "{coordinatorLabel} 側: 完了",
-  "{coordinatorLabel} can run work here · {access} · until {date}":
-    "{coordinatorLabel} はここで作業を実行できます · {access} · {date} まで",
-  "{coordinatorLabel} can run work here · {access}":
-    "{coordinatorLabel} はここで作業を実行できます · {access}",
   "Open the installed desktop app to set this up.":
     "設定するには、インストール済みのデスクトップアプリを開いてください。",
   "Connect to {coordinatorLabel} first.": "先に {coordinatorLabel} に接続してください。",
@@ -1792,8 +1868,8 @@ export const ja: PhraseCatalog = {
   "Clear data": "データを消去",
   "Only available in the desktop app.": "デスクトップアプリでのみ利用できます。",
   "Search keybindings": "キーボードショートカットを検索",
-  "SpecWithCode does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.":
-    "SpecWithCode はこの条件をまだ認識していません。保存はできますが、ランタイムが提供しない限り一致しない場合があります。",
+  "Persi does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.":
+    "Persi はこの条件をまだ認識していません。保存はできますが、ランタイムが提供しない限り一致しない場合があります。",
   "{description} The most recent matching binding wins when both conditions can apply.":
     "{description} 両方の条件が当てはまる場合は、最も新しく一致したバインドが優先されます。",
   Condition: "条件",
@@ -1819,8 +1895,8 @@ export const ja: PhraseCatalog = {
   "Automatically balance load": "負荷を自動で分散",
   "New threads in shared projects start on the machine with the most free CPU and memory, weighted by each machine's preference.":
     "共有プロジェクトの新しいスレッドは、各マシンの優先度で重み付けしたうえで、空き CPU とメモリが最も多いマシンで開始されます。",
-  "SpecWithCode will restart and start running a server on this computer again.":
-    "SpecWithCode は再起動し、このコンピューターで再びサーバーを実行します。",
+  "Persi will restart and start running a server on this computer again.":
+    "Persi は再起動し、このコンピューターで再びサーバーを実行します。",
   "Restart and turn off": "再起動してオフにする",
   "Restart and turn on": "再起動してオンにする",
   "other machines": "他のマシン",
@@ -1877,9 +1953,7 @@ export const ja: PhraseCatalog = {
   "Could not read who can run work here. Refresh to retry.":
     "ここで作業を実行できるユーザーを読み取れませんでした。更新して再試行してください。",
   "Checking who can run work here…": "ここで作業を実行できるユーザーを確認しています…",
-  "Checking your machines…": "マシンを確認しています…",
   "No machines yet.": "マシンはまだありません。",
-  "Advanced connection settings": "接続の詳細設定",
   "also on {value}": "{value} にもあり",
   "also on": "ほかにもあり:",
   "Same account on {value}": "{value} でも同じアカウント",
@@ -1891,8 +1965,8 @@ export const ja: PhraseCatalog = {
   "Connect to see its accounts.": "接続するとアカウントを表示できます。",
   "No account reported.": "報告されたアカウントはありません。",
   "allow workers": "ワーカーを許可してください",
-  "Works once, until {expiresAt}. Paste it only into SpecWithCode on {machineLabel}, not into a chat.":
-    "{expiresAt} まで 1 回だけ使えます。{machineLabel} の SpecWithCode にのみ貼り付け、チャットには貼り付けないでください。",
+  "Works once, until {expiresAt}. Paste it only into Persi on {machineLabel}, not into a chat.":
+    "{expiresAt} まで 1 回だけ使えます。{machineLabel} の Persi にのみ貼り付け、チャットには貼り付けないでください。",
   Updates: "アップデート",
   "Service {currentVersion}": "サービス {currentVersion}",
   "Machine unreachable. Saved update permission has not changed.":
@@ -1930,10 +2004,10 @@ export const ja: PhraseCatalog = {
     "アップデートの要求は拒否されたか失敗しました。状態を更新してもう一度お試しください。権限を変更した場合は改めて承認が必要です。",
   "Talk to a project's coordinator from your phone, like a personal agent. Messages you send become work for the coordinator on this machine, and its answers, your routines' results and waiting approvals come back to the chat.":
     "個人用エージェントのように、スマートフォンからプロジェクトのコーディネーターと話せます。送ったメッセージはこのマシンのコーディネーターの作業になり、その回答、ルーティンの結果、承認待ちの項目がチャットに返ってきます。",
-  "This machine calls Telegram; nothing on it is opened to the internet. Only the one chat that sends the pairing code can reach the coordinator, and approvals still happen in SpecWithCode. Answers arrive while this machine is awake.":
-    "このマシンから Telegram に接続するため、このマシンの何かがインターネットに公開されることはありません。コーディネーターに届くのはペアリングコードを送ったチャットだけで、承認は引き続き SpecWithCode で行います。回答はこのマシンがスリープしていない間に届きます。",
-  "The SpecWithCode service this app is connected to (version {serverVersion}) is older than the Telegram channel. Update that service to use it.":
-    "このアプリが接続している SpecWithCode サービス（バージョン {serverVersion}）は Telegram チャンネルに対応する前のものです。使うにはそのサービスを更新してください。",
+  "This machine calls Telegram; nothing on it is opened to the internet. Only the one chat that sends the pairing code can reach the coordinator, and approvals still happen in Persi. Answers arrive while this machine is awake.":
+    "このマシンから Telegram に接続するため、このマシンの何かがインターネットに公開されることはありません。コーディネーターに届くのはペアリングコードを送ったチャットだけで、承認は引き続き Persi で行います。回答はこのマシンがスリープしていない間に届きます。",
+  "The Persi service this app is connected to (version {serverVersion}) is older than the Telegram channel. Update that service to use it.":
+    "このアプリが接続している Persi サービス（バージョン {serverVersion}）は Telegram チャンネルに対応する前のものです。使うにはそのサービスを更新してください。",
   "Bot token": "ボットのトークン",
   "Telegram bot token": "Telegram ボットのトークン",
   "In Telegram, message @BotFather, send /newbot and paste the token it gives you. It stays on this machine.":
@@ -1974,12 +2048,8 @@ export const ja: PhraseCatalog = {
   "Stopped with an error: {runtimeError}": "エラーで停止しました: {runtimeError}",
   "Mods add commands, panes and status to the workbench. Each runs in a sandbox with no network, files or credentials, and only after you approve its exact contents. Any edit pauses it until you approve again.":
     "Mod はワークベンチにコマンド、ペイン、ステータスを追加します。それぞれネットワーク、ファイル、認証情報のないサンドボックスで、内容をそのまま承認した後にだけ実行されます。編集すると、再び承認するまで一時停止します。",
-  "{value} {span}. Check a mod with {span2}.":
-    "{value} {span}。{span2} で Mod をチェックしてください。",
-  "Folder on this host:": "このホストのフォルダー:",
-  "The SpecWithCode service this app is connected to{value} is older than Mods, so it has no mods to show. Update that service to list, approve and run mods.":
-    "このアプリが接続している SpecWithCode サービス{value}は Mod に対応する前のものなので、表示できる Mod がありません。Mod の一覧表示、承認、実行にはそのサービスを更新してください。",
-  "No mods on this host yet.": "このホストにはまだ Mod がありません。",
+  "The Persi service this app is connected to{value} is older than Mods, so it has no mods to show. Update that service to list, approve and run mods.":
+    "このアプリが接続している Persi サービス{value}は Mod に対応する前のものなので、表示できる Mod がありません。Mod の一覧表示、承認、実行にはそのサービスを更新してください。",
   "Approve {name}?": "{name} を承認しますか？",
   "Read the files in {value}/{name} first. This approves exactly the contents with this fingerprint; the CLI's validate command prints the same one.":
     "まず {value}/{name} のファイルを読んでください。このフィンガープリントを持つ内容だけを承認します。CLI の validate コマンドも同じ値を出力します。",
@@ -2000,21 +2070,22 @@ export const ja: PhraseCatalog = {
   "Turning on…": "オンにしています…",
   "This phone": "このスマートフォン",
   "Remove phone": "スマートフォンを削除",
-  "Pair with a private QR code": "非公開の QR コードでペアリング",
-  "Computer address · no pairing code": "コンピューターのアドレス · ペアリングコードなし",
+  "Show QR code": "QR コードを表示",
+  "Or search for Persi in the App Store or Google Play.":
+    "または App Store か Google Play で Persi を検索します。",
   "Copy computer address": "コンピューターのアドレスをコピー",
-  "This window cannot create pairing codes. Reopen SpecWithCode with access to this computer.":
-    "このウィンドウではペアリングコードを作成できません。このコンピューターにアクセスできる状態で SpecWithCode を開き直してください。",
-  "Ready to scan. The phone has not confirmed a connection yet.":
-    "スキャンの準備ができました。スマートフォンはまだ接続を確認していません。",
-  "This code expired. Generate a new code when your phone is ready.":
-    "このコードの期限が切れました。スマートフォンの準備ができたら新しいコードを生成してください。",
-  "The computer address changed. Generate a new code for this address.":
-    "コンピューターのアドレスが変わりました。このアドレス用に新しいコードを生成してください。",
+  "This window cannot make a QR code. Reopen Persi with access to this computer.":
+    "このウィンドウでは QR コードを作成できません。このコンピューターへのアクセス権がある状態で Persi を開き直してください。",
+  "Works once, until {time}": "1 回だけ使えます（{time} まで）",
+  "This QR code expired. Show a new one when the phone is ready.":
+    "この QR コードの期限が切れました。スマートフォンの準備ができたら新しいコードを表示してください。",
+  "This computer's address changed. Show a new QR code for it.":
+    "このコンピューターのアドレスが変わりました。新しい QR コードを表示してください。",
   "Set up Tailscale HTTPS": "Tailscale HTTPS を設定",
-  "Copy pairing link": "ペアリングリンクをコピー",
-  "Generate pairing code": "ペアリングコードを生成",
-  "Generate new code": "新しいコードを生成",
+  "Copy connection link": "接続リンクをコピー",
+  "Get Persi on the phone: search for it in the App Store or Google Play.":
+    "スマートフォンに Persi を入れます。App Store または Google Play で検索してください。",
+  "Show a new QR code": "新しい QR コードを表示",
   "This is the entire report. It contains versions, diagnostic counts, and failure categories. Conversation content, raw logs, files, credentials, paths, and identifiers are excluded.":
     "これがレポートのすべてです。バージョン、診断の件数、失敗の分類が含まれます。会話の内容、生のログ、ファイル、認証情報、パス、識別子は除外されます。",
   "Diagnostics report preview": "診断レポートのプレビュー",
@@ -2215,7 +2286,6 @@ export const ja: PhraseCatalog = {
   "Signed in as {redactedSensitiveText}": "{redactedSensitiveText} としてサインイン中",
   "Signed in as {value}": "{value} としてサインイン中",
   "Sign-in method": "サインイン方法",
-  "Provider default": "プロバイダーの既定",
   "Open browser": "ブラウザーを開く",
   "Copy sign-in link": "サインインリンクをコピー",
   "Open docs": "ドキュメントを開く",
@@ -2297,15 +2367,15 @@ export const ja: PhraseCatalog = {
   "Retry setup status": "設定状態を再確認",
   "Skip for now": "今はスキップ",
   "One step needs the administrator password": "1 つの手順で管理者パスワードが必要です",
-  "SpecWithCode never asks for it. In a terminal on {environmentLabel}, read the script, run this line, then press Retry.":
-    "SpecWithCode がパスワードを求めることはありません。{environmentLabel} のターミナルでスクリプトを読み、この行を実行してから「再試行」を押してください。",
+  "Persi never asks for it. In a terminal on {environmentLabel}, read the script, run this line, then press Retry.":
+    "Persi がパスワードを求めることはありません。{environmentLabel} のターミナルでスクリプトを読み、この行を実行してから「再試行」を押してください。",
   "Your steps": "あなたの手順",
   "Provisioning never signs in, copies sign-ins, allows workers or turns on billing.":
     "プロビジョニングでは、サインイン、サインインのコピー、ワーカーの許可、課金の有効化は一切行いません。",
   "Log: {logPath}": "ログ: {logPath}",
   "Provision {environmentLabel}": "{environmentLabel} をプロビジョニング",
-  "Installs the tools workers need, at the versions this release pins, on {environmentLabel} itself. It never restarts the SpecWithCode server there, signs in, allows workers or turns on billing.":
-    "ワーカーに必要なツールを、このリリースで固定されたバージョンで {environmentLabel} 自体にインストールします。そこで SpecWithCode サーバーを再起動したり、サインイン、ワーカーの許可、課金の有効化をしたりすることはありません。",
+  "Installs the tools workers need, at the versions this release pins, on {environmentLabel} itself. It never restarts the Persi server there, signs in, allows workers or turns on billing.":
+    "ワーカーに必要なツールを、このリリースで固定されたバージョンで {environmentLabel} 自体にインストールします。そこで Persi サーバーを再起動したり、サインイン、ワーカーの許可、課金の有効化をしたりすることはありません。",
   "Checking {environmentLabel}…": "{environmentLabel} を確認しています…",
   "Check and finish": "確認して完了",
   "Provisioning…": "プロビジョニングしています…",
@@ -2393,7 +2463,7 @@ export const ja: PhraseCatalog = {
   Native: "ネイティブ",
   "Refresh resource telemetry": "リソースのテレメトリを更新",
   "Refresh telemetry snapshot": "テレメトリのスナップショットを更新",
-  "SpecWithCode system footprint": "SpecWithCode のシステム使用量",
+  "Persi system footprint": "Persi のシステム使用量",
   "Live native counters for the server, providers, terminals, desktop processes, and the monitor itself.":
     "サーバー、プロバイダー、ターミナル、デスクトップのプロセス、モニター自体のリアルタイムのネイティブカウンター。",
   "{span}Sampling every {value}": "{span}{value} ごとにサンプリング",
@@ -2426,8 +2496,8 @@ export const ja: PhraseCatalog = {
   "Identity: {span}": "識別子: {span}",
   "PID + start time": "PID + 開始時刻",
   "Logical bytes by operation": "操作ごとの論理バイト数",
-  "Native counters identify which process is reading or writing. These application-level counters identify known SpecWithCode operations so process spikes can be correlated with specific persistence and logging paths.":
-    "ネイティブカウンターは、どのプロセスが読み書きしているかを示します。これらのアプリケーションレベルのカウンターは既知の SpecWithCode の操作を識別し、プロセスの急増を特定の永続化やログの経路と結び付けられるようにします。",
+  "Native counters identify which process is reading or writing. These application-level counters identify known Persi operations so process spikes can be correlated with specific persistence and logging paths.":
+    "ネイティブカウンターは、どのプロセスが読み書きしているかを示します。これらのアプリケーションレベルのカウンターは既知の Persi の操作を識別し、プロセスの急増を特定の永続化やログの経路と結び付けられるようにします。",
   "Delete finished ({length})": "完了済みを削除（{length}）",
   "Search routines": "ルーティンを検索",
   Provider: "プロバイダー",
@@ -2482,9 +2552,27 @@ export const ja: PhraseCatalog = {
   Prompt: "プロンプト",
   "What should the agent do each time this runs?": "実行のたびにエージェントは何をすべきですか？",
   "Use a specific model": "特定のモデルを使用",
-  "Every run uses this model.": "すべての実行でこのモデルを使います。",
-  "The routine's thread starts on this model, then each run uses what its next turn would, switching to a provider with room when one runs out.":
-    "ルーティンのスレッドはこのモデルで始まり、その後の各実行は次のターンが使うモデルを使います。上限に達したら余裕のあるプロバイダーに切り替えます。",
+  "Runs wait if this model is already at its limit.":
+    "このモデルがすでに上限に達している場合、ルーティンは待機します。",
+  "Persi checks availability before each run, including in an existing thread.":
+    "既存のスレッドでも、Persi は実行のたびにモデルが利用可能か確認します。",
+  "Routine track": "ルーティンのトラック",
+  "Project default": "プロジェクトの既定値",
+  Lightweight: "軽量",
+  "This reminder follows the conversation’s next model.":
+    "このリマインダーには、会話の次のターンで使うモデルが適用されます。",
+  "This project uses One model. Choose a track to override it for this routine.":
+    "このプロジェクトでは単一のモデルを使用します。このルーティンだけ別の設定にするにはトラックを選択してください。",
+  "This project uses Daily. The routine follows changes to the project default.":
+    "このプロジェクトは「日常」を使用します。プロジェクトの既定値を変更すると、ルーティンにも反映されます。",
+  "Projects on Tracks use Daily. Projects on One model keep their selection.":
+    "トラックを使うプロジェクトでは「日常」を使用します。単一モデルの場合は選択したモデルを維持します。",
+  "Checks the Daily track for an available model on every run.":
+    "実行のたびに「日常」トラックで利用可能なモデルを探します。",
+  "Tries Haiku, then Sonnet on a subscription. If switching is allowed, Daily is next.":
+    "サブスクリプションの Haiku、Sonnet の順に試します。切り替えが許可されている場合は次に「日常」を試します。",
+  "Checks the Complex track for an available model on every run.":
+    "実行のたびに「複雑」トラックで利用可能なモデルを探します。",
   "This routine uses a legacy interval below one minute. Saving updates it to at least one minute.":
     "このルーティンは 1 分未満の旧形式の間隔を使っています。保存すると 1 分以上に更新されます。",
   Schedule: "スケジュール",
@@ -2672,8 +2760,7 @@ export const ja: PhraseCatalog = {
     "キャプチャに対応が必要です。戻ってアクセス権を確認してください。",
   "Couldn't finish this step. Try again or check Advanced for help.":
     "この手順を完了できませんでした。もう一度試すか、「詳細」でヘルプを確認してください。",
-  "Included with SpecWithCode. No download needed.":
-    "SpecWithCode に含まれています。ダウンロードは不要です。",
+  "Included with Persi. No download needed.": "Persi に含まれています。ダウンロードは不要です。",
   "Disable extension": "拡張機能を無効にする",
   "Remove capture helper": "キャプチャヘルパーを削除",
   "Update helper": "ヘルパーを更新",
@@ -2746,7 +2833,6 @@ export const ja: PhraseCatalog = {
     "プライベートマシンを確認できませんでした。更新して再試行してください。",
   "Saved for the machine picker": "マシン選択用に保存済み",
   "Approve again": "もう一度承認",
-  "Connect machine": "マシンを接続",
   "Stop workers": "ワーカーを停止",
   "Coordinators on this machine can no longer start threads on {label}. Workers already running there keep running.":
     "このマシンのコーディネーターは {label} でスレッドを開始できなくなります。すでにそこで動いているワーカーは動き続けます。",
@@ -2756,22 +2842,21 @@ export const ja: PhraseCatalog = {
   "No other machines yet. Add another computer or a server you rent below.":
     "ほかのマシンはまだありません。下で別のコンピューターかレンタルサーバーを追加してください。",
   "Connect automatically": "自動で接続",
-  "Let agents on this machine start work on another computer.":
-    "このマシンのエージェントが別のコンピューターで作業を開始できるようにします。",
   "Connect command": "接続コマンド",
   "this machine's ID": "このマシンの ID",
   "Without its window, run this command on that machine instead:":
     "そのウィンドウがない場合は、代わりにそのマシンで次のコマンドを実行してください:",
   "join line command": "参加用コマンド",
-  "It works once, within an hour.": "1 時間以内に 1 回だけ使えます。",
+  "A line with a Persi address works once, within an hour. A Tailscale-only line stays valid longer, so treat it like a password.":
+    "Persi アドレスを含む行は 1 時間以内に 1 回だけ使えます。Tailscale のみの行はより長く有効なので、パスワードと同じように扱ってください。",
   "Invitation from the other machine": "別のマシンからの招待",
   "swc-machine-…": "swc-machine-…",
   "Add machine": "マシンを追加",
   "Adding a Linux server you rent? Start with the {a}.":
     "レンタルした Linux サーバーを追加しますか？ まず{a}をご覧ください。",
   "Linux worker guide": "Linux ワーカーガイド",
-  "Link SpecWithCode Connect here first, then make a line to paste on your main machine.":
-    "まずここで SpecWithCode Connect をリンクし、メインのマシンに貼り付ける行を作成してください。",
+  "Make a line here to paste on your main machine. This machine needs Persi remote access or Tailscale first.":
+    "メインのマシンに貼り付ける行をここで作成します。このマシンでは先に Persi のリモートアクセスか Tailscale が必要です。",
   "Make a join line": "参加用の行を作成",
   "Turn Auto off": "Auto をオフにする",
   "Long audio is transcribed first (speech to text), the transcript is split into chunks that fit the model's context, and the cheaper model works through the chunks. Auto never sends audio to a model that cannot hear it.":
@@ -2782,10 +2867,10 @@ export const ja: PhraseCatalog = {
   "task tiers": "タスクのティア",
   "Default ({value})": "デフォルト（{value}）",
   "Let Auto use paid API models?": "Auto に有料 API モデルの使用を許可しますか？",
-  "Workers in this project may run on providers billed per token, up to the tier you picked. Those turns are billed to the provider's API account at API rates. SpecWithCode cannot read or cap that balance; set a spend limit with the provider.":
-    "このプロジェクトのワーカーは、選んだティアまでのトークン課金のプロバイダーで実行される場合があります。それらのターンは API 料金でプロバイダーの API アカウントに請求されます。SpecWithCode はその残高を読み取ったり上限を設けたりできないため、プロバイダー側で支出上限を設定してください。",
-  "Workers may run on providers billed per token, up to the tier you picked, in every project that does not override this. Those turns are billed to the provider's API account at API rates. SpecWithCode cannot read or cap that balance; set a spend limit with the provider.":
-    "ワーカーは、これを上書きしていないすべてのプロジェクトで、選んだティアまでのトークン課金のプロバイダーで実行される場合があります。それらのターンは API 料金でプロバイダーの API アカウントに請求されます。SpecWithCode はその残高を読み取ったり上限を設けたりできないため、プロバイダー側で支出上限を設定してください。",
+  "Workers in this project may run on providers billed per token, up to the tier you picked. Those turns are billed to the provider's API account at API rates. Persi cannot read or cap that balance; set a spend limit with the provider.":
+    "このプロジェクトのワーカーは、選んだティアまでのトークン課金のプロバイダーで実行される場合があります。それらのターンは API 料金でプロバイダーの API アカウントに請求されます。Persi はその残高を読み取ったり上限を設けたりできないため、プロバイダー側で支出上限を設定してください。",
+  "Workers may run on providers billed per token, up to the tier you picked, in every project that does not override this. Those turns are billed to the provider's API account at API rates. Persi cannot read or cap that balance; set a spend limit with the provider.":
+    "ワーカーは、これを上書きしていないすべてのプロジェクトで、選んだティアまでのトークン課金のプロバイダーで実行される場合があります。それらのターンは API 料金でプロバイダーの API アカウントに請求されます。Persi はその残高を読み取ったり上限を設けたりできないため、プロバイダー側で支出上限を設定してください。",
   "Allow paid API": "有料 API を許可",
   "The team rules file has an error, so no agent turn can start on this machine. Fixing the file resumes agents without a restart.{value}":
     "チームのルールファイルにエラーがあるため、このマシンではエージェントのターンを開始できません。ファイルを修正すると再起動なしでエージェントが再開します。{value}",
@@ -2827,8 +2912,7 @@ export const ja: PhraseCatalog = {
   "Keep both": "両方を残す",
   "Update existing": "既存のものを更新",
   "Theme file": "テーマファイル",
-  "Drop SpecWithCode or VS Code .json files":
-    "SpecWithCode または VS Code の .json ファイルをドロップ",
+  "Drop Persi or VS Code .json files": "Persi または VS Code の .json ファイルをドロップ",
   "Add theme": "テーマを追加",
   "Use for light mode only": "ライトモードのみに使用",
   "Use for dark mode only": "ダークモードのみに使用",
@@ -2895,8 +2979,6 @@ export const ja: PhraseCatalog = {
   idle: "アイドル",
   "{value} is built in": "{value} は組み込み済みです",
   "{value} are built in": "{value} は組み込み済みです",
-  "Choose it under Built-in providers above.": "上の「組み込みプロバイダー」で選択してください。",
-  "Choose them under Built-in providers above.": "上の「組み込みプロバイダー」で選択してください。",
   "Sign in above, or with {code} on {environmentLabel}, then rescan to choose accounts here. A saved token above also works.":
     "上でサインインするか、{environmentLabel} で {code} を実行してから再スキャンし、ここでアカウントを選んでください。上で保存したトークンも使えます。",
   "Sign in with {code} on {environmentLabel}, then rescan to choose accounts here. A saved token above also works.":
@@ -3057,8 +3139,8 @@ export const ja: PhraseCatalog = {
   "New thread in {activeProjectName}": "{activeProjectName} の新しいスレッド",
   "Thread title": "スレッドのタイトル",
   "Chrome is not connected on {machine}": "{machine} で Chrome が接続されていません",
-  "Copy the pairing code from Settings › Chrome and paste it into the SpecWithCode Browser popup in the Chrome profile agents should use, then ask the agent to try again.":
-    "設定 › Chrome からペアリングコードをコピーし、エージェントが使う Chrome プロファイルの SpecWithCode Browser ポップアップに貼り付けてから、エージェントにもう一度試すよう依頼してください。",
+  "Copy the pairing code from Settings › Machines › Chrome and paste it into the Persi popup in the Chrome profile agents should use, then ask the agent to try again.":
+    "設定 › マシン › Chrome からペアリングコードをコピーし、エージェントが使う Chrome プロファイルの Persi ポップアップに貼り付けてから、エージェントにもう一度試すよう依頼してください。",
   "Connect Chrome on {machine}": "{machine} で Chrome を接続",
   "More composer controls": "入力欄のその他のコントロール",
   Mode: "モード",
@@ -3066,6 +3148,7 @@ export const ja: PhraseCatalog = {
   Access: "アクセス",
   "Show fewer notices": "通知を少なく表示",
   Notices: "通知",
+  "Nothing else needs you right now": "今ほかに対応が必要なものはありません",
   "Show notice details": "通知の詳細を表示",
   "Notice details": "通知の詳細",
   "Dismiss notice": "通知を閉じる",
@@ -3149,6 +3232,8 @@ export const ja: PhraseCatalog = {
   "Sent to the agent": "エージェントに送信済み",
   replied: "返信しました",
   chose: "選択しました",
+  "Recommended: {value}": "おすすめ: {value}",
+  "Not the recommended choice": "おすすめ以外",
   "Choose a project": "プロジェクトを選択",
   "or start without a project": "またはプロジェクトなしで開始",
   "What should we work on?": "何に取り組みますか？",
@@ -3227,8 +3312,8 @@ export const ja: PhraseCatalog = {
   New: "新着",
   "No other machine can take this thread now.": "現在このスレッドを引き継げるマシンはありません。",
   "Link increment": "インクリメントをリンク",
-  "Choose the SpecWeave increment this thread's plan card follows. SpecWithCode reads its spec and ledger and never writes to them.":
-    "このスレッドのプランカードが追う SpecWeave インクリメントを選んでください。SpecWithCode はその仕様と台帳を読み取るだけで、書き込むことはありません。",
+  "Choose the SpecWeave increment this thread's plan card follows. Persi reads its spec and ledger and never writes to them.":
+    "このスレッドのプランカードが追う SpecWeave インクリメントを選んでください。Persi はその仕様と台帳を読み取るだけで、書き込むことはありません。",
   "Search increments by number or title": "番号またはタイトルでインクリメントを検索",
   Increments: "インクリメント",
   "Showing {length} of {total}.{value}": "{total} 件中 {length} 件を表示。{value}",
@@ -3263,6 +3348,8 @@ export const ja: PhraseCatalog = {
   "Loading earlier steps…": "以前のステップを読み込み中…",
   "Collapse · {label}": "折りたたむ · {label}",
   "Partial output retained": "一部の出力を保持",
+  "Fork from the latest response": "最新の応答から分岐",
+  "Forking is unavailable in this thread right now.": "現在、この会話からは分岐できません。",
   "Fork from this response": "この応答から分岐",
   Inherited: "継承",
   Synthetic: "合成",
@@ -3412,8 +3499,6 @@ export const ja: PhraseCatalog = {
   "Previous artifact": "前の成果物",
   "Next artifact": "次の成果物",
   "Open in panel": "パネルで開く",
-  "Open this file from a thread to preview it.":
-    "プレビューするには、スレッドからこのファイルを開いてください。",
   "Open in browser": "ブラウザーで開く",
   "{name} could not be loaded from the host.": "ホストから {name} を読み込めませんでした。",
   Attachments: "添付ファイル",
@@ -3519,6 +3604,12 @@ export const ja: PhraseCatalog = {
   "Not set: follows the Claude workflow mode": "未設定: Claude のワークフローモードに従う",
   "Ultrafast mode on": "Ultrafast モードがオン",
   "Fast mode on": "高速モードがオン",
+  "Fast Mode": "高速モード",
+  "Not available on this model": "このモデルでは利用できません",
+  "Anthropic does not offer Fast mode for {model}.":
+    "Anthropic は {model} の高速モードを提供していません。",
+  "To use it, switch to one of: {models}.":
+    "使うには、次のいずれかのモデルに切り替えてください: {models}。",
   "Turning into project...": "プロジェクトに変換中...",
   "Now a project": "プロジェクトになりました",
   "Turn into project": "プロジェクトに変換",
@@ -3668,21 +3759,21 @@ export const ja: PhraseCatalog = {
   "Your models for regular, well-specified tasks, best first. A new task starts on the first available one. With no fallback order, a thread that runs out continues down this list, each model on any provider that serves it, then hardest work. Projects can override it.":
     "通常の明確なタスクに使うモデル（良い順）。新しいタスクは最初に利用できるモデルで始まります。フォールバック順がない場合、上限に達したスレッドはこのリストを順に進み、各モデルを提供するどのプロバイダーでも使い、その後に最難関の作業へ進みます。プロジェクトで上書きできます。",
   "Add model to everyday work": "日常の作業にモデルを追加",
-  "Your best models for architecture, design, deep debugging and open-ended work in this project, best first. Hard tasks and the coordinator start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work.":
-    "このプロジェクトでアーキテクチャ、設計、詳細なデバッグ、自由度の高い作業に使う最良のモデル（良い順）。難しいタスクとコーディネーターは最初に利用できるモデルで始まります。フォールバック順がない場合、上限に達したスレッドはこのリストを順に進み、その後に日常の作業へ進みます。",
-  "Your best models for architecture, design, deep debugging and open-ended work, best first. Hard tasks and the coordinator start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work. Projects can override it.":
-    "アーキテクチャ、設計、詳細なデバッグ、自由度の高い作業に使う最良のモデル（良い順）。難しいタスクとコーディネーターは最初に利用できるモデルで始まります。フォールバック順がない場合、上限に達したスレッドはこのリストを順に進み、その後に日常の作業へ進みます。プロジェクトで上書きできます。",
+  "Your best models for architecture, design, deep debugging and open-ended work in this project, best first. Hard tasks start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work.":
+    "このプロジェクトでアーキテクチャ、設計、詳細なデバッグ、自由度の高い作業に使う最良のモデル（良い順）。難しいタスクは最初に利用できるモデルで始まります。フォールバック順がない場合、上限に達したスレッドはこのリストを順に進み、その後に日常の作業へ進みます。",
+  "Your best models for architecture, design, deep debugging and open-ended work, best first. Hard tasks start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work. Projects can override it.":
+    "アーキテクチャ、設計、詳細なデバッグ、自由度の高い作業に使う最良のモデル（良い順）。難しいタスクは最初に利用できるモデルで始まります。フォールバック順がない場合、上限に達したスレッドはこのリストを順に進み、その後に日常の作業へ進みます。プロジェクトで上書きできます。",
   "Add model to hardest work": "最難関の作業にモデルを追加",
   "Rules learned from your feedback in this project, or recorded by the coordinator. Matching prefer rules are tried first; avoid rules are skipped.":
     "このプロジェクトでのフィードバックから学んだルール、またはコーディネーターが記録したルール。一致する「優先」ルールが先に試され、「回避」ルールはスキップされます。",
   "Rules learned from your feedback, or recorded by the coordinator. Matching prefer rules are tried first; avoid rules are skipped.":
     "フィードバックから学んだルール、またはコーディネーターが記録したルール。一致する「優先」ルールが先に試され、「回避」ルールはスキップされます。",
-  "Alerts on this device from connected machines while a SpecWithCode window is open or minimized. No mobile app needed.":
-    "SpecWithCode のウィンドウが開いているか最小化されている間、接続中のマシンからの通知をこのデバイスに表示します。モバイルアプリは不要です。",
+  "Alerts on this device from connected machines while a Persi window is open or minimized. No mobile app needed.":
+    "Persi のウィンドウが開いているか最小化されている間、接続中のマシンからの通知をこのデバイスに表示します。モバイルアプリは不要です。",
   "Alerts on this device from connected machines while this browser page is open. Closing it stops delivery.":
     "このブラウザページが開いている間、接続中のマシンからの通知をこのデバイスに表示します。閉じると配信が止まります。",
-  "This window cannot create pairing codes. Quit and reopen SpecWithCode so it signs in with full access to this computer.":
-    "このウィンドウではペアリングコードを作成できません。SpecWithCode を終了して開き直し、このコンピューターへのフルアクセスでサインインさせてください。",
+  "This window cannot make a QR code. Quit and reopen Persi so it signs in with full access to this computer.":
+    "このウィンドウでは QR コードを作成できません。Persi を終了して開き直し、このコンピューターへのフルアクセスでサインインさせてください。",
   "Selected environment: local tracing on; external diagnostic export configured.":
     "選択した環境: ローカルトレースはオン、外部診断エクスポートは設定済みです。",
   "Selected environment: local tracing on; external diagnostic export off.":
@@ -3704,10 +3795,14 @@ export const ja: PhraseCatalog = {
     "このプロジェクトの新しい worktree が git サブモジュールを取り込む方法。",
   "How new worktrees populate git submodules. Projects and their specweave-studio.json can override it.":
     "新しい worktree が git サブモジュールを取り込む方法。プロジェクトとその specweave-studio.json で上書きできます。",
-  "Fetches this project's upstream refs when SpecWithCode starts. Use Pull to update the checkout.":
-    "SpecWithCode の起動時にこのプロジェクトの upstream 参照を取得します。チェックアウトを更新するには Pull を使います。",
-  "Fetches upstream refs when SpecWithCode starts. Use Pull to update checkouts. Projects can override it.":
-    "SpecWithCode の起動時に upstream 参照を取得します。チェックアウトを更新するには Pull を使います。プロジェクトで上書きできます。",
+  "Fetches this project's upstream refs when Persi starts. Use Pull to update the checkout.":
+    "Persi の起動時にこのプロジェクトの upstream 参照を取得します。チェックアウトを更新するには Pull を使います。",
+  "Fetches upstream refs when Persi starts. Use Pull to update checkouts. Projects can override it.":
+    "Persi の起動時に upstream 参照を取得します。チェックアウトを更新するには Pull を使います。プロジェクトで上書きできます。",
+  "Every 15 minutes Persi fetches this project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed.":
+    "Persi は 15 分ごとにこのプロジェクトのリポジトリを取得し、チェックアウトがデフォルトブランチ上にあり、独自の変更やコミットがなく、その中でスレッドが実行されていないときに前へ進めます。マージ、リセット、stash は一切行いません。",
+  "Every 15 minutes Persi fetches each project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed. Projects can override it.":
+    "Persi は 15 分ごとに各プロジェクトのリポジトリを取得し、チェックアウトがデフォルトブランチ上にあり、独自の変更やコミットがなく、その中でスレッドが実行されていないときに前へ進めます。マージ、リセット、stash は一切行いません。プロジェクトで上書きできます。",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets this repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed.":
     "専用の worktree にあるスレッドがキューなしで終了すると、そのブランチはこのリポジトリの既定ブランチを対象にします。マージは必須チェックとブランチ保護を待ち、強制プッシュは一切行いません。",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets the repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed. New projects start on Open PR and auto-merge.":
@@ -3720,12 +3815,12 @@ export const ja: PhraseCatalog = {
     "このプロジェクトのエージェントに共有ブラウザの使用を許可します。エージェントセッションの次回起動時に適用されます。",
   "Allow agents to use the shared browser. Projects can override it.":
     "エージェントに共有ブラウザの使用を許可します。プロジェクトで上書きできます。",
-  "Let agents on this machine, in every project and with every provider, see and control its desktop through the SpecWithCode app, for System Settings and other native apps. Available on macOS only for now; Windows and Linux are not supported yet. macOS needs Screen Recording and Accessibility for SpecWithCode; allow them below. Applies when an agent session next starts.":
-    "このマシンのエージェントが、すべてのプロジェクトとすべてのプロバイダーで、SpecWithCode アプリを通じてデスクトップを表示・操作できるようにします（システム設定やその他のネイティブアプリ用）。現在は macOS のみ対応で、Windows と Linux はまだ対応していません。macOS では SpecWithCode に画面収録とアクセシビリティの許可が必要です。下で許可してください。エージェントセッションの次回起動時に適用されます。",
-  "The SpecWithCode browser profile this project's agents open pages in, with its saved logins. Isolated tabs keep no logins.":
-    "このプロジェクトのエージェントがページを開く SpecWithCode ブラウザプロファイル（保存済みログインを含む）。分離タブはログインを保持しません。",
-  "The SpecWithCode browser profile agents open pages in, with its saved logins. Projects can choose their own.":
-    "エージェントがページを開く SpecWithCode ブラウザプロファイル（保存済みログインを含む）。プロジェクトごとに独自のものを選べます。",
+  "Let agents on this machine, in every project and with every provider, see and control its desktop through the Persi app, for System Settings and other native apps. Available on macOS only for now; Windows and Linux are not supported yet. macOS needs Screen Recording and Accessibility for Persi; allow them below. Applies when an agent session next starts.":
+    "このマシンのエージェントが、すべてのプロジェクトとすべてのプロバイダーで、Persi アプリを通じてデスクトップを表示・操作できるようにします（システム設定やその他のネイティブアプリ用）。現在は macOS のみ対応で、Windows と Linux はまだ対応していません。macOS では Persi に画面収録とアクセシビリティの許可が必要です。下で許可してください。エージェントセッションの次回起動時に適用されます。",
+  "The Persi browser profile this project's agents open pages in, with its saved logins. Isolated tabs keep no logins.":
+    "このプロジェクトのエージェントがページを開く Persi ブラウザプロファイル（保存済みログインを含む）。分離タブはログインを保持しません。",
+  "The Persi browser profile agents open pages in, with its saved logins. Projects can choose their own.":
+    "エージェントがページを開く Persi ブラウザプロファイル（保存済みログインを含む）。プロジェクトごとに独自のものを選べます。",
   "Change accent color for {name}": "{name} のアクセントカラーを変更",
   "Add accent color for {name}": "{name} にアクセントカラーを追加",
   "{summary} · {count} project override": "{summary} · プロジェクトの上書き {count} 件",
@@ -3751,8 +3846,10 @@ export const ja: PhraseCatalog = {
   "{label} is not authenticated on this server. Sign in or configure credentials using the {tool} tool on the server host to enable change request features.":
     "{label} はこのサーバーで認証されていません。変更リクエスト機能を有効にするには、サーバーホストで {tool} ツールを使ってサインインするか認証情報を設定してください。",
   "Could not verify {label}. {detail}": "{label} を確認できませんでした。{detail}",
-  "Open Settings > Machines > SpecWithCode Connect there, or run this command. Any Connect account works. This machine does not need to be signed in.":
-    "そちらで 設定 > マシン > SpecWithCode Connect を開くか、このコマンドを実行してください。どの Connect アカウントでも構いません。このマシンはサインイン不要です。",
+  "Turn on Persi remote access there under Settings > Machines, or run this command. Any Connect account works, and this machine does not need to be signed in.":
+    "そちらで 設定 > マシン の Persi のリモートアクセスをオンにするか、このコマンドを実行してください。どの Connect アカウントでも構いません。このマシンはサインイン不要です。",
+  "Both machines on the same Tailscale network? You can skip this step: the join line uses Tailscale instead.":
+    "両方のマシンが同じ Tailscale ネットワークにある場合は、この手順を省略できます。参加用の行は代わりに Tailscale を使います。",
   "There, choose Join one of your machines under Settings > Machines and enter this machine’s ID:":
     "そちらで 設定 > マシン の「自分のマシンのいずれかに参加する」を選び、このマシンの ID を入力してください:",
   "Picks the model for this project's delegated workers by what the task needs: routine work such as translation, transcripts or a first animation draft can run on a cheaper model, while final code, review and design stay on a strong one. A model named for a thread always wins. Decided by rules, without a model call.":
@@ -3875,8 +3972,8 @@ export const ja: PhraseCatalog = {
     "購読中のクライアントが接続している間は、範囲を限定したバックグラウンド確認を許可します。",
   "Also pauses background probes when the host or client is on battery.":
     "ホストまたはクライアントがバッテリー駆動のときもバックグラウンド確認を一時停止します。",
-  "Hide thinking, tool runs and in-between messages; one line per turn, opened on click":
-    "思考、ツール実行、途中のメッセージを非表示にし、ターンごとに 1 行にまとめてクリックで開きます",
+  "Show conversation and decisions. Choose Everything for activity.":
+    "会話と決定事項を表示します。アクティビティを表示するには「Everything」を選択してください。",
   "Fold finished turns and tool groups": "完了したターンとツールのグループを折りたたむ",
   "Open every turn, tool call and thought": "すべてのターン、ツール呼び出し、思考を展開する",
   "In each project, matches recent change descriptions and change request titles.":
@@ -3939,8 +4036,7 @@ export const ja: PhraseCatalog = {
   "Sign in to Claude, Codex or another provider.":
     "Claude、Codex、または他のプロバイダーにサインインします。",
   "Open Providers": "プロバイダーを開く",
-  "Point SpecWithCode at a folder or repository.":
-    "SpecWithCode にフォルダーまたはリポジトリを指定します。",
+  "Point Persi at a folder or repository.": "Persi にフォルダーまたはリポジトリを指定します。",
   "Start a session": "セッションを始める",
   "Describe a task and an agent works on it.": "タスクを説明すると、エージェントが取り組みます。",
   "Set up a routine": "ルーティンを設定",
@@ -3990,8 +4086,9 @@ export const ja: PhraseCatalog = {
   "Signed in": "サインイン済み",
   "Not reported": "報告なし",
   "Set up here": "ここで設定",
-  "Percy is the same on each machine where you turned it on. A chat stays on the machine it was started on.":
-    "Percy は、オンにした各マシンで同じです。チャットは開始したマシンに残ります。",
+  "Continue on…": "別のマシンで続ける…",
+  "Persi is the same on each machine where you turned it on. Use Continue on… to copy a conversation into a new topic. The original stays here.":
+    "Persi を有効にしたすべてのマシンで、同じ Persi を使えます。「別のマシンで続ける…」で会話を新しいトピックにコピーできます。元の会話はここに残ります。",
   "This assistant lives on {name}.": "このアシスタントは{name}にあります。",
   "Open this machine's assistant": "このマシンのアシスタントを開く",
   "Optional. Reach this computer from your phone and other machines.":
@@ -3999,8 +4096,8 @@ export const ja: PhraseCatalog = {
   "Sign-in did not load": "サインインを読み込めませんでした",
   "Connect sign-in did not load, so check this computer's network.":
     "Connect のサインインを読み込めませんでした。このコンピューターのネットワークを確認してください。",
-  "You can add a computer with a pairing link instead.":
-    "代わりにペアリングリンクでコンピューターを追加できます。",
+  "You can add a computer with a connection link instead.":
+    "代わりに接続リンクでコンピューターを追加できます。",
   "Continue without an agent": "エージェントなしで続行",
   "Checking which agents can run…": "実行できるエージェントを確認しています…",
   "No agent is ready yet, so chats will not start. Sign in or install one above.":
@@ -4085,15 +4182,11 @@ export const ja: PhraseCatalog = {
   "Each new thread gets its own branch and worktree, so parallel threads never share a checkout. Off: threads work in the project folder.":
     "新しいスレッドはそれぞれ専用のブランチと worktree を持つため、並行するスレッドがチェックアウトを共有することはありません。オフ：スレッドはプロジェクトフォルダで作業します。",
   "Adding a machine to this one?": "このマシンに別のマシンを追加しますか？",
-  "Agents on {here} already start work on {machines}. A line made here lets the machine you pick start work on {here}. To add a new machine to {here} instead, open SpecWithCode on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "{here} のエージェントは、すでに {machines} で作業を開始できます。ここで作成した行を使うと、選んだマシンが {here} で作業を開始できるようになります。新しいマシンを {here} に追加する場合は、新しいマシンで SpecWithCode を開き、そこで「自分のマシンのいずれかに参加する」を選んで、その行をここの「マシンを追加」に貼り付けてください。",
-  "Agents here already start work on {machines}. A line made here lets the machine you pick start work on this one. To add a new machine to this one instead, open SpecWithCode on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "このマシンのエージェントは、すでに {machines} で作業を開始できます。ここで作成した行を使うと、選んだマシンがこのマシンで作業を開始できるようになります。新しいマシンをこのマシンに追加する場合は、新しいマシンで SpecWithCode を開き、そこで「自分のマシンのいずれかに参加する」を選んで、その行をここの「マシンを追加」に貼り付けてください。",
   "{count} more": "ほか {count} 台",
   "The app updates when idle if enabled below, or the next time you quit it. The service updates once no session is working. With “Pause running work for updates” on, running work pauses for it after the wait below and continues after the update. Off means you install from here.":
     "下で有効にしていればアプリはアイドル時に更新され、そうでなければ次に終了したときに更新されます。サービスは作業中のセッションがないときに更新されます。「更新のために実行中の作業を一時停止」がオンなら、実行中の作業は下の待ち時間の後に一時停止し、更新後に再開します。「オフ」はここからインストールすることを意味します。",
-  "Applies once “Pause running work for updates” is on: how long an automatic update of the SpecWithCode service waits for running work. Then the running turns pause, the service updates, and they continue where they left off. Later in the sidebar waits another hour.":
-    "「更新のために実行中の作業を一時停止」がオンのときに使われます。SpecWithCode サービスの自動アップデートが実行中の作業を待つ時間です。その後、実行中のターンは一時停止し、サービスが更新され、中断したところから再開します。サイドバーの「あとで」はさらに 1 時間待ちます。",
+  "Applies once “Pause running work for updates” is on: how long an automatic update of the Persi service waits for running work. Then the running turns pause, the service updates, and they continue where they left off. Later in the sidebar waits another hour.":
+    "「更新のために実行中の作業を一時停止」がオンのときに使われます。Persi サービスの自動アップデートが実行中の作業を待つ時間です。その後、実行中のターンは一時停止し、サービスが更新され、中断したところから再開します。サイドバーの「あとで」はさらに 1 時間待ちます。",
   "Pause running work for updates": "更新のために実行中の作業を一時停止",
   "After the wait set in “Pause running work after”, running turns pause, the update installs, and they continue where they left off.":
     "「実行中の作業を一時停止するまでの時間」の待ち時間が過ぎると、実行中のターンは一時停止し、更新がインストールされ、中断したところから再開します。",
@@ -4107,8 +4200,6 @@ export const ja: PhraseCatalog = {
     "更新は {machine} で実行中の作業がなくなるまで最大 30 分待ちます。それでも作業中なら、{machine} は次の更新まで今のバージョンのままです。「今すぐ更新」は引き続きすぐにインストールします。",
   "An update waits for {machine} to have no running work. A Mac keeps waiting as long as that takes; a Linux machine waits up to 30 minutes and, if still busy, stays on its version until the next update. Update now still installs right away.":
     "更新は {machine} で実行中の作業がなくなるまで待ちます。Mac は必要なだけ待ち、Linux マシンは最大 30 分待って、それでも作業中なら次の更新まで今のバージョンのままです。「今すぐ更新」は引き続きすぐにインストールします。",
-  "Has no effect on {machine} while “Continue threads after restarts” is off there: paused turns would not continue, so updates wait for quiet. Turn that on in Settings > General.":
-    "{machine} で「再起動後にスレッドを続行」がオフの間は効果がありません。一時停止したターンが再開しないため、更新は作業がなくなるまで待ちます。設定 > 一般 でオンにしてください。",
   "{machine} is unreachable, so this setting cannot be changed now.":
     "{machine} に接続できないため、今はこの設定を変更できません。",
   "This connection cannot change settings on {machine}.":
@@ -4116,8 +4207,14 @@ export const ja: PhraseCatalog = {
   "Could not save update settings": "アップデート設定を保存できませんでした",
   "The change could not be confirmed on {machine}. The switch shows what {machine} reports.":
     "{machine} で変更を確認できませんでした。スイッチは {machine} が報告する状態を表示しています。",
-  "{machine} runs a SpecWithCode version without this setting. Update {machine} first.":
-    "{machine} の SpecWithCode にはこの設定がありません。先に {machine} を更新してください。",
+  "{machine} runs a Persi version without this setting. Update {machine} first.":
+    "{machine} の Persi にはこの設定がありません。先に {machine} を更新してください。",
+  "Include pre-releases": "プレリリースを含める",
+  "Install new Persi builds as soon as they are published, before they become the Latest release. Pre-releases arrive earlier and may be unstable or incomplete on some platforms. Turning this off never installs an older build.":
+    "新しい Persi のビルドを、Latest リリースになる前の公開直後にインストールします。プレリリースは早く届きますが、一部のプラットフォームでは不安定または不完全な場合があります。オフにしても古いビルドがインストールされることはありません。",
+  "This machine runs {version}, a pre-release. It stays on it until a newer release is out.":
+    "このマシンはプレリリースの {version} を実行しています。より新しいリリースが出るまでこのバージョンのままです。",
+  "Update {version} is a pre-release.": "アップデート {version} はプレリリースです。",
   "{name} can only run a project it has a copy of. Open a project on this machine first, then add it to {name} here.":
     "{name} が実行できるのは、コピーを持っているプロジェクトだけです。まずこのマシンでプロジェクトを開いてから、ここで {name} に追加してください。",
   "{name} can only run a project it has a copy of. Add one, then choose {name} under Run on in a chat, or list it under Machines for workers in the project's settings.":
@@ -4138,15 +4235,13 @@ export const ja: PhraseCatalog = {
   "{label} can start work on this {machine}": "{label} はこの{machine}で作業を開始できます",
   "{count} of your machines can start work on this {machine}":
     "あなたのマシン {count} 台がこの{machine}で作業を開始できます",
-  "Pick it below and press Allow. Nothing to copy or paste.":
-    "下から選んで「許可」を押してください。コピーも貼り付けも不要です。",
   "If this is your first machine, there is nothing to choose: continue.":
     "これが最初のマシンなら、選ぶものはありません。続けてください。",
-  "Your phone: get SpecWithCode at specwithcode.com/get and sign in as {account}. This {machine} shows up there by itself.":
-    "スマートフォン: specwithcode.com/get で SpecWithCode を入手し、{account} でサインインします。この{machine}は自動的に表示されます。",
+  "Your phone: get Persi from the App Store or Google Play and sign in as {account}. This {machine} shows up there by itself, with every other computer on this account.":
+    "スマートフォン: App Store または Google Play で Persi を入手し、{account} でサインインします。この{machine}は、このアカウントのほかのコンピューターと一緒に自動的に表示されます。",
   "Sign in once. This {machine} then links to your account and lists your other machines by itself.":
     "一度サインインしてください。この{machine}は自動でアカウントにリンクされ、ほかのマシンが表示されます。",
-  "Turn on SpecWithCode Connect": "SpecWithCode Connect をオンにする",
+  "Turn on Persi remote access": "Persi のリモートアクセス をオンにする",
   "Set up other computers too": "ほかのコンピューターもセットアップ",
   "Use without an account": "アカウントなしで使う",
   "Link this {machine}": "この{machine}をリンク",
@@ -4173,10 +4268,10 @@ export const ja: PhraseCatalog = {
   "Your other machines and your phone can reach it.":
     "ほかのマシンとスマートフォンから接続できます。",
   "This {machine} could not be linked": "この{machine}をリンクできませんでした",
-  "SpecWithCode Connect could not be read on this {machine}. Check its internet connection.":
-    "この{machine}の SpecWithCode Connect を読み取れませんでした。インターネット接続を確認してください。",
-  "SpecWithCode Connect is off on this {machine}":
-    "この{machine}では SpecWithCode Connect がオフです",
+  "Persi could not be read on this {machine}. Check its internet connection.":
+    "この{machine}の Persi を読み取れませんでした。インターネット接続を確認してください。",
+  "Persi remote access is off on this {machine}":
+    "この{machine}では Persi のリモートアクセス がオフです",
   "Turn it on and your other machines can reach this one.":
     "オンにすると、ほかのマシンからこのマシンに接続できます。",
   "Team rules keep it off here, so your other machines cannot reach this one.":
@@ -4215,13 +4310,11 @@ export const ja: PhraseCatalog = {
   "More accounts match than are shown. Narrow the search.":
     "表示されている以上のアカウントが一致します。検索を絞り込んでください。",
   "No account matches that search.": "この検索に一致するアカウントはありません。",
-  "No one has signed in to SpecWithCode Connect yet.":
-    "まだ誰も SpecWithCode Connect にサインインしていません。",
+  "No one has signed in to Persi yet.": "まだ誰も Persi にサインインしていません。",
   "Checking this account…": "このアカウントを確認しています…",
   "Could not check whether this account is an owner.":
     "このアカウントがオーナーかどうかを確認できませんでした。",
-  "This page is only for the owners of SpecWithCode Connect.":
-    "このページは SpecWithCode Connect のオーナー専用です。",
+  "This page is only for the owners of Persi.": "このページは Persi のオーナー専用です。",
   "No machine limit, set by an owner": "マシン数の上限なし（オーナーが設定）",
   "No machine limit": "マシン数の上限なし",
   "Machine limit: {count}, set by an owner": "マシン数の上限: {count}（オーナーが設定）",
@@ -4243,63 +4336,60 @@ export const ja: PhraseCatalog = {
   "This page needs a Connect session in this window.":
     "このページには、このウィンドウでの Connect セッションが必要です。",
   "This account is not a Connect owner": "このアカウントは Connect のオーナーではありません",
-  "SpecWithCode Connect does not list this account as an owner.":
-    "SpecWithCode Connect はこのアカウントをオーナーとして登録していません。",
+  "Persi does not list this account as an owner.":
+    "Persi はこのアカウントをオーナーとして登録していません。",
   "No Connect account has that id": "その ID の Connect アカウントはありません",
   "It may have been deleted since the list was read.":
     "一覧の読み込み後に削除された可能性があります。",
-  "SpecWithCode Connect could not read its data":
-    "SpecWithCode Connect がデータを読み取れませんでした",
+  "Persi could not read its data": "Persi がデータを読み取れませんでした",
   "Nothing was changed. Try again in a moment.":
     "何も変更されていません。少ししてからもう一度お試しください。",
-  "SpecWithCode Connect did not answer in time":
-    "SpecWithCode Connect が時間内に応答しませんでした",
-  "Could not reach SpecWithCode Connect": "SpecWithCode Connect に接続できませんでした",
+  "Persi did not answer in time": "Persi が時間内に応答しませんでした",
+  "Could not reach Persi": "Persi に接続できませんでした",
   "Could not read this window's Connect session":
     "このウィンドウの Connect セッションを読み取れませんでした",
   "Check this computer's connection, then try again.":
     "このコンピューターの接続を確認して、もう一度お試しください。",
-  "SpecWithCode Connect sent an answer this page could not read":
-    "SpecWithCode Connect から、このページで読み取れない応答が返されました",
-  "Get SpecWithCode on your phone": "SpecWithCode をスマートフォンで使う",
+  "Persi sent an answer this page could not read":
+    "Persi から、このページで読み取れない応答が返されました",
+  "Get Persi on your phone": "Persi をスマートフォンで使う",
   "It gets a private address that only your account can use.":
     "あなたのアカウントだけが使えるプライベートなアドレスが割り当てられます。",
   "It links {machine} to your account in the same click. No VPN, open ports or terminal.":
     "同じ操作で {machine} をアカウントにリンクします。VPN、ポートの開放、ターミナルは不要です。",
   "Linked as {account}. Reachable from anywhere, by your account only.":
     "{account} としてリンク済み。どこからでもアクセスでき、使えるのはあなたのアカウントだけです。",
-  "Pair over your own network instead.": "代わりに自分のネットワークでペアリングする。",
+  "Connect with a QR code instead.": "代わりに QR コードで接続してください。",
   "Reachable from anywhere, by its account only.":
     "どこからでもアクセスでき、使えるのはそのアカウントだけです。",
-  "Scan this with the phone's camera. It opens the App Store on an iPhone and Google Play on Android. Or search the store for “SpecWithCode”.":
-    "スマートフォンのカメラでスキャンしてください。iPhone では App Store、Android では Google Play が開きます。ストアで「SpecWithCode」を検索しても入手できます。",
+  "Scan this with the phone's camera. It opens the App Store on an iPhone and Google Play on Android. Or search the store for “Persi”.":
+    "スマートフォンのカメラでスキャンしてください。iPhone では App Store、Android では Google Play が開きます。ストアで「Persi」を検索しても入手できます。",
   "Sign in on the phone as {account}": "スマートフォンで {account} としてサインイン",
   "Sign in on the phone with the same account": "スマートフォンで同じアカウントにサインイン",
   "Signed in as {account}. It gets a private address that only your account can use.":
     "{account} としてサインイン済み。あなたのアカウントだけが使えるプライベートなアドレスが割り当てられます。",
-  "SpecWithCode Connect is not in this build":
-    "このビルドには SpecWithCode Connect が含まれていません",
+  "Persi remote access is not in this build":
+    "このビルドには Persi のリモートアクセス が含まれていません",
   "To add another phone, scan this with its camera. It opens the App Store on an iPhone and Google Play on Android.":
     "別のスマートフォンを追加するには、そのカメラでこれをスキャンしてください。iPhone では App Store、Android では Google Play が開きます。",
-  "Turn on SpecWithCode Connect for {machine}": "{machine} で SpecWithCode Connect をオンにする",
+  "Turn on Persi remote access for {machine}": "{machine} で Persi のリモートアクセス をオンにする",
   "Your phone": "あなたのスマートフォン",
-  "iPhone or Android. The store code shows here once this machine is on SpecWithCode Connect.":
-    "iPhone または Android。このマシンが SpecWithCode Connect を使うようになると、ストア用のコードがここに表示されます。",
-  "{machine} is on SpecWithCode Connect": "{machine} は SpecWithCode Connect を使っています",
-  "{machine} shows up on the phone by itself, and the phone shows up here. Nothing to scan or type.":
-    "{machine} は自動でスマートフォンに表示され、スマートフォンもここに表示されます。スキャンも入力も不要です。",
+  "iPhone or Android. The store code shows here once this machine is on Persi.":
+    "iPhone または Android。このマシンが Persi を使うようになると、ストア用のコードがここに表示されます。",
+  "{machine} is on Persi": "{machine} は Persi を使っています",
+  "{machine} shows up on the phone by itself, with every other computer signed in to this account. A computer may ask for a short approval code once.":
+    "{machine} は、このアカウントにサインインしているほかのコンピューターと一緒に、自動でスマートフォンに表示されます。コンピューターで短い承認コードを一度だけ求められることがあります。",
   "{machine} shows up there by itself.": "{machine} は自動でそこに表示されます。",
   "Next step": "次のステップ",
-  "Open SpecWithCode on {machine} to do this.":
-    "これを行うには、{machine} で SpecWithCode を開いてください。",
+  "Open Persi on {machine} to do this.": "これを行うには、{machine} で Persi を開いてください。",
   "Waiting for your phone…": "スマートフォンを待っています…",
   "You are set": "設定完了です",
   "Agents run on this machine. Turn off and they run only on your other machines.":
     "エージェントはこのマシンで実行されます。オフにすると、ほかのマシンでのみ実行されます。",
   "Run agents on this machine": "このマシンでエージェントを実行",
   "Run agents on this machine again?": "このマシンでエージェントを再び実行しますか？",
-  "SpecWithCode will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history and other machines are unaffected.":
-    "SpecWithCode は、このコンピューターでサーバーを実行しない状態で再起動します。ここで実行中のエージェントとターミナルはすべて停止し、ほかのデバイスはこのコンピューターに接続できなくなります。プロジェクト、履歴、ほかのマシンには影響しません。",
+  "Persi will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history and other machines are unaffected.":
+    "Persi は、このコンピューターでサーバーを実行しない状態で再起動します。ここで実行中のエージェントとターミナルはすべて停止し、ほかのデバイスはこのコンピューターに接続できなくなります。プロジェクト、履歴、ほかのマシンには影響しません。",
   "Stop running agents on this machine?": "このマシンでのエージェントの実行を停止しますか？",
   "Turned off. Agents run only on your other machines.":
     "オフにしました。エージェントはほかのマシンでのみ実行されます。",
@@ -4307,87 +4397,84 @@ export const ja: PhraseCatalog = {
   "Code that opens the App Store or Google Play": "App Store または Google Play を開くコード",
   "Main machine ID": "メインマシンの ID",
   "This machine’s ID: {code}": "このマシンの ID：{code}",
-  "Copy the computer address below and open it in the phone's browser. If it does not load, check Tailscale on both devices before making a code.":
-    "下のコンピューターのアドレスをコピーして、スマートフォンのブラウザーで開いてください。読み込めない場合は、コードを作る前に両方のデバイスで Tailscale を確認してください。",
-  "For when you cannot use SpecWithCode Connect. Your phone must reach this computer directly, on the same network or over Tailscale. Prepare the connection first, then make a one-time code.":
-    "SpecWithCode Connect を使えない場合のためのものです。スマートフォンから同じネットワークまたは Tailscale 経由でこのコンピューターに直接接続できる必要があります。先に接続を準備してから、1 回限りのコードを作成してください。",
-  "If scanning fails, check the address in the phone's browser, the VPN connection and the code's expiry. A working address on this computer does not prove your phone can reach it.":
-    "スキャンに失敗する場合は、スマートフォンのブラウザーでのアドレス、VPN 接続、コードの有効期限を確認してください。このコンピューターでアドレスが使えても、スマートフォンから接続できるとは限りません。",
+  "One QR code connects one computer. For another computer, show a QR code there too. Computers linked to this one may join by themselves.":
+    "1 つの QR コードで 1 台のコンピューターに接続します。別のコンピューターは、そのコンピューターでも QR コードを表示してください。このコンピューターとリンク済みのものは自動で加わることがあります。",
+  "No account needed. The phone connects straight to this computer.":
+    "アカウントは不要です。スマートフォンはこのコンピューターに直接接続します。",
+  "Not connecting? Open this address in the phone's browser. If it does not load, the phone cannot reach this computer yet.":
+    "接続できない場合は、このアドレスをスマートフォンのブラウザーで開いてください。読み込まれなければ、スマートフォンはまだこのコンピューターに到達できません。",
   "Install Tailscale on your phone. Sign in to the same Tailscale network as this computer and turn the VPN on.":
     "スマートフォンに Tailscale をインストールします。このコンピューターと同じ Tailscale ネットワークにサインインし、VPN をオンにしてください。",
   "Network access, for a phone on the same Wi-Fi or network.":
     "ネットワークアクセス。同じ Wi-Fi またはネットワークにあるスマートフォン向けです。",
-  "Open SpecWithCode on your phone, choose Pair a machine, then Scan QR code.":
-    "スマートフォンで SpecWithCode を開き、「マシンをペアリング」、「QR コードをスキャン」の順に選びます。",
-  "Open the computer address in the phone's browser. Once it loads, open SpecWithCode and choose Pair a machine, then Scan QR code.":
-    "スマートフォンのブラウザーでコンピューターのアドレスを開きます。読み込めたら SpecWithCode を開き、「マシンをペアリング」、「QR コードをスキャン」の順に選びます。",
-  "Pair over your own network": "自分のネットワークでペアリング",
-  "Pairing code for the SpecWithCode phone app":
-    "SpecWithCode スマートフォンアプリ用のペアリングコード",
-  "Scan with your phone": "スマートフォンでスキャン",
+  "Open Persi. On an iPhone, tap “Connect your computers”, then “Scan QR code”. On Android, tap “Connect with a QR code or link”.":
+    "Persi を開きます。iPhone では「Connect your computers」、続いて「Scan QR code」をタップします。Android では「Connect with a QR code or link」をタップします。",
+  "Already using Persi on this phone? Go to Settings > “Add another computer”.":
+    "このスマートフォンで Persi を使用中の場合は、Settings >「Add another computer」を選びます。",
+  "Connect with a QR code": "QR コードで接続",
+  "QR code for the Persi phone app": "Persi スマートフォンアプリ用の QR コード",
+  "One phone can connect to several computers. Show a QR code on each one.":
+    "1 台のスマートフォンで複数のコンピューターに接続できます。それぞれで QR コードを表示してください。",
   "Show Network access and Tailscale HTTPS": "ネットワークアクセスと Tailscale HTTPS を表示",
   "Tailscale HTTPS, for a phone on your Tailscale network, anywhere.":
     "Tailscale HTTPS。どこにいても、Tailscale ネットワークのスマートフォン向けです。",
-  "This window cannot change how this computer is reached. Open SpecWithCode on this computer and turn on Network access or Tailscale HTTPS there, or sign in to SpecWithCode Connect, which needs neither.":
-    "このウィンドウでは、このコンピューターへの接続方法を変更できません。このコンピューターで SpecWithCode を開いてネットワークアクセスまたは Tailscale HTTPS をオンにするか、どちらも不要な SpecWithCode Connect にサインインしてください。",
+  "This window cannot change how this computer is reached. Open Persi on this computer and turn on Network access or Tailscale HTTPS there, or sign in to Persi, which needs neither.":
+    "このウィンドウでは、このコンピューターへの接続方法を変更できません。このコンピューターで Persi を開いてネットワークアクセスまたは Tailscale HTTPS をオンにするか、どちらも不要な Persi にサインインしてください。",
   "Turn on Network access": "ネットワークアクセスをオンにする",
   "Your phone needs an address for this computer. Turn on one of these first:":
     "スマートフォンにはこのコンピューターのアドレスが必要です。先にどちらかをオンにしてください：",
-  "Add a machine, manage its routes and allow or stop workers in {link}. Machines that may run work here are under Who can run work here. To disconnect one, use its card there: Remove machine stops agents here from using it, and Remove under Saved connections stops this app seeing it.":
-    "マシンの追加、ルートの管理、ワーカーの許可と停止は {link} で行えます。ここで作業を実行できるマシンは「ここで作業を実行できるユーザー」にあります。接続を解除するには、そこにあるカードを使います。「マシンを削除」を選ぶと、ここのエージェントがそのマシンを使えなくなり、「保存済みの接続」の「削除」を選ぶと、このアプリからそのマシンが見えなくなります。",
   "Projects and accounts on this machine": "このマシンのプロジェクトとアカウント",
   "Activity for phone notifications": "スマートフォン通知用のアクティビティ",
   "Machine icon": "マシンのアイコン",
   "Saved connections": "保存済みの接続",
   "Advanced: run agents on this machine, network access, Tailscale, signed-in browsers and apps, saved connections":
     "詳細：このマシンでのエージェント実行、ネットワークアクセス、Tailscale、サインイン済みのブラウザーとアプリ、保存済みの接続",
-  "Keep webhook requests for up to 24 hours while this machine is offline, then deliver them. Turn off and SpecWithCode Connect only forwards requests and stores nothing.":
-    "このマシンがオフラインの間、Webhook リクエストを最大 24 時間保留し、オンラインになったら配信します。オフにすると、SpecWithCode Connect はリクエストを転送するだけで、何も保存しません。",
+  "Keep webhook requests for up to 24 hours while this machine is offline, then deliver them. Turn off and Persi only forwards requests and stores nothing.":
+    "このマシンがオフラインの間、Webhook リクエストを最大 24 時間保留し、オンラインになったら配信します。オフにすると、Persi はリクエストを転送するだけで、何も保存しません。",
   "Optional. Sign in to reach your machines from anywhere and to change the settings below.":
     "任意。どこからでもマシンにアクセスし、下の設定を変更するにはサインインします。",
   "Send activity for phone notifications": "スマートフォン通知用にアクティビティを送信",
-  "Send agent activity to your phone's notifications and Live Activities, even while SpecWithCode Connect is off for this machine. Turn off and your phone shows no activity from this machine.":
-    "このマシンで SpecWithCode Connect がオフでも、エージェントのアクティビティをスマートフォンの通知とライブアクティビティに送信します。オフにすると、スマートフォンにこのマシンのアクティビティは表示されません。",
-  "Sign in to SpecWithCode Connect to change this. Notifications go to the phones signed in to your account.":
-    "これを変更するには SpecWithCode Connect にサインインしてください。通知は、アカウントにサインインしているスマートフォンに届きます。",
+  "Send agent activity to your phone's notifications and Live Activities, even while Persi remote access is off for this machine. Turn off and your phone shows no activity from this machine.":
+    "このマシンで Persi のリモートアクセス がオフでも、エージェントのアクティビティをスマートフォンの通知とライブアクティビティに送信します。オフにすると、スマートフォンにこのマシンのアクティビティは表示されません。",
+  "Sign in to Persi to change this. Notifications go to the phones signed in to your account.":
+    "これを変更するには Persi にサインインしてください。通知は、アカウントにサインインしているスマートフォンに届きます。",
   "Turn on to reach this machine from your phone and your other machines, from anywhere.":
     "オンにすると、スマートフォンやほかのマシンから、どこからでもこのマシンにアクセスできます。",
   "Your phone and your other machines reach this machine from anywhere. Turn off and they can no longer reach it this way.":
     "スマートフォンやほかのマシンから、どこからでもこのマシンにアクセスできます。オフにすると、この方法ではアクセスできなくなります。",
   "Current machine": "現在のマシン",
-  "To connect one, open a pairing link from this server’s owner with {value}, or use Add connection with that machine’s own link.":
-    "接続するには、このサーバーの所有者から {value} 付きのペアリングリンクを開くか、そのマシン自身のリンクで「接続を追加」を使ってください。",
-  "Cannot use Connect? Pair over your own network":
-    "Connect を使えない場合は、自分のネットワークでペアリング",
-  "Cannot use Connect? Pair over your own network.":
-    "Connect を使えない場合は、自分のネットワークでペアリングします。",
-  "Scan a one-time code with the SpecWithCode app on your phone. It connects to {url}.":
-    "スマートフォンの SpecWithCode アプリで 1 回限りのコードをスキャンします。{url} に接続します。",
-  "To pair over your own network, open these settings in the SpecWithCode desktop app on this computer and turn on Network access or Tailscale HTTPS.":
-    "自分のネットワークでペアリングするには、このコンピューターの SpecWithCode デスクトップアプリでこれらの設定を開き、ネットワークアクセスまたは Tailscale HTTPS をオンにしてください。",
-  "To pair over your own network, your phone needs an address for this computer. Turn on Network access or Tailscale HTTPS first.":
-    "自分のネットワークでペアリングするには、スマートフォンにこのコンピューターのアドレスが必要です。先にネットワークアクセスまたは Tailscale HTTPS をオンにしてください。",
-  "Your phone must be able to open this address. Keep this computer awake and online.":
-    "スマートフォンでこのアドレスを開ける必要があります。このコンピューターをスリープさせず、オンラインのままにしてください。",
-  "Your phone needs the Tailscale app, signed in to the same Tailscale network as this computer.":
-    "スマートフォンには Tailscale アプリが必要です。このコンピューターと同じ Tailscale ネットワークにサインインしてください。",
-  "Your phone needs to be on the same Wi-Fi as this computer. To reach it from anywhere, sign in to SpecWithCode Connect instead.":
-    "スマートフォンをこのコンピューターと同じ Wi-Fi に接続する必要があります。どこからでもアクセスするには、代わりに SpecWithCode Connect にサインインしてください。",
+  "To connect one, open a connection link from this server’s owner with {value}, or use Add connection with that machine’s own link.":
+    "接続するには、このサーバーの所有者から {value} 付きの接続リンクを開くか、そのマシン自身のリンクで「接続を追加」を使ってください。",
+  "One phone works with all your computers. Every computer signed in to this account shows up on it.":
+    "1 台のスマートフォンですべてのコンピューターを使えます。このアカウントにサインインしているコンピューターがすべて表示されます。",
+  "No account? Connect with a QR code.": "アカウントがない場合は QR コードで接続できます。",
+  "Scan a one-time QR code with Persi on the phone. It connects to {url}.":
+    "スマートフォンの Persi で 1 回限りの QR コードをスキャンします。接続先は {url} です。",
+  "To connect with a QR code, open these settings in the Persi desktop app on this computer and turn on Network access or Tailscale HTTPS.":
+    "QR コードで接続するには、このコンピューターの Persi デスクトップアプリでこれらの設定を開き、ネットワークアクセスまたは Tailscale HTTPS をオンにしてください。",
+  "To connect with a QR code, the phone needs an address for this computer. Turn on Network access or Tailscale HTTPS first.":
+    "QR コードで接続するには、スマートフォンにこのコンピューターのアドレスが必要です。先にネットワークアクセスまたは Tailscale HTTPS をオンにしてください。",
+  "Keep this computer awake and online.":
+    "このコンピューターをスリープさせず、オンラインのままにします。",
+  "This build works without an account. Connect a phone with a QR code.":
+    "このビルドはアカウントなしで使えます。QR コードでスマートフォンを接続してください。",
+  "Connect the phone to the same Wi-Fi as this computer.":
+    "スマートフォンをこのコンピューターと同じ Wi-Fi に接続します。",
   "Add a connection": "接続を追加",
   "Add connection": "接続を追加",
-  "Click “Add connection” to pair another machine, or connect one from SpecWithCode Connect.":
-    "「接続を追加」をクリックして別のマシンをペアリングするか、SpecWithCode Connect から接続します。",
-  "Click “Add connection” to pair another machine.":
-    "「接続を追加」をクリックして別のマシンをペアリングします。",
+  "Click “Add connection” to connect another computer, or pick one from Persi.":
+    "「接続を追加」をクリックして別のコンピューターを接続するか、Persi から選びます。",
+  "Click “Add connection” to connect another computer.":
+    "「接続を追加」をクリックして別のコンピューターを接続します。",
   "Connect a machine to see its settings and access.":
     "マシンを接続すると、その設定とアクセスを確認できます。",
   "No machine connected": "接続されたマシンはありません",
   "No saved connections": "保存済みの接続はありません",
-  "Not encrypted: anyone on the same network can capture the sign-in. Turn off and only this machine can open the app. For remote access, use SpecWithCode Connect or Tailscale HTTPS.":
-    "暗号化されていません。同じネットワークにいる人なら誰でもサインインを読み取れます。オフにすると、このマシンだけがアプリを開けます。リモートアクセスには SpecWithCode Connect または Tailscale HTTPS を使ってください。",
-  "Pair another machine with this app.": "このアプリで別のマシンをペアリングします。",
-  "Run only the WSL backend. Turn off and the Windows backend runs beside it again. SpecWithCode restarts when this changes.":
-    "WSL バックエンドだけを実行します。オフにすると、Windows バックエンドが再び並行して実行されます。変更すると SpecWithCode が再起動します。",
+  "Not encrypted: anyone on the same network can capture the sign-in. Turn off and only this machine can open the app. For remote access, use Persi or Tailscale HTTPS.":
+    "暗号化されていません。同じネットワークにいる人なら誰でもサインインを読み取れます。オフにすると、このマシンだけがアプリを開けます。リモートアクセスには Persi または Tailscale HTTPS を使ってください。",
+  "Connect another computer to this app.": "別のコンピューターをこのアプリに接続します。",
+  "Run only the WSL backend. Turn off and the Windows backend runs beside it again. Persi restarts when this changes.":
+    "WSL バックエンドだけを実行します。オフにすると、Windows バックエンドが再び並行して実行されます。変更すると Persi が再起動します。",
   "Turn on to reach this machine at an HTTPS address on your tailnet, through Tailscale Serve.":
     "オンにすると、Tailscale Serve を使って、tailnet 上の HTTPS アドレスでこのマシンにアクセスできます。",
   "Add your phone": "スマートフォンを追加",
@@ -4410,7 +4497,8 @@ export const ja: PhraseCatalog = {
   "Phone: none yet": "スマートフォン：まだありません",
   "Phone: sign in to see": "スマートフォン：サインインして確認",
   "Phones: {count} linked": "スマートフォン：{count} 台リンク済み",
-  "Turn on SpecWithCode Connect for this machine": "このマシンで SpecWithCode Connect をオンにする",
+  "Turn on Persi remote access for this machine":
+    "このマシンで Persi のリモートアクセス をオンにする",
   "{version}, up to date": "{version}、最新です",
   "{version}, update to {next} available": "{version}、{next} へのアップデートがあります",
   "{url}. Turn off and this address stops answering.":
@@ -4437,17 +4525,16 @@ export const ja: PhraseCatalog = {
   "Unlink machine": "マシンのリンクを解除",
   "Unlinking…": "リンクを解除中…",
   "Remove “{phone}” from {account}?": "「{phone}」を {account} から削除しますか？",
-  "The phone is signed out of SpecWithCode Connect, and the account's machines stop accepting its keys.":
-    "この電話は SpecWithCode Connect からサインアウトされ、アカウントのマシンはそのキーを受け付けなくなります。",
+  "The phone is signed out of Persi, and the account's machines stop accepting its keys.":
+    "この電話は Persi からサインアウトされ、アカウントのマシンはそのキーを受け付けなくなります。",
   "That machine or phone is no longer on this account":
     "そのマシンまたは電話は、もうこのアカウントにありません",
   "Refresh to see the account as it is now.": "更新すると、現在のアカウントの状態が表示されます。",
-  "SpecWithCode Connect could not record the change":
-    "SpecWithCode Connect は変更を記録できませんでした",
+  "Persi could not record the change": "Persi は変更を記録できませんでした",
   "The change stopped part way": "変更は途中で止まりました",
   "It is recorded as failed. Check the account, then send it again if needed.":
     "失敗として記録されています。アカウントを確認し、必要ならもう一度送信してください。",
-  "No clear answer from SpecWithCode Connect": "SpecWithCode Connect から明確な応答がありません",
+  "No clear answer from Persi": "Persi から明確な応答がありません",
   "The change may or may not have been made. Close this and check the account.":
     "変更は行われた可能性も、行われていない可能性もあります。これを閉じてアカウントを確認してください。",
   "Recent changes": "最近の変更",
@@ -4476,8 +4563,8 @@ export const ja: PhraseCatalog = {
     "ドロップしたファイルのあるフォルダを使用しました。",
   "This machine keeps its folders inside WSL. Type or paste the path instead.":
     "このマシンのフォルダは WSL 内にあります。パスを入力するか貼り付けてください。",
-  "Shown on the device you are using. Your other computers show a badge.":
-    "使用中のデバイスに表示されます。ほかのコンピューターにはバッジが表示されます。",
+  "Shown on the computer the thread belongs to while you are using it, otherwise on the device you used last. Your other computers show a badge.":
+    "スレッドが属するコンピューターを使用中はそこに表示され、それ以外は最後に使ったデバイスに表示されます。ほかのコンピューターにはバッジが表示されます。",
   "{count} more on {machine}, in use there": "{machine} にあと {count} 件、そちらで使用中",
   "Agents found on {machine}": "{machine} で見つかったエージェント",
   "Looking for {agents}…": "{agents} を探しています…",
@@ -4562,15 +4649,15 @@ export const ja: PhraseCatalog = {
   "New accounts on Connect": "Connect の新規アカウント",
   "Accounts seen by Connect": "Connect が確認したアカウント",
   "Machines linked": "リンクされたマシン",
-  "Sign-ups could not be read from Clerk. The numbers from SpecWithCode Connect are shown.":
-    "登録者数を Clerk から読み取れませんでした。SpecWithCode Connect の数値を表示しています。",
+  "Sign-ups could not be read from Clerk. The numbers from Persi are shown.":
+    "登録者数を Clerk から読み取れませんでした。Persi の数値を表示しています。",
   "Clerk returned only part of the people in these periods. The sign-up numbers are at least this many.":
     "Clerk はこれらの期間の一部の人しか返しませんでした。登録者数は少なくともこの数です。",
   "Sign-ups per week": "週ごとの登録数",
   "New accounts on Connect per week": "週ごとの Connect 新規アカウント",
   "Week of {date}: {count}": "{date} の週: {count}",
-  "These numbers count people signed in to SpecWithCode Connect. The app sends no usage data, so use without signing in is not counted.":
-    "これらの数値は SpecWithCode Connect にサインインした人を数えています。アプリは利用データを送信しないため、サインインなしの利用は含まれません。",
+  "These numbers count people signed in to Persi. The app sends no usage data, so use without signing in is not counted.":
+    "これらの数値は Persi にサインインした人を数えています。アプリは利用データを送信しないため、サインインなしの利用は含まれません。",
   "As of {time}": "{time} 時点",
   Downloads: "ダウンロード",
   "Loading downloads…": "ダウンロード数を読み込んでいます…",
@@ -4588,10 +4675,10 @@ export const ja: PhraseCatalog = {
   "{machine} offline": "{machine} はオフライン",
   coordinator: "コーディネーター",
   "Link them below to make one project.": "下でリンクすると 1 つのプロジェクトになります。",
-  "{value}Messages go to Percy. {value2}": "{value}メッセージは Percy に届きます。{value2}",
+  "{value}Messages go to Persi. {value2}": "{value}メッセージは Persi に届きます。{value2}",
   "Show only topics that need you in {project}": "{project} で対応が必要なトピックのみ表示",
   "New topic in {title}": "{title} で新しいトピック",
-  Percy: "Percy",
+  Persi: "Persi",
   "Ask again": "もう一度確認する",
   "Asking macOS to install its developer tools, which carry Git. This is its log.":
     "macOS に、Git を含む開発者ツールのインストールを依頼しています。これがそのログです。",
@@ -4624,34 +4711,29 @@ export const ja: PhraseCatalog = {
   "Want another agent or a custom provider, such as Muse Code? Add it any time after setup in Settings > Providers.":
     "Muse Code など、別のエージェントやカスタムプロバイダーを使いたい場合は、セットアップ後にいつでも「設定 > プロバイダー」から追加できます。",
   "Connect automatically is off.": "自動接続はオフです。",
-  "SpecWithCode Connect did not answer for it.":
-    "SpecWithCode Connect がこのマシンについて応答しませんでした。",
+  "Persi did not answer for it.": "Persi がこのマシンについて応答しませんでした。",
   "Not listed: {names}. To use one here, open Settings > Machines on it and allow this machine to run work there.":
     "一覧にないマシン: {names}。ここで使うには、そのマシンで 設定 > マシン を開き、このマシンが作業を実行することを許可してください。",
-  "Not listed: {names}. This app has no connection to them yet. Sign in to SpecWithCode Connect here with the same account, or connect them in":
-    "一覧にないマシン: {names}。このアプリはまだ接続していません。ここで同じアカウントで SpecWithCode Connect にサインインするか、次の場所で接続してください:",
+  "Not listed: {names}. This app has no connection to them yet. Sign in to Persi here with the same account, or connect them in":
+    "一覧にないマシン: {names}。このアプリはまだ接続していません。ここで同じアカウントで Persi にサインインするか、次の場所で接続してください:",
   "Settings > Machines": "設定 > マシン",
-  "Connecting over SpecWithCode Connect…": "SpecWithCode Connect で接続しています…",
+  "Connecting over Persi…": "Persi で接続しています…",
   "Not connected to this app yet.": "このアプリにはまだ接続されていません。",
   "Removed from this app.": "このアプリから削除済みです。",
-  "SpecWithCode Connect cannot be reached right now.":
-    "現在 SpecWithCode Connect に接続できません。",
-  "Could not connect over SpecWithCode Connect.": "SpecWithCode Connect で接続できませんでした。",
-  "SpecWithCode Connect took it, but it was not added here.":
-    "SpecWithCode Connect は受け付けましたが、ここには追加されませんでした。",
+  "Persi cannot be reached right now.": "現在 Persi に接続できません。",
+  "Could not connect over Persi.": "Persi で接続できませんでした。",
+  "Persi took it, but it was not added here.":
+    "Persi は受け付けましたが、ここには追加されませんでした。",
   "Not listed: {names}. To use one here, open Settings > Machines on it and allow {machine} to run work there.":
     "一覧にないマシン: {names}。ここで使うには、そのマシンで 設定 > マシン を開き、{machine} が作業を実行することを許可してください。",
-  "This machine is reached over SpecWithCode Connect only, and this app's Connect account does not list it yet. Sign in to SpecWithCode Connect here with the same account, wait a moment, then press Connect again.":
-    "このマシンには SpecWithCode Connect 経由でしか接続できず、このアプリの Connect アカウントにはまだ表示されていません。ここで同じアカウントで SpecWithCode Connect にサインインし、少し待ってからもう一度「接続」を押してください。",
+  "This machine is reached over Persi only, and this app's Connect account does not list it yet. Sign in to Persi here with the same account, wait a moment, then press Connect again.":
+    "このマシンには Persi 経由でしか接続できず、このアプリの Connect アカウントにはまだ表示されていません。ここで同じアカウントで Persi にサインインし、少し待ってからもう一度「接続」を押してください。",
   "1 chosen project (could not read this machine's projects)":
     "選択したプロジェクト 1 件（このマシンのプロジェクトを読み取れませんでした）",
-  "1 more machine": "ほかに 1 台のマシン",
   "1 running thread": "実行中のスレッド 1 件",
   "1 running thread stops at {time}": "実行中のスレッド 1 件は {time} に停止します",
   "Active until {time}": "{time} まで有効",
   "Add {machineLabel}": "{machineLabel} を追加",
-  "Added {machineLabel}. Choose Allow on this line after Refresh.":
-    "{machineLabel} を追加しました。更新したあと、この行で「許可」を選んでください。",
   "After each turn, copies this machine's threads, existing ones too, to your other machines with the same project, so any of them can pick up. Uses a few more tokens.":
     "各ターンのあと、このマシンのスレッドを既存のものも含めて、同じプロジェクトを持つほかのマシンにコピーし、どのマシンでも続きを引き継げるようにします。トークンを少し多く使います。",
   "After you left with Away. Ask shows one button to bring it back.":
@@ -4660,8 +4742,6 @@ export const ja: PhraseCatalog = {
     "ふたを閉じても何も移動しないことを、このマシンはまだ確認していません。このマシンの応答が途絶えると、別のマシンがスレッドを続行する可能性があります。その可能性があるとき、このコピーは一時停止します。",
   "{machine} may still run an older version that continues a thread when this machine goes quiet. Until it confirms, such a thread pauses here. Update {machine} to end this.":
     "{machine} では、このマシンの応答が途絶えるとスレッドを続行する古いバージョンがまだ動いている可能性があります。{machine} が確認するまで、そのようなスレッドはここで一時停止します。これを解消するには {machine} を更新してください。",
-  "Agents on {hereLabel} can start work on {thereLabel}":
-    "{hereLabel} のエージェントは {thereLabel} で作業を開始できます",
   "All sign-ins": "すべてのサインイン",
   "All sign-ins on this machine": "このマシンのすべてのサインイン",
   Allow: "許可",
@@ -4676,53 +4756,56 @@ export const ja: PhraseCatalog = {
   "Cannot manage routines": "ルーティンを管理できない",
   "Changing this needs Manage access on this machine.":
     "これを変更するには、このマシンでアクセス管理の権限が必要です。",
-  "Checking your SpecWithCode Connect sign-in…":
-    "SpecWithCode Connect のサインインを確認しています…",
+  "Checking your Persi sign-in…": "Persi のサインインを確認しています…",
   "Choose Allow on its card above, on the line about agents here starting work on it.":
     "上のそのマシンのカードで、ここのエージェントがそのマシンで作業を開始する行の「許可」を選んでください。",
   Chosen: "選択済み",
   "Chosen projects": "選択したプロジェクト",
-  "Connection details": "接続の詳細",
   "Connects this app to your machines that answer, so their projects show here. Off: you connect each one yourself. Changes no permissions. This device only.":
     "応答するあなたのマシンにこのアプリを接続し、そのプロジェクトをここに表示します。オフ: 各マシンに自分で接続します。権限は変わりません。このデバイスのみ。",
-  "Could not open {label} through SpecWithCode Connect. Check that it is online, then choose it again.":
-    "SpecWithCode Connect 経由で {label} を開けませんでした。オンラインであることを確認してから、もう一度選んでください。",
+  "Could not open {label} through Persi. Check that it is online, then choose it again.":
+    "Persi 経由で {label} を開けませんでした。オンラインであることを確認してから、もう一度選んでください。",
   "Could not read this machine's projects. The grant keeps its choices.":
     "このマシンのプロジェクトを読み取れませんでした。許可の選択内容はそのまま残ります。",
   "Every other machine this app knows is already listed under Who can run work here in Settings > Machines. Change, revoke or restore it there.":
     "このアプリが把握しているほかのマシンは、すでに 設定 > マシン の「ここで作業を実行できるユーザー」に表示されています。変更、取り消し、復元はそこで行ってください。",
-  "Expired: that machine must allow workers here again":
-    "期限切れ: そのマシンでもう一度ワーカーを許可する必要があります",
   Filter: "フィルター",
   "Filter: {label}": "フィルター: {label}",
-  "Its app sees this machine": "そのアプリからこのマシンが見える",
   "Its work may use any sign-in on this machine.":
     "その作業は、このマシンのどのサインインでも使えます。",
   "Its work may use no sign-in here, so every launch is refused.":
     "その作業はここのサインインを使えないため、すべての起動が拒否されます。",
   Lasts: "有効期間",
   "Let another of your machines run work here": "自分の別のマシンにここで作業を実行させる",
+  "Let {machine} message this machine's threads":
+    "{machine} にこのマシンのスレッドへのメッセージ送信を許可",
+  "Can message this machine's threads": "このマシンのスレッドに送信できる",
+  "Can message only its own threads": "自分のスレッドにのみ送信できる",
+  "On: agents on {machine} may message and stop threads this machine started itself, in the projects and with the sign-ins it may use, except this machine's coordinator. They cannot answer a thread's open questions or run messages held in its queue. A thread that gets a message keeps its own access level, and Stop for {machine} does not end it.":
+    "オン: {machine} のエージェントは、許可されたプロジェクトとサインインの範囲で、このマシンが自分で開始したスレッド（コーディネーターを除く）にメッセージを送り、停止できます。スレッドの未回答の質問に答えることや、キューで保留中のメッセージを実行することはできません。メッセージを受け取ったスレッドは自身のアクセスレベルを保ち、{machine} を停止しても終了しません。",
+  "Off: agents on {machine} can read threads on this machine, but can message or stop only the ones they started here.":
+    "オフ: {machine} のエージェントはこのマシンのスレッドを読めますが、メッセージの送信や停止ができるのは、ここで自分が開始したスレッドだけです。",
   "Let {machine} manage scheduled routines": "{machine} に予定されたルーティンの管理を許可",
   Limits: "制限",
   "Linked projects": "リンクされたプロジェクト",
   "Linked to it": "リンク済み",
   "Looking for your other machines…": "ほかのマシンを探しています…",
-  "Make pairing link": "ペアリングリンクを作成",
+  "Make connection link": "接続リンクを作成",
   "Most access for agents from {hereLabel}": "{hereLabel} からのエージェントの最大アクセス",
   "Most its work may do": "その作業の最大アクセス",
   "My machine": "自分のマシン",
   "No longer answers. If it was wiped or reinstalled, remove it here; a fresh install joins as a new machine.":
     "応答しなくなりました。消去または再インストールした場合は、ここで削除してください。新しくインストールすると新しいマシンとして参加します。",
-  "No machine to choose yet. This build has no SpecWithCode Connect, so a machine joins with a code or a join line: open Another account, or no Connect below.":
-    "選べるマシンはまだありません。このビルドには SpecWithCode Connect がないため、マシンはコードか参加用の行で参加します。下の「別のアカウント、または Connect なし」を開いてください。",
-  "No machine to choose yet. This build has no SpecWithCode Connect, so a machine joins with a code or a join line: open Settings > Machines, then Another account, or no Connect.":
-    "選べるマシンはまだありません。このビルドには SpecWithCode Connect がないため、マシンはコードか参加用の行で参加します。設定 > マシン を開いてから、「別のアカウント、または Connect なし」を開いてください。",
+  "No machine to choose yet. This build has no remote access through Persi, so a machine joins with a code or a join line: open Another account, or no Connect below.":
+    "選べるマシンはまだありません。このビルドには Persi のリモートアクセス がないため、マシンはコードか参加用の行で参加します。下の「別のアカウント、または Connect なし」を開いてください。",
+  "No machine to choose yet. This build has no remote access through Persi, so a machine joins with a code or a join line: open Settings > Machines, then Another account, or no Connect.":
+    "選べるマシンはまだありません。このビルドには Persi のリモートアクセス がないため、マシンはコードか参加用の行で参加します。設定 > マシン を開いてから、「別のアカウント、または Connect なし」を開いてください。",
   "No other machine can start work here. To allow one, choose Allow on its card above, on the line that says its agents can start work on this machine.":
     "ここで作業を開始できるほかのマシンはありません。許可するには、上のそのマシンのカードで、そのエージェントがこのマシンで作業を開始できるという行の「許可」を選んでください。",
-  "No other machine is on your SpecWithCode Connect account yet. On the other machine, install SpecWithCode and sign in to SpecWithCode Connect with this account. It is then listed here.":
-    "SpecWithCode Connect アカウントにほかのマシンはまだありません。もう一方のマシンに SpecWithCode をインストールし、このアカウントで SpecWithCode Connect にサインインしてください。すると、ここに表示されます。",
-  "No other machine is signed in to {account} yet. On the other machine, install SpecWithCode and sign in to SpecWithCode Connect with this account. It is then listed here.":
-    "{account} にサインインしているほかのマシンはまだありません。もう一方のマシンに SpecWithCode をインストールし、このアカウントで SpecWithCode Connect にサインインしてください。すると、ここに表示されます。",
+  "No other machine is on your Persi account yet. On the other machine, install Persi and sign in with this account. It is then listed here.":
+    "Persi アカウントにほかのマシンはまだありません。もう一方のマシンに Persi をインストールし、このアカウントで Persi にサインインしてください。すると、ここに表示されます。",
+  "No other machine is signed in to {account} yet. On the other machine, install Persi and sign in with this account. It is then listed here.":
+    "{account} にサインインしているほかのマシンはまだありません。もう一方のマシンに Persi をインストールし、このアカウントで Persi にサインインしてください。すると、ここに表示されます。",
   "No project folder (chats)": "プロジェクトフォルダーなし（チャット）",
   "No projects": "プロジェクトなし",
   "No projects allowed": "許可されたプロジェクトなし",
@@ -4730,8 +4813,6 @@ export const ja: PhraseCatalog = {
   "No sign-ins on this machine yet. Add one under Settings > Providers.":
     "このマシンにはまだサインインがありません。設定 > プロバイダー で追加してください。",
   "No sign-ins: every launch is refused": "サインインなし: すべての起動が拒否されます",
-  "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "いいえ。{machineLabel} からこのマシンのプロジェクトを開くには、ここで 1 回限りのリンクを作成し、そちらで開いてください。",
   "Not set up yet.": "まだ設定されていません。",
   "Nothing allowed yet: tick a project or pick All projects":
     "まだ何も許可されていません: プロジェクトにチェックを入れるか、「すべてのプロジェクト」を選んでください",
@@ -4739,16 +4820,15 @@ export const ja: PhraseCatalog = {
   "Nothing to choose on this machine yet.": "このマシンにはまだ選べるものがありません。",
   "Off: agents on {machine} can start work here, but cannot create, change, run or delete scheduled routines on this machine. Turn it on if {machine} should set up recurring work here.":
     "オフ: {machine} のエージェントはここで作業を開始できますが、このマシンの予定されたルーティンを作成、変更、実行、削除することはできません。{machine} にここで繰り返しの作業を設定させる場合はオンにしてください。",
-  "On {coordinatorLabel}, agents can pick this machine now. Keep SpecWithCode open here; while this machine sleeps or the app is closed it shows there as not answering. To stop it, choose Stop under Who can run work here in Settings > Machines.":
-    "{coordinatorLabel} のエージェントは、このマシンを選べるようになりました。ここでは SpecWithCode を開いたままにしてください。このマシンがスリープ中、またはアプリを閉じている間は、そちらで応答なしと表示されます。停止するには、設定 > マシン の「ここで作業を実行できるユーザー」で「停止」を選んでください。",
+  "On {coordinatorLabel}, agents can pick this machine now. Keep Persi open here; while this machine sleeps or the app is closed it shows there as not answering. To stop it, choose Stop under Who can run work here in Settings > Machines.":
+    "{coordinatorLabel} のエージェントは、このマシンを選べるようになりました。ここでは Persi を開いたままにしてください。このマシンがスリープ中、またはアプリを閉じている間は、そちらで応答なしと表示されます。停止するには、設定 > マシン の「ここで作業を実行できるユーザー」で「停止」を選んでください。",
   "On: agents on {machine} may create, change, run and delete scheduled routines on this machine, in the projects it may use. Turn it off to let them start work here but leave the schedules alone.":
     "オン: {machine} のエージェントは、使えるプロジェクト内で、このマシンの予定されたルーティンを作成、変更、実行、削除できます。ここでの作業の開始は許可しつつスケジュールには触れさせない場合は、オフにしてください。",
-  "Opening {label} through SpecWithCode Connect…":
-    "SpecWithCode Connect 経由で {label} を開いています…",
+  "Opening {label} through Persi…": "Persi 経由で {label} を開いています…",
   "Pick the machine whose agents may start work here.":
     "ここで作業を開始できるエージェントのマシンを選んでください。",
-  "Pick the machine whose agents may start work here. Machines on your SpecWithCode Connect account show up by themselves.":
-    "ここで作業を開始できるエージェントのマシンを選んでください。SpecWithCode Connect アカウントのマシンは自動で表示されます。",
+  "Pick the machine whose agents may start work here. Machines on your Persi account show up by themselves.":
+    "ここで作業を開始できるエージェントのマシンを選んでください。Persi アカウントのマシンは自動で表示されます。",
   "Projects linked to {machine} (could not read this machine's projects)":
     "{machine} にリンクされたプロジェクト（このマシンのプロジェクトを読み取れませんでした）",
   "Projects linked to {machine} (none yet)":
@@ -4762,23 +4842,23 @@ export const ja: PhraseCatalog = {
   "Set when it first starts work": "最初に作業を開始したときに設定されます",
   Shared: "共有",
   "Show the switch": "スイッチを表示",
-  "Sign in to SpecWithCode Connect on this machine. Your other machines on the same account are then listed here.":
-    "このマシンで SpecWithCode Connect にサインインしてください。すると、同じアカウントのほかのマシンがここに表示されます。",
+  "Sign in to Persi on this machine. Your other machines on the same account are then listed here.":
+    "このマシンで Persi にサインインしてください。すると、同じアカウントのほかのマシンがここに表示されます。",
   "Sign-ins": "サインイン",
   "Sign-ins {machine} may use": "{machine} が使えるサインイン",
   Skip: "スキップ",
   "Someone else's machine": "他の人のマシン",
-  "SpecWithCode Connect cannot be reached right now, so your machines cannot be listed. Check this machine's internet connection, then choose Check again.":
-    "現在 SpecWithCode Connect に接続できないため、マシンを一覧表示できません。このマシンのインターネット接続を確認してから、「もう一度確認」を選んでください。",
-  "SpecWithCode Connect is off on this machine, so your other machines cannot reach it. Turn on the SpecWithCode Connect switch in Settings > Machines, then choose Allow.":
-    "このマシンでは SpecWithCode Connect がオフのため、ほかのマシンから接続できません。設定 > マシン で SpecWithCode Connect のスイッチをオンにしてから、「許可」を選んでください。",
+  "Persi cannot be reached right now, so your machines cannot be listed. Check this machine's internet connection, then choose Check again.":
+    "現在 Persi に接続できないため、マシンを一覧表示できません。このマシンのインターネット接続を確認してから、「もう一度確認」を選んでください。",
+  "Persi remote access is off on this machine, so your other machines cannot reach it. Turn on the Persi remote access switch in Settings > Machines, then choose Allow.":
+    "このマシンでは Persi のリモートアクセス がオフのため、ほかのマシンから接続できません。設定 > マシン で Persi のリモートアクセス のスイッチをオンにしてから、「許可」を選んでください。",
   "The most a thread {machine} starts here may do without asking. A thread can run with less, never more. Chosen on {machine}, on this machine's card; change it there.":
     "{machine} がここで開始するスレッドが確認なしでできることの上限です。スレッドはそれより少ない権限では実行できますが、それを超えることはありません。{machine} 上のこのマシンのカードで選びます。変更はそちらで行ってください。",
   "The same choice as in a chat.": "チャットと同じ選択肢です。",
   "These machines are signed in to {account}, like this one. Pick whose agents may start work here.":
     "これらのマシンは、このマシンと同じく {account} にサインインしています。ここで作業を開始できるエージェントのマシンを選んでください。",
-  "This machine has no projects yet. Add a project folder here, or hand a project off to it, then tick it.":
-    "このマシンにはまだプロジェクトがありません。ここにプロジェクトフォルダーを追加するか、プロジェクトをこのマシンに引き継いでから、チェックを入れてください。",
+  "This machine has no projects yet. Add a project here, or hand a project off to it, then tick it.":
+    "このマシンにはまだプロジェクトがありません。ここにプロジェクトを追加するか、プロジェクトをこのマシンに引き継いでから、チェックを入れてください。",
   "Until you stop it here or on {coordinatorLabel}. After Allow, this card says whether it renews by itself or ends on a date.":
     "ここか {coordinatorLabel} で停止するまで。許可したあと、自動で更新されるか特定の日に終了するかがこのカードに表示されます。",
   "Until you stop it here or on {coordinatorLabel}. It renews by itself.":
@@ -4792,12 +4872,10 @@ export const ja: PhraseCatalog = {
   "Who is it for": "対象者",
   "Whose machine {machine} is": "{machine} の所有者",
   "Work from {machine}": "{machine} からの作業",
-  "Work {machine} starts here may itself start work on one more machine, and no further. It can never loop back to {machine}.":
-    "{machine} がここで開始した作業は、さらにもう 1 台のマシンで作業を開始できますが、それ以上はできません。{machine} に戻ることはありません。",
-  "Work {machine} starts here may itself start work on {count} more machines, and no further. It can never loop back to {machine}.":
-    "{machine} がここで開始した作業は、さらに {count} 台のマシンで作業を開始できますが、それ以上はできません。{machine} に戻ることはありません。",
-  "Work {machine} starts here stays here: it cannot start work on another machine from this one.":
-    "{machine} がここで開始した作業はここにとどまります。このマシンから別のマシンで作業を開始することはできません。",
+  "Only work started on {machine} can arrive here through it. The limit is one hop.":
+    "{machine} 経由でここに届くのは、そのマシンで開始した作業だけです。上限は 1 ホップです。",
+  "Work from {machine} can arrive here directly or after one earlier hop. A return trip counts toward the two-hop limit.":
+    "{machine} からここに届く作業は、直接送られたものか、すでに 1 ホップ経由したものに限られます。元のマシンに戻る場合も上限の 2 ホップに含まれます。",
   "archived, uncheck to remove": "アーカイブ済み、チェックを外すと削除",
   "automated, uncheck to remove": "自動化、チェックを外すと削除",
   "checking…": "確認中…",
@@ -4811,7 +4889,6 @@ export const ja: PhraseCatalog = {
   "up to {access}": "最大 {access}",
   "{count} chosen projects (could not read this machine's projects)":
     "選択したプロジェクト {count} 件（このマシンのプロジェクトを読み取れませんでした）",
-  "{count} more machines": "ほかに {count} 台のマシン",
   "{count} running threads": "実行中のスレッド {count} 件",
   "{count} running threads stop at {time}": "実行中のスレッド {count} 件は {time} に停止します",
   "{machine} sets it the next time it starts work here. It is the most a thread it starts here may do without asking.":
@@ -4821,10 +4898,9 @@ export const ja: PhraseCatalog = {
   "This window is signed out": "このウィンドウはサインアウトしています",
   "Quit and reopen the app to sign in again.":
     "アプリを終了して開き直し、もう一度サインインしてください。",
-  "SpecWithCode on this machine stopped answering":
-    "このマシンの SpecWithCode が応答しなくなりました",
+  "Persi on this machine stopped answering": "このマシンの Persi が応答しなくなりました",
   "Quit and reopen the app to continue.": "続けるにはアプリを終了して開き直してください。",
-  "SpecWithCode on this machine is busy": "このマシンの SpecWithCode は処理中です",
+  "Persi on this machine is busy": "このマシンの Persi は処理中です",
   "You can send once it catches up. Your draft stays here.":
     "追いつけば送信できます。下書きはここに残ります。",
   "Catching up…": "追いついています…",
@@ -4875,10 +4951,10 @@ export const ja: PhraseCatalog = {
     "未インストールです。ターミナルでこのコマンドを実行してから「もう一度確認」を押してください。",
   "Not installed. Install Git with your system's package manager, then press Check again.":
     "未インストールです。システムのパッケージマネージャーで Git をインストールしてから「もう一度確認」を押してください。",
-  "Not installed. One click installs Node.js 22 in SpecWithCode's own folder, with no admin password. A Node.js you install yourself later still comes first.":
-    "未インストールです。ワンクリックで Node.js 22 を SpecWithCode 専用のフォルダーにインストールします。管理者パスワードは不要です。後から自分でインストールした Node.js があれば、そちらが優先されます。",
-  "Not installed. One click installs it in SpecWithCode's own folder, with no admin password.":
-    "未インストールです。ワンクリックで SpecWithCode 専用のフォルダーにインストールします。管理者パスワードは不要です。",
+  "Not installed. One click installs Node.js 22 in Persi's own folder, with no admin password. A Node.js you install yourself later still comes first.":
+    "未インストールです。ワンクリックで Node.js 22 を Persi 専用のフォルダーにインストールします。管理者パスワードは不要です。後から自分でインストールした Node.js があれば、そちらが優先されます。",
+  "Not installed. One click installs it in Persi's own folder, with no admin password.":
+    "未インストールです。ワンクリックで Persi 専用のフォルダーにインストールします。管理者パスワードは不要です。",
   "Not installed. Get it from its own site, then press Check again.":
     "未インストールです。公式サイトから入手してから「もう一度確認」を押してください。",
   "Install {tool}": "{tool} をインストール",
@@ -4893,8 +4969,8 @@ export const ja: PhraseCatalog = {
   "A new project is a Git repository. Once Git is installed, create it again.":
     "新しいプロジェクトは Git リポジトリです。Git をインストールしたら、もう一度作成してください。",
   "Publishing to GitHub uses the GitHub CLI.": "GitHub への公開には GitHub CLI を使います。",
-  "This machine runs an older SpecWithCode that cannot install it. Update SpecWithCode there, or install it yourself.":
-    "このマシンでは、これをインストールできない古い SpecWithCode が動いています。そのマシンの SpecWithCode を更新するか、自分でインストールしてください。",
+  "This machine runs an older Persi that cannot install it. Update Persi there, or install it yourself.":
+    "このマシンでは、これをインストールできない古い Persi が動いています。そのマシンの Persi を更新するか、自分でインストールしてください。",
   "{tool} is already on this machine.": "{tool} はこのマシンにすでにあります。",
   "Not installed. Run this command in a terminal on that Mac, then press Check again.":
     "未インストールです。その Mac のターミナルでこのコマンドを実行してから、「もう一度確認」を押してください。",
@@ -4943,19 +5019,19 @@ export const ja: PhraseCatalog = {
     "推奨。SpecWeave プロジェクトの作業を計画・追跡します。",
   "Version {version} is older than SpecWeave and Copilot need (Node.js 20 or newer). Update it where you installed it.":
     "バージョン {version} は SpecWeave と Copilot に必要なバージョン (Node.js 20 以降) より古いです。インストールした場所で更新してください。",
-  "Version {version} is older than SpecWithCode needs. Update it where you installed it.":
-    "バージョン {version} は SpecWithCode に必要なバージョンより古いです。インストールした場所で更新してください。",
-  "SpecWithCode's copy is version {version}. One click replaces it with the version this release uses.":
-    "SpecWithCode のコピーはバージョン {version} です。ワンクリックでこのリリースが使うバージョンに置き換えます。",
-  "Not installed. One click installs it in SpecWithCode's own folder with Node.js, with no admin password.":
-    "未インストール。ワンクリックで Node.js と一緒に SpecWithCode 専用フォルダーにインストールします。管理者パスワードは不要です。",
+  "Version {version} is older than Persi needs. Update it where you installed it.":
+    "バージョン {version} は Persi に必要なバージョンより古いです。インストールした場所で更新してください。",
+  "Persi's copy is version {version}. One click replaces it with the version this release uses.":
+    "Persi のコピーはバージョン {version} です。ワンクリックでこのリリースが使うバージョンに置き換えます。",
+  "Not installed. One click installs it in Persi's own folder with Node.js, with no admin password.":
+    "未インストール。ワンクリックで Node.js と一緒に Persi 専用フォルダーにインストールします。管理者パスワードは不要です。",
   "Update {tool}": "{tool} を更新",
-  "After the update to {version}, SpecWithCode checks these again once no work runs on this machine.":
-    "{version} への更新後、このマシンで作業が実行されていないときに SpecWithCode がこれらを再確認します。",
+  "After the update to {version}, Persi checks these again once no work runs on this machine.":
+    "{version} への更新後、このマシンで作業が実行されていないときに Persi がこれらを再確認します。",
   "After the update to {version}, an install did not finish: {detail}":
     "{version} への更新後、インストールが完了しませんでした: {detail}",
-  "After the update to {version}, SpecWithCode installed {tools}.":
-    "{version} への更新後、SpecWithCode が {tools} をインストールしました。",
+  "After the update to {version}, Persi installed {tools}.":
+    "{version} への更新後、Persi が {tools} をインストールしました。",
   "Git, Node.js, SpecWeave and GitHub CLI are ready.":
     "Git、Node.js、SpecWeave、GitHub CLI の準備ができています。",
   "Git, Node.js and SpecWeave are ready.": "Git、Node.js、SpecWeave の準備ができています。",
@@ -4967,11 +5043,11 @@ export const ja: PhraseCatalog = {
     "GitHub CLI は {host} で {account} としてサインイン済み",
   "Copilot CLI keeps its own sign-in. Sign in once with the same account; the code goes to {host}.":
     "Copilot CLI は独自のサインインを使います。同じアカウントで一度サインインしてください。コードは {host} に送られます。",
-  "Copilot CLI keeps its own sign-in, and SpecWithCode never copies another app's. Sign in once with the same account.":
-    "Copilot CLI は独自のサインインを使い、SpecWithCode が他のアプリのサインインをコピーすることはありません。同じアカウントで一度サインインしてください。",
+  "Copilot CLI keeps its own sign-in, and Persi never copies another app's. Sign in once with the same account.":
+    "Copilot CLI は独自のサインインを使い、Persi が他のアプリのサインインをコピーすることはありません。同じアカウントで一度サインインしてください。",
   "Machine basics": "マシンの基本ツール",
-  "SpecWithCode's copy is version {version}, older than this release uses.":
-    "SpecWithCode のコピーはバージョン {version} で、このリリースが使うものより古いです。",
+  "Persi's copy is version {version}, older than this release uses.":
+    "Persi のコピーはバージョン {version} で、このリリースが使うものより古いです。",
   "Tools stay on each machine and are not copied. {machineName} still needs some before agents can work on this project there.":
     "ツールは各マシンに残り、コピーされません。{machineName} でエージェントがこのプロジェクトを扱うには、まだいくつか必要です。",
   Other: "その他",
@@ -5041,8 +5117,8 @@ export const ja: PhraseCatalog = {
     "インストール済みですが、{path} にある別のアプリを実行します。",
   "The command points at a copy of the app that is gone ({path}). Repair points it at this app.":
     "コマンドは、もう存在しないアプリ（{path}）を指しています。修復するとこのアプリを指すようになります。",
-  "{path} comes from the command-line install of SpecWithCode, which keeps it up to date. The app leaves it as it is.":
-    "{path} は SpecWithCode のコマンドラインインストールによるもので、そちらが最新に保ちます。アプリは変更しません。",
+  "{path} comes from the command-line install of Persi, which keeps it up to date. The app leaves it as it is.":
+    "{path} は Persi のコマンドラインインストールによるもので、そちらが最新に保ちます。アプリは変更しません。",
   "Something else is already at {path}. The app will not replace it; move it away to install the app's command there.":
     "{path} には別のものがあります。アプリは置き換えません。そこにアプリのコマンドを入れるには、移動してください。",
   "Not installed.": "未インストール。",
@@ -5052,8 +5128,8 @@ export const ja: PhraseCatalog = {
   "The app could not read your terminal's PATH. If a new terminal says command not found, add this line.":
     "アプリはターミナルの PATH を読み取れませんでした。新しいターミナルで command not found と出たら、この行を追加してください。",
   "Add it to {file}": "{file} に追加",
-  "Adds only this line, marked as added by SpecWithCode. Remove takes it out again.":
-    "この1行だけを SpecWithCode が追加した印付きで追加します。削除で元に戻ります。",
+  "Adds only this line, marked as added by Persi. Remove takes it out again.":
+    "この1行だけを Persi が追加した印付きで追加します。削除で元に戻ります。",
   "Added to {file}. Open a new terminal window to use it.":
     "{file} に追加しました。新しいターミナルウィンドウを開いてください。",
   "The specwithcode command is this app driven from a terminal: the same version as the app, talking to the app that is already running. It is not a second copy and needs no separate sign-in. Use it over SSH, on a machine with no screen, or in scripts and agents.":
@@ -5070,8 +5146,8 @@ export const ja: PhraseCatalog = {
   "Command line": "コマンドライン",
   "A development build has no command to install.":
     "開発ビルドにはインストールできるコマンドがありません。",
-  "This copy of the app runs from a disk image or a temporary folder. Move SpecWithCode to Applications and open it from there first.":
-    "このアプリはディスクイメージか一時フォルダから実行されています。先に SpecWithCode をアプリケーションに移動し、そこから開いてください。",
+  "This copy of the app runs from a disk image or a temporary folder. Move Persi to Applications and open it from there first.":
+    "このアプリはディスクイメージか一時フォルダから実行されています。先に Persi をアプリケーションに移動し、そこから開いてください。",
   "This copy of the app has no specwithcode command inside it. Reinstall the app.":
     "このアプリには specwithcode コマンドが入っていません。アプリを再インストールしてください。",
   "Add to PATH": "PATH に追加",
@@ -5111,14 +5187,11 @@ export const ja: PhraseCatalog = {
   "Stopped {date}.": "{date} に停止しました。",
   "Stopped.": "停止しました。",
   "{there} stopped it.": "{there} が停止しました。",
-  "{there} has not allowed it yet.": "{there} はまだ許可していません。",
   "Allow…": "許可…",
   "Set up…": "設定…",
   "Change…": "変更…",
   "Allow {there} to start work here for": "{there} にここで作業の開始を許可する期間",
   "More for {machine}": "{machine} のその他",
-  "Hide connection details": "接続の詳細を隠す",
-  "Let {thereLabel} start work here": "{thereLabel} にここで作業を開始させる",
   "Allow {there} to start work here": "{there} にここで作業の開始を許可",
   "Stop {there} starting work here": "{there} によるここでの作業開始を停止",
   "Allow {there} again to start work here": "{there} にここで作業の開始を再び許可",
@@ -5128,8 +5201,11 @@ export const ja: PhraseCatalog = {
     "スレッドはより強いモデルに進め方の確認を頼み、そのまま作業を続けられます。相談のたびにアドバイザーモデルの使用量を消費します。",
   advisor: "アドバイザー",
   "Advisor model": "アドバイザーモデル",
-  "Claude's own advisor can be the thread's own model. A brief always goes to another model, the next one in the order.":
-    "Claude 自身のアドバイザーは、スレッドと同じモデルの場合があります。要約は常に別のモデル、つまり順序の次のモデルに送られます。",
+  "Briefs normally go to a different model. Claude’s built-in advisor can use the thread’s model.":
+    "通常、要約は別のモデルに送られます。Claude の内蔵アドバイザーはスレッドと同じモデルを使用できます。",
+  "Fallback for long quota waits": "利用枠のリセットまで長く待つ場合の代替モデル",
+  "If the advisor’s quota resets in more than 30 minutes, send the brief to another model family on this thread’s track. If none is available, try the thread’s model.":
+    "アドバイザーの利用枠がリセットされるまで 30 分を超える場合は、このスレッドと同じトラックにある別のファミリーのモデルに要約を送ります。利用できるモデルがなければ、スレッドのモデルを試します。",
   "advisor model": "アドバイザーモデル",
   "Use the default advisor order": "既定のアドバイザー順序を使う",
   "The Complex track": "Complex トラック",
@@ -5202,8 +5278,8 @@ export const ja: PhraseCatalog = {
   "This connection cannot change this machine's storage.":
     "この接続では、このマシンのストレージを変更できません。",
   "Delete worktrees of resolved chats": "解決済みチャットのワークツリーを削除",
-  "Removes the worktree of a resolved or archived chat after 2 quiet days once everything in it is committed and pushed, including verified Git-ignored build outputs (dist, dist-electron, .astro, .build, .generated, plugins/*/lib, *.tsbuildinfo). When a project has automatic worktree cleanup enabled, kept finished worktrees still prune idle Git-ignored node_modules after 2 quiet days (reinstall dependencies if reopened). The branch stays, so a reopened chat gets its folder back.":
-    "解決済みまたはアーカイブ済みのチャットのワークツリーを、検証済みの Git 無視ビルド出力（dist、dist-electron、.astro、.build、.generated、plugins/*/lib、*.tsbuildinfo）を含め、中身がすべてコミットされプッシュされていて 2 日間動きがなければ削除します。プロジェクトでワークツリーの自動整理が有効な場合、残された完了済みワークツリーでも 2 日間動きがなければ未使用の Git 無視 node_modules は整理されます（再開時は依存関係を再インストールしてください）。ブランチは残るので、再開したチャットはフォルダーを取り戻せます。",
+  "Removes the worktree of a resolved or archived chat after 2 quiet days, once everything in it is committed and pushed. A chat that finished without being resolved loses its worktree after 7 quiet days, once its work is pushed. Generated build output never blocks removal (dist, dist-electron, .astro, .build, .generated, plugins/*/lib, *.tsbuildinfo, DerivedData, .gradle, *.xcodeproj, Generated, and build folders without media). Screenshots, videos and test results still keep the folder. Dependency installs (node_modules) in worktrees idle for 3 days are removed, even when the chat is still open. Reinstall dependencies if you reopen it. The branch stays, so a reopened chat gets its folder back.":
+    "解決済みまたはアーカイブ済みのチャットのワークツリーは、中身がすべてコミットされプッシュされていて 2 日間動きがなければ削除します。解決されずに終わったチャットのワークツリーは、作業がプッシュされていて 7 日間動きがなければ削除します。生成されたビルド出力が削除を妨げることはありません（dist、dist-electron、.astro、.build、.generated、plugins/*/lib、*.tsbuildinfo、DerivedData、.gradle、*.xcodeproj、Generated、メディアを含まない build フォルダー）。スクリーンショット、動画、テスト結果があるとフォルダーは残ります。3 日間使われていないワークツリーの依存関係のインストール（node_modules）は、チャットが開いたままでも削除します。再開したら依存関係を再インストールしてください。ブランチは残るので、再開したチャットはフォルダーを取り戻せます。",
   "Its pull request merged.": "プルリクエストがマージされました。",
   "Its pull request closed and every commit is on the remote.":
     "プルリクエストがクローズされ、すべてのコミットがリモートにあります。",
@@ -5282,23 +5358,17 @@ export const ja: PhraseCatalog = {
   "Each one shows its own code. Type the code from the device you want to allow.":
     "デバイスごとに固有のコードが表示されます。許可するデバイスのコードを入力してください。",
   "Type the code shown on the device you want to allow": "許可するデバイスに表示されたコードを入力",
-  "Allowed {device}. It can now use {machine}.":
-    "{device} を許可しました。{machine} を使えるようになりました。",
   "ID {id}": "ID {id}",
   "Deny {device}": "{device} を拒否",
-  "Signed in to SpecWithCode Connect as {account}":
-    "SpecWithCode Connect に {account} としてサインイン",
-  "Signed in to your SpecWithCode Connect account":
-    "あなたの SpecWithCode Connect アカウントにサインイン",
+  "Signed in to Persi as {account}": "Persi に {account} としてサインイン",
+  "Signed in to your Persi account": "あなたの Persi アカウントにサインイン",
   "Paired through {hub}": "{hub} 経由でペアリング",
   "Paired through another of your machines": "別のマシン経由でペアリング",
   "Waiting for approval": "承認待ち",
   "This device's ID is {id}. The machine shows the same ID next to it.":
     "このデバイスの ID は {id} です。マシン側でも同じ ID が横に表示されます。",
-  "Open SpecWithCode on each machine below and type its code:":
-    "下の各マシンで SpecWithCode を開き、それぞれのコードを入力してください:",
-  "This device connects on its own once a machine allows it.":
-    "いずれかのマシンが許可すると、このデバイスは自動で接続します。",
+  "Open Persi on each machine below and type its code:":
+    "下の各マシンで Persi を開き、それぞれのコードを入力してください:",
   "A phone": "スマートフォン",
   "A tablet": "タブレット",
   "Allow {coordinatorLabel} to run work on {hereLabel}?":
@@ -5321,8 +5391,6 @@ export const ja: PhraseCatalog = {
   "Deny turns it away for a day.": "拒否すると、1 日接続できなくなります。",
   "Devices that can use this machine": "このマシンを使えるデバイス",
   "First seen {date}": "初回検出 {date}",
-  "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Project limits stay in force.":
-    "さらに、このマシンのキーを 1 年間受け取ります。対象はターミナル、ファイル、設定、サインインに加え、アクセス、アップデート、スキルです。プロジェクトの制限は引き続き適用されます。",
   "It stops using {machine} right away. To use it again, it asks with a new code.":
     "すぐに {machine} を使えなくなります。再び使うには、新しいコードで申請します。",
   "Its app was approved here with a code, so it can open this machine. Agents here can now run work on {label}; its agents can't run work here unless you allow that in Settings > Machines. To open {label} from this app, type the code shown here into {label} once.":
@@ -5335,26 +5403,22 @@ export const ja: PhraseCatalog = {
     "{approver} が {machine} で新しいデバイスを承認しました",
   "No device is waiting with that code. Check the code shown on the device that asked for {machine}.":
     "そのコードで待機中のデバイスはありません。{machine} の使用を求めたデバイスに表示されたコードを確認してください。",
-  "No other devices yet. A phone or computer signed in to SpecWithCode Connect asks here first, with a code.":
-    "ほかのデバイスはまだありません。SpecWithCode Connect にサインインしたスマートフォンやコンピューターは、まずここでコードを使って申請します。",
-  "Not sent on their own. Each secret transfer asks first, and that card appears on the machine that asks, not on this one.":
-    "自動では送信されません。シークレットの転送は毎回まず確認され、その確認カードはこのマシンではなく、要求したマシンに表示されます。",
-  "Open SpecWithCode on {machine} and type this code:":
-    "{machine} で SpecWithCode を開き、このコードを入力してください:",
+  "No other devices yet. A phone or computer signed in to Persi asks here first, with a code.":
+    "ほかのデバイスはまだありません。Persi にサインインしたスマートフォンやコンピューターは、まずここでコードを使って申請します。",
+  "Open Persi on {machine} and type this code:":
+    "{machine} で Persi を開き、このコードを入力してください:",
   "Remove {device}?": "{device} を削除しますか？",
-  "Sign in to SpecWithCode Connect again on this device to ask {machine} for approval.":
-    "{machine} に承認を求めるには、このデバイスで SpecWithCode Connect にもう一度サインインしてください。",
+  "Sign in to Persi again on this device to ask {machine} for approval.":
+    "{machine} に承認を求めるには、このデバイスで Persi にもう一度サインインしてください。",
   "The device list on {machine} is damaged, so other devices are turned away until it is repaired. Repair starts an empty list; devices then ask again with a code.":
     "{machine} のデバイス一覧が破損しているため、修復するまでほかのデバイスは拒否されます。修復すると空の一覧から始まり、デバイスはもう一度コードで申請します。",
-  "The device list on {machine} is damaged. Open SpecWithCode on {machine} to repair it.":
-    "{machine} のデバイス一覧が破損しています。修復するには {machine} で SpecWithCode を開いてください。",
+  "The device list on {machine} is damaged. Open Persi on {machine} to repair it.":
+    "{machine} のデバイス一覧が破損しています。修復するには {machine} で Persi を開いてください。",
   "The list is right": "一覧は正しい",
   "These devices were in use when {machine} updated, so they were kept. Remove any you do not know.":
     "これらのデバイスは {machine} のアップデート時に使用中だったため、保持されました。心当たりのないものは削除してください。",
-  "This device connects on its own once {machine} allows it.":
-    "{machine} が許可すると、このデバイスは自動で接続します。",
-  "This machine cannot check new devices yet. Open SpecWithCode on it and update.":
-    "このマシンはまだ新しいデバイスを確認できません。このマシンで SpecWithCode を開いてアップデートしてください。",
+  "This machine cannot check new devices yet. Open Persi on it and update.":
+    "このマシンはまだ新しいデバイスを確認できません。このマシンで Persi を開いてアップデートしてください。",
   "This machine does not ask before new devices connect yet. Update it to choose which devices can use it.":
     "このマシンはまだ、新しいデバイスが接続する前に確認しません。使えるデバイスを選ぶには、アップデートしてください。",
   "Too many wrong codes. Type the code on {machine} itself, or wait 10 minutes.":
@@ -5362,23 +5426,20 @@ export const ja: PhraseCatalog = {
   "Try again.": "もう一度お試しください。",
   "Turning away…": "拒否しています…",
   "6 characters": "6文字",
-  "Type the code shown on {device}": "{device} に表示されたコードを入力",
   "another device": "別のデバイス",
   "the update": "アップデート",
-  "{coordinatorLabel} receives a key to {hereLabel} for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Its work is capped at {cap}. Project limits stay in force. Each secret transfer asks first, on {coordinatorLabel}.":
-    "{coordinatorLabel} は {hereLabel} のキーを 1 年間受け取ります。対象はターミナル、ファイル、設定、サインインに加え、アクセス、アップデート、スキルです。作業の上限は {cap} です。プロジェクトの制限は引き続き適用されます。シークレットの転送は毎回まず {coordinatorLabel} で確認されます。",
   "{count} devices waiting": "{count} 台のデバイスが待機中",
   "{device} can now use {machine}": "{device} が {machine} を使えるようになりました",
-  "{device} is asking. It signed in to SpecWithCode Connect as {account}.":
-    "{device} が申請しています。SpecWithCode Connect に {account} としてサインインしています。",
-  "{device} is asking. It signed in to your SpecWithCode Connect account.":
-    "{device} が申請しています。あなたの SpecWithCode Connect アカウントにサインインしています。",
+  "{device} is asking. It signed in to Persi as {account}.":
+    "{device} が申請しています。Persi に {account} としてサインインしています。",
+  "{device} is asking. It signed in to your Persi account.":
+    "{device} が申請しています。あなたの Persi アカウントにサインインしています。",
   "{device} is waiting to use {machine}.": "{device} が {machine} の使用を待っています。",
   "{label} joined": "{label} が参加しました",
-  "{machine} no longer lets this device in. Approve it again in SpecWithCode on {machine}.":
-    "{machine} はこのデバイスの接続を許可しなくなりました。{machine} の SpecWithCode でもう一度承認してください。",
-  "Allow lets that device's SpecWithCode app open {machine} and use its chats and the work they start, terminals, files, settings and sign-ins, and approve or remove other devices. Letting another machine's agents run work here is a separate choice.":
-    "許可すると、そのデバイスの SpecWithCode アプリが {machine} を開き、チャットとそこから始まる作業、ターミナル、ファイル、設定、サインインを使い、ほかのデバイスを承認または削除できるようになります。別のマシンのエージェントにここで作業させるかどうかは、別の設定です。",
+  "{machine} no longer lets this device in. Approve it again in Persi on {machine}.":
+    "{machine} はこのデバイスの接続を許可しなくなりました。{machine} の Persi でもう一度承認してください。",
+  "Allow lets that device's Persi app open {machine} and use its chats and the work they start, terminals, files, settings and sign-ins, and approve or remove other devices. Letting another machine's agents run work here is a separate choice.":
+    "許可すると、そのデバイスの Persi アプリが {machine} を開き、チャットとそこから始まる作業、ターミナル、ファイル、設定、サインインを使い、ほかのデバイスを承認または削除できるようになります。別のマシンのエージェントにここで作業させるかどうかは、別の設定です。",
   "Asked at {time}": "{time} に申請",
   "The name is what the device calls itself. The code is what proves it is the device in front of you, so allow only a code you can read on it.":
     "名前はデバイスが自分で付けたものです。目の前のデバイスであることを証明するのはコードだけなので、そのデバイスに表示されたコードだけを許可してください。",
@@ -5388,13 +5449,13 @@ export const ja: PhraseCatalog = {
     "{device} が申請しています。別のマシン経由でペアリングされています。",
   "{device} is asking. It was paired through {hub}.":
     "{device} が申請しています。{hub} 経由でペアリングされています。",
-  "{machine} turned this device away. Ask again tomorrow, or approve it in SpecWithCode on {machine}.":
-    "{machine} がこのデバイスを拒否しました。明日もう一度申請するか、{machine} の SpecWithCode で承認してください。",
+  "{machine} turned this device away. Ask again tomorrow, or approve it in Persi on {machine}.":
+    "{machine} がこのデバイスを拒否しました。明日もう一度申請するか、{machine} の Persi で承認してください。",
   "Different machine at address": "アドレスに別のマシン",
-  "{machine}'s address now answers as a different SpecWithCode":
-    "{machine} のアドレスは現在、別の SpecWithCode として応答しています",
-  "This host's address now answers as a different SpecWithCode":
-    "このホストのアドレスは現在、別の SpecWithCode として応答しています",
+  "{machine}'s address now answers as a different Persi":
+    "{machine} のアドレスは現在、別の Persi として応答しています",
+  "This host's address now answers as a different Persi":
+    "このホストのアドレスは現在、別の Persi として応答しています",
   "Open Settings > Machines to fix it.": "修正するには「設定 > マシン」を開いてください。",
   "Resolved history from {machines} could not be loaded.":
     "{machines} の解決済み履歴を読み込めませんでした。",
@@ -5504,8 +5565,8 @@ export const ja: PhraseCatalog = {
     "再接続すると設定が表示されます。別のマシンを設定するには上で選んでください。",
   "Needs an app update": "アプリの更新が必要",
   "No permission": "権限なし",
-  "Agents use your signed-in Chrome through the SpecWithCode extension. It has its own settings page.":
-    "エージェントは SpecWithCode 拡張機能を通じて、サインイン済みの Chrome を使います。専用の設定ページがあります。",
+  "Agents use your signed-in Chrome through the Persi extension. It has its own settings page.":
+    "エージェントは Persi 拡張機能を通じて、サインイン済みの Chrome を使います。専用の設定ページがあります。",
   "Open Chrome settings": "Chrome の設定を開く",
   "Manage hosts": "ホストを管理",
   "Manage profiles": "プロファイルを管理",
@@ -5595,14 +5656,14 @@ export const ja: PhraseCatalog = {
   "Not reachable from here": "ここからは接続できません",
   "Sign in to reach {machine}": "サインインして {machine} に接続",
   "Can't reach {machine} from this window": "このウィンドウから {machine} に接続できません",
-  "Signed out of SpecWithCode Connect": "SpecWithCode Connect からサインアウトしました",
+  "Signed out of Persi": "Persi からサインアウトしました",
   "This machine is not affected.": "このマシンには影響ありません。",
-  "Needs sign-in. Sign in to SpecWithCode Connect to reach it from this window":
-    "サインインが必要です。SpecWithCode Connect にサインインすると、このウィンドウから接続できます",
-  "Sign in to SpecWithCode Connect to reach it from this window.":
-    "SpecWithCode Connect にサインインすると、このウィンドウから接続できます。",
-  "This window reaches it through SpecWithCode Connect and is signed out. Sign in to reach it again.":
-    "このウィンドウは SpecWithCode Connect 経由で接続しますが、サインインしていません。サインインすると再び接続できます。",
+  "Needs sign-in. Sign in to Persi to reach it from this window":
+    "サインインが必要です。Persi にサインインすると、このウィンドウから接続できます",
+  "Sign in to Persi to reach it from this window.":
+    "Persi にサインインすると、このウィンドウから接続できます。",
+  "This window reaches it through Persi and is signed out. Sign in to reach it again.":
+    "このウィンドウは Persi 経由で接続しますが、サインインしていません。サインインすると再び接続できます。",
   "{machines} can't be reached from this window until you sign in.":
     "{machines} はサインインするまでこのウィンドウから接続できません。",
   "Still connected: {machines}.": "接続中: {machines}。",
@@ -5636,7 +5697,6 @@ export const ja: PhraseCatalog = {
   "New chats start with Full access.": "新しいチャットはフルアクセスで始まります。",
   "New chats stay Supervised.": "新しいチャットは監督付きのままです。",
   "New chats keep their current access.": "新しいチャットは現在のアクセスのままです。",
-  "Change it in Settings > General.": "設定 > 一般 で変更できます。",
   "Files and commands": "ファイルとコマンド",
   "Not changed": "変更なし",
   Change: "変更",
@@ -5648,8 +5708,8 @@ export const ja: PhraseCatalog = {
   "Chrome is not installed on {machine}.": "{machine} に Chrome がインストールされていません。",
   "{asking} asks to use this Chrome for its threads.":
     "{asking} がスレッドでこの Chrome を使う許可を求めています。",
-  "{asking} asks to use this Chrome for its threads. This window cannot answer it: answer in Settings > Chrome where you can change access.":
-    "{asking} がスレッドでこの Chrome を使う許可を求めています。このウィンドウからは応答できません。アクセスを変更できる 設定 > Chrome で応答してください。",
+  "{asking} asks to use this Chrome for its threads. This window cannot answer it: answer in Settings > Machines > Chrome where you can change access.":
+    "{asking} がスレッドでこの Chrome を使う許可を求めています。このウィンドウからは応答できません。アクセスを変更できる 設定 > マシン > Chrome で応答してください。",
   "Paired, not answering. Open Chrome, or reconnect.":
     "ペアリング済み、応答なし。Chrome を開くか、再接続してください。",
   "{profiles}: an older extension.": "{profiles}: 古い拡張機能です。",
@@ -5665,8 +5725,8 @@ export const ja: PhraseCatalog = {
   "Screen Recording and Accessibility are allowed.":
     "画面収録とアクセシビリティが許可されています。",
   "Partly allowed: {missing} is still off.": "一部のみ許可: {missing} がまだオフです。",
-  "Needs reopening: macOS applies Screen Recording after SpecWithCode reopens.":
-    "再起動が必要: macOS は SpecWithCode を開き直したあとに画面収録を適用します。",
+  "Needs reopening: macOS applies Screen Recording after Persi reopens.":
+    "再起動が必要: macOS は Persi を開き直したあとに画面収録を適用します。",
   "Could not check the Mac's permissions.": "Mac の権限を確認できませんでした。",
   "Agents see the screen and click and type in any app.":
     "エージェントが画面を見て、どのアプリでもクリックや入力をします。",
@@ -5675,8 +5735,8 @@ export const ja: PhraseCatalog = {
     "エージェントが使うのはペアリングした Chrome プロファイルだけで、ペアリング中に限られます。",
   "They work in the live browser, in a blue tab group you can pull a tab out of. They never read Chrome's files on disk, which Full Disk Access would open to every agent.":
     "エージェントは起動中のブラウザで、タブを引き出せる青いタブグループの中で作業します。Chrome のディスク上のファイルは決して読みません。フルディスクアクセスなら、それをすべてのエージェントに開くことになります。",
-  "SpecWithCode reads Chrome's profile names to show this list.":
-    "この一覧を表示するために、SpecWithCode は Chrome のプロファイル名を読み取ります。",
+  "Persi reads Chrome's profile names to show this list.":
+    "この一覧を表示するために、Persi は Chrome のプロファイル名を読み取ります。",
   "Pick the profile where the accounts agents need are signed in.":
     "エージェントが必要とするアカウントにサインインしているプロファイルを選んでください。",
   "One profile is enough when everything agents need is signed in there. Pair a second one for a work account or another brand's accounts. The browser tools never reach a profile you did not pair.":
@@ -5699,8 +5759,8 @@ export const ja: PhraseCatalog = {
     "コードをコピーできませんでした。代わりに「表示」を押してください。",
   "Developer: allow copies not from the Chrome Web Store":
     "開発者: Chrome ウェブストア以外のコピーを許可",
-  "Off, only the SpecWithCode Browser from the Chrome Web Store can connect to {machine}. On, any other extension id can connect too, such as a copy loaded by hand in chrome://extensions, but still only with the pairing code, and it is marked not from the Chrome Web Store. Turning it off disconnects those copies.":
-    "オフにすると、Chrome ウェブストアの SpecWithCode Browser だけが {machine} に接続できます。オンにすると、chrome://extensions で手動で読み込んだコピーなど、ほかの拡張機能 ID も接続できます。ただしペアリングコードが必要なのは変わらず、Chrome ウェブストア以外のものとして表示されます。オフに戻すと、それらのコピーは切断されます。",
+  "Off, only the Persi extension from the Chrome Web Store can connect to {machine}. On, any other extension id can connect too, such as a copy loaded by hand in chrome://extensions, but still only with the pairing code, and it is marked not from the Chrome Web Store. Turning it off disconnects those copies.":
+    "オフにすると、Chrome ウェブストアの Persi だけが {machine} に接続できます。オンにすると、chrome://extensions で手動で読み込んだコピーなど、ほかの拡張機能 ID も接続できます。ただしペアリングコードが必要なのは変わらず、Chrome ウェブストア以外のものとして表示されます。オフに戻すと、それらのコピーは切断されます。",
   "Give it a name agents can tell apart": "エージェントが区別できる名前を付けてください",
   "What agents can use on this {machine}": "この{machine}でエージェントが使えるもの",
   "What agents can use": "エージェントが使えるもの",
@@ -5731,22 +5791,19 @@ export const ja: PhraseCatalog = {
     "のエージェントは、Chrome や Safari のプロファイル、メール、メッセージ、メモ、ほかのアプリのデータを読み取れません。",
   "What this allows": "これで許可される内容",
   "Open System Settings": "システム設定を開く",
-  "Open SpecWithCode on": "SpecWithCode を",
+  "Open Persi on": "Persi を",
   "to allow it there.": "で開いて、そこで許可してください。",
   "Full Disk Access for agents (optional)": "エージェントのフルディスクアクセス (任意)",
   "Already allowed on this Mac.": "この Mac ではすでに許可されています。",
   "You can skip this. It is also in Settings › Machines, and agents ask when a task needs it.":
     "スキップしてもかまいません。設定 › マシン にもあり、作業で必要になるとエージェントが確認します。",
-  "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > General.":
-    "ターミナルでも claude、codex、specweave を使えます。シェルの起動ファイルに目印付きのブロックを 1 つ追加します。設定 > 一般 でいつでもオフにできます。",
   "Your Connect sign-in ends at {time}": "Connect のサインインは {time} に終了します",
   "Sign in again to keep reaching {machines} from this window.":
     "このウィンドウから {machines} に引き続きアクセスするには、もう一度サインインしてください。",
   "Sign in again now": "今すぐ再サインイン",
-  "SpecWithCode Connect did not accept this sign-in":
-    "SpecWithCode Connect はこのサインインを受け付けませんでした",
-  "Sign in again to reach your machines through SpecWithCode Connect.":
-    "SpecWithCode Connect 経由でマシンにアクセスするには、もう一度サインインしてください。",
+  "Persi did not accept this sign-in": "Persi はこのサインインを受け付けませんでした",
+  "Sign in again to reach your machines through Persi.":
+    "Persi 経由でマシンにアクセスするには、もう一度サインインしてください。",
   "Sign in again": "もう一度サインイン",
   first: "最初",
   "None of the ready agents runs a model on this list.":
@@ -5757,6 +5814,8 @@ export const ja: PhraseCatalog = {
   "Add one": "追加する",
   "+{n} more": "ほか {n} 件",
   "Ready once an agent is signed in.": "エージェントがサインインすると使えます。",
+  "A thread on Daily stays on Daily when its model runs out.":
+    "「日常」トラックのスレッドは、モデルが上限に達しても「日常」にとどまります。",
   // 1398: the first feature guide and its offer.
   "Your first feature": "最初の機能",
   "Turn SpecWeave on": "SpecWeave をオンにする",
@@ -5801,8 +5860,8 @@ export const ja: PhraseCatalog = {
   "On for all projects on this Mac. Each review uses the reviewer's plan.":
     "この Mac のすべてのプロジェクトでオンになりました。レビューごとにレビュー担当のプランを使います。",
   "Remove the sample project": "サンプルプロジェクトを削除",
-  "Remove {name} from SpecWithCode? Its folder and files stay on disk.":
-    "{name} を SpecWithCode から削除しますか？フォルダーとファイルはディスクに残ります。",
+  "Remove {name} from Persi? Its folder and files stay on disk.":
+    "{name} を Persi から削除しますか？フォルダーとファイルはディスクに残ります。",
   "Build a first feature": "最初の機能を作る",
   "Your agents plan and build one small feature and another model reviews it, on your own plans.":
     "エージェントが小さな機能を 1 つ計画して作り、別のモデルがレビューします。あなた自身のプランで動きます。",
@@ -5854,8 +5913,8 @@ export const ja: PhraseCatalog = {
     "このコピーのファイルはこのマシンでは読み取れませんでした。",
   "Review stays here: no permitted reviewer on {machine}":
     "レビューはここに残ります: {machine} に許可されたレビュアーがありません",
-  "Review stays here: update SpecWithCode on {machine}":
-    "レビューはここに残ります: {machine} の SpecWithCode を更新してください",
+  "Review stays here: update Persi on {machine}":
+    "レビューはここに残ります: {machine} の Persi を更新してください",
   "Close. The code stays in Settings > Machines.": "閉じる。コードは 設定 > マシン に残ります。",
   "Waiting for {machine}": "{machine} を待っています",
   "Waiting for machines to allow this device": "マシンがこのデバイスを許可するのを待っています",
@@ -5969,22 +6028,21 @@ export const ja: PhraseCatalog = {
   "{from} can't start work on {to}": "{from} は {to} で作業を開始できません",
   "Allow it on {there} in Settings > Machines": "{there} の 設定 > マシン で許可してください",
   "Set up {here} to start work on {there}": "{here} が {there} で作業を開始できるよう設定",
-  "Change what {here} may do on {there}": "{here} が {there} でできることを変更",
+  "Ends {date}. {here} cannot renew it by itself.":
+    "{date} に終了します。{here} だけでは更新できません。",
+  Extend: "延長",
+  "Extend {here}'s access to {there}": "{here} の {there} へのアクセスを延長",
   "Only on {machine}": "{machine} のみ",
-  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access {there} allows.":
-    "{there} は {here} で作業を開始できます: {there} のエージェントは {here} のプロジェクトでスレッドを開始できます。停止すると新しい作業はすぐに拒否され、実行中のスレッドは 2 分後に停止します。{here} は {there} で作業を開始できます: {here} のエージェントは {there} が許可するアクセスの範囲で、そこでスレッドを開始できます。",
-  "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
-    "許可できるのは {machineLabel} だけです。{machineLabel} で 設定 > マシン を開き、{hereLabel} のカードを探してください。「接続」が表示されていれば先に接続し、それから「許可…」を選んでください。",
-  "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
-    "まだ設定されていません。手順 1: {hereLabel} のサーバーが届くように {machineLabel} を追加します。手順 2: 許可。",
+  "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
+    "{there} は {here} で作業を開始できます: {there} のエージェントは {here} のプロジェクトでスレッドを開始できます。停止すると新しい作業はすぐに拒否され、実行中のスレッドは 2 分後に停止します。{here} は {there} で作業を開始できます: {here} のエージェントは その行で選んだアクセスの範囲で、そこでスレッドを開始できます。アクセスはどちらのマシンでも選べます。",
   "Its app": "そのアプリ",
   "When that machine's app opens this one, it asks once for a code: the code shows there, and you type it here.":
     "そのマシンのアプリがこのマシンを開くとき、一度だけコードを求めます。コードはあちらに表示され、ここで入力します。",
   Column: "縦棒",
   "Runs as administrator on {host}": "{host} で管理者として実行します",
   "Changes system settings: {items}": "システム設定を変更します: {items}",
-  "A local password dialog on {host} will authenticate sudo. SpecWithCode's app, server, and logs never see it.":
-    "{host} のローカルパスワードダイアログで sudo を認証します。SpecWithCode のアプリ、サーバー、ログがそれを見ることはありません。",
+  "A local password dialog on {host} will authenticate sudo. Persi's app, server, and logs never see it.":
+    "{host} のローカルパスワードダイアログで sudo を認証します。Persi のアプリ、サーバー、ログがそれを見ることはありません。",
   "Open in Terminal": "ターミナルで開く",
   "Waiting for your password on {host}": "{host} でパスワードの入力を待っています",
   "Enter the password on {host}'s screen": "{host} の画面でパスワードを入力してください",
@@ -5996,8 +6054,8 @@ export const ja: PhraseCatalog = {
     "パスワードが受け付けられませんでした。何も実行されていません。",
   "This needs an administrator password. Run it in a terminal on {host}.":
     "管理者パスワードが必要です。{host} のターミナルで実行してください。",
-  "Opened in Terminal on {host}. The output stays there. Terminal has its own Full Disk Access switch, separate from SpecWithCode's.":
-    "{host} のターミナルで開きました。出力はそちらに残ります。ターミナルには SpecWithCode とは別のフルディスクアクセスの設定があります。",
+  "Opened in Terminal on {host}. The output stays there. Terminal has its own Full Disk Access switch, separate from Persi's.":
+    "{host} のターミナルで開きました。出力はそちらに残ります。ターミナルには Persi とは別のフルディスクアクセスの設定があります。",
   "This command is asking for an administrator password.":
     "このコマンドは管理者パスワードを求めています。",
   "Run again with the Mac's prompt": "Mac の確認画面でもう一度実行",
@@ -6021,7 +6079,7 @@ export const ja: PhraseCatalog = {
   Paired: "ペアリング済み",
   "Needs setup": "設定が必要",
   "Mac only": "Mac のみ",
-  "Built into SpecWithCode": "SpecWithCode に内蔵",
+  "Built into Persi": "Persi に内蔵",
   "These are part of the app. You never add them as MCP servers, so they are not in the list below.":
     "これらはアプリの一部です。MCP サーバーとして追加することはないため、下の一覧には表示されません。",
   "Web address": "ウェブアドレス",
@@ -6049,33 +6107,30 @@ export const ja: PhraseCatalog = {
   Removed: "削除しました",
   "Some configuration files could not be read, so this list may be incomplete. “Compare by AI tool” shows which.":
     "一部の設定ファイルを読み取れなかったため、この一覧は不完全な可能性があります。「AI ツール別に比較」でどれかを確認できます。",
-  "SpecWithCode reads each tool's own configuration files on {machine}. It cannot tell whether a server is signed in or running.":
-    "SpecWithCode は {machine} 上の各ツール自身の設定ファイルを読み取ります。サーバーがサインイン済みか、実行中かは判別できません。",
+  "Persi reads each tool's configuration files on {machine}. These files show which servers are added. Checking sign-in is a separate step.":
+    "Persi は {machine} 上の各ツールの設定ファイルを読み取ります。設定ファイルには追加済みのサーバーが記載されています。サインインの状態は別途確認します。",
   "Scanned {when}.": "スキャン日時: {when}。",
   "No MCP servers yet.": "まだ MCP サーバーがありません。",
   "Where is the code?": "コードはどこにありますか？",
-  "Open SpecWithCode on {device}.": "{device} で SpecWithCode を開きます。",
+  "Open Persi on {device}.": "{device} で Persi を開きます。",
   "The code for {machine} is at the top of the screen, under “Allow this phone”.":
     "{machine} のコードは画面上部の「Allow this phone」の下にあります。",
   "Check that it also shows ID {id}.": "ID {id} も表示されていることを確認します。",
-  "On {device}, open a chat on {machine} in SpecWithCode. The code is there.":
-    "{device} の SpecWithCode で {machine} のチャットを開きます。コードはそこにあります。",
-  "No code there? Update SpecWithCode on {device}, then open it again.":
-    "コードがない場合は、{device} の SpecWithCode を更新してから開き直してください。",
-  "Open SpecWithCode on the device that is asking.":
-    "アクセスを求めているデバイスで SpecWithCode を開きます。",
-  "On the device that is asking, open a chat on {machine} in SpecWithCode. The code is there.":
-    "アクセスを求めているデバイスの SpecWithCode で {machine} のチャットを開きます。コードはそこにあります。",
-  "No code there? Update SpecWithCode on that device, then open it again.":
-    "コードがない場合は、そのデバイスの SpecWithCode を更新してから開き直してください。",
+  "On {device}, open a chat on {machine} in Persi. The code is there.":
+    "{device} の Persi で {machine} のチャットを開きます。コードはそこにあります。",
+  "No code there? Update Persi on {device}, then open it again.":
+    "コードがない場合は、{device} の Persi を更新してから開き直してください。",
+  "Open Persi on the device that is asking.": "アクセスを求めているデバイスで Persi を開きます。",
+  "On the device that is asking, open a chat on {machine} in Persi. The code is there.":
+    "アクセスを求めているデバイスの Persi で {machine} のチャットを開きます。コードはそこにあります。",
+  "No code there? Update Persi on that device, then open it again.":
+    "コードがない場合は、そのデバイスの Persi を更新してから開き直してください。",
   "The code for {machine} is on a card in the app, and in Settings > Machines under “Waiting to join”.":
     "{machine} のコードはアプリ内のカード、または 設定 > マシン の「参加を待っています」にあります。",
   "The code is shown where it lists {machine} as waiting for approval.":
     "コードは、{machine} が承認待ちと表示されている場所にあります。",
   "Each device shows its code where it lists {machine} as waiting for approval. On an iPhone, look at the top of the screen or in a chat on {machine}.":
     "各デバイスは、{machine} が承認待ちと表示されている場所にコードを表示します。iPhone では画面上部、または {machine} のチャットを確認してください。",
-  "Later hides it in every window of this machine.":
-    "「あとで」を押すと、このマシンのすべてのウィンドウで非表示になります。",
   // Quick guides on Overview.
   "Plan an increment": "インクリメントを計画する",
   "Open your project's Board and select Set up SpecWeave if needed. Ask the coordinator to plan one feature. The increment records what to build, how to check it, and the tasks.":
@@ -6088,10 +6143,10 @@ export const ja: PhraseCatalog = {
     "リリース前に完了したカードを開き、テスト結果とレビューの指摘を読みます。",
   Artifacts: "成果物",
   "Create an artifact": "成果物を作成する",
-  "Artifacts are project outputs such as reports, spreadsheets, documents, and whiteboards. Ask an agent to make one, or use New on the Artifacts shelf.":
+  "Artifacts are project outputs such as reports, spreadsheets, documents, and whiteboards. Ask an agent to make one, or use New in the project's Artifacts tab.":
     "成果物にはレポート、表計算、文書、ホワイトボードなどがあります。エージェントに依頼するか、「成果物」で「新規」を選びます。",
   "Open it from Artifacts": "成果物から開く",
-  "Open the project's Artifacts shelf and select the file. You can also open an artifact from the card an agent shares in a thread.":
+  "Open the project's Artifacts tab and select the file. You can also open an artifact from the card an agent shares in a thread.":
     "プロジェクトの「成果物」でファイルを選びます。エージェントがスレッドに共有したカードからも開けます。",
   "Edit where supported": "対応するエディターで編集する",
   "Edit sheets, documents, and whiteboards in their own editors. Use Save when the editor shows it. For a preview-only file, edit the source or ask the agent to revise it.":
@@ -6107,4 +6162,216 @@ export const ja: PhraseCatalog = {
   "On the source machine, open Hand off with /away. Choose the destination and review the threads before confirming. Follow their progress in the handoff view.":
     "移動元で /away を使って引き継ぎを開きます。移動先と対象スレッドを確認して確定します。進捗は引き継ぎ画面で追えます。",
   "Quick guides": "クイックガイド",
+  "Change it in Settings > Projects > Threads.": "設定 > プロジェクト > スレッド で変更できます。",
+  "Has no effect on {machine} while “Continue threads after restarts” is off there: paused turns would not continue, so updates wait for quiet. Turn that on in Settings > Machines > Updates.":
+    "{machine} で「再起動後にスレッドを続行」がオフの間は効果がありません。一時停止したターンが再開しないため、更新は作業がなくなるまで待ちます。設定 > マシン > アップデート でオンにしてください。",
+  "Use claude, codex and specweave in Terminal too. Adds one marked block to your shell startup file; turn it off any time in Settings > Machines > Updates.":
+    "ターミナルでも claude、codex、specweave を使えます。シェルの起動ファイルに目印付きのブロックを 1 つ追加します。設定 > マシン > アップデート でいつでもオフにできます。",
+  "Add as a separate project": "別のプロジェクトとして追加",
+  "Add or link": "追加またはリンク",
+  "Added on {machine}; linking needs retry": "{machine} に追加しました。リンクの再試行が必要です",
+  "Already on {machine}": "{machine} にすでにあります",
+  "Browse on {machine}": "{machine} 上で参照",
+  "Checked folders": "確認したフォルダ",
+  "Checking {project} on {machine}": "{machine} 上の {project} を確認中",
+  "Choose a folder on {machine}": "{machine} 上のフォルダを選択",
+  "Choose another folder": "別のフォルダを選択",
+  "Could not check {machine}": "{machine} を確認できませんでした",
+  "Existing folders on {machine} could not be checked right now. Nothing was copied or changed.":
+    "{machine} 上の既存フォルダを今確認できませんでした。コピーや変更は行われていません。",
+  "Folder found on {machine}": "{machine} でフォルダが見つかりました",
+  "Folder found · use existing": "フォルダを検出 · 既存を使用",
+  "Link it": "リンクする",
+  "Linked worktree": "リンクされたワークツリー",
+  "Local files and secrets not checked": "ローカルファイルとシークレットは未確認",
+  "Looking for an existing checkout of this repository on {machine}. Nothing is copied or changed.":
+    "{machine} 上でこのリポジトリの既存のチェックアウトを探しています。コピーや変更は行いません。",
+  "No copy found in checked folders": "確認したフォルダにコピーは見つかりませんでした",
+  "Search stopped before checking every folder":
+    "すべてのフォルダーを確認する前に検索を終了しました",
+  "On this project": "このプロジェクトに参加中",
+  "Persi will register this folder and share {title}'s goal, instructions and memory with {machine}, without copying repository files.":
+    "Persi はこのフォルダを登録し、リポジトリのファイルをコピーせずに {title} の目標・指示・メモリを {machine} と共有します。",
+  "Project found · not linked": "プロジェクトを検出 · 未リンク",
+  "Retry link": "リンクを再試行",
+  "Review differences": "差分を確認",
+  "Select the existing folder to register and share {title}'s goal, instructions and memory without copying repository files.":
+    "登録する既存フォルダを選択し、リポジトリのファイルをコピーせずに {title} の目標・指示・メモリを共有します。",
+  "Stopped after checking the folder entry limit.":
+    "フォルダ項目数の上限に達したため停止しました。",
+  "Stopped after checking the time limit.": "制限時間に達したため停止しました。",
+  "Stopped after finding the maximum number of matching folders.":
+    "一致するフォルダの上限数に達したため停止しました。",
+  "Stopped at the maximum folder depth.": "フォルダの最大階層に達したため停止しました。",
+  "Sync…": "同期…",
+  "This folder holds another project": "このフォルダには別のプロジェクトが入っています",
+  "Use existing folder on {machine}": "{machine} の既存フォルダを使用",
+  "{destName} gets its own checkout as a separate project. It is not linked to {sourceName}.":
+    "{destName} は別プロジェクトとして独自のチェックアウトを持ちます。{sourceName} とはリンクされません。",
+  "Choose a different folder to clone into": "クローン先の別のフォルダーを選択してください",
+  "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.":
+    "{machine} 上の既存コピーを確認できませんでした。クローン前に確認するには {machine} の Persi を更新してください。",
+  "Checked in {ms} ms": "{ms} ms で確認完了",
+  "Stopped after {ms} ms": "{ms} ms 後に停止",
+  "{machine} is not connected. Connect it, then try again.":
+    "{machine} はオフラインまたは切断されています。接続してから再試行してください。",
+  "Update Persi on {machine} to check for existing folders.":
+    "既存のフォルダーを確認するには {machine} の Persi を更新してください。",
+  "This window does not have permission to inspect folders on {machine}.":
+    "このウィンドウには {machine} のフォルダーを確認する権限がありません。",
+  "Could not check {machine} for existing copies.":
+    "{machine} 上の既存コピーを確認できませんでした。",
+  "Choose which machine to add {title} to.": "{title} を追加するマシンを選択してください。",
+  "Compare and apply on {destName}": "{destName} で比較して適用",
+  "{targetFolder} on {destName} is already linked. Review what comes over from {sourceName}; nothing there is overwritten without your choice.":
+    "{destName} の {targetFolder} はすでにリンクされています。{sourceName} から反映される内容を確認してください。選択せずに上書きされることはありません。",
+  "Applied changes to {folder} on {target}.": "{target} の {folder} に変更を適用しました。",
+  "Comparing files on {machine}": "{machine} のファイルを比較中",
+  "Scanning {project} to compare local files with {machine}. Nothing is copied or changed.":
+    "{machine} とローカルファイルを比較するため {project} をスキャンしています。コピーや変更は行われません。",
+  "Copy the whole folder": "フォルダー全体をコピー",
+  "Folder found": "フォルダーが見つかりました",
+  "Folders found": "複数のフォルダーが見つかりました",
+  "Automatic copy matching is not available for this remote":
+    "このリモートでは自動コピー照合を利用できません",
+  "This folder changed since it was checked.": "確認後にそのフォルダーが変更されました。",
+  "That folder now belongs to a different repository.":
+    "そのフォルダーは現在別のリポジトリに属しています。",
+  "The folder check expired. Check again before linking.":
+    "フォルダー確認の有効期限が切れました。リンク前にもう一度確認してください。",
+  "That folder is no longer on {machine}.": "そのフォルダーは {machine} 上にもうありません。",
+  "That folder is already registered on {machine}.":
+    "そのフォルダーは {machine} にすでに登録されています。",
+  "That folder cannot be used from here.": "そのフォルダーはここからは使用できません。",
+  "Could not register that folder on {machine}.":
+    "{machine} にそのフォルダーを登録できませんでした。",
+  "Connect first": "先に接続してください",
+  "Permission required": "権限が必要です",
+  "Existing copies on {machine} have not been checked yet.":
+    "{machine} 上の既存のコピーはまだ確認されていません。",
+  "Screen sharing:": "画面共有:",
+  "View screen": "画面を表示",
+  "Screen is off": "画面共有はオフ",
+  "Can't view yet": "まだ表示できません",
+  "You can't view {machine}'s screen yet": "{machine} の画面はまだ表示できません",
+  "Remind me on {machine}": "{machine} でリマインド",
+  "Screen sharing is off there. It is turned on at {machine}, with Touch ID or the password.":
+    "そのマシンでは画面共有がオフです。{machine} で Touch ID またはパスワードを使ってオンにします。",
+  "Persi needs Screen Recording there. At {machine}, allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen Persi.":
+    "そのマシンの Persi には画面収録の許可が必要です。{machine} の「システム設定 > プライバシーとセキュリティ > 画面収録とシステムオーディオ録音」で許可してから、Persi を終了して開き直してください。",
+  "Persi is not open on {machine}. Open it there.":
+    "{machine} で Persi が開いていません。そのマシンで開いてください。",
+  "Update Persi there.": "そのマシンの Persi をアップデートしてください。",
+  "Connect a display there.": "そのマシンにディスプレイを接続してください。",
+  "Go back to your own session there.": "そのマシンで自分のセッションに戻ってください。",
+  "Sign in there.": "そのマシンでログインしてください。",
+  "Screen sharing is off on {machine}.": "{machine} の画面共有はオフです。",
+  "Screen sharing is not running on {machine}.": "{machine} で画面共有が動作していません。",
+  "{machine} cannot show its screen right now.": "{machine} は現在画面を表示できません。",
+  "No display is connected to {machine}.": "{machine} にディスプレイが接続されていません。",
+  "Another session is in front on {machine}.": "{machine} では別のセッションが前面にあります。",
+  "{machine} is at its login screen.": "{machine} はログイン画面のままです。",
+  "Reminder waiting on {machine}": "{machine} でリマインダーが待機中",
+  "Nobody has seen it yet.": "まだ誰も見ていません。",
+  "Seen on {machine}": "{machine} で表示済み",
+  "Persi showed it there just now.": "たった今、そのマシンの Persi に表示されました。",
+  "Update Persi on {machine} first": "先に {machine} の Persi をアップデートしてください",
+  "It got one macOS notification, which may not show. A newer Persi keeps the reminder in its window.":
+    "macOS の通知が 1 回送られましたが、表示されないことがあります。新しい Persi ではリマインダーがウインドウに残ります。",
+  "Persi is not open on {machine}": "{machine} で Persi が開いていません",
+  "The reminder will show when it opens.": "リマインダーは Persi が開いたときに表示されます。",
+  "Persi is not open on {machine}.": "{machine} で Persi が開いていません。",
+  "{machine} cannot show a reminder": "{machine} はリマインダーを表示できません",
+  "Turn screen sharing on at that machine.": "そのマシンで画面共有をオンにしてください。",
+  "Persi on {machine} did not answer": "{machine} の Persi が応答しませんでした",
+  "You can remind it again now.": "今すぐもう一度リマインドできます。",
+  "Already asked. You can remind {machine} again in 1 minute.":
+    "すでに依頼済みです。{machine} には 1 分後にもう一度リマインドできます。",
+  "Already asked. You can remind {machine} again in {minutes} minutes.":
+    "すでに依頼済みです。{machine} には {minutes} 分後にもう一度リマインドできます。",
+  "Update Persi on {machine} first.": "先に {machine} の Persi をアップデートしてください。",
+  "{machine} is already set up.": "{machine} はすでに設定済みです。",
+  "This device is not on {machine}'s approved list.":
+    "このデバイスは {machine} の承認済みリストにありません。",
+  "Could not reach {machine}.": "{machine} に接続できませんでした。",
+  "Sent {time}. Nobody has seen it yet.": "送信: {time}。まだ誰も見ていません。",
+  "Shown in Persi at {time}.": "Persi に表示: {time}。",
+  "{device} wants to view this Mac's screen": "{device} がこの Mac の画面を表示しようとしています",
+  "Screen sharing is off here. Turning it on asks for Touch ID or your password.":
+    "ここでは画面共有がオフです。オンにするには Touch ID またはパスワードが必要です。",
+  "Persi needs Screen Recording on this Mac before its screen can be shown.":
+    "この Mac の画面を表示するには、Persi に画面収録の許可が必要です。",
+  "Persi needs {permission} on this Mac before it can be controlled.":
+    "この Mac を操作できるようにするには、Persi に {permission} の許可が必要です。",
+  "Turn on…": "オンにする…",
+  "Open Screen sharing": "画面共有を開く",
+  "{device} wants to control this Mac": "{device} がこの Mac を操作しようとしています",
+  "Set up and repair": "セットアップと修復",
+  "Tools on {machine}": "{machine} のツール",
+  "Install tools": "ツールをインストール",
+  Terminal: "ターミナル",
+  "This app reaches {machine} at an address this machine's list does not have, so its tools are hidden.":
+    "このアプリは、このマシンのリストにないアドレスで {machine} に接続しているため、ツールは表示されません。",
+  "Choose {action} on this card to add the listed address.":
+    "このカードで「{action}」を選ぶと、リストのアドレスが追加されます。",
+  "Reached through Persi": "Persi 経由で接続",
+  "Reached through Tailscale": "Tailscale 経由で接続",
+  "Reached at": "接続先",
+  "Last address": "最後のアドレス",
+  "The address {here}'s server has for it. This window may use another.":
+    "{here} のサーバーが持っているアドレスです。このウィンドウは別のアドレスを使うことがあります。",
+  "Through {machine}, port {port}": "{machine} 経由、ポート {port}",
+  "Copy address {host}": "アドレス {host} をコピー",
+  "Accounts on {machine}": "{machine} のアカウント",
+  "1 provider signed in": "1 件のプロバイダーにサインイン済み",
+  "{count} providers signed in": "{count} 件のプロバイダーにサインイン済み",
+  "Open in Providers": "プロバイダーで開く",
+  "Stop {here}'s workers on {there}": "{there} での {here} のワーカーを停止",
+  "Address needs attention": "アドレスの確認が必要です",
+  "Let its app open this machine": "相手のアプリでこのマシンを開けるようにする",
+  "Could not change access on {machine}.": "{machine} のアクセスを変更できませんでした。",
+  "{machine} did not allow workers from this machine.":
+    "{machine} はこのマシンからのワーカーを許可しませんでした。",
+  "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":
+    "相手のマシンの Persi アプリで、このマシンのプロジェクトを開けるようにします。対象はエージェントではなくあなた自身なので、誰がどこで作業を開始できるかは変わりません。",
+  "Wait a minute before allowing workers on this machine again.":
+    "このマシンでワーカーをもう一度許可するには、1 分お待ちください。",
+  "This machine is not configured.": "このマシンは設定されていません。",
+  "The worker grant could not be saved.": "ワーカーの許可を保存できませんでした。",
+  "Private machine configuration could not be read securely.":
+    "プライベートマシンの設定を安全に読み取れませんでした。",
+  "Could not allow workers on this machine. Refresh, then retry.":
+    "このマシンでワーカーを許可できませんでした。更新してからもう一度お試しください。",
+  "Allowing workers on another machine needs Manage access on this server.":
+    "別のマシンでワーカーを許可するには、このサーバーでアクセス管理の権限が必要です。",
+  "Refresh, then retry.": "更新してからもう一度お試しください。",
+  "That machine's Persi is too old to run workers for another machine.":
+    "そのマシンの Persi は古すぎるため、別のマシンのワーカーを実行できません。",
+  "That machine answers on a different address than configured here.":
+    "そのマシンは、ここで設定されているものとは別のアドレスで応答しています。",
+  "That machine could not be reached.": "そのマシンに接続できませんでした。",
+  "A different Persi answers at that machine's address.":
+    "そのマシンのアドレスで別の Persi が応答しています。",
+  "Remove dependencies and build output of idle worktrees":
+    "使われていない worktree の依存関係とビルド出力を削除",
+  "After 3 days without use, removes build output from chat worktrees; dependencies and build output from worktrees no chat records and from worktrees in scratch folders; and dependencies from old chat folders without a worktree and, with Delete merged scratch clones on, from clones in each machine's scratch folder. An install or a build brings them back. Changed, new and tracked files are never touched. Turned off, the worktree rules still remove dependencies from chat worktrees after 3 days, and from finished worktrees no chat records.":
+    "3 日間使われなかった後、チャットの worktree からビルド出力を、どのチャットも記録していない worktree と作業用フォルダー内の worktree から依存関係とビルド出力を、worktree のない古いチャットフォルダーと、「Delete merged scratch clones」がオンのときは各マシンの作業用フォルダー内のクローンから依存関係を削除します。インストールまたはビルドで元に戻ります。変更されたファイル、新しいファイル、追跡中のファイルには触れません。オフにしても、worktree のルールによりチャットの worktree の依存関係は 3 日後に削除され、どのチャットも記録していない完了済みの worktree からも削除されます。",
+  "Remove idle checks copies and old downloads":
+    "使われていないチェック用コピーと古いダウンロードを削除",
+  "Checks copies after 14 idle days; old tool versions, update downloads and leftover review folders after 7 days.":
+    "チェック用コピーは 14 日間使われなかった後、古いツールのバージョン、アップデートのダウンロード、残ったレビュー用フォルダーは 7 日後。",
+  "Cleanup removed nothing in the last 30 days.":
+    "過去 30 日間、クリーンアップで削除されたものはありません。",
+  "Cleanup removed 1 item in the last 30 days. Its size could not be measured.":
+    "過去 30 日間にクリーンアップで 1 件を削除しました。サイズは測定できませんでした。",
+  "Cleanup removed {count} items in the last 30 days. Their sizes could not be measured.":
+    "過去 30 日間にクリーンアップで {count} 件を削除しました。サイズは測定できませんでした。",
+  "Cleanup removed at least {size} in the last 30 days, {count} items. Some sizes could not be measured.":
+    "過去 30 日間にクリーンアップで少なくとも {size}（{count} 件）を削除しました。一部のサイズは測定できませんでした。",
+  "Cleanup removed {size} in the last 30 days, 1 item.":
+    "過去 30 日間にクリーンアップで {size}（1 件）を削除しました。",
+  "Cleanup removed {size} in the last 30 days, {count} items.":
+    "過去 30 日間にクリーンアップで {size}（{count} 件）を削除しました。",
+  "This is the apparent size: copies that share disk space count in full, so the disk gained less.":
+    "これは見かけのサイズです。ディスク領域を共有するコピーは全量で数えられるため、実際に空いた容量はもっと少なくなります。",
 };

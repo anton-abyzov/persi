@@ -1,4 +1,5 @@
 // @effect-diagnostics globalDate:off -- A plain class outside any Effect fiber; its clock is handed in and only formatted here.
+import { awayFields, lockedRefusal, renewOnView } from "./screenShareAway.logic.ts";
 /**
  * The rules of a screen sharing session on the machine being viewed (1490).
  * No Electron in here: the windows, the capture, the clock and the system's
@@ -40,35 +41,35 @@
  *   While a view is live this machine checks every few seconds whether it
  *   could be controlled, and tells a viewer that reads `control_status` why
  *   not, and as soon as that changes.
+ * - 2018, Linux (`deps.system`): the picture is of whatever is in front, so a
+ *   session ends when another user's is. The login screen is shown to and
+ *   used by a device with a grant for it only; no banner can be there, and after
+ *   a sign-in nothing passes until the desktop's banner is ready.
  */
 import {
-  SCREEN_SHARE_CODE_TRIES,
   SCREEN_SHARE_FAST_LOOKS,
   SCREEN_SHARE_FRAME_MIN_MS,
-  SCREEN_SHARE_CONTROL_ASKS,
   SCREEN_SHARE_HELD_SILENCE_MS,
   SCREEN_SHARE_HANDSHAKE_MS,
   SCREEN_SHARE_INPUT_PER_SECOND,
   SCREEN_SHARE_MAX_BUFFER_BYTES,
-  SCREEN_SHARE_PROMPT_MS,
   SCREEN_SHARE_RECORD,
   SCREEN_SHARE_SESSION_MAX_MS,
   SCREEN_SHARE_SILENCE_MS,
   SCREEN_SHARE_WIRE,
   decodeScreenShareJson,
-  encodeScreenShareFrame,
   encodeScreenShareWire,
-  encodeScreenShareWireJson,
-  type ScreenShareAuditEntry,
   type ScreenShareAuditOutcome,
-  type ScreenShareControlBlock,
+  type ScreenShareBusyDetail,
   type ScreenShareControlReason,
+  type ScreenShareControlWhy,
   type ScreenShareControlState,
-  type ScreenShareDisplay,
   type ScreenShareEndReason,
+  type ScreenShareHostBlock,
   type ScreenShareHostStatus,
   type ScreenShareInputSource,
   type ScreenShareSessionState,
+  type ScreenShareTakenBackBy,
   type ScreenShareTypingBlock,
   type ScreenShareViewerDevice,
   type ScreenShareViewerMachine,
@@ -79,26 +80,12 @@ import type {
   ScreenShareTyping,
 } from "@specweave-studio/contracts";
 import {
-  acceptScreenShareProof,
-  makeScreenShareOpener,
-  makeScreenShareSealer,
-  screenShareCodeMatches,
-  startScreenShareTarget,
-  type ScreenShareOpener,
-  type ScreenShareSealer,
-  type ScreenShareTargetStart,
-} from "@specweave-studio/shared/screenShareChannel";
-
-import {
-  HeldInput,
   parseInputRecord,
   takeInputTurn,
   toHelperEvents,
-  type ScreenControlLink,
   type ScreenControlStart,
 } from "./screenControl.logic.ts";
 import {
-  fastLooksAfter,
   nextLookDelay,
   parseViewport,
   takeViewportTurn,
@@ -110,9 +97,24 @@ import {
   parseAction,
   sameDisplays,
 } from "./screenShareActions.logic.ts";
-import { bannerClaimOf, namedViewerOf as who, viewerName } from "./screenShareViewerName.logic.ts";
+import { bannerClaimOf, namedViewerOf as who } from "./screenShareViewerName.logic.ts";
 import { controllingStateOf, sameInputSource } from "./screenShareText.logic.ts";
-import { HostTyping, isTypingEvents, liveFeatures } from "./screenShareTyping.logic.ts";
+import { isTypingEvents, liveFeatures } from "./screenShareTyping.logic.ts";
+
+import { audit, controlAudit, newSession, type Session } from "./screenShareSessionState.ts";
+import { desktopReady, grabSessionFrame, type FrameDecision } from "./screenShareFrames.logic.ts";
+import { ScreenShareLock } from "./screenShareLock.logic.ts";
+import { ScreenShareConsent } from "./screenShareConsent.logic.ts";
+import {
+  challengerAdmissibilityBlock,
+  decideContention,
+  incumbentGrantTier,
+  SCREEN_SHARE_HOST_MAX_CHALLENGERS,
+  TakeOverTokens,
+  viewerGrantTier,
+  type ScreenShareChallengerBlock,
+} from "./screenShareSlot.logic.ts";
+export { AUTHENTICATE_PAUSE_MS, AUTHENTICATE_TRIES } from "./screenShareConsent.logic.ts";
 
 /** After input is read, the machine looks this soon: long enough for most apps to have drawn it. */
 const INPUT_LOOK_MS = 16;
@@ -129,115 +131,18 @@ export type {
   ScreenSharePromptView,
   ScreenShareSessionDeps,
 } from "./screenShareSession.deps.ts";
-import type {
-  ScreenShareBannerView,
-  ScreenShareGrab,
-  ScreenSharePromptView,
-  ScreenShareSessionDeps,
-} from "./screenShareSession.deps.ts";
+import type { ScreenShareBannerView, ScreenShareSessionDeps } from "./screenShareSession.deps.ts";
 
-type ControlMode = "off" | "asking" | "authenticating" | "starting" | "on";
-
-interface Control {
-  mode: ControlMode;
-  /** The viewer asked at least once, so it reads control records. */
-  requested: boolean;
-  /** Times this session put the control prompt up. */
-  asks: number;
-  /** System dialogs for this control prompt that ended without a person. */
-  authTries: number;
-  outcome?: ScreenShareAuditOutcome;
-  grantOnStart: boolean;
-  startedAt?: number;
-  endedAt?: number;
-  link?: ScreenControlLink;
-  held: HeldInput;
-  inputTimes: Array<number>;
-  blocked: ScreenShareTypingBlock | null;
-  /** 1519: the number of the last input record read, when the viewer numbers them. */
-  lastInput?: number;
-  /** 1519 `actions`: the viewer sent an action, so it reads apps and action results. */
-  actionsHeard?: boolean;
-  /** 1519 `text`: the input source the helper last told; in every controlling state. */
-  inputSource?: ScreenShareInputSource;
-  /** 1519 `text`: the "Type text…" runs. */
-  typing: HostTyping;
-  cancelAsk?: () => void;
-  cancelHeld?: () => void;
-  /**
-   * 1519 security review round 2: each start of control is one attempt. Its waits, its helper and
-   * the helper's callbacks count only while it is still the latest; a cancelled one stops there.
-   */
-  attempt: number;
-}
-
-type Phase = "hello" | "proof" | "prompt" | "authenticating" | "code" | "live";
-
-interface Session {
-  readonly sid: string;
-  readonly environmentId: string;
-  readonly device: ScreenShareViewerDevice;
-  readonly openedAt: number;
-  phase: Phase;
-  start?: ScreenShareTargetStart;
-  code?: string;
-  firstUse: boolean;
-  sealer?: ScreenShareSealer;
-  opener?: ScreenShareOpener;
-  outcome: ScreenShareAuditOutcome;
-  grantOnLive: boolean;
-  codeTriesLeft: number;
-  /** System dialogs for this prompt that ended without a person. */
-  authTries: number;
-  startedAt?: number;
-  displays: ReadonlyArray<ScreenShareDisplay>;
-  displayId: string;
-  seq: number;
-  unconfirmed: number | null;
-  grabbing: boolean;
-  lastDigest: string | null;
-  showingLocked: boolean;
-  /** When the displays were last compared with what the viewer was told (1519 T-11). */
-  displaysCheckedAt?: number;
-  frames: number;
-  lastHeard: number;
-  /** 1519: the viewer's window and picture choice, once it said them. */
-  viewport: Viewport | null;
-  viewportTimes: Array<number>;
-  /** The newest viewport that came over the rate limit: applied once the limit allows. */
-  pendingViewport: Viewport | null;
-  /** Looks left at the fast pace after the last change. */
-  fastLooks: number;
-  /** When the capture of the frame now unconfirmed started. */
-  unconfirmedAt: number | null;
-  /** From the start of the last confirmed frame's capture to its "frame received". */
-  lastConfirmMs?: number;
-  /**
-   * 1519: this machine announced `control` in this session. It stays on once
-   * announced, so a viewer that saw it is never cut off for asking: a request
-   * while blocked is answered with why.
-   */
-  controlAvailable: boolean;
-  /** Why control cannot work now, as last checked; undefined before the first answer. */
-  controlBlocked?: ScreenShareControlBlock | null;
-  cancelControlCheck?: () => void;
-  control: Control;
-  /** A sealed record was held back after the end, so nothing sealed after it would open. */
-  gap?: true;
-  /** Cancels for the timers this session holds: the stage's deadline, the time limit, the next frame. */
-  cancelStage?: () => void;
-  cancelLimit?: () => void;
-  cancelTick?: () => void;
-  /** When the next look is due, on `now()`'s clock. */
-  nextTickAt?: number;
-  /** When the last look began, on `now()`'s clock. */
-  lastLookAt?: number;
-  /** Viewer records are handled one after another, in the order they came. */
-  inbox: Promise<void>;
-  /** Viewer records waiting their turn, and their bytes; bounded (`INBOX_RECORDS`, `INBOX_BYTES`). */
-  inboxQueue: Array<Uint8Array>;
-  inboxBytes: number;
-  inboxRunning: boolean;
+/**
+ * 1884: the main process's viewer admission. A session takes it when it opens, before anything
+ * awaits, and gives it back once the session and every control helper of it are gone, so Persi
+ * Hands never starts beside a device that views this Mac and none opens while it runs. Null
+ * means a view may not open now. Absent in plain tests: every view is admitted.
+ */
+export interface ScreenShareViewerAdmission {
+  readonly admitViewer?: () => (() => void) | null;
+  /** True while Ask Persi holds the screen: `status().busy`, so the server turns viewers away. */
+  readonly viewerBusy?: () => boolean;
 }
 
 const encoder = new TextEncoder();
@@ -258,11 +163,6 @@ export const INBOX_BYTES = SCREEN_SHARE_MAX_BUFFER_BYTES;
 /** How often a session checks again whether this machine could be controlled. */
 export const SCREEN_SHARE_CONTROL_RECHECK_MS = 3_000;
 
-/** After the system's dialog ended without a person, how long before another may be put up. */
-export const AUTHENTICATE_PAUSE_MS = 3_000;
-/** System dialogs one prompt may put up that end without a person, before it counts as Deny. */
-export const AUTHENTICATE_TRIES = 3;
-
 /**
  * Ends that count toward a device's quiet time, and only once a person here
  * was asked. Before that the device has proved nothing: whoever holds a copy
@@ -281,15 +181,19 @@ const STRIKES: ReadonlySet<ScreenShareEndReason> = new Set([
 
 export class ScreenShareSessions {
   private session: Session | null = null;
+  /** 2090: viewers proving their device key while another session holds the slot. */
+  private readonly challengers = new Map<string, Session>();
+  /** 2090: the one proven challenger waiting for the outgoing session to finish teardown. */
+  private promoting: Session | null = null;
+  /** 2090: single-use takeover tokens bound to (incumbentSid, challengerThumbprint). */
+  private readonly takeOvers = new TakeOverTokens();
+  /** 2090: pending releaseViewer/hideBanner callbacks chained after helper teardown. */
+  private readonly pendingReleases = new Set<Promise<void>>();
   private pending: Promise<unknown> = Promise.resolve();
-  /** The system's dialog is up. A second one is never put over it. */
-  private asking = false;
-  /** When the system's dialog last ended without a person: no new one for a moment after. */
-  private notPresentAt = Number.NEGATIVE_INFINITY;
-  /** Counts every use of the switch, so an old answer cannot undo a newer choice. */
-  private switchUses = 0;
   /** The session whose banner is up. A late hide of an ended session never takes down a newer one's. */
   private bannerOf: Session | null = null;
+  /** 2018, Linux: the session that has the login screen, until this user's own session is in front. */
+  private login: Session | null = null;
   /**
    * 1519 security review: every control helper not yet gone, as one barrier: each one told to stop
    * (until it really exited and any rescue after it finished), and each start still under way
@@ -304,10 +208,44 @@ export class ScreenShareSessions {
   private readonly updateFences = new Set<symbol>();
   /** The session whose banner goes back to viewing once the helpers are gone (one wait each). */
   private restoreAfterTeardown: Session | null = null;
-  private readonly deps: ScreenShareSessionDeps;
+  private readonly deps: ScreenShareSessionDeps & ScreenShareViewerAdmission;
 
-  constructor(deps: ScreenShareSessionDeps) {
+  private readonly lock: ScreenShareLock;
+  private readonly consent: ScreenShareConsent;
+
+  constructor(deps: ScreenShareSessionDeps & ScreenShareViewerAdmission) {
     this.deps = deps;
+    this.lock = new ScreenShareLock(deps, {
+      current: () => this.session,
+      track: (work) => void this.track(work),
+      release: (s) => this.releaseHeld(s),
+      locked: (s, picture) => this.showLocked(s, picture),
+      unlocked: (s) => {
+        this.restoreBanner(s, true);
+        if (this.session === s) this.refresh(s);
+      },
+      refresh: (s) => this.refresh(s),
+      fault: (s) => this.end(s, "protocol_error"),
+    });
+    this.consent = new ScreenShareConsent(deps, {
+      current: () => this.session,
+      sendState: (session, state) => this.sendState(session, state),
+      sendControl: (session, state) => this.sendControl(session, state),
+      goLive: (session) => this.goLive(session),
+      start: (session, unlock) => this.startControl(session, "allowed_always", unlock),
+      end: (session, reason, why) => this.endAny(session, reason, why),
+      changed: (tp, on) => {
+        const session = this.session;
+        if (session?.device.thumbprint !== tp || session.phase !== "live") return;
+        if (!on) return this.end(session, "grant_removed");
+        this.refresh(session);
+      },
+      turnedAway: (session, asks) => this.turnedAway(session, asks),
+      loginChanged: (tp) => {
+        const session = this.login;
+        if (session?.device.thumbprint === tp) this.end(session, "grant_removed");
+      },
+    });
   }
 
   private track<T>(work: Promise<T>): Promise<T> {
@@ -340,7 +278,12 @@ export class ScreenShareSessions {
     return {
       enabled: store.enabled,
       supported: platformSupported && store.supported,
-      busy: this.session !== null || this.teardowns.size > 0 || this.updateFences.size > 0,
+      busy:
+        this.session !== null ||
+        this.promoting !== null ||
+        this.teardowns.size > 0 ||
+        this.updateFences.size > 0 ||
+        this.deps.viewerBusy?.() === true,
     };
   }
 
@@ -349,17 +292,20 @@ export class ScreenShareSessions {
    * update never ends a live session; it waits for a later quiet moment.
    */
   fenceForUpdate(): symbol | null {
-    if (this.session !== null) return null;
+    if (this.session !== null || this.promoting !== null || this.lock.hasPending()) return null;
+    this.endChallengers("busy");
+    this.takeOvers.clearAll();
     const fence = Symbol("update");
     const wasBusy = this.status().busy;
     this.updateFences.add(fence);
+    this.lock.force();
     if (!wasBusy) this.deps.changed();
     return fence;
   }
 
   /** Whether `fence` still stands with no session open: what its holder may take down is its own. */
   holdsUpdateFence(fence: symbol): boolean {
-    return this.updateFences.has(fence) && this.session === null;
+    return this.updateFences.has(fence) && this.session === null && this.promoting === null;
   }
 
   /** The install that held `fence` did not quit the app. Lifts that fence only. */
@@ -373,7 +319,8 @@ export class ScreenShareSessions {
    * stop resolves only on a real exit, so this does not end on a timer; the app's quit bounds it.
    */
   async controlGone(): Promise<void> {
-    while (this.teardowns.size > 0) await Promise.all([...this.teardowns]);
+    while (this.teardowns.size > 0) await Promise.all(this.teardowns);
+    await this.lock.settled();
   }
 
   /** Adds one piece of helper teardown to the barrier, until it resolves. */
@@ -417,82 +364,96 @@ export class ScreenShareSessions {
   // -------------------------------------------------------------------------
   // From the server.
 
-  opened(sid: string, environmentId: string, device: ScreenShareViewerDevice): void {
+  private lookup(sid: string): Session | null {
+    if (this.session?.sid === sid) return this.session;
+    if (this.promoting?.sid === sid) return this.promoting;
+    return this.challengers.get(sid) ?? null;
+  }
+
+  private isActive(session: Session): boolean {
+    return (
+      this.session === session ||
+      this.promoting === session ||
+      this.challengers.get(session.sid) === session
+    );
+  }
+
+  opened(
+    sid: string,
+    environmentId: string,
+    device: ScreenShareViewerDevice,
+    sessionLeftMs?: number,
+  ): void {
     const { store, platformSupported } = this.deps;
     const refuse = (reason: ScreenShareEndReason) => {
-      this.audit({ id: sid, device, outcome: "refused", reason, endedAt: this.deps.now() });
+      if (store.storeHealthy)
+        audit(this.deps, { id: sid, device, outcome: "refused", reason, endedAt: this.deps.now() });
       this.deps.close(sid, reason);
     };
-    // A helper from the last session still on its way out: its banner is still up, so this waits.
-    if (this.session !== null || this.teardowns.size > 0 || this.updateFences.size > 0)
-      return this.deps.close(sid, "busy");
+    if (this.updateFences.size > 0 || this.promoting !== null) return this.deps.close(sid, "busy");
+    if (this.session === null) {
+      // A helper from the last session still on its way out: its banner is still up, so this waits.
+      if (this.teardowns.size > 0) return this.deps.close(sid, "busy");
+      if (!platformSupported || !store.supported) return refuse("unsupported");
+      if (!store.enabled) return refuse("off");
+      if (!this.deps.screenRecording()) return refuse("no_permission");
+      if (store.inCooldown(device.thumbprint)) return refuse("cooldown");
+      // Taken here, synchronously with the checks above: Ask Persi holds the screen.
+      const releaseViewer = this.deps.admitViewer ? this.deps.admitViewer() : () => undefined;
+      if (releaseViewer === null) return this.deps.close(sid, "busy");
+
+      const session = newSession(
+        sid,
+        environmentId,
+        device,
+        this.deps.now(),
+        releaseViewer,
+        sessionLeftMs,
+      );
+      this.session = session;
+      this.checkControl(session);
+      session.cancelStage = this.deps.after(SCREEN_SHARE_HANDSHAKE_MS, () =>
+        this.end(session, "handshake_failed"),
+      );
+      this.deps.changed();
+      return;
+    }
+    // 2090: another session holds the slot. Let a bounded challenger prove its device key first
+    // so priority and takeover decisions rest on verified identity without disturbing the incumbent.
     if (!platformSupported || !store.supported) return refuse("unsupported");
     if (!store.enabled) return refuse("off");
     if (!this.deps.screenRecording()) return refuse("no_permission");
     if (store.inCooldown(device.thumbprint)) return refuse("cooldown");
-
-    const session: Session = {
+    if (this.challengers.size >= SCREEN_SHARE_HOST_MAX_CHALLENGERS || this.challengers.has(sid))
+      return this.deps.close(sid, "busy");
+    for (const active of this.challengers.values()) {
+      if (active.device.thumbprint === device.thumbprint) return this.deps.close(sid, "busy");
+    }
+    const challenger = newSession(
       sid,
       environmentId,
       device,
-      openedAt: this.deps.now(),
-      phase: "hello",
-      firstUse: true,
-      outcome: "refused",
-      grantOnLive: false,
-      codeTriesLeft: SCREEN_SHARE_CODE_TRIES,
-      authTries: 0,
-      displays: [],
-      displayId: "",
-      seq: 0,
-      unconfirmed: null,
-      grabbing: false,
-      lastDigest: null,
-      showingLocked: false,
-      frames: 0,
-      lastHeard: this.deps.now(),
-      viewport: null,
-      viewportTimes: [],
-      pendingViewport: null,
-      fastLooks: 0,
-      unconfirmedAt: null,
-      controlAvailable: false,
-      control: {
-        mode: "off",
-        requested: false,
-        asks: 0,
-        authTries: 0,
-        grantOnStart: false,
-        held: new HeldInput(),
-        inputTimes: [],
-        blocked: null,
-        typing: new HostTyping(),
-        attempt: 0,
-      },
-      inbox: Promise.resolve(),
-      inboxQueue: [],
-      inboxBytes: 0,
-      inboxRunning: false,
-    };
-    this.session = session;
-    this.checkControl(session);
-    session.cancelStage = this.deps.after(SCREEN_SHARE_HANDSHAKE_MS, () =>
-      this.end(session, "handshake_failed"),
+      this.deps.now(),
+      () => undefined,
+      sessionLeftMs,
     );
-    this.deps.changed();
+    this.challengers.set(sid, challenger);
+    challenger.cancelStage = this.deps.after(SCREEN_SHARE_HANDSHAKE_MS, () =>
+      this.endChallenger(challenger, "handshake_failed"),
+    );
   }
 
   /** A message from the viewer of `sid`, as the server passed it on. */
   received(sid: string, payload: Uint8Array): void {
-    const session = this.session;
-    if (session === null || session.sid !== sid || payload.length === 0) return;
+    const session = this.lookup(sid);
+    if (session === null || session.closing || payload.length === 0) return;
     // Counted before the payload is kept: a viewer over the budget ends its session, and what
     // it queued is let go of, not opened.
     if (
       session.inboxQueue.length >= INBOX_RECORDS ||
       session.inboxBytes + payload.length > INBOX_BYTES
     )
-      return this.end(session, "protocol_error");
+      return this.endAny(session, "protocol_error");
     session.inboxQueue.push(payload);
     session.inboxBytes += payload.length;
     if (session.inboxRunning) return;
@@ -503,106 +464,101 @@ export class ScreenShareSessions {
 
   private async drainInbox(session: Session): Promise<void> {
     try {
-      while (this.session === session && session.inboxQueue.length > 0) {
+      while (this.isActive(session) && session.inboxQueue.length > 0) {
         const payload = session.inboxQueue.shift()!;
         session.inboxBytes -= payload.length;
         try {
           await this.handle(session, payload);
         } catch {
-          this.end(session, "protocol_error");
+          this.endAny(session, "protocol_error");
         }
       }
     } finally {
       session.inboxRunning = false;
-      if (this.session !== session) {
+      if (!this.isActive(session)) {
         session.inboxQueue.length = 0;
         session.inboxBytes = 0;
-      }
+      } else if (session.closing) this.endAny(session, "viewer_ended");
     }
   }
 
-  /** The viewer's socket closed. */
-  closed(sid: string): void {
+  /** The viewer's socket closed, or the server ended it with a reason of its own. */
+  closed(sid: string, reason?: ScreenShareEndReason): void {
+    const challenger = this.challengers.get(sid);
+    if (challenger !== undefined) {
+      this.endChallenger(challenger, reason ?? "viewer_ended", undefined, false);
+      return;
+    }
+    if (this.promoting?.sid === sid) {
+      this.endChallenger(this.promoting, reason ?? "viewer_ended", undefined, false);
+      return;
+    }
     const session = this.session;
-    if (session !== null && session.sid === sid) this.end(session, "viewer_ended");
+    if (session === null || session.sid !== sid) return;
+    if (reason !== undefined || session.phase !== "live" || !session.inboxRunning)
+      return this.end(session, reason ?? "viewer_ended");
+    // Its last record, which may say to leave the machine unlocked, is still being opened. Nothing
+    // else is done for this viewer: no look, no input, and what it held is let go.
+    session.closing = true;
+    session.cancelTick?.();
+    delete session.cancelTick;
+    this.releaseHeld(session);
   }
 
   /** The server went away: every session it carried is over. */
   disconnected(): void {
+    this.endChallengers("no_host", false);
+    this.takeOvers.clearAll();
     if (this.session !== null) this.end(this.session, "no_host");
   }
 
   // -------------------------------------------------------------------------
   // From this machine's own windows.
 
-  /**
-   * Asks the system whether a person is here, for one named thing. False when
-   * they are not, when it cannot be asked, or when another such dialog is up:
-   * two dialogs at once would let one be answered in place of the other.
-   */
-  private async personPresent(reason: string): Promise<"present" | "absent" | "not_asked"> {
-    if (this.asking) return "not_asked";
-    // A dialog that was just cancelled or failed is not put straight back up:
-    // a click that keeps summoning it gets one dialog every few seconds at most.
-    if (this.deps.now() - this.notPresentAt < AUTHENTICATE_PAUSE_MS) return "not_asked";
-    this.asking = true;
-    let present = false;
-    try {
-      present = (await this.deps.authenticate(reason)) === true;
-    } catch {
-      present = false;
-    } finally {
-      this.asking = false;
-    }
-    if (!present) this.notPresentAt = this.deps.now();
-    return present ? "present" : "absent";
+  answerPrompt(sid: string, answer: "deny" | "once" | "always", unlock = false): Promise<void> {
+    return this.consent.answerPrompt(sid, answer, unlock);
   }
 
-  /** A button in the prompt window. Only the window's own frame may call this. */
-  async answerPrompt(sid: string, answer: "deny" | "once" | "always"): Promise<void> {
-    const session = this.session;
-    if (session === null || session.sid !== sid) return;
-    // While live, the only prompt up is the one asking about control.
-    if (session.phase === "live") return this.answerControlPrompt(session, answer);
-    // Deny needs nothing and wins at any point before the screen is shown.
-    if (answer === "deny") return this.end(session, "denied");
-    if (session.phase !== "prompt" || this.asking) return;
-    session.phase = "authenticating";
-    const { shortId } = session.device;
-    const label = viewerName(session.device);
-    // The dialog says which of the two was pressed, so a press that was not the
-    // person's own reads wrong to them before they authenticate.
-    const present = await this.personPresent(
-      answer === "always"
-        ? `always allow "${label}" (${shortId}) to view this Mac's screen without asking again`
-        : `allow "${label}" (${shortId}) to view this Mac's screen this once`,
-    );
-    // The session may have timed out, been denied or ended while the dialog was up:
-    // then the answer is for nothing, and is dropped.
-    if (this.session !== session || session.phase !== "authenticating") return;
-    if (present !== "present") {
-      // Not allowed, not denied: the prompt stays until someone answers or its time
-      // runs out. A few dialogs that came to nothing are a refusal.
-      if (present === "absent") session.authTries += 1;
-      if (session.authTries >= AUTHENTICATE_TRIES) return this.end(session, "denied");
-      session.phase = "prompt";
-      return;
+  setEnabled(on: boolean): Promise<boolean> {
+    if (!on) {
+      this.endChallengers("turned_off");
+      this.takeOvers.clearAll();
     }
-    session.outcome = answer === "always" ? "allowed_always" : "allowed_once";
-    session.grantOnLive = answer === "always";
-    if (!session.firstUse) return this.goLive(session);
-    session.phase = "code";
-    session.cancelStage?.();
-    const expiresAt = this.deps.now() + SCREEN_SHARE_PROMPT_MS;
-    session.cancelStage = this.deps.after(SCREEN_SHARE_PROMPT_MS, () =>
-      this.end(session, "prompt_timeout"),
-    );
-    this.deps.prompt.show({ ...this.promptOf(session), stage: "code", expiresAt });
-    this.sendState(session, { phase: "needs_code", triesLeft: session.codeTriesLeft });
+    const result = this.consent.setEnabled(on);
+    if (!on) this.lock.force();
+    return result;
+  }
+
+  setUnlockGrant(thumbprint: string, on: boolean): Promise<boolean> {
+    const result = this.consent.setUnlockGrant(thumbprint, on);
+    if (!on) this.lock.force(thumbprint);
+    return result;
+  }
+
+  /** 2018, Linux: whether this device may use the login screen. */
+  setLoginGrant(thumbprint: string, on: boolean): Promise<boolean> {
+    return this.consent.setLoginGrant(thumbprint, on);
+  }
+
+  /** `by`, 2101: another device of the owner asked. True once it is gone from the file. */
+  removeGrant(thumbprint: string, by?: ScreenShareTakenBackBy): boolean {
+    this.takeOvers.revokeDevice(thumbprint);
+    for (const challenger of this.challengers.values()) {
+      if (challenger.device.thumbprint === thumbprint) {
+        this.endChallenger(challenger, "grant_removed");
+      }
+    }
+    if (this.promoting?.device.thumbprint === thumbprint)
+      this.endChallenger(this.promoting, "grant_removed");
+    const saved = this.consent.removeGrant(thumbprint, by);
+    this.lock.force(thumbprint);
+    return saved;
   }
 
   /** Stop on the banner. */
   stop(): void {
+    this.takeOvers.clearAll();
+    this.endChallengers("stopped_at_machine");
     if (this.session !== null) this.end(this.session, "stopped_at_machine");
   }
 
@@ -611,38 +567,169 @@ export class ScreenShareSessions {
     if (this.session?.phase === "live") this.end(this.session, "banner_lost");
   }
 
-  /**
-   * The switch. Turning on needs the system's authentication; turning off
-   * needs nothing and ends whatever is running.
-   */
-  async setEnabled(enabled: boolean): Promise<boolean> {
-    const { store } = this.deps;
-    this.switchUses += 1;
-    if (!enabled) {
-      const saved = store.setEnabled(false);
-      if (this.session !== null) this.end(this.session, "turned_off");
-      this.deps.changed();
-      return saved;
-    }
-    if (!this.deps.platformSupported || !store.supported) return false;
-    if (store.enabled) return true;
-    const use = this.switchUses;
-    const present = await this.personPresent("turn on screen sharing for this Mac");
-    // Turned off, or asked again, while the dialog was up: this answer is stale.
-    const saved = present === "present" && use === this.switchUses && store.setEnabled(true);
-    this.deps.changed();
-    return saved;
+  // -------------------------------------------------------------------------
+  // The screen in front (2018, Linux).
+
+  /** Another screen came to the front, or this session's was locked or unlocked. */
+  frontChanged(): void {
+    const session = this.session;
+    const front = this.deps.system?.front();
+    if (session === null || front === undefined) return;
+    // Before the proof held nobody is asked and nothing is shown: `proof` looks at the front itself.
+    if (session.phase === "hello" || session.phase === "proof") return;
+    if (this.turnedAway(session, session.phase !== "live") || session.phase !== "live") return;
+    const { mode } = session.control;
+    // A question on the desktop cannot be answered from another screen.
+    if (front !== "desktop" && (mode === "asking" || mode === "authenticating"))
+      this.stopControl(session, "unavailable");
+    if (front === "login") this.enterLogin(session);
+    else if (this.login === session && front !== "none") this.signedIn(session, front);
+    else if (front === "lock") this.showLocked(session);
+    this.lookSoon(session, 0);
   }
 
-  removeGrant(thumbprint: string): void {
-    this.deps.store.removeGrant(thumbprint);
-    if (this.session?.device.thumbprint === thumbprint) this.end(this.session, "grant_removed");
-    this.deps.changed();
+  /** A display came or went, so one may be without a banner: nothing passes until it is drawn again. */
+  displaysChanged(): void {
+    const session = this.session;
+    if (session?.phase !== "live" || this.bannerAway(session)) return;
+    this.releaseHeld(session);
+    const front = this.deps.system?.front();
+    if (front === "none" || front === "other") {
+      // No banner can be drawn now. It is put up again when this user's session is back.
+      session.cancelBanner?.();
+      delete session.cancelBanner;
+      session.deferredBanner = true;
+      return this.deps.banner.hide();
+    }
+    this.restoreBanner(session, this.lock.relock.armed(session));
+  }
+
+  /** Whether the input helper may pass input at the login screen: part of every config it gets. */
+  loginOpen(): boolean {
+    return this.login !== null && this.mayLogin(this.login);
+  }
+
+  /** The login permission, which rests on control and unlock and on the server's proven link. */
+  private mayLogin(session: Session): boolean {
+    return (
+      this.deps.system !== undefined &&
+      this.lock.mode(session) === "on" &&
+      this.deps.store.hasLoginGrant(session.device.thumbprint)
+    );
+  }
+
+  /** The login screen is in front now, and this session may have it. */
+  private loginReady(session: Session): boolean {
+    return (
+      this.login === session && this.deps.system?.front() === "login" && this.mayLogin(session)
+    );
+  }
+
+  /**
+   * Ends a session that may not have what is in front. `asks`: a person here must answer, which
+   * only this user's own unlocked session can show. Never a strike: nobody refused anything.
+   */
+  private turnedAway(session: Session, asks: boolean): boolean {
+    const front = this.deps.system?.front();
+    if (front === undefined || front === "desktop") return false;
+    if (front === "lock") {
+      if (asks) this.end(session, "denied", false, "locked_no_grant");
+      return asks;
+    }
+    if (front === "login") {
+      if (!asks && this.mayLogin(session)) return false;
+      this.end(session, "denied", false, undefined, "login_screen");
+      return true;
+    }
+    // One session is about to replace another: a live one waits for it.
+    if (front === "none" && session.phase === "live") return false;
+    this.end(session, "busy", false, undefined, "other_session");
+    return true;
+  }
+
+  private enterLogin(session: Session): void {
+    if (this.login === session) return;
+    this.releaseHeld(session);
+    this.login = session;
+    session.cancelBanner?.();
+    delete session.cancelBanner;
+    session.deferredBanner = false;
+    this.deps.banner.hide();
+    // What the lock left behind says nothing about this screen.
+    session.showingLocked = false;
+    session.lockGate = null;
+    session.control.blocked = null;
+    this.lock.resetPicture(session);
+    this.lock.sync(session);
+    this.sendLive(session);
+    if (session.control.mode === "on")
+      this.sendControl(session, controllingStateOf(session.control));
+  }
+
+  /** This user's session came to the front after the login screen. */
+  private signedIn(session: Session, front: "desktop" | "lock" | "other"): void {
+    this.releaseHeld(session);
+    this.login = null;
+    this.lock.resetPicture(session);
+    session.deferredBanner = true;
+    const { mode, link } = session.control;
+    // Signed in from here as far as anyone can tell: it is undone like an unlock.
+    const armed = mode === "on" && link !== undefined;
+    if (armed) {
+      this.deps.store.appendLockEvent(
+        session.sid,
+        "login_used",
+        new Date(this.deps.now()).toISOString(),
+      );
+      this.deps.store.touchLoginGrant(session.device.thumbprint);
+      this.lock.relock.arm(session, link);
+    }
+    this.lock.sync(session);
+    if (front === "lock") this.showLocked(session);
+    else this.restoreBanner(session, armed);
+    if (this.session === session) this.sendLive(session);
+  }
+
+  /** No banner can be on screen now; showing one is not tried, and its absence is not a loss. */
+  private bannerAway(session: Session): boolean {
+    return session.deferredBanner === true || this.login === session;
+  }
+
+  /** Whether ordinary input and actions may pass: a ready banner, or a login screen to be used. */
+  private ready(session: Session): boolean {
+    const { system } = this.deps;
+    if (this.login === session) return this.loginReady(session);
+    return (
+      (system === undefined || system.front() === "desktop") && desktopReady(session, this.deps)
+    );
+  }
+
+  /** What a look works with: at the login screen the permission stands where the banner does. */
+  private lookDeps(session: Session): ScreenShareSessionDeps {
+    if (this.login !== session) return this.deps;
+    const { banner, capture } = this.deps;
+    return {
+      ...this.deps,
+      banner: { ...banner, ready: () => this.loginReady(session) },
+      capture: {
+        ...capture,
+        lockState: () => (this.loginReady(session) ? "unlocked" : "unknown"),
+        grab: (displayId, look) =>
+          capture.grab(displayId, {
+            viewport: look?.viewport ?? null,
+            previousDigest: look?.previousDigest ?? null,
+            loginView: true,
+          }),
+      },
+    };
   }
 
   /** The app is quitting. */
   shutdown(): void {
+    this.endChallengers("app_quit");
+    this.takeOvers.clearAll();
     if (this.session !== null) this.end(this.session, "app_quit");
+    this.lock.shutdown();
   }
 
   // -------------------------------------------------------------------------
@@ -650,104 +737,45 @@ export class ScreenShareSessions {
   private async handle(session: Session, payload: Uint8Array): Promise<void> {
     const type = payload[0];
     const body = payload.subarray(1);
+    if (this.challengers.get(session.sid) === session) {
+      if (type === SCREEN_SHARE_WIRE.hello && session.phase === "hello")
+        return this.consent.hello(session, body);
+      if (type === SCREEN_SHARE_WIRE.proof && session.phase === "proof")
+        return this.proofChallenger(session, body);
+      return this.endChallenger(session, "handshake_failed");
+    }
+    if (this.session !== session) return;
     if (type === SCREEN_SHARE_WIRE.hello && session.phase === "hello")
-      return this.hello(session, body);
+      return this.consent.hello(session, body);
     if (type === SCREEN_SHARE_WIRE.proof && session.phase === "proof")
-      return this.proof(session, body);
+      return this.consent.proof(session, body);
     if (type === SCREEN_SHARE_WIRE.sealed && session.opener !== undefined) {
       const record = await session.opener.open(body);
-      if (this.session !== session) return;
-      return this.record(session, record.type, record.data);
+      try {
+        if (this.session !== session) return;
+        if (session.closing && record.type !== SCREEN_SHARE_RECORD.end) return;
+        if (record.type === SCREEN_SHARE_RECORD.unlock)
+          return this.lock.unlock(session, record.data);
+        return this.record(session, record.type, record.data);
+      } finally {
+        record.data.fill(0);
+      }
     }
     this.end(session, session.opener === undefined ? "handshake_failed" : "protocol_error");
-  }
-
-  private hello(session: Session, body: Uint8Array): void {
-    try {
-      session.start = startScreenShareTarget({
-        hello: jsonBody(body),
-        environmentId: session.environmentId,
-        sessionId: session.sid,
-        attestedThumbprint: session.device.thumbprint,
-        machineKey: this.deps.store.machineKey,
-      });
-    } catch {
-      return this.end(session, "handshake_failed");
-    }
-    // This machine's record decides. A viewer that says it does not know this
-    // machine is believed (it has no key to check against); one that says it
-    // does is not, unless its person typed this machine's code here before.
-    session.firstUse =
-      !session.start.hello.knowsMachine || !this.deps.store.knowsDevice(session.device.thumbprint);
-    session.phase = "proof";
-    this.deps.send(
-      session.sid,
-      encodeScreenShareWireJson(SCREEN_SHARE_WIRE.challenge, session.start.challenge),
-    );
-  }
-
-  private proof(session: Session, body: Uint8Array): void {
-    try {
-      const accepted = acceptScreenShareProof({
-        start: session.start!,
-        proof: jsonBody(body),
-        environmentId: session.environmentId,
-        sessionId: session.sid,
-        nowEpochSeconds: Math.floor(this.deps.now() / 1000),
-      });
-      // One start answers one proof. It is gone whether the proof held or not.
-      delete session.start;
-      session.code = accepted.code;
-      session.sealer = makeScreenShareSealer(accepted.keys.toViewer, session.sid);
-      session.opener = makeScreenShareOpener(accepted.keys.toTarget, session.sid);
-    } catch {
-      delete session.start;
-      return this.end(session, "handshake_failed");
-    }
-    session.cancelStage?.();
-    // A grant counts only for a device this machine has seen through a first use.
-    if (!session.firstUse && this.deps.store.hasGrant(session.device.thumbprint)) {
-      session.outcome = "allowed_by_grant";
-      return this.goLive(session);
-    }
-    session.phase = "prompt";
-    const expiresAt = this.deps.now() + SCREEN_SHARE_PROMPT_MS;
-    session.cancelStage = this.deps.after(SCREEN_SHARE_PROMPT_MS, () =>
-      this.end(session, "prompt_timeout"),
-    );
-    this.deps.prompt.show({ ...this.promptOf(session), stage: "ask", expiresAt });
-    this.sendState(session, { phase: "waiting_for_approval" });
-    this.deps.changed();
-  }
-
-  private promptOf(session: Session): Omit<ScreenSharePromptView, "stage" | "expiresAt"> {
-    const { claimedLabel } = session.device;
-    return {
-      sid: session.sid,
-      ...who(session.device),
-      ...(claimedLabel === undefined ? {} : { claimedLabel }),
-      ...(session.firstUse && session.code !== undefined ? { code: session.code } : {}),
-    };
   }
 
   private record(session: Session, type: number, data: Uint8Array): void {
     const body = jsonBody(data);
     if (body === null) return this.end(session, "protocol_error");
-    if (type === SCREEN_SHARE_RECORD.end) return this.end(session, "viewer_ended");
+    if (type === SCREEN_SHARE_RECORD.end)
+      return this.end(
+        session,
+        "viewer_ended",
+        body.leaveUnlocked === true && this.lock.enabled(session),
+      );
 
-    if (type === SCREEN_SHARE_RECORD.confirmCode && session.phase === "code") {
-      if (typeof body.code !== "string" || body.code.length > 32)
-        return this.end(session, "protocol_error");
-      if (screenShareCodeMatches(body.code, session.code!)) {
-        // Not kept: the next time is a first time again. Never a reason to refuse this one.
-        this.deps.store.rememberDevice(session.device.thumbprint);
-        return this.goLive(session);
-      }
-      session.codeTriesLeft -= 1;
-      if (session.codeTriesLeft <= 0) return this.end(session, "wrong_code");
-      return this.sendState(session, { phase: "needs_code", triesLeft: session.codeTriesLeft });
-    }
-
+    if (type === SCREEN_SHARE_RECORD.confirmCode && session.phase === "code")
+      return this.consent.confirm(session, body);
     if (session.phase === "live") {
       if (type === SCREEN_SHARE_RECORD.frameReceived && Number.isInteger(body.seq)) {
         const seq = body.seq as number;
@@ -757,6 +785,10 @@ export class ScreenShareSessions {
         if (seq === session.unconfirmed) {
           if (session.unconfirmedAt !== null)
             session.lastConfirmMs = session.lastHeard - session.unconfirmedAt;
+          if (session.lockPicture && !session.lockConfirmed && this.lock.pictureAllowed(session)) {
+            session.lockConfirmed = true;
+            this.lock.sync(session);
+          }
           session.unconfirmed = null;
           session.unconfirmedAt = null;
           // A picture that is changing is looked at again now, not at the next timer.
@@ -767,6 +799,16 @@ export class ScreenShareSessions {
       if (type === SCREEN_SHARE_RECORD.viewport) {
         const viewport = parseViewport(body);
         if (viewport === null) return this.end(session, "protocol_error");
+        if (
+          viewport.lockScreen &&
+          !session.lockOptIn &&
+          session.lockOffered &&
+          this.lock.mode(session) === "on"
+        ) {
+          session.lockOptIn = true;
+          this.lock.sync(session);
+          if (session.showingLocked || this.lock.relock.armed(session)) this.refresh(session);
+        }
         session.lastHeard = this.deps.now();
         // A window being dragged says its size many times; a few a second are enough. The
         // newest one over the limit is kept, so the last word is never lost.
@@ -789,7 +831,10 @@ export class ScreenShareSessions {
         // Keys held on one display are let go before the picture moves to another.
         this.releaseHeld(session);
         session.displayId = body.displayId;
-        session.lastDigest = null;
+        if (session.showingLocked) {
+          this.lock.resetPicture(session);
+          this.lock.sync(session);
+        } else session.lastDigest = null;
         return this.sendLive(session);
       }
       // 1519 control: only from a viewer that saw `control` in this machine's live state.
@@ -813,17 +858,29 @@ export class ScreenShareSessions {
     delete session.cancelStage;
     prompt.hide();
     const displays = capture.displays();
+    const { system } = this.deps;
+    if (system !== undefined && (displays.length === 0 || system.noDisplay()))
+      return this.end(session, "unsupported", false, undefined, "no_display");
     if (displays.length === 0) return this.end(session, "no_permission");
+    if (this.turnedAway(session, false)) return;
+    const front = system?.front();
     const view = this.bannerView(session, false);
     const { startedAt } = view;
     // The banner goes up first. If it cannot, nothing is shown to anyone. No look is taken until
     // its page said it is ready (`tick`).
-    if (!banner.show(view)) return this.end(session, "banner_lost");
+    if (front === "login") this.login = session;
+    else if (front === "lock" || capture.lockState?.() === "locked") session.deferredBanner = true;
+    else if (!banner.show(view)) return this.end(session, "banner_lost");
     this.bannerOf = session;
     // The list of sessions is the record of who saw this screen. One that cannot
     // be written is one that would not be on it, so it does not start.
     if (
-      !this.audit({ id: session.sid, device: session.device, outcome: session.outcome, startedAt })
+      !audit(this.deps, {
+        id: session.sid,
+        device: session.device,
+        outcome: session.outcome,
+        startedAt,
+      })
     ) {
       this.hideBanner(session);
       return this.end(session, "unsupported");
@@ -837,32 +894,71 @@ export class ScreenShareSessions {
     if (session.grantOnLive && !store.addGrant({ thumbprint, ...who(session.device) })) {
       // "Always allow" that could not be kept is an allow for this once, and the list says so.
       session.outcome = "allowed_once";
-      this.audit({ id: session.sid, device: session.device, outcome: session.outcome, startedAt });
+      audit(this.deps, {
+        id: session.sid,
+        device: session.device,
+        outcome: session.outcome,
+        startedAt,
+      });
     } else if (session.outcome === "allowed_by_grant") store.touchGrant(thumbprint);
     // The lists show the name the device has now. A name is not a use: no date moves.
     store.refreshGrantNames(thumbprint, who(session.device));
+    if (this.lock.mode(session) === "on") this.lock.reconnect(session);
     capture.keepAwake(true);
     session.cancelLimit = this.deps.after(SCREEN_SHARE_SESSION_MAX_MS, () =>
       this.end(session, "time_limit"),
     );
     this.sendLive(session);
     this.tick(session);
+    if (session.outcome === "allowed_by_grant") {
+      renewOnView(store, session.device, startedAt, this.deps.after, () => {
+        if (this.session === session && session.phase === "live") this.sendLive(session);
+        this.deps.changed();
+      });
+    }
     this.deps.changed();
   }
 
   private sendLive(session: Session): void {
-    session.showingLocked = false;
     const canControl = this.deps.control !== undefined;
+    const { system } = this.deps;
+    const features = liveFeatures({
+      controlAvailable: session.controlAvailable,
+      canControl,
+      ...(system === undefined ? {} : { others: system.features }),
+    });
+    const fields = this.lock.fields(session, features);
     const blocked = session.controlBlocked ?? null;
     this.sendState(session, {
       phase: "live",
+      ...(system === undefined ? {} : { platform: system.platform }),
+      ...(this.login === session ? { loginScreen: true } : {}),
       displays: session.displays,
       displayId: session.displayId,
       endsAt: session.startedAt! + SCREEN_SHARE_SESSION_MAX_MS,
-      features: liveFeatures({ controlAvailable: session.controlAvailable, canControl }),
+      // Counted from now each time: the approval and every later update take their own while.
+      endsInMs: Math.max(
+        0,
+        Math.min(
+          session.startedAt! + SCREEN_SHARE_SESSION_MAX_MS,
+          session.deviceEndsAt ?? Number.POSITIVE_INFINITY,
+        ) - this.deps.now(),
+      ),
+      features,
+      ...fields,
+      ...awayFields(this.deps.store, session.device, !!session.lockAvailable),
       ...(canControl && blocked !== null ? { controlBlocked: blocked } : {}),
       ...(this.deps.control?.list === undefined ? {} : { controlList: this.deps.control.list }),
     });
+    if (session.showingLocked && !fields.lockScreen) this.sendState(session, { phase: "locked" });
+  }
+
+  private refresh(session: Session) {
+    if (this.session !== session || session.phase !== "live") return;
+    this.sendLive(session);
+    if (session.control.mode === "on")
+      this.sendControl(session, controllingStateOf(session.control));
+    this.lookSoon(session, 0);
   }
 
   /**
@@ -897,7 +993,15 @@ export class ScreenShareSessions {
             );
           if (this.session !== session) return;
           // A view that went live before the answer hears of it now.
-          if (changed && session.phase === "live" && !session.showingLocked) this.sendLive(session);
+          const mode = this.lock.mode(session);
+          const lockChanged =
+            !!session.lockOffered !== (mode === "on") ||
+            !!session.lockAvailable !== (mode === "available");
+          if (session.phase === "live" && (changed || lockChanged)) {
+            if (mode === "off" && session.lockAllowed) return this.end(session, "grant_removed");
+            if (lockChanged) this.lock.sync(session);
+            if (!session.showingLocked || mode !== "off" || lockChanged) this.sendLive(session);
+          }
           next();
         },
         () => next(),
@@ -916,7 +1020,7 @@ export class ScreenShareSessions {
 
   /** One turn of the frame loop, then the next one soon while the picture changes. */
   private tick(session: Session): void {
-    if (this.session !== session || session.phase !== "live") return;
+    if (this.session !== session || session.phase !== "live" || session.closing) return;
     if (this.deps.now() - session.lastHeard > SCREEN_SHARE_SILENCE_MS)
       return this.end(session, "viewer_silent");
     if (
@@ -945,85 +1049,103 @@ export class ScreenShareSessions {
     session.nextTickAt = now + delay;
     session.cancelTick = this.deps.after(delay, () => this.tick(session));
     // One frame on its way at a time: a slow viewer gets fewer frames, never a queue.
+    if (session.deferredBanner && this.deps.capture.lockState?.() === "unlocked")
+      this.restoreBanner(session, false);
+    if (this.session !== session) return;
     if (wait > 0 || session.unconfirmed !== null || session.grabbing) return;
-    // 1519 security review: no look while no banner's page said it is drawn with a working Stop.
-    if (!this.deps.banner.ready()) return;
-    session.grabbing = true;
-    const displayId = session.displayId;
-    const startedAt = now;
-    session.lastLookAt = startedAt;
-    const inputSeen = session.control.lastInput;
-    const looked = this.deps.capture
-      .grab(displayId, { viewport: session.viewport, previousDigest: session.lastDigest })
-      .catch((): ScreenShareGrab => ({ kind: "none" }))
-      .then((grab) => {
-        session.grabbing = false;
-        if (this.session !== session || session.phase !== "live") return;
-        if (session.displayId !== displayId) return;
-        if (grab.kind === "locked") {
-          session.fastLooks = fastLooksAfter(session.fastLooks, false);
-          if (!session.showingLocked) {
-            session.showingLocked = true;
-            this.typingLocked(session);
-            this.releaseHeld(session);
-            session.lastDigest = null;
-            this.sendState(session, { phase: "locked" });
-          }
-          return;
-        }
-        if (grab.kind === "none") {
-          // A capture that keeps failing slows down like a still screen does.
-          session.fastLooks = fastLooksAfter(session.fastLooks, false);
-          return;
-        }
-        if (session.showingLocked) this.sendLive(session);
-        // The banner may have stopped counting while this look ran (a display added): the picture
-        // is dropped before it takes a number, and the next look tries again.
-        if (!this.deps.banner.ready()) return;
-        const changed = grab.kind === "frame" && grab.digest !== session.lastDigest;
-        session.fastLooks = fastLooksAfter(session.fastLooks, changed);
-        if (grab.kind !== "frame" || !changed) return;
-        session.lastDigest = grab.digest;
-        session.seq += 1;
-        session.unconfirmed = session.seq;
-        session.unconfirmedAt = startedAt;
-        session.frames += 1;
-        // New fields only to a viewer that has shown it knows them, by its viewport.
-        const stats =
-          session.viewport === null
-            ? {}
-            : {
-                stats: {
-                  ...(session.lastConfirmMs === undefined
-                    ? {}
-                    : { confirmMs: session.lastConfirmMs }),
-                  grabMs: grab.grabMs ?? 0,
-                  ...(grab.prepMs === undefined ? {} : { prepMs: grab.prepMs }),
-                  encodeMs: grab.encodeMs ?? 0,
-                  quality: grab.quality ?? 0,
-                  ...(inputSeen === undefined ? {} : { input: inputSeen }),
-                },
-              };
-        this.sendSealed(
-          session,
-          SCREEN_SHARE_RECORD.frame,
-          encodeScreenShareFrame(
-            {
-              seq: session.seq,
-              displayId,
-              width: grab.width,
-              height: grab.height,
-              ...(grab.pointer === undefined ? {} : { pointer: grab.pointer }),
-              ...stats,
-            },
-            grab.jpeg,
+    void this.track(
+      grabSessionFrame(session, this.lookDeps(session), now, {
+        current: () => this.session === session && session.phase === "live" && !session.closing,
+        allowLock: () => this.lock.pictureAllowed(session),
+        locked: (picture) => this.showLocked(session, picture),
+        desktop: () => {
+          session.showingLocked = false;
+          session.lastDigest = null;
+          this.lock.sync(session);
+          this.sendLive(session);
+        },
+        send: (frame, decide) => this.sendFrame(session, frame, decide),
+      }),
+    );
+  }
+
+  private showLocked(session: Session, picture = false) {
+    const first = !session.showingLocked;
+    const changed = !!session.lockPicture !== picture;
+    if (first) {
+      session.showingLocked = true;
+      this.typingLocked(session);
+      this.releaseHeld(session);
+      delete session.control.lastInput;
+    }
+    if (!first && !changed) return;
+    session.lockPicture = picture;
+    session.lockConfirmed = false;
+    session.lastDigest = null;
+    this.lock.sync(session);
+    if (this.lock.enabled(session) && session.lockGate !== "locked") this.sendLive(session);
+    else this.sendState(session, { phase: "locked" });
+  }
+
+  private restoreBanner(session: Session, unlocked: boolean) {
+    session.deferredBanner = false;
+    session.cancelBanner?.();
+    const view = this.bannerView(session, session.control.mode === "on");
+    if (!this.deps.banner.show(unlocked ? { ...view, unlocked: true } : view))
+      return this.end(session, "banner_lost");
+    const lost = () => this.end(session, "banner_lost");
+    const cancel = this.deps.after(this.deps.system?.bannerWaitMs() ?? 2_000, lost);
+    session.cancelBanner = cancel;
+    const ready = (ok: boolean) => {
+      if (this.session !== session || session.cancelBanner !== cancel) return;
+      cancel();
+      delete session.cancelBanner;
+      if (!ok || !this.deps.banner.ready()) return lost();
+      this.lookSoon(session, 0);
+    };
+    void this.deps.banner.whenReady().then(ready, () => ready(false));
+  }
+
+  // An obsolete picture must never leave the host. Preserve record order with a
+  // state understood by every viewer, then publish the current state and redraw.
+  private async sendFrame(session: Session, frame: Uint8Array, decide: () => FrameDecision) {
+    const sealer = session.sealer;
+    if (!sealer) return false;
+    let lost = false;
+    try {
+      const { record, revoked } = await sealer.sealRevocable(
+        SCREEN_SHARE_RECORD.frame,
+        frame,
+        () => {
+          if (this.session !== session) return true;
+          const decision = decide();
+          lost = decision === "banner_lost";
+          return decision !== "send";
+        },
+        {
+          type: SCREEN_SHARE_RECORD.state,
+          data: encoder.encode(
+            JSON.stringify({ phase: "locked" } satisfies ScreenShareSessionState),
           ),
-          false,
-          // The banner stopped counting while this frame was sealed (a display just added).
-          () => this.deps.banner.ready(),
-        );
-      });
-    void this.track(looked);
+        },
+      );
+      if (this.session !== session || lost) {
+        session.gap = true;
+        if (lost) this.end(session, "banner_lost");
+        return false;
+      }
+      this.deps.send(session.sid, wire(SCREEN_SHARE_WIRE.sealed, record));
+      if (!revoked) return true;
+      const state = this.lookDeps(session).capture.lockState?.();
+      if (session.lockPicture || (!session.showingLocked && state && state !== "unlocked"))
+        this.showLocked(session, false);
+      else this.sendLive(session);
+      this.lookSoon(session, 0);
+    } catch {
+      session.gap = true;
+      this.end(session, "protocol_error");
+    }
+    return false;
   }
 
   private sendState(session: Session, state: ScreenShareSessionState): void {
@@ -1040,11 +1162,6 @@ export class ScreenShareSessions {
     type: number,
     data: Uint8Array,
     last = false,
-    /**
-     * Read again once sealed, right before sending; false ends the session instead. The record's
-     * number is spent, so it cannot be dropped and the session go on (1519 security review).
-     */
-    stillSafe?: () => boolean,
   ): Promise<void> {
     const sealer = session.sealer;
     if (sealer === undefined) return Promise.resolve();
@@ -1057,10 +1174,6 @@ export class ScreenShareSessions {
           }
           // After a held-back record the viewer could not open this one: the plain close says why.
           if (last && session.gap) return;
-          if (stillSafe !== undefined && !stillSafe()) {
-            session.gap = true;
-            return this.end(session, "banner_lost");
-          }
           this.deps.send(session.sid, wire(SCREEN_SHARE_WIRE.sealed, record));
         },
         () => {
@@ -1078,17 +1191,241 @@ export class ScreenShareSessions {
     this.deps.banner.hide();
   }
 
-  private end(session: Session, reason: ScreenShareEndReason): void {
+  private endAny(session: Session, reason: ScreenShareEndReason, why?: "locked_no_grant"): void {
+    if (this.challengers.get(session.sid) === session || this.promoting === session) {
+      this.endChallenger(session, reason);
+      return;
+    }
+    this.end(session, reason, false, why);
+  }
+
+  private endChallengers(reason: ScreenShareEndReason, notify = true): void {
+    for (const challenger of this.challengers.values()) {
+      this.endChallenger(challenger, reason, undefined, notify);
+    }
+    if (this.promoting !== null) {
+      this.endChallenger(this.promoting, reason, undefined, notify);
+    }
+  }
+
+  private challengerBlock(challenger: Session): ScreenShareChallengerBlock | null {
+    const { store, platformSupported, capture, system } = this.deps;
+    const granted = !challenger.firstUse && store.hasGrant(challenger.device.thumbprint);
+    return challengerAdmissibilityBlock({
+      platformSupported,
+      storeSupported: store.supported,
+      enabled: store.enabled,
+      screenRecording: this.deps.screenRecording(),
+      inCooldown: store.inCooldown(challenger.device.thumbprint),
+      granted,
+      front: system?.front(),
+      locked: capture.lockState?.() === "locked",
+      mayLogin: this.mayLogin(challenger),
+      systemPresent: system !== undefined,
+      displayCount: granted ? capture.displays().length : 1,
+      noDisplay: granted && system !== undefined ? system.noDisplay() : false,
+    });
+  }
+
+  private endChallenger(
+    challenger: Session,
+    reason: ScreenShareEndReason,
+    extra?: {
+      readonly busy?: ScreenShareBusyDetail;
+      readonly takeOver?: string;
+      readonly why?: "locked_no_grant";
+      readonly block?: ScreenShareHostBlock;
+    },
+    notify = true,
+  ): void {
+    const inMap = this.challengers.get(challenger.sid) === challenger;
+    const isPromoting = this.promoting === challenger;
+    if (!inMap && !isPromoting) return;
+    if (inMap) this.challengers.delete(challenger.sid);
+    if (isPromoting) this.promoting = null;
+    challenger.cancelStage?.();
+    delete challenger.cancelStage;
+    challenger.inboxQueue.length = 0;
+    challenger.inboxBytes = 0;
+    if (reason !== "busy" && this.deps.store.storeHealthy) {
+      audit(this.deps, {
+        id: challenger.sid,
+        device: challenger.device,
+        outcome: "refused",
+        reason,
+        endedAt: this.deps.now(),
+      });
+    }
+    if (notify) {
+      void this.track(
+        this.sendSealed(
+          challenger,
+          SCREEN_SHARE_RECORD.state,
+          encoder.encode(
+            JSON.stringify({
+              phase: "ended",
+              reason,
+              ...(extra?.why === undefined ? {} : { why: extra.why }),
+              ...(extra?.block === undefined ? {} : { block: extra.block }),
+              ...(extra?.busy === undefined ? {} : { busy: extra.busy }),
+              ...(extra?.takeOver === undefined ? {} : { takeOver: extra.takeOver }),
+            } satisfies ScreenShareSessionState),
+          ),
+          true,
+        ).finally(() => this.deps.close(challenger.sid, reason)),
+      );
+    }
+    if (isPromoting && this.session === null) this.deps.changed();
+  }
+
+  /** 2090: verifies a challenger's proof and arbitrates the slot without touching an incumbent first. */
+  private async proofChallenger(challenger: Session, body: Uint8Array): Promise<void> {
+    if (!this.consent.verifyProof(challenger, body)) return;
+    if (this.challengers.get(challenger.sid) !== challenger) return;
+    challenger.cancelStage?.();
+    delete challenger.cancelStage;
+
+    // Never evict an incumbent or offer/consume a takeover token if this challenger cannot be admitted.
+    const block = this.challengerBlock(challenger);
+    if (block !== null) {
+      this.endChallenger(challenger, block.reason, block);
+      return;
+    }
+
+    const incumbent = this.session;
+    if (incumbent === null) {
+      if (this.lock.hasPending()) {
+        this.endChallenger(challenger, "busy", { busy: "approving" });
+        return;
+      }
+      if (this.promoting !== null || this.updateFences.size > 0) {
+        this.endChallenger(challenger, "busy", { busy: "viewing" });
+        return;
+      }
+      await this.promoteChallenger(challenger, "idle", null);
+      return;
+    }
+
+    const now = this.deps.now();
+    const { store } = this.deps;
+    const challengerTier = viewerGrantTier(
+      store,
+      challenger.device.thumbprint,
+      challenger.firstUse,
+    );
+    const incumbentTier = incumbentGrantTier(store, incumbent);
+    const decision = decideContention({
+      incumbent,
+      challengerTier,
+      incumbentTier,
+      now,
+      promoting: this.promoting !== null,
+      unlockPending: this.lock.hasPending(),
+      consumeTakeOver: () =>
+        challenger.takeOver !== undefined &&
+        this.takeOvers.consume(
+          challenger.takeOver,
+          incumbent.sid,
+          challenger.device.thumbprint,
+          now,
+        ),
+    });
+
+    if (decision.kind === "refuse") {
+      const takeOver = decision.offerTakeOver
+        ? this.takeOvers.issue(incumbent.sid, challenger.device.thumbprint, now)
+        : undefined;
+      this.endChallenger(challenger, "busy", {
+        busy: decision.busy,
+        ...(takeOver === undefined ? {} : { takeOver }),
+      });
+      return;
+    }
+
+    await this.promoteChallenger(challenger, decision.kind, incumbent);
+  }
+
+  /**
+   * 2090: serializes incumbent teardown and promotes one proven challenger after rechecking every
+   * local invariant (enabled, supported, permission, update fence, pending unlock, grant, admission, front screen).
+   */
+  private async promoteChallenger(
+    challenger: Session,
+    kind: "idle" | "preempt_ask" | "reap_stale" | "take_over",
+    incumbent: Session | null,
+  ): Promise<void> {
+    this.challengers.delete(challenger.sid);
+    this.promoting = challenger;
+    if (incumbent !== null && this.session === incumbent) {
+      if (kind === "reap_stale") this.end(incumbent, "viewer_silent");
+      else this.end(incumbent, "busy", false, undefined, undefined, "preempted");
+    }
+    await this.controlGone();
+    while (this.pendingReleases.size > 0) await Promise.all(this.pendingReleases);
+    if (this.promoting !== challenger) return;
+
+    const { store } = this.deps;
+    if (
+      (kind === "preempt_ask" || kind === "take_over") &&
+      (challenger.firstUse || !store.hasGrant(challenger.device.thumbprint))
+    ) {
+      return this.endChallenger(challenger, "grant_removed");
+    }
+    const block = this.challengerBlock(challenger);
+    if (block !== null) return this.endChallenger(challenger, block.reason, block);
+    if (this.lock.hasPending())
+      return this.endChallenger(challenger, "busy", { busy: "approving" });
+    if (this.session !== null || this.teardowns.size > 0 || this.updateFences.size > 0)
+      return this.endChallenger(challenger, "busy", { busy: "viewing" });
+    const releaseViewer = this.deps.admitViewer ? this.deps.admitViewer() : () => undefined;
+    if (releaseViewer === null) return this.endChallenger(challenger, "busy");
+
+    this.promoting = null;
+    challenger.releaseViewer = releaseViewer;
+    this.session = challenger;
+    this.checkControl(challenger);
+    this.deps.changed();
+    this.consent.admitVerified(challenger);
+  }
+
+  private end(
+    session: Session,
+    reason: ScreenShareEndReason,
+    leave = false,
+    why?: "locked_no_grant",
+    block?: ScreenShareHostBlock,
+    busy?: ScreenShareBusyDetail,
+  ): void {
     if (this.session !== session) return;
     this.session = null;
+    this.login = null;
+    this.takeOvers.clearForIncumbent(session.sid);
     const { store, capture, prompt } = this.deps;
     session.cancelStage?.();
     session.cancelLimit?.();
+    session.cancelBanner?.();
     session.cancelTick?.();
     session.cancelControlCheck?.();
     const wasLive = session.phase === "live";
     // Control ends first: every key let go, computer use back, before the banner goes.
-    const helperGone = this.endControl(session);
+    const helperGone = this.endControl(session, reason, leave);
+    // The view counts until its helpers are gone, like the barrier that keeps new sessions out.
+    if (helperGone === null) {
+      session.releaseViewer();
+    } else {
+      const done = helperGone.then(
+        () => {
+          session.releaseViewer();
+          if (wasLive) this.hideBanner(session);
+        },
+        () => {
+          session.releaseViewer();
+          if (wasLive) this.hideBanner(session);
+        },
+      );
+      this.pendingReleases.add(done);
+      void done.finally(() => this.pendingReleases.delete(done));
+    }
     // The receive queue is dropped, not opened.
     session.inboxQueue.length = 0;
     session.inboxBytes = 0;
@@ -1099,14 +1436,14 @@ export class ScreenShareSessions {
       // Not tracked by `idle()`: the wait is bounded by the link itself (`stop`), and a newer
       // session's work must not wait on it.
       if (helperGone === null) this.hideBanner(session);
-      else void helperGone.then(() => this.hideBanner(session));
     } else {
       prompt.hide();
       // Counted only once the device proved its key and a person was made to look.
       const asked = session.phase !== "hello" && session.phase !== "proof";
-      if (asked && STRIKES.has(reason)) store.addStrike(session.device.thumbprint);
+      const refused = why === undefined && block === undefined;
+      if (asked && refused && STRIKES.has(reason)) store.addStrike(session.device.thumbprint);
     }
-    this.audit({
+    audit(this.deps, {
       id: session.sid,
       device: session.device,
       outcome: wasLive ? session.outcome : "refused",
@@ -1114,7 +1451,7 @@ export class ScreenShareSessions {
       ...(session.startedAt === undefined ? {} : { startedAt: session.startedAt }),
       endedAt: this.deps.now(),
       frames: session.frames,
-      ...this.controlAudit(session),
+      ...controlAudit(session),
     });
     // The last word goes inside the sealed session; the plain close follows it.
     void this.track(
@@ -1122,7 +1459,13 @@ export class ScreenShareSessions {
         session,
         SCREEN_SHARE_RECORD.state,
         encoder.encode(
-          JSON.stringify({ phase: "ended", reason } satisfies ScreenShareSessionState),
+          JSON.stringify({
+            phase: "ended",
+            reason,
+            ...(why ? { why } : {}),
+            ...(block ? { block } : {}),
+            ...(busy === undefined ? {} : { busy }),
+          } satisfies ScreenShareSessionState),
         ),
         true,
       ).finally(() => this.deps.close(session.sid, reason)),
@@ -1136,6 +1479,13 @@ export class ScreenShareSessions {
   private sendControl(session: Session, state: ScreenShareControlState): void {
     // Only a viewer that asked reads this record; a slice-1 viewer never gets one.
     if (!session.control.requested) return;
+    if (
+      state.mode === "controlling" &&
+      state.blocked === "locked" &&
+      this.lock.pictureAllowed(session)
+    ) {
+      state = controllingStateOf({ ...session.control, blocked: null });
+    }
     void this.sendSealed(
       session,
       SCREEN_SHARE_RECORD.control,
@@ -1143,28 +1493,13 @@ export class ScreenShareSessions {
     );
   }
 
-  private controlAudit(session: Session): {
-    readonly control?: ScreenShareAuditEntry["control"];
-  } {
-    const { control } = session;
-    if (control.outcome === undefined) return {};
-    const iso = (at: number) => new Date(at).toISOString();
-    return {
-      control: {
-        outcome: control.outcome,
-        ...(control.startedAt === undefined ? {} : { startedAt: iso(control.startedAt) }),
-        ...(control.endedAt === undefined ? {} : { endedAt: iso(control.endedAt) }),
-      },
-    };
-  }
-
   private auditLive(session: Session): boolean {
-    return this.audit({
+    return audit(this.deps, {
       id: session.sid,
       device: session.device,
       outcome: session.outcome,
       ...(session.startedAt === undefined ? {} : { startedAt: session.startedAt }),
-      ...this.controlAudit(session),
+      ...controlAudit(session),
     });
   }
 
@@ -1185,81 +1520,35 @@ export class ScreenShareSessions {
     control.requested = true;
     // Asked again while asking or controlling: nothing new.
     if (control.mode !== "off") return;
-    if (session.showingLocked)
-      return this.sendControl(session, { mode: "viewing", reason: "unavailable" });
+    const relocking = this.lock.relock.blocks(session);
+    if (
+      relocking ||
+      ((session.showingLocked || session.deferredBanner) &&
+        (!this.lock.enabled(session) || session.lockGate === "locked"))
+    )
+      return this.sendControl(session, {
+        mode: "viewing",
+        reason: "unavailable",
+        why: lockedRefusal(relocking, this.lock.mode(session), session.lockGate === "locked"),
+      });
     // Nobody here is asked for what could not start: the viewer hears why at once.
     if (session.controlBlocked != null)
       return this.sendControl(session, {
         mode: "viewing",
         reason: session.controlBlocked === "accessibility" ? "no_permission" : "unavailable",
+        ...(session.controlBlocked === "helper_missing" ? { why: "helper_blocked" as const } : {}),
       });
-    const { thumbprint, claimedLabel } = session.device;
+    const { thumbprint } = session.device;
     if (this.deps.store.hasControlGrant(thumbprint))
       return void this.track(this.startControl(session, "allowed_by_grant"));
+    if (this.deps.system !== undefined && this.deps.system.front() !== "desktop")
+      return this.sendControl(session, {
+        mode: "viewing",
+        reason: "unavailable",
+        why: "locked_no_grant",
+      });
     // The prompt is a person's attention: a few times a session, never during a quiet time.
-    if (this.deps.store.inCooldown(thumbprint) || control.asks >= SCREEN_SHARE_CONTROL_ASKS)
-      return this.sendControl(session, { mode: "viewing", reason: "asked_too_often" });
-    control.asks += 1;
-    control.authTries = 0;
-    control.mode = "asking";
-    const expiresAt = now + SCREEN_SHARE_PROMPT_MS;
-    control.cancelAsk = this.deps.after(SCREEN_SHARE_PROMPT_MS, () =>
-      this.refuseControl(session, "prompt_timeout", true),
-    );
-    this.deps.prompt.show({
-      sid: session.sid,
-      ...who(session.device),
-      ...(claimedLabel === undefined ? {} : { claimedLabel }),
-      stage: "ask",
-      kind: "control",
-      expiresAt,
-    });
-    this.sendControl(session, { mode: "asking" });
-    this.deps.changed();
-  }
-
-  /** The control prompt's answer. Deny needs nothing; Always allow needs the system's authentication. */
-  private async answerControlPrompt(
-    session: Session,
-    answer: "deny" | "once" | "always",
-  ): Promise<void> {
-    const control = session.control;
-    if (answer === "deny") return this.refuseControl(session, "denied", true);
-    // Control has no "once": the first time is the choice to allow it for good (D-05).
-    if (answer !== "always" || control.mode !== "asking" || this.asking) return;
-    control.mode = "authenticating";
-    const { shortId } = session.device;
-    const label = viewerName(session.device);
-    const present = await this.personPresent(
-      `always allow "${label}" (${shortId}) to control this Mac, also with nobody at it`,
-    );
-    // Denied, timed out, ended or asked about again while the dialog was up: the answer is for nothing.
-    if (this.session !== session || session.phase !== "live" || control.mode !== "authenticating")
-      return;
-    if (present !== "present") {
-      if (present === "absent") control.authTries += 1;
-      if (control.authTries >= AUTHENTICATE_TRIES)
-        return this.refuseControl(session, "denied", true);
-      control.mode = "asking";
-      return;
-    }
-    control.cancelAsk?.();
-    delete control.cancelAsk;
-    this.deps.prompt.hide();
-    return this.startControl(session, "allowed_always");
-  }
-
-  private refuseControl(session: Session, reason: ScreenShareControlReason, strike: boolean): void {
-    if (this.session !== session) return;
-    const control = session.control;
-    if (control.mode !== "asking" && control.mode !== "authenticating") return;
-    control.cancelAsk?.();
-    delete control.cancelAsk;
-    control.mode = "off";
-    this.deps.prompt.hide();
-    if (strike) this.deps.store.addStrike(session.device.thumbprint);
-    this.sendControl(session, { mode: "viewing", reason });
-    this.deps.changed();
+    this.consent.askControl(session, now);
   }
 
   /**
@@ -1268,7 +1557,11 @@ export class ScreenShareSessions {
    * computer use here holds off, then the helper starts. No event is posted
    * before all of them.
    */
-  private async startControl(session: Session, outcome: ScreenShareAuditOutcome): Promise<void> {
+  private async startControl(
+    session: Session,
+    outcome: ScreenShareAuditOutcome,
+    unlock = false,
+  ): Promise<void> {
     const control = session.control;
     const deps = this.deps.control;
     if (deps === undefined) return;
@@ -1286,20 +1579,28 @@ export class ScreenShareSessions {
       (...args: A) => {
         if (control.attempt === attempt) run(...args);
       };
-    const backToViewing = (reason: ScreenShareControlReason) => {
+    const backToViewing = (reason: ScreenShareControlReason, why?: ScreenShareControlWhy) => {
       control.mode = "off";
-      if (!this.deps.banner.show(this.bannerView(session, false)))
+      if (!this.bannerAway(session) && !this.deps.banner.show(this.bannerView(session, false)))
         return this.end(session, "banner_lost");
-      this.sendControl(session, { mode: "viewing", reason });
+      this.sendControl(session, { mode: "viewing", reason, ...(why ? { why } : {}) });
       this.deps.changed();
     };
-    if (!this.deps.banner.show(this.bannerView(session, true)))
-      return this.end(session, "banner_lost");
-    // 1519 security review: the "is controlling" banner's own page must say it is drawn with a
-    // working Stop before anything else; until then the earlier banner stays up.
-    const shown = await this.deps.banner.whenReady();
-    if (!current()) return;
-    if (!shown) return this.end(session, "banner_lost");
+    // A window cannot draw over loginwindow. Only an existing grant can start
+    // here. No ordinary input is accepted until the controlling banner is ready.
+    if (
+      (session.showingLocked || session.deferredBanner) &&
+      this.lock.enabled(session) &&
+      outcome === "allowed_by_grant"
+    ) {
+      session.deferredBanner = true;
+    } else if (this.login !== session) {
+      if (!this.deps.banner.show(this.bannerView(session, true)))
+        return this.end(session, "banner_lost");
+      const shown = await this.deps.banner.whenReady();
+      if (!current()) return;
+      if (!shown) return this.end(session, "banner_lost");
+    }
     // An earlier helper that began starting or stopping meanwhile: refused, as above. Its banner
     // says "is controlling" until that helper is gone.
     if (this.teardowns.size > 0) return this.refuseWhileTearingDown(session);
@@ -1309,9 +1610,10 @@ export class ScreenShareSessions {
     if (!this.auditLive(session)) {
       delete control.outcome;
       delete control.startedAt;
-      return backToViewing("unavailable");
+      return backToViewing("unavailable", "store_unwritable");
     }
     const { thumbprint } = session.device;
+    const hadUnlock = outcome === "allowed_always" && this.deps.store.hasUnlockGrant(thumbprint);
     if (
       outcome === "allowed_always" &&
       !this.deps.store.addControlGrant({ thumbprint, ...who(session.device) })
@@ -1320,6 +1622,17 @@ export class ScreenShareSessions {
       control.outcome = "allowed_once";
       this.auditLive(session);
     }
+    if (control.outcome === "allowed_always" && unlock) this.consent.grantWithControl(session);
+    if (
+      hadUnlock &&
+      control.outcome === "allowed_always" &&
+      !this.deps.store.hasUnlockGrant(thumbprint)
+    )
+      this.deps.store.appendLockEvent(
+        session.sid,
+        "unlock_grant_removed",
+        new Date(this.deps.now()).toISOString(),
+      );
     deps.controlled(true);
     // This start is part of the barrier until its helper is installed, or, when this attempt is
     // stale by then, until that helper was told to stop (whose exit then joins the barrier).
@@ -1344,7 +1657,7 @@ export class ScreenShareSessions {
   private refuseWhileTearingDown(session: Session): void {
     const control = session.control;
     control.mode = "off";
-    this.sendControl(session, { mode: "viewing", reason: "unavailable" });
+    this.sendControl(session, { mode: "viewing", reason: "unavailable", why: "live_control_busy" });
     this.deps.changed();
     this.viewingOnceGone(session);
   }
@@ -1361,7 +1674,8 @@ export class ScreenShareSessions {
       if (this.restoreAfterTeardown === session) this.restoreAfterTeardown = null;
       const mode = session.control.mode;
       if (this.session !== session || mode === "starting" || mode === "on") return;
-      if (!this.deps.banner.show(this.bannerView(session, false))) this.end(session, "banner_lost");
+      if (!this.bannerAway(session) && !this.deps.banner.show(this.bannerView(session, false)))
+        this.end(session, "banner_lost");
     });
   }
 
@@ -1371,16 +1685,28 @@ export class ScreenShareSessions {
     current: () => boolean,
     mine: <A extends Array<unknown>>(run: (...args: A) => void) => (...args: A) => void,
     outcome: ScreenShareAuditOutcome,
-    backToViewing: (reason: ScreenShareControlReason) => void,
+    backToViewing: (reason: ScreenShareControlReason, why?: ScreenShareControlWhy) => void,
   ): Promise<void> {
     const control = session.control;
     const deps = this.deps.control!;
     const { thumbprint } = session.device;
     let started: ScreenControlStart;
+    let installed: typeof control.link;
     try {
       started = await deps.start({
-        onBlocked: mine((blocked) => this.controlBlocked(session, blocked)),
-        onExit: mine(() => this.helperGone(session)),
+        // At the login screen the helper says `locked` until its config lets it pass: not a lock.
+        onBlocked: mine((blocked) =>
+          this.controlBlocked(session, this.login === session ? null : blocked),
+        ),
+        onGate: mine((raw) => {
+          if (this.login !== session || raw !== "locked") this.lock.gate(session, raw);
+        }),
+        onExit: (info) => {
+          if (installed) this.lock.relock.gone(installed);
+          if (!installed || control.link !== installed || this.session !== session) return;
+          if (info?.exitedArmed && session.unlocking) this.lock.relock.orphan(session.sid);
+          this.helperGone(session);
+        },
         onApps: mine((apps) => this.controlReply(session, SCREEN_SHARE_RECORD.apps, { apps })),
         onActionDone: mine((result) =>
           this.controlReply(session, SCREEN_SHARE_RECORD.actionResult, result),
@@ -1405,14 +1731,24 @@ export class ScreenShareSessions {
       deps.controlled(false);
       control.endedAt = this.deps.now();
       this.auditLive(session);
-      return backToViewing(started.kind === "no_permission" ? "no_permission" : "unavailable");
+      return started.kind === "no_permission"
+        ? backToViewing("no_permission")
+        : backToViewing("unavailable", started.why ?? "helper_blocked");
     }
+    installed = started.link;
     control.link = started.link;
     control.mode = "on";
-    // Only control that really started counts as use: a helper that keeps failing
-    // does not keep an old grant alive.
+    // A granted view can renew separately. A failed helper is never itself a use.
     if (outcome === "allowed_by_grant") this.deps.store.touchControlGrant(thumbprint);
+    if (this.lock.mode(session) === "on") {
+      this.deps.store.touchUnlockGrant(thumbprint);
+      this.lock.reconnect(session);
+      this.lock.relock.replace(session, installed);
+    }
+    if (session.lockGate != null) this.showLocked(session);
+    this.lock.sync(session);
     this.sendControl(session, controllingStateOf(control));
+    if (session.lockOffered || installed.lockScreen) this.sendLive(session);
     this.deps.changed();
   }
 
@@ -1431,7 +1767,7 @@ export class ScreenShareSessions {
         ? this.typed(session, record, record.typing, now)
         : this.end(session, "protocol_error");
     const overRate = !takeInputTurn(control.inputTimes, now);
-    if (session.showingLocked || record.displayId !== session.displayId) return;
+    if (record.displayId !== session.displayId) return;
     const bounds = this.deps.control?.bounds(record.displayId) ?? null;
     if (bounds === null) return;
     // The viewer says what is held: any record keeps it held, and the viewer lets go of what its
@@ -1439,14 +1775,19 @@ export class ScreenShareSessions {
     // lets go of something held goes: a dropped key-up would leave the key down.
     const all = toHelperEvents(bounds, record.events);
     // No banner ready (1519 security review): only what lets go of something held goes, as past the rate.
-    const onlyReleases = overRate || !this.deps.banner.ready();
-    const events = onlyReleases ? control.held.releasesIn(all) : all;
-    if (onlyReleases && events.length === 0) return;
+    const locked = session.showingLocked || session.lockGate != null;
+    const onlyReleases = overRate || (!locked && !this.ready(session));
+    const events = onlyReleases
+      ? control.held.releasesIn(all)
+      : locked
+        ? this.lock.filter(session, all)
+        : all;
+    if ((onlyReleases || locked) && events.length === 0) return;
     control.held.note(events);
     // A ping (no events) only says the viewer is there: the helper's idle deadline is renewed.
     if (events.length > 0) control.link.post(events);
     else if (control.held.any) control.link.keep?.();
-    if (record.n !== undefined) control.lastInput = record.n;
+    if (!locked && record.n !== undefined) control.lastInput = record.n;
     // What the input changes is looked at soon, and the looks after it stay quick.
     if (quickLooks(session)) {
       session.fastLooks = SCREEN_SHARE_FAST_LOOKS;
@@ -1478,7 +1819,7 @@ export class ScreenShareSessions {
       takeInputTurn(control.inputTimes, now) &&
       !session.showingLocked &&
       control.blocked !== "locked" &&
-      this.deps.banner.ready() &&
+      this.ready(session) &&
       record.displayId === session.displayId &&
       bounds !== null &&
       link.text === true &&
@@ -1520,7 +1861,7 @@ export class ScreenShareSessions {
     if (
       session.showingLocked ||
       control.blocked === "locked" ||
-      !this.deps.banner.ready() ||
+      !this.ready(session) ||
       control.link.actions !== true
     )
       return this.controlReply(session, SCREEN_SHARE_RECORD.actionResult, { ...action, ok: false });
@@ -1534,6 +1875,8 @@ export class ScreenShareSessions {
   /** Apps and action results go only to a viewer that sent an action while in control. */
   private controlReply(session: Session, type: number, body: unknown): void {
     if (this.session !== session || session.control.mode !== "on") return;
+    if (type === SCREEN_SHARE_RECORD.apps && (session.showingLocked || session.lockGate != null))
+      return;
     if (session.control.actionsHeard !== true) return;
     void this.sendSealed(session, type, encoder.encode(JSON.stringify(body)));
   }
@@ -1550,10 +1893,13 @@ export class ScreenShareSessions {
       // The display shown went away: keys held on it are let go, and the main one is shown.
       this.releaseHeld(session);
       session.displayId = (displays.find((display) => display.primary) ?? displays[0]!).id;
-      session.lastDigest = null;
+      if (session.showingLocked) {
+        this.lock.resetPicture(session);
+        this.lock.sync(session);
+      } else session.lastDigest = null;
     }
     // While locked the list is kept up to date; the viewer gets it with the picture on unlock.
-    if (!session.showingLocked) this.sendLive(session);
+    if (!session.showingLocked || this.lock.enabled(session)) this.sendLive(session);
   }
 
   /** Lets go of every key and button held, and stays in control. */
@@ -1592,7 +1938,7 @@ export class ScreenShareSessions {
 
   /** The next look in `ms` at the latest: sooner than its timer, never later. */
   private lookSoon(session: Session, ms: number): void {
-    if (this.session !== session || session.phase !== "live") return;
+    if (this.session !== session || session.phase !== "live" || session.closing) return;
     const at = this.deps.now() + ms;
     if (session.nextTickAt !== undefined && session.nextTickAt <= at) return;
     session.cancelTick?.();
@@ -1624,16 +1970,21 @@ export class ScreenShareSessions {
     const control = session.control;
     if (control.mode === "off") return;
     if (control.mode === "asking" || control.mode === "authenticating")
-      return this.refuseControl(session, reason, false);
+      return this.consent.refuseControl(session, reason, false);
     const helperGone = this.endControl(session);
     // 1519 security review: "is controlling" stays until the helper has exited.
     // Skipped only when control came back meanwhile: a new ask still gets the viewing banner.
-    if (helperGone !== null) this.viewingOnceGone(session);
+    if (helperGone !== null || session.deferredBanner) this.viewingOnceGone(session);
     else if (this.session === session && !this.deps.banner.show(this.bannerView(session, false)))
       this.end(session, "banner_lost");
     if (this.session !== session) return;
     this.auditLive(session);
-    this.sendControl(session, { mode: "viewing", reason });
+    if (this.lock.enabled(session)) this.sendLive(session);
+    this.sendControl(session, {
+      mode: "viewing",
+      reason,
+      ...(reason === "unavailable" ? { why: "helper_blocked" as const } : {}),
+    });
     this.deps.changed();
   }
 
@@ -1642,7 +1993,12 @@ export class ScreenShareSessions {
    * let go, the helper gone, computer use here back. What it returns resolves once the helper
    * has exited; null when there was none to wait for.
    */
-  private endControl(session: Session): Promise<void> | null {
+  private endControl(
+    session: Session,
+    reason: ScreenShareEndReason = "viewer_ended",
+    leave = false,
+  ): Promise<void> | null {
+    const kept = this.lock.end(session, reason, leave);
     const control = session.control;
     control.cancelAsk?.();
     delete control.cancelAsk;
@@ -1662,7 +2018,7 @@ export class ScreenShareSessions {
     if (link !== undefined) {
       // The release goes down the pipe before it closes; the helper also lets go as it exits.
       void this.track(link.release(held));
-      this.teardown(link.stop());
+      if (!kept) this.teardown(link.stop());
     } else if (this.deps.control && (held.keys.length > 0 || held.buttons.length > 0))
       // Round 3: an older helper's rescue is part of the barrier too, so no new helper presses a
       // key while a fresh one is still letting go of it.
@@ -1673,32 +2029,5 @@ export class ScreenShareSessions {
       control.endedAt = this.deps.now();
     this.deps.control?.controlled(false);
     return this.barrier();
-  }
-
-  private audit(input: {
-    readonly id: string;
-    readonly device: ScreenShareViewerDevice;
-    readonly outcome: ScreenShareAuditOutcome;
-    readonly reason?: ScreenShareEndReason;
-    readonly startedAt?: number;
-    readonly endedAt?: number;
-    readonly frames?: number;
-    readonly control?: ScreenShareAuditEntry["control"];
-  }): boolean {
-    const iso = (at: number) => new Date(at).toISOString();
-    const previous = this.deps.store.audit.find((entry) => entry.id === input.id);
-    const entry: ScreenShareAuditEntry = {
-      id: input.id,
-      at: previous?.at ?? iso(this.deps.now()),
-      ...who(input.device),
-      mode: "view",
-      outcome: input.outcome,
-      ...(input.startedAt === undefined ? {} : { startedAt: iso(input.startedAt) }),
-      ...(input.endedAt === undefined ? {} : { endedAt: iso(input.endedAt) }),
-      ...(input.reason === undefined ? {} : { reason: input.reason }),
-      ...(input.frames === undefined ? {} : { frames: input.frames }),
-      ...(input.control === undefined ? {} : { control: input.control }),
-    };
-    return this.deps.store.recordAudit(entry);
   }
 }

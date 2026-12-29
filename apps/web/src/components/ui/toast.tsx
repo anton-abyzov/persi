@@ -5,6 +5,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Toast } from "@base-ui/react/toast";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type CSSProperties,
@@ -13,7 +14,11 @@ import {
   type ReactNode,
 } from "react";
 import { useParams } from "@tanstack/react-router";
-import { type ScopedThreadRef, type ThreadId } from "@specweave-studio/contracts";
+import {
+  type MachineColorId,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@specweave-studio/contracts";
 import { CircleAlertIcon, CircleCheckIcon, InfoIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { Check, ChevronDown, ChevronUp, Copy } from "lucide";
 
@@ -22,24 +27,37 @@ import { Button, buttonVariants } from "~/components/ui/button";
 import { MorphIcon } from "~/components/MorphIcon";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { resolveThreadRouteTarget } from "~/threadRoutes";
+import { useViewerOverlayStore } from "~/viewerOverlayStore";
 import {
   buildVisibleToastLayout,
   hasVisibleToastAction,
   shouldHideCollapsedToastContent,
+  machineToastProps,
   shouldRenderThreadScopedToast,
+  toastPositionBesideSheet,
+  toastRoomOverNav,
+  type ToastPosition,
 } from "./toast.logic";
+import { TOAST_ROOM_PROPERTY, useAppSheetOpen } from "./appSheetState";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./tooltip";
 import { ToastProgress } from "./toastProgress";
 
 export type ThreadToastData = {
   threadRef?: ScopedThreadRef | null;
+  /**
+   * The machine the toast names, when it is not this window's: the card wears
+   * its colour, as the message box of a chat on that machine does (1436 AC-08).
+   */
+  machineColor?: MachineColorId;
   threadId?: ThreadId | null;
   leadingIcon?: ReactNode;
   tooltipStyle?: boolean;
   onClose?: (() => void) | undefined;
   dismissAfterVisibleMs?: number;
   hideCopyButton?: boolean;
+  requiresAnswer?: boolean;
   /**
    * Lifts the toasts above the hosted sign-in dialog while this toast shows.
    * That dialog is fixed at z-index 10000 with a dimming backdrop.
@@ -425,14 +443,6 @@ function ToastBodyContent({
   );
 }
 
-type ToastPosition =
-  | "top-left"
-  | "top-center"
-  | "top-right"
-  | "bottom-left"
-  | "bottom-center"
-  | "bottom-right";
-
 interface ToastProviderProps extends Toast.Provider.Props {
   position?: ToastPosition;
 }
@@ -555,7 +565,11 @@ function ToastProvider({
   );
 }
 
-function Toasts({ position }: { position: ToastPosition }) {
+function Toasts({ position: basePosition }: { position: ToastPosition }) {
+  const sheetOpen = useAppSheetOpen();
+  // From `md` on, AppSheet puts its nav in a column beside the page.
+  const overSheetNav = useMediaQuery("md") && sheetOpen;
+  const position = toastPositionBesideSheet(basePosition, overSheetNav);
   const { toasts } = Toast.useToastManager<ThreadToastData>();
   const activeThreadRef = useActiveThreadRefFromRoute();
   const isTop = position.startsWith("top");
@@ -563,7 +577,20 @@ function Toasts({ position }: { position: ToastPosition }) {
     shouldRenderThreadScopedToast(toast.data, activeThreadRef),
   );
   const visibleToastLayout = buildVisibleToastLayout(visibleToasts);
+  const roomOverNav = overSheetNav ? toastRoomOverNav(visibleToasts) : null;
+  // AppSheet's nav ends above this, so its last entries are never stuck under a toast.
+  useLayoutEffect(() => {
+    if (roomOverNav === null) return;
+    const { style } = document.documentElement;
+    style.setProperty(TOAST_ROOM_PROPERTY, roomOverNav);
+    return () => void style.removeProperty(TOAST_ROOM_PROPERTY);
+  }, [roomOverNav]);
   const aboveSignInDialog = visibleToasts.some((toast) => toast.data?.aboveSignInDialog === true);
+  const viewerOverlayOpen = useViewerOverlayStore((state) => state.active !== null);
+  const viewerThreadVisible = useViewerOverlayStore(
+    (state) => state.active !== null && state.active.threadRef !== null && !state.threadCollapsed,
+  );
+  const offsetForViewerOverlay = viewerOverlayOpen && isTop && !aboveSignInDialog;
 
   useEffect(() => {
     const activeToastIds = new Set(toasts.map((toast) => toast.id));
@@ -579,17 +606,27 @@ function Toasts({ position }: { position: ToastPosition }) {
       <Toast.Viewport
         className={cn(
           "fixed mx-auto flex w-[calc(100%-var(--toast-inset)*2)] max-w-90 [--toast-header-offset:var(--workspace-topbar-height)] [--toast-inset:--spacing(4)] sm:[--toast-inset:--spacing(8)]",
+          // Over the nav of an open sheet. Can end a little past the nav, in the page's empty left
+          // edge, but short of a card's first button.
+          overSheetNav && "max-w-72 xl:max-w-80 sm:[--toast-inset:--spacing(4)]",
           // Above the sign-in dialog (10000), below its menus (11000).
           aboveSignInDialog ? "z-[10500]" : "z-100",
-          // Vertical positioning
-          "data-[position*=top]:top-[calc(var(--toast-inset)+var(--toast-header-offset))]",
+          // Vertical positioning (clear of the viewer overlay header and artifact strip when open)
+          offsetForViewerOverlay
+            ? viewerThreadVisible
+              ? "top-[8.75rem]"
+              : "top-[6.5rem]"
+            : "data-[position*=top]:top-[calc(var(--toast-inset)+var(--toast-header-offset))]",
           "data-[position*=bottom]:bottom-(--toast-inset)",
           // Horizontal positioning
           "data-[position*=left]:left-(--toast-inset)",
-          "data-[position*=right]:right-(--toast-inset)",
+          offsetForViewerOverlay
+            ? "data-[position*=right]:right-6"
+            : "data-[position*=right]:right-(--toast-inset)",
           "data-[position*=center]:-translate-x-1/2 data-[position*=center]:left-1/2",
         )}
         data-position={position}
+        data-viewer-overlay-open={offsetForViewerOverlay ? "true" : undefined}
         data-slot="toast-viewport"
         style={
           {
@@ -661,6 +698,7 @@ function Toasts({ position }: { position: ToastPosition }) {
                 "data-expanded:data-ending-style:data-[swipe-direction=down]:transform-[translateY(calc(var(--toast-swipe-movement-y)+100%+var(--toast-inset)))]",
               )}
               data-position={position}
+              {...machineToastProps(toast.data)}
               key={toast.id}
               style={
                 {
@@ -668,12 +706,21 @@ function Toasts({ position }: { position: ToastPosition }) {
                   "--toast-offset-y": `${offsetY}px`,
                 } as CSSProperties
               }
+              onKeyDownCapture={
+                toast.data?.requiresAnswer
+                  ? (event) => {
+                      if (event.key === "Escape") event.stopPropagation();
+                    }
+                  : undefined
+              }
               swipeDirection={
-                position.includes("center")
-                  ? [isTop ? "up" : "down"]
-                  : position.includes("left")
-                    ? ["left", isTop ? "up" : "down"]
-                    : ["right", isTop ? "up" : "down"]
+                toast.data?.requiresAnswer
+                  ? []
+                  : position.includes("center")
+                    ? [isTop ? "up" : "down"]
+                    : position.includes("left")
+                      ? ["left", isTop ? "up" : "down"]
+                      : ["right", isTop ? "up" : "down"]
               }
               toast={toast}
             >
@@ -681,19 +728,21 @@ function Toasts({ position }: { position: ToastPosition }) {
                 dismissAfterVisibleMs={toast.data?.dismissAfterVisibleMs}
                 toastId={toast.id}
               />
-              <div className={toastCornerDismissClass}>
-                <button
-                  aria-label="Dismiss notification"
-                  className={toastCornerOrbClass}
-                  data-slot="toast-close"
-                  onClick={() =>
-                    handleToastDismissClick(toastManager, toast.id, toast.data?.onClose)
-                  }
-                  type="button"
-                >
-                  <XIcon className="size-3" strokeWidth={2.25} />
-                </button>
-              </div>
+              {!toast.data?.requiresAnswer && (
+                <div className={toastCornerDismissClass}>
+                  <button
+                    aria-label="Dismiss notification"
+                    className={toastCornerOrbClass}
+                    data-slot="toast-close"
+                    onClick={() =>
+                      handleToastDismissClick(toastManager, toast.id, toast.data?.onClose)
+                    }
+                    type="button"
+                  >
+                    <XIcon className="size-3" strokeWidth={2.25} />
+                  </button>
+                </div>
+              )}
               <Toast.Content
                 className={cn(
                   // `overflow-x: clip` avoids the CSS quirk where pairing `hidden` + `y: visible`
@@ -764,6 +813,7 @@ function AnchoredToasts() {
                     tooltipStyle ? "rounded-md" : "rounded-lg",
                   )}
                   data-slot="toast-popup"
+                  {...machineToastProps(toast.data)}
                   toast={toast}
                 >
                   {tooltipStyle ? (

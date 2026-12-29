@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { useViewerOverlayStore } from "~/viewerOverlayStore";
+import { protectVideoSession } from "../media/protectVideoSession";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
@@ -23,10 +24,11 @@ import {
 const STAGE_INSET = 24;
 const TOOLBAR_ROOM = 64;
 
-/** Closes whatever the viewer overlay shows, as its header's Close does. */
+/** Closes this image: back to the viewer it was opened over, else the overlay. */
 function closeViewer() {
-  const { active, close } = useViewerOverlayStore.getState();
-  if (active) close(active.key);
+  const { active, close, closeLinked, linked } = useViewerOverlayStore.getState();
+  if (linked) closeLinked();
+  else if (active) protectVideoSession(active.key, () => close(active.key));
 }
 
 function ToolbarButton(props: {

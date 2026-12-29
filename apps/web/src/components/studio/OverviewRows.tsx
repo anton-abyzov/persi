@@ -4,12 +4,12 @@
  */
 import { useTx } from "../../i18n";
 import type { ServerProvider } from "@specweave-studio/contracts";
-import { PROVIDER_DISPLAY_NAMES } from "@specweave-studio/contracts";
+import { PROVIDER_DISPLAY_NAMES, projectDisplayTitle } from "@specweave-studio/contracts";
 import { Link } from "@tanstack/react-router";
 import { PlusIcon, SettingsIcon } from "lucide-react";
 import { Fragment, useEffect, type ComponentProps, type ReactNode } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
-import type { ProviderInstanceEntry } from "../../providerInstances";
+import type { ProviderLabel } from "../../providerInstances";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { chatNavigationTarget } from "../../studio/projectPaneThreads";
 import { compactThreadPlan } from "../../studio/threadPlanProgress";
@@ -148,7 +148,7 @@ export function ChatRow({
   target: ChatTarget;
   machine: OverviewMachine;
   provider: string;
-  entries: ReadonlyMap<string, ProviderInstanceEntry>;
+  entries: ReadonlyMap<string, ProviderLabel>;
   now: number;
   /** Under Working: a row that is simply working says so by being listed. */
   quiet?: boolean;
@@ -183,7 +183,9 @@ export function ChatRow({
           <MachineMark machine={machine} />
           <span aria-hidden="true"> · </span>
           <span className="studio-session-project">
-            {s.project?.title ?? tx("Project unavailable")}
+            {s.project
+              ? projectDisplayTitle(s.project, s.project.title)
+              : tx("Project unavailable")}
           </span>
           <span aria-hidden="true"> · </span>
           {selection ? <ThreadModelBadge thread={s.thread} entries={entries} /> : provider}
@@ -239,7 +241,7 @@ export function ProjectRow({
   onFilter: () => void;
   /** Absent where the row has no new chat button. */
   onNewChat?: (() => void) | undefined;
-  /** Percy's row: its chats are topics. */
+  /** Persi's row: its chats are topics. */
   personal?: boolean;
 }) {
   const tx = useTx();

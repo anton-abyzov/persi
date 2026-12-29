@@ -48,7 +48,8 @@ export function useProjectLinkSuggestions(
     const suggestion = suggestions.get(group.projectKey);
     if (!suggestion) return undefined;
     const repository = suggestion.repository ? ` (${suggestion.repository})` : "";
-    // A row holding both copies is this machine's: it names the other machine's copy.
+    // A row holding both copies names the copy that joins: the other one is this machine's,
+    // or named beside it when no copy is here.
     const machine = nickname(
       suggestion.sameRow ? suggestion.candidate.environmentId : suggestion.anchor.environmentId,
     );
@@ -59,8 +60,15 @@ export function useProjectLinkSuggestions(
     ];
     const machines =
       waiting.length === 1 ? machine : `${waiting.slice(0, -1).join(", ")} and ${waiting.at(-1)!}`;
+    const { anchor } = suggestion;
+    const joinsRemoteCopy =
+      anchor.environmentId !== primaryEnvironmentId &&
+      (anchor.workspaceSettings?.logicalProject?.members.length ?? 0) <= 1;
+    const beside = joinsRemoteCopy
+      ? ` as ${suggestion.anchorTitle} on ${nickname(anchor.environmentId)}`
+      : "";
     const label = suggestion.sameRow
-      ? `Same repository${repository} is a separate project on ${machines}`
+      ? `Same repository${repository}${beside} is a separate project on ${machines}`
       : `Same repository${repository} as ${suggestion.anchorTitle} on ${machine}`;
     return {
       label,

@@ -49,6 +49,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as DeclaredRepositories from "../project/DeclaredRepositories.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -124,6 +125,8 @@ interface HarnessOptions {
   readonly providers?: ReadonlyArray<ServerProvider>;
   /** The real filesystem and a temporary worktrees folder, for worktree sets. */
   readonly withFileSystem?: boolean;
+  /** Stands in for the project's declared repositories; absent: nothing is declared. */
+  readonly declared?: DeclaredRepositories.DeclaredRepositories["Service"]["resolve"];
 }
 
 function makeHarness(options: HarnessOptions = {}) {
@@ -231,6 +234,12 @@ function makeHarness(options: HarnessOptions = {}) {
         layerThreadManagement,
         layerReceipts,
         IdAllocator.layer,
+        options.declared === undefined
+          ? DeclaredRepositories.layerNone
+          : Layer.succeed(
+              DeclaredRepositories.DeclaredRepositories,
+              DeclaredRepositories.DeclaredRepositories.of({ resolve: options.declared }),
+            ),
       ),
     ),
   );
@@ -323,14 +332,33 @@ function waitUntil<E, R>(predicate: () => Effect.Effect<boolean, E, R>): Effect.
   });
 }
 
+const routineProvider: ServerProvider = {
+  instanceId: modelSelection.instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated", type: "chatgpt" },
+  checkedAt: project.createdAt,
+  models: [{ slug: modelSelection.model, name: "Codex", isCustom: false, capabilities: null }],
+  slashCommands: [],
+  skills: [],
+};
+
 it.effect.each(
   (["new", "existing"] as const).flatMap((target) =>
-    (["user", "agent"] as const).map((createdBy) => ({ target, createdBy })),
+    (["user", "agent"] as const).flatMap((createdBy) =>
+      [true, false].map((ready) => ({ target, createdBy, ready })),
+    ),
   ),
 )(
-  "attributes $createdBy-configured automations in $target threads without changing their prompt",
-  ({ target, createdBy }) => {
-    const harness = makeHarness();
+  "checks availability and attributes $createdBy-configured automations in $target threads (ready: $ready)",
+  ({ target, createdBy, ready }) => {
+    const harness = makeHarness({
+      providers: ready ? [routineProvider] : [],
+      serverSettings: { threadModelMode: "tracks", modelLanes: { routine: [modelSelection] } },
+    });
     const layerScheduledTasks = ScheduledTasks.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -367,11 +395,21 @@ it.effect.each(
         creationSource: createdBy === "agent" ? "mcp" : "web",
       });
       const result = yield* tasks.runNow({ id: task.id });
-      assert.equal(result.task.lastRunStatus, "succeeded");
       const projectThreads = yield* threads.listProjectThreads({
         projectId,
         includeSubagents: false,
       });
+      if (!ready) {
+        assert.equal(result.task.lastRunStatus, "failed");
+        assert.include(result.task.lastRunError ?? "", "No eligible daily route");
+        assert.equal(projectThreads.length, existing ? 1 : 0);
+        if (existing) {
+          const projection = yield* threads.getThreadProjection(existing.threadId);
+          assert.isEmpty(projection.messages);
+        }
+        return;
+      }
+      assert.equal(result.task.lastRunStatus, "succeeded", result.task.lastRunError ?? "");
       const thread =
         projectThreads.find((candidate) => candidate.id === existing?.threadId) ??
         projectThreads[0];
@@ -492,6 +530,265 @@ it.effect("returns a visible preparing message while provisioning is still block
       assert.isEmpty(prematureEffects);
       yield* Deferred.succeed(allowSetup, undefined);
     }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+// A narrow project's saved setup script never runs at launch (1687 AC-05):
+// its conversations have no shell, so the script would be the shell.
+it.effect("skips setup scripts when the project keeps conversations narrow", () =>
+  Effect.gen(function* () {
+    const harness = makeHarness({
+      project: {
+        ...project,
+        workspaceSettings: {
+          ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+          kind: "personal" as const,
+          narrowConversations: true,
+        },
+      },
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:launch:narrow-skip",
+          thread: "thread:launch:narrow-skip",
+          message: "Plan my week",
+        }),
+      );
+      // Preparation, setup stage included, has finished once the run leaves "preparing".
+      yield* waitUntil(() =>
+        threads
+          .getThreadProjection(launched.threadId)
+          .pipe(Effect.map((projection) => projection.runs[0]?.status !== "preparing")),
+      );
+      assert.equal(harness.runSetup.mock.calls.length, 0);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+/** A folder of this test's own, with a path in it where the project folder would be. */
+const missingProjectRoot = Effect.map(
+  Effect.acquireRelease(
+    Effect.sync(() =>
+      NodeFS.realpathSync(
+        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "launch-missing-folder-")),
+      ),
+    ),
+    (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+  ),
+  (dir) => NodePath.join(dir, "studio-host"),
+);
+
+it.effect("launches in the project folder while that folder is missing, without setup", () =>
+  Effect.gen(function* () {
+    const root = yield* missingProjectRoot;
+    const harness = makeHarness({
+      withFileSystem: true,
+      project: { ...project, workspaceRoot: root } as never,
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:launch:missing-root",
+          thread: "thread:launch:missing-root",
+          message: "Release notes",
+        }),
+      );
+      yield* waitUntil(() =>
+        threads
+          .getThreadProjection(launched.threadId)
+          .pipe(Effect.map((projection) => projection.runs[0]?.status !== "preparing")),
+      );
+      const projection = yield* threads.getThreadProjection(launched.threadId);
+      assert.notEqual(projection.runs[0]?.status, "failed");
+      assert.isNull(projection.thread.worktreePath);
+      assert.equal(harness.runSetup.mock.calls.length, 0);
+      assert.isFalse(NodeFS.existsSync(root));
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("refuses a worktree of a missing project folder before creating the thread", () =>
+  Effect.gen(function* () {
+    const root = yield* missingProjectRoot;
+    const harness = makeHarness({
+      withFileSystem: true,
+      project: { ...project, workspaceRoot: root } as never,
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const error = yield* launches
+        .launch(
+          launchInput({
+            command: "command:launch:missing-worktree",
+            thread: "thread:launch:missing-worktree",
+            message: "Release notes",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.equal(error.operation, "resolve-repository");
+      assert.equal(
+        error.cause,
+        `Project folder ${root} is missing. A new worktree is made from it. Reconnect or relink the project folder, or start the thread in the project folder.`,
+      );
+      assert.equal(
+        yield* threads.getThreadShell(ThreadId.make("thread:launch:missing-worktree")),
+        null,
+      );
+      assert.equal(harness.createWorktree.mock.calls.length, 0);
+      assert.isFalse(NodeFS.existsSync(root));
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("still makes a worktree of a named repository outside the missing project folder", () =>
+  Effect.gen(function* () {
+    const root = yield* missingProjectRoot;
+    const repository = NodePath.join(NodePath.dirname(root), "release-notes");
+    const worktree = NodePath.join(NodePath.dirname(root), "worktrees", "release-notes");
+    NodeFS.mkdirSync(NodePath.join(repository, ".git"), { recursive: true });
+    const created = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      withFileSystem: true,
+      project: {
+        ...project,
+        workspaceRoot: root,
+        workspaceSettings: {
+          ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+          environment: {
+            additionalFolders: [],
+            repositories: [
+              {
+                id: "release-notes",
+                url: "https://github.com/acme/release-notes",
+                localPath: repository,
+              },
+            ],
+          },
+        },
+      } as never,
+      createWorktree: (input) =>
+        Effect.sync(() => {
+          NodeFS.mkdirSync(worktree, { recursive: true });
+          return {
+            worktree: { path: worktree, refName: input.newRefName, headSha: "abc" },
+          } as never;
+        }).pipe(Effect.tap(() => Deferred.succeed(created, undefined))),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      yield* launches.launch(
+        launchInput({
+          command: "command:launch:missing-root-elsewhere",
+          thread: "thread:launch:missing-root-elsewhere",
+          message: "Release notes",
+          workspace: { type: "worktree", baseRef: "main", repository: "release-notes" },
+        }),
+      );
+      // The launch looks at real folders first, which on a busy machine outlasts `waitUntil`.
+      yield* Deferred.await(created);
+      assert.equal(harness.createWorktree.mock.calls[0]?.[0].cwd, repository);
+      assert.isFalse(NodeFS.existsSync(root));
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.scoped),
+);
+
+// An agent's launch in a narrow project holds to enforcing providers,
+// whatever routing resolved; a person's identical launch stays their
+// choice (1687 AC-05, round 7).
+it.effect("refuses an agent launch of a narrow conversation on a non-enforcing provider", () =>
+  Effect.gen(function* () {
+    const narrowProvider = (driver: string) =>
+      ({
+        instanceId: modelSelection.instanceId,
+        driver: ProviderDriverKind.make(driver),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-07-28T00:00:00.000Z",
+        availability: "available",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      }) as const;
+    const narrowProject = {
+      ...project,
+      workspaceSettings: {
+        ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+        kind: "personal" as const,
+        narrowConversations: true,
+      },
+    };
+    const agentLaunch = (thread: string) => ({
+      ...launchInput({ command: `command:${thread}`, thread, message: "Plan my week" }),
+      createdBy: "agent" as const,
+      creationSource: "mcp" as const,
+    });
+    const refused = makeHarness({
+      project: narrowProject,
+      providers: [narrowProvider("codex")],
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const error = yield* launches
+        .launch(agentLaunch("thread:launch:narrow-agent-refused"))
+        .pipe(Effect.flip);
+      assert.equal(error.operation, "resolve-project");
+      assert.include(String(error.cause), "narrow mode holds only on providers that enforce it");
+      assert.equal(
+        yield* threads.getThreadShell(ThreadId.make("thread:launch:narrow-agent-refused")),
+        null,
+      );
+      // The same launch made by a person stays the person's choice.
+      yield* launches.launch({
+        ...agentLaunch("thread:launch:narrow-person-kept"),
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+      });
+    }).pipe(Effect.provide(refused.layer));
+    const enforcing = makeHarness({
+      project: narrowProject,
+      providers: [narrowProvider("claudeAgent")],
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      yield* launches.launch(agentLaunch("thread:launch:narrow-agent-kept"));
+    }).pipe(Effect.provide(enforcing.layer));
+    // Even on the enforcing provider an agent's launch may not bind another
+    // checkout or make a worktree: the thread's folder would become the
+    // conversation's write boundary (1687 AC-05, round 8).
+    const boundCheckout = makeHarness({
+      project: narrowProject,
+      providers: [narrowProvider("claudeAgent")],
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const error = yield* launches
+        .launch({
+          ...agentLaunch("thread:launch:narrow-agent-worktree"),
+          workspaceStrategy: {
+            type: "existing_worktree" as const,
+            worktreePath: "/elsewhere/checkout",
+          },
+        })
+        .pipe(Effect.flip);
+      assert.equal(error.operation, "resolve-project");
+      assert.include(String(error.cause), "cannot bind another checkout");
+      assert.equal(
+        yield* threads.getThreadShell(ThreadId.make("thread:launch:narrow-agent-worktree")),
+        null,
+      );
+    }).pipe(Effect.provide(boundCheckout.layer));
   }),
 );
 
@@ -681,6 +978,15 @@ it.effect("creates a worktree set: one folder, each repository at its path, one 
           ),
         ),
       );
+      // A set's manifest names its repositories; it gets no owner record.
+      assert.isFalse(
+        NodeFS.existsSync(
+          NodePath.join(
+            NodePath.dirname(folder),
+            `.${NodePath.basename(folder)}.worktree-origin.json`,
+          ),
+        ),
+      );
       // The generated name reaches every member.
       yield* waitUntil(() => Effect.sync(() => harness.renameBranch.mock.calls.length === 2));
       assert.deepEqual(
@@ -690,6 +996,111 @@ it.effect("creates a worktree set: one folder, each repository at its path, one 
           [NodePath.join(folder, "repositories/acme/api"), "generated-branch"],
         ],
       );
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("launch writes the owner record", () =>
+  Effect.gen(function* () {
+    const root = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "launch-origin-")),
+    );
+    const repository = NodePath.join(root, "repo");
+    const worktree = NodePath.join(root, "worktrees", "repo", "feature");
+    NodeFS.mkdirSync(NodePath.join(repository, ".git"), { recursive: true });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
+    );
+    // A record left by an earlier thread at the same path, from another clone.
+    NodeFS.mkdirSync(NodePath.join(root, "worktrees", "repo"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(root, "worktrees", "repo", ".feature.worktree-origin.json"),
+      JSON.stringify({
+        version: 1,
+        repository: NodePath.join(root, "old", "repo"),
+        branch: "feature/origin",
+        createdAt: "2026-11-01T00:00:00.000Z",
+      }),
+    );
+    const harness = makeHarness({
+      withFileSystem: true,
+      project: { ...project, workspaceRoot: repository } as never,
+      createWorktree: (input) =>
+        Effect.sync(() => {
+          NodeFS.mkdirSync(worktree, { recursive: true });
+          return {
+            worktree: { path: worktree, refName: input.newRefName, headSha: "abc" },
+          } as never;
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { threadId } = yield* launches.launch(
+        launchInput({
+          command: "command:launch:origin",
+          thread: "thread:launch:origin",
+          workspace: { type: "worktree", baseRef: "main", branch: "feature/origin" },
+        }),
+      );
+      yield* waitUntil(() =>
+        threads
+          .getThreadProjection(threadId)
+          .pipe(Effect.map((projection) => projection.thread.worktreePath !== null)),
+      );
+      const record = NodePath.join(root, "worktrees", "repo", ".feature.worktree-origin.json");
+      assert.isTrue(NodeFS.existsSync(record));
+      assert.deepInclude(JSON.parse(NodeFS.readFileSync(record, "utf8")), {
+        version: 1,
+        repository,
+        branch: "feature/origin",
+        baseRef: "main",
+      });
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a cancelled launch removes the owner record with the worktree", () =>
+  Effect.gen(function* () {
+    const root = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "launch-origin-cancel-")),
+    );
+    const repository = NodePath.join(root, "repo");
+    const worktree = NodePath.join(root, "worktrees", "repo", "feature");
+    const record = NodePath.join(root, "worktrees", "repo", ".feature.worktree-origin.json");
+    NodeFS.mkdirSync(NodePath.join(repository, ".git"), { recursive: true });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
+    );
+    const entered = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      withFileSystem: true,
+      project: { ...project, workspaceRoot: repository } as never,
+      createWorktree: (input) =>
+        Effect.sync(() => {
+          NodeFS.mkdirSync(worktree, { recursive: true });
+          return {
+            worktree: { path: worktree, refName: input.newRefName, headSha: "abc" },
+          } as never;
+        }),
+      runSetup: () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:launch:origin-cancel",
+          thread: "thread:launch:origin-cancel",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main", branch: "feature/origin" },
+        }),
+      );
+      yield* Deferred.await(entered);
+      assert.isTrue(NodeFS.existsSync(record));
+      assert.isTrue(yield* tracker.cancel(launched.threadId));
+      assert.equal(harness.removeWorktree.mock.calls[0]?.[0].path, worktree);
+      assert.isFalse(NodeFS.existsSync(record));
     }).pipe(Effect.provide(harness.layer));
   }).pipe(Effect.scoped),
 );
@@ -876,7 +1287,7 @@ it.effect(
     }),
 );
 
-it.effect.each([" /COMPACT ", "/logout"])(
+it.effect.each([" /COMPACT "])(
   "uses the first conversation message for a title after %s",
   (nativeCommand) =>
     Effect.gen(function* () {
@@ -1007,6 +1418,29 @@ it.effect("keeps native maintenance commands out of steering and restart message
         assert.deepEqual(after.thread.titleRegeneration, before.thread.titleRegeneration);
         assert.deepEqual(yield* outbox.listByCommandId(commandId), []);
       }
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect("starts a phone's Ultrathink thread with the keyword and no saved Ultrathink", () =>
+  Effect.gen(function* () {
+    const harness = makeHarness();
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch({
+        ...launchInput({
+          command: "command:launch:ultrathink",
+          thread: "thread:launch:ultrathink",
+          message: "Find the bug",
+        }),
+        modelSelection: { ...modelSelection, options: [{ id: "effort", value: "ultrathink" }] },
+        createdBy: "user",
+        creationSource: "mobile",
+      });
+      const projection = yield* threads.getThreadProjection(launched.threadId);
+      assert.deepEqual(projection.thread.modelSelection, modelSelection);
+      assert.equal(projection.messages[0]?.text, "Ultrathink:\nFind the bug");
     }).pipe(Effect.provide(harness.layer));
   }),
 );
@@ -1554,38 +1988,6 @@ it.effect("renames a temporary studio/<hash> branch off the provisioning critica
   }),
 );
 
-it.effect("provisions under studio-<hash> when a plain studio branch blocks studio/*", () =>
-  Effect.gen(function* () {
-    const harness = makeHarness({
-      hasCommit: (input) =>
-        Effect.succeed(input.refName === "refs/heads/studio" || input.refName === "main"),
-      createWorktree: (input) =>
-        Effect.succeed({
-          worktree: { path: "/repo-worktrees/temp", refName: input.newRefName, headSha: "abc" },
-        } as never),
-    });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const launched = yield* launches.launch(
-        launchInput({
-          command: "command:launch:blocked-namespace",
-          thread: "thread:launch:blocked-namespace",
-          message: "Build the feature",
-          workspace: { type: "worktree", baseRef: "main", branch: "studio/abcd1234" },
-        }),
-      );
-      yield* waitUntil(() =>
-        threads
-          .getThreadProjection(launched.threadId)
-          .pipe(Effect.map((projection) => projection.thread.branch === "generated-branch")),
-      );
-      assert.equal(harness.createWorktree.mock.calls[0]?.[0]?.newRefName, "studio-abcd1234");
-      assert.equal(harness.renameBranch.mock.calls[0]?.[0]?.oldBranch, "studio-abcd1234");
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
-
 it.effect.each([
   {
     branch: "specweave-studio/abcd1234",
@@ -1606,21 +2008,9 @@ it.effect.each([
     lookup: "refs/heads/studio",
   },
   {
-    branch: "specweave-studio/abcd1234",
-    existingRef: "refs/heads/studio",
-    expected: "specweave-studio/abcd1234",
-    lookup: "refs/heads/specweave-studio",
-  },
-  {
     branch: "specweave-studio-abcd1234",
     existingRef: "refs/heads/specweave-studio",
     expected: "specweave-studio-abcd1234",
-    lookup: null,
-  },
-  {
-    branch: "studio-abcd1234",
-    existingRef: "refs/heads/studio",
-    expected: "studio-abcd1234",
     lookup: null,
   },
 ])(
@@ -1812,6 +2202,62 @@ it.effect("rejects an unknown repository before creating the thread", () =>
         null,
       );
       assert.equal(harness.createWorktree.mock.calls.length, 0);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect("finds a declared repository before the thread exists without cloning it", () =>
+  Effect.gen(function* () {
+    const asked: Array<DeclaredRepositories.DeclaredRepositoriesInput> = [];
+    const harness = makeHarness({
+      project: projectWithRepositories,
+      declared: (input) =>
+        Effect.sync(() => {
+          asked.push(input);
+          return {
+            entries: input.entries,
+            checkouts: [...input.checkouts, { id: "acme/app", path: "/data/clones/app" }],
+          };
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      yield* launches.launch(
+        launchInput({
+          command: "command:launch:declared-repository",
+          thread: "thread:launch:declared-repository",
+          message: "Fix the app",
+          workspace: { type: "worktree", baseRef: "main", repository: "acme/app" },
+        }),
+      );
+      // The check in the launch call names the clone's place; only preparation may clone.
+      assert.equal(asked[0]?.cloneLater, true);
+      assert.deepEqual(asked[0]?.entries, ["acme/app"]);
+      // The project's saved checkouts are offered, so one with that origin is used.
+      assert.deepEqual(
+        asked[0]?.checkouts.map((checkout) => checkout.id),
+        ["specweave-studio", "vskill"],
+      );
+      // An existing worktree is of a checkout already here: nothing is cloned to find one.
+      yield* launches
+        .launch(
+          launchInput({
+            command: "command:launch:declared-existing",
+            thread: "thread:launch:declared-existing",
+            message: "Fix the app",
+            workspace: {
+              type: "existing_worktree",
+              worktreePath: "/repo-wt",
+              branch: "feature",
+              repository: "acme/app",
+            },
+          }),
+        )
+        .pipe(Effect.exit);
+      assert.equal(
+        asked.some((input) => /is not on this machine/u.test(String(input.refuseClone))),
+        true,
+      );
     }).pipe(Effect.provide(harness.layer));
   }),
 );

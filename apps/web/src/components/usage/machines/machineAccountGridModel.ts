@@ -1,3 +1,5 @@
+import { keepsProviderKey } from "../usageProviderFilter";
+import { accountMaskNumbers } from "@specweave-studio/shared/maskEmail";
 /**
  * Which account each machine is signed in to, per provider: the grid at the
  * top of Usage > Machines. Rows are machines, columns are providers; a cell
@@ -9,15 +11,18 @@
  * @module usage/machines/machineAccountGridModel
  */
 import { PROVIDER_DISPLAY_NAMES, type ServerProvider } from "@specweave-studio/contracts";
-import { maskEmail } from "@specweave-studio/shared/maskEmail";
+import { maskedAccountText } from "@specweave-studio/shared/accountIdentity";
 import {
   usageAccountKey,
   usageAccountKeyDriver,
   usageAccountKeyName,
 } from "@specweave-studio/shared/usageAccountKey";
 import type { ShareReport } from "@specweave-studio/shared/usageMachineShare";
+import { isPerTokenProvider } from "@specweave-studio/shared/providerFallback";
+import { openModelPresetById } from "@specweave-studio/shared/openModelPresets";
 
 import {
+  isOpenModelGroup,
   type ProviderGroupSource,
   REGISTRY_DRIVER,
   providerGroupOf,
@@ -26,7 +31,8 @@ import {
 /** A driver that hosts many agents: each agent is its own column, named by the instance. */
 const HOST_DRIVERS = new Set<string>([REGISTRY_DRIVER]);
 
-export type GridSignIn = "in" | "out" | "unknown";
+/** `reported`: known only from the machine's report, so not a sign-in seen now. */
+export type GridSignIn = "in" | "out" | "unknown" | "reported";
 
 export interface GridAccount {
   /** Partly hidden, as everywhere on the Usage page; null when the provider names no account. */
@@ -35,11 +41,16 @@ export interface GridAccount {
   readonly signIn: GridSignIn;
   /** The instance's own name when a machine has several of one provider. */
   readonly instance: string | null;
+  /** The provider bills this sign-in per token (an API key); false when not known to. */
+  readonly perToken: boolean;
 }
 
 export interface GridUse {
   readonly costUsd: number;
   readonly tokens: number;
+  readonly requests: number;
+  /** Requests whose tokens count but for which no price is known. */
+  readonly unpricedRequests: number;
 }
 
 export interface GridCell {
@@ -53,6 +64,10 @@ export interface GridCell {
 export interface GridColumn {
   readonly key: string;
   readonly label: string;
+  /** What draws its mark: the driver, an open model's preset, a registry agent's icon. */
+  readonly driver: string;
+  readonly openModelPreset: string | null;
+  readonly iconUrl: string | null;
 }
 
 export interface GridRow {
@@ -98,9 +113,19 @@ function labelOfDriver(driver: string): string {
  */
 function columnOf(source: ProviderGroupSource): GridColumn {
   const group = providerGroupOf(source);
+  const mark = {
+    driver: String(source.driver),
+    openModelPreset: source.openModelPreset ?? null,
+    iconUrl: source.iconUrl ?? null,
+  };
+  if (isOpenModelGroup(group)) return { key: group.key, label: group.label, ...mark };
   return {
     key: group.key,
-    label: group.driver === REGISTRY_DRIVER ? group.label : labelOfDriver(String(source.driver)),
+    ...mark,
+    label:
+      group.driver === REGISTRY_DRIVER
+        ? (maskedAccountText(group.label) ?? "Account")
+        : labelOfDriver(String(source.driver)),
   };
 }
 
@@ -112,19 +137,29 @@ function entryOfProvider(provider: ServerProvider): GridEntry {
   const signIn: GridSignIn =
     auth.status === "authenticated" ? "in" : auth.status === "unauthenticated" ? "out" : "unknown";
   const name = auth.email ?? auth.login ?? null;
-  const driver = String(provider.driver);
+  const group = providerGroupOf(provider);
+  // An open-model instance is its vendor's own account, never a Claude sign-in.
+  const driver = isOpenModelGroup(group) ? group.key : String(provider.driver);
   const instanceName = provider.displayName?.trim() || String(provider.instanceId);
   return {
     column: columnOf(provider),
     driver,
     account: {
-      email: name === null ? null : (maskEmail(name) ?? name),
+      email: name,
       plan: auth.label ?? null,
       signIn,
-      instance: instanceName,
+      instance: maskedAccountText(instanceName),
+      // An open model on its own key bills per token; a local runtime (Ollama, LM Studio) does not.
+      perToken:
+        (isOpenModelGroup(group) &&
+          openModelPresetById(provider.openModelPreset)?.kind !== "local") ||
+        isPerTokenProvider({ ...provider, auth }),
     },
     // Keyed by the sign-in shown, so a machine's last known account still finds its use.
-    accountKey: usageAccountKey({ ...provider, auth }),
+    accountKey:
+      driver !== String(provider.driver)
+        ? `${driver}:instance:${provider.instanceId}`
+        : usageAccountKey({ ...provider, auth }),
   };
 }
 
@@ -142,10 +177,11 @@ function entriesOfReport(report: ShareReport): GridEntry[] {
         }),
         driver,
         account: {
-          email: name === null ? null : (maskEmail(name) ?? name),
+          email: name,
           plan: null,
-          signIn: "in",
-          instance: account.label ?? null,
+          signIn: "reported",
+          instance: maskedAccountText(account.label),
+          perToken: false,
         },
         accountKey: account.accountKey,
       },
@@ -153,15 +189,30 @@ function entriesOfReport(report: ShareReport): GridEntry[] {
   });
 }
 
-const SIGN_IN_ORDER: Record<GridSignIn, number> = { in: 0, unknown: 1, out: 2 };
+const SIGN_IN_ORDER: Record<GridSignIn, number> = { in: 0, reported: 1, unknown: 2, out: 3 };
 
-export function buildAccountGrid(input: {
-  readonly machines: readonly GridMachineSource[];
-  /** The page's Providers filter keys; empty keeps every provider. */
-  readonly drivers: ReadonlySet<string>;
+interface GridPeriod {
   readonly sinceDay: string;
   readonly untilDay: string;
-}): AccountGrid {
+  readonly resetUsage?:
+    | readonly {
+        readonly costUsd: number;
+        readonly tokens: number;
+        readonly requests?: number;
+        readonly unpricedRequests?: number;
+        readonly machineId: string;
+        readonly accountKey: string;
+      }[]
+    | undefined;
+}
+
+export function buildAccountGrid(
+  input: GridPeriod & {
+    readonly machines: readonly GridMachineSource[];
+    /** The page's Providers filter keys; empty keeps every provider. */
+    readonly drivers: ReadonlySet<string>;
+  },
+): AccountGrid {
   const columns = new Map<string, GridColumn>();
   const perMachine = input.machines.map((machine) => {
     const fromSnapshot = machine.providers.length > 0;
@@ -172,7 +223,7 @@ export function buildAccountGrid(input: {
         : entriesOfReport(machine.report);
     const byColumn = new Map<string, GridEntry[]>();
     for (const entry of entries) {
-      if (input.drivers.size > 0 && !input.drivers.has(entry.column.key)) continue;
+      if (!keepsProviderKey(input.drivers, entry.column.key)) continue;
       if (!columns.has(entry.column.key)) columns.set(entry.column.key, entry.column);
       const list = byColumn.get(entry.column.key) ?? [];
       list.push(entry);
@@ -184,6 +235,11 @@ export function buildAccountGrid(input: {
     return { machine, byColumn, readAt };
   });
 
+  const numbers = accountMaskNumbers(
+    perMachine.flatMap(({ byColumn }) =>
+      [...byColumn.values()].flatMap((entries) => entries.map((entry) => entry.account.email)),
+    ),
+  );
   const cellOf = (
     machine: GridMachineSource,
     entries: readonly GridEntry[] | undefined,
@@ -191,9 +247,16 @@ export function buildAccountGrid(input: {
     if (entries === undefined) return null;
     const several = entries.length > 1;
     const accounts = entries
-      .map((entry) => ({ ...entry.account, instance: several ? entry.account.instance : null }))
+      .map((entry) => ({
+        ...entry.account,
+        email: maskedAccountText(
+          entry.account.email,
+          numbers.get(entry.account.email?.trim().toLowerCase() ?? ""),
+        ),
+        instance: several ? entry.account.instance : null,
+      }))
       .toSorted((a, b) => SIGN_IN_ORDER[a.signIn] - SIGN_IN_ORDER[b.signIn]);
-    const use = usageOf(machine.report, entries, input);
+    const use = usageOf(machine, entries, input);
     return { accounts, usage: use?.own ?? null, otherUsage: use?.other ?? null };
   };
   const grid = perMachine.map(({ machine, byColumn, readAt }) => ({
@@ -212,7 +275,8 @@ export function buildAccountGrid(input: {
         cell != null &&
         (cell.accounts.some((account) => account.email !== null) ||
           (cell.usage?.costUsd ?? 0) + (cell.otherUsage?.costUsd ?? 0) > 0 ||
-          (cell.usage?.tokens ?? 0) + (cell.otherUsage?.tokens ?? 0) > 0)
+          (cell.usage?.tokens ?? 0) + (cell.otherUsage?.tokens ?? 0) > 0 ||
+          (cell.usage?.requests ?? 0) + (cell.otherUsage?.requests ?? 0) > 0)
       );
     }),
   );
@@ -243,18 +307,21 @@ function latest(instants: readonly string[]): string | null {
  * none known). A hosted agent counts only its own accounts.
  */
 function usageOf(
-  report: ShareReport | null,
+  machine: GridMachineSource,
   entries: readonly GridEntry[],
-  range: { readonly sinceDay: string; readonly untilDay: string },
+  range: GridPeriod,
 ): { readonly own: GridUse; readonly other: GridUse } | null {
+  const report = machine.report;
   if (report === null) return null;
   const driver = entries[0]!.driver;
   const hosted = HOST_DRIVERS.has(driver);
   const keys = new Set(entries.map((entry) => entry.accountKey));
-  const own = { costUsd: 0, tokens: 0 };
-  const other = { costUsd: 0, tokens: 0 };
-  for (const cell of report.cells) {
-    if (cell.day < range.sinceDay || cell.day > range.untilDay) continue;
+  const own = { costUsd: 0, tokens: 0, requests: 0, unpricedRequests: 0 };
+  const other = { costUsd: 0, tokens: 0, requests: 0, unpricedRequests: 0 };
+  const cells =
+    range.resetUsage?.filter((cell) => cell.machineId === machine.machineId) ??
+    report.cells.filter((cell) => cell.day >= range.sinceDay && cell.day <= range.untilDay);
+  for (const cell of cells) {
     const target = keys.has(cell.accountKey)
       ? own
       : !hosted && usageAccountKeyDriver(cell.accountKey) === driver
@@ -263,6 +330,8 @@ function usageOf(
     if (target === null) continue;
     target.costUsd += cell.costUsd;
     target.tokens += cell.tokens;
+    target.requests += cell.requests ?? 0;
+    target.unpricedRequests += cell.unpricedRequests ?? 0;
   }
   return { own, other };
 }

@@ -1,7 +1,5 @@
 import {
-  logicalProjectTitle,
-  repositoryGroupingKeyOf,
-  repositoryRelativePathOf,
+  projectDisplayTitle,
   type EnvironmentId,
   type LogicalProject,
   type ProjectCoordinatorBinding,
@@ -10,6 +8,7 @@ import {
   type TeamRulesSummary,
 } from "@specweave-studio/contracts";
 import { isScratchProject } from "@specweave-studio/client-runtime/state/projects";
+import { sameRepositoryPlaceKey } from "@specweave-studio/shared/existingCopy";
 import { isAutomatedProject } from "@specweave-studio/shared/projectOrigin";
 import type {
   OrchestratorMcpMachineHardware,
@@ -194,7 +193,7 @@ export interface MachineRowModel {
   /** Work that machine may start here; null when it holds no grant from this machine. */
   readonly workHere: MachineWorkHere | null;
   readonly projects: MachineProjects;
-  /** Null when this app cannot see the machine, so its sign-ins are unknown. */
+  /** Null while its sign-ins are unknown: this app cannot see it, or has not read them. */
   readonly accounts: readonly MachineAccount[] | null;
   /** A private machine this app sees, whose own app may not see this one yet. */
   readonly connectBothWays: boolean;
@@ -279,22 +278,12 @@ export function isSharedProject(project: MachineProjectInput): boolean {
   return (project.workspaceSettings?.logicalProject?.members.length ?? 0) > 1;
 }
 
-function repositoryKeyOf(project: MachineProjectInput): string | null {
-  if (!project.repositoryIdentity || project.workspaceRoot === null) return null;
-  const inside = repositoryRelativePathOf(
-    project.workspaceRoot,
-    project.repositoryIdentity.rootPath,
-  );
-  if (inside === null) return null;
-  return `${repositoryGroupingKeyOf(project.repositoryIdentity)}\u0000${inside}`;
-}
-
 /** Unlinked copies of the same repository and place, on other machines. */
 export function unlinkedElsewhereCopies(
   project: MachineProjectInput,
   projects: readonly MachineProjectInput[],
 ): MachineProjectInput[] {
-  const key = repositoryKeyOf(project);
+  const key = sameRepositoryPlaceKey(project);
   if (key === null || isSharedProject(project)) return [];
   const seenMachines = new Set<string>();
   return projects.filter((candidate) => {
@@ -306,7 +295,7 @@ export function unlinkedElsewhereCopies(
         project.workspaceSettings?.logicalProject?.id
     )
       return false;
-    if (repositoryKeyOf(candidate) !== key) return false;
+    if (sameRepositoryPlaceKey(candidate) !== key) return false;
     seenMachines.add(candidate.environmentId);
     return true;
   });
@@ -360,7 +349,7 @@ export function unopenedFleetMachineSeen(
   if (machine.status !== "reachable") return { state: "not-connected", text: "Unreachable" };
   const via =
     machine.transport === "connect"
-      ? " via SpecWithCode Connect"
+      ? " via Persi"
       : machine.transport === "tailnet"
         ? " via Tailscale"
         : "";
@@ -369,7 +358,7 @@ export function unopenedFleetMachineSeen(
 
 /**
  * A row for a Connect-only machine of this account that allowed this one:
- * it is saved over SpecWithCode Connect on its own, so the row says how that
+ * it is saved over Persi on its own, so the row says how that
  * stands instead of asking for a Tailscale pairing. Other rows are unchanged.
  */
 export function withAccountConnectState(
@@ -412,14 +401,22 @@ export function withAccountConnectState(
   };
 }
 
+const PAIRING_NEEDS_SETUP = "Pairing needs setup";
+const PAIRING_PERMISSION_REQUIRED = "Pairing permission required";
+/** Labels that refuse a Tailscale pairing, which a machine reached over Persi does not need. */
+const PAIRING_REFUSALS: ReadonlySet<string> = new Set([
+  PAIRING_NEEDS_SETUP,
+  PAIRING_PERMISSION_REQUIRED,
+]);
+
 /** Connect for a private machine, or why it cannot be pressed yet. */
 export function fleetConnectAction(
   machine: Pick<StudioFleetMachine, "status" | "pairingConfigured">,
   canPair: boolean,
 ): MachineConnectAction {
   if (machine.status !== "reachable") return { enabled: false, label: "Unreachable" };
-  if (!machine.pairingConfigured) return { enabled: false, label: "Pairing needs setup" };
-  if (!canPair) return { enabled: false, label: "Pairing permission required" };
+  if (!machine.pairingConfigured) return { enabled: false, label: PAIRING_NEEDS_SETUP };
+  if (!canPair) return { enabled: false, label: PAIRING_PERMISSION_REQUIRED };
   return { enabled: true, label: "Connect" };
 }
 
@@ -517,7 +514,7 @@ function projectsOn(
           }));
       lists[projectListOf(project)].push({
         key: project.workspaceSettings?.logicalProject?.id ?? project.id,
-        title: logicalProjectTitle(project),
+        title: projectDisplayTitle(project),
         ...words,
         alsoOn: elsewhere.map((copy) => copy.name),
         elsewhere,
@@ -545,7 +542,7 @@ function projectsOn(
           : "own";
       lists[list].push({
         key: logical.id,
-        title: logicalProjectTitle(project),
+        title: projectDisplayTitle(project),
         role: null,
         roleLabel: "Connect to see its state",
         roleHelp:
@@ -674,6 +671,10 @@ export function buildMachineRows(input: {
       ? null
       : (fleetByEnvironment.get(environment.environmentId) ?? null);
     const connected = environment.phase === "connected";
+    const accounts = accountsOn(environment.environmentId, input.hostBlocks);
+    // An empty list means no sign-in only once the machine is connected and its settings are read.
+    const accountsKnown =
+      isThisMachine || accounts.length > 0 || (connected && environment.configKnown === true);
     const replacedBy = isThisMachine
       ? undefined
       : (input.replaced?.get(environment.environmentId) as EnvironmentId | undefined);
@@ -705,12 +706,12 @@ export function buildMachineRows(input: {
         scratchRootFor,
         input.replaced,
       ),
-      accounts: accountsOn(environment.environmentId, input.hostBlocks),
+      accounts: accountsKnown ? accounts : null,
       connectBothWays: fleetMachine !== null && connected,
       canAllowBack: canAllowBack({
         environmentId: environment.environmentId,
         primaryEnvironmentId: input.primaryEnvironmentId,
-        connected,
+        connected: connected || serverReaches(fleetMachine),
         workGrants: input.workGrants,
       }),
       ...(isThisMachine
@@ -755,11 +756,24 @@ export function buildMachineRows(input: {
       connectBothWays: false,
       ...peerRulesFields(machine.label, undefined, machine),
       canAddForAgents: false,
-      canAllowBack: false,
+      canAllowBack: canAllowBack({
+        environmentId: machine.environmentId,
+        primaryEnvironmentId: input.primaryEnvironmentId,
+        connected: serverReaches(machine),
+        workGrants: input.workGrants,
+      }),
     });
   }
   return rows;
 }
+
+/**
+ * This machine's own server reaches that one and holds a key to it, so it can hand over
+ * an Allow with no connection from this window.
+ */
+export const serverReaches = (
+  machine: Pick<StudioFleetMachine, "status" | "pairingConfigured"> | null | undefined,
+): boolean => machine?.status === "reachable" && machine.pairingConfigured;
 
 /**
  * Whether to offer letting another machine run work on this one. A stopped or
@@ -770,6 +784,7 @@ export function buildMachineRows(input: {
 export function canAllowBack(input: {
   readonly environmentId: EnvironmentId;
   readonly primaryEnvironmentId: EnvironmentId | null;
+  /** This window or this machine's server reaches it. */
   readonly connected: boolean;
   readonly workGrants: StudioWorkGrantsSnapshot | null | undefined;
 }): boolean {
@@ -825,6 +840,48 @@ export function pairingLinkBaseUrl(input: {
   return null;
 }
 
+/**
+ * Whether two machines are both on this window's Persi account. Each app there saves
+ * the other by itself or with one press, so neither needs a pairing link.
+ */
+export function onSamePersiAccount(
+  accountMachines: { has(environmentId: string): boolean },
+  here: EnvironmentId | null,
+  there: EnvironmentId,
+): boolean {
+  return here !== null && accountMachines.has(here) && accountMachines.has(there);
+}
+
+/** The words of another machine's accounts line: how many sign-ins it reports, never whose. */
+export function accountsSummary(accounts: MachineRowModel["accounts"]): {
+  readonly text: string;
+  readonly values?: Readonly<Record<string, string>>;
+} {
+  if (accounts === null) return { text: "Connect to see its accounts." };
+  if (accounts.length === 0) return { text: "No account reported." };
+  const count = accounts.filter((account) => account.identity !== ACCOUNT_NOT_REPORTED).length;
+  if (count === 0) return { text: ACCOUNT_NOT_REPORTED };
+  if (count === 1) return { text: "1 provider signed in" };
+  return { text: "{count} providers signed in", values: { count: String(count) } };
+}
+
+/**
+ * Which Connect a card shows, so it has one: its own row's, or the fleet list's. The
+ * fleet's is the one that says Approve again for a refused sign-in, and the one that
+ * works for a machine reached over Persi only, which needs no pairing.
+ */
+export function cardConnectSource(
+  row: MachineConnectAction | null,
+  fleet: {
+    readonly action: "connect" | "approve-again" | null;
+    readonly enabled: boolean;
+  } | null,
+): "row" | "fleet" | null {
+  if (fleet === null) return row ? "row" : null;
+  if (row === null || fleet.action === "approve-again") return "fleet";
+  return fleet.enabled && !row.enabled && PAIRING_REFUSALS.has(row.label) ? "fleet" : "row";
+}
+
 /** Where to paste the link on the other machine. */
 export function connectBothWaysInstruction(machineLabel: string): string {
   return `On ${machineLabel}, open Settings > Machines > Advanced > Saved connections > Add connection > Remote link and paste this link.`;
@@ -871,6 +928,11 @@ export function replacedMachineRecords(input: {
   /** This account's Connect list, by environment id; null while it is not complete. */
   readonly connect: ReadonlyMap<string, ConnectListedMachine> | null;
   readonly primaryEnvironmentId: string | null;
+  /**
+   * This computer's servers in its other Persi accounts. Same computer name, maybe offline,
+   * but never an old record of this one.
+   */
+  readonly sameComputerAccounts?: ReadonlyMap<string, string>;
 }): ReadonlyMap<string, string> {
   const replaced = new Map<string, string>();
   if (input.fleet === null || input.connect === null || input.connect.size === 0) return replaced;
@@ -893,6 +955,7 @@ export function replacedMachineRecords(input: {
   for (const record of input.saved) {
     const id = record.environmentId;
     if (id === input.primaryEnvironmentId || record.connected) continue;
+    if (input.sameComputerAccounts?.has(id) === true) continue;
     if (fleetIds.has(id) || input.connect.has(id) || record.label.trim() === "") continue;
     const others = [...(byName.get(computerNameKey(record.label)) ?? [])].filter(
       (other) => other !== id,

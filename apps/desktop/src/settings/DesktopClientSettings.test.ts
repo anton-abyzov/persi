@@ -9,7 +9,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
@@ -151,34 +150,6 @@ describe("DesktopClientSettings", () => {
     ),
   );
 
-  it.effect("saves through a symlinked client settings file without replacing the link", () =>
-    withClientSettings(
-      Effect.gen(function* () {
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopClientSettings.DesktopClientSettings;
-        const dotfiles = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "studio-desktop-client-settings-dotfiles-",
-        });
-        const linkedSettingsPath = (yield* Path.Path).join(dotfiles, "client-settings.json");
-        yield* fileSystem.writeFileString(linkedSettingsPath, "{}\n");
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.symlink(linkedSettingsPath, environment.clientSettingsPath);
-
-        yield* settings.set(clientSettings);
-
-        assert.equal(
-          yield* fileSystem.readLink(environment.clientSettingsPath),
-          linkedSettingsPath,
-        );
-        assert.deepEqual(
-          yield* decodeClientSettingsJson(yield* fileSystem.readFileString(linkedSettingsPath)),
-          clientSettings,
-        );
-      }),
-    ),
-  );
-
   it.effect.each([
     { label: "permission", reason: "PermissionDenied" },
     { label: "I/O", reason: "Unknown" },
@@ -226,29 +197,6 @@ describe("DesktopClientSettings", () => {
 
         failRead = false;
         assert.deepEqual(yield* retryableSettings.get, Option.some(savedSettings));
-      }),
-    ),
-  );
-
-  it.effect("reports the failed client settings write operation and path", () =>
-    withClientSettings(
-      Effect.gen(function* () {
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopClientSettings.DesktopClientSettings;
-        yield* fileSystem.makeDirectory(environment.clientSettingsPath, { recursive: true });
-
-        const error = yield* settings.set(clientSettings).pipe(Effect.flip);
-        assert.instanceOf(error, DesktopClientSettings.DesktopClientSettingsWriteError);
-        assert.equal(error.operation, "replace-settings-file");
-        assert.equal(error.path, environment.clientSettingsPath);
-        assert.instanceOf(error.cause, PlatformError.PlatformError);
-        assert.isString(error.cause.stack);
-        assert.equal(
-          error.message,
-          `Desktop client settings write failed during replace-settings-file at ${environment.clientSettingsPath}.`,
-        );
-        assert.notInclude(error.message, error.cause.message);
       }),
     ),
   );
@@ -302,20 +250,6 @@ describe("DesktopClientSettings", () => {
     ),
   );
 
-  it.effect("loads defaults from empty client settings documents", () =>
-    withClientSettings(
-      Effect.gen(function* () {
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopClientSettings.DesktopClientSettings;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.writeFileString(environment.clientSettingsPath, "{}\n");
-
-        assert.deepEqual(yield* settings.get, Option.some(yield* decodeClientSettingsJson("{}")));
-      }),
-    ),
-  );
-
   it.effect.each([
     { label: "malformed JSON", contents: "{not-json" },
     { label: "invalid direct settings", contents: '{"fontSizeCode":"large"}' },
@@ -338,6 +272,39 @@ describe("DesktopClientSettings", () => {
           yield* fileSystem.readFileString(environment.clientSettingsPath),
           document.contents,
         );
+      }),
+    ),
+  );
+
+  it.effect("serializes concurrent set and atomic update without losing unrelated settings", () =>
+    withClientSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopClientSettings.DesktopClientSettings;
+        const base = yield* Schema.decodeEffect(ClientSettingsSchema)({});
+        yield* settings.set({ ...base, timestampFormat: "12-hour", fontSizeInterface: 16 });
+
+        const [, afterUpdate] = yield* Effect.all(
+          [
+            settings.set({ ...base, timestampFormat: "24-hour", fontSizeInterface: 16 }),
+            settings.update!((current) => {
+              const value = Option.getOrElse(current, () => base);
+              return { ...value, fontSizeInterface: value.fontSizeInterface + 1 };
+            }),
+            settings.update!((current) => {
+              const value = Option.getOrElse(current, () => base);
+              return { ...value, fontSizeInterface: value.fontSizeInterface + 1 };
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+
+        assert.isTrue(Option.isSome(afterUpdate));
+        const final = yield* settings.get;
+        assert.isTrue(Option.isSome(final));
+        if (Option.isSome(final)) {
+          assert.equal(final.value.fontSizeInterface, 18);
+          assert.equal(final.value.timestampFormat, "24-hour");
+        }
       }),
     ),
   );

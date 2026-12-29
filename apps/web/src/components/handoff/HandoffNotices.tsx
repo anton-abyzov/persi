@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { attentionOwnerMachine } from "@specweave-studio/client-runtime/state/projectAttention";
+import { liveShellThreads } from "@specweave-studio/client-runtime/state/shell";
 import type {
   EnvironmentId,
   OrchestrationV2ThreadShell,
@@ -11,7 +12,6 @@ import {
   projectNotificationLevel,
   type ProjectNotificationLevel,
 } from "@specweave-studio/shared/projectNotifications";
-import * as Option from "effect/Option";
 import { FolderInputIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
@@ -20,6 +20,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { backgroundActivityClientId } from "../../lib/backgroundActivityReporter";
 import { notificationsConnected, useNotificationsConnected } from "../../notificationConnection";
 import { deliverNotificationOnce } from "../../notificationHistory";
+import { projectAlertsAllowedHere } from "../../notificationProjectScope";
 import {
   decideNotificationDelivery,
   ownerMachineReachable,
@@ -49,9 +50,7 @@ const TITLE_MAX = 256;
  */
 export function HandoffNotices({ environmentId }: { environmentId: EnvironmentId }) {
   const connected = useNotificationsConnected();
-  const shell = useAtomValue(environmentShell.stateValueAtom(environmentId));
-  const threads =
-    shell.status === "live" && Option.isSome(shell.snapshot) ? shell.snapshot.value.threads : null;
+  const threads = useAtomValue(environmentShell.stateValueAtom(environmentId), liveShellThreads);
   const mode = useClientSettings((settings) => settings.notificationMode);
   const inApp = useClientSettings((settings) => settings.inAppNotificationsEnabled);
   const openChat = useOpenChat();
@@ -103,11 +102,12 @@ export function HandoffNotices({ environmentId }: { environmentId: EnvironmentId
     }
 
     async function deliver(thread: OrchestrationV2ThreadShell, notice: HandoffNotice) {
+      // The project's level, and whether this device takes its alerts at all (1701).
       const allowed = () =>
         projectAlertAllowed(
           latest.current.levels.get(thread.projectId) ?? projectNotificationLevel(null),
           { delegated: isDelegatedThread(thread), needsYou: false },
-        );
+        ) && projectAlertsAllowedHere(environmentId, thread.projectId);
       if (!isNotificationOwner() || !allowed()) return;
       const eventKey = JSON.stringify([
         environmentId,
@@ -161,6 +161,7 @@ export function HandoffNotices({ environmentId }: { environmentId: EnvironmentId
         });
         // Another device shows it, or it only badges: handled, never retried.
         if (delivery !== "post") return true;
+        if (!allowed()) return false;
         if (!notificationsConnected() || !hasDesktopNotifications(latest.current.mode))
           return false;
         const name = thread.title.trim() || notice.title;

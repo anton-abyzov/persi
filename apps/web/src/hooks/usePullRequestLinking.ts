@@ -30,7 +30,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 
 /** Routes link actions through the command advertised by this environment. */
 export function usePullRequestLinking(environmentId: EnvironmentId | null | undefined) {
-  const configs = useServerConfigs();
+  const configs = useServerConfigs({ providers: false });
   const projects = useProjects();
   const capabilities =
     environmentId == null ? undefined : configs.get(environmentId)?.environment.capabilities;

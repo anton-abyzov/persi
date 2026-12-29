@@ -50,7 +50,10 @@ export function attentionOwnerMachine(
   launchers: ReadonlyMap<string, string> = new Map(),
 ): string {
   return (
-    launchers.get(workerKey(thread.environmentId, thread.id)) ??
+    // Most projects launched no remote worker, and this is asked of every thread.
+    (launchers.size === 0
+      ? undefined
+      : launchers.get(workerKey(thread.environmentId, thread.id))) ??
     thread.ownerMachineId ??
     thread.environmentId
   );

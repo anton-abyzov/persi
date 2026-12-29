@@ -411,7 +411,10 @@ value class AccessRequestSubjectKind(override val rawValue: String) : OpenEnum {
         val Device = AccessRequestSubjectKind("device")
         val Machine = AccessRequestSubjectKind("machine")
         val Folder = AccessRequestSubjectKind("folder")
-        val KNOWN = setOf("app", "device", "machine", "folder")
+
+        /** A macOS privacy permission, such as Full Disk Access (`permission:full-disk-access`). */
+        val Permission = AccessRequestSubjectKind("permission")
+        val KNOWN = setOf("app", "device", "machine", "folder", "permission")
     }
 }
 

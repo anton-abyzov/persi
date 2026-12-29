@@ -93,6 +93,7 @@ import {
   isQrShareableEndpoint,
   isWslSettingsRowVisible,
   resolveTailscaleHttpsRowState,
+  revokeClientNotice,
   selectQrEndpointOption,
   togglePairingScopeSelection,
   type UnusedClientCandidate,
@@ -105,6 +106,7 @@ import {
 } from "./settingsLayout";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { searchableSetting } from "./settingsSearch";
+import { ExtraAccountWslRow, FirstAccountNote, useIsExtraAccount } from "./extraAccountSettings";
 import { setFleetEnvironmentSkipped } from "../../studio/fleetAutoConnect";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { RenameMachineDialog } from "./RenameMachineDialog";
@@ -184,8 +186,10 @@ import {
   type ServerPairingLinkRecord,
 } from "~/environments/primary";
 import { isDesktopLocalConnectionTarget, isThisMachineTarget } from "~/connection/desktopLocal";
+import { useDesktopUpdateState } from "~/state/desktopUpdate";
 import { useUiStateStore } from "~/uiStateStore";
 import {
+  outdatedServerTargetVersion,
   resolveServerConfigVersionMismatch,
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
@@ -199,7 +203,11 @@ import {
   connectPairing as connectPairingAtom,
   connectSshEnvironment as connectSshEnvironmentAtom,
 } from "~/connection/onboarding";
-import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentScopeAccess,
+} from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
 import {
   desktopNetworkAccessStateAtom,
@@ -338,7 +346,7 @@ const PAIRING_SCOPE_OPTIONS: ReadonlyArray<{
   {
     scope: AuthAccessReadScope,
     title: "View access",
-    description: "Inspect pairing links and authorized clients.",
+    description: "Inspect connection links and authorized clients.",
   },
   {
     scope: AuthAccessWriteScope,
@@ -348,12 +356,12 @@ const PAIRING_SCOPE_OPTIONS: ReadonlyArray<{
   {
     scope: AuthRelayReadScope,
     title: "View Connect",
-    description: "See whether SpecWithCode Connect reaches this machine.",
+    description: "See whether Persi reaches this machine.",
   },
   {
     scope: AuthRelayWriteScope,
     title: "Manage Connect",
-    description: "Turn SpecWithCode Connect on or off for this machine.",
+    description: "Turn Persi on or off for this machine.",
   },
 ];
 
@@ -504,7 +512,7 @@ function parseRemotePairingFields(input: { readonly host: string; readonly pairi
     throw new Error("Enter a backend host.");
   }
   if (!pairingCode) {
-    throw new Error("Enter a pairing code.");
+    throw new Error("Enter a connection code.");
   }
   return { host, pairingCode };
 }
@@ -553,7 +561,7 @@ function summarizeAuthorizedClients(
   const parts = [
     `${sessions.length} ${sessions.length === 1 ? "client" : "clients"}`,
     links.length > 0
-      ? `${links.length} ${links.length === 1 ? "pairing link" : "pairing links"}`
+      ? `${links.length} ${links.length === 1 ? "connection link" : "connection links"}`
       : null,
   ];
   return parts.filter((part): part is string => part !== null).join(" · ");
@@ -712,14 +720,14 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
           kind === "hosted-link"
             ? "Hosted app link copied"
             : kind === "link"
-              ? "Pairing URL copied"
-              : "Pairing code copied",
+              ? "Connection link copied"
+              : "Connection code copied",
         description:
           kind === "hosted-link"
             ? "Open it in the browser on the device you want to connect."
             : kind === "link"
-              ? "Open it in the app you want to pair with this machine."
-              : "Paste it into another client to finish pairing.",
+              ? "Open it in the app you want to connect to this computer."
+              : "Paste it into another client to finish connecting.",
       });
     },
     onError: (error, { value, kind }) => {
@@ -734,8 +742,8 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
             ? kind === "hosted-link"
               ? "Could not copy hosted app link"
               : kind === "link"
-                ? "Could not copy pairing URL"
-                : "Could not copy pairing code"
+                ? "Could not copy connection link"
+                : "Could not copy connection code"
             : "Clipboard copy unavailable",
           description: canCopyToClipboard ? error.message : "Showing the full value instead.",
         }),
@@ -761,7 +769,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
 
   const expiresAbsolute = formatAccessTimestamp(pairingLink.expiresAt);
 
-  const primaryLabel = pairingLink.label ?? "Pairing link";
+  const primaryLabel = pairingLink.label ?? "Connection link";
   const selectedQrOption = selectQrEndpointOption(
     endpointCopyOptions,
     qrEndpointId,
@@ -794,7 +802,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
               <TooltipPopup side="top">{expiresAbsolute}</TooltipPopup>
             </Tooltip>
             <span aria-hidden> · </span>
-            <AccessScopeSummary scopes={pairingLink.scopes} label={tx("Pairing link scopes")} />
+            <AccessScopeSummary scopes={pairingLink.scopes} label={tx("Connection link scopes")} />
           </p>
           {!credential ? (
             <p className="text-2xs text-muted-foreground">
@@ -803,7 +811,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
           ) : shareablePairingUrl === null ? (
             <p className="text-2xs text-muted-foreground">
               {tx(
-                "No address another machine can open yet. Turn on SpecWithCode Connect, Tailscale HTTPS or Network access above for a shareable link, or copy the code and enter it with this machine's address.",
+                "No address another machine can open yet. Turn on Persi remote access, Tailscale HTTPS or Network access above for a shareable link, or copy the code and enter it with this machine's address.",
               )}
             </p>
           ) : null}
@@ -844,9 +852,9 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 <DialogTitle>
                   {isRevealValueUrl
                     ? isRevealValueHostedAppPairingUrl
-                      ? tx("Hosted app pairing link")
-                      : tx("Pairing link")
-                    : tx("Pairing code")}
+                      ? tx("Hosted app connection link")
+                      : tx("Connection link")
+                    : tx("Connection code")}
                 </DialogTitle>
                 <DialogDescription>
                   {isRevealValueUrl
@@ -855,7 +863,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                           "Clipboard copy is unavailable here. Open or manually copy this hosted app link on the device you want to connect.",
                         )
                       : tx(
-                          "Clipboard copy is unavailable here. Open or manually copy this full pairing URL on the device you want to connect.",
+                          "Clipboard copy is unavailable here. Open or manually copy this full connection link on the device you want to connect.",
                         )
                     : tx(
                         "Clipboard copy is unavailable here. Manually copy this code into another client.",
@@ -877,7 +885,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                       size={132}
                       level="M"
                       marginSize={2}
-                      title={tx("Pairing link — scan to open on another device")}
+                      title={tx("QR code to open on another device")}
                     />
                   </div>
                 ) : null}
@@ -975,7 +983,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 size={168}
                 level="M"
                 marginSize={1}
-                title={tx("Pairing link — scan to open on another device")}
+                title={tx("QR code to open on another device")}
               />
             </div>
           ) : (
@@ -1139,11 +1147,11 @@ const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHeaderActio
       );
       setDialogOpen(false);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to create pairing URL.";
+      const message = error instanceof Error ? error.message : "Failed to create connection link.";
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not create pairing URL",
+          title: "Could not create connection link",
           description: message,
         }),
       );
@@ -1192,11 +1200,9 @@ const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHeaderActio
         />
         <DialogPopup className="max-w-md">
           <DialogHeader>
-            <DialogTitle>{tx("Create pairing link")}</DialogTitle>
+            <DialogTitle>{tx("Create connection link")}</DialogTitle>
             <DialogDescription>
-              {tx(
-                "Generate a one-time link that another device can use to pair with this backend as an authorized client.",
-              )}
+              {tx("Make a one-time link that connects another device to this computer.")}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -1372,7 +1378,7 @@ const PairingClientsList = memo(function PairingClientsList({
       {pairingLinks.length === 0 && clientSessions.length === 0 && !isLoading ? (
         <div className={accessRowClassName(presentation)}>
           <p className="text-xs text-muted-foreground">
-            {tx("No pairing links or client sessions.")}
+            {tx("No connection links or client sessions.")}
           </p>
         </div>
       ) : null}
@@ -1402,6 +1408,7 @@ const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow({
   busyLabel,
 }: AdvertisedEndpointListRowProps) {
   const tx = useTx();
+  const firstAccountOnly = useIsExtraAccount();
   const isAvailable = endpoint.status === "available";
   const needsTailscaleSetup =
     isTailscaleHttpsEndpoint(endpoint) &&
@@ -1445,7 +1452,9 @@ const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow({
               {tx("Default")}
             </span>
           ) : null}
-          {needsTailscaleSetup ? (
+          {needsTailscaleSetup && firstAccountOnly ? (
+            <FirstAccountNote />
+          ) : needsTailscaleSetup ? (
             <Button
               size="xs"
               variant="outline"
@@ -1455,7 +1464,7 @@ const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow({
               {isUpdatingTailscaleServe ? busyLabel : tx("Setup")}
             </Button>
           ) : null}
-          {canDisableTailscaleServe ? (
+          {canDisableTailscaleServe && !firstAccountOnly ? (
             <Button
               size="xs"
               variant="destructive-outline"
@@ -1598,7 +1607,14 @@ function SavedBackendListRow({
       );
     },
   });
-  const versionMismatch = resolveServerConfigVersionMismatch(environment.serverConfig);
+  // A pre-release this app runs is not offered to a machine that has not opted in.
+  const desktopUpdate = useDesktopUpdateState();
+  const prereleaseVersions = desktopUpdate?.prereleaseVersions ?? null;
+  const versionMismatch = resolveServerConfigVersionMismatch(
+    environment.serverConfig,
+    null,
+    prereleaseVersions,
+  );
   const serverUpdateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
   const resumingServerUpdate =
     serverUpdateState.status === "running" && serverUpdateState.stage === "resuming";
@@ -1624,6 +1640,18 @@ function SavedBackendListRow({
   if (discoveredDescriptor !== undefined && discoveredDescriptor !== lastDescriptor) {
     setLastDescriptor(discoveredDescriptor);
   }
+  // A host too old to connect is offered this app's version, or the newest promoted release
+  // when this app runs a pre-release that host has not opted into (it sends no settings, so
+  // it counts as not opted in).
+  const outdatedTargetVersion = outdatedServerTargetVersion(
+    APP_VERSION,
+    lastDescriptor?.serverVersion,
+    {
+      prereleaseVersions: prereleaseVersions ?? [],
+      targetIncludesPrereleases: environment.serverConfig?.settings?.includePrereleases === true,
+      latestPromotedVersion: desktopUpdate?.latestPromotedVersion,
+    },
+  );
   // Held for the same reason as the descriptor, so Copy MCP URL survives a refresh.
   const discoveredRelayHttpBaseUrl =
     relayDiscovery.environments.get(environmentId)?.environment.endpoint.httpBaseUrl;
@@ -1761,12 +1789,13 @@ function SavedBackendListRow({
     >
       {unsupported &&
       environment.entry.serverUpdateRequired === true &&
-      serverUpdateState.status !== "running" ? (
+      serverUpdateState.status !== "running" &&
+      outdatedTargetVersion !== null ? (
         <OutdatedServerUpdateAction
           environmentId={environmentId}
           serverLabel={`${nickname} server`}
           fromVersion={lastDescriptor?.serverVersion}
-          targetVersion={APP_VERSION}
+          targetVersion={outdatedTargetVersion}
           label={serverUpdateState.status === "failed" ? tx("Retry update") : tx("Update")}
         />
       ) : null}
@@ -1873,10 +1902,8 @@ function EmptyRemoteEnvironments({ cloudEnabled = true }: { readonly cloudEnable
         <EmptyTitle>{tx("No saved connections")}</EmptyTitle>
         <EmptyDescription>
           {cloudEnabled
-            ? tx(
-                "Click “Add connection” to pair another machine, or connect one from SpecWithCode Connect.",
-              )
-            : tx("Click “Add connection” to pair another machine.")}
+            ? tx("Click “Add connection” to connect another computer, or pick one from Persi.")
+            : tx("Click “Add connection” to connect another computer.")}
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
@@ -1967,10 +1994,15 @@ export function ConnectionsSettings({
     [savedEnvironments],
   );
   const savedServerUpdateStates = useAtomValue(savedServerUpdateStatesAtom);
+  const prereleaseVersions = useDesktopUpdateState()?.prereleaseVersions ?? null;
   const savedServerUpdateTargets = useMemo(
     () =>
       savedServerUpdateStates.flatMap(({ environment, updateStatus }): ServerUpdateTarget[] => {
-        const mismatch = resolveServerConfigVersionMismatch(environment.serverConfig);
+        const mismatch = resolveServerConfigVersionMismatch(
+          environment.serverConfig,
+          null,
+          prereleaseVersions,
+        );
         const selfUpdate = resolveServerSelfUpdateCapability(environment.serverConfig);
         const desktopAppUpdate = supportsDesktopAppUpdate(environment.serverConfig);
         if (
@@ -1999,7 +2031,7 @@ export function ConnectionsSettings({
           },
         ];
       }),
-    [savedServerUpdateStates],
+    [prereleaseVersions, savedServerUpdateStates],
   );
   // Switched-off machines never receive threads, so they stay out of the
   // load balancing and GitHub sharing lists. The WSL backend has no row in
@@ -2108,7 +2140,11 @@ export function ConnectionsSettings({
   const primaryServerConfig = primaryEnvironment?.serverConfig ?? null;
   const [renamingPrimary, setRenamingPrimary] = useState(false);
   const primaryNickname = useMachineNickname(primaryEnvironmentId, primaryEnvironment?.label);
-  const primaryVersionMismatch = resolveServerConfigVersionMismatch(primaryServerConfig);
+  const primaryVersionMismatch = resolveServerConfigVersionMismatch(
+    primaryServerConfig,
+    null,
+    useDesktopUpdateState()?.prereleaseVersions ?? null,
+  );
   const primaryServerUpdateState = useAtomValue(
     serverEnvironment.updateStateAtom(primaryEnvironmentId),
   );
@@ -2121,6 +2157,7 @@ export function ConnectionsSettings({
   );
   const canReadAccess = useEnvironmentScope(primaryEnvironmentId, AuthAccessReadScope);
   const canWriteAccess = useEnvironmentScope(primaryEnvironmentId, AuthAccessWriteScope);
+  const accessWriteState = useEnvironmentScopeAccess(primaryEnvironmentId, AuthAccessWriteScope);
   const canReadRelay = useEnvironmentScope(primaryEnvironmentId, AuthRelayReadScope);
   const canMaintain = useEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope);
   const canManageRelay = useEnvironmentScope(primaryEnvironmentId, AuthRelayWriteScope);
@@ -2153,6 +2190,7 @@ export function ConnectionsSettings({
   const desktopWslState = desktopWsl.data;
   const desktopWslError = desktopWslMutationError ?? desktopWsl.error;
   const isLoadingWslState = desktopWsl.isPending && desktopWsl.data === null;
+  const wslInFirstAccount = useIsExtraAccount();
   const discoveredSshHosts = desktopSshHosts.data ?? EMPTY_DISCOVERED_SSH_HOSTS;
   const unsavedDiscoveredSshHosts = useMemo(
     () =>
@@ -2395,12 +2433,13 @@ export function ConnectionsSettings({
       try {
         await revokeServerPairingLink(id);
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Failed to revoke pairing link.";
+        const message =
+          error instanceof Error ? error.message : "Failed to revoke connection link.";
         setDesktopAccessManagementMutationError(message);
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Could not revoke pairing link",
+            title: "Could not revoke connection link",
             description: message,
           }),
         );
@@ -2421,7 +2460,8 @@ export function ConnectionsSettings({
       setRevokingDesktopClientSessionId(sessionId);
       setDesktopAccessManagementMutationError(null);
       try {
-        await revokeServerClientSession(sessionId);
+        const notice = revokeClientNotice(await revokeServerClientSession(sessionId));
+        if (notice !== null) toastManager.add(notice);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to revoke client access.";
         setDesktopAccessManagementMutationError(message);
@@ -2452,7 +2492,7 @@ export function ConnectionsSettings({
       toastManager.add({
         type: "success",
         title: revokedCount === 1 ? "Revoked 1 other client" : `Revoked ${revokedCount} clients`,
-        description: "Other paired clients will need a new pairing link before reconnecting.",
+        description: "Other clients will need a new connection link before reconnecting.",
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to revoke other clients.";
@@ -2868,7 +2908,7 @@ export function ConnectionsSettings({
         </label>
         <label className="block">
           <span className="mb-1.5 block text-xs font-medium text-foreground">
-            {tx("Pairing code")}
+            {tx("Connection code")}
           </span>
           <Input
             value={savedBackendPairingCode}
@@ -2881,7 +2921,7 @@ export function ConnectionsSettings({
       </div>
       <div>
         <span className="mt-1 block text-2xs text-muted-foreground">
-          {tx("Paste a full pairing URL here to fill both fields automatically.")}
+          {tx("Paste a full connection link here to fill in both fields.")}
         </span>
       </div>
     </div>
@@ -2929,9 +2969,7 @@ export function ConnectionsSettings({
       {relayRouteOffer !== null ? (
         <div className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
           <p className="text-xs text-muted-foreground">
-            {tx(
-              "This machine is on your SpecWithCode Connect account. This app can open it through Connect too.",
-            )}
+            {tx("This machine is on your Persi account. This app can open it through Connect too.")}
           </p>
           <Button
             size="xs"
@@ -2939,7 +2977,7 @@ export function ConnectionsSettings({
             disabled={isAddingSavedBackend}
             onClick={() => void addRelayRoute()}
           >
-            {tx("Add SpecWithCode Connect")}
+            {tx("Add Persi")}
           </Button>
         </div>
       ) : null}
@@ -3301,6 +3339,7 @@ export function ConnectionsSettings({
   }, [applyWslSettingChange, desktopBridge, pendingWslChange]);
 
   const renderWslRow = () => {
+    if (wslInFirstAccount) return canManageLocalBackend ? <ExtraAccountWslRow /> : null;
     if (!desktopWslState) {
       // A load failed: keep a recovery row (with retry) visible instead of
       // silently hiding the section. The error persists across an in-flight
@@ -3434,7 +3473,7 @@ export function ConnectionsSettings({
         {desktopWslState.enabled ? (
           <SettingsRow
             title="WSL only"
-            description="Run only the WSL backend. Turn off and the Windows backend runs beside it again. SpecWithCode restarts when this changes."
+            description="Run only the WSL backend. Turn off and the Windows backend runs beside it again. Persi restarts when this changes."
             className="bg-muted/20 pl-7 sm:pl-8"
             control={
               <Switch
@@ -3472,7 +3511,7 @@ export function ConnectionsSettings({
     switch (rowState.kind) {
       case "unchecked":
         description =
-          "SpecWithCode reads Tailscale only when you ask, because macOS may ask for permission first.";
+          "Persi reads Tailscale only when you ask, because macOS may ask for permission first.";
         control = checkButton("Check");
         break;
       case "not-found":
@@ -3483,8 +3522,8 @@ export function ConnectionsSettings({
         break;
       case "outside-studio":
         description = desktopServerExposureState?.localServiceAttached
-          ? `${rowState.endpoint.httpBaseUrl} is served by Tailscale Serve for the SpecWithCode service on this computer.`
-          : `${rowState.endpoint.httpBaseUrl} is served by a Tailscale Serve route set up outside SpecWithCode.`;
+          ? `${rowState.endpoint.httpBaseUrl} is served by Tailscale Serve for the Persi service on this computer.`
+          : `${rowState.endpoint.httpBaseUrl} is served by a Tailscale Serve route set up outside Persi.`;
         control = (
           <Button
             size="xs"
@@ -3573,12 +3612,12 @@ export function ConnectionsSettings({
               desktopServerExposureState?.endpointUrl
                 ? `Reachable at ${desktopServerExposureState.endpointUrl}`
                 : desktopServerExposureState?.advertisedHost
-                  ? `Exposed on all interfaces. Pairing links use ${desktopServerExposureState.advertisedHost}.`
+                  ? `Exposed on all interfaces. Connection links use ${desktopServerExposureState.advertisedHost}.`
                   : "Exposed on all interfaces."
             }
           />
         ) : desktopServerExposureState?.localServiceAttached ? (
-          "Limited to this machine by the SpecWithCode service. Other devices, like your phone, can use SpecWithCode Connect or Tailscale HTTPS."
+          "Limited to this machine by the Persi service. Other devices, like your phone, can use Persi or Tailscale HTTPS."
         ) : desktopServerExposureState ? (
           "Limited to this machine. Turning this on serves the app over unencrypted HTTP."
         ) : (
@@ -3591,7 +3630,7 @@ export function ConnectionsSettings({
         ) : isLocalBackendNetworkAccessible ? (
           <span className="block text-warning-foreground">
             {tx(
-              "Not encrypted: anyone on the same network can capture the sign-in. Turn off and only this machine can open the app. For remote access, use SpecWithCode Connect or Tailscale HTTPS.",
+              "Not encrypted: anyone on the same network can capture the sign-in. Turn off and only this machine can open the app. For remote access, use Persi or Tailscale HTTPS.",
             )}
           </span>
         ) : null
@@ -3790,10 +3829,10 @@ export function ConnectionsSettings({
                 <AlertDialogDescription>
                   {pendingDesktopServerExposureMode === "network-accessible"
                     ? tx(
-                        "Let your other devices connect to SpecWithCode over your local network. This mode uses plain HTTP, so its traffic is not encrypted: anyone on the same network can capture the sign-in and use it to control the app. Turn it on only on a network you trust, and use SpecWithCode Connect or Tailscale HTTPS for remote access. Pair devices to give them access. The app will restart.",
+                        "Let your other devices connect to Persi over your local network. This mode uses plain HTTP, so its traffic is not encrypted: anyone on the same network can capture the sign-in and use it to control the app. Turn it on only on a network you trust, and use Persi or Tailscale HTTPS for remote access. Pair devices to give them access. The app will restart.",
                       )
                     : tx(
-                        "Devices connected over your local network will disconnect. Existing tunnels, such as SpecWithCode Connect or Tailscale HTTPS, keep working. SpecWithCode will restart.",
+                        "Devices connected over your local network will disconnect. Existing tunnels, such as Persi or Tailscale HTTPS, keep working. Persi will restart.",
                       )}
                 </AlertDialogDescription>
               </AlertDialogHeader>
@@ -3851,14 +3890,14 @@ export function ConnectionsSettings({
                   {pendingWslChange?.kind === "disable"
                     ? pendingWslChange.wasWslOnly
                       ? tx(
-                          "SpecWithCode will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.",
+                          "Persi will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.",
                         )
                       : tx(
-                          "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in SpecWithCode until you re-enable WSL.",
+                          "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in Persi until you re-enable WSL.",
                         )
                     : pendingWslChange?.kind === "distro"
                       ? tx(
-                          "SpecWithCode will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.",
+                          "Persi will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.",
                         )
                       : pendingWslChange?.kind === "enable"
                         ? tx(
@@ -3866,10 +3905,10 @@ export function ConnectionsSettings({
                           )
                         : pendingWslChange?.nextValue
                           ? tx(
-                              "SpecWithCode will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.",
+                              "Persi will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.",
                             )
                           : tx(
-                              "SpecWithCode will restart and bring the Windows backend back up alongside WSL.",
+                              "Persi will restart and bring the Windows backend back up alongside WSL.",
                             )}
                 </AlertDialogDescription>
               </AlertDialogHeader>
@@ -3957,9 +3996,9 @@ export function ConnectionsSettings({
                 <AlertDialogTitle>{tx("Disable Tailscale HTTPS?")}</AlertDialogTitle>
                 <AlertDialogDescription>
                   {tailscaleServeRestartsBackend
-                    ? tx("SpecWithCode will restart the local backend without Tailscale Serve.")
+                    ? tx("Persi will restart the local backend without Tailscale Serve.")
                     : tx(
-                        "Tailscale will stop serving HTTPS for the SpecWithCode service on this computer.",
+                        "Tailscale will stop serving HTTPS for the Persi service on this computer.",
                       )}
                 </AlertDialogDescription>
               </AlertDialogHeader>
@@ -4002,10 +4041,10 @@ export function ConnectionsSettings({
                 <DialogDescription>
                   {tailscaleServeRestartsBackend
                     ? tx(
-                        "SpecWithCode will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.",
+                        "Persi will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.",
                       )
                     : tx(
-                        "Tailscale will serve HTTPS on your tailnet and forward it to the SpecWithCode service on this computer.",
+                        "Tailscale will serve HTTPS on your tailnet and forward it to the Persi service on this computer.",
                       )}
                 </DialogDescription>
               </DialogHeader>
@@ -4123,6 +4162,16 @@ export function ConnectionsSettings({
                   : undefined
               }
               folded={isPhoneConnectShown()}
+              loaded={
+                primaryServerConfig !== null &&
+                (primarySessionState.error !== null ||
+                  (primarySessionState.data !== null &&
+                    (!primarySessionState.data.authenticated || accessWriteState !== "unknown"))) &&
+                (!canManageLocalBackend ||
+                  desktopBridge === undefined ||
+                  desktopNetworkAccess.data !== null ||
+                  desktopNetworkAccess.error !== null)
+              }
               teamRulesLock={teamRulesReachLock(primaryServerConfig?.teamRules, "phones")}
             />
           ) : null,
@@ -4173,9 +4222,9 @@ export function ConnectionsSettings({
                         <DialogDescription>
                           {routeTarget
                             ? tx(
-                                "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.",
+                                "Connect this computer again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second computer.",
                               )
-                            : tx("Pair another machine with this app.")}
+                            : tx("Connect another computer to this app.")}
                         </DialogDescription>
                       </DialogHeader>
                       <DialogPanel>
@@ -4184,7 +4233,7 @@ export function ConnectionsSettings({
                             {renderConnectionModeCard({
                               mode: "remote",
                               title: "Remote link",
-                              description: "Enter a backend host and pairing code.",
+                              description: "Enter a backend host and connection code.",
                               icon: (
                                 <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />
                               ),

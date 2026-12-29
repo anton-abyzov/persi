@@ -2,20 +2,20 @@
 
 ## Purpose
 
-SpecWithCode exposes V2 orchestration through its app-owned MCP endpoint. A provider
+Persi exposes V2 orchestration through its app-owned MCP endpoint. A provider
 agent can use this endpoint to:
 
 - create an app-owned sub-agent on any supported provider instance;
 - wait for or poll the sub-agent's durable result;
 - cancel an active delegated task; and
-- create one or more ordinary top-level SpecWithCode threads;
+- create one or more ordinary top-level Persi threads;
 - list a project's threads and incrementally read any thread;
 - rename threads, regenerate titles, and link or unlink pull requests;
 - send or steer follow-up messages; and
 - wait for or interrupt ordinary thread runs.
 
-These are SpecWithCode orchestration operations, not provider-native sub-agent APIs.
-Delegated tasks always create a SpecWithCode child thread and run. The child receives
+These are Persi orchestration operations, not provider-native sub-agent APIs.
+Delegated tasks always create a Persi child thread and run. The child receives
 only the supplied task prompt. Parent conversation history is not copied into
 the child. The `role` field is deprecated and accepted only for compatibility:
 it adds no persona line. `role: "review"` prepends a pointer to load the
@@ -44,18 +44,20 @@ The orchestration tools share the existing authenticated HTTP MCP endpoint:
 http://127.0.0.1:<server-port>/mcp
 ```
 
-The provider-visible server key is `studio-code`. The endpoint registers both the
-preview toolkit and the orchestration toolkit.
+The provider-visible server key is `studio-code`. The endpoint registers the
+orchestration toolkit and every other Persi toolkit, such as preview, Chrome,
+computer use, device, design, project, Google, Slack and worktree.
 
 Before `ProviderSessionManager` opens a new V2 provider session, it asks
 `McpSessionRegistry` for a credential scoped to:
 
-- the SpecWithCode environment;
-- the parent SpecWithCode thread;
+- the Persi environment;
+- the parent Persi thread;
 - the concrete provider instance; and
 - the provider session.
 
-The credential grants `preview` and `orchestration` capabilities. Credentials
+The credential grants `orchestration`, `worktree` and `pull-requests`, plus
+`preview`, `device` and `computer` when the thread may use those tools. Credentials
 expire when idle (no MCP call or provider turn for the liveness window) and
 are revoked when the provider session is released. The registry persists
 only token hashes; the raw token reaches disk only in the thread's owner-only
@@ -93,8 +95,10 @@ or MCP bridge spawned before a restart keeps its tools after it:
   current credential for the thread, never another instance's.
 - Archiving or deleting a thread invalidates it: its generation advances, its
   records and credential file are removed, and the old token can never be
-  honored again. Archive and delete always queue a durable, replay-safe
-  `mcp-credential.invalidate` effect, independent of session status, so a
+  honored again. An archive by a person or an agent, and a delete, always
+  queue a durable, replay-safe `mcp-credential.invalidate` effect,
+  independent of session status (an automatic archive for inactivity queues
+  none; the startup check below retires those), so a
   credential restored after a restart (whose sessions are already `stopped`)
   is retired too. The effect fails, and is retried, until the retirement is
   stored, and a service update never cancels it. On startup the registry also
@@ -104,6 +108,13 @@ or MCP bridge spawned before a restart keeps its tools after it:
   which its bridge reads from the credential file). A revocation that could
   not be stored at all is retried in the background until a write lands. Deleting `mcp-credential-key` and `mcp-credentials` while the
   server is stopped revokes every agent credential on the install.
+- A session that is released, expires or settles drops its record and leaves
+  its credential file. A minute after activation and then hourly the registry
+  removes every `mcp-session-*` file that no record names and that was last
+  written longer ago than the liveness window, one file every 100 ms so a
+  protected-path scan of the folder still completes. The server never reads
+  these files, so this changes no access: the
+  thread's next session writes the file again with the same token.
 
 A thread can hold several provider sessions at once: a limit switch, a
 context handoff, or a run on another provider leaves the first provider's
@@ -116,7 +127,7 @@ instance again before the adapter reads. A credential is never
 revoked to stop another instance from acting, because a 401 makes Claude
 Code's MCP client give up on the server for the rest of the process; who may
 change things is decided per call instead (below). When a reused Claude
-process reports SpecWithCode's server as `failed` or `needs-auth`, the next
+process reports Persi's server as `failed` or `needs-auth`, the next
 turn reconnects it before prompting.
 
 The MCP HTTP server resolves the bearer token and supplies the resulting
@@ -148,17 +159,20 @@ calls are refused the same way.
 
 ### Codex V2
 
-Codex app-server receives the remote MCP server through command-line config
-overrides:
+Codex app-server receives the remote MCP server in each thread's `config`:
 
-```text
--c mcp_servers.specweave-studio-code.url=http://127.0.0.1:<port>/mcp
--c mcp_servers.specweave-studio-code.bearer_token_env_var="STUDIO_MCP_BEARER_TOKEN"
+```ts
+{
+  mcp_servers: {
+    "studio-code": {
+      url: "http://127.0.0.1:<port>/mcp",
+      http_headers: {
+        Authorization: "Bearer <provider-session-token>",
+      },
+    },
+  },
+}
 ```
-
-The provider-session token is placed in `STUDIO_MCP_BEARER_TOKEN`. Both the
-production Codex launcher and the injectable test launcher use the same
-projection helper.
 
 ### Claude Agent SDK V2
 
@@ -236,7 +250,7 @@ provider-specific extensions; those remain in flavors such as Grok.
 ### Pi V2
 
 Pi core has no MCP client. When a provider session credential exists, the
-adapter writes a SpecWithCode-owned extension into the server cache and spawns
+adapter writes a Persi-owned extension into the server cache and spawns
 `pi --mode rpc --extension <cache>/pi-studio-mcp-extension.ts` with:
 
 ```text
@@ -249,12 +263,12 @@ one with `pi.registerTool` under a `mcp__studio-code__` namespace
 (`mcp__studio-code__delegate_task`, `mcp__studio-code__studio_thread_launch`, and the rest).
 The bridge calls the original MCP tool name over HTTP. Follow-up requests send
 `mcp-protocol-version: 2025-06-18`; Effect's MCP transport returns 400
-without it. The first turn of a session also receives the shared SpecWithCode
+without it. The first turn of a session also receives the shared Persi
 orchestration instructions.
 
-Pi keeps ownership of native extension discovery. SpecWithCode does not replace Pi's
+Pi keeps ownership of native extension discovery. Persi does not replace Pi's
 `subagent` tool or reproduce Pi's package and project-trust loader. Durable
-delegation goes through the namespaced SpecWithCode MCP `delegate_task` tool and the
+delegation goes through the namespaced Persi MCP `delegate_task` tool and the
 shared orchestration child-thread lifecycle. When Pi's example `subagent`
 extension is installed, the adapter observes its documented `details.results`
 shape and projects task cards with no child thread id. Unknown result shapes
@@ -273,7 +287,8 @@ provider selection model-visible without allowing a request that cannot run.
 
 ## Tool Surface
 
-The server exposes eleven orchestration tools.
+The orchestrator toolkit exposes 25 tools, and other toolkits add more. The main
+ones are below.
 
 ### `orchestrator_capabilities`
 
@@ -290,7 +305,7 @@ adapter support, disabled state, missing executable, or missing authentication.
 
 ### `delegate_task`
 
-Creates a SpecWithCode-owned child thread and immediately dispatches the supplied task
+Creates a Persi-owned child thread and immediately dispatches the supplied task
 prompt.
 
 ```ts
@@ -350,7 +365,7 @@ the first read only the change since the last reviewed commit.
 The instructions every provider receives repeat the rule (`StudioOrchestrationInstructions.ts`):
 an agent never asks the user to approve a review, a re-review, merging a green pull request, a
 retry or planned work, in a card or in chat. Which model reviews is set by the project's Review
-track (Settings > Adversarial review), and whether a finished feature is reviewed by the
+track (Settings > Models > Tracks > Adversarial review), and whether a finished feature is reviewed by the
 project's and the thread's review mode.
 
 Before a reviewer is picked, usage is read again for reviewer-order entries whose reading is
@@ -414,7 +429,7 @@ optional cancellation reason.
 
 ### `create_threads`
 
-Creates between one and twenty ordinary top-level SpecWithCode threads:
+Creates between one and twenty ordinary top-level Persi threads:
 
 ```ts
 type CreateThreadsInput = {

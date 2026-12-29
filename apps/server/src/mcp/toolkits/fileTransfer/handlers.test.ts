@@ -14,17 +14,20 @@ import {
   ThreadId,
 } from "@specweave-studio/contracts";
 import type { RuntimeMode } from "@specweave-studio/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../../config.ts";
 import * as RemoteWorkers from "../../../fleet/RemoteWorkers.ts";
 import * as WorkGrants from "../../../fleet/WorkGrants.ts";
 import { unscopedGrant, type WorkOrigin } from "../../../fleet/workGrantPolicy.ts";
 import * as Threads from "../../../orchestration-v2/ThreadManagementService.ts";
+import { NARROW_CONVERSATION_TRANSFER_MESSAGE } from "../../../project/assistantAccess.ts";
 import * as ProjectActionRequests from "../../../project/ProjectActionRequests.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -60,12 +63,21 @@ interface Machine {
   readonly project: string;
 }
 
-const machineServices = (machine: Machine, worktreePath?: string, runtimeMode?: RuntimeMode) => {
+/** The caller is a narrow assistant's own conversation, or a worker it delegated. */
+type Narrow = "conversation" | "worker";
+
+const machineServices = (
+  machine: Machine,
+  worktreePath?: string,
+  runtimeMode?: RuntimeMode,
+  narrow?: Narrow,
+) => {
   const shell = {
     id: projectId,
     title: "project",
     workspaceRoot: machine.project,
-    workspaceSettings: { kind: "code" },
+    workspaceSettings:
+      narrow === undefined ? { kind: "code" } : { kind: "personal", narrowConversations: true },
   };
   return Layer.mergeAll(
     Layer.succeed(ServerConfig.ServerConfig, {
@@ -83,6 +95,16 @@ const machineServices = (machine: Machine, worktreePath?: string, runtimeMode?: 
           ...liveThreadShell(callerId, runtimeMode === undefined ? {} : { runtimeMode }),
           projectId,
           ...(worktreePath === undefined ? {} : { worktreePath }),
+          ...(narrow === "worker"
+            ? {
+                creationSource: "mcp" as const,
+                lineage: {
+                  rootThreadId: ThreadId.make("conversation"),
+                  parentThreadId: ThreadId.make("conversation"),
+                  relationshipToParent: "subagent" as const,
+                },
+              }
+            : {}),
         }),
     }),
   );
@@ -100,10 +122,11 @@ const toolkitFor = (
     readonly cards?: ProjectActionRequests.ProjectActionRequestInput[];
     readonly worktreePath?: string;
     readonly runtimeMode?: RuntimeMode;
+    readonly narrow?: Narrow;
   },
 ) => {
   const services = Layer.mergeAll(
-    machineServices(machine, input.worktreePath, input.runtimeMode),
+    machineServices(machine, input.worktreePath, input.runtimeMode, input.narrow),
     NodeServices.layer,
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId: EnvironmentId.make("env"),
@@ -231,6 +254,29 @@ it.effect("lets the owner's machine's work get a file from the machine that sent
     })("studio_file_transfer", { machine: "m1", direction: "get", path: source });
     expect(result).toMatchObject({ status: "done", machine: "this machine" });
     expect(NodeFS.readFileSync(String(result.path), "utf8")).toBe("clip");
+  }),
+);
+
+it.effect("keeps a single-hop worker from moving files with the machine that sent it", () =>
+  Effect.gen(function* () {
+    const source = NodePath.join(remoteProject, "private.md");
+    NodeFS.writeFileSync(source, "kept there");
+    const seen: Array<Record<string, unknown>> = [];
+    const origin = {
+      coordinatorEnvironmentId: M1.environmentId,
+      path: [M1.environmentId],
+      hops: 1,
+      singleHop: true as const,
+    };
+    for (const direction of ["get", "send"]) {
+      const result = yield* caller({ origin, proxy: overTheFleet(seen) })("studio_file_transfer", {
+        machine: "m1",
+        direction,
+        path: direction === "get" ? source : NodePath.join(localProject, "a.bin"),
+      });
+      expect(result).toMatchObject({ code: "capability_denied" });
+    }
+    expect(seen).toEqual([]);
   }),
 );
 
@@ -379,18 +425,6 @@ it.effect("sends from a managed worktree, where threads really run", () =>
   }),
 );
 
-it.effect("names an older machine and how to fix it", () =>
-  Effect.gen(function* () {
-    const source = NodePath.join(localProject, "a.bin");
-    NodeFS.writeFileSync(source, "x");
-    const result = yield* caller({
-      proxy: () =>
-        Effect.fail(new OrchestratorMcpFailure({ code: "machine_unsupported", message: "old" })),
-    })("studio_file_transfer", { machine: "m1", direction: "send", path: source });
-    expect(String(result.message)).toContain("older SpecWithCode without file transfer");
-  }),
-);
-
 it.effect("shows the owner the file a link leads to, and refuses when it moves", () =>
   Effect.gen(function* () {
     const key = NodePath.join(localProject, "prod.pem");
@@ -472,6 +506,68 @@ it.effect("refuses a plain file outside the thread's folders", () =>
   }),
 );
 
+it.effect("lets a narrow assistant conversation fetch into the inbox, under the same checks", () =>
+  Effect.gen(function* () {
+    const inside = NodePath.join(remoteProject, "notes.txt");
+    NodeFS.writeFileSync(inside, "found there");
+    const get = { machine: "m1", direction: "get" };
+    const conversation = (over: Parameters<typeof caller>[0] = {}) =>
+      caller({ narrow: "conversation", ...over });
+    // An approved folder there: fetched into this machine's inbox.
+    const fetched = yield* conversation()("studio_file_transfer", { ...get, path: inside });
+    expect(fetched).toMatchObject({ status: "done", secret: false });
+    expect(String(fetched.path).startsWith(local)).toBe(true);
+    // Outside the approved folders there: the other machine still refuses.
+    const outside = NodePath.join(root, "elsewhere.txt");
+    NodeFS.writeFileSync(outside, "x");
+    const refused = yield* conversation()("studio_file_transfer", { ...get, path: outside }).pipe(
+      Effect.exit,
+    );
+    expect(String(refused)).toContain("is outside what M4 may reach on this machine");
+    // A secret still waits for the owner's card.
+    const secret = NodePath.join(remoteProject, ".env");
+    NodeFS.writeFileSync(secret, "A=PLAINTEXT");
+    const cards: ProjectActionRequests.ProjectActionRequestInput[] = [];
+    const asked = yield* conversation({ cards })("studio_file_transfer", { ...get, path: secret });
+    expect(asked).toMatchObject({ status: "awaiting_user" });
+    expect(cards[0]?.secretTransfer).toMatchObject({ direction: "get", path: secret });
+  }),
+);
+
+it.effect("keeps a narrow assistant from sending files or choosing where one lands", () =>
+  Effect.gen(function* () {
+    const here = NodePath.join(localProject, "a.bin");
+    NodeFS.writeFileSync(here, "x");
+    const there = NodePath.join(remoteProject, "b.bin");
+    NodeFS.writeFileSync(there, "y");
+    const denied = (result: Record<string, unknown>) => {
+      expect(result).toMatchObject({ code: "capability_denied" });
+      expect(String(result.message)).toContain(NARROW_CONVERSATION_TRANSFER_MESSAGE);
+    };
+    const conversation = caller({ narrow: "conversation" });
+    denied(
+      yield* conversation("studio_file_transfer", { machine: "m1", direction: "send", path: here }),
+    );
+    denied(
+      yield* conversation("studio_file_transfer", {
+        machine: "m1",
+        direction: "get",
+        path: there,
+        destinationPath: NodePath.join(localProject, "b.bin"),
+      }),
+    );
+    // Its delegated worker holds a shell, so it moves no files at all.
+    denied(
+      yield* caller({ narrow: "worker" })("studio_file_transfer", {
+        machine: "m1",
+        direction: "get",
+        path: there,
+      }),
+    );
+    expect(NodeFS.existsSync(NodePath.join(localProject, "b.bin"))).toBe(false);
+  }),
+);
+
 it.effect("keeps the machine-to-machine tools away from agents", () =>
   Effect.gen(function* () {
     const offer = yield* caller()("studio_file_offer", { direction: "get", path: "/etc/hosts" });
@@ -505,5 +601,508 @@ it.effect("keeps file bytes out of the trace, for a refused or malformed call to
       "[file bytes]",
       { projectId: "visible" },
     ]);
+  }),
+);
+
+it.effect("resumes nested folders from verified files and preserves empty directories", () =>
+  Effect.gen(function* () {
+    const destinationPath = NodePath.join(remoteProject, "received");
+    NodeFS.mkdirSync(NodePath.join(localProject, "empty"));
+    NodeFS.mkdirSync(NodePath.join(localProject, "nested"));
+    NodeFS.writeFileSync(NodePath.join(localProject, "a"), "complete");
+    NodeFS.writeFileSync(NodePath.join(localProject, "nested", "b"), Buffer.alloc(3145728, 9));
+
+    const seen: Array<Record<string, unknown>> = [];
+    const send = caller({ proxy: overTheFleet(seen), runtimeMode: "full-access" });
+    const args = {
+      machine: "m1",
+      direction: "send",
+      path: localProject,
+      folder: true,
+      destinationPath,
+    };
+    const connected = overTheFleet();
+    const interrupted = caller({
+      runtimeMode: "full-access",
+      proxy: (request) =>
+        request.arguments.index === 1 && request.arguments.data !== undefined
+          ? Effect.fail(
+              new OrchestratorMcpFailure({ code: "orchestration_error", message: "interrupted" }),
+            )
+          : connected(request),
+    });
+    expect((yield* interrupted("studio_file_transfer", args)).message).toContain("interrupted");
+    expect(NodeFS.readFileSync(NodePath.join(destinationPath, "a"), "utf8")).toBe("complete");
+    expect(NodeFS.existsSync(NodePath.join(destinationPath, "nested", "b"))).toBe(false);
+    const result = yield* send("studio_file_transfer", args);
+    expect(result).toMatchObject({ status: "done", sizeBytes: 3145736 });
+    expect(NodeFS.statSync(NodePath.join(destinationPath, "empty")).isDirectory()).toBe(true);
+    expect(
+      NodeFS.readFileSync(NodePath.join(destinationPath, "nested", "b")).equals(
+        Buffer.alloc(3145728, 9),
+      ),
+    ).toBe(true);
+    expect(seen.filter((x) => x.data)).toHaveLength(2);
+    seen.length = 0;
+    const again = yield* send("studio_file_transfer", args);
+    expect(again.sha256).toBe(result.sha256);
+    expect(seen.filter((x) => x.data)).toHaveLength(0);
+  }),
+);
+
+it.effect("refuses folder links and secrets before opening a remote offer", () =>
+  Effect.gen(function* () {
+    const seen: Array<Record<string, unknown>> = [];
+    const send = caller({ proxy: overTheFleet(seen), runtimeMode: "full-access" });
+    const args = {
+      machine: "m1",
+      direction: "send",
+      path: localProject,
+      folder: true,
+      destinationPath: remoteProject,
+    };
+    NodeFS.writeFileSync(NodePath.join(localProject, ".env"), "private");
+    expect((yield* send("studio_file_transfer", args)).message).toContain("secret");
+    NodeFS.unlinkSync(NodePath.join(localProject, ".env"));
+    NodeFS.symlinkSync(remoteProject, NodePath.join(localProject, "link"), "dir");
+    expect((yield* send("studio_file_transfer", args)).message).toContain("link");
+    expect(seen).toHaveLength(0);
+  }),
+);
+
+it.effect("refuses a different file with the same length and a linked destination", () =>
+  Effect.gen(function* () {
+    const target = toolkitFor(remoteMachine(), {
+      scope: { client: { sessionId: "s", label: "M4", access: "full-access" } },
+      grant: unscopedGrant(EnvironmentId.make("env-m4")),
+    });
+    const destinationPath = NodePath.join(remoteProject, "original");
+    NodeFS.writeFileSync(destinationPath, "keep");
+    const args = {
+      direction: "send",
+      entryKind: "file",
+      name: "original",
+      sizeBytes: 4,
+      sha256: "a".repeat(64),
+      destinationPath,
+    };
+    expect((yield* target("studio_file_offer", args)).message).toContain("differs");
+    expect(NodeFS.readFileSync(destinationPath, "utf8")).toBe("keep");
+    const link = NodePath.join(remoteProject, "link");
+    NodeFS.symlinkSync(remoteProject, link, "dir");
+    expect(
+      (yield* target("studio_file_offer", { ...args, destinationPath: NodePath.join(link, "new") }))
+        .message,
+    ).toContain("link");
+  }),
+);
+
+it.effect("reclaims completed offers under pressure without blocking file 65", () =>
+  Effect.gen(function* () {
+    const destinationPath = NodePath.join(remoteProject, "many");
+    for (let i = 0; i < 66; i++) NodeFS.writeFileSync(NodePath.join(localProject, String(i)), "x");
+    const result = yield* caller({ runtimeMode: "full-access" })("studio_file_transfer", {
+      machine: "m1",
+      direction: "send",
+      path: localProject,
+      folder: true,
+      destinationPath,
+    });
+    expect(result.status).toBe("done");
+    expect(NodeFS.readdirSync(destinationPath)).toHaveLength(66);
+  }),
+);
+
+it.effect("blocks shared staging and credentials across a chunk boundary before sending", () =>
+  Effect.gen(function* () {
+    const seen: Array<Record<string, unknown>> = [];
+    const send = caller({ proxy: overTheFleet(seen), runtimeMode: "full-access" });
+    const staging = NodePath.join(local, "userdata", "transfers", ".staging");
+    NodeFS.mkdirSync(staging, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(staging, "random"), "synthetic");
+    const args = {
+      machine: "m1",
+      direction: "send",
+      folder: true,
+      destinationPath: NodePath.join(remoteProject, "dest"),
+    };
+    for (const path of [staging, NodePath.dirname(staging)]) {
+      expect((yield* send("studio_file_transfer", { ...args, path })).message).toContain("inbox");
+    }
+    NodeFS.writeFileSync(NodePath.join(localProject, "a"), "ordinary");
+    for (const offset of [70000, 2097148]) {
+      NodeFS.writeFileSync(
+        NodePath.join(localProject, "z"),
+        " ".repeat(offset) + '"client_secret":',
+      );
+      expect(
+        (yield* send("studio_file_transfer", { ...args, path: localProject })).message,
+      ).toMatch(/credential|secret/);
+    }
+    const header = "-----BEGIN " + "A".repeat(260) + "PRIVATE KEY----";
+    NodeFS.writeFileSync(
+      NodePath.join(localProject, "z"),
+      " ".repeat(2097152 - header.length) + header + "-",
+    );
+    expect((yield* send("studio_file_transfer", { ...args, path: localProject })).message).toMatch(
+      /credential|secret/,
+    );
+    expect(seen).toHaveLength(0);
+  }),
+);
+
+it.effect("releases unexpected offers on older receivers", () =>
+  Effect.gen(function* () {
+    const seen: Array<Record<string, unknown>> = [];
+    const send = caller({
+      runtimeMode: "full-access",
+      proxy: (request) => {
+        seen.push(request.arguments);
+        return Effect.succeed({
+          offerId: "legacy",
+          path: null,
+          name: "folder",
+          sizeBytes: 0,
+          sha256: null,
+          secret: false,
+          sealed: null,
+          recipientKey: null,
+        });
+      },
+    });
+    const result = yield* send("studio_file_transfer", {
+      machine: "m1",
+      direction: "send",
+      folder: true,
+      path: localProject,
+      destinationPath: remoteProject,
+    });
+    expect(seen.at(-1)).toMatchObject({ offerId: "legacy", abort: true });
+    expect(result.message).toMatch(/update it/i);
+  }),
+);
+
+it.effect("accepts an alias for a granted root but refuses a missing source", () =>
+  Effect.gen(function* () {
+    const alias = NodePath.join(root, "granted-alias");
+    NodeFS.symlinkSync(remoteProject, alias, "dir");
+    const send = caller({ runtimeMode: "full-access" });
+    const args = {
+      machine: "m1",
+      direction: "send",
+      folder: true,
+      destinationPath: NodePath.join(alias, "copy"),
+    };
+    const missing = NodePath.join(localProject, "missing");
+    expect((yield* send("studio_file_transfer", { ...args, path: missing })).message).toContain(
+      missing,
+    );
+    NodeFS.writeFileSync(NodePath.join(localProject, "file"), "contents");
+    expect((yield* send("studio_file_transfer", { ...args, path: localProject })).status).toBe(
+      "done",
+    );
+    expect(NodeFS.readFileSync(NodePath.join(remoteProject, "copy", "file"), "utf8")).toBe(
+      "contents",
+    );
+  }),
+);
+
+it.effect("explains a labeled older peer refusal without allocating a file", () =>
+  Effect.gen(function* () {
+    const send = caller({
+      runtimeMode: "full-access",
+      proxy: (request) => {
+        expect(request.arguments.name).toBeUndefined();
+        return Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "M1: Pass name and sizeBytes.",
+          }),
+        );
+      },
+    });
+    const result = yield* send("studio_file_transfer", {
+      machine: "m1",
+      direction: "send",
+      folder: true,
+      path: localProject,
+      destinationPath: remoteProject,
+    });
+    expect(result.message).toMatch(/update it/i);
+  }),
+);
+
+it.live("auto-detects a folder and moves verified batches both ways through granted toolkits", () =>
+  Effect.gen(function* () {
+    const source = NodePath.join(localProject, "input");
+    NodeFS.mkdirSync(source);
+    NodeFS.writeFileSync(NodePath.join(source, "first"), "one");
+    NodeFS.writeFileSync(NodePath.join(source, "second"), "two");
+    NodeFS.writeFileSync(NodePath.join(source, "third"), Buffer.alloc(2097163, 9));
+    NodeFS.writeFileSync(NodePath.join(source, ".env"), "synthetic");
+    const seen: Array<Record<string, unknown>> = [];
+    const send = caller({ runtimeMode: "full-access", proxy: overTheFleet(seen) });
+    const there = NodePath.join(remoteProject, "received");
+    const sent = yield* send("studio_file_transfer", {
+      machine: "m1",
+      direction: "send",
+      path: source,
+      destinationPath: there,
+    });
+    expect(sent).toMatchObject({
+      status: "done",
+      copied: 3,
+      skipped: 1,
+      failed: 0,
+      bytesDone: 2097169,
+    });
+    expect(seen.filter((r) => String(r.offerId).startsWith("small:"))).toHaveLength(1);
+    expect(NodeFS.existsSync(NodePath.join(there, ".env"))).toBe(false);
+    const back = yield* send("studio_file_transfer", {
+      machine: "m1",
+      direction: "get",
+      path: there,
+    });
+    expect(back).toMatchObject({ status: "done", copied: 3, failed: 0 });
+    expect(NodeFS.readFileSync(NodePath.join(String(back.path), "first"), "utf8")).toBe("one");
+    expect(
+      NodeFS.readFileSync(NodePath.join(String(back.path), "third")).equals(
+        Buffer.alloc(2097163, 9),
+      ),
+    ).toBe(true);
+    expect((yield* send("studio_file_transfer", { transferId: sent.transferId })).status).toBe(
+      "done",
+    );
+    expect((yield* send("studio_file_bulk", { request: "{}" })).code).toBe("capability_denied");
+  }),
+);
+
+it.effect("asks for an update when an older machine cannot serve a folder or large file", () =>
+  Effect.gen(function* () {
+    for (const message of [
+      "M1: source is not a regular file.",
+      "M1: source is 5 GB; the limit is 4 GB.",
+    ]) {
+      const get = caller({
+        runtimeMode: "full-access",
+        proxy: (request) =>
+          Effect.fail(
+            new OrchestratorMcpFailure(
+              request.tool === "studio_file_bulk"
+                ? { code: "machine_unsupported", message: "Unsupported" }
+                : { code: "invalid_request", message },
+            ),
+          ),
+      });
+      const result = yield* get("studio_file_transfer", {
+        machine: "m1",
+        direction: "get",
+        path: remoteProject,
+      });
+      expect(result.message).toMatch(/update it/i);
+    }
+  }),
+);
+
+/** One long folder copy to M1 whose link the test holds, drops and restores. */
+const slowCopy = Effect.fn(function* () {
+  // Simulated time runs far ahead of the real file work, as on a slow link.
+  yield* TestClock.adjust("1 second").pipe(
+    Effect.andThen(Effect.promise(() => new Promise((resolve) => setImmediate(resolve)))),
+    Effect.forever,
+    Effect.forkScoped,
+  );
+  const source = NodePath.join(localProject, "input");
+  const there = NodePath.join(remoteProject, "received");
+  NodeFS.mkdirSync(NodePath.join(source, "deep"), { recursive: true });
+  NodeFS.mkdirSync(there);
+  NodeFS.writeFileSync(NodePath.join(source, "conflict"), "ours");
+  NodeFS.writeFileSync(NodePath.join(there, "conflict"), "theirs");
+  NodeFS.writeFileSync(NodePath.join(source, "deep", "large"), Buffer.alloc(9 * 1024 * 1024, 3));
+
+  const link = {
+    state: "up" as "up" | "down" | "slow",
+    /** Refusals after which a dropped link comes back by itself. */
+    backAfter: Infinity,
+    refused: 0,
+    scans: 0,
+    writes: [] as number[],
+  };
+  const held = yield* Deferred.make<void>();
+  const release = yield* Deferred.make<void>();
+  const closed = yield* Deferred.make<void>();
+  const reach = overTheFleet();
+  const proxy: RemoteWorkers.RemoteWorkersShape["proxy"] = (request) =>
+    Effect.gen(function* () {
+      const control =
+        request.tool === "studio_file_bulk"
+          ? (JSON.parse(String(request.arguments.request)) as { action: string })
+          : undefined;
+      if (control?.action === "destination") link.scans += 1;
+      if (control?.action === "close") yield* Deferred.succeed(closed, undefined);
+      const index = String(request.arguments.offerId).startsWith("bulk:")
+        ? Number(request.arguments.index)
+        : undefined;
+      if (index === 4 && link.state === "slow") {
+        yield* Deferred.succeed(held, undefined);
+        yield* Deferred.await(release);
+      }
+      // The first four pieces were already on their way.
+      if (link.state === "down" && (index === undefined ? link.writes.length >= 4 : index >= 4)) {
+        link.refused += 1;
+        if (link.refused >= link.backAfter) link.state = "up";
+        return yield* new OrchestratorMcpFailure({
+          code: "machine_unreachable",
+          message: "M1 is out of reach.",
+        });
+      }
+      if (index !== undefined) link.writes.push(index);
+      return yield* reach(request);
+    });
+  const transfer = caller({ runtimeMode: "full-access", proxy });
+  const start = transfer("studio_file_transfer", {
+    machine: "m1",
+    direction: "send",
+    path: source,
+    destinationPath: there,
+  });
+  return {
+    link,
+    there,
+    start,
+    /** Four of five pieces arrived and the last one is stuck. */
+    held: Deferred.await(held),
+    release: Deferred.succeed(release, undefined),
+    /** The job is letting go of the machine. Its outcome follows, so read it with `settle`. */
+    ended: Deferred.await(closed),
+    settle: (args: Record<string, unknown>) =>
+      Effect.gen(function* () {
+        for (;;) {
+          const answer = yield* transfer("studio_file_transfer", args);
+          if (answer.status !== "running") return answer;
+        }
+      }),
+    partials: () =>
+      (NodeFS.readdirSync(there, { recursive: true }) as string[]).filter((name) =>
+        name.includes(".swcpart"),
+      ),
+    /** Four of five pieces arrive, then the link stays down until the job gives up. */
+    dropAfterFourPieces: Effect.gen(function* () {
+      link.state = "slow";
+      const { transferId, status } = yield* start;
+      expect(status).toBe("running");
+      link.state = "down";
+      yield* Deferred.succeed(release, undefined);
+      yield* Deferred.await(closed);
+      return transferId as string;
+    }),
+  };
+});
+
+it.effect("a read reports the failed files of a copy that outlasted its first answer", () =>
+  Effect.gen(function* () {
+    const copy = yield* slowCopy();
+    copy.link.state = "slow";
+    const { transferId, status } = yield* copy.start;
+    expect(status).toBe("running");
+    yield* copy.release;
+    yield* copy.ended;
+    // Read twice: a finished copy keeps its result and never starts over.
+    for (let read = 0; read < 2; read += 1) {
+      const answer = yield* copy.settle({ transferId });
+      expect(answer).toMatchObject({ status: "done", copied: 1, alreadyThere: 0, failed: 1 });
+      expect(answer.issues).toEqual([expect.stringContaining("conflict: ")]);
+      expect(copy.link.scans).toBe(1);
+    }
+    expect(NodeFS.readFileSync(NodePath.join(copy.there, "conflict"), "utf8")).toBe("theirs");
+  }),
+);
+
+it.effect("a dropped link is reported, then the same id continues the copy", () =>
+  Effect.gen(function* () {
+    const copy = yield* slowCopy();
+    const transferId = yield* copy.dropAfterFourPieces;
+    expect(yield* copy.settle({ transferId })).toMatchObject({
+      status: "interrupted",
+      failed: 1,
+    });
+    expect(copy.partials()).toHaveLength(2);
+    copy.link.state = "up";
+    copy.link.writes.length = 0;
+    const finished = yield* copy.settle({ transferId });
+    expect(finished).toMatchObject({ status: "done", copied: 1, failed: 1 });
+    expect(copy.link.writes).toEqual([4]);
+    expect(copy.partials()).toEqual([]);
+  }),
+);
+
+it.effect("a link that comes back within minutes does not interrupt the copy", () =>
+  Effect.gen(function* () {
+    const copy = yield* slowCopy();
+    copy.link.state = "down";
+    copy.link.backAfter = 3;
+    const { transferId } = yield* copy.start;
+    yield* copy.ended;
+    expect(yield* copy.settle({ transferId })).toMatchObject({ status: "done", copied: 1 });
+    expect(copy.link.refused).toBe(3);
+    expect(copy.link.writes.toSorted()).toEqual([0, 1, 2, 3, 4]);
+    expect(copy.link.scans).toBe(1);
+  }),
+);
+
+it.effect("abandoning an interrupted copy removes only its own partial files", () =>
+  Effect.gen(function* () {
+    const copy = yield* slowCopy();
+    const transferId = yield* copy.dropAfterFourPieces;
+    const mine = copy.partials();
+    expect(mine).toHaveLength(2);
+    // Another copy's partial, and files that only look like one, in and beside the destination.
+    const others = [
+      NodePath.join(copy.there, "deep", `.${"a".repeat(64)}.swcpart`),
+      NodePath.join(copy.there, "deep", `.${"b".repeat(64)}.swcpart.json`),
+      NodePath.join(remoteProject, NodePath.basename(mine[0]!)),
+    ];
+    NodeFS.writeFileSync(others[0]!, "another copy");
+    NodeFS.writeFileSync(others[1]!, JSON.stringify({ key: "b".repeat(64), ino: 1, next: 0 }));
+    NodeFS.writeFileSync(others[2]!, "outside the destination");
+
+    // While the link is down the partial files stay, and the answer says so.
+    expect(yield* copy.settle({ transferId, abandon: true })).toMatchObject({
+      code: "machine_unreachable",
+    });
+    expect(copy.partials()).toEqual(expect.arrayContaining(mine));
+    copy.link.state = "up";
+    copy.link.writes.length = 0;
+    // A plain read finishes the abandoning; it never takes the copy up again.
+    expect(yield* copy.settle({ transferId })).toMatchObject({ status: "abandoned" });
+    expect(yield* copy.settle({ transferId })).toMatchObject({ status: "abandoned" });
+    expect(copy.link.writes).toEqual([]);
+    for (const name of mine) expect(NodeFS.existsSync(NodePath.join(copy.there, name))).toBe(false);
+    for (const path of others) expect(NodeFS.existsSync(path)).toBe(true);
+    expect(NodeFS.readFileSync(NodePath.join(copy.there, "conflict"), "utf8")).toBe("theirs");
+  }),
+);
+
+it.effect("abandoning a running copy stops it; a finished one keeps its result", () =>
+  Effect.gen(function* () {
+    const copy = yield* slowCopy();
+    copy.link.state = "slow";
+    const { transferId } = yield* copy.start;
+    yield* copy.held;
+    expect(copy.partials()).toHaveLength(2);
+    expect(yield* copy.settle({ transferId, abandon: true })).toMatchObject({
+      status: "abandoned",
+    });
+    expect(copy.partials()).toEqual([]);
+    expect(NodeFS.existsSync(NodePath.join(copy.there, "deep", "large"))).toBe(false);
+
+    copy.link.state = "up";
+    yield* copy.start;
+    expect(yield* copy.settle({ transferId })).toMatchObject({ status: "done", copied: 1 });
+    expect(yield* copy.settle({ transferId, abandon: true })).toMatchObject({
+      status: "done",
+      failed: 1,
+    });
+    expect(NodeFS.existsSync(NodePath.join(copy.there, "deep", "large"))).toBe(true);
   }),
 );

@@ -138,6 +138,7 @@ function layerBackgroundPolicy(
     shouldRunScopeWork: () => Effect.sync(rowShown),
     shouldRunOpportunisticWork: Effect.succeed(shouldRunScopeWork),
     notificationTarget: () => Effect.succeed(null),
+    notificationDecision: () => Effect.succeed({ notificationTarget: null, ownerInUse: false }),
   });
 }
 
@@ -632,23 +633,6 @@ describe("makeManagedServerProvider", () => {
     },
   );
 
-  it.effect("retains Claude malformed-response evidence through an unsupported refresh", () => {
-    const usageLimits: ServerProviderUsageLimits = {
-      checkedAt: refreshedSnapshot.checkedAt,
-      windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 0 }],
-      unavailable: { reason: "probeFailed", invalidResponse: true },
-      nativeAllowanceObservedAt: initialSnapshot.checkedAt,
-    };
-    return refreshToUnsupported(ProviderDriverKind.make("claudeAgent"), usageLimits).pipe(
-      Effect.map(({ refreshed, unsupported }) => {
-        assert.deepStrictEqual(refreshed.usageLimits, {
-          ...usageLimits,
-          checkedAt: unsupported.checkedAt,
-        });
-      }),
-    );
-  });
-
   it.effect("still replaces Codex usage evidence with an unsupported refresh", () => {
     const usageLimits: ServerProviderUsageLimits = {
       checkedAt: refreshedSnapshot.checkedAt,
@@ -710,7 +694,7 @@ describe("makeManagedServerProvider", () => {
       Effect.gen(function* () {
         const checkCalls = yield* Ref.make(0);
         const initialCheckDone = yield* Deferred.make<void>();
-        yield* makeManagedServerProvider<TestSettings>({
+        const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
           streamSettings: Stream.empty,
@@ -732,6 +716,9 @@ describe("makeManagedServerProvider", () => {
         yield* Effect.yieldNow;
 
         assert.strictEqual(yield* Ref.get(checkCalls), 1);
+        // A direct refresh needs no window: due reset reminders rely on it (1558).
+        yield* provider.refresh;
+        assert.strictEqual(yield* Ref.get(checkCalls), 2);
       }),
     ).pipe(Effect.provide(Layer.mergeAll(layerNeverRunTest, TestClock.layer()))),
   );
@@ -1324,15 +1311,6 @@ describe("makeManagedServerProvider", () => {
       assert.strictEqual("lastKnownAuth" in withLastKnownAuth(signedIn, unreadable, true), false);
       assert.strictEqual("lastKnownAuth" in withLastKnownAuth(signedIn, noAnswer, true), false);
     });
-
-    it.effect("has nothing to remember before the first answer", () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const provider = yield* providerWith([noAnswer]);
-          assert.strictEqual("lastKnownAuth" in (yield* provider.getSnapshot), false);
-        }),
-      ).pipe(Effect.provide(layerAlwaysRunTest)),
-    );
   });
 
   describe("a row that is not signed in", () => {

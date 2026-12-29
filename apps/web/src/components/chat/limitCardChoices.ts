@@ -14,7 +14,10 @@ import type {
   ServerProvider,
 } from "@specweave-studio/contracts";
 import { resolveProviderInstanceDisplayName } from "@specweave-studio/client-runtime/state/provider-instance-display";
-import { crossesToDaily } from "@specweave-studio/shared/dailyContinuation";
+import {
+  crossesToDaily,
+  dailyEntryTakesComplexWork,
+} from "@specweave-studio/shared/dailyContinuation";
 import { describeModel, isSameModel } from "@specweave-studio/shared/modelIdentity";
 import {
   canTakeTurn,
@@ -27,7 +30,9 @@ import {
   isUnknownBillingAgent,
   providerUsedPercent,
   usageDeniesTurn,
+  withKeptClaudeFastOff,
 } from "@specweave-studio/shared/providerFallback";
+import { complexOnlyModel } from "@specweave-studio/shared/regularTrack";
 
 type OrderInput = Parameters<typeof describeFallbackOrder>[0];
 
@@ -129,7 +134,11 @@ export function limitCardExtras(input: {
  * in its first place.
  */
 export function limitCardOrder(
-  input: OrderInput & { readonly review?: boolean | undefined },
+  input: OrderInput & {
+    readonly review?: boolean | undefined;
+    /** The stopped thread's options: only a Claude thread on Fast keeps a row's Fast. */
+    readonly currentOptions?: ModelSelection["options"] | undefined;
+  },
 ): ReadonlyArray<FallbackOrderEntry> {
   const extras = limitCardExtras({
     providers: input.providers,
@@ -140,20 +149,53 @@ export function limitCardOrder(
   });
   const configured = limitTrackOrder(input);
   const seen = new Set<string>();
-  return [...extras.sameAccount, ...configured, ...extras.otherProviders].filter((entry) => {
-    const key = fallbackSelectionKey(entry.selection);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const order = [...extras.sameAccount, ...configured.order, ...extras.otherProviders]
+    .filter((entry) => {
+      const key = fallbackSelectionKey(entry.selection);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    // The card names a model, not a speed, so it adds no credit-billed Fast (2006).
+    .map((entry) => ({ ...entry, selection: withKeptClaudeFastOff(entry.selection, input) }));
+  if (configured.crossed.size > 0) CROSSED_DAILY.set(order, configured.crossed);
+  // The extras are not filtered by track, so a coordinator's card may list a
+  // Complex-only model there; it stays a manual pick, never the main button (1997).
+  if (input.coordinator === true && input.rule.threadModelMode === "tracks") {
+    const heavy = complexOnlyModel(input.rule);
+    const held = new Set(
+      order
+        .filter((entry) => heavy(entry.selection))
+        .map((entry) => fallbackSelectionKey(entry.selection)),
+    );
+    if (held.size > 0) COORDINATOR_HELD.set(order, held);
+  }
+  return order;
 }
 
+/**
+ * The Complex-only entries a coordinator's card lists, by selection key:
+ * `recommendedLimitChoice` never makes one the main button (1997).
+ */
+const COORDINATOR_HELD = new WeakMap<ReadonlyArray<FallbackOrderEntry>, ReadonlySet<string>>();
+
+/**
+ * The Daily entries a card's order lists for a Complex thread, by selection
+ * key: `recommendedLimitChoice` never makes one that may not take complex
+ * work (open route or held) the main button. The menu still lists it.
+ */
+const CROSSED_DAILY = new WeakMap<ReadonlyArray<FallbackOrderEntry>, ReadonlySet<string>>();
+
 /** The project's own order: the thread's track, then Daily for a Complex thread on Tracks. */
-function limitTrackOrder(
-  input: OrderInput & { readonly review?: boolean | undefined },
-): ReadonlyArray<FallbackOrderEntry> {
+function limitTrackOrder(input: OrderInput & { readonly review?: boolean | undefined }): {
+  readonly order: ReadonlyArray<FallbackOrderEntry>;
+  /** Keys of the Daily entries listed after a Complex thread's own track. */
+  readonly crossed: ReadonlySet<string>;
+} {
   const own = describeFallbackOrder(input);
   if (
+    // A coordinator's own order is Daily already (1997).
+    input.coordinator === true ||
     !crossesToDaily({
       threadModelMode: input.rule.threadModelMode,
       modelLanes: input.rule.modelLanes,
@@ -162,12 +204,15 @@ function limitTrackOrder(
       currentModel: input.currentModel,
     })
   )
-    return own;
+    return { order: own, crossed: new Set() };
   const seen = new Set(own.map((entry) => fallbackSelectionKey(entry.selection)));
   const daily = describeFallbackOrder({ ...input, lane: "routine" satisfies ModelLane }).filter(
     (entry) => !seen.has(fallbackSelectionKey(entry.selection)),
   );
-  return [...own, ...daily];
+  return {
+    order: [...own, ...daily],
+    crossed: new Set(daily.map((entry) => fallbackSelectionKey(entry.selection))),
+  };
 }
 
 /**
@@ -175,7 +220,9 @@ function limitTrackOrder(
  * Review work gets none: its menu lists its own track's order, which is not
  * the Review track, so a person picks a reviewer themselves. A model billed
  * per token is never the main button, even when the person named it in the
- * fallback list; it stays in the menu.
+ * fallback list; nor, for a Complex thread, a Daily entry that may not take
+ * complex work (`dailyEntryTakesComplexWork`); nor, for a coordinator on
+ * Tracks, a Complex-only model (1997). All stay in the menu.
  */
 export function recommendedLimitChoice(
   order: ReadonlyArray<FallbackOrderEntry>,
@@ -186,12 +233,18 @@ export function recommendedLimitChoice(
   },
 ): FallbackOrderEntry | null {
   if (context.review === true) return null;
+  const crossed = CROSSED_DAILY.get(order);
+  const held = COORDINATOR_HELD.get(order);
   const free = (entry: FallbackOrderEntry) =>
     choosable(entry) &&
+    held?.has(fallbackSelectionKey(entry.selection)) !== true &&
     !isPaidModelOn(
       context.providers.find((provider) => provider.instanceId === entry.selection.instanceId),
       entry.selection.model,
-    );
+    ) &&
+    // A Complex thread's Daily entry is the main button only when it may take complex work.
+    (crossed?.has(fallbackSelectionKey(entry.selection)) !== true ||
+      dailyEntryTakesComplexWork(entry.selection, context.providers));
   return (
     order.find((entry) => entry.unavailable === null && free(entry)) ??
     order.find((entry) => entry.unavailable === "unverified" && free(entry)) ??

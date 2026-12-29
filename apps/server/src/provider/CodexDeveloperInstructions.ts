@@ -7,7 +7,7 @@ import {
   studioOrchestrationInstructionsForRole,
 } from "./StudioOrchestrationInstructions.ts";
 
-const STUDIO_CODE_DEVICE_TOOL_INSTRUCTIONS = `## SpecWithCode devices
+const STUDIO_CODE_DEVICE_TOOL_INSTRUCTIONS = `## Persi devices
 
 The \`studio-code\` MCP server also exposes \`device_*\` tools for iOS Simulators and Android Emulators on this environment. For mobile verification, call \`device_list\`, then \`device_open\` so the user can watch the device in their Device panel; its result explains how to drive the device. Driving happens through the \`agent-device\` CLI, using the exact launcher path returned by \`device_open\`. Keep the host config and session flags returned by \`device_open\` on every command so concurrent devices stay independent: prefer \`agent-device snapshot -i\` refs over coordinates, and use \`device_screenshot\` when you need to see the screen. Prefer these tools and \`agent-device\` for opening and driving devices. Platform tools such as \`xcrun simctl\` and \`adb\` remain available for anything they do not cover, such as builds, logs, or port forwarding. If \`device_list\` reports a platform as unavailable, say so.`;
 
@@ -168,7 +168,9 @@ Only produce at most one \`<proposed_plan>\` block per turn, and only when you a
 If the user stays in Plan mode and asks for revisions after a prior \`<proposed_plan>\`, any new \`<proposed_plan>\` must be a complete replacement. If the user indicates that the prior plan is not acceptable but does not provide enough information to produce a complete replacement, address the concern and continue planning without producing a \`<proposed_plan>\` block. If the follow-up neither requires changes nor calls the plan into question (e.g. clarifying question), answer it before the block, then reproduce the prior \`<proposed_plan>\` unchanged.
 </collaboration_mode>`;
 
-const CODEX_DEFAULT_MODE_DEVELOPER_INSTRUCTIONS = `<collaboration_mode># Collaboration Mode: Default
+const codexDefaultModeInstructions = (
+  askingRule: string,
+) => `<collaboration_mode># Collaboration Mode: Default
 
 You are now in Default mode. Any previous instructions for other modes (e.g. Plan mode) are no longer active.
 
@@ -178,7 +180,7 @@ Your active mode changes only when new developer instructions with a different \
 
 Use the \`request_user_input\` tool only when it is listed in the available tools for this turn.
 
-In Default mode, strongly prefer making reasonable assumptions and executing the user's request rather than stopping to ask questions. If you absolutely must ask a question because the answer cannot be discovered from local context and a reasonable assumption would be risky, ask the user directly with a concise plain-text question. Never write a multiple choice question as a textual assistant message.
+In Default mode, strongly prefer making reasonable assumptions and executing the user's request rather than stopping to ask questions. If you absolutely must ask a question because the answer cannot be discovered from local context and a reasonable assumption would be risky, ${askingRule}
 </collaboration_mode>`;
 
 export interface CodexRuntimeInfo {
@@ -186,6 +188,7 @@ export interface CodexRuntimeInfo {
   readonly modelName?: string | undefined;
   readonly reasoningEffort: string;
   readonly responseStyle?: ResponseStyle | undefined;
+  readonly fullAccessDecisions?: boolean | undefined;
   readonly agentInstructions?: string | undefined;
   /**
    * When to consult the advisor (`runtimePolicy.advisorGuidance`), present only
@@ -196,14 +199,21 @@ export interface CodexRuntimeInfo {
 }
 
 /** Mode prompt for `turn/start.collaborationMode.settings.developer_instructions`. */
-export function buildCodexDeveloperInstructions(interactionMode: ProviderInteractionMode): string {
-  return interactionMode === "plan"
-    ? CODEX_PLAN_MODE_DEVELOPER_INSTRUCTIONS
-    : CODEX_DEFAULT_MODE_DEVELOPER_INSTRUCTIONS;
+export function buildCodexDeveloperInstructions(
+  interactionMode: ProviderInteractionMode,
+  /** `takesRecommendedOptions(policy)`: the other permission modes keep their own wording. */
+  fullAccessDecisions = false,
+): string {
+  if (interactionMode === "plan") return CODEX_PLAN_MODE_DEVELOPER_INSTRUCTIONS;
+  return codexDefaultModeInstructions(
+    fullAccessDecisions
+      ? "use `ask_user` when it is listed; otherwise ask one concise plain-text question."
+      : "ask the user directly with a concise plain-text question. Never write a multiple choice question as a textual assistant message.",
+  );
 }
 
 /**
- * SpecWithCode context for `turn/start.additionalContext`. Codex renders each entry
+ * Persi context for `turn/start.additionalContext`. Codex renders each entry
  * as a `<key>value</key>` developer message and resends it only when the value
  * changes.
  *

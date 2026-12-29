@@ -112,3 +112,13 @@ describe("composerDraftStartOptions", () => {
     expect(start("muse-spark-1.3")).toBeUndefined();
   });
 });
+
+it("does not start a picked model on a remembered long-running effort", () => {
+  const picked = composerPickSelection({
+    instanceId: muse.instanceId,
+    model: "muse-wonder-full-1.0",
+    remembered: [{ id: "reasoningEffort", value: "persistent" }],
+    providers: [muse as unknown as ServerProvider],
+  });
+  expect(picked.options).toEqual([{ id: "reasoningEffort", value: "medium" }]);
+});

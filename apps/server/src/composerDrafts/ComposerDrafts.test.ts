@@ -2,10 +2,10 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ComposerDraftGetInput, ComposerDraftKeyInput } from "@specweave-studio/contracts";
+import { ComposerDraftKeyInput } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { afterEach, beforeEach, describe, expect } from "vite-plus/test";
 
 import { makeComposerDrafts } from "./ComposerDrafts.ts";
 
@@ -18,6 +18,17 @@ afterEach(async () => {
 });
 
 const key = "coordinator:project-1" as ComposerDraftKeyInput["key"];
+
+it.effect("forwards create-only writes without allowing a retry to erase a draft", () =>
+  Effect.gen(function* () {
+    const drafts = makeComposerDrafts(dir);
+    const input = { key, prompt: "edit", editedAt: 1, attachments: [], createOnly: true } as const;
+    yield* drafts.put(input);
+    const failure = yield* Effect.flip(drafts.put({ ...input, prompt: "" }));
+    expect(failure.detail).toBe("Could not save the draft.");
+    expect((yield* drafts.get({ key })).draft?.prompt).toBe("edit");
+  }),
+);
 
 describe("composerDrafts.get with metadataOnly", () => {
   it("answers without attachment bytes, and with them otherwise", async () => {
@@ -44,15 +55,5 @@ describe("composerDrafts.get with metadataOnly", () => {
     expect(light.draft?.attachments.map((attachment) => attachment.dataBase64)).toEqual([""]);
     const full = await Effect.runPromise(drafts.get({ key }));
     expect(full.draft?.attachments[0]?.dataBase64).toBe("AQID");
-  });
-
-  it("an older host's payload schema accepts the new field", () => {
-    // Hosts before metadataOnly decode the get payload as ComposerDraftKeyInput.
-    const input = Schema.decodeUnknownSync(ComposerDraftKeyInput)({ key, metadataOnly: true });
-    expect(input).toEqual({ key });
-    expect(Schema.decodeUnknownSync(ComposerDraftGetInput)({ key, metadataOnly: true })).toEqual({
-      key,
-      metadataOnly: true,
-    });
   });
 });

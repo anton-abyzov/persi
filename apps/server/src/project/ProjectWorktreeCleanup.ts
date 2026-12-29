@@ -43,6 +43,7 @@ import * as Settings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "../worktreesDirectory.ts";
 import { removeWorktreeSetMembers } from "../git/worktreeSetGit.ts";
+import { removeWorktreeOrigin } from "../worktreeOrigin.ts";
 import { readWorktreeSet, worktreeSetMemberPath } from "../worktreeSet.ts";
 
 const ThreadWorktree = Schema.Struct({
@@ -445,7 +446,13 @@ export const make = Effect.gen(function* () {
         });
         continue;
       }
+      // The folder is discarded for good, so its owner record goes with it.
+      const forgetOrigin = removeWorktreeOrigin(requested).pipe(
+        Effect.provideContext(services),
+        Effect.ignore,
+      );
       if (!(yield* fs.exists(requested).pipe(Effect.orElseSucceed(() => true)))) {
+        yield* forgetOrigin;
         removed.push(requested);
         continue;
       }
@@ -493,8 +500,10 @@ export const make = Effect.gen(function* () {
             ),
           ),
         );
-      if (outcome === null) removed.push(requested);
-      else kept.push({ path: requested, reason: outcome });
+      if (outcome === null) {
+        yield* forgetOrigin;
+        removed.push(requested);
+      } else kept.push({ path: requested, reason: outcome });
     }
     yield* Effect.logInfo("project worktrees removed", {
       projectId: input.projectId,

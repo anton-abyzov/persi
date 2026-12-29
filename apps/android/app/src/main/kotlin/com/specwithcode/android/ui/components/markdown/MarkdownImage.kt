@@ -2,7 +2,6 @@ package com.specwithcode.android.ui.components.markdown
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,9 +34,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -48,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.SubcomposeAsyncImage
+import com.specwithcode.android.ui.components.ZoomableBox
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveRadius
 import com.specwithcode.android.ui.theme.WeaveSpacing
@@ -68,11 +64,19 @@ val LocalMarkdownImageLoader = staticCompositionLocalOf<MarkdownImageLoader?> { 
 
 /**
  * One picture in a reply. A web picture loads directly; a host picture loads through a URL its
- * machine signs. A tap opens it full screen, inside the app. [isFallback] is for a picture the
- * reply only named: smaller, a thumbnail, and nothing at all when the machine cannot serve it.
+ * machine signs. A tap on a host picture opens it as its file in the host file viewer through
+ * [onOpenHost] (file name, folder, Copy path); a web picture, or a host one with no viewer, opens
+ * full screen inside the app. [isFallback] is for a picture the reply only named: smaller, a
+ * thumbnail, and nothing at all when the machine cannot serve it.
  */
 @Composable
-fun MarkdownImageView(alt: String, source: MarkdownImageSource, modifier: Modifier = Modifier, isFallback: Boolean = false) {
+fun MarkdownImageView(
+    alt: String,
+    source: MarkdownImageSource,
+    modifier: Modifier = Modifier,
+    isFallback: Boolean = false,
+    onOpenHost: ((String) -> Unit)? = null,
+) {
     val loader = LocalMarkdownImageLoader.current
     val colors = Weave.colors
     var url by remember(source, loader?.connection) { mutableStateOf((source as? MarkdownImageSource.Web)?.url) }
@@ -125,7 +129,10 @@ fun MarkdownImageView(alt: String, source: MarkdownImageSource, modifier: Modifi
                     .fillMaxWidth()
                     .heightIn(max = maxHeight)
                     .clip(shape)
-                    .clickable(role = Role.Image, onClickLabel = "Open the image") { expanded = true }
+                    .clickable(role = Role.Image, onClickLabel = "Open the image") {
+                        val open = onOpenHost
+                        if (source is MarkdownImageSource.Host && open != null) open(source.path) else expanded = true
+                    }
                     .testTag(if (isFallback) "markdown.mediaFallback" else "markdown.image"),
             )
         }
@@ -147,12 +154,10 @@ private fun Placeholder(height: androidx.compose.ui.unit.Dp, spinner: Boolean = 
     }
 }
 
-/** The picture on its own: pinch to zoom up to 8x and drag to pan. */
+/** The picture on its own: pinch or double tap to zoom up to 8x, drag to pan while zoomed. */
 @Composable
 private fun ImageFullScreen(url: String, label: String, onClose: () -> Unit) {
     val colors = Weave.colors
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(Modifier.fillMaxSize().background(colors.canvas).statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = WeaveSpacing.s4, end = WeaveSpacing.s2), verticalAlignment = Alignment.CenterVertically) {
@@ -162,24 +167,14 @@ private fun ImageFullScreen(url: String, label: String, onClose: () -> Unit) {
                     Icon(Icons.Filled.Close, contentDescription = "Close", tint = colors.ink)
                 }
             }
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(1f, 8f)
-                            offset = if (scale == 1f) Offset.Zero else offset + pan
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
+            ZoomableBox(Modifier.fillMaxSize(), max = 8f) { zoom ->
                 SubcomposeAsyncImage(
                     model = url,
                     contentDescription = label,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y)
+                        .then(zoom)
                         .testTag("image.fullscreen"),
                 )
             }

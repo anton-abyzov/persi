@@ -234,8 +234,8 @@ export function AcpRegistrySearchStep({
             className="size-4 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-180 motion-reduce:transition-none"
           />
         </CollapsibleTrigger>
-        <CollapsiblePanel className="-mx-1 px-1">
-          <div className="grid grid-cols-1 gap-3 pt-3">
+        <CollapsiblePanel className="-mx-1">
+          <div className="grid grid-cols-1 gap-3 px-1 pt-3">
             <form className="flex flex-wrap items-center gap-2" onSubmit={handleSearch}>
               <InputGroup className="min-w-40 flex-1">
                 <InputGroupAddon>
@@ -312,11 +312,7 @@ export function AcpRegistrySearchStep({
                         )}
                       </p>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {tx(
-                          builtInMatches.length === 1
-                            ? "Choose it under Built-in providers above."
-                            : "Choose them under Built-in providers above.",
-                        )}
+                        {tx("Go back to Add provider and search by name.")}
                       </p>
                     </>
                   ) : (
@@ -346,6 +342,7 @@ export function AcpRegistrySearchStep({
                           <div className="flex min-w-0 items-center justify-between gap-3">
                             <div className="flex min-w-0 flex-1 items-center gap-3">
                               <ProviderInstanceIcon
+                                openModelPreset={null}
                                 driverKind={ProviderDriverKind.make("acpRegistry")}
                                 displayName={agent.name}
                                 acpRegistryAgentId={agent.id}

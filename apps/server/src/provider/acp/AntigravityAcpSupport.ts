@@ -1,3 +1,4 @@
+import type * as Redacted from "effect/Redacted";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type AntigravityAuthMethod,
@@ -21,6 +22,7 @@ import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
+  type AntigravityLauncher,
 } from "../antigravityAuthSupport.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
@@ -29,6 +31,7 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
   | "authMethodId"
   | "authenticateEagerly"
+  | "authenticateOnAuthRequired"
   | "cancelBehavior"
   | "clientCapabilities"
   | "onStderr"
@@ -38,6 +41,8 @@ export interface AntigravityAcpRuntimeInput extends Omit<
 > {
   /** Device CLI environment supplied for this provider session. */
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
+  /** Only chat sessions have a repository. Probes and sign-in never supply this. */
+  readonly repositoryToken?: Redacted.Redacted<string>;
   /** SpecWeave's thread variables (AcpAdapterV2RuntimeInput.agentEnvironment). */
   readonly agentEnvironment?: Readonly<Record<string, string>>;
   readonly childProcessSpawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
@@ -52,6 +57,8 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   readonly clientFileSystem?: boolean;
   /** ACP `authenticate` method id. Defaults to the personal Google account flow. */
   readonly authMethod?: AntigravityAuthMethod;
+  /** Which Antigravity program runs. Defaults to the registry bundle. */
+  readonly launcher?: AntigravityLauncher;
 }
 
 /** Normal launches reject browser login; only the auth flow supplies `onAuthorizationUrl`. */
@@ -62,11 +69,16 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   EffectAcpErrors.AcpError,
   Crypto.Crypto | Scope.Scope
 > {
+  // The CLI signs in from the machine's own sign-in by itself. An
+  // authenticate call could start a browser sign-in from a background
+  // process, so a signed-out CLI fails with "Authentication required".
+  const cli = input.launcher === "cli";
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
       ...input,
       authMethodId: input.authMethod ?? "oauth-personal",
-      authenticateEagerly: true,
+      authenticateEagerly: !cli,
+      ...(cli ? { authenticateOnAuthRequired: false } : {}),
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
       clientCapabilities: {
@@ -92,7 +104,25 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
 });
 
-export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
+/**
+ * The CLI rejects the bundle's mode ids with "Unknown mode". Its `auto` asks
+ * only before irreversible actions, the closest match to full access.
+ */
+export function antigravityPermissionMode(
+  runtimeMode: RuntimeMode,
+  launcher: AntigravityLauncher = "bundle",
+): string {
+  if (launcher === "cli") {
+    switch (runtimeMode) {
+      case "full-access":
+        return "auto";
+      case "auto-accept-edits":
+        return "accept-edits";
+      case "auto":
+      case "approval-required":
+        return "default";
+    }
+  }
   switch (runtimeMode) {
     case "full-access":
       return "yolo";
@@ -113,10 +143,20 @@ function antigravityModelOptions(
 }
 
 /**
+ * Claude models (a scarce shared quota) and the orchestrators are never the
+ * provider default, even when the agent has one selected.
+ */
+export function isAntigravityDefaultIneligibleModel(slug: string | undefined): boolean {
+  return slug !== undefined && /^(?:claude(?:-|$)|gemini-pro-orchestrator)/iu.test(slug);
+}
+
+/**
  * Resolves the model a turn should run on. A saved selection is reapplied
  * as-is. The provider default alias resolves to `defaultModel` when the
  * account offers it, so Studio can pick a newer model than the one Google marks
- * current. Otherwise the agent's current selection stands.
+ * current. Otherwise the agent's current selection stands, unless it is a
+ * Claude or orchestrator model: then the first offered model that is neither,
+ * or none.
  */
 function resolveAntigravityModel(input: {
   readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
@@ -127,9 +167,13 @@ function resolveAntigravityModel(input: {
   const current = modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
   if (input.model && input.model !== ANTIGRAVITY_DEFAULT_MODEL) return input.model;
   const options = antigravityModelOptions(input.configOptions);
-  return input.defaultModel && options.some((option) => option.value === input.defaultModel)
-    ? input.defaultModel
-    : current;
+  if (input.defaultModel && options.some((option) => option.value === input.defaultModel)) {
+    return input.defaultModel;
+  }
+  if (!isAntigravityDefaultIneligibleModel(current)) return current;
+  return options.find(
+    (option) => option.value.trim() && !isAntigravityDefaultIneligibleModel(option.value),
+  )?.value;
 }
 
 /** Never replace a saved selection with the default returned by a cold resume. */
@@ -156,6 +200,15 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     // default when that differs from the agent's current model, and otherwise
     // leaves the agent's choice alone.
     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
+    if (resolved === undefined && !explicit && isAntigravityDefaultIneligibleModel(current)) {
+      return yield* Effect.fail(
+        input.mapError(
+          EffectAcpErrors.AcpRequestError.invalidParams(
+            "This Google account offers no Gemini model for the Antigravity default. Select a model.",
+          ),
+        ),
+      );
+    }
     if (resolved === undefined || (!explicit && resolved === current)) return current;
     const options = antigravityModelOptions(configOptions);
     if (!options.some((option) => option.value === resolved)) {

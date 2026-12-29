@@ -1,9 +1,15 @@
 // @effect-diagnostics nodeBuiltinImport:off - Writes a temporary report fixture.
 import { describe, expect, it } from "@effect/vitest";
+import { EventId, MessageId, NodeId, ProviderInstanceId, RunId } from "@specweave-studio/contracts";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
+import * as Tracer from "effect/Tracer";
+import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Outbox from "../../../project/CoordinatorMessageOutbox.ts";
@@ -155,6 +161,113 @@ describe("live coordinator outbox wiring", () => {
       outgoingMembership: undefined,
       ...overrides,
     });
+  it.effect("checks the sender's run without reading handoffs or transcript bodies in SQLite", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const instanceId = ProviderInstanceId.make("test");
+      const modelSelection = { instanceId, model: "test" };
+      const runId = RunId.make(base.runId);
+      yield* store.apply({
+        id: EventId.make("create"),
+        type: "thread.created",
+        threadId: COORDINATOR,
+        occurredAt: now,
+        payload: {
+          id: COORDINATOR,
+          projectId: PROJECT,
+          title: "Sender",
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: COORDINATOR },
+          forkedFrom: null,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("start"),
+        type: "run.created",
+        threadId: COORDINATOR,
+        runId,
+        occurredAt: now,
+        payload: {
+          id: runId,
+          threadId: COORDINATOR,
+          ordinal: 1,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("independent"),
+          rootNodeId: NodeId.make("root"),
+          activeAttemptId: null,
+          status: "running",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      // Without the correct run the outbox must refuse this unrelated wake.
+      const harness = refusing([
+        incoming("pending", {
+          state: "read",
+          wakePending: { threadId: COORDINATOR, commandId: "different" },
+        }),
+      ]);
+      const spans: Tracer.NativeSpan[] = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      const threads = Layer.mock(ThreadManagementService)({
+        getThreadProjection: (id) => store.getThreadProjection(id).pipe(Effect.orDie),
+        getThreadRecords: (id, fields, filter) =>
+          store.getThreadRecords(id, fields, filter).pipe(Effect.orDie),
+      });
+      const sent = yield* Effect.flatMap(Outbox.CoordinatorMessageOutbox, (box) =>
+        box.send(base),
+      ).pipe(Effect.provide(harness.layer.pipe(Layer.provide(threads))), Effect.withTracer(tracer));
+      expect(harness.sent).toEqual([sent.externalId]);
+      const queries = spans.map((span) => String(span.attributes.get("db.query.text") ?? ""));
+      expect(
+        queries.filter((query) =>
+          /projection_(context_handoffs|messages|turn_items)\b/.test(query),
+        ),
+      ).toEqual([]);
+      expect(queries.some((query) => /projection_runs\b[\s\S]*\brun_id\s*=/.test(query))).toBe(
+        true,
+      );
+
+      // With no unresolved wake the normal send needs no projection lookup at all.
+      spans.length = 0;
+      const ordinary = refusing([]);
+      yield* Effect.flatMap(Outbox.CoordinatorMessageOutbox, (box) => box.send(base)).pipe(
+        Effect.provide(ordinary.layer.pipe(Layer.provide(threads))),
+        Effect.withTracer(tracer),
+      );
+      expect(ordinary.sent).toHaveLength(1);
+      expect(spans.filter((span) => span.attributes.has("db.query.text"))).toEqual([]);
+    }).pipe(
+      Effect.provide(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
+    ),
+  );
   const cases: ReadonlyArray<{
     name: string;
     rows?: CoordinatorMessageRecord[];

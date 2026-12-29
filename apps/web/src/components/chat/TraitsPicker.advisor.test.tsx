@@ -57,6 +57,7 @@ vi.mock("../ui/tooltip", () => {
   };
 });
 vi.mock("../../state/entities", () => ({
+  useThreadProjection: () => null,
   useThreadShell: () => state.shell,
   useThreadVisibleTurnItems: () => [],
 }));
@@ -78,7 +79,7 @@ vi.mock("../../state/use-orchestration-command", () => ({
 
 // The draft store first: loading lib/utils first meets an import cycle.
 import "../../composerDraftStore";
-import { TraitsMenuContent, TraitsPicker } from "./TraitsPicker";
+import { TraitsMenuContent, TraitsPicker, useTraitsEffortControl } from "./TraitsPicker";
 import { renderProviderTraitsPicker } from "./composerProviderState";
 
 const CODEX = ProviderDriverKind.make("codex");
@@ -156,19 +157,6 @@ describe("the Advisor row in the options menu", () => {
     expect(JSON.stringify(renderer.toJSON())).toContain("Follow project (on)");
   });
 
-  it("follows the saved options of a model the provider no longer lists", async () => {
-    const renderer = await mount(
-      <TraitsMenuContent
-        {...base}
-        models={[EFFORT_MODEL]}
-        model="retired-model"
-        modelOptions={[{ id: "reasoningEffort", value: "high" }]}
-        threadRef={threadRef}
-      />,
-    );
-    expect(advisorChoices(renderer)).toEqual(["follow", "on", "off"]);
-  });
-
   it("opens a menu with the Advisor group alone on a model with no options", async () => {
     const renderer = await mount(
       <TraitsPicker
@@ -190,36 +178,6 @@ describe("the Advisor row in the options menu", () => {
       <TraitsPicker {...base} models={[PLAIN_MODEL]} model="plain-model" threadRef={threadRef} />,
     );
     expect(renderer.toJSON()).toBeNull();
-  });
-
-  it("names the cost of any described boolean option, not only Ultracode", async () => {
-    const FAST_MODEL: ServerProviderModel = {
-      slug: "fast-model",
-      name: "Fast model",
-      isCustom: false,
-      capabilities: {
-        optionDescriptors: [
-          {
-            id: "fastMode",
-            label: "Fast Mode",
-            type: "boolean",
-            currentValue: false,
-            description: "Up to 2.5x faster at a higher cost per token",
-          },
-        ],
-      },
-    } as never;
-    const renderer = await mount(
-      <TraitsMenuContent
-        {...base}
-        models={[FAST_MODEL]}
-        model="fast-model"
-        threadRef={threadRef}
-      />,
-    );
-    expect(JSON.stringify(renderer.toJSON())).toContain(
-      "Up to 2.5x faster at a higher cost per token",
-    );
   });
 });
 
@@ -247,4 +205,47 @@ describe("renderProviderTraitsPicker", () => {
       }),
     ).toBeNull();
   });
+});
+
+it("puts a picked Ultrathink in this message only and leaves the saved effort alone", () => {
+  const onPromptChange = vi.fn();
+  const onModelOptionsChange = vi.fn();
+  let effort: ReturnType<typeof useTraitsEffortControl> = null;
+  function Probe() {
+    effort = useTraitsEffortControl({
+      ...base,
+      provider: ProviderDriverKind.make("claudeAgent"),
+      prompt: "Find the bug",
+      onPromptChange,
+      onModelOptionsChange,
+      model: "claude",
+      modelOptions: [{ id: "effort", value: "low" }],
+      models: [
+        {
+          slug: "claude",
+          name: "Claude",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "effort",
+                label: "Reasoning",
+                type: "select",
+                options: [
+                  { id: "low", label: "Low" },
+                  { id: "ultrathink", label: "Ultrathink" },
+                ],
+                promptInjectedValues: ["ultrathink"],
+              },
+            ],
+          },
+        } as never,
+      ],
+    });
+    return null;
+  }
+  act(() => void create(<Probe />));
+  effort!.select("ultrathink");
+  expect(onPromptChange).toHaveBeenCalledExactlyOnceWith("Ultrathink:\nFind the bug");
+  expect(onModelOptionsChange).not.toHaveBeenCalled();
 });

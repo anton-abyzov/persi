@@ -32,6 +32,8 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { VerificationReader } from "./ConnectVerification.ts";
+import { CLOUD_LINKED_USER_ID } from "../cloud/config.ts";
 import * as DpopReplayStore from "./DpopReplayStore.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
@@ -39,6 +41,9 @@ import * as SessionStore from "./SessionStore.ts";
 import * as AuthHttp from "./http.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode, signPayload } from "./utils.ts";
 
+const readRenewed = Schema.decodeUnknownEffect(
+  Schema.Struct({ accessToken: Schema.String, expiresAt: Schema.String }),
+);
 const environmentId = EnvironmentId.make("destination");
 const coordinatorEnvironmentId = EnvironmentId.make("coordinator");
 const layerIdentity = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
@@ -115,6 +120,51 @@ it.layer(NodeServices.layer)("worker grant renewal", (it) => {
         }
       }).pipe(Effect.provide(layerAuth)),
   );
+
+  it.effect("rechecks independent approval on renewal, including existing credentials", () => {
+    let enabled = false;
+    let start = 0;
+    return Effect.gen(function* () {
+      start = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+      const sessions = yield* SessionStore.SessionStore;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user_fixture"));
+      const plain = yield* sessions.issue(originalInput);
+      const bound = yield* sessions.issue({
+        ...originalInput,
+        method: "dpop-access-token",
+        proofKeyThumbprint: "worker",
+      });
+      enabled = true;
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Effect.flip(sessions.renewWorkerGrant(request(plain.token)))).toMatchObject({
+        code: "grant_invalid",
+      });
+      const renewed = yield* sessions.renewWorkerGrant(request(bound.token));
+      expect((yield* sessions.verify(renewed.accessToken)).sessionId).toBe(bound.sessionId);
+      yield* TestClock.adjust("10 seconds");
+      expect(
+        yield* Effect.flip(sessions.renewWorkerGrant(request(renewed.accessToken))),
+      ).toMatchObject({ code: "grant_invalid" });
+      expect((yield* Effect.flip(sessions.verify(renewed.accessToken)))._tag).toBe(
+        "IndependentVerificationRequired",
+      );
+    }).pipe(
+      Effect.provide(layerAuth),
+      Effect.provideService(
+        VerificationReader,
+        () => async () =>
+          enabled
+            ? {
+                userId: "user_fixture",
+                issuedAt: start,
+                expiresAt: start + 10,
+                grants: [{ purpose: "worker", destination: environmentId, key: "worker" }],
+              }
+            : "off",
+      ),
+    );
+  });
 
   it.effect("renews a proof-bound grant as itself: same key, same method", () =>
     Effect.gen(function* () {
@@ -454,7 +504,6 @@ it.layer(NodeServices.layer)("worker grant renewal", (it) => {
         const now = yield* TestClock.withLive(Clock.currentTimeMillis);
         yield* TestClock.setTime(now);
         const crypto = yield* Crypto.Crypto;
-        const run = Effect.runPromiseWith(yield* Effect.context<never>());
         const context = yield* Layer.build(layerAuth);
         const auth = Context.get(context, EnvironmentAuth.EnvironmentAuth);
         const sessions = Context.get(context, SessionStore.SessionStore);
@@ -499,7 +548,7 @@ it.layer(NodeServices.layer)("worker grant renewal", (it) => {
         yield* Effect.acquireUseRelease(
           Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
           (handler) =>
-            Effect.tryPromise(async () => {
+            Effect.gen(function* () {
               const requestContext = Context.make(Crypto.Crypto, crypto).pipe(
                 Context.add(
                   DpopReplayStore.DpopReplayStore,
@@ -507,16 +556,18 @@ it.layer(NodeServices.layer)("worker grant renewal", (it) => {
                 ),
               );
               const call = (token?: string, body = request(expiredToken)) =>
-                handler.handler(
-                  new Request("http://127.0.0.1/api/auth/worker-grants/renew", {
-                    method: "POST",
-                    headers: {
-                      "content-type": "application/json",
-                      ...(token ? { authorization: `Bearer ${token}` } : {}),
-                    },
-                    body: JSON.stringify(body),
-                  }),
-                  requestContext,
+                Effect.tryPromise(() =>
+                  handler.handler(
+                    new Request("http://127.0.0.1/api/auth/worker-grants/renew", {
+                      method: "POST",
+                      headers: {
+                        "content-type": "application/json",
+                        ...(token ? { authorization: `Bearer ${token}` } : {}),
+                      },
+                      body: JSON.stringify(body),
+                    }),
+                    requestContext,
+                  ),
                 );
               for (const token of [
                 undefined,
@@ -525,38 +576,44 @@ it.layer(NodeServices.layer)("worker grant renewal", (it) => {
                 revokedManagement.token,
                 original.token,
               ]) {
-                const response = await call(token);
+                const response = yield* call(token);
                 expect(response.status).toBe(401);
-                expect(await response.json()).toMatchObject({ code: "auth_invalid" });
+                expect(yield* Effect.promise(() => response.json())).toMatchObject({
+                  code: "auth_invalid",
+                });
               }
               for (const credential of restricted) {
-                const response = await call(credential.token);
+                const response = yield* call(credential.token);
                 expect(response.status).toBe(403);
-                expect(await response.json()).toMatchObject({ code: "insufficient_scope" });
+                expect(yield* Effect.promise(() => response.json())).toMatchObject({
+                  code: "insufficient_scope",
+                });
               }
-              const invalid = await call(full.token, request("not-a-grant"));
+              const invalid = yield* call(full.token, request("not-a-grant"));
               expect(invalid.status).toBe(400);
-              expect(await invalid.json()).toMatchObject({ code: "grant_invalid" });
-              const success = await call(full.token);
+              expect(yield* Effect.promise(() => invalid.json())).toMatchObject({
+                code: "grant_invalid",
+              });
+              const success = yield* call(full.token);
               expect(success.status).toBe(200);
               expect(success.headers.get("cache-control")).toBe("no-store");
-              const renewed = await Schema.decodeUnknownPromise(
-                Schema.Struct({ accessToken: Schema.String, expiresAt: Schema.String }),
-              )(await success.json());
+              const renewed = yield* readRenewed(yield* Effect.promise(() => success.json()));
               expect(typeof renewed.expiresAt).toBe("string");
               expect(claimsOf(renewed.accessToken).sid).toBe(original.sessionId);
-              await run(sessions.revoke(original.sessionId));
-              const revoked = await call(full.token);
+              yield* sessions.revoke(original.sessionId);
+              const revoked = yield* call(full.token);
               expect(revoked.status).toBe(409);
-              expect(await revoked.json()).toMatchObject({ code: "grant_revoked" });
-              const missingToken = await run(
-                signClaims(expiredToken, { sid: AuthSessionId.make("missing") }).pipe(
-                  Effect.provide(context),
-                ),
-              );
-              const missing = await call(full.token, request(missingToken));
+              expect(yield* Effect.promise(() => revoked.json())).toMatchObject({
+                code: "grant_revoked",
+              });
+              const missingToken = yield* signClaims(expiredToken, {
+                sid: AuthSessionId.make("missing"),
+              }).pipe(Effect.provide(context));
+              const missing = yield* call(full.token, request(missingToken));
               expect(missing.status).toBe(409);
-              expect(await missing.json()).toMatchObject({ code: "grant_missing" });
+              expect(yield* Effect.promise(() => missing.json())).toMatchObject({
+                code: "grant_missing",
+              });
             }),
           (handler) => Effect.promise(() => handler.dispose()),
         );

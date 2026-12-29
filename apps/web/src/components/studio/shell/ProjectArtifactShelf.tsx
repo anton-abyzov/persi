@@ -68,6 +68,8 @@ import {
   type ProjectArtifactKind,
 } from "../../../studio/projectArtifacts";
 import { useProjectFileReader } from "../../files/projectFilesQueryState";
+import { useTx } from "../../../i18n";
+import { canInstallPageAsApp, installPageAsApp } from "../../artifactApps/InstallAsAppButton";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../../ui/menu";
 import { useNewSheetEntry } from "../../office/newSheetEntry";
 import { useNewFormEntry } from "../../office/form/newFormEntry";
@@ -489,6 +491,8 @@ export function canOpenArtifact(artifact: ProjectArtifact): boolean {
   if (artifact.app)
     return typeof window !== "undefined" && Boolean(window.desktopBridge?.installArtifactApp);
   if (artifact.design) return artifact.design.ref.owner.kind === "project";
+  // A report opens beside its thread.
+  if (artifact.report) return true;
   return artifact.path !== null || (artifact.url !== null && isWebUrl(artifact.url));
 }
 
@@ -504,6 +508,7 @@ export function ArtifactMenu(props: {
   readonly className?: string | undefined;
 }) {
   const { artifact } = props;
+  const tx = useTx();
   const { copyToClipboard } = useCopyToClipboard();
   const copyValue =
     artifact.url ??
@@ -536,6 +541,12 @@ export function ArtifactMenu(props: {
         ) : null}
         {props.onShowInLibrary ? (
           <MenuItem onClick={props.onShowInLibrary}>Show in Artifacts</MenuItem>
+        ) : null}
+        {/* Reports only: whiteboards, sheets and designs open in the app's own editors. */}
+        {artifact.report && canInstallPageAsApp() ? (
+          <MenuItem onClick={() => void installPageAsApp(artifact.report!, tx)}>
+            <AppWindowIcon aria-hidden className="size-4" /> {tx("Install as app")}
+          </MenuItem>
         ) : null}
         {props.extraItems}
         {copyValue ? (
@@ -605,11 +616,19 @@ export function ProjectArtifactShelf(props: {
   readonly onCreated?: (() => void) | undefined;
   /** The project, when its Design studio works on this machine: New then offers Design, Slides and Design system. */
   readonly designProject?: DesignEntryProject | undefined;
+  /** The project, so a file opened from the shelf can be linked to (1728). */
+  readonly projectId?: string | undefined;
 }) {
   // The shelf holds what a person would open; logs, code and data stay in View all.
   const artifacts = shelfArtifacts(props.artifacts);
   const shown = artifacts.slice(0, ARTIFACT_SHELF_LIMIT);
-  const opener = useArtifactOpener(props.environmentId, props.workspaceRoot);
+  const opener = useArtifactOpener(
+    props.environmentId,
+    props.workspaceRoot,
+    undefined,
+    props.projectId,
+    props.onOpenThread,
+  );
   const rowRef = useRef<HTMLUListElement>(null);
   const [open, setOpen] = useLocalStorage<boolean, boolean>(
     SHELF_OPEN_STORAGE_KEY,
@@ -651,8 +670,9 @@ export function ProjectArtifactShelf(props: {
   // Only logs or data: the shelf stays, with View all, so they are one click away.
   const scroll = (direction: 1 | -1) =>
     rowRef.current?.scrollBy({ left: direction * 360, behavior: "smooth" });
+  // A preview of the Artifacts tab, so no count of its own: View all and the tab carry it.
   return (
-    <section className="sws-artifact-shelf" aria-label="Artifacts">
+    <section className="sws-artifact-shelf" aria-label="Latest artifacts">
       <header className="sws-artifact-shelf-head">
         <h3>
           <button
@@ -662,8 +682,7 @@ export function ProjectArtifactShelf(props: {
             aria-controls="sws-artifact-row"
             onClick={() => setOpen(!open)}
           >
-            Artifacts
-            <span className="sws-artifact-shelf-count">{artifacts.length}</span>
+            Latest
             <ChevronDownIcon aria-hidden className="sws-artifact-shelf-chevron" />
           </button>
         </h3>
@@ -749,13 +768,17 @@ export function ArtifactCard(props: {
   readonly onShowInLibrary?: (() => void) | undefined;
   /** Menu items only some artifacts have, such as a design's Copy to Playground. */
   readonly extraItems?: ReactNode;
+  readonly selection?: ReactNode;
   /** Hundreds of cards: one far from the view keeps its size and name, and nothing else. */
   readonly windowed?: boolean | undefined;
 }) {
   const { artifact, windowed = false } = props;
   const openable = canOpenArtifact(artifact);
   const title = useArtifactCardTitle(artifact, props.environmentId, props.workspaceRoot);
-  const description = [artifact.path ?? artifact.url, artifact.thread?.title]
+  const description = [
+    artifact.path ?? artifact.url,
+    artifact.thread?.title ?? artifact.otherProject?.title,
+  ]
     .filter(Boolean)
     .join(" · ");
   const ref = useRef<HTMLLIElement>(null);
@@ -779,6 +802,7 @@ export function ArtifactCard(props: {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
       }}
     >
+      {props.selection}
       <button
         type="button"
         className="sws-artifact-open"
@@ -807,6 +831,16 @@ export function ArtifactCard(props: {
             <span className="sws-artifact-title" title={title}>
               {title}
             </span>
+            {artifact.otherProject ? (
+              // Another project's file, as the List view names it.
+              <span
+                className="sws-artifact-age sws-artifact-project"
+                data-artifact-project
+                title={artifact.otherProject.title}
+              >
+                {artifact.otherProject.title}
+              </span>
+            ) : null}
             <span className="sws-artifact-age">
               {artifact.missing ? "Missing" : artifactAge(artifact.updatedAt, props.now)}
             </span>

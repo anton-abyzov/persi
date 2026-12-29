@@ -1,7 +1,7 @@
 /**
- * "Its app sees this machine": app connections live in each app, so the other
- * machine's app opens a one-time link made here. Shown in a machine card's
- * Connection details.
+ * "Let its app open this machine": app connections live in each app, so the other
+ * machine's app opens a one-time link made here. Shown under Set up and repair on
+ * the card of a machine that is not on this window's Persi account.
  *
  * @module ConnectBothWays
  */
@@ -16,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
+import { actionError, beginMachineAction, useMachineAction } from "./machineAction";
 import { useTx } from "../../i18n";
 import { renderRich } from "../../i18n/rich";
 import { isElectron } from "../../env";
@@ -74,9 +75,11 @@ export interface CreatedLink {
  */
 export function ConnectBothWays({
   row,
+  hereLabel,
   primaryEnvironmentId,
 }: {
   row: MachineRowModel;
+  hereLabel: string;
   primaryEnvironmentId: EnvironmentId;
 }) {
   // The address the other machine's server already uses for this one, if it lists it.
@@ -85,7 +88,9 @@ export function ConnectBothWays({
   const advertised = useDesktopAdvertisedEndpoints();
   const canCreate = useEnvironmentScope(primaryEnvironmentId, AuthAccessWriteScope);
   const nickname = useMachineNickname(row.environmentId, row.label);
-  const [creating, setCreating] = useState(false);
+  const key = JSON.stringify(["link", primaryEnvironmentId, row.environmentId]);
+  const creating = !!useMachineAction(key);
+  const tx = useTx();
   const [created, setCreated] = useState<CreatedLink | null>(null);
 
   async function create() {
@@ -93,8 +98,18 @@ export function ConnectBothWays({
     const scopes = AuthStandardClientScopes.filter((scope) =>
       readEnvironmentScope(primaryEnvironmentId, scope),
     );
-    if (scopes.length === 0) return;
-    setCreating(true);
+    if (scopes.length === 0) {
+      toastManager.add({
+        type: "error",
+        title: tx("Changing this needs Manage access on this machine."),
+      });
+      return;
+    }
+    const operation = beginMachineAction(key, "link");
+    if (!operation) return;
+    operation.watch((message) =>
+      toastManager.add({ type: "error", title: nickname, description: message }),
+    );
     try {
       const result = await createServerPairingCredential({
         label: `App on ${nickname}`,
@@ -121,17 +136,18 @@ export function ConnectBothWays({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not create a pairing link",
-          description: failure instanceof Error ? failure.message : "Try again in a moment.",
+          title: "Could not create a connection link",
+          description: actionError(failure),
         }),
       );
     } finally {
-      setCreating(false);
+      operation.finish();
     }
   }
 
   return (
     <ConnectBothWaysView
+      hereLabel={hereLabel}
       machineLabel={nickname}
       canCreate={canCreate}
       creating={creating}
@@ -159,6 +175,7 @@ async function copyText(value: string, what: string) {
 }
 
 export function ConnectBothWaysView({
+  hereLabel = "this machine",
   machineLabel,
   canCreate,
   creating,
@@ -168,6 +185,7 @@ export function ConnectBothWaysView({
   onDone,
 }: {
   machineLabel: string;
+  hereLabel?: string;
   canCreate: boolean;
   creating: boolean;
   created: CreatedLink | null;
@@ -178,8 +196,10 @@ export function ConnectBothWaysView({
   const tx = useTx();
   return (
     <DetailLine
-      label={tx("Its app sees this machine")}
-      help="Whether the SpecWithCode app on that machine can open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where."
+      label={tx("Optional app connection")}
+      help={tx(
+        "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.",
+      )}
     >
       {teamRulesLock !== null ? (
         <TeamRulesLockNote lock={teamRulesLock} />
@@ -187,8 +207,8 @@ export function ConnectBothWaysView({
         <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs text-muted-foreground">
             {tx(
-              "No. To open this machine's projects from {machineLabel}, make a one-time link here and open it there.",
-              { machineLabel },
+              "This link lets Persi on {from} open {to}. Depending on your permissions, that includes chats, terminals, files, settings and sign-ins. Agent access is unchanged.",
+              { from: machineLabel, to: hereLabel },
             )}
           </p>
           <Button
@@ -201,7 +221,7 @@ export function ConnectBothWaysView({
             {creating
               ? tx("Creating…")
               : canCreate
-                ? tx("Make pairing link")
+                ? tx("Make connection link")
                 : tx("Manage access required")}
           </Button>
         </div>
@@ -210,14 +230,15 @@ export function ConnectBothWaysView({
           <p className="text-xs text-foreground/80">
             {created.link
               ? connectBothWaysInstruction(machineLabel)
-              : `On ${machineLabel}, open Settings > Machines > Advanced > Saved connections > Add connection > Remote link, enter this machine's private address and this pairing code.`}
+              : `On ${machineLabel}, open Settings > Machines > Advanced > Saved connections > Add connection > Remote link, enter this machine's private address and this connection code.`}
           </p>
           <div className="flex min-w-0 gap-2">
             <Input
               readOnly
-              size="sm"
-              className="min-w-0 flex-1 font-mono text-xs"
-              aria-label={created.link ? tx("Pairing link") : tx("Pairing code")}
+              size="compact"
+              font="mono"
+              className="min-w-0 flex-1"
+              aria-label={created.link ? tx("Connection link") : tx("Connection code")}
               value={created.link ?? created.code}
               onFocus={(event) => event.currentTarget.select()}
             />
@@ -225,7 +246,10 @@ export function ConnectBothWaysView({
               size="xs"
               variant="outline"
               onClick={() =>
-                void copyText(created.link ?? created.code, created.link ? "Link" : "Pairing code")
+                void copyText(
+                  created.link ?? created.code,
+                  created.link ? "Connection link" : "Connection code",
+                )
               }
             >
               {tx("Copy")}
@@ -237,7 +261,7 @@ export function ConnectBothWaysView({
           <p className="text-xs text-muted-foreground">
             {renderRich(
               tx(
-                "Works once, until {expiresAt}. Paste it only into SpecWithCode on {machineLabel}, not into a chat.",
+                "Works once, until {expiresAt}. Paste it only into Persi on {machineLabel}, not into a chat.",
               ),
               { expiresAt: created.expiresAt, machineLabel: machineLabel },
             )}

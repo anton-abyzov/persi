@@ -37,7 +37,16 @@ export const PersistedServerRuntimeState = Schema.Struct({
    * Missing on records written by older servers.
    */
   serverVersion: Schema.optional(Schema.String),
+  /**
+   * The account-homes support of this build (2005): 1 publishes and reads the other homes'
+   * live paths and leaves their marked processes alone. Missing on older servers, which the
+   * desktop app must not run next to an extra account.
+   */
+  accountHomes: Schema.optional(Schema.Int),
 });
+
+/** What `accountHomes` this build writes. */
+export const ACCOUNT_HOMES_SUPPORT = 1;
 export type PersistedServerRuntimeState = typeof PersistedServerRuntimeState.Type;
 
 export class ServerRuntimeStateError extends Schema.TaggedError<ServerRuntimeStateError>()(
@@ -81,6 +90,7 @@ export const makePersistedServerRuntimeState = (input: {
     startedAt: DateTime.formatIso(now),
     ...(input.serviceManaged ? { serviceManaged: true } : {}),
     serverVersion: packageJson.version,
+    accountHomes: ACCOUNT_HOMES_SUPPORT,
   }));
 
 export const persistServerRuntimeState = (input: {

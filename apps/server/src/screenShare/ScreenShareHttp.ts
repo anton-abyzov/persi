@@ -16,12 +16,19 @@
  *   sign-in here can be copied, and a copy must not be able to use up the
  *   device's opens, hold the one session or reach the app.
  *
+ * 2018: on a Linux machine whose screen service was turned on, the host socket
+ * also takes that service, with no session at all: over loopback only, and
+ * only once it signed a fresh nonce with the key whose public half root put on
+ * this machine (`systemHostKey.ts`). That standing exists on this one socket.
+ * It is asked for again every few minutes and ends when the file changes.
+ *
  * Neither socket has a scope of its own on purpose: a scope says what a
  * session may do, never who it is. The decision is read from the whole session.
  */
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import {
   AuthOrchestrationReadScope,
+  SCREEN_SHARE_CLOSE_ENDED,
   SCREEN_SHARE_CLOSE_REFUSED,
   SCREEN_SHARE_HOST_HELLO_MS,
   SCREEN_SHARE_HOST_PATH,
@@ -33,20 +40,33 @@ import {
   SCREEN_SHARE_ASK_SETUP_PATH,
   SCREEN_SHARE_READINESS_PATH,
   SCREEN_SHARE_WIRE,
+  SCREEN_SHARE_ACCESS_PATH,
+  SCREEN_SHARE_TAKE_BACK_PATH,
+  ScreenShareTakeBackRequest,
+  type ScreenShareAccess,
+  type ScreenShareAccessDevice,
   type ScreenShareAskSetupResult,
+  type ScreenShareHostInbound,
   type ScreenShareMachineReadiness,
+  type ScreenShareReadinessReason,
   type ScreenShareViewerDevice,
   type ScreenShareViewerProve,
 } from "@specweave-studio/contracts";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { screenShareKnockHolds } from "@specweave-studio/shared/screenShareChannel";
+import { verifySystemHostProof } from "@specweave-studio/shared/systemHostProof";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - one unpredictable nonce per viewer socket.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as ByteSize from "effect/ByteSize";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as Socket from "effect/socket/Socket";
 
 import { DESKTOP_OWNER_VERIFIER_SECRET } from "../auth/deviceApprover.ts";
@@ -55,10 +75,14 @@ import { authenticateMediaRequest, serveSocketUntilSessionEnds } from "../auth/h
 import {
   approvedNameFrom,
   isOwnApp,
+  isSystemHostRequest,
   ownAppStanding,
   ownAppStandingHolds,
   personDeviceOf,
+  SYSTEM_HOST_PROOF_MS,
+  systemHostStandingHolds,
   type OwnAppStanding,
+  type SystemHostStanding,
 } from "../auth/personDevice.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -66,6 +90,17 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ConnectDeviceTrust from "../fleet/ConnectDeviceTrust.ts";
 import { makeLinkedMachineResolver, type LinkedMachine } from "../fleet/linkedMachineNames.ts";
 import { ScreenShareRelay, type ScreenSharePeer } from "./ScreenShareRelay.ts";
+import {
+  SCREEN_SHARE_TAKE_BACKS_FILE,
+  ScreenShareTakeBacks,
+  takeBacksFile,
+} from "./ScreenShareTakeBacks.ts";
+import {
+  SYSTEM_HOST_CHALLENGE_MS,
+  SystemHostChallenge,
+  systemHostMessageOf,
+} from "./systemHostHandshake.ts";
+import { makeSystemHostKeyReader, type SystemHostKey } from "./systemHostKey.ts";
 
 const forbidden = HttpServerResponse.text("Forbidden", { status: 403 });
 const notFound = HttpServerResponse.text("Not Found", { status: 404 });
@@ -133,11 +168,25 @@ export const screenShareSocketRefusal = (input: {
 
 /** How often a host's standing is looked at again while a device is viewing. */
 const HOST_RECHECK_MS = 60_000;
+/** Close code for a sign-in that ended while the device is still approved, as every socket's. */
+const SESSION_ENDED_CLOSE_CODE = 4401;
+/** How long a socket that did not answer the close frame is given before it is cut. */
+const CLOSE_GRACE_MS = 1_000;
+
+/** How often the key file is read again while a screen service is attached (2018). */
+const SYSTEM_KEY_RECHECK_MS = 5_000;
+/** Sockets that may be asked for a signature at once; one too many drops the oldest. */
+const MAX_UNPROVEN_SYSTEM_HOSTS = 8;
+/** All that a service sends before it is accepted fits many times over. */
+const MAX_UNPROVEN_BYTES = 4096;
 
 /** The longest knock worth reading: a signed line with the device's public key in it. */
 const MAX_KNOCK_BYTES = 2048;
 
 const proveText = (prove: ScreenShareViewerProve): string => JSON.stringify(prove);
+
+const challengeText = (nonce: string): string =>
+  JSON.stringify({ t: "challenge", nonce } satisfies ScreenShareHostInbound);
 
 /** The signed answer in a viewer's first message, or null for anything else. */
 const knockOf = (chunk: string | Uint8Array): string | null => {
@@ -146,25 +195,38 @@ const knockOf = (chunk: string | Uint8Array): string | null => {
   return Buffer.from(chunk.subarray(1)).toString("latin1");
 };
 
+type HostStanding = OwnAppStanding | SystemHostStanding;
+
 interface Services {
-  readonly relay: ScreenShareRelay<OwnAppStanding>;
+  readonly relay: ScreenShareRelay<HostStanding>;
   readonly trust: ConnectDeviceTrust.ConnectDeviceTrustShape;
   readonly environment: ServerEnvironment.ServerEnvironment["Service"];
   readonly secrets: ServerSecretStore.ServerSecretStore["Service"];
   readonly launchSecret: string | undefined;
+  /** 2018: the key of this machine's screen service as it is now; null on anything but Linux. */
+  readonly systemKey: Effect.Effect<SystemHostKey | null>;
   /** How this machine's own records name a machine a device was linked to; null when they do not. */
   readonly machineOf: (environmentId: string) => Effect.Effect<LinkedMachine | null>;
 }
 
 /** The app's standing, read against the verifier and the clock now. */
-const hostChecks = ({ relay, secrets }: Pick<Services, "relay" | "secrets">) => {
+const hostChecks = ({
+  relay,
+  secrets,
+  systemKey,
+}: Pick<Services, "relay" | "secrets" | "systemKey">) => {
   /** Read each time: the app writes a new verifier when it starts. Unreadable means no. */
   const verifierNow = secrets.get(DESKTOP_OWNER_VERIFIER_SECRET).pipe(
     Effect.map(Option.getOrNull),
     Effect.orElseSucceed(() => null),
   );
-  const stillHolds = (standing: OwnAppStanding) =>
+  const stillHolds = (standing: HostStanding) =>
     Effect.gen(function* () {
+      if (standing.kind === "system")
+        return systemHostStandingHolds(standing, {
+          pem: (yield* systemKey)?.pem ?? null,
+          nowMs: yield* Clock.currentTimeMillis,
+        });
       return ownAppStandingHolds(standing, {
         verifier: yield* verifierNow,
         nowMs: yield* Clock.currentTimeMillis,
@@ -178,13 +240,62 @@ const hostChecks = ({ relay, secrets }: Pick<Services, "relay" | "secrets">) => 
   const dropStaleHost = Effect.gen(function* () {
     const standing = relay.hostStanding();
     if (standing === undefined || (yield* stillHolds(standing))) return;
+    // Proved again, or another host took over, while the file was read.
+    if (relay.hostStanding() !== standing) return;
     yield* Effect.logWarning("Dropped a screen sharing host whose proof no longer holds.");
     relay.dropHost("proof_stale");
   });
-  return { verifierNow, dropStaleHost };
+  return { verifierNow, stillHolds, dropStaleHost };
 };
 
-const makeHandler = ({ relay, trust, environment, secrets, launchSecret, machineOf }: Services) => {
+/** Upgrades the request, and gives the relay's end of the socket and what writes to it. */
+const openPeer = (request: HttpServerRequest.HttpServerRequest) =>
+  Effect.gen(function* () {
+    const incoming = NodeHttpServerRequest.toIncomingMessage(request);
+    // Sealed bytes do not compress, and deflate would queue outside the bound below.
+    delete incoming.headers["sec-websocket-extensions"];
+    const transport = incoming.socket;
+    const socket = yield* request.upgrade;
+    const reader = yield* socket.reader;
+    const writer = yield* socket.writer;
+    const outgoing = yield* Queue.unbounded<Outgoing>();
+    let queued = 0;
+    const offer = (item: Outgoing) => {
+      queued += outgoingBytes(item);
+      Queue.offerUnsafe(outgoing, item);
+    };
+    const peer: ScreenSharePeer = {
+      sendText: offer,
+      sendBinary: offer,
+      close: (code, reason) => offer(new Socket.CloseEvent(code, reason)),
+      bufferedBytes: () => queued + transport.writableLength,
+    };
+    const send = Effect.forever(
+      Queue.take(outgoing).pipe(
+        Effect.flatMap((item) =>
+          writer.write(item).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                queued -= outgoingBytes(item);
+              }),
+            ),
+            Effect.andThen(item instanceof Socket.CloseEvent ? Effect.interrupt : Effect.void),
+          ),
+        ),
+      ),
+    );
+    return { transport, socket, reader, writer, peer, send };
+  });
+
+const makeHandler = ({
+  relay,
+  trust,
+  environment,
+  secrets,
+  launchSecret,
+  systemKey,
+  machineOf,
+}: Services) => {
   /**
    * Viewer sockets that have not yet answered with their device's key, oldest
    * first. They hold nothing but a place here; one too many drops the oldest,
@@ -192,7 +303,7 @@ const makeHandler = ({ relay, trust, environment, secrets, launchSecret, machine
    */
   const waiting: Array<{ readonly drop: () => void }> = [];
 
-  const { verifierNow, dropStaleHost } = hostChecks({ relay, secrets });
+  const { verifierNow, stillHolds, dropStaleHost } = hostChecks({ relay, secrets, systemKey });
   /** What to keep of a proof that holds right now, or null. The proof itself is not kept. */
   const standingOf = (proof: string) =>
     Effect.gen(function* () {
@@ -204,6 +315,157 @@ const makeHandler = ({ relay, trust, environment, secrets, launchSecret, machine
       });
     });
 
+  /** Sockets asked for the screen service's signature and still without one, oldest first. */
+  const unproven: Array<{ readonly drop: () => void }> = [];
+
+  /**
+   * 2018: a socket that may be this Linux machine's screen service. It has no
+   * session, so nothing here reads one and none ends it. Until the signature
+   * verified it can only be told a nonce, for a few seconds and a few bytes.
+   */
+  const serveSystemHost = (request: HttpServerRequest.HttpServerRequest) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const environmentId = yield* environment.getEnvironmentId;
+        const { transport, reader, peer, send } = yield* openPeer(request);
+        const challenge = new SystemHostChallenge();
+        let stage: "hello" | "challenged" | "checking" | "attached" | "over" = "hello";
+        const stageNow = () => stage;
+        let challengedAtMs = 0;
+        let standing: SystemHostStanding | null = null;
+        let host: ReturnType<ScreenShareRelay<HostStanding>["attachHost"]> | null = null;
+
+        // A message is only seen whole, so the bytes of an unfinished one are counted here.
+        let heardBytes = 0;
+        const count = (bytes: Uint8Array) => {
+          heardBytes += bytes.byteLength;
+          if (heardBytes > MAX_UNPROVEN_BYTES) transport.destroy();
+        };
+        transport.on("data", count);
+
+        const refuse = (reason: string) => {
+          leave();
+          stage = "over";
+          peer.close(SCREEN_SHARE_CLOSE_REFUSED, reason);
+        };
+        const place = { drop: () => refuse("handshake_failed") };
+        const leave = () => {
+          const index = unproven.indexOf(place);
+          if (index >= 0) unproven.splice(index, 1);
+        };
+        unproven.push(place);
+        if (unproven.length > MAX_UNPROVEN_SYSTEM_HOSTS) unproven.shift()?.drop();
+
+        const ask = Effect.gen(function* () {
+          challengedAtMs = yield* Clock.currentTimeMillis;
+          peer.sendText(challengeText(challenge.issue(challengedAtMs)));
+        });
+        /** The standing `sig` gives, against the open nonce and the key file as it is now. */
+        const provedBy = (sig: string) =>
+          Effect.gen(function* () {
+            const nowMs = yield* Clock.currentTimeMillis;
+            const nonce = challenge.take(nowMs);
+            const key = nonce === null ? null : yield* systemKey;
+            return nonce !== null &&
+              key !== null &&
+              verifySystemHostProof({ publicKey: key.publicKey, nonce, environmentId, sig })
+              ? ({
+                  kind: "system",
+                  pem: key.pem,
+                  untilMs: nowMs + SYSTEM_HOST_PROOF_MS,
+                } satisfies SystemHostStanding)
+              : null;
+          });
+
+        const onChunk = (chunk: string | Uint8Array) =>
+          Effect.gen(function* () {
+            const message = systemHostMessageOf(chunk);
+            if (host !== null) {
+              if (typeof chunk !== "string") return host.binary(chunk);
+              if (message === null) return host.text(chunk);
+              if (message.t === "hello") return yield* ask;
+              const renewed = yield* provedBy(message.sig);
+              if (renewed === null) {
+                yield* Effect.logWarning(
+                  "Dropped the machine's screen service: its new proof did not hold.",
+                );
+                return host.drop("proof_stale");
+              }
+              standing = renewed;
+              return host.reprove(renewed);
+            }
+            if (stage === "hello" && message?.t === "hello") {
+              stage = "challenged";
+              return yield* ask;
+            }
+            if (stage === "over") return;
+            const proof = stage === "challenged" && message?.t === "proof" ? message : null;
+            stage = "checking";
+            const proved = proof === null ? null : yield* provedBy(proof.sig);
+            // Dropped to make room while the file was read.
+            if (stageNow() === "over") return;
+            if (proved === null) {
+              yield* Effect.logWarning(
+                "Refused a screen sharing host that did not prove it is this machine's service.",
+              );
+              return refuse("not_this_machines_service");
+            }
+            leave();
+            transport.off("data", count);
+            stage = "attached";
+            standing = proved;
+            host = relay.attachHost(peer, proved, "system");
+            yield* Effect.logInfo("This machine's screen service attached for screen sharing.");
+          });
+
+        const untilOver = Effect.gen(function* () {
+          yield* Effect.sleep(SCREEN_SHARE_HOST_HELLO_MS);
+          if (stage === "hello") refuse("no_hello");
+          if (stageNow() === "challenged") {
+            const leftMs =
+              challengedAtMs + SYSTEM_HOST_CHALLENGE_MS - (yield* Clock.currentTimeMillis);
+            yield* Effect.sleep(Math.max(0, leftMs));
+            if (stageNow() === "challenged") refuse("no_proof");
+          }
+          // The link ends when root's file changes or goes, not only when a viewer opens.
+          return yield* Effect.forever(
+            Effect.gen(function* () {
+              yield* Effect.sleep(SYSTEM_KEY_RECHECK_MS);
+              const current = standing;
+              if (host === null || current === null || (yield* stillHolds(current))) return;
+              if (standing === current) host.drop("proof_stale");
+            }),
+          );
+        });
+
+        const receive = Effect.forever(
+          reader.pull.pipe(
+            Effect.flatMap((chunks) => Effect.forEach(chunks, onChunk, { discard: true })),
+          ),
+        );
+        return yield* Effect.raceFirst(Effect.raceFirst(send, receive), untilOver).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              leave();
+              transport.off("data", count);
+              host?.closed();
+            }),
+          ),
+          Effect.ensuring(
+            // A caller that ignores the close frame does not keep the connection.
+            Effect.sleep(CLOSE_GRACE_MS).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  if (!transport.destroyed) transport.destroy();
+                }),
+              ),
+              Effect.forkDetach,
+            ),
+          ),
+        );
+      }),
+    ).pipe(Effect.orElseSucceed(() => HttpServerResponse.empty()));
+
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = HttpServerRequest.toURL(request);
@@ -211,6 +473,13 @@ const makeHandler = ({ relay, trust, environment, secrets, launchSecret, machine
       ? null
       : screenShareSocketOf(url.value.pathname, request.headers.upgrade);
     if (which === null) return notFound;
+    // Without a key file, and for everyone else, a request with no ticket is refused as ever.
+    if (
+      which === "host" &&
+      isSystemHostRequest(request, Option.isSome(url) ? url.value.search : "") &&
+      (yield* systemKey) !== null
+    )
+      return yield* serveSystemHost(request);
     const session = yield* authenticateMediaRequest(AuthOrchestrationReadScope);
 
     const asHost = which === "host";
@@ -239,46 +508,15 @@ const makeHandler = ({ relay, trust, environment, secrets, launchSecret, machine
 
     return yield* Effect.scoped(
       Effect.gen(function* () {
-        const incoming = NodeHttpServerRequest.toIncomingMessage(request);
-        // Sealed bytes do not compress, and deflate would queue outside the bound below.
-        delete incoming.headers["sec-websocket-extensions"];
-        const transport = incoming.socket;
-        const socket = yield* request.upgrade;
-        const reader = yield* socket.reader;
-        const writer = yield* socket.writer;
-        const outgoing = yield* Queue.unbounded<Outgoing>();
-        let queued = 0;
-        const offer = (item: Outgoing) => {
-          queued += outgoingBytes(item);
-          Queue.offerUnsafe(outgoing, item);
-        };
-        const peer: ScreenSharePeer = {
-          sendText: offer,
-          sendBinary: offer,
-          close: (code, reason) => offer(new Socket.CloseEvent(code, reason)),
-          bufferedBytes: () => queued + transport.writableLength,
-        };
-        const send = Effect.forever(
-          Queue.take(outgoing).pipe(
-            Effect.flatMap((item) =>
-              writer.write(item).pipe(
-                Effect.andThen(
-                  Effect.sync(() => {
-                    queued -= outgoingBytes(item);
-                  }),
-                ),
-                Effect.andThen(item instanceof Socket.CloseEvent ? Effect.interrupt : Effect.void),
-              ),
-            ),
-          ),
-        );
+        const { transport, socket, reader, writer, peer, send } = yield* openPeer(request);
 
         let onChunk: (chunk: string | Uint8Array) => Effect.Effect<void>;
         let onClosed: () => void = () => {};
+        let endForDeviceRemoved: () => number = () => SCREEN_SHARE_CLOSE_REFUSED;
         let untilOver: Effect.Effect<void> = Effect.never;
 
         if (device === null) {
-          let host: ReturnType<ScreenShareRelay<OwnAppStanding>["attachHost"]> | null = null;
+          let host: ReturnType<ScreenShareRelay<HostStanding>["attachHost"]> | null = null;
           const refuse = (reason: string) =>
             Effect.sync(() => peer.close(SCREEN_SHARE_CLOSE_REFUSED, reason));
           onChunk = (chunk) =>
@@ -300,8 +538,14 @@ const makeHandler = ({ relay, trust, environment, secrets, launchSecret, machine
               if (host !== null) return host.reprove(standing);
               // Checked again when a viewer opens: a launch proof runs out in minutes,
               // an owner proof when its file is rewritten.
+              // A screen service that no longer holds is no reason to refuse the app (2018).
+              if (relay.systemHostAttached()) yield* dropStaleHost;
               host = relay.attachHost(peer, standing);
               onClosed = host.closed;
+              if (relay.hostStanding() !== standing)
+                return yield* Effect.logInfo(
+                  "Refused this machine's app as the screen sharing host: its screen service hosts.",
+                );
               yield* Effect.logInfo("This machine's app attached for screen sharing.", {
                 kind: standing.kind,
               });
@@ -361,6 +605,7 @@ const makeHandler = ({ relay, trust, environment, secrets, launchSecret, machine
               yield* dropStaleHost;
               // The socket may have closed while the app's standing was read: then nothing opens.
               if (stageNow() !== "checking") return;
+              const sessionLeftMs = Math.max(0, expiresAtMs - (yield* Clock.currentTimeMillis));
               const { claimedLabel } = viewer;
               const opened = relay.openViewer(
                 peer,
@@ -372,8 +617,12 @@ const makeHandler = ({ relay, trust, environment, secrets, launchSecret, machine
                   shortId: viewer.shortId,
                   kind: viewer.kind,
                   ...(machine === null ? {} : { machine }),
+                  // 1958: the approved list holds a link a machine vouched for (a window of
+                  // it), named here or not. What the sign-in calls itself never sets this.
+                  ...(linked?.trim() && viewer.kind === "connect" ? { linked: true as const } : {}),
                 },
                 environmentId,
+                sessionLeftMs,
               );
               // A refused upgrade reads as a failed sign-in to ticket clients, so say it in the close.
               if ("refused" in opened) return refuse(opened.refused);
@@ -385,6 +634,17 @@ const makeHandler = ({ relay, trust, environment, secrets, launchSecret, machine
                   linked === undefined ? "unlinked" : machine === null ? "unresolved" : "linked",
               });
             });
+          endForDeviceRemoved = () => {
+            leave();
+            if (typeof stage === "object") {
+              const current = stage;
+              stage = "over";
+              current.end("device_removed");
+              return SCREEN_SHARE_CLOSE_ENDED;
+            }
+            stage = "over";
+            return SCREEN_SHARE_CLOSE_REFUSED;
+          };
           onClosed = () => {
             leave();
             if (typeof stage === "object") stage.closed();
@@ -419,6 +679,39 @@ const makeHandler = ({ relay, trust, environment, secrets, launchSecret, machine
             Effect.flatMap((chunks) => Effect.forEach(chunks, onChunk, { discard: true })),
           ),
         );
+        if (device !== null && "device" in device) {
+          // A viewer's sign-in ends like any socket's (revoked, replaced, expired, or its
+          // device refused, which the sign-in watch checks every 5 seconds). When it ends
+          // because the device left the approved list, both ends hear "device_removed",
+          // not "signed out" (1490 AC-11, AC-12).
+          const viewerKey = device.device.key;
+          const auth = yield* EnvironmentAuth.EnvironmentAuth;
+          const sessionEnded = yield* auth.watchSessionEnd(session);
+          const closeNow = (code: number, reason: string) =>
+            Effect.gen(function* () {
+              yield* writer.write(new Socket.CloseEvent(code, reason)).pipe(Effect.ignore);
+              yield* Effect.sleep(CLOSE_GRACE_MS).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    if (!transport.destroyed) transport.destroy();
+                  }),
+                ),
+                Effect.forkDetach,
+              );
+            });
+          yield* Effect.raceFirst(
+            Effect.raceFirst(Effect.raceFirst(send, receive), untilOver),
+            sessionEnded.pipe(
+              Effect.andThen(trust.isApproved(viewerKey)),
+              Effect.flatMap((approved) =>
+                approved
+                  ? closeNow(SESSION_ENDED_CLOSE_CODE, "Session ended")
+                  : closeNow(endForDeviceRemoved(), "device_removed"),
+              ),
+            ),
+          ).pipe(Effect.ensuring(Effect.sync(() => onClosed())));
+          return HttpServerResponse.empty();
+        }
         yield* serveSocketUntilSessionEnds(
           socket,
           session,
@@ -432,17 +725,61 @@ const makeHandler = ({ relay, trust, environment, secrets, launchSecret, machine
 
 const NO_STORE = { "cache-control": "no-store" } as const;
 
+const decodeTakeBack = Schema.decodeUnknownOption(
+  Schema.fromJsonString(ScreenShareTakeBackRequest),
+);
+/** A take-back names one device and nothing else. */
+const MAX_TAKE_BACK_BYTES = 1024;
+/** Past this the reader drops the connection; up to it, a body that is too large gets its answer. */
+const MAX_READ_BYTES = 64 * 1024;
+
+/** What a request asks for, or null when its body is too large or is anything else. */
+const readTakeBack = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const text = yield* request.text.pipe(
+    Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_READ_BYTES)),
+    Effect.option,
+  );
+  if (Option.isNone(text) || text.value.length > MAX_TAKE_BACK_BYTES) return null;
+  return Option.getOrNull(decodeTakeBack(text.value));
+});
+
+/** 2101: the approved devices that could hold a permission here, when the host does not say which do. */
+const approvedDevices = (trust: ConnectDeviceTrust.ConnectDeviceTrustShape) =>
+  trust.snapshot.pipe(
+    Effect.map((snapshot) =>
+      snapshot.devices.flatMap(({ key, label }): ReadonlyArray<ScreenShareAccessDevice> =>
+        key.startsWith("jkt:")
+          ? [
+              {
+                thumbprint: key.slice("jkt:".length),
+                label: label.slice(0, 512),
+                shortId: ConnectDeviceTrust.deviceShortIdOfKey(key),
+              },
+            ]
+          : [],
+      ),
+    ),
+    Effect.orElseSucceed((): ReadonlyArray<ScreenShareAccessDevice> => []),
+  );
+
 /**
  * 1519: readiness and the setup ask, for a person's approved device only
  * (`personDeviceOf`), as the view socket: agents, worker grants, management
  * keys and the local command line are refused. Neither opens anything or
  * reaches the screen; the ask only puts a notice up at the machine.
+ *
+ * 2101: so are the list of devices with access and taking one's access back. They only show and
+ * narrow what a person at the machine allowed.
  */
 const makeSetupHandler = (
   /** The registered route, for refusal lines: never anything taken from the request. */
   route: string,
-  services: Pick<Services, "relay" | "trust" | "secrets">,
-  act: (device: ScreenShareViewerDevice) => unknown,
+  services: Pick<Services, "relay" | "trust" | "secrets" | "systemKey">,
+  /** What to answer. Null: the request does not read. */
+  act: (
+    device: ScreenShareViewerDevice,
+  ) => Effect.Effect<unknown, never, HttpServerRequest.HttpServerRequest>,
 ) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
@@ -467,13 +804,14 @@ const makeSetupHandler = (
     const { device } = caller;
     // An app whose proof no longer holds is not this machine's app: it is told nothing.
     yield* hostChecks(services).dropStaleHost;
-    const body = act({
+    const body = yield* act({
       thumbprint: device.thumbprint,
       label: device.label,
       ...(device.claimedLabel === undefined ? {} : { claimedLabel: device.claimedLabel }),
       shortId: device.shortId,
       kind: device.kind,
     });
+    if (body === null) return HttpServerResponse.text("Bad Request", { status: 400 });
     return HttpServerResponse.jsonUnsafe(body, { headers: NO_STORE });
   }).pipe(
     Effect.catchCause(() =>
@@ -490,7 +828,73 @@ export const routeLayer = HttpRouter.use((router) =>
     const environment = yield* ServerEnvironment.ServerEnvironment;
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const config = yield* ServerConfig.ServerConfig;
-    const relay = new ScreenShareRelay<OwnAppStanding>();
+    const platform = yield* HostProcessPlatform;
+    const systemKey = yield* makeSystemHostKeyReader;
+    const path = yield* Path.Path;
+    const takeBacks = new ScreenShareTakeBacks(
+      takeBacksFile(path.join(config.stateDir, SCREEN_SHARE_TAKE_BACKS_FILE)),
+    );
+    if (!takeBacks.healthy)
+      yield* Effect.logWarning(
+        "The list of screen access taken back from a distance did not read. No device can view this machine until sharing is turned off and on again there.",
+      );
+    const relay = new ScreenShareRelay<HostStanding>({ takeBacks });
+    const setupServices = { relay, trust, secrets, systemKey };
+    /** 2018: a Linux machine with no host attached says so itself, and whether its service is on. */
+    const readiness = Effect.fnUntraced(function* (device: ScreenShareViewerDevice) {
+      // 2081: with the calling device's own ask, and nobody else's.
+      const answer: ScreenShareMachineReadiness = relay.readiness(device.thumbprint);
+      if (platform !== "linux" || answer.app === "attached") return answer;
+      return {
+        ...answer,
+        platform: "linux",
+        ...((yield* systemKey) === null
+          ? { reason: "service_off" satisfies ScreenShareReadinessReason }
+          : {}),
+      };
+    });
+    /** 2101: the host's own list. Without it, the approved devices, so one can still be refused. */
+    const access = Effect.gen(function* () {
+      const listed = yield* Effect.promise(() => relay.access());
+      const devices = new Map(
+        (typeof listed === "string" ? yield* approvedDevices(trust) : listed).map(
+          (device) => [device.thumbprint, device] as const,
+        ),
+      );
+      for (const { thumbprint, label, shortId } of relay.waitingTakeBacks())
+        devices.set(thumbprint, {
+          ...(devices.get(thumbprint) ?? { thumbprint, label, shortId }),
+          waiting: true,
+        });
+      return {
+        state: typeof listed === "string" ? listed : "listed",
+        devices: [...devices.values()],
+      } satisfies ScreenShareAccess;
+    });
+    /** 2101: one device's access, all of it. The caller may name its own. */
+    const takeBack = Effect.fnUntraced(function* (by: ScreenShareViewerDevice) {
+      const asked = yield* readTakeBack;
+      if (asked === null) return null;
+      const key = `jkt:${asked.thumbprint}`;
+      const known = (yield* approvedDevices(trust)).find(
+        (device) => device.thumbprint === asked.thumbprint,
+      );
+      const shortId = ConnectDeviceTrust.deviceShortIdOfKey(key);
+      const result = yield* Effect.promise(() =>
+        relay.takeBack({
+          thumbprint: asked.thumbprint,
+          label: known?.label ?? `Device ${shortId}`,
+          shortId,
+          by: { label: by.label.slice(0, 512), shortId: by.shortId },
+        }),
+      );
+      yield* Effect.logInfo("A device's screen access was taken back from another device.", {
+        device: shortId,
+        by: by.shortId,
+        ...result,
+      });
+      return result;
+    });
     const machines = yield* makeLinkedMachineResolver;
     yield* router.add(
       "GET",
@@ -501,26 +905,35 @@ export const routeLayer = HttpRouter.use((router) =>
         environment,
         secrets,
         launchSecret: config.desktopBootstrapSecret,
+        systemKey,
         machineOf: machines.resolve,
       }),
     );
     yield* router.add(
       "POST",
       SCREEN_SHARE_READINESS_PATH,
-      makeSetupHandler(
-        SCREEN_SHARE_READINESS_PATH,
-        { relay, trust, secrets },
-        (): ScreenShareMachineReadiness => relay.readiness(),
-      ),
+      makeSetupHandler(SCREEN_SHARE_READINESS_PATH, setupServices, readiness),
     );
     yield* router.add(
       "POST",
       SCREEN_SHARE_ASK_SETUP_PATH,
       makeSetupHandler(
         SCREEN_SHARE_ASK_SETUP_PATH,
-        { relay, trust, secrets },
-        (device): ScreenShareAskSetupResult => relay.askSetup(device),
+        setupServices,
+        (device): Effect.Effect<ScreenShareAskSetupResult> =>
+          // 2081: waits for the app's answer, at most `SCREEN_SHARE_ASK_SETUP_ACK_MS`.
+          Effect.promise(() => relay.askSetup(device)),
       ),
+    );
+    yield* router.add(
+      "POST",
+      SCREEN_SHARE_ACCESS_PATH,
+      makeSetupHandler(SCREEN_SHARE_ACCESS_PATH, setupServices, () => access),
+    );
+    yield* router.add(
+      "POST",
+      SCREEN_SHARE_TAKE_BACK_PATH,
+      makeSetupHandler(SCREEN_SHARE_TAKE_BACK_PATH, setupServices, takeBack),
     );
   }),
 );

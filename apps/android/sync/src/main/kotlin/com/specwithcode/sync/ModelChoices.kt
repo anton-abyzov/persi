@@ -97,6 +97,10 @@ data class ModelChoice(
             return if (rest.any { it.isLetter() }) rest else model
         }
 
+        /** Models a coordinator may run on: [available], without models that cannot call tools. An omitted flag is allowed. */
+        fun coordinators(providers: List<ServerProviderSummary>): List<ModelChoice> =
+            available(providers.map { provider -> provider.copy(models = provider.models.filter { it.toolCalls != false }) })
+
         /**
          * The models a thread may switch to: every model of each provider on its machine that is
          * enabled, installed and ready, plus the thread's own model even when its provider is not

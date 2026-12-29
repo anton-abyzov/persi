@@ -197,6 +197,76 @@ it.live("names the source by its machine nickname, else its host label", () =>
   }),
 );
 
+it.live("marks the offer of an untrusted checkout, and only that one", () =>
+  Effect.gen(function* () {
+    const offerFor = (trustCheckoutSettings: boolean | undefined) => {
+      const h = makeHarness({ workspaceRoot: sourceFolder(), endpoints: tailnet });
+      const current = h.projects.get(projectId)!;
+      if (trustCheckoutSettings !== undefined)
+        h.projects.set(projectId, {
+          ...current,
+          workspaceSettings: { ...current.workspaceSettings!, trustCheckoutSettings },
+        });
+      return Effect.gen(function* () {
+        const service = yield* MachineHandoff.MachineHandoff;
+        const offered = yield* service.copyOffer({
+          projectId,
+          operationId: id,
+          mode: "copy-only",
+          destinationEnvironmentId: other,
+        });
+        yield* scanned(service); // The source scan must settle before its private store closes.
+        // The source's record holds it too, for its answer to the destination's hello.
+        const store = yield* MachineHandoffStore.MachineHandoffStore;
+        const source = JSON.parse(
+          NodeFS.readFileSync(
+            NodePath.join(store.root, "folder-sources", id, "operation.json"),
+            "utf8",
+          ),
+        ) as { untrustedCheckout?: boolean };
+        return { offered, source };
+      }).pipe(Effect.provide(h.layer));
+    };
+    const untrusted = yield* offerFor(false);
+    expect(untrusted.offered.untrustedCheckout).toBe(true);
+    expect(untrusted.source.untrustedCheckout).toBe(true);
+    // Trusted and unset projects offer exactly what they did before.
+    for (const trust of [true, undefined]) {
+      const kept = yield* offerFor(trust);
+      expect("untrustedCheckout" in kept.offered).toBe(false);
+      expect("untrustedCheckout" in kept.source).toBe(false);
+    }
+  }),
+);
+
+it.live("marks the offer of a folder an untrusted project holds", () =>
+  Effect.gen(function* () {
+    const folder = sourceFolder();
+    const h = makeHarness({ workspaceRoot: NodePath.join(folder, "sub"), endpoints: tailnet });
+    NodeFS.mkdirSync(NodePath.join(folder, "sub"));
+    const current = h.projects.get(projectId)!;
+    // The project's own mark is unset; the clone around it is untrusted.
+    h.projects.set("outer" as never, {
+      ...current,
+      id: "outer" as never,
+      workspaceRoot: folder,
+      workspaceSettings: { ...current.workspaceSettings!, trustCheckoutSettings: false },
+    });
+    const offered = yield* Effect.gen(function* () {
+      const service = yield* MachineHandoff.MachineHandoff;
+      const result = yield* service.copyOffer({
+        projectId,
+        operationId: id,
+        mode: "copy-only",
+        destinationEnvironmentId: other,
+      });
+      yield* scanned(service);
+      return result;
+    }).pipe(Effect.provide(h.layer));
+    expect(offered.untrustedCheckout).toBe(true);
+  }),
+);
+
 it.live("offers a moving copy while work runs but defers coordinator transfer", () => {
   const h = makeHarness({ workspaceRoot: sourceFolder(), endpoints: tailnet, busy: true });
   return Effect.gen(function* () {

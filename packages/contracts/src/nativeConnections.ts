@@ -14,6 +14,8 @@ export const NativeConnection = Schema.Struct({
   provider: NativeConnectionProvider,
   sourceId: Schema.String,
   scope: Schema.Literals(["user", "project", "local"]),
+  /** Opaque web endpoint match within one machine process. Never a URL. */
+  endpointId: Schema.optionalKey(Schema.String),
   transport: Schema.Literals(["stdio", "http", "sse", "unknown"]),
   state: Schema.Literals(["configured", "disabled", "invalid"]),
   shadowed: Schema.Boolean,
@@ -25,7 +27,7 @@ export const NativeConnection = Schema.Struct({
   plugin: Schema.optionalKey(Schema.String),
   /** Outside project context: the private project (folder name) that declares it. */
   project: Schema.optionalKey(Schema.String),
-  /** Turned off by SpecWithCode: the tool has no off switch, so its entry is kept aside. */
+  /** Turned off by Persi: the tool has no off switch, so its entry is kept aside. */
   parked: Schema.optionalKey(Schema.Boolean),
 });
 export type NativeConnection = typeof NativeConnection.Type;
@@ -40,8 +42,13 @@ export const NativeOtherTool = Schema.Literals([
 ]);
 export type NativeOtherTool = typeof NativeOtherTool.Type;
 export const NativeOtherToolConnection = Schema.Struct({
+  /** The CLI switch is independent of Persi's parked entries and sign-in failures. */
+  copilotDisabled: Schema.optionalKey(Schema.Boolean),
+  geminiTrust: Schema.optionalKey(Schema.Literals(["untrusted", "conditional"])),
   id: Schema.String,
   name: Schema.String,
+  /** Opaque web endpoint match within one machine process. Never a URL. */
+  endpointId: Schema.optionalKey(Schema.String),
   transport: Schema.Literals(["stdio", "http", "sse", "unknown"]),
   state: Schema.Literals(["configured", "disabled", "invalid"]),
   parked: Schema.optionalKey(Schema.Boolean),
@@ -89,7 +96,7 @@ export type NativeTool = typeof NativeTool.Type;
 /** How a server is reached: a web address, or a program the tool starts on its machine. */
 export type NativeServerKind = "http" | "stdio";
 /**
- * Whether SpecWithCode can write a server of this kind into a tool's
+ * Whether Persi can write a server of this kind into a tool's
  * configuration. The writer (`toolEntry`) follows the same rule, and a test
  * holds the two together, so a tool is never offered for a kind it refuses.
  */
@@ -105,7 +112,7 @@ export const NativePlugin = Schema.Struct({
   overridden: Schema.optionalKey(Schema.Boolean),
   /** Installed by the user's ChatGPT account: Codex loads it whatever config.toml says. */
   account: Schema.optionalKey(Schema.Boolean),
-  /** False when nothing SpecWithCode writes would change it, such as an account plugin without skills. */
+  /** False when nothing Persi writes would change it, such as an account plugin without skills. */
   switchable: Schema.optionalKey(Schema.Boolean),
 });
 export type NativePlugin = typeof NativePlugin.Type;
@@ -116,8 +123,12 @@ export const NativeConnectionChangeFile = Schema.Struct({
   lines: Schema.Array(Schema.String),
 });
 export const NativeConnectionChange = Schema.Struct({
+  copilotDisabled: Schema.optionalKey(Schema.Boolean),
+  geminiTrust: Schema.optionalKey(Schema.Literals(["untrusted", "conditional"])),
   /** Pass to `undo`; absent on a preview, which writes nothing. */
   id: Schema.optionalKey(Schema.String),
+  /** Opaque web endpoint match within one machine process. Never a URL. */
+  endpointId: Schema.optionalKey(Schema.String),
   preview: Schema.Boolean,
   files: Schema.Array(NativeConnectionChangeFile),
   /** On a preview: pass it back with the save, which is then refused if a file changed since. */

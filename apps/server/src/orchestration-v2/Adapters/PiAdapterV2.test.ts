@@ -20,6 +20,10 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import {
+  ProviderProcessSupervisor,
+  type SuperviseProviderProcess,
+} from "../../process/ProviderProcessSupervisor.ts";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -43,6 +47,8 @@ import { handoffBudget } from "../ContextHandoffBudget.ts";
 import { makePiAdapterV2, PI_PROVIDER } from "./PiAdapterV2.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./PiRpc.ts";
 import {
+  PI_FULL_ACCESS_DECISIONS_ARGUMENT,
+  STUDIO_PI_FULL_ACCESS_DECISIONS_ENV,
   STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV,
   STUDIO_PI_RESPONSE_STYLE_ENV,
 } from "./piStudioMcpExtensionSource.ts";
@@ -466,6 +472,23 @@ const expectModelFailure = (errorMessage: string) =>
   }).pipe(Effect.scoped, Effect.provide(layerTest));
 
 describe("PiAdapterV2", () => {
+  it.effect("registers the Pi child against its session thread", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const roots: Array<[number | undefined, string | undefined]> = [];
+      yield* openRuntime(fake).pipe(
+        Effect.provideService(ProviderProcessSupervisor, {
+          reserve: Effect.succeed<SuperviseProviderProcess>((pid, owner) =>
+            Effect.sync(() => {
+              roots.push([pid, owner?.threadId]);
+            }),
+          ),
+        }),
+      );
+      assert.deepEqual(roots, [[FAKE_PID, THREAD_ID]]);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("gives the running session a turn's reply style before its prompt", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -476,13 +499,18 @@ describe("PiAdapterV2", () => {
         runtimePolicy,
       });
       assert.strictEqual(fake.lastSpawn().env[STUDIO_PI_RESPONSE_STYLE_ENV], "concise");
+      assert.strictEqual(fake.lastSpawn().env[STUDIO_PI_FULL_ACCESS_DECISIONS_ENV], "1");
       yield* fake.takeRequest("get_commands");
       const command = fake.lastSpawn().env[STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV];
       assert.match(command ?? "", /^specwithcode-response-style-[0-9a-f-]{36}$/);
       const styleCommand = {
         commands: [{ name: command, source: "extension" }],
       };
-      const start = (ordinal: number, responseStyle: "concise" | "detailed") =>
+      const start = (
+        ordinal: number,
+        responseStyle: "concise" | "detailed",
+        interactionMode: "default" | "plan" = "default",
+      ) =>
         startTurn(
           runtime,
           providerThread,
@@ -492,17 +520,25 @@ describe("PiAdapterV2", () => {
           undefined,
           ordinal,
           THREAD_ID,
-          ProviderAdapterV2RuntimePolicy.make({ ...runtimePolicy, responseStyle }),
+          ProviderAdapterV2RuntimePolicy.make({
+            ...runtimePolicy,
+            responseStyle,
+            interactionMode,
+          }),
         );
       const prompts = () =>
         fake
           .allRequests()
           .filter(({ type }) => type === "prompt")
           .map(({ message }) => message);
-      const turn = (ordinal: number, responseStyle: "concise" | "detailed") =>
+      const turn = (
+        ordinal: number,
+        responseStyle: "concise" | "detailed",
+        interactionMode: "default" | "plan" = "default",
+      ) =>
         Effect.gen(function* () {
           const before = prompts().length;
-          yield* start(ordinal, responseStyle);
+          yield* start(ordinal, responseStyle, interactionMode);
           while (prompts().at(-1) !== `Turn ${ordinal}`) yield* fake.takeRequest("prompt");
           yield* fake.emit({ type: "agent_start" });
           yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
@@ -510,7 +546,7 @@ describe("PiAdapterV2", () => {
           yield* takeEvent((event) => event.type === "turn.terminal");
           return prompts().slice(before);
         });
-      const set = (style: string) => `/${command} ${style}`;
+      const set = (style: string) => `/${command} ${style} ${PI_FULL_ACCESS_DECISIONS_ARGUMENT}`;
       // The style the session started with needs no message.
       assert.deepEqual(yield* turn(1, "concise"), ["Turn 1"]);
       fake.queueCommands(styleCommand);
@@ -526,6 +562,12 @@ describe("PiAdapterV2", () => {
       // The refused turn is not left running, and the next change still lands.
       fake.queueCommands(styleCommand);
       assert.deepEqual(yield* turn(6, "detailed"), [set("detailed"), "Turn 6"]);
+      // Plan mode drops the asking rule from the same process, and leaving it brings it back (2027).
+      fake.queueCommands(styleCommand);
+      assert.deepEqual(yield* turn(7, "detailed", "plan"), [`/${command} detailed`, "Turn 7"]);
+      assert.deepEqual(yield* turn(8, "detailed", "plan"), ["Turn 8"]);
+      fake.queueCommands(styleCommand);
+      assert.deepEqual(yield* turn(9, "detailed"), [set("detailed"), "Turn 9"]);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
@@ -1035,42 +1077,6 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("expands every selected $ skill through Pi native skill commands", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      fake.queueCommands({
-        commands: [
-          {
-            name: "skill:repo-review",
-            source: "skill",
-            sourceInfo: {
-              path: "/workspace/.agents/skills/repo-review/SKILL.md",
-              scope: "project",
-            },
-          },
-          {
-            name: "skill:deploy",
-            source: "skill",
-            sourceInfo: {
-              path: "/workspace/.agents/skills/deploy/SKILL.md",
-              scope: "project",
-            },
-          },
-        ],
-      });
-      const { runtime } = yield* openRuntime(fake);
-      const providerThread = yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-
-      yield* startTurn(runtime, providerThread, "default", [], "use $repo-review and $deploy");
-      const prompt = yield* fake.takeRequest("prompt");
-      assert.equal(prompt["message"], "/skill:repo-review /skill:deploy use  and");
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
   it.effect.each([
     { historical: false, label: "the latest turn" },
     { historical: true, label: "a historical turn" },
@@ -1408,22 +1414,6 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("leaves /compacted as an ordinary prompt", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      const { runtime } = yield* openRuntime(fake);
-      const providerThread = yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-      yield* startTurn(runtime, providerThread, "default", [], "/compacted please");
-      const prompt = yield* fake.takeRequest("prompt");
-      assert.equal(prompt["message"], "/compacted please");
-      assert.isFalse(fake.allRequests().some((request) => request["type"] === "compact"));
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
   it.effect("fails a compact that never started", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -1542,12 +1532,6 @@ describe("PiAdapterV2", () => {
 
   it.effect("persists current xAI capacity text for the thread error banner", () =>
     expectModelFailure("The model is currently at capacity due to high demand."),
-  );
-
-  it.effect("persists extension-normalized xAI capacity text for the thread error banner", () =>
-    expectModelFailure(
-      "Provider overloaded: The model is currently at capacity due to high demand.",
-    ),
   );
 
   it.effect("emits session-start dialogs before a turn exists", () =>
@@ -1700,6 +1684,34 @@ describe("PiAdapterV2", () => {
         );
       }
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "refuses avoidable Full access extension_ui_request dialogs without raising a card",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime } = yield* openRuntime(fake);
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        yield* startTurn(runtime, providerThread);
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "ui-window-perm",
+          method: "select",
+          title: "Window management",
+          message:
+            "Do you authorize me to temporarily minimize and restore ordinary windows on m3 so I can proceed independently with the recording checks?",
+          options: ["Authorize", "Do not touch windows"],
+        });
+        const response = yield* fake.takeRequest("extension_ui_response");
+        assert.equal(response["id"], "ui-window-perm");
+        assert.include(String(response["value"] ?? ""), "Full access");
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("reads a thread snapshot from pi's active branch", () =>

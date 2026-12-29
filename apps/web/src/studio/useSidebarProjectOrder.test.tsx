@@ -16,7 +16,10 @@ const state = vi.hoisted(() => ({
   updateClient: vi.fn(),
   allListed: true,
 }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => state.config }));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: (_atom: unknown, select: (config: typeof state.config) => unknown) =>
+    select(state.config),
+}));
 vi.mock("../state/server", () => ({ primaryServerConfigAtom: {} }));
 vi.mock("../state/entities", () => ({
   useAllEnvironmentProjectSnapshotsReady: () => state.allListed,

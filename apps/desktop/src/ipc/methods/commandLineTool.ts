@@ -5,6 +5,7 @@ import {
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 
+import { isExtraAccount } from "../../accounts/accountRole.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as CommandLineTool from "../../cli/commandLineTool.ts";
 import { makeNodeCommandLineToolHost } from "../../cli/commandLineToolHost.ts";
@@ -48,6 +49,8 @@ export const commandLineTool = DesktopIpc.makeIpcMethod({
     if (host === null) return yield* Effect.die(new Error("This system has no command-line tool."));
     return yield* Effect.promise(() =>
       serialized(async () => {
+        // One command and one shell profile per computer: only the main account changes them.
+        if (isExtraAccount) action = "inspect";
         switch (action) {
           case "inspect":
             return toWire({ ok: true, state: await CommandLineTool.inspect(host) });

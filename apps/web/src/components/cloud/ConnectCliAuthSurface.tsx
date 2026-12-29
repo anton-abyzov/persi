@@ -36,7 +36,7 @@ const invalidLinkMessage = {
   eyebrow: "Authorization request",
   title: "This connect link is incomplete",
   description:
-    "The link is missing its authorization request. Re-run `specweave-studio connect` in your terminal and open the freshly printed URL.",
+    "The link is missing its authorization request. Run the same connect command again in your terminal and open the new URL it prints.",
 } as const;
 
 /**
@@ -109,8 +109,8 @@ export function ConnectCliAuthorizeSurface() {
         title="Connecting your terminal"
         description={
           isSignedIn
-            ? "Redirecting to authorize SpecWithCode Connect for your CLI…"
-            : "Sign in to continue authorizing SpecWithCode Connect for your CLI."
+            ? "Redirecting to authorize Persi for your CLI…"
+            : "Sign in to continue authorizing Persi for your CLI."
         }
       />
       {isLoaded && !isSignedIn ? (

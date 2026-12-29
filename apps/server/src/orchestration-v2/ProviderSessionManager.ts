@@ -59,12 +59,14 @@ import {
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as StudioCapacity from "../studio/Capacity.ts";
 import { creditAdmissionOptions } from "./manualCreditRuntime.ts";
+import { inspectProjectFolder } from "../project/ProjectRunFolder.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "../mcp/McpProviderSession.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServiceUpdateHold from "../serviceUpdate/ServiceUpdateHold.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as ProviderProcessLedger from "../process/ProviderProcessLedger.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "./IdAllocator.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
@@ -80,12 +82,14 @@ import {
 import {
   claudeHomeFromContinuationKey,
   claudeHomesDiffer,
+  relocateClaudeTranscript,
   transferClaudeTranscript,
 } from "../provider/Drivers/ClaudeTranscriptTransfer.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as RunLiveness from "./RunLiveness.ts";
 import { sessionScopedRuntimeRequestThreadId } from "./SessionScopedRuntimeRequests.ts";
+import { CHECKOUT_TRUST_BUSY, sessionPolicyChange } from "./checkoutTrustSessions.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = DEFAULT_PROVIDER_SESSION_IDLE_MINUTES * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
@@ -251,7 +255,10 @@ export interface ProviderSessionManagerV2Shape {
    * (`replaceWhenIdle`) but cannot be yet, because a turn or background work
    * still runs on it. A new turn opened now would still run on it.
    */
-  readonly replacementPending?: (instanceId: ProviderInstanceId) => Effect.Effect<boolean>;
+  readonly replacementPending?: (
+    instanceId: ProviderInstanceId,
+    threadId?: ThreadId,
+  ) => Effect.Effect<boolean>;
   readonly releaseIdle: (input: {
     readonly detail: string;
     readonly includeBusy?: boolean;
@@ -277,7 +284,12 @@ export class ProviderSessionManagerV2 extends Context.Service<
 >()("specweave-studio/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
 interface LiveSessionEntry {
+  readonly repositoryFingerprint: string | undefined;
   readonly runtimeMode: ProviderAdapterV2RuntimePolicy["runtimeMode"];
+  /** Whether the session opened without the checkout's own agent settings. */
+  readonly projectSettingsUntrusted: boolean;
+  /** The missing project folder this session opened without; it runs in the app folder. */
+  readonly missingProjectFolderPath: string | undefined;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   /**
    * Threads whose detach left this exclusive session without attachments.
@@ -371,6 +383,7 @@ export const layerWithOptions = (
       const fileSystem = yield* FileSystem.FileSystem;
       const workflowPath = yield* Path.Path;
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
+      const processLedger = yield* ProviderProcessLedger.ProviderProcessLedger;
       /**
        * A native Claude session resumed by an instance with another config
        * home needs its transcript there first. Failure is logged, not raised:
@@ -404,6 +417,39 @@ export const layerWithOptions = (
         },
         Effect.catchCause((cause) =>
           Effect.logWarning("orchestration-v2.provider-session.native-thread-carry-failed", {
+            cause,
+          }),
+        ),
+      );
+      /**
+       * Claude Code versions differ in whether they find a session that ran in
+       * another folder, so its newest transcript is copied to the folder this
+       * session opens in. Failure is logged, not raised, as above.
+       */
+      const relocateNativeThread = Effect.fn("ProviderSessionManager.relocateNativeThread")(
+        function* (input: {
+          readonly threadId: ThreadId;
+          readonly nativeThreadId: string;
+          readonly instanceId: ProviderInstanceId;
+          readonly toCwd: string;
+        }) {
+          if (registry.getMetadata === undefined) return;
+          const metadata = yield* registry.getMetadata(input.instanceId);
+          const home = claudeHomeFromContinuationKey(metadata.continuationKey);
+          if (home === null) return;
+          const result = yield* relocateClaudeTranscript({
+            home,
+            sessionId: input.nativeThreadId,
+            toCwd: input.toCwd,
+          }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+          yield* Effect.logInfo("orchestration-v2.provider-session.native-thread-relocated", {
+            threadId: input.threadId,
+            nativeThreadId: input.nativeThreadId,
+            status: result.status,
+          });
+        },
+        Effect.catchCause((cause) =>
+          Effect.logWarning("orchestration-v2.provider-session.native-thread-relocate-failed", {
             cause,
           }),
         ),
@@ -702,7 +748,7 @@ export const layerWithOptions = (
                 }
                 // Revoking every instance here 401ed a provider the thread had
                 // switched away from while its background agents still worked,
-                // and their MCP client then dropped SpecWithCode's tools.
+                // and their MCP client then dropped Persi's tools.
                 yield* mcpSessionRegistry.revokeThreadInstance(threadId, providerInstanceId);
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
@@ -1342,6 +1388,9 @@ export const layerWithOptions = (
           // Capture runtime identity before yielding: a replacement session
           // can reuse the same providerSessionId while this fiber is parked.
           const probedRuntime = entry.runtime;
+          if (probedRuntime.reconcileBackgroundWork !== undefined) {
+            yield* probedRuntime.reconcileBackgroundWork.pipe(Effect.catchCause(() => Effect.void));
+          }
           const hasPendingWork =
             probedRuntime.hasPendingBackgroundWork === undefined
               ? false
@@ -2083,6 +2132,8 @@ export const layerWithOptions = (
                           input.runtimePolicy.cwd,
                           options,
                           input.modelSelection.model,
+                          undefined,
+                          runtime.readNativeRoute,
                         );
                       }
                     }).pipe(
@@ -2345,13 +2396,28 @@ export const layerWithOptions = (
       const entryBusy = (entry: LiveSessionEntry) =>
         entry.busyTurns.size > 0
           ? Effect.succeed(true)
-          : (entry.runtime.hasPendingBackgroundWork ?? Effect.succeed(false));
-      const replacementPending = (instanceId: ProviderInstanceId) =>
+          : (entry.runtime.reconcileBackgroundWork ?? Effect.void).pipe(
+              Effect.catchCause(() => Effect.void),
+              Effect.andThen(entry.runtime.hasPendingBackgroundWork ?? Effect.succeed(false)),
+            );
+      const replacementPending = (instanceId: ProviderInstanceId, threadId?: ThreadId) =>
         Effect.gen(function* () {
           for (const entry of (yield* Ref.get(sessions)).values()) {
-            if (entry.runtime.instanceId !== instanceId || !entry.runtime.replaceWhenIdle) continue;
-            if ((yield* entry.runtime.replaceWhenIdle) !== null && (yield* entryBusy(entry)))
-              return true;
+            if (entry.runtime.instanceId !== instanceId) continue;
+            if (
+              threadId !== undefined &&
+              !entry.supportsMultipleProviderThreads &&
+              !entry.attachedThreadIds.has(threadId)
+            )
+              continue;
+            const needsRestart =
+              entry.runtime.restartRequired !== undefined &&
+              (yield* entry.runtime.restartRequired) !== null;
+            const needsReplace =
+              !needsRestart &&
+              entry.runtime.replaceWhenIdle !== undefined &&
+              (yield* entry.runtime.replaceWhenIdle) !== null;
+            if ((needsRestart || needsReplace) && (yield* entryBusy(entry))) return true;
           }
           return false;
         });
@@ -2444,29 +2510,74 @@ export const layerWithOptions = (
               if (cwd !== null) {
                 const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
                   Effect.map((stat) => stat.type === "Directory"),
-                  Effect.catch((error) => Effect.succeed(error.reason._tag !== "NotFound")),
+                  Effect.orElseSucceed(() => false),
                 );
                 if (!workspaceIsDirectory) {
-                  return yield* new ProviderWorkspaceMissingError({
-                    threadId: input.threadId,
-                    cwd,
-                  });
+                  const folder = yield* Effect.promise(() => inspectProjectFolder(cwd));
+                  if (folder.kind === "absent")
+                    return yield* new ProviderWorkspaceMissingError({
+                      threadId: input.threadId,
+                      cwd,
+                    });
+                  if (folder.kind === "unreadable")
+                    return yield* new ProviderSessionOpenError({
+                      instanceId: input.modelSelection.instanceId,
+                      providerSessionId: input.providerSessionId,
+                      cause: `Persi cannot read the folder ${cwd} (${folder.code}). Check its permissions and the drive it is on, then try again.`,
+                    });
                 }
               }
               const key = sessionKey(input.providerSessionId);
               let existing = (yield* Ref.get(sessions)).get(key);
+              // A process keeps the folder it started in, so it is replaced when
+              // the project folder goes missing or returns. The state is compared,
+              // not the path: a linked root names one folder two ways. Shared
+              // sessions take the folder per thread or turn. Before the checks
+              // below: the folder also decides the repository login.
+              const missingProjectFolderPath = input.runtimePolicy.missingProjectFolder?.path;
+              if (
+                existing &&
+                !existing.supportsMultipleProviderThreads &&
+                existing.missingProjectFolderPath !== missingProjectFolderPath
+              ) {
+                // Background agents and unread wake output count as busy: they are not cut.
+                if (!(yield* entryBusy(existing)))
+                  yield* releaseEntry({
+                    providerSessionId: input.providerSessionId,
+                    reason: "manual_shutdown",
+                    detail:
+                      missingProjectFolderPath === undefined
+                        ? "The project folder is back."
+                        : "The project folder is missing.",
+                    onlyIfIdleGeneration: existing.idleGeneration,
+                    gracefulSubscribers: true,
+                  });
+                existing = (yield* Ref.get(sessions)).get(key);
+                if (existing)
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
+                    cause:
+                      "The folder this thread runs in changed. Work still running in this session must finish before it can restart there.",
+                  });
+              }
               // A process that can serve no more turns (Codex after a sign-in
               // to another account outside it) starts none; it is replaced
               // once nothing runs on it, so other threads' work is not cut.
-              const restartReason =
-                existing?.runtime.restartRequired === undefined
+              // Process-backed sessions keep their launch environment until restart.
+              // Shared daemons never receive a thread’s repository token at launch.
+              const repositoryFingerprint = input.runtimePolicy.repositoryGitHub?.fingerprint;
+              const accountChanged =
+                existing &&
+                !existing.supportsMultipleProviderThreads &&
+                existing.repositoryFingerprint !== repositoryFingerprint;
+              const restartReason = accountChanged
+                ? "The repository GitHub login changed."
+                : existing?.runtime.restartRequired === undefined
                   ? null
                   : yield* existing.runtime.restartRequired;
               if (existing && restartReason !== null) {
-                const busy =
-                  existing.busyTurns.size > 0 ||
-                  (existing.runtime.hasPendingBackgroundWork !== undefined &&
-                    (yield* existing.runtime.hasPendingBackgroundWork));
+                const busy = yield* entryBusy(existing);
                 if (!busy)
                   yield* releaseEntry({
                     providerSessionId: input.providerSessionId,
@@ -2480,7 +2591,7 @@ export const layerWithOptions = (
                   return yield* new ProviderSessionOpenError({
                     instanceId: input.modelSelection.instanceId,
                     providerSessionId: input.providerSessionId,
-                    cause: `${restartReason} SpecWithCode restarts it when the turns and background work still running on it finish. Send this message again then.`,
+                    cause: `${restartReason} Persi restarts it when the turns and background work still running on it finish. Send this message again then.`,
                   });
               }
               // A process still serving the previous subscription is replaced
@@ -2501,19 +2612,28 @@ export const layerWithOptions = (
               }
               // A provider that applies the access mode per turn (Codex, OpenCode 2)
               // takes the new mode on its next turn; only one that fixes it for the
-              // whole session is restarted to pick it up.
+              // whole session is restarted to pick it up. Checkout trust is fixed
+              // the same way (Cursor, Claude and Gemini load settings at start).
+              const policyChange = existing && sessionPolicyChange(existing, input.runtimePolicy);
               if (
                 existing &&
-                existing.runtimeMode !== input.runtimePolicy.runtimeMode &&
+                policyChange &&
                 !existing.runtime.providerSession.capabilities.sessions
                   .supportsRuntimeModeSwitchInSession
               ) {
-                if (existing.busyTurns.size > 0)
+                // A mode change waits for turns, as before; a trust change for background work too.
+                if (
+                  policyChange === "runtime_mode"
+                    ? existing.busyTurns.size > 0
+                    : yield* entryBusy(existing)
+                )
                   return yield* new ProviderSessionOpenError({
                     instanceId: input.modelSelection.instanceId,
                     providerSessionId: input.providerSessionId,
                     cause:
-                      "Project permissions changed. The active turn must finish before this session can restart.",
+                      policyChange === "runtime_mode"
+                        ? "Project permissions changed. The active turn must finish before this session can restart."
+                        : CHECKOUT_TRUST_BUSY,
                   });
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
@@ -2564,6 +2684,18 @@ export const layerWithOptions = (
                 return existing.exposedRuntime;
               }
 
+              const processClearance = yield* processLedger.ensureClearedForThread({
+                threadId: input.threadId,
+                providerInstanceId: input.modelSelection.instanceId,
+              });
+              if (!processClearance.cleared) {
+                return yield* new ProviderSessionOpenError({
+                  instanceId: input.modelSelection.instanceId,
+                  providerSessionId: input.providerSessionId,
+                  cause: processClearance.reason,
+                });
+              }
+
               const adapter = yield* registry.get(input.modelSelection.instanceId).pipe(
                 Effect.mapError(
                   (cause) =>
@@ -2584,6 +2716,22 @@ export const layerWithOptions = (
                   nativeThreadId: input.initialNativeThreadId,
                   fromInstanceId: input.nativeThreadFromInstanceId,
                   toInstanceId: input.modelSelection.instanceId,
+                });
+              }
+              // Decided from the recorded folder, not the live entry: an idle
+              // release or a restart usually comes between two folder states.
+              if (
+                cwd !== null &&
+                input.initialNativeThreadId !== undefined &&
+                (missingProjectFolderPath !== undefined ||
+                  input.nativeThreadFromInstanceId !== undefined ||
+                  (input.resumeFromSession !== undefined && input.resumeFromSession.cwd !== cwd))
+              ) {
+                yield* relocateNativeThread({
+                  threadId: input.threadId,
+                  nativeThreadId: input.initialNativeThreadId,
+                  instanceId: input.modelSelection.instanceId,
+                  toCwd: cwd,
                 });
               }
               const prepared = yield* prepareMcpSession(
@@ -2671,7 +2819,10 @@ export const layerWithOptions = (
               const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
               const now = yield* Clock.currentTimeMillis;
               const entry: LiveSessionEntry = {
+                repositoryFingerprint,
                 runtimeMode: input.runtimePolicy.runtimeMode,
+                projectSettingsUntrusted: input.runtimePolicy.projectSettingsUntrusted === true,
+                missingProjectFolderPath,
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
                 mcpCredentialIdByThread:

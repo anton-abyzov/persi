@@ -1,3 +1,4 @@
+import { hasRunlessHistory } from "@specweave-studio/contracts";
 import type {
   ChatAttachment,
   OrchestrationV2ProjectedTurnItem,
@@ -168,7 +169,7 @@ export function threadSupportsProviderHandoff(
     return session.capabilities.sessions.supportsProviderSwitchingViaHandoff;
   }
   if (resolveActiveThreadRun(projection) !== null) return false;
-  if (projection.thread.historyOrigin === "v1_import" || projection.runs.length === 0) return true;
+  if (hasRunlessHistory(projection.thread) || projection.runs.length === 0) return true;
   // A thread the provider never answered (every run stopped before a native
   // session existed) has nothing native to carry: it can start on another provider.
   if (
@@ -197,14 +198,30 @@ export function threadSupportsProviderHandoff(
     return true;
 
   // Detaching a stopped session removes it from the projection, but its native
-  // provider thread remains available for the next turn's portable handoff.
-  return projection.providerThreads.some(
-    (thread) =>
-      thread.id === projection.thread.activeProviderThreadId &&
-      thread.appThreadId === projection.thread.id &&
-      thread.providerInstanceId === projection.thread.modelSelection.instanceId &&
-      thread.nativeThreadRef !== null,
+  // provider thread remains available for the next turn's portable handoff —
+  // including when the latest turn ran on another provider (e.g. a fallback or
+  // handoff turn) while `modelSelection.instanceId` still names the preferred one.
+  const activeProviderThread =
+    projection.thread.activeProviderThreadId === null
+      ? null
+      : (projection.providerThreads.find(
+          (thread) =>
+            thread.id === projection.thread.activeProviderThreadId &&
+            thread.appThreadId === projection.thread.id,
+        ) ?? null);
+  if (activeProviderThread === null || activeProviderThread.nativeThreadRef === null) {
+    return false;
+  }
+  const latestProviderSession = projection.providerSessions.findLast(
+    (candidate) => candidate.providerInstanceId === activeProviderThread.providerInstanceId,
   );
+  if (
+    latestProviderSession !== undefined &&
+    !latestProviderSession.capabilities.sessions.supportsProviderSwitchingViaHandoff
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function isAutomaticDelivery(message: Message | undefined): boolean {
@@ -364,6 +381,45 @@ export function canForkProjectedAssistantItem(input: {
     capabilities.threads.canForkFromTurn &&
     capabilities.identity.nativeThreadIds === "strong";
   return canForkNatively || capabilities.context.supportsFullThreadHandoff;
+}
+
+// Match ThreadForkService. A reply can finish before the provider stops working.
+const FORKABLE_RUN_STATUSES = new Set<Run["status"]>([
+  "completed",
+  "waiting",
+  "interrupted",
+  "cancelled",
+  "failed",
+]);
+
+export function resolveLatestForkTarget(projection: Projection) {
+  const reply = projection.visibleTurnItems.findLast(
+    ({ item }) => item.type === "assistant_message",
+  );
+  if (
+    !reply ||
+    reply.item.runId === null ||
+    projection.runs.some(
+      (run) => run.status === "preparing" || run.status === "starting" || run.status === "running",
+    )
+  )
+    return null;
+  // An inherited reply belongs to a different projection. The server checks its source run.
+  const local = reply.sourceThreadId === projection.thread.id;
+  const run = local
+    ? projection.runs.find((candidate) => candidate.id === reply.item.runId)
+    : undefined;
+  if (local && (!run || !FORKABLE_RUN_STATUSES.has(run.status))) return null;
+  const provider = local
+    ? projection.providerThreads.find((candidate) => candidate.id === reply.item.providerThreadId)
+    : undefined;
+  const capabilities = provider?.providerSessionId
+    ? projection.providerSessions.find((session) => session.id === provider.providerSessionId)
+        ?.capabilities
+    : undefined;
+  return canForkProjectedAssistantItem({ projectedItem: reply, capabilities })
+    ? { sourceThreadId: reply.sourceThreadId, runId: reply.item.runId }
+    : null;
 }
 
 export function canDetachThreadProviderSession(projection: Projection): boolean {

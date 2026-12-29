@@ -12,6 +12,14 @@ export const replayMarkerName = (prefix: string, proofValue: string): string =>
   `${prefix}${NodeCrypto.createHash("sha256").update(proofValue, "utf8").digest("hex")}`;
 
 /**
+ * True for the file of a mint or health marker that `replayMarkerName` named. Such a file
+ * holds only the time the proof was used, never a secret. The match is exact, so a real
+ * secret whose name merely starts like a marker's is not taken for one.
+ */
+export const isHashedReplayMarkerFile = (fileName: string): boolean =>
+  /^cloud-(?:mint|health)-(?:jti|nonce)-[0-9a-f]{64}\.bin$/u.test(fileName);
+
+/**
  * The name an earlier build gave the same marker: the proof text itself. A
  * proof that build already accepted is still within its lifetime after an
  * upgrade, so its old marker is read too. A text that never made a valid name

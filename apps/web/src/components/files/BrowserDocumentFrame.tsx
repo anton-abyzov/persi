@@ -21,6 +21,12 @@ import {
 } from "@specweave-studio/shared/htmlRender";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import {
+  FRAME_ESCAPE_OWN_ATTRIBUTE,
+  FRAME_ESCAPE_SHELL_ATTRIBUTE,
+  isFrameEscapeReport,
+} from "~/components/frameEscape";
+import { HtmlFileScriptsNotice } from "~/components/files/HtmlFileScriptsNotice";
 import { toastManager } from "~/components/ui/toast";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
@@ -79,12 +85,16 @@ export function BrowserDocumentFrame(props: {
       key={props.src}
       src={`${props.src}${PDF_VIEWER_FRAGMENT}`}
       title={props.title}
+      // The PDF viewer keeps Escape from the page; the desktop window reports it.
+      {...{ [FRAME_ESCAPE_SHELL_ATTRIBUTE]: "" }}
       className={className}
     />
   ) : props.htmlRender ? (
     <HtmlRenderPage key={props.src} src={props.src} title={props.title} />
   ) : props.lockedFile ? (
+    // A new page starts with no notice.
     <HtmlFileFrame
+      key={props.src}
       src={props.src}
       title={props.title}
       className={className}
@@ -154,10 +164,24 @@ export function openHtmlFileLink(
   return "opened";
 }
 
+/** The locked page's report that the policy blocked its scripts (1849). */
+export const HTML_FILE_PAGE_SCRIPTS_METHOD = "specwithcode/notifications/page-scripts";
+
+export function isHtmlFilePageScriptsReport(data: unknown): boolean {
+  if (typeof data !== "object" || data === null) return false;
+  const message = data as Record<string, unknown>;
+  return (
+    message.jsonrpc === "2.0" &&
+    message.method === HTML_FILE_PAGE_SCRIPTS_METHOD &&
+    message.id === undefined
+  );
+}
+
 /**
  * A file's HTML page. No popups. The server wraps it. A link to another site
  * opens in the browser, and a link to a local file in the viewer, only while
- * the reader is using this frame.
+ * the reader is using this frame. A page whose scripts the policy blocked gets
+ * a notice above it, with a button to open the file itself (1849).
  */
 function HtmlFileFrame(props: {
   readonly src: string;
@@ -171,12 +195,20 @@ function HtmlFileFrame(props: {
     fileLinksRef.current = props.fileLinks;
   });
   const src = fileFrameSrc(props.src);
-  useEffect(() => {
+  const [scriptsBlocked, setScriptsBlocked] = useState(false);
+  // Listen before the page can load: its one report comes on DOMContentLoaded.
+  useLayoutEffect(() => {
     if (typeof window === "undefined") return;
     let lastFileLink = Number.NEGATIVE_INFINITY;
     const openLink = (event: MessageEvent) => {
       const frame = frameRef.current;
-      if (!trustedFrameMessage(event, frame) || !readerIsUsing(frame!)) return;
+      if (!trustedFrameMessage(event, frame)) return;
+      // A notice opens nothing, so it needs no reader activity.
+      if (isHtmlFilePageScriptsReport(event.data)) {
+        setScriptsBlocked(true);
+        return;
+      }
+      if (!readerIsUsing(frame!)) return;
       const request = readHtmlRenderLinkRequest(event.data);
       if (request !== undefined && isStudioFileLinkId(request.id)) {
         window.open(request.url, "_blank", "noopener,noreferrer");
@@ -193,15 +225,27 @@ function HtmlFileFrame(props: {
     window.addEventListener("message", openLink);
     return () => window.removeEventListener("message", openLink);
   }, []);
+  const fileLinks = props.fileLinks;
   return (
-    <iframe
-      ref={frameRef}
-      key={src}
-      src={src}
-      title={props.title}
-      className={props.className}
-      sandbox="allow-scripts allow-forms"
-    />
+    <div className="flex min-h-0 flex-1 flex-col" data-html-file-frame="">
+      {scriptsBlocked ? (
+        <HtmlFileScriptsNotice
+          file={
+            fileLinks === undefined
+              ? undefined
+              : { environmentId: fileLinks.environmentId, filePath: fileLinks.filePath }
+          }
+        />
+      ) : null}
+      <iframe
+        ref={frameRef}
+        key={src}
+        src={src}
+        title={props.title}
+        className={props.className}
+        sandbox="allow-scripts allow-forms"
+      />
+    </div>
   );
 }
 
@@ -433,8 +477,7 @@ export function HtmlRenderDocument(props: {
         document.activeElement !== frameRef.current
       )
         return;
-      if (event.data?.jsonrpc === "2.0" && event.data?.method === "ui/notifications/report-escape")
-        onEscape();
+      if (isFrameEscapeReport(event.data)) onEscape();
     };
     window.addEventListener("message", escape);
     return () => window.removeEventListener("message", escape);
@@ -458,6 +501,8 @@ export function HtmlRenderDocument(props: {
       ref={frameRef}
       src={src}
       title={props.title}
+      // This frame's own Escape closes it; the viewer around it leaves the report alone.
+      {...(onEscape ? { [FRAME_ESCAPE_OWN_ATTRIBUTE]: "" } : {})}
       // Never allow-same-origin: the opaque origin keeps the page out of the app's session.
       sandbox="allow-scripts allow-forms"
       // Only a stage frame, shown full size after the reader asked for it, may play

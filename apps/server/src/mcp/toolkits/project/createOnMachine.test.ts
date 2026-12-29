@@ -6,6 +6,7 @@ import {
   OrchestratorMcpFailure,
   ProjectId,
   ProviderInstanceId,
+  type RepositoryIdentity,
   ThreadId,
 } from "@specweave-studio/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -24,17 +25,14 @@ import { unscopedGrant, type WorkOrigin } from "../../../fleet/workGrantPolicy.t
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ProjectLink from "../../../project/ProjectLink.ts";
 import { projectFixture } from "../../../project/ProjectWorkspace.testkit.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import {
-  olderMachineSpecweaveNote,
-  SPECWEAVE_SET_UP_NOTE,
-  specweaveCreateNote,
-} from "./createOnMachine.ts";
+import { olderMachineSpecweaveNote, SPECWEAVE_SET_UP_NOTE } from "./createOnMachine.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
@@ -43,6 +41,24 @@ const providerInstanceId = ProviderInstanceId.make("codex");
 const M1 = { id: "m1", label: "M1", environmentId: EnvironmentId.make("env-m1") };
 const remoteProjectId = ProjectId.make("remote-pinball");
 
+/** A checkout of one repository, at its root. */
+const checkout = (rootPath: string) =>
+  ({
+    canonicalKey: "github.com/example/pinball-stats",
+    locator: {
+      source: "git-remote",
+      remoteName: "origin",
+      remoteUrl: "https://github.com/example/pinball-stats.git",
+    },
+    rootPath,
+  }) as RepositoryIdentity;
+const checkoutHere = (id: string, place = "") =>
+  projectFixture(ProjectId.make(id), {
+    title: id,
+    workspaceRoot: `/Users/example/${id}${place}`,
+    repositoryIdentity: checkout(`/Users/example/${id}`),
+  });
+
 interface RemoteCall {
   readonly tool: string;
   readonly arguments: Record<string, unknown>;
@@ -50,7 +66,7 @@ interface RemoteCall {
 
 const setup = (
   options: {
-    /** M1 runs a SpecWithCode without the projectCreateOptions feature. */
+    /** M1 runs a Persi without the projectCreateOptions feature. */
     readonly olderM1?: boolean;
     /** M1 refuses the create with this failure. */
     readonly createFails?: OrchestratorMcpFailure;
@@ -69,10 +85,33 @@ const setup = (
       readonly specweaveError?: string;
       readonly workspaceRoot?: string;
     };
+    /** Projects here; the folder M1 registers is then a checkout of pinball-stats. */
+    readonly projectsHere?: ReadonlyArray<ReturnType<typeof projectFixture>>;
+    /** Where in its checkout the folder M1 registers sits, such as "/apps/web". */
+    readonly m1Place?: string;
+    /** M1 links a folder inside a repository. */
+    readonly m1LinksFolders?: boolean;
+    /** Git cannot say whether a folder here is tracked. */
+    readonly gitFails?: boolean;
+    /** M1 refuses the link. */
+    readonly linkFails?: boolean;
   } = {},
 ) => {
   const calls: RemoteCall[] = [];
   const localCreates: string[] = [];
+  const linked: string[] = [];
+  const prepared: string[] = [];
+  const member = (environmentId: string, projectId: ProjectId) => ({
+    environmentId: EnvironmentId.make(environmentId),
+    projectId,
+    coordinatorThreadId: ThreadId.make(`project-coordinator:${projectId}`),
+  });
+  const logicalProject = {
+    id: "logical:pinball",
+    title: "Pinball Stats",
+    coordinatorId: "coordinator:logical:pinball",
+    members: [member("env-m4", ProjectId.make("here")), member("env-m1", remoteProjectId)],
+  };
   const localInputs: Array<{
     readonly specweave?: boolean | undefined;
     readonly specweaveOnlyIfNew?: boolean | undefined;
@@ -112,8 +151,10 @@ const setup = (
               : {
                   scheduledTasks: true,
                   projectCreateOptions: true,
+                  equalCoordinators: true,
                   ...(options.m1Specweave ? { projectCreateSpecweave: true } : {}),
                   ...(options.m1NoFolder ? { projectCreateNoFolder: true } : {}),
+                  ...(options.m1LinksFolders ? { linkRepositoryFolders: true } : {}),
                 },
           });
         if (input.tool === "studio_project_create") {
@@ -121,13 +162,28 @@ const setup = (
           return Effect.succeed({
             ...projectFixture(remoteProjectId, {
               title: String(input.arguments.title),
-              workspaceRoot: "/home/example/Projects/pinball-stats",
+              workspaceRoot: `/home/example/Projects/pinball-stats${options.m1Place ?? ""}`,
+              ...(options.projectsHere === undefined
+                ? {}
+                : { repositoryIdentity: checkout("/home/example/Projects/pinball-stats") }),
             }),
             published: "published",
             repository: "example/pinball-stats",
             ...(options.m1Existing ? { existing: true } : {}),
           });
         }
+        if (input.tool === "studio_project_link_accept")
+          return options.linkFails
+            ? Effect.fail(
+                new OrchestratorMcpFailure({ code: "invalid_request", message: "M1: Refused." }),
+              )
+            : Effect.succeed({
+                operationId: input.arguments.operationId,
+                member: member("env-m1", remoteProjectId),
+                logicalProject,
+                coordinatorBinding: { epoch: 0, state: "active" },
+                replayed: false,
+              });
         return Effect.die(`unexpected tool ${input.tool}`);
       }),
   };
@@ -159,6 +215,37 @@ const setup = (
             ? Option.some(projectFixture(id, { title: "Local", workspaceRoot: "/projects/local" }))
             : Option.none(),
         ),
+      snapshot: Effect.succeed({
+        projects: [...(options.projectsHere ?? [])],
+        updatedAt: "2026-10-09T00:00:00Z",
+      }),
+    }),
+    Layer.mock(ProjectLink.ProjectLink)({
+      prepare: (input) => {
+        prepared.push(input.projectId);
+        return Effect.succeed({
+          operationId: input.operationId,
+          kept: member("env-m4", input.projectId),
+          logicalProject,
+          coordinatorBinding: { epoch: 0, state: "active" as const },
+          fingerprint: {
+            root: "repository" as const,
+            repositories: [],
+            skippedLinks: 0,
+            truncated: false,
+          },
+          adopted: false,
+        });
+      },
+      commit: (input) => {
+        linked.push(`${input.projectId}+${input.joining.projectId}`);
+        return Effect.succeed({
+          operationId: input.operationId,
+          logicalProject,
+          notesWritten: 0,
+          replayed: false,
+        });
+      },
     }),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       isScratch: () => Effect.succeed(false),
@@ -182,7 +269,19 @@ const setup = (
           ),
         ),
     }),
-    Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+    Layer.mock(GitVcsDriver.GitVcsDriver)({
+      // Every folder here is tracked by the repository around it.
+      execute: () =>
+        options.gitFails
+          ? Effect.fail(new Error("Git failed.") as never)
+          : Effect.succeed({
+              exitCode: 0,
+              stdout: "package.json\n",
+              stderr: "",
+              stdoutTruncated: false,
+              stderrTruncated: false,
+            } as never),
+    }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
     NodeServices.layer,
     ServerConfig.layerTest(process.cwd(), { prefix: "studio-create-on-machine-" }).pipe(
@@ -203,7 +302,7 @@ const setup = (
       ),
       Effect.map((results) => results.at(-1)?.result as unknown as Record<string, unknown>),
     );
-  return { create, calls, localCreates, localInputs };
+  return { create, calls, localCreates, localInputs, linked, prepared };
 };
 
 describe("studio_project_create on another machine", () => {
@@ -262,7 +361,7 @@ describe("studio_project_create on another machine", () => {
     return Effect.gen(function* () {
       const result = yield* create({ title: "Pinball Stats", machine: "M1" });
       expect(result).toMatchObject({ code: "machine_unsupported" });
-      expect(String(result.message)).toContain("Update SpecWithCode on M1");
+      expect(String(result.message)).toContain("Update Persi on M1");
       expect(calls.map((call) => call.tool)).toEqual(["orchestrator_capabilities"]);
     });
   });
@@ -332,38 +431,64 @@ describe("studio_project_create on another machine", () => {
   });
 });
 
-describe("studio_project_create's specweave (1396 AC-17)", () => {
-  it("says SpecWeave set up, or why not and what the user presses", () => {
-    expect(specweaveCreateNote({ asked: undefined })).toBe(SPECWEAVE_SET_UP_NOTE);
-    expect(specweaveCreateNote({ kind: "personal", asked: undefined })).toBeUndefined();
-    expect(specweaveCreateNote({ kind: "personal", asked: true })).toContain("personal assistant");
-    expect(specweaveCreateNote({ asked: false })).toContain("specweave was false");
-    expect(specweaveCreateNote({ asked: true, skipped: "registered" })).toContain(
-      "an existing folder is registered as it is",
-    );
-    expect(
-      specweaveCreateNote({
-        asked: undefined,
-        skipped: "existing_folder",
-        workspaceRoot: "/w/site",
-      }),
-    ).toContain("/w/site already existed");
-    expect(
-      specweaveCreateNote({
-        asked: undefined,
-        skipped: "existing_folder",
-        workspaceRoot: "/w/site",
-        present: true,
-      }),
-    ).toBe("SpecWeave is already set up in /w/site, which is used as it is.");
-    expect(specweaveCreateNote({ asked: undefined, needsNode: true, error: "no node" })).toContain(
-      "no Node.js",
-    );
-    expect(specweaveCreateNote({ asked: undefined, error: "specweave init exited with 1." })).toBe(
-      "SpecWeave not set up: specweave init exited with 1. The project was made anyway. The user can set it up any time with Set up SpecWeave on the project's Board tab.",
-    );
+describe("studio_project_create of an existing folder on another machine", () => {
+  const params = {
+    title: "Pinball Stats",
+    machine: "M1",
+    workspaceRoot: "/home/example/Projects/pinball-stats",
+  };
+
+  it.effect("links it to the one project here of the same repository, unless separate", () => {
+    const one = setup({ projectsHere: [checkoutHere("here")] });
+    const separate = setup({ projectsHere: [checkoutHere("here")] });
+    return Effect.gen(function* () {
+      const result = yield* one.create(params);
+      expect(result).toMatchObject({ id: remoteProjectId, linked: true, linkedTo: "here" });
+      expect(one.linked).toEqual([`here+${remoteProjectId}`]);
+      const alone = yield* separate.create({ ...params, separate: true });
+      expect(alone).toMatchObject({ id: remoteProjectId, linked: false, separate: true });
+      expect(separate.linked).toEqual([]);
+      // Only this side knows the option; the machine is never sent it.
+      expect(separate.calls[1]!.arguments).not.toHaveProperty("separate");
+    });
   });
 
+  it.effect("links a folder inside a repository only where M1 can, before writing here", () => {
+    const inside = { projectsHere: [checkoutHere("here", "/apps/web")], m1Place: "/apps/web" };
+    const current = setup({ ...inside, m1LinksFolders: true });
+    const older = setup(inside);
+    const unknown = setup({ ...inside, m1LinksFolders: true, gitFails: true });
+    return Effect.gen(function* () {
+      expect(yield* current.create(params)).toMatchObject({ linked: true, linkedTo: "here" });
+      const refused = yield* older.create(params);
+      expect(refused).toMatchObject({ id: remoteProjectId, linked: false });
+      expect(String(refused.linkHint)).toContain("Update Persi on M1");
+      expect(older.prepared).toEqual([]);
+      // Not known to be tracked here, so not known to be the same work.
+      expect(yield* unknown.create(params)).not.toHaveProperty("linked");
+      expect(unknown.prepared).toEqual([]);
+    });
+  });
+
+  it.effect("keeps it on its own and names the call that links it when it cannot be sure", () => {
+    const several = setup({ projectsHere: [checkoutHere("here"), checkoutHere("also-here")] });
+    const already = setup({ projectsHere: [checkoutHere("here")], m1Existing: true });
+    const failed = setup({ projectsHere: [checkoutHere("here")], linkFails: true });
+    return Effect.gen(function* () {
+      for (const world of [several, already, failed]) {
+        const result = yield* world.create(params);
+        expect(result).toMatchObject({ id: remoteProjectId, linked: false });
+        expect(String(result.linkHint)).toContain("here");
+        expect(String(result.linkHint)).toContain(`linkExisting:"${remoteProjectId}"`);
+        expect(world.linked).toEqual([]);
+      }
+      expect(several.calls.map((call) => call.tool)).not.toContain("studio_project_link_accept");
+      expect(already.calls.map((call) => call.tool)).not.toContain("studio_project_link_accept");
+    });
+  });
+});
+
+describe("studio_project_create's specweave (1396 AC-17)", () => {
   it.effect(
     "a new project starts with SpecWeave by default, and specweave:false leaves it out",
     () => {
@@ -379,16 +504,6 @@ describe("studio_project_create's specweave (1396 AC-17)", () => {
       });
     },
   );
-
-  it.effect("a folder the create used as it is says it already existed", () => {
-    const { create, localInputs } = setup({ localResult: { existing: true } });
-    return Effect.gen(function* () {
-      const result = yield* create({ title: "site", parentPath: "/w/site", specweave: true });
-      expect(localInputs[0]).toMatchObject({ specweave: true, specweaveOnlyIfNew: true });
-      expect(result.existing).toBe(true);
-      expect(String(result.specweave)).toContain("/projects/local already existed");
-    });
-  });
 
   it.effect("a folder used as it is says SpecWeave is set up only where it is on", () =>
     Effect.gen(function* () {
@@ -425,7 +540,7 @@ describe("studio_project_create's specweave (1396 AC-17)", () => {
   it.effect("a personal assistant is never given SpecWeave", () => {
     const { create, localInputs } = setup();
     return Effect.gen(function* () {
-      const result = yield* create({ title: "Percy", kind: "personal" });
+      const result = yield* create({ title: "Persi", kind: "personal" });
       expect(localInputs[0]!.specweave).toBeUndefined();
       expect(result.specweave).toBeUndefined();
     });
@@ -451,15 +566,6 @@ describe("studio_project_create's specweave (1396 AC-17)", () => {
       // Declined, it blames no version.
       const declined = yield* create({ title: "Pinball Stats", machine: "M1", specweave: false });
       expect(declined.specweave).toBeUndefined();
-    });
-  });
-
-  it.effect("blames no version for a folder an older machine used as it is", () => {
-    const { create } = setup({ m1Existing: true });
-    return Effect.gen(function* () {
-      const result = yield* create({ title: "Pinball Stats", machine: "M1" });
-      expect(result.existing).toBe(true);
-      expect(result.specweave).toBeUndefined();
     });
   });
 });

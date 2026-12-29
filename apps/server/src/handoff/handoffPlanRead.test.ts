@@ -26,6 +26,8 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcTest from "effect/rpc/RpcTest";
 
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
+import { ProgramSupport } from "../fleet/programSupport.ts";
+import { HANDOFF_CAPABILITIES, HANDOFF_NEEDS_CAPABILITY } from "./handoffWire.ts";
 import { planUsage } from "./handoffPlanRead.ts";
 import { makeRig, type Rig, type RigMachine } from "./handoffTransfer.test.fixture.ts";
 
@@ -52,6 +54,45 @@ const sentCalls = (rig: Rig) =>
   );
 
 describe("the Hand off dialog's plan (AC-17)", () => {
+  it.effect(
+    "checks stored and inferred requirements per row without copying or stopping work",
+    () => {
+      let enabled = false;
+      return Effect.gen(function* () {
+        const rig = yield* makeRig(temporary);
+        const [a, b] = two(rig);
+        rig.addThread(a, running, { running: true });
+        rig.addThread(a, waiting);
+        rig.addThread(a, asking);
+        a.threads.get(running)!.machineNeeds = ["ffmpeg"];
+        a.threads.get(waiting)!.opening = "Run FFmpeg without audio";
+        const plan = yield* read(a, b);
+        for (const id of [running, waiting]) {
+          expect(rowOf(plan.items, id)).toMatchObject({
+            disposition: "stays",
+            canTick: false,
+            reason: expect.stringContaining("FFmpeg disabled"),
+          });
+        }
+        expect(rowOf(plan.items, asking)?.canTick).toBe(true);
+        enabled = true;
+        const ready = yield* read(a, b);
+        expect(rowOf(ready.items, running)?.canTick).toBe(true);
+        b.capabilities = HANDOFF_CAPABILITIES.filter((cap) => cap !== HANDOFF_NEEDS_CAPABILITY);
+        const legacy = yield* read(a, b);
+        expect(rowOf(legacy.items, running)?.stay).toBe("needs-update");
+        expect(rowOf(legacy.items, waiting)?.stay).toBe("needs-update");
+        expect(rowOf(legacy.items, asking)?.canTick).toBe(true);
+        expect(sentCalls(rig)).toHaveLength(0);
+        expect(a.threads.get(running)?.activeRunId).not.toBeNull();
+      }).pipe(
+        Effect.provideService(ProgramSupport, {
+          check: async () => (enabled ? "enabled" : "disabled"),
+        }),
+      );
+    },
+  );
+
   it.effect("puts each thread in its group and says why a row stays", () =>
     Effect.gen(function* () {
       const rig = yield* makeRig(temporary);

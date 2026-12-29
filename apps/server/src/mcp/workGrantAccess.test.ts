@@ -18,10 +18,6 @@ import * as Option from "effect/Option";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
 import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as RemoteWorkers from "../fleet/RemoteWorkers.ts";
-import { unscopedGrant } from "../fleet/workGrantPolicy.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as WorkerEpochStore from "../fleet/WorkerEpochStore.ts";
 import * as WorkGrants from "../fleet/WorkGrants.ts";
 import { ProjectLink } from "../project/ProjectLink.ts";
@@ -34,9 +30,8 @@ import {
   assertThreadWritable,
   claimCoordinatorEpoch,
   peerArmCode,
-  COORDINATOR_FALLBACK_LABEL,
+  type ThreadWriteAccess,
   type WorkGrantContext,
-  workGrantOf,
 } from "./workGrantAccess.ts";
 
 /** This machine is the Minis; M4 runs the other coordinator of the same linked project. */
@@ -82,13 +77,20 @@ const check = (
   origins: Record<string, EnvironmentId> = {},
   work: WorkGrantContext = fromM4,
   claimed?: WorkerEpochStore.WorkerEpochRecord,
+  /** Threads whose recorded origin is single-hop. */
+  singleHop: ReadonlyArray<string> = [],
+  access?: ThreadWriteAccess,
 ) =>
   Effect.exit(
-    assertThreadWritable(work, {
-      id: ThreadId.make(threadId),
-      projectId: project,
-      lineage: { rootThreadId: ThreadId.make(threadId), parentThreadId: null },
-    } as never).pipe(
+    assertThreadWritable(
+      work,
+      {
+        id: ThreadId.make(threadId),
+        projectId: project,
+        lineage: { rootThreadId: ThreadId.make(threadId), parentThreadId: null },
+      } as never,
+      access,
+    ).pipe(
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(Project.ProjectService)({
@@ -100,7 +102,12 @@ const check = (
               Effect.succeed(
                 origins[thread.id] === undefined
                   ? undefined
-                  : { coordinatorEnvironmentId: origins[thread.id]!, path: [], hops: 1 },
+                  : {
+                      coordinatorEnvironmentId: origins[thread.id]!,
+                      path: [],
+                      hops: 1,
+                      ...(singleHop.includes(thread.id) ? { singleHop: true as const } : {}),
+                    },
               ),
           }),
           Layer.succeed(WorkerEpochStore.WorkerEpochStore, {
@@ -145,7 +152,41 @@ describe("assertThreadWritable", () => {
       }),
   );
 
-  it.effect("names the refusing machine and points an agent to coordinator messages", () =>
+  it.effect("holds a single-hop worker to the single-hop threads its machine started here", () =>
+    Effect.gen(function* () {
+      const origin = {
+        coordinatorEnvironmentId: M4,
+        path: [M4],
+        hops: 1,
+        singleHop: true as const,
+      };
+      const origins = { own: M4, "other-worker": M4 };
+      for (const grant of [
+        { coordinatorEnvironmentId: M4 },
+        { coordinatorEnvironmentId: M4, legacy: true },
+      ]) {
+        const work = { ...fromM4, grant: grant as WorkGrantContext["grant"], origin };
+        for (const current of [
+          projectFixture(project, { title: "EasyChamp" }),
+          // Where this copy runs no coordinator, the project's coordinator steers; this worker does not.
+          linked({ epoch: 0, state: "transferred", operationId: "link-op" }),
+        ]) {
+          expect(
+            Exit.isSuccess(yield* check(current, "own", origins, work, undefined, ["own"])),
+          ).toBe(true);
+          // Another worker M4 started here without the limit would carry the task on.
+          const other = refusal(
+            yield* check(current, "other-worker", origins, work, undefined, ["own"]),
+          );
+          expect(other).toContain("steers only the threads it started here");
+          // This machine's own threads, which a legacy grant otherwise steers.
+          refusal(yield* check(current, "started-on-minis", origins, work, undefined, ["own"]));
+        }
+      }
+    }),
+  );
+
+  it.effect("names the refusing machine and says who may use coordinator messages", () =>
     Effect.gen(function* () {
       const active = linked({ epoch: 3, state: "active", operationId: "start-op" });
       const named = refusal(
@@ -157,7 +198,10 @@ describe("assertThreadWritable", () => {
         ),
       );
       expect(named).toContain("belongs to Machine B's own coordinator");
-      expect(named).toContain("studio_coordinator_message");
+      expect(named).toContain(
+        "A project coordinator reports to that coordinator with studio_coordinator_message",
+      );
+      expect(named).toContain("any other thread puts it in its final reply");
       expect(named).not.toContain("migrate the thread first");
       expect(named).not.toContain("Ask this machine's coordinator");
       // Unlinked work names the machine too, and still refuses (D-01 widens nothing).
@@ -239,6 +283,98 @@ describe("assertThreadWritable", () => {
       expect(JSON.stringify(yield* check(unlinked, "started-on-minis", {}, revoked))).toContain(
         "machine_not_authorized",
       );
+    }),
+  );
+});
+
+describe("messages to this machine's own threads (2087)", () => {
+  const active = linked({ epoch: 3, state: "active", operationId: "start-op" });
+  const unlinked = projectFixture(project, { title: "EasyChamp" });
+  const granted = (extra: object): WorkGrantContext => ({
+    ...fromM4,
+    hereLabel: "Machine B",
+    grant: { coordinatorEnvironmentId: M4, owner: "self", ...extra } as WorkGrantContext["grant"],
+  });
+  const send = (
+    current: ReturnType<typeof linked>,
+    threadId: string,
+    work: WorkGrantContext,
+    claimed?: WorkerEpochStore.WorkerEpochRecord,
+  ) => check(current, threadId, {}, work, claimed, [], "message");
+
+  it.effect("lets a send or stop through only once the owner turned it on", () =>
+    Effect.gen(function* () {
+      for (const current of [active, unlinked]) {
+        const off = refusal(
+          yield* send(current, "started-here", granted({ messageThreads: false })),
+        );
+        expect(off).toContain("on Machine B, turn on Messages in Settings > Machines");
+        expect(
+          Exit.isSuccess(yield* send(current, "started-here", granted({ messageThreads: true }))),
+        ).toBe(true);
+      }
+    }),
+  );
+
+  it.effect("keeps every other change, the coordinator and passed-on work refused", () =>
+    Effect.gen(function* () {
+      const on = granted({ messageThreads: true });
+      const change = refusal(yield* check(active, "started-here", {}, on));
+      expect(change).not.toContain("turn on Messages");
+      const coordinator = refusal(yield* send(active, `project-coordinator:${project}`, on));
+      expect(coordinator).not.toContain("turn on Messages");
+      for (const singleHop of [false, true])
+        refusal(
+          yield* send(active, "started-here", {
+            ...on,
+            origin: {
+              coordinatorEnvironmentId: M4,
+              path: [M4],
+              hops: 1,
+              ...(singleHop ? { singleHop: true as const } : {}),
+            },
+          }),
+        );
+    }),
+  );
+
+  it.effect(
+    "leaves a third machine's thread alone, and says when the choice let a call through",
+    () =>
+      Effect.gen(function* () {
+        const on = granted({ messageThreads: true });
+        const third = { "from-m1": EnvironmentId.make("env-m1"), "from-m4": M4 };
+        for (const messageThreads of [true, false]) {
+          const work = granted({ messageThreads });
+          const failure = refusal(
+            yield* check(active, "from-m1", third, work, undefined, [], "message"),
+          );
+          // Turning Messages on would not let it through, so nobody is sent to the switch.
+          expect(failure).not.toContain("turn on Messages");
+        }
+        expect(yield* send(active, "started-here", on)).toEqual(Exit.succeed("messages"));
+        expect(yield* check(active, "from-m4", third, on, undefined, [], "message")).toEqual(
+          Exit.succeed("own"),
+        );
+      }),
+  );
+
+  it.effect("does not outlast a revoke or a coordinator takeover", () =>
+    Effect.gen(function* () {
+      const revoked = granted({ messageThreads: true, revoked: true });
+      expect(JSON.stringify(yield* send(active, "started-here", revoked))).toContain(
+        "machine_not_authorized",
+      );
+      const claimed = {
+        logicalProjectId: "logical:easychamp",
+        epoch: 5,
+        coordinatorEnvironmentId: EnvironmentId.make("env-m1"),
+      } as unknown as WorkerEpochStore.WorkerEpochRecord;
+      expect(
+        JSON.stringify(
+          yield* send(active, "started-here", granted({ messageThreads: true }), claimed),
+        ),
+      ).toContain("thread_fenced");
     }),
   );
 });
@@ -672,78 +808,4 @@ describe("claimCoordinatorEpoch with a standby registration", () => {
     expect(code("archived")).toBe("refused");
     expect(code("storage_failed")).toBe("refused");
   });
-});
-
-describe("workGrantOf names the coordinator for messages", () => {
-  const coordinator = EnvironmentId.make("4d73e481-1b03-4ee8-b4c1-87a448431538");
-  const labelOf = (input: {
-    readonly fleet: ReadonlyMap<string, string>;
-    readonly nicknames: Record<string, { readonly name: string; readonly updatedAt: string }>;
-  }) =>
-    workGrantOf({
-      scope: { client: { sessionId: "s", label: "worker", access: "full-access" } as never },
-      caller: undefined,
-    }).pipe(
-      Effect.map((work) => work?.coordinatorLabel),
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(ServerEnvironment.ServerEnvironment)({
-            getDescriptor: Effect.succeed({
-              environmentId: "env-here",
-              label: "Machine B",
-            } as never),
-          }),
-          Layer.succeed(WorkGrants.WorkGrants, {
-            ...WorkGrants.WorkGrants.defaultValue(),
-            enabled: true,
-            forClient: () => Effect.succeed(unscopedGrant(coordinator)),
-          }),
-          Layer.succeed(RemoteWorkers.RemoteWorkers, {
-            ...RemoteWorkers.RemoteWorkers.defaultValue(),
-            machineLabels: Effect.succeed(input.fleet),
-          }),
-          Layer.mock(ServerSettings.ServerSettingsService)({
-            getSettings: Effect.succeed({ machineNicknames: input.nicknames } as never),
-          }),
-        ),
-      ),
-    );
-
-  it.effect("uses the nickname, then the fleet name, never the environment id", () =>
-    Effect.gen(function* () {
-      const fleet = new Map([[coordinator as string, "Anton's MacBook Pro M4"]]);
-      const nickname = { [coordinator]: { name: " m4 ", updatedAt: "2026-10-30T00:00:00Z" } };
-      expect(yield* labelOf({ fleet, nicknames: nickname })).toBe("m4");
-      expect(yield* labelOf({ fleet, nicknames: {} })).toBe("Anton's MacBook Pro M4");
-      // A worker that does not list the coordinator in its own fleet (Ministorm, bug fleet-04).
-      const unnamed = yield* labelOf({ fleet: new Map(), nicknames: {} });
-      expect(unnamed).toBe(COORDINATOR_FALLBACK_LABEL);
-      expect(unnamed).not.toContain(coordinator);
-    }),
-  );
-
-  it.effect("names the machine the grant is checked on", () =>
-    workGrantOf({
-      scope: { client: { sessionId: "s", label: "worker", access: "full-access" } as never },
-      caller: undefined,
-    }).pipe(
-      Effect.map((work) => expect(work?.hereLabel).toBe("Machine B")),
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(ServerEnvironment.ServerEnvironment)({
-            getDescriptor: Effect.succeed({
-              environmentId: "env-here",
-              label: "Machine B",
-            } as never),
-          }),
-          Layer.succeed(WorkGrants.WorkGrants, {
-            ...WorkGrants.WorkGrants.defaultValue(),
-            enabled: true,
-            forClient: () => Effect.succeed(unscopedGrant(coordinator)),
-          }),
-          Layer.succeed(RemoteWorkers.RemoteWorkers, RemoteWorkers.RemoteWorkers.defaultValue()),
-        ),
-      ),
-    ),
-  );
 });

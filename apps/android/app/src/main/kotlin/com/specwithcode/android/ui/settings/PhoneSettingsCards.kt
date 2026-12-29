@@ -69,7 +69,7 @@ fun DictationLanguageCard(language: String, onLanguage: (String) -> Unit) {
                 }
             }
         }
-        Footnote("Tap the mic in any chat. Words appear in the message unsent. Recognition stays on this phone when your language allows.")
+        Footnote("Tap the mic in any chat. Words appear in the message unsent. Recognition stays on this phone when your language allows. Keyboard voice typing works too.")
     }
 }
 

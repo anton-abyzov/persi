@@ -166,6 +166,27 @@ import Testing
     await socket.close()
   }
 
+  @Test func validTrafficSkipsOneHeartbeatThenIdleProbesResume() async throws {
+    let connection = ScriptedConnection(responder: ScriptedConnection.pongs)
+    // Sample the decision directly. A delayed 250 ms timer can legitimately
+    // fire after a 250 ms traffic window under simulator build load.
+    let socket = await makeSocket(connection, .init(pingInterval: .seconds(60)))
+    async let call = socket.call(tag: "server.probe")
+    #expect(await eventually { requestIds(connection) == [1] })
+    connection.push(#"{"_tag":"Exit","requestId":1,"exit":{"_tag":"Success","value":null}}"#)
+    #expect(try await call == .null)
+    let now = ContinuousClock.now
+    #expect(await !socket.shouldProbe(at: now))
+    #expect(await socket.shouldProbe(at: now + .seconds(5)))
+    await socket.close()
+  }
+
+  @Test func defaultHeartbeatBoundsSilentPeerDetectionInsideLiveGrace() {
+    let config = RpcSocket.Configuration()
+    let budget = config.busyWindow + config.pingInterval + config.pongWait * config.maxMissedPongs
+    #expect(budget == .seconds(19))
+  }
+
   @Test func missedPongsCloseTheSocket() async throws {
     let connection = ScriptedConnection()
     let socket = await makeSocket(connection, .init(pingInterval: .milliseconds(20), maxMissedPongs: 3))
@@ -188,6 +209,41 @@ import Testing
     #expect(await socket.isClosed == false)
     #expect(connection.sentFrames(tag: "Ping").count >= 4)
     #expect(connection.sentFrames(tag: "Ping").first == .object(["_tag": .string("Ping")]))
+    await socket.close()
+  }
+
+  /// The pong waits behind a busy link, but an answer that came in after the
+  /// ping says the peer is there. Even one for a request this side dropped.
+  @Test(arguments: [
+    #"{"_tag":"Chunk","requestId":99,"values":[1]}"#,
+    #"{"_tag":"Exit","requestId":99,"exit":{"_tag":"Success","value":null}}"#,
+  ]) func anAnswerDuringAProbeEndsIt(frame: String) async throws {
+    let connection = ScriptedConnection { text in text.contains(#""_tag":"Ping""#) ? [frame] : [] }
+    let socket = await makeSocket(connection, .init(pingInterval: .milliseconds(30), maxMissedPongs: 1))
+    await socket.probeNow()
+    #expect(await eventually { connection.sentFrames(tag: "Ping").count >= 3 })
+    #expect(await socket.isClosed == false)
+    await socket.close()
+  }
+
+  /// Data from before the probe proves nothing about now.
+  @Test func aFrameFromBeforeTheProbeDoesNotCount() async throws {
+    let connection = ScriptedConnection()
+    let socket = await makeSocket(connection, .init(pingInterval: .milliseconds(60), maxMissedPongs: 2))
+    connection.push(#"{"_tag":"Chunk","requestId":99,"values":[1]}"#)
+    #expect(await eventually { await !socket.shouldProbe(at: .now) })
+    await socket.probeNow()
+    #expect(await socket.waitUntilClosed() == .pingTimeout)
+    #expect(connection.sentFrames(tag: "Ping").count == 2)
+  }
+
+  @Test func aProbeOnRequestIsNotSentTwice() async throws {
+    let connection = ScriptedConnection()
+    let socket = await makeSocket(connection, .init(pingInterval: .seconds(60)))
+    await socket.probeNow()
+    await socket.probeNow()
+    #expect(await eventually { connection.sentFrames(tag: "Ping").count == 1 })
+    #expect(await !socket.shouldProbe(at: .now + .seconds(60)))
     await socket.close()
   }
 

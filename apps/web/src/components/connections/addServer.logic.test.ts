@@ -2,14 +2,11 @@ import { expect, it } from "vite-plus/test";
 import type { NativeConnectionsSnapshot } from "@specweave-studio/contracts";
 
 import {
-  applyRefusal,
   machineAdd,
   machineRefusal,
   needsSignInStep,
-  saveLabel,
   signInCommands,
   toolChoices,
-  whereSentence,
   type ServerDraft,
 } from "./addServer.logic";
 
@@ -50,19 +47,33 @@ it("pre-ticks every installed tool that takes a web address, Antigravity include
 });
 
 it("gives the sign-in command per tool from the server's final name", () => {
-  expect(signInCommands("my-renamed-server", ["claude", "codex", "gemini", "cursor"]))
+  expect(signInCommands("my-renamed-server", ["claude", "codex", "gemini", "copilot", "cursor"]))
     .toMatchInlineSnapshot(`
       [
         {
-          "command": "claude mcp login my-renamed-server",
+          "command": "claude mcp login my-renamed-server --no-browser",
           "tool": "claude",
         },
         {
           "command": "codex mcp login my-renamed-server",
           "tool": "codex",
         },
+        {
+          "command": "/mcp auth my-renamed-server",
+          "tool": "gemini",
+        },
+        {
+          "command": null,
+          "tool": "copilot",
+        },
       ]
     `);
+  expect(signInCommands("Work chat", ["claude"])[0]?.command).toBe(
+    'claude mcp login "Work chat" --no-browser',
+  );
+  for (const name of ["-x", "x;ls", "x\ny", "Connection deadbeef", "a$var", "a!"]) {
+    expect(signInCommands(name, ["codex", "claude", "gemini", "opencode"])).toEqual([]);
+  }
   expect(needsSignInStep(web)).toBe(true);
   expect(needsSignInStep(program)).toBe(false);
   expect(needsSignInStep({ ...web, server: { ...web.server, headers: { A: "b" } } })).toBe(false);
@@ -87,7 +98,7 @@ it("says why a machine cannot be ticked", () => {
   );
   const { plugins: _plugins, ...legacy } = snapshot();
   expect(machineRefusal({ ...facts, snapshot: legacy })?.text).toBe(
-    "Update SpecWithCode on {machine} to add servers from here.",
+    "Update Persi on {machine} to add servers from here.",
   );
 });
 
@@ -104,20 +115,4 @@ it("sends each machine only the ticked tools it has", () => {
       values: { machine: "Studio" },
     },
   });
-});
-
-it("words a taken name and the places a server goes", () => {
-  expect(applyRefusal("exists", "x", "Studio", "higgsfield").text).toContain("will be skipped");
-  expect(applyRefusal("write_failed", "No.", "Studio", "a")).toEqual({
-    text: "{machine}: {message}",
-    values: { machine: "Studio", message: "No." },
-  });
-  expect(whereSentence("Laptop", [], "en")).toEqual({
-    text: "On {machine} only.",
-    values: { machine: "Laptop" },
-  });
-  expect(whereSentence("Laptop", ["Studio", "Mini"], "en").values).toEqual({
-    machines: "Laptop, Studio, and Mini",
-  });
-  expect(saveLabel(["Laptop", "Studio"], "en").values).toEqual({ machines: "Laptop and Studio" });
 });

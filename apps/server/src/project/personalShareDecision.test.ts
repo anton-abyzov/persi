@@ -15,7 +15,6 @@ import {
   type ShareSeatView,
   type ShareSelfFacts,
   sharedLinkName,
-  waitDetailText,
 } from "./personalShareDecision.ts";
 
 const LINK = "logical:percy:0123456789abcdef0123456789abcdef";
@@ -149,7 +148,7 @@ describe("phase1Answer", () => {
   const seat = {
     linkId: LINK,
     start: true,
-    name: "Percy",
+    name: "Persi",
     linked: true,
     members: ["env-studio", "env-desktop"],
     memoryFileCount: 4,
@@ -313,26 +312,17 @@ describe("decideShareStep", () => {
 });
 
 describe("sharedLinkName", () => {
-  it("takes the switch's name, else the starter's when both agree, else Percy", () => {
+  it("takes the switch's name, else the starter's when both agree, else Persi", () => {
     expect(
-      sharedLinkName({ name: "Jarvis", assistantName: "Percy" }, { assistantName: "Ada" }),
+      sharedLinkName({ name: "Jarvis", assistantName: "Persi" }, { assistantName: "Ada" }),
     ).toBe("Jarvis");
     expect(
       sharedLinkName({ name: undefined, assistantName: "Ada" }, { assistantName: "Ada" }),
     ).toBe("Ada");
     expect(sharedLinkName({ name: " ", assistantName: "Ada" }, { assistantName: "Bea" })).toBe(
-      "Percy",
+      "Persi",
     );
     expect(sharedLinkName({ name: undefined, assistantName: "Ada" }, undefined)).toBe("Ada");
-  });
-});
-
-describe("waitDetailText", () => {
-  it("names the starter command, and notes an ignored start flag", () => {
-    expect(waitDetailText("no_starter", false)).toContain("specwithcode percy on --start");
-    expect(waitDetailText("peer_joins", true)).toContain("ignored");
-    for (const detail of ["no_starter", "peer_joins", "peer_admits", "two_links"] as const)
-      expect(waitDetailText(detail, false)).not.toMatch(/—|Studio/);
   });
 });
 
@@ -370,6 +360,8 @@ describe("removalStands", () => {
 describe("heldGrantCounts: the caller's half of an own grant (1448 D-13)", () => {
   it("counts a grant held through this machine's management pairing there", () => {
     expect(heldGrantCounts({ status: "allowed", renewable: true })).toBe(true);
+    // A renewal warning does not invalidate the existing management pairing.
+    expect(heldGrantCounts({ status: "expiring", renewable: true }, false)).toBe(true);
     // Renewed on the next call through the same pairing.
     expect(heldGrantCounts({ status: "expired", renewable: true })).toBe(true);
   });

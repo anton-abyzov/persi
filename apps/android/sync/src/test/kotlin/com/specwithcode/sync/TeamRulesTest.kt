@@ -41,7 +41,7 @@ class TeamRulesTest {
                 TeamRulesInfo.Row("Approved providers", "claudeAgent, codex"),
                 TeamRulesInfo.Row("Approved models", "None"),
                 TeamRulesInfo.Row("Provider launch", "Set by the rules"),
-                TeamRulesInfo.Row("SpecWithCode Connect", "Off"),
+                TeamRulesInfo.Row("Persi", "Off"),
                 TeamRulesInfo.Row("Other machines", "Same rules only"),
                 TeamRulesInfo.Row("Agent use of Chrome", "Off"),
             ),
@@ -55,5 +55,30 @@ class TeamRulesTest {
         assertEquals(null, rules.ceiling)
         assertTrue(rules.rows.isEmpty())
         assertEquals(listOf("Broken"), rules.issues)
+    }
+
+    private val thread = ThreadRef("env-a", "thr_1")
+    private val limited = TeamRulesInfo.from(TeamRulesSummary(owner = "Acme", ceiling = RuntimeMode.AutoAcceptEdits))
+
+    @Test fun aCarriedCeilingAppliesWithNoRulesHere() {
+        val carried = com.specwithcode.wire.TeamRulesCarried(RuntimeMode.ApprovalRequired, "Globex")
+        val notice = kotlin.test.assertNotNull(TeamRulesNotice.make(null, carried, RuntimeModeChoice.Auto, thread))
+        assertTrue(notice.title.startsWith("Sending machine limits access"))
+        assertEquals(RuntimeModeChoice.ApprovalRequired, notice.switchTo)
+        assertEquals(null, TeamRulesNotice.make(null, carried, RuntimeModeChoice.ApprovalRequired, thread))
+        assertEquals(null, TeamRulesNotice.make(null, null, RuntimeModeChoice.FullAccess, thread))
+    }
+
+    @Test fun theStricterOfOwnAndCarriedWins() {
+        val loose = com.specwithcode.wire.TeamRulesCarried(RuntimeMode.Auto, "Globex")
+        val own = kotlin.test.assertNotNull(TeamRulesNotice.make(limited, loose, RuntimeModeChoice.FullAccess, thread))
+        assertEquals(RuntimeModeChoice.AutoAcceptEdits, own.switchTo)
+        assertTrue(own.message.startsWith("Set by Acme."))
+        val strict = com.specwithcode.wire.TeamRulesCarried(RuntimeMode.ApprovalRequired, "Globex")
+        val brought = kotlin.test.assertNotNull(TeamRulesNotice.make(limited, strict, RuntimeModeChoice.FullAccess, thread))
+        assertEquals(RuntimeModeChoice.ApprovalRequired, brought.switchTo)
+        assertTrue(brought.message.startsWith("Set by Globex"))
+        // A coordinator chat has no thread to lower.
+        assertEquals(null, TeamRulesNotice.make(limited, null, RuntimeModeChoice.FullAccess, null)?.switchTo)
     }
 }

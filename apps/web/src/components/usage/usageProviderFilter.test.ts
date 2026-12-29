@@ -1,15 +1,16 @@
+import { driversWithoutCost, usageKindsOfDrivers } from "./usageScope";
+import { NO_USAGE_FILTERS, usageBucketFilter } from "./usageFilters";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   accountProviderKeyResolver,
   keepsProviderSource,
+  keepsProviderKey,
   limitEntryProviderKey,
   providerAvailabilityMark,
   providerFilterCatalog,
   providerFilterKeyOf,
   providerFilterOptions,
-  providerKeyLabel,
-  sortProviderKeys,
 } from "./usageProviderFilter";
 
 const ICON = "https://cdn.agentclientprotocol.com/registry/v1/latest";
@@ -34,6 +35,28 @@ describe("provider filter keys (1571)", () => {
     );
   });
 
+  it("distinguishes a saved registry selection from unidentified agents", () => {
+    const selected = new Set(["acpRegistry"]);
+    const unnamed = { driver: "acpRegistry" as never };
+    for (const source of [gemini, copilot, unnamed, registry("Custom")]) {
+      expect(keepsProviderSource(selected, source)).toBe(true);
+      expect(keepsProviderKey(selected, providerFilterKeyOf(source))).toBe(true);
+    }
+    expect(keepsProviderKey(selected, "codex")).toBe(false);
+    expect(keepsProviderKey(selected, "acpRegistryExtra:x")).toBe(false);
+    const options = providerFilterOptions({
+      catalog: providerFilterCatalog([unnamed, copilot]),
+      used: ["acpRegistry"],
+      selected,
+    });
+    expect(options.map(({ key, label }) => [key, label])).toEqual(
+      expect.arrayContaining([
+        ["acpRegistry", "All registry agents"],
+        ["acpRegistry:other", "Other registry agents"],
+      ]),
+    );
+  });
+
   it("keeps only the picked agent's rows", () => {
     const geminiOnly = new Set(["acpRegistry:gemini"]);
     expect(keepsProviderSource(geminiOnly, gemini)).toBe(true);
@@ -41,23 +64,9 @@ describe("provider filter keys (1571)", () => {
     expect(keepsProviderSource(geminiOnly, copilotEnterprise)).toBe(false);
     expect(keepsProviderSource(new Set(), copilot)).toBe(true);
     // The catch-all is only the agents nothing identifies.
-    const other = new Set(["acpRegistry"]);
+    const other = new Set(["acpRegistry:other"]);
     expect(keepsProviderSource(other, copilot)).toBe(false);
     expect(keepsProviderSource(other, { driver: "acpRegistry" as never })).toBe(true);
-  });
-
-  it("labels keys by the agent's name", () => {
-    expect(providerKeyLabel("acpRegistry:copilot")).toBe("GitHub Copilot");
-    expect(providerKeyLabel("acpRegistry:gemini")).toBe("Gemini CLI");
-    expect(providerKeyLabel("claudeAgent")).toBe("Claude Code");
-    expect(providerKeyLabel("acpRegistry")).toBe("Other registry agents");
-    expect(providerKeyLabel("acpRegistry:agent:zed-helper")).toBe("zed-helper");
-  });
-
-  it("sorts Cost's providers first, then the rest by name", () => {
-    expect(
-      sortProviderKeys(["acpRegistry:gemini", "pi", "claudeAgent", "acpRegistry:copilot", "codex"]),
-    ).toEqual(["codex", "claudeAgent", "acpRegistry:gemini", "acpRegistry:copilot", "pi"]);
   });
 });
 
@@ -119,6 +128,24 @@ describe("account keys", () => {
     expect(resolve("acpRegistry:instance:gone", "Gemini CLI")).toBe("acpRegistry:gemini");
     expect(resolve("acpRegistry:instance:gone")).toBe("acpRegistry");
   });
+
+  it("never lets an open model claim the Claude account of the home it shares", () => {
+    const resolve = accountProviderKeyResolver([
+      {
+        driver: "claudeAgent" as never,
+        instanceId: "claudeAgent_kimi" as never,
+        openModelPreset: "kimi",
+        auth: { email: "a@b.c" },
+      },
+      {
+        driver: "claudeAgent" as never,
+        instanceId: "claudeAgent" as never,
+        auth: { email: "a@b.c" },
+      },
+    ]);
+    expect(resolve("claudeAgent:a@b.c")).toBe("claudeAgent");
+    expect(resolve("kimi:instance:claudeAgent_kimi")).toBe("kimi");
+  });
 });
 
 describe("Limits entries without a name (1571)", () => {
@@ -134,5 +161,52 @@ describe("Limits entries without a name (1571)", () => {
       "acpRegistry:gemini",
     );
     expect(limitEntryProviderKey(bare, null, resolve)).toBe("acpRegistry");
+  });
+});
+
+describe("recorded registry usage", () => {
+  it("matches named transcripts and recorded sources without leaking named agents into Other", () => {
+    const all = new Set(["acpRegistry"]);
+    const other = new Set(["acpRegistry:other"]);
+    const sources = new Map([
+      ["custom", "acpRegistry:name:custom"],
+      ["unknown", "acpRegistry"],
+    ]);
+    const keep = (drivers: Set<string>, provider: string, sourcePath = "") =>
+      usageBucketFilter({ ...NO_USAGE_FILTERS, drivers }, false, sources)!({
+        provider,
+        sourcePath,
+      } as never);
+    expect(keep(all, "gemini")).toBe(true);
+    expect(keep(all, "other", "custom")).toBe(true);
+    expect(keep(all, "codex")).toBe(false);
+    expect(keep(other, "other", "custom")).toBe(false);
+    expect(keep(other, "other", "unknown")).toBe(true);
+    expect(usageKindsOfDrivers(all).has("copilot")).toBe(true);
+    expect(usageKindsOfDrivers(other).has("copilot")).toBe(false);
+    expect(driversWithoutCost(all, ["gemini"])).toEqual([]);
+    expect(driversWithoutCost(other, ["other"], ["acpRegistry"])).toEqual([]);
+    expect(driversWithoutCost(other, ["gemini"])).toEqual(["acpRegistry:other"]);
+  });
+  it("resolves Copilot subscription history with and without a live quota probe", () => {
+    const subscriptionKey = "copilot:sha256:fixture";
+    const historical = "acpRegistry:subscription:" + subscriptionKey;
+    expect(accountProviderKeyResolver([])(historical, "Work")).toBe("acpRegistry:copilot");
+    const live = {
+      ...copilot,
+      instanceId: "work" as never,
+      auth: { login: "Octo", email: "A@B.C" },
+      usageLimits: { subscriptionKey, credentialFingerprint: "fp" } as never,
+    };
+    const resolve = accountProviderKeyResolver([live]);
+    for (const alias of ["instance:work", "login:octo", "a@b.c", "credential:fp"]) {
+      expect(resolve("acpRegistry:" + alias)).toBe("acpRegistry:copilot");
+    }
+    expect(
+      accountProviderKeyResolver([
+        live,
+        { ...gemini, instanceId: "gem" as never, auth: { email: "a@b.c", login: "octo" } },
+      ])("acpRegistry:login:octo"),
+    ).toBe("acpRegistry");
   });
 });

@@ -70,7 +70,10 @@ export function tierOfModel(
   }
   // A track the person never saved ranks the built-in models, each standing
   // for every release of its family (the GPT-6.2 Sol entry runs GPT-6.1 Sol
-  // where that is what a source lists).
+  // where that is what a source lists). A Complex track emptied by choice
+  // still claims its built-in models here, on purpose (1934): an unrouted
+  // thread on Fable keeps reading as Complex work, so its limit fallback
+  // respects the Daily fallback switch and skips open-model routes and held sources.
   const builtIn = defaultLaneOfModel({ slug: model }, (entry, slug) => {
     if (laneEntryCovers(entry, slug)) return true;
     const [a, b] = [modelFamily(slug), modelFamily(entry)];
@@ -83,7 +86,7 @@ export function tierOfModel(
  * Whether a tier entry stands for `model`: the same model, or a newer release
  * of its family, which the tier follows (see `followNewestReleases`).
  */
-function laneEntryCovers(entry: string, model: string): boolean {
+export function laneEntryCovers(entry: string, model: string): boolean {
   if (isSameModel({ slug: entry }, { slug: model })) return true;
   const [a, b] = [modelFamily(model), modelFamily(entry)];
   return (
@@ -133,6 +136,12 @@ export interface TierChainOptions {
   readonly expand?: boolean;
   /** A room reading per provider and model: more room goes first among equals. */
   readonly usedPercent?: (provider: ServerProvider, slug: string) => number | null;
+  /**
+   * Put the thread's own model ahead of the ranking (default true). A project
+   * coordinator passes false: it follows the Daily ranking from the top, so it
+   * steps back to the first Daily model with room instead of holding its model.
+   */
+  readonly ownFirst?: boolean;
 }
 
 /** The tier chain, with the keys of the entries that come from a built-in track. */
@@ -156,17 +165,14 @@ function tierFallbackChain(
       : tierOfModel(saved, input.defaultModelSelection?.model)) ??
     "routine";
   const other = first === "complex" ? "routine" : "complex";
-  // Hard work never continues on a free model: the wait for a reset costs
-  // less. Nor on an open-model route put on Daily: it runs only there (1513).
+  // An open-model route put on Daily runs only there (1513).
   const onOpenModelRoute = (entry: ModelSelection) =>
     isOpenModelRoute(providers.find((provider) => provider.instanceId === entry.instanceId));
   const rest =
     input.threadModelMode === "tracks"
       ? []
       : first === "complex"
-        ? lanes[other].filter(
-            (entry) => !isFreeTrackModel({ slug: entry.model }) && !onOpenModelRoute(entry),
-          )
+        ? lanes[other].filter((entry) => !onOpenModelRoute(entry))
         : lanes[other];
   const ranked = [
     ...followNewestReleases(lanes[first], providers).map((entry) => ({
@@ -191,7 +197,9 @@ function tierFallbackChain(
   // The thread's own model on another provider keeps its work where it is
   // before any change of model; then the ranking from the top.
   const own =
-    currentModel !== undefined && tierOfModel(saved, currentModel) !== null
+    options.ownFirst !== false &&
+    currentModel !== undefined &&
+    tierOfModel(saved, currentModel) !== null
       ? ranked.filter(({ entry }) => isSameModel({ slug: entry.model }, { slug: currentModel }))
       : [];
   for (const { entry, builtIn: fromBuiltIn } of [...own, ...ranked]) {

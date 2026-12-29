@@ -1,5 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../config.ts";
@@ -22,6 +24,7 @@ import {
   type ServerProvider,
   type ServerSettings,
 } from "@specweave-studio/contracts";
+import { symlinksSupported } from "@specweave-studio/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -69,6 +72,10 @@ const fixture = (afterCoordinatorLaunch: Effect.Effect<void> = Effect.void) => {
   const launches: Launch.ThreadLaunchInput[] = [];
   const sends: Parameters<Threads.ThreadManagementService["Service"]["sendToThread"]>[0][] = [];
   const receipts = new Set<string>();
+  // With `honest`, the mocks below keep no receipts of their own: every dispatch is counted
+  // and its event is what `readByCommandId` returns, as the real sink does.
+  let honest = false;
+  const dispatched: Array<{ commandId: string; event: unknown }> = [];
   const runs: OrchestrationV2Run[] = [];
   const turnItems: Array<{
     type: string;
@@ -80,7 +87,16 @@ const fixture = (afterCoordinatorLaunch: Effect.Effect<void> = Effect.void) => {
   const refreshes: string[] = [];
   let onRefresh: (instanceId: string) => void = () => {};
   const dependencies = Layer.mergeAll(
-    Layer.mock(EventSink.EventSinkV2)({ readByCommandId: () => Stream.empty }),
+    Layer.mock(EventSink.EventSinkV2)({
+      readByCommandId: ({ commandId: wanted }) =>
+        Stream.suspend(() =>
+          Stream.fromIterable(
+            dispatched
+              .filter((entry) => entry.commandId === wanted)
+              .map((entry) => entry.event) as never[],
+          ),
+        ),
+    }),
     Layer.mock(Projects.ProjectService)({
       getById: () => Effect.sync(() => (project.deletedAt ? Option.none() : Option.some(project))),
       update: (input) =>
@@ -131,15 +147,41 @@ const fixture = (afterCoordinatorLaunch: Effect.Effect<void> = Effect.void) => {
       sendToThread: (input) =>
         sendFailure !== null
           ? (Effect.fail(sendFailure) as never)
-          : Effect.sync(() => {
-              if (!receipts.has(input.commandId)) {
-                receipts.add(input.commandId);
+          : honest
+            ? Effect.gen(function* () {
+                // A dispatch takes a moment: a second one racing it must wait its turn.
+                yield* Effect.yieldNow;
+                yield* Effect.yieldNow;
                 sends.push(input);
-              }
-              return {
-                message: { attachments: input.attachments },
-              } as Threads.ThreadManagementSendResult;
-            }),
+                dispatched.push({
+                  commandId: input.commandId,
+                  event: {
+                    event: {
+                      type: "message.updated",
+                      threadId: input.threadId,
+                      payload: {
+                        id: input.messageId,
+                        threadId: input.threadId,
+                        text: input.text,
+                        senderThreadId: input.senderThreadId,
+                        createdBy: "user",
+                      },
+                    },
+                  },
+                });
+                return {
+                  message: { attachments: input.attachments },
+                } as Threads.ThreadManagementSendResult;
+              })
+            : Effect.sync(() => {
+                if (!receipts.has(input.commandId)) {
+                  receipts.add(input.commandId);
+                  sends.push(input);
+                }
+                return {
+                  message: { attachments: input.attachments },
+                } as Threads.ThreadManagementSendResult;
+              }),
     }),
     Layer.mock(Launch.ThreadLaunchService)({
       launch: (input) =>
@@ -198,6 +240,10 @@ const fixture = (afterCoordinatorLaunch: Effect.Effect<void> = Effect.void) => {
     setSettings: (patch: Partial<ServerSettings>) => {
       serverSettings = { ...serverSettings, ...patch };
     },
+    /** Dispatches are counted as they are; only the service's own checks stop a repeat. */
+    countEveryDispatch: () => {
+      honest = true;
+    },
     setSendFailure: (failure: unknown) => {
       sendFailure = failure;
     },
@@ -251,6 +297,7 @@ it.effect("keeps coordinator usage fallback inside the project's approved folder
     });
     f.setSettings({
       ...DEFAULT_SERVER_SETTINGS,
+      threadModelMode: "model",
       providerLimitAction: "switch",
       providerLimitSwitchAtPercent: 95,
     });
@@ -285,6 +332,55 @@ it.effect("keeps coordinator usage fallback inside the project's approved folder
       expect(f.project.workspaceSettings?.coordinatorModelSelection).toEqual(model);
     }).pipe(Effect.provide(Coordinator.layer), Effect.provide(f.dependencies));
   }),
+);
+
+it.effect(
+  "accepts an explicit switch to Antigravity on a full-access personal coordinator only",
+  () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const threadId = ThreadId.make("existing-coordinator");
+      const codex = readyWithUsage("codex", "codex", 10);
+      const target = readyWithUsage("antigravity", "antigravity", 10);
+      const saved = { instanceId: target.instanceId, model: "antigravity-model" };
+      const shell = {
+        ...liveThreadShell(threadId),
+        projectId: id,
+        modelSelection: { instanceId: codex.instanceId, model: "codex-model" },
+        interactionMode: "default" as const,
+      };
+      f.setProviders([codex, target]);
+      f.setProject({
+        workspaceSettings: {
+          ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+          kind: "personal",
+          narrowConversations: true,
+          reach: "all",
+          coordinatorThreadId: threadId,
+          coordinatorModelSelection: saved,
+          environment: { additionalFolders: ["/approved"], repositories: [] },
+        },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* Coordinator.ProjectCoordinatorService;
+        f.shells.set(threadId, { ...shell, runtimeMode: "full-access" });
+        yield* service.send({ projectId: id, commandId, prompt: "Next" });
+        expect(f.sends.at(-1)?.modelSelection).toEqual(saved);
+        f.shells.set(threadId, { ...shell, runtimeMode: "approval-required" });
+        const error = yield* service
+          .send({
+            projectId: id,
+            commandId: CommandId.make("request:restricted"),
+            prompt: "Next",
+          })
+          .pipe(Effect.flip);
+        expect(error.code).toBe("unsupported_provider");
+        expect(error.message).toContain("Supervised");
+        expect(f.sends).toHaveLength(1);
+        expect(f.project.workspaceSettings?.coordinatorModelSelection).toEqual(saved);
+        expect(f.updates).toHaveLength(0);
+      }).pipe(Effect.provide(Coordinator.layer.pipe(Layer.provide(f.dependencies))));
+    }),
 );
 
 it.effect("rejects incompatible saved or active ACP after coordinator selection recovery", () =>
@@ -642,6 +738,38 @@ it.effect("says a message was refused for an update instead of that the project 
       expect(failed.code).toBe("operation_failed");
     }).pipe(Effect.provide(Coordinator.layer.pipe(Layer.provideMerge(f.dependencies))));
   }),
+);
+
+it.effect.each(symlinksSupported ? ["deleted", "dead link"] : ["deleted"])(
+  "starts and keeps messaging the coordinator of a project whose folder is missing (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const base = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "coordinator-missing-"));
+      const root = NodePath.join(base, "studio-host");
+      if (scenario === "dead link") NodeFS.symlinkSync(NodePath.join(base, "drive"), root);
+      const f = fixture();
+      // Grok takes no extra folders: the app folder its turn runs in must not count as one.
+      const saved = { instanceId: ProviderInstanceId.make("grok"), model: "grok-model" };
+      const url = "https://github.com/synthetic/service";
+      f.setProviders([readyWithUsage("grok", "grok", 10)]);
+      f.setProject({
+        workspaceRoot: root,
+        workspaceSettings: {
+          ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+          coordinatorModelSelection: saved,
+          environment: { additionalFolders: [], repositories: [{ id: "a", url, localPath: null }] },
+        },
+      });
+      // A new service each time: the second message finds the coordinator that already exists.
+      for (const request of [commandId, CommandId.make("request:two")])
+        yield* Effect.gen(function* () {
+          const service = yield* Coordinator.ProjectCoordinatorService;
+          yield* service.send({ projectId: id, commandId: request, prompt: "Next" });
+        }).pipe(Effect.provide(Coordinator.layer.pipe(Layer.provide(f.dependencies))));
+      expect(f.launches).toHaveLength(1);
+      expect(f.sends.map((message) => message.modelSelection)).toEqual([saved, saved]);
+      expect(NodeFS.readdirSync(base)).toEqual(scenario === "dead link" ? ["studio-host"] : []);
+    }),
 );
 
 it.effect("rejects foreign sources, paused projects and missing model choices before launch", () =>
@@ -1028,6 +1156,55 @@ it.effect("sends through a ready provider that never reports its sign-in", () =>
       const service = yield* Coordinator.ProjectCoordinatorService;
       yield* service.send({ projectId: id, commandId, prompt: "Hello" });
       expect(f.sends).toHaveLength(1);
+    }).pipe(Effect.provide(Coordinator.layer.pipe(Layer.provideMerge(f.dependencies))));
+  }),
+);
+
+// Increment 1886: words said aloud are stored alone; the turn adds the instruction.
+it.effect("keeps a spoken message's words alone and passes on that they were said", () =>
+  Effect.gen(function* () {
+    const f = fixture();
+    yield* Effect.gen(function* () {
+      const service = yield* Coordinator.ProjectCoordinatorService;
+      const spoken = { surface: "watch", locale: "en-US", reply: "short" } as const;
+      yield* service.send({ projectId: id, commandId, prompt: "Is it green?", spoken });
+      expect(f.sends.at(-1)).toMatchObject({ text: "Is it green?", spoken, mode: "queue" });
+      // Typed words carry nothing extra.
+      yield* service.send({ projectId: id, commandId: CommandId.make("typed"), prompt: "Hi" });
+      expect(f.sends.at(-1)?.spoken).toBeUndefined();
+    }).pipe(Effect.provide(Coordinator.layer.pipe(Layer.provideMerge(f.dependencies))));
+  }),
+);
+
+// Increment 1681: one press is one message, whatever the window sends again.
+it.effect("delivers a repeated command once, one after another or at the same time", () =>
+  Effect.gen(function* () {
+    const f = fixture();
+    f.countEveryDispatch();
+    yield* Effect.gen(function* () {
+      const service = yield* Coordinator.ProjectCoordinatorService;
+      const message = { projectId: id, commandId, prompt: "Install it on the watch." };
+      yield* service.send(message);
+      // A retry after a lost answer.
+      yield* service.send(message);
+      expect(f.sends).toHaveLength(1);
+      // A double press that reached the host twice in the same moment.
+      const twice = { ...message, commandId: CommandId.make("pressed-twice") };
+      yield* Effect.all([service.send(twice), service.send(twice)], { concurrency: "unbounded" });
+      expect(f.sends).toHaveLength(2);
+      expect(f.sends.map((sent) => sent.messageId)).toEqual([
+        `coordinator-send:${id}:${commandId}`,
+        `coordinator-send:${id}:pressed-twice`,
+      ]);
+      // An old command with other words is refused, never delivered as the old message.
+      const conflict = yield* service
+        .send({ ...message, prompt: "Install it on the watch. " })
+        .pipe(Effect.flip);
+      expect(conflict).toMatchObject({ code: "conflict" });
+      expect(f.sends).toHaveLength(2);
+      // The same words under a new command are a new message: a person may repeat themselves.
+      yield* service.send({ ...message, commandId: CommandId.make("said-again") });
+      expect(f.sends).toHaveLength(3);
     }).pipe(Effect.provide(Coordinator.layer.pipe(Layer.provideMerge(f.dependencies))));
   }),
 );

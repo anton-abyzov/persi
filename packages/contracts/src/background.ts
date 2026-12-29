@@ -42,6 +42,12 @@ export const HostPowerSnapshot = Schema.Struct({
   thermalState: HostPowerThermalState,
   stale: Schema.Boolean,
   updatedAt: Schema.DateTimeUtc,
+  /**
+   * When this machine's own computer-use tools last injected keyboard or
+   * pointer input, in epoch milliseconds. Such input resets idleSeconds without
+   * a person at the machine. Older shells omit it.
+   */
+  lastAgentInputAtMs: Schema.optionalKey(Schema.Number),
 });
 export type HostPowerSnapshot = typeof HostPowerSnapshot.Type;
 
@@ -132,5 +138,13 @@ export const BackgroundPolicySnapshot = Schema.Struct({
    * Null when no client qualifies; absent from older servers.
    */
   notificationTarget: Schema.optionalKey(Schema.NullOr(NotificationTarget)),
+  /**
+   * This machine has a live local desktop or web app and keyboard or pointer
+   * input at most 120 s old. Without a host reading that can be trusted
+   * (stale, missing, or agent input within 120 s) an app in front and touched
+   * within 120 s counts instead. Locked or suspended machines never count.
+   * Absent from older servers.
+   */
+  ownerInUse: Schema.optionalKey(Schema.Boolean),
 });
 export type BackgroundPolicySnapshot = typeof BackgroundPolicySnapshot.Type;

@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import {
   isLocalWorkerMachine,
   type ModelLane,
@@ -5,6 +6,7 @@ import {
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   OrchestratorMcpFailure,
   type OrchestratorMcpLaunchNeed,
+  type OrchestratorMcpMachine,
   type Project,
   type ProjectId,
   projectWorkerMachineOrder,
@@ -12,6 +14,7 @@ import {
   type RuntimeMode,
   type TaskClass,
 } from "@specweave-studio/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -22,7 +25,7 @@ import {
   type NeedsCandidate,
   type NeedsChoice,
 } from "../../../fleet/launchNeeds.ts";
-import { thisMachinePlatform } from "../../../fleet/thisMachinePlatform.ts";
+import { platformForNeeds } from "../../../fleet/thisMachinePlatform.ts";
 import * as WorkGrants from "../../../fleet/WorkGrants.ts";
 import { teamRulesOutgoingCarried } from "@specweave-studio/shared/teamRules";
 import {
@@ -30,6 +33,7 @@ import {
   mayReturnToOrigin,
   outgoingDelegation,
 } from "../../../fleet/workGrantPolicy.ts";
+import { refuseAssistantChangingOtherProject } from "../../../project/assistantAccess.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import { currentTeamRules, teamRulesForFolder } from "../../../teamRules/TeamRules.ts";
@@ -365,42 +369,59 @@ const usualLaunchTarget = Effect.fn("mcp.usualLaunchTarget")(function* (
   } satisfies LaunchPlacement;
 });
 
-/**
- * Keeps the usual order but only machines that can do the work: a named
- * machine known not to qualify is refused. Without one, the usual candidates
- * (the project's worker machines, or this machine) keep the work when one of
- * them reports the need; only when none does, the other connected machines
- * this one may start work on are used, and the note says so. Machines that
- * report the need come before ones that have not said. Nothing falls back to a
- * machine known not to qualify, so the result is strict. The machine chosen
- * still authorizes the launch itself.
- */
+// A failed probe can mark a machine unreachable even when it answered with
+// a specific refusal. Keep that reason for both named and preferred targets.
+function placementRefusal(row: OrchestratorMcpMachine | undefined): string | undefined {
+  if (!row) return "is unreachable";
+  if (row.teamRulesRefused !== undefined)
+    return "refused this work under team rules: " + row.teamRulesRefused;
+  switch (row.status) {
+    case "ready":
+    case "grant_expiring":
+      return row.reachable === false ? "is unreachable" : undefined;
+    case "needs_grant":
+      return "requires a work grant";
+    case "grant_revoked":
+      return "has a revoked work grant";
+    case "grant_expired":
+      return "has an expired work grant";
+    case "project_not_in_grant":
+      return "does not grant access to this project";
+    case "identity_mismatch":
+      return "reported a different machine identity";
+    case "unsupported":
+      return "does not support this request";
+    case "unreachable":
+      return "is unreachable";
+  }
+}
+
+/** Ask for current evidence before ordering eligible candidates by load. */
 const placeByNeeds = Effect.fn("mcp.placeByNeeds")(function* (
   needs: ReadonlyArray<OrchestratorMcpLaunchNeed>,
   usual: LaunchPlacement,
   project: Project | undefined,
 ) {
   const remote = yield* RemoteWorkers.RemoteWorkers;
-  const local = yield* thisMachinePlatform;
-  const listed = yield* remote.listMachines({ projectId: project?.id, probe: true });
+  const local = yield* platformForNeeds(needs);
+  const listed = yield* remote.listMachines({ projectId: project?.id, probe: true, needs });
   const candidate = (launch: LaunchCandidate): NeedsCandidate<LaunchCandidate> => {
     if (launch.target.kind === "local")
       return { key: "local", label: "this machine", platform: local, value: launch };
-    const id = launch.target.machine.id;
+    const { id, environmentId } = launch.target.machine;
+    const row = listed.machines.find(
+      (item) => item.id === id && item.environmentId === environmentId,
+    );
     return {
       key: id,
       label: launch.target.machine.label,
-      platform: listed.machines.find((row) => row.id === id)?.platform,
+      platform: row?.platform,
+      unavailable: placementRefusal(row),
       value: launch,
     };
   };
   const connected = listed.machines
-    .filter(
-      (row) =>
-        (row.status === "ready" || row.status === "grant_expiring") &&
-        row.reachable !== false &&
-        row.teamRulesRefused === undefined,
-    )
+    .filter((row) => placementRefusal(row) === undefined)
     .map((row) =>
       candidate({
         target: {
@@ -413,12 +434,18 @@ const placeByNeeds = Effect.fn("mcp.placeByNeeds")(function* (
   const here = candidate({ target: { kind: "local" }, reason: "needs" });
   const explicit = usual.candidates.find((launch) => launch.reason === "explicit");
   const choice = chooseForNeeds({
+    now: yield* Clock.currentTimeMillis,
     needs,
     explicit: explicit === undefined ? undefined : candidate(explicit),
     preferred: explicit === undefined ? usual.candidates.map(candidate) : [here],
     fallback: [...connected, here],
   });
-  if (!choice.ok) return yield* invalid(choice.message);
+  if (!choice.ok)
+    return yield* invalid(
+      [choice.message, ...usual.skipped.map((entry) => entry.machine + ": " + entry.reason)].join(
+        " ",
+      ),
+    );
   return {
     candidates: choice.chosen.map((chosen) => ({
       ...chosen.candidate.value,
@@ -497,6 +524,7 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
   readonly context: Caller;
   readonly machine: RemoteWorkers.MachineTarget & { readonly kind: "remote" };
   readonly params: LaunchTargetInput;
+  readonly assistantWorker?: boolean;
   readonly project: Project | undefined;
   readonly commandId: string;
   readonly runtimeMode: RuntimeMode;
@@ -586,7 +614,9 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
         ? picked.selection
         : yield* remotePickedModel({
             project,
-            callerModel: caller?.modelSelection ?? undefined,
+            callerModel: caller?.modelSelection
+              ? withoutLongRunningEffort(caller.modelSelection)
+              : undefined,
             isCoordinator,
             title: params.title,
             message: params.message,
@@ -610,13 +640,15 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
         : {}),
       machineProjectId: params.scratch === true ? undefined : params.machineProjectId,
       title: params.title,
+      needs: params.needs,
       explicitModelSelection: params.modelSelection,
       // What the caller itself runs on: the model a thread there started on
       // before the project's models picked one, and still the one after them.
-      inheritedModelSelection:
-        (isCoordinator
+      inheritedModelSelection: inheritedRemoteSelection(
+        isCoordinator
           ? project?.defaultModelSelection
-          : (caller?.modelSelection ?? project?.defaultModelSelection)) ?? undefined,
+          : (caller?.modelSelection ?? project?.defaultModelSelection),
+      ),
       pickedModelSelection,
       runtimeMode: input.runtimeMode,
       requestedRuntimeMode: params.runtimeMode,
@@ -627,9 +659,24 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
       message: params.message,
       // Resolved by the machine that runs the thread, against its own checkout.
       increment: params.increment,
+      // Decides there, with the increment, whether the thread gets a worktree (1731).
+      taskClass: params.taskClass,
       // Only a thread here can be woken when its worker finishes.
       reportBack: principal.kind === "thread" && (params.reportBack ?? true),
-      delegation: outgoing.delegation,
+      delegation: input.assistantWorker
+        ? {
+            ...outgoing.delegation,
+            singleHop: true,
+            carried: {
+              ...(outgoing.delegation.carried ?? {
+                owner: "Persi",
+                from: context.scope.environmentId,
+              }),
+              ceiling: "approval-required",
+              workerPolicyCeiling: outgoing.delegation.carried?.ceiling ?? null,
+            },
+          }
+        : outgoing.delegation,
       // Display text for the badge there: the client's name, or the thread here.
       originHint:
         principal.kind === "client"
@@ -667,7 +714,15 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
         // A machineProjectId naming an unlinked copy of this repository is linked too,
         // and only that one: launching in it is refused until it is.
         const named = params.scratch === true ? undefined : params.machineProjectId;
-        const linkable = logical != null && (yield* workGrantOf(context)) === undefined;
+        // Linking changes this project: not the assistant's to do to another one (1687).
+        const mayLink = yield* refuseAssistantChangingOtherProject(
+          context.caller?.projectId,
+          project.id,
+        ).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        const linkable = mayLink && logical != null && (yield* workGrantOf(context)) === undefined;
         const existing = linkable
           ? yield* linkExistingCopy({ project, machine, copyId: named }).pipe(
               Effect.catch(() => Effect.succeed({ kind: "none" } as ExistingCopyOutcome)),
@@ -696,17 +751,17 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
         if (existing.kind === "ambiguous")
           return yield* hinted(
             error,
-            `${machine.label} has several projects of this repository: ${existing.candidates
+            `${machine.label} has ${existing.candidates.length === 1 ? "a project" : "several projects"} of this repository that may be this one: ${existing.candidates
               .map((copy) => `${copy.title} (${copy.id}, ${copy.workspaceRoot})`)
               .join(
                 ", ",
               )}. Ask the user which one to link (its sidebar menu > Link…), then launch again.`,
           );
-        // studio_project_add_to_machine would return this same copy, so it is not offered.
+        // A copy with history is linked only when the caller names it.
         if (existing.kind === "unlinked")
           return yield* hinted(
             error,
-            `${machine.label} has this repository as a separate project, ${existing.copy.title} (${existing.copy.id}), not linked to this one. ${existing.problem} Do not call studio_project_add_to_machine for it: that finds this same project.`,
+            `${machine.label} has this repository as a separate project, ${existing.copy.title} (${existing.copy.id}), not linked to this one. ${existing.problem} When the user asked to link it, call studio_project_add_to_machine {machine:"${machine.label}", projectId:"${project.id}", linkExisting:"${existing.copy.id}"}.`,
           );
         if (named !== undefined)
           return yield* hinted(
@@ -719,3 +774,10 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
     ),
   );
 });
+
+/** What a launch on another machine inherits: never the caller's or a default's long-running effort. */
+function inheritedRemoteSelection(
+  selection: ModelSelection | null | undefined,
+): ModelSelection | undefined {
+  return selection ? withoutLongRunningEffort(selection) : undefined;
+}

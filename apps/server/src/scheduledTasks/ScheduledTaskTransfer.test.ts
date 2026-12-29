@@ -95,6 +95,7 @@ function out(
     readonly offWorks?: boolean;
     readonly readsEnabled?: boolean;
     readonly returnSaves?: boolean;
+    readonly returnReadFails?: boolean;
   } = {},
 ) {
   const log: Array<string> = [];
@@ -108,6 +109,10 @@ function out(
   };
   const transfer = makeTransferOut({
     post,
+    verifyReturn: () =>
+      here.returnReadFails
+        ? Effect.fail({ message: "Cannot read the local routine." })
+        : Effect.succeed(TASK),
     readState: () =>
       Effect.succeed(
         here.readsEnabled === undefined ? STATE : { ...STATE, enabled: here.readsEnabled },
@@ -192,6 +197,22 @@ describe("routine transfer, this machine's side", () => {
         runnerEnvironmentId: TARGET,
         revision: 1,
       });
+    }),
+  );
+
+  it.effect("keeps program-dependent routines off old runners before disarming the source", () =>
+    Effect.gen(function* () {
+      const { transfer, log } = out({});
+      const moved = yield* transfer.moveOut({
+        ...moveInput,
+        task: { ...TASK, prompt: "Run FFmpeg" },
+      });
+      expect(moved).toMatchObject({
+        kind: "failed",
+        offHere: false,
+        detail: expect.stringContaining("machine requirements"),
+      });
+      expect(log).toEqual(["post:status"]);
     }),
   );
 
@@ -366,6 +387,27 @@ describe("routine transfer, this machine's side", () => {
     }),
   );
 
+  it.effect("does not request release if it cannot verify the copy to enable", () =>
+    Effect.gen(function* () {
+      const input = {
+        task: { id: TASK.id, projectId: TASK.projectId },
+        target: TARGET,
+        targetLabel: "Target",
+        wasEnabled: true,
+      };
+      const release = () => Effect.succeed({ routineId: TASK.id, enabled: false, runState: STATE });
+      const { transfer, log } = out({ release }, { returnReadFails: true });
+      expect(yield* transfer.bringBack(input)).toEqual({
+        kind: "failed",
+        detail: "Cannot read the local routine.",
+      });
+      expect(log).toEqual([]);
+      const returned = yield* transfer.bringBack({ ...input, wasEnabled: false });
+      expect(returned.kind).toBe("returned");
+      expect(log).toEqual(["post:release", "note:clear", "state:null"]);
+    }),
+  );
+
   it.effect("brings it back: released there first, then on here with its state", () =>
     Effect.gen(function* () {
       const { transfer, log } = out({
@@ -468,6 +510,28 @@ describe("routine transfer, the target's side", () => {
     ownThread: false,
     boundThreadId: null,
   };
+
+  it.effect("refuses to stage a routine before writing a copy on an incompatible machine", () =>
+    Effect.gen(function* () {
+      const h = into(null);
+      const refusal = yield* h.transfer
+        .receive(caller(), {
+          ...stage,
+          routine: {
+            ...COPY,
+            brief: {
+              inputs: [],
+              output: null,
+              prepareOnly: true,
+              needs: ["linux", "macos"],
+            },
+          },
+        })
+        .pipe(Effect.flip);
+      expect(refusal.message).toContain("cannot run this work");
+      expect(h.saved()).toBeNull();
+    }),
+  );
 
   it.effect("refuses without the routines grant", () =>
     Effect.gen(function* () {

@@ -2,9 +2,8 @@ import { runRanAfter } from "@specweave-studio/shared/orchestrationV2ThreadError
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import {
   CommandId,
-  SERVICE_UPDATE_IN_PROGRESS_MESSAGE,
-  SERVICE_UPDATE_STOP_REASON,
-  SERVICE_UPDATE_VERIFYING_MESSAGE,
+  SERVICE_UPDATE_HOLD_MESSAGES,
+  SERVICE_UPDATE_STOP_REASONS,
   type OrchestrationV2DomainEvent,
   type ProviderThreadId,
   type OrchestrationV2RestartCancelledBackgroundWork,
@@ -17,8 +16,11 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as ProviderProcessLedger from "../process/ProviderProcessLedger.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "./IdAllocator.ts";
@@ -123,17 +125,60 @@ const cancelledItem = (
         }
       : { ...item, status: "cancelled", completedAt: now, updatedAt: now };
 
+const BLOCKED_RESUME_EFFECT_TYPES = [
+  ...EffectOutbox.PROCESS_BOUND_EFFECT_TYPES,
+  "provider-runtime.continue",
+  "provider-runtime.resume-queue",
+] as const;
+
+const RECOVERY_RESUME_EFFECT_TYPES = [
+  "provider-runtime.continue",
+  "provider-runtime.resume-queue",
+] as const;
+
+function recoveryProviderInstanceId(
+  projection: ProjectionStore.ProjectionRuntimeRecoveryState,
+): string | undefined {
+  const liveRun = nonterminalRuns(projection).at(-1);
+  if (liveRun?.providerInstanceId) return liveRun.providerInstanceId;
+  const liveSession = projection.providerSessions.find(
+    (candidate) => candidate.status !== "stopped" && candidate.status !== "error",
+  );
+  if (liveSession?.providerInstanceId) return liveSession.providerInstanceId;
+  const latestRun = projection.runs.at(-1);
+  if (latestRun?.providerInstanceId) return latestRun.providerInstanceId;
+  return undefined;
+}
+
 export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const processLedger = yield* ProviderProcessLedger.ProviderProcessLedger;
+  const mcpSessionRegistry = yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry);
+
+  const invalidateThreadMcpCredentials = (threadId: ThreadId) =>
+    Option.isNone(mcpSessionRegistry)
+      ? Effect.void
+      : mcpSessionRegistry.value
+          .invalidateThread(threadId)
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning(
+                "Failed to retire thread MCP credentials during startup recovery; falling back to in-memory revocation",
+                { threadId, cause },
+              ).pipe(Effect.andThen(mcpSessionRegistry.value.revokeThread(threadId))),
+            ),
+          );
+
   const reconcileProjection = Effect.fn("ProviderRuntimeRecoveryService.reconcileProjection")(
     function* (
       projection: ProjectionStore.ProjectionRuntimeRecoveryState,
       trigger: "startup" | "shutdown",
       continueAfterRestart: boolean,
+      blockedReason?: string,
     ) {
       const now = yield* DateTime.now;
       const runs = [] as Array<OrchestrationV2ThreadProjection["runs"][number]>;
@@ -269,7 +314,7 @@ export const make = Effect.gen(function* () {
           turnItems: projection.turnItems ?? [],
         },
         status: "interrupted",
-        progress: `Stopped when SpecWithCode ${trigger === "startup" ? "restarted" : "shut down"}`,
+        progress: `Stopped when Persi ${trigger === "startup" ? "restarted" : "shut down"}`,
         now,
         allocateEventId,
       });
@@ -496,15 +541,13 @@ export const make = Effect.gen(function* () {
           },
         });
       }
-      const continuationRun =
-        continueAfterRestart && trigger === "startup"
-          ? restartContinuationRun(projection)
-          : undefined;
+      const allowAutoResume =
+        continueAfterRestart && trigger === "startup" && blockedReason === undefined;
+      const continuationRun = allowAutoResume ? restartContinuationRun(projection) : undefined;
       // A queue that was only waiting (no run was cut off) starts again; one
       // behind a cut run resumes with that run's continuation instead.
       const resumeWaitingQueue =
-        continueAfterRestart &&
-        trigger === "startup" &&
+        allowAutoResume &&
         continuationRun === undefined &&
         runs.length === 0 &&
         newlyHeldQueuedRuns > 0;
@@ -530,13 +573,18 @@ export const make = Effect.gen(function* () {
       const stoppedSessions = projection.providerSessions.filter(
         (candidate) => candidate.status !== "stopped" && candidate.status !== "error",
       ).length;
+      const cancelEffectTypes =
+        blockedReason !== undefined
+          ? BLOCKED_RESUME_EFFECT_TYPES
+          : EffectOutbox.PROCESS_BOUND_EFFECT_TYPES;
+      const cancelReason = blockedReason ?? detail;
       let retiredEffects: number;
       if (events.length === 0) {
         const retiredEffectIds = yield* outbox
           .cancelUnsettled({
             threadId: projection.thread.id,
-            effectTypes: EffectOutbox.PROCESS_BOUND_EFFECT_TYPES,
-            reason: detail,
+            effectTypes: cancelEffectTypes,
+            reason: cancelReason,
           })
           .pipe(
             Effect.mapError(
@@ -560,8 +608,8 @@ export const make = Effect.gen(function* () {
             events,
             effects,
             cancelUnsettledEffects: {
-              effectTypes: EffectOutbox.PROCESS_BOUND_EFFECT_TYPES,
-              reason: detail,
+              effectTypes: cancelEffectTypes,
+              reason: cancelReason,
             },
           })
           .pipe(
@@ -597,11 +645,37 @@ export const make = Effect.gen(function* () {
             (cause) => new ProviderRuntimeRecoveryError({ operation: "read-projections", cause }),
           ),
         );
+      // Confirm surviving provider processes from a dead prior server exited before
+      // reconciling or resuming any thread. Retire MCP tokens only for threads with
+      // dead-owner survivors/blocks or abruptly cut live runtime state so clean update
+      // restarts keep existing MCP sessions valid.
+      const reapResult =
+        trigger === "startup"
+          ? yield* processLedger.reapBeforeRecovery({ recoveringThreadIds: threadIds })
+          : undefined;
+      const invalidatedThreadIds = new Set<string>();
+      if (trigger === "startup" && reapResult !== undefined) {
+        const survivorThreadIds = new Set<ThreadId>();
+        for (const stoppedThreadId of reapResult.stoppedThreadIds) {
+          survivorThreadIds.add(ThreadId.make(stoppedThreadId));
+        }
+        for (const blocked of reapResult.blocked) {
+          if (blocked.threadId !== undefined) {
+            survivorThreadIds.add(ThreadId.make(blocked.threadId));
+          }
+        }
+        for (const threadId of survivorThreadIds) {
+          invalidatedThreadIds.add(threadId);
+          yield* invalidateThreadMcpCredentials(threadId);
+        }
+      }
       let terminalizedRuns = 0;
       let stoppedSessions = 0;
       let closedRequests = 0;
       let retiredEffects = 0;
+      const reconciledThreadIds = new Set<string>();
       for (const threadId of threadIds) {
+        reconciledThreadIds.add(threadId);
         const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
           Effect.mapError(
             (cause) =>
@@ -612,15 +686,58 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
+        const providerInstanceId = recoveryProviderInstanceId(projection);
+        const blockedReason = reapResult?.blockedReasonFor(threadId, providerInstanceId);
+        if (blockedReason !== undefined) {
+          yield* Effect.logWarning(
+            "Withholding thread auto-resume until prior provider process exit is confirmed",
+            { threadId, providerInstanceId, reason: blockedReason },
+          );
+        }
         const enabled =
+          blockedReason === undefined &&
           continueAfterRestart !== null &&
           resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
             .continueThreadsAfterServerUpdate;
-        const result = yield* reconcileProjection(projection, trigger, enabled);
+        const result = yield* reconcileProjection(projection, trigger, enabled, blockedReason);
+        if (
+          trigger === "startup" &&
+          (blockedReason !== undefined ||
+            result.terminalizedRuns > 0 ||
+            result.stoppedSessions > 0) &&
+          !invalidatedThreadIds.has(threadId)
+        ) {
+          invalidatedThreadIds.add(threadId);
+          yield* invalidateThreadMcpCredentials(threadId);
+        }
         terminalizedRuns += result.terminalizedRuns;
         stoppedSessions += result.stoppedSessions;
         closedRequests += result.closedRequests;
         retiredEffects += result.retiredEffects;
+      }
+      if (trigger === "startup" && reapResult !== undefined && reapResult.blocked.length > 0) {
+        for (const blocked of reapResult.blocked) {
+          if (blocked.threadId === undefined || reconciledThreadIds.has(blocked.threadId)) continue;
+          const blockedThreadId = ThreadId.make(blocked.threadId);
+          const cancelledIds = yield* outbox
+            .cancelUnsettled({
+              threadId: blockedThreadId,
+              effectTypes: RECOVERY_RESUME_EFFECT_TYPES,
+              reason: blocked.reason,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderRuntimeRecoveryError({
+                    operation: "reconcile",
+                    threadId: blockedThreadId,
+                    cause,
+                  }),
+              ),
+            );
+          yield* outbox.signalCancellations(cancelledIds);
+          retiredEffects += cancelledIds.length;
+        }
       }
       const outboxReconciliation = yield* outbox.reconcileAfterProcessLoss.pipe(
         Effect.mapError(
@@ -684,10 +801,9 @@ export const make = Effect.gen(function* () {
     readonly lastError: string | null;
   }) =>
     effect.status === "cancelled"
-      ? effect.lastError === SERVICE_UPDATE_STOP_REASON
+      ? effect.lastError !== null && SERVICE_UPDATE_STOP_REASONS.includes(effect.lastError)
       : effect.lastError !== null &&
-        (effect.lastError.includes(SERVICE_UPDATE_IN_PROGRESS_MESSAGE) ||
-          effect.lastError.includes(SERVICE_UPDATE_VERIFYING_MESSAGE));
+        SERVICE_UPDATE_HOLD_MESSAGES.some((message) => effect.lastError!.includes(message));
 
   // Runs the server stopped to install an update are already `interrupted`
   // when it shuts down, so reconcile never sees them. Once it is back, each
@@ -717,6 +833,13 @@ export const make = Effect.gen(function* () {
           undefined,
         );
         if (run?.status !== "interrupted") return;
+        if (processLedger.isThreadBlocked(threadId, run.providerInstanceId)) {
+          yield* Effect.logWarning(
+            "Skipping update continuation until prior provider process exit is confirmed",
+            { threadId, providerInstanceId: run.providerInstanceId },
+          );
+          return;
+        }
         const commandId = CommandId.make(`command:update-continue:${run.id}`);
         const effectId = `effect:restart-continuation:${run.id}`;
         yield* eventSink.writeWithEffects({
@@ -759,12 +882,20 @@ export const make = Effect.gen(function* () {
     const threadIds = yield* projections.getRecoveryThreadIds("update-requeue");
     for (const threadId of threadIds) {
       yield* Effect.gen(function* () {
-        const { thread } = yield* projections.getThreadRecords(threadId, ["runs"]);
+        const { thread, runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
         if (
           !resolveProjectSettings(enabled, thread.projectId).settings
             .continueThreadsAfterServerUpdate
         )
           return;
+        const latestProviderInstanceId = runs.at(-1)?.providerInstanceId;
+        if (processLedger.isThreadBlocked(threadId, latestProviderInstanceId)) {
+          yield* Effect.logWarning(
+            "Skipping update queue resume until prior provider process exit is confirmed",
+            { threadId, providerInstanceId: latestProviderInstanceId },
+          );
+          return;
+        }
         const now = yield* DateTime.now;
         const commandId = CommandId.make(
           `command:update-requeue:${threadId}:${DateTime.formatIso(now)}`,

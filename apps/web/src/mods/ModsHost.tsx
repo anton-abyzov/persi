@@ -18,8 +18,11 @@ import { useEnvironmentScope } from "../state/session";
 import { deriveSessions } from "../studio/overviewModel";
 import { useModDataFeeds } from "./ModDataFeeds";
 import { ModPanes } from "./ModPanes";
+import { useLiveRefresh } from "../hooks/useLiveRefresh";
+import { ModPaneTabsSync, useModPanePlacement } from "./ModPaneTab";
 import { useModsStore } from "./modsStore";
 import { decideModRequest, parseFrameMessage, ToastBudget } from "./protocol";
+import { WinterSnow } from "./scenes/WinterScene";
 import { buildModSrcdoc, MOD_FRAME_SANDBOX } from "./sandbox";
 
 /** What a mod with `threads:read` sees of each session: no messages, no paths. */
@@ -53,14 +56,37 @@ export function useModsSupport(environmentId: EnvironmentId | null): {
   };
 }
 
+/**
+ * The environment's mods, listed again whenever its service says they
+ * changed: a proposal, an approval, a mod turned off, or an edit to a mod's
+ * files. A service from before that push is listed once, as before.
+ */
 export function useModsList(environmentId: EnvironmentId | null) {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const { support } = useModsSupport(environmentId);
-  return useEnvironmentQuery(
-    environmentId === null || !canRead || support !== "supported"
-      ? null
-      : serverEnvironment.modsList({ environmentId, input: {} }),
+  const configs = useServerConfigs();
+  const target =
+    environmentId === null || !canRead || support !== "supported" ? null : environmentId;
+  const live =
+    target !== null && configs.get(target)?.environment.capabilities.studioModsLive === true;
+  const list = useEnvironmentQuery(
+    target === null ? null : serverEnvironment.modsList({ environmentId: target, input: {} }),
   );
+  const changes = useEnvironmentQuery(
+    live && target !== null
+      ? serverEnvironment.modsChanges({ environmentId: target, input: {} })
+      : null,
+  );
+  const changeCount = changes.data;
+  const listedAtRef = useRef<number | null>(null);
+  const { refresh } = list;
+  useEffect(() => {
+    if (changeCount === null) return;
+    // The first count only says where the service stands; later ones are changes.
+    if (listedAtRef.current !== null && listedAtRef.current !== changeCount) refresh();
+    listedAtRef.current = changeCount;
+  }, [changeCount, refresh]);
+  return list;
 }
 
 function useThreadSummaries(environmentId: EnvironmentId, enabled: boolean) {
@@ -142,6 +168,14 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
   dataFeedsRef.current = dataFeeds;
   const srcDoc = useMemo(() => buildModSrcdoc(mod.source ?? ""), [mod.source]);
   const name = mod.name;
+  // A rename of the project changes what the mod's origin says and nothing
+  // else: the frame keeps running, with everything it contributed.
+  const projectTitle = mod.project?.title;
+  const projectTitleRef = useRef(projectTitle);
+  projectTitleRef.current = projectTitle;
+  useEffect(() => {
+    useModsStore.getState().setProject(name, projectTitle);
+  }, [name, projectTitle]);
   // The frame loads its document once. Any later load means it navigated,
   // which no mod should do: stop it rather than trust what it loaded.
   const loadsRef = useRef(0);
@@ -154,24 +188,25 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
     const userActed = () => {
       lastUserActionAtRef.current = Date.now();
     };
-    store.attach(name, {
-      runCommand: (command) => {
+    const channel = {
+      runCommand: (command: string) => {
         userActed();
         post({ type: "event", event: "command.run", e: { name: command } });
       },
-      press: (paneId, handler) => {
+      press: (paneId: string, handler: number) => {
         userActed();
         post({ type: "press", id: paneId, handler });
       },
-      pressStat: (handler) => {
+      pressStat: (handler: number) => {
         userActed();
         post({ type: "press", id: "$status", handler });
       },
-      closePane: (paneId) => {
+      closePane: (paneId: string) => {
         useModsStore.getState().closePane(name, paneId);
         post({ type: "pane.closed", id: paneId });
       },
-    });
+    };
+    store.attach(name, channel, projectTitleRef.current);
 
     const respond = (
       requestId: number,
@@ -212,11 +247,21 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
           return;
         case "ui.toast":
           if (toastBudgetRef.current.take(Date.now())) {
-            toastManager.add({ type: "info", title: name, description: message.text });
+            toastManager.add({
+              type: "info",
+              title:
+                projectTitleRef.current === undefined
+                  ? name
+                  : `${name} (project ${projectTitleRef.current})`,
+              description: message.text,
+            });
           }
           return;
         case "ui.status":
           state.setStatus(name, message.text, message.stats);
+          return;
+        case "ui.scene":
+          state.setScene(name, message.scene);
           return;
         case "ui.open":
           state.openPane(name, message.id, message.title);
@@ -248,8 +293,7 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
             if (!current.supported) {
               respond(message.requestId, {
                 ok: false,
-                error:
-                  "This SpecWithCode service predates SpecWeave access for mods. Update it first.",
+                error: "This Persi service predates SpecWeave access for mods. Update it first.",
               });
             } else if (current.data !== null) {
               respond(message.requestId, { ok: true, value: current.data });
@@ -326,7 +370,7 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
   return (
     <iframe
       ref={frameRef}
-      title={`SpecWithCode mod ${name}`}
+      title={`Persi mod ${name}`}
       sandbox={MOD_FRAME_SANDBOX}
       srcDoc={srcDoc}
       onLoad={() => {
@@ -346,19 +390,43 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
   );
 }
 
+/** Mod panes in the one place they show now: tabs beside the chat, or the dialog. */
+function ModPaneSurfaces() {
+  const placement = useModPanePlacement();
+  return placement.kind === "tab" ? (
+    <ModPaneTabsSync threadRef={placement.threadRef} />
+  ) : (
+    <ModPanes />
+  );
+}
+
+/** The mods to run: approved at contents the service sent, in a stable order. */
+export function runnableMods(mods: ReadonlyArray<ModEntry>): ReadonlyArray<ModEntry> {
+  return mods.filter((mod) => mod.status === "approved" && mod.source !== undefined);
+}
+
+/**
+ * A frame's identity is the mod's name, its origin and approved hash. So a list that
+ * arrives after a change starts a newly approved mod, stops one no longer
+ * approved (its frame unmounts and `detach` drops what it contributed) and
+ * restarts one approved at new contents, while every other mod keeps running.
+ */
+export const modFrameKey = (mod: Pick<ModEntry, "name" | "sha256" | "project">) =>
+  `${mod.project === undefined ? "" : `${mod.project.id}/`}${mod.name}:${mod.sha256}`;
+
 export function ModsHost() {
   const environmentId = usePrimaryEnvironmentId();
-  const { data } = useModsList(environmentId);
-  const approved = (data?.mods ?? []).filter(
-    (mod) => mod.status === "approved" && mod.source !== undefined,
-  );
+  const { data, isPending, refresh } = useModsList(environmentId);
+  // A service without the change push still follows when this window comes to the front.
+  useLiveRefresh(isPending ? null : refresh);
   if (environmentId === null) return null;
   return (
     <>
-      {approved.map((mod) => (
-        <ModFrame key={`${mod.name}:${mod.sha256}`} environmentId={environmentId} mod={mod} />
+      {runnableMods(data?.mods ?? []).map((mod) => (
+        <ModFrame key={modFrameKey(mod)} environmentId={environmentId} mod={mod} />
       ))}
-      <ModPanes />
+      <WinterSnow />
+      <ModPaneSurfaces />
     </>
   );
 }

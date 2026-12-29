@@ -43,7 +43,6 @@ import {
   WS_METHODS,
   WsHandoffModeRpcGroup,
   handoffRunEnding,
-  threadTurnKey,
 } from "@specweave-studio/contracts";
 import * as KeyedLock from "@specweave-studio/shared/KeyedLock";
 import {
@@ -72,6 +71,7 @@ import {
   type NoteMessage,
 } from "./handoffNote.ts";
 import { SLEEP_MOVES_NOTHING } from "./HandoffAutoContinue.ts";
+import { sideEffectTarget, threadTurnKey } from "./handoffIds.ts";
 import * as HandoffModeStore from "./HandoffModeStore.ts";
 import { NO_FOLDER_HERE } from "./handoffPreflight.ts";
 import {
@@ -112,6 +112,11 @@ export interface SideEffectInput {
 /** Who asks to continue a replica here: an agent needs more shown than the user. */
 export interface HandoffContinueHereOptions {
   readonly byAgent?: boolean;
+  /** Mode ceiling when an agent calls studio_thread_continue_here: never exceed the caller. */
+  readonly callerLimits?: {
+    readonly runtimeMode: import("@specweave-studio/contracts").RuntimeMode;
+    readonly interactionMode: import("@specweave-studio/contracts").ProviderInteractionMode;
+  };
 }
 
 /** What a window is shown of the transfer records: this machine's own moves and their batches. */
@@ -273,7 +278,8 @@ export const make = Effect.gen(function* () {
   const locks = yield* KeyedLock.make<string>();
 
   const environmentId = yield* environment.getEnvironmentId;
-  const machineLabel = (yield* environment.getDescriptor).label;
+  // Every handoff contract takes a label of 120 characters.
+  const machineLabel = (yield* environment.getDescriptor).label.slice(0, 120);
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
   let moves: HandoffMovesPort | null = null;
 
@@ -310,7 +316,7 @@ export const make = Effect.gen(function* () {
       lease: record.lease,
       continuedOn: record.continuedOn,
       fencedBranch: record.fencedBranch,
-      lastError: record.lastError,
+      lastError: record.lastError?.slice(0, 500) ?? null,
     };
   };
 
@@ -546,9 +552,9 @@ export const make = Effect.gen(function* () {
         return yield* new HandoffModeError({ code: "invalid", message: NO_FOLDER_HERE });
       }
       // A thread in a worktree set is checkpointed in the set's first member.
-      const cwd =
+      const { path: cwd, inSet } =
         shell.worktreePath === null
-          ? projectRoot
+          ? { path: projectRoot, inSet: false }
           : yield* Effect.promise(() => checkpointFolder(shell.worktreePath!));
       const written = yield* Effect.tryPromise({
         try: () => writeCheckpoint({ cwd, threadId }),
@@ -651,23 +657,19 @@ export const make = Effect.gen(function* () {
               childRecord?.lease?.holderEnvironmentId ??
               childState?.thread.execution?.executionMachineId ??
               environmentId;
-            const effects = [...record.sideEffects, ...(childRecord?.sideEffects ?? [])].map(
-              (effect) => ({
-                id: `${effect.turnKey}:${effect.kind}:${effect.epoch}`,
-                target: effect.target,
-                outcome: `committed; ${effect.result ?? "consult its receipt"}`,
-              }),
-            );
             children.push(
               childHandoffDisposition({
                 child,
                 sourceEnvironmentId: owner,
                 ownerEpoch: childRecord?.lease?.epoch ?? 0,
                 parentInstructions:
-                  messages.findLast((message) => message.role === "user")?.text ??
-                  "Preserve the original scope and current thread instructions.",
+                  children.length > 0
+                    ? null
+                    : (messages.findLast((message) => message.role === "user")?.text ??
+                      "Preserve the original scope and current thread instructions."),
                 remote,
-                effects,
+                effects: childRecord?.sideEffects ?? [],
+                parentHasReceipts: record.sideEffects.length > 0,
               }),
             );
             if (!remote && child.childThreadId !== null && childState!.subagents.length > 0)
@@ -705,6 +707,7 @@ export const make = Effect.gen(function* () {
           workspaceRoot: written.root,
           branch: written.branch,
         },
+        ...(inSet ? { worktreeSet: true } : {}),
       };
       yield* updateThread(threadId, shell.projectId, (current) => ({
         ...current,
@@ -772,7 +775,7 @@ export const make = Effect.gen(function* () {
           environmentId,
           turnKey: threadTurnKey(input.threadId, input.runId),
           kind: input.kind,
-          target: input.target,
+          target: sideEffectTarget(input.target),
           ...(record?.runEpochs[input.runId] === undefined
             ? {}
             : { epoch: record.runEpochs[input.runId] }),
@@ -799,11 +802,11 @@ export const make = Effect.gen(function* () {
         recordSideEffect(current, {
           turnKey: threadTurnKey(input.threadId, input.runId),
           kind: input.kind,
-          target: input.target,
+          target: sideEffectTarget(input.target),
           epoch: current.runEpochs[input.runId] ?? current.lease?.epoch ?? 0,
           environmentId,
           at,
-          result: input.result,
+          result: input.result?.slice(0, 2000) ?? null,
         }),
       );
     }).pipe(

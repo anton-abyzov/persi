@@ -19,6 +19,7 @@ import type {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { appHomeRoot, mergeScratchParts } from "./scratchRoots.ts";
 import { walkTreeSync, type WalkInput, type WalkPartInput, type WalkResult } from "./walkTree.ts";
 
 /** Measured at most this often: a full walk reads every entry once. */
@@ -29,9 +30,6 @@ export const HOME_USAGE_MAX_ENTRIES = 5_000_000;
 /** A part that grows by at least this much, and by half, between measurements is abnormal. */
 export const ABNORMAL_GROWTH_BYTES = 10e9;
 export const ABNORMAL_GROWTH_RATIO = 0.5;
-
-/** Names the app's home folder takes in a user's home (`~/.specwithcode`, legacy `~/.specweave-studio`). */
-const HOME_FOLDER_NAMES = new Set([".specwithcode", ".specweave-studio"]);
 
 export class HomeUsageMeasureError extends Schema.TaggedError<HomeUsageMeasureError>()(
   "HomeUsageMeasureError",
@@ -45,7 +43,11 @@ export class HomeUsageMeasureError extends Schema.TaggedError<HomeUsageMeasureEr
 export interface HomeUsageLayout {
   readonly root: string;
   readonly parts: ReadonlyArray<WalkPartInput>;
-  /** The scratch folder, whose children the scratch retention decides. */
+  /**
+   * The primary scratch folder (`<baseDir>/scratch`). The retention also
+   * decides the other scratch roots of the home (`scratchRoots.ts`), each
+   * added as its own part at measurement time.
+   */
   readonly scratchDir: string;
 }
 
@@ -64,8 +66,7 @@ export function homeUsageLayout(input: {
   readonly userHome?: string;
 }): HomeUsageLayout | null {
   const baseDir = NodePath.resolve(input.baseDir);
-  const parent = NodePath.dirname(baseDir);
-  const root = HOME_FOLDER_NAMES.has(NodePath.basename(parent)) ? parent : baseDir;
+  const root = appHomeRoot(baseDir);
   const userHome = NodePath.resolve(input.userHome ?? NodeOS.homedir());
   const within = (outer: string, inner: string) => {
     const relative = NodePath.relative(outer, inner);
@@ -97,6 +98,10 @@ export function homeUsageLayout(input: {
         ),
       },
       { key: "logs", paths: inRoot(input.logsDir) },
+      { key: "transfers", paths: inRoot(NodePath.join(stateDir, "transfers")) },
+      { key: "attachments", paths: inRoot(NodePath.join(stateDir, "attachments")) },
+      { key: "browser-artifacts", paths: inRoot(NodePath.join(stateDir, "browser-artifacts")) },
+      { key: "providers", paths: inRoot(NodePath.join(stateDir, "providers")) },
       { key: "scratch", paths: inRoot(scratchDir), children: true },
       { key: "evidence", paths: inRoot(NodePath.join(baseDir, "evidence")) },
       { key: "backups", paths: root === baseDir ? [] : inRoot(NodePath.join(root, "backups")) },
@@ -243,13 +248,21 @@ export function homeUsageReport(input: {
   readonly walk: WalkResult;
   readonly warnAboveGb: number | null;
   readonly previous: StorageHomeUsage | null;
+  /** Parts whose make-up changed since `previous` (a scratch root joined): never "growing". */
+  readonly noGrowthParts?: ReadonlyArray<string>;
   readonly checkedAt: string;
 }): StorageHomeUsage {
   const { walk } = input;
+  // Every scratch root counts as the one `scratch` part (the Reclaim view's held size).
+  const walkParts = mergeScratchParts(walk.parts);
   // An incomplete walk only undercounts, so it cannot show growth that is not there.
-  const grown = abnormalGrowth(walk.parts, input.previous);
+  const noGrowth = new Set(input.noGrowthParts ?? []);
+  const grown = abnormalGrowth(
+    walkParts.filter((part) => !noGrowth.has(part.key)),
+    input.previous,
+  );
   const warnAboveBytes = input.warnAboveGb === null ? null : input.warnAboveGb * 1e9;
-  const parts = walk.parts
+  const parts = walkParts
     .filter((part) => part.bytes > 0)
     .map((part): StorageHomeUsagePart => ({
       key: part.key,
@@ -263,7 +276,7 @@ export function homeUsageReport(input: {
     totalBytes: wireBytes(walk.totalBytes),
     warnAboveBytes: warnAboveBytes === null ? null : wireBytes(warnAboveBytes),
     parts,
-    worktreeCount: walk.parts.find((part) => part.key === "worktrees")?.checkouts ?? 0,
+    worktreeCount: walkParts.find((part) => part.key === "worktrees")?.checkouts ?? 0,
     complete: walk.complete,
     checkedAt: input.checkedAt,
   };

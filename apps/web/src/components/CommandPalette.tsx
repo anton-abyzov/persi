@@ -62,6 +62,7 @@ import {
   PERSONAL_ASSISTANT_LABEL,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   resolveEnvironmentMachineKind,
+  projectDisplayTitle,
 } from "@specweave-studio/contracts";
 import { useLocation, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import * as Option from "effect/Option";
@@ -72,10 +73,10 @@ import {
   AppWindowIcon,
   ArrowLeftIcon,
   ChartNoAxesColumnIcon,
+  CpuIcon,
   CheckIcon,
   ChevronRightIcon,
   FileSearchIcon,
-  ConciergeBellIcon,
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
@@ -101,6 +102,7 @@ import {
 } from "lucide-react";
 import { requestAway } from "../studio/awayRequest";
 import { requestHandOffMachine } from "./handoff/HandOffMachineDialog";
+import { PersiGlyph } from "./PersiGlyph";
 import { useModsStore } from "../mods/modsStore";
 import {
   useCallback,
@@ -122,6 +124,7 @@ import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstra
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useStartAdversarialReview } from "../hooks/useStartAdversarialReview";
 import { useFirstFeatureStart } from "./studio/firstFeature/FirstFeatureOffer";
+import { useAccountPaletteItems } from "./account/accountPaletteItems";
 import { PALETTE_TITLE } from "./studio/firstFeature/firstFeature.logic";
 import { ADVERSARIAL_REVIEW_DESCRIPTION, ADVERSARIAL_REVIEW_LABEL } from "./threadActionMenu.logic";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
@@ -165,6 +168,16 @@ import {
   type LinkTarget,
 } from "./studio/FolderLinkSuggestion";
 import { ProjectLinkDialog } from "./studio/ProjectLinkDialog";
+import {
+  announceNotChecked,
+  checkFolderCopies,
+  cloneLinkJob,
+  lookForRepositoryCopies,
+  RepositoryCopiesDialog,
+  startCloneWithJob,
+  type RepositoryCopiesRequest,
+  type RepositoryCopy,
+} from "./commandPaletteCopies";
 import { projectPlaces, sameFolder } from "./studio/folderBrowser.logic";
 import {
   defaultProjectMachine,
@@ -198,13 +211,27 @@ import { useMachineNicknames } from "../studio/machineNickname";
 import { isAssistantGroup, projectPickerMembers } from "../studio/projectListVisibility";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import {
+  readProjects,
   useEnvironmentShellLive,
   useProjects,
   useServerConfigs,
   useThreadShells,
+  waitForEnvironmentShellLive,
   waitForProject,
 } from "../state/entities";
 import { useThreadSearch } from "../state/queries";
+import {
+  FinderDictationButton,
+  FinderDictationStatus,
+  useFinderDictation,
+} from "./FinderDictation";
+import {
+  applyMeaningRanks,
+  finderContentLookupQuery,
+  projectMemberKey,
+  rankProjectsByMeaning,
+  rankThreadsByMeaning,
+} from "./finderSearch";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import {
   ensureBrowseDirectoryPath,
@@ -216,7 +243,7 @@ import {
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "../lib/projectPaths";
-import { onOpenCommandPalette } from "../commandPaletteBus";
+import { commandPaletteElementRef, onOpenCommandPalette } from "../commandPaletteBus";
 import {
   setTimelineDetail,
   TIMELINE_DETAIL_DESCRIPTIONS,
@@ -642,6 +669,8 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   const [folderSuggestion, setFolderSuggestion] = useState<FolderLinkSuggestionRequest | null>(
     null,
   );
+  // The repository to clone is a project already; the palette closes for the question.
+  const [repositoryCopies, setRepositoryCopies] = useState<RepositoryCopiesRequest | null>(null);
   // The added folder and the copy it links with, for the link dialog.
   const [linkRequest, setLinkRequest] = useState<{
     readonly project: EnvironmentProject;
@@ -830,6 +859,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           openOverlayMode={toggleMode}
           clearOpenIntent={clearOpenIntent}
           onFolderCopies={setFolderSuggestion}
+          onRepositoryCopies={setRepositoryCopies}
         />
       </CommandDialog>
       <ProjectSettingsShortcut />
@@ -839,6 +869,12 @@ export function CommandPalette({ children }: { children: ReactNode }) {
         onClose={() => setFolderSuggestion(null)}
         onLink={(project, candidate) => setLinkRequest({ project, candidate })}
       />
+      {repositoryCopies !== null && (
+        <RepositoryCopiesDialog
+          request={repositoryCopies}
+          onClose={() => setRepositoryCopies(null)}
+        />
+      )}
       {linkRequest !== null && (
         <ProjectLinkDialog
           open
@@ -860,6 +896,7 @@ function CommandPaletteDialog(props: {
   readonly openOverlayMode: (mode: SearchOverlayMode) => void;
   readonly clearOpenIntent: () => void;
   readonly onFolderCopies: (request: FolderLinkSuggestionRequest) => void;
+  readonly onRepositoryCopies: (request: RepositoryCopiesRequest | null) => void;
 }) {
   const composerHandleRef = useComposerHandleContext();
 
@@ -876,6 +913,7 @@ function CommandPaletteDialog(props: {
         "overflow-hidden has-[[data-command-form]]:max-h-[min(48rem,90dvh)]",
         props.mode === "content" && "h-105",
       )}
+      ref={commandPaletteElementRef}
       data-command-palette="true"
       data-palette-mode={props.mode}
       data-testid="command-palette"
@@ -898,6 +936,7 @@ function CommandPaletteDialog(props: {
           openOverlayMode={props.openOverlayMode}
           clearOpenIntent={props.clearOpenIntent}
           onFolderCopies={props.onFolderCopies}
+          onRepositoryCopies={props.onRepositoryCopies}
         />
       )}
     </CommandDialogPopup>
@@ -910,6 +949,7 @@ function OpenCommandPaletteDialog(props: {
   readonly openOverlayMode: (mode: SearchOverlayMode) => void;
   readonly clearOpenIntent: () => void;
   readonly onFolderCopies: (request: FolderLinkSuggestionRequest) => void;
+  readonly onRepositoryCopies: (request: RepositoryCopiesRequest | null) => void;
 }) {
   const navigate = useNavigate();
   const tx = useTx();
@@ -930,7 +970,14 @@ function OpenCommandPaletteDialog(props: {
   );
   const serverConfigs = useServerConfigs();
   const aideSettingSettled = useAideSettingSettled();
-  const { clearOpenIntent, onFolderCopies, openIntent, openOverlayMode, setOpen } = props;
+  const {
+    clearOpenIntent,
+    onFolderCopies,
+    onRepositoryCopies,
+    openIntent,
+    openOverlayMode,
+    setOpen,
+  } = props;
   const [query, setQuery] = useState(openIntent?.kind === "search" ? openIntent.query : "");
   const [linkedThreadSearch, setLinkedThreadSearch] = useState(
     openIntent?.kind === "search" ? openIntent : null,
@@ -973,6 +1020,7 @@ function OpenCommandPaletteDialog(props: {
   });
   const startAdversarialReview = useStartAdversarialReview();
   const firstFeature = useFirstFeatureStart();
+  const accountItems = useAccountPaletteItems();
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -982,7 +1030,7 @@ function OpenCommandPaletteDialog(props: {
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
-  // A hidden personal assistant (Settings → General) is neither listed nor set up here.
+  // A hidden personal assistant (Settings → Persi) is neither listed nor set up here.
   const aideEnabled = useAideEnabled();
   const allProjects = useProjects();
   const projects = useMemo(
@@ -1041,7 +1089,7 @@ function OpenCommandPaletteDialog(props: {
     () => threadsVisibleWithAide(allThreads, allProjects, aideEnabled),
     [allThreads, allProjects, aideEnabled],
   );
-  // Commands on a thread of Percy's say "topic".
+  // Commands on a thread of Persi's say "topic".
   const threadWords = paneWords(
     activeThread != null &&
       allProjects.some(
@@ -1105,7 +1153,20 @@ function OpenCommandPaletteDialog(props: {
         .map((environment) => environment.environmentId),
     [environments],
   );
-  const threadSearchQuery = currentView === null && !isActionsOnly ? deferredQuery : "";
+  // The "New thread in…" project picker: a project finder, so it takes voice and meaning too.
+  const isProjectPickerView =
+    currentView !== null &&
+    currentView.groups.length === 1 &&
+    currentView.groups[0]?.value === "projects";
+  // The root keeps its message search as before; the project picker asks
+  // only when the query has a meaningful word (related work for projects).
+  const threadSearchQuery = isActionsOnly
+    ? ""
+    : currentView === null
+      ? deferredQuery
+      : isProjectPickerView
+        ? finderContentLookupQuery(deferredQuery)
+        : "";
   const threadSearch = useThreadSearch(environmentIds, threadSearchQuery);
   const threadContentMatchByKey = useMemo(
     () =>
@@ -1134,6 +1195,14 @@ function OpenCommandPaletteDialog(props: {
   const [isCheckingFolderCopies, setIsCheckingFolderCopies] = useState(false);
   const checkingFolderCopiesRef = useRef(false);
   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<AddProjectCloneFlow | null>(null);
+  // The clone step on screen now; null once the palette is closed.
+  const shownCloneFlowRef = useRef<AddProjectCloneFlow | null>(null);
+  useLayoutEffect(() => {
+    shownCloneFlowRef.current = addProjectCloneFlow;
+    return () => {
+      shownCloneFlowRef.current = null;
+    };
+  }, [addProjectCloneFlow]);
   // The name step of New project: while set, the palette input is the name.
   const [newProjectFlow, setNewProjectFlow] = useState<{
     readonly environmentId: EnvironmentId;
@@ -1187,7 +1256,10 @@ function OpenCommandPaletteDialog(props: {
     () =>
       projects
         .filter((project) => project.environmentId === newProjectEnvironmentId)
-        .map((project) => ({ workspaceRoot: project.workspaceRoot, title: project.title })),
+        .map((project) => ({
+          workspaceRoot: project.workspaceRoot,
+          title: projectDisplayTitle(project, project.title),
+        })),
     [projects, newProjectEnvironmentId],
   );
   const newProjectPlaces = useMemo(
@@ -1518,6 +1590,21 @@ function OpenCommandPaletteDialog(props: {
     newProjectFlow === null &&
     !isRemoteProjectCloneFlow &&
     (isBrowsing || currentView?.addFolder === true);
+  // Voice search lives on the palette's own search: not in submenus, forms or folder paths.
+  const paletteSearchesByVoice =
+    (currentView === null ||
+      (currentView.groups.length === 1 && currentView.groups[0]?.value === "projects")) &&
+    newProjectFlow === null &&
+    addProjectCloneFlow === null &&
+    !isAddFolder &&
+    !isActionsOnly;
+  const paletteInputRef = useRef<HTMLInputElement | null>(null);
+  const paletteDictation = useFinderDictation({
+    inputRef: paletteInputRef,
+    onChange: (value) => handleQueryChange(value),
+    open: paletteSearchesByVoice,
+    scope: "command-palette-search",
+  });
   const getAddProjectInitialQueryForEnvironment = useCallback(
     (environmentId: EnvironmentId | null): string => {
       const environment = environments.find(
@@ -1545,7 +1632,10 @@ function OpenCommandPaletteDialog(props: {
     [projects],
   );
   const projectTitleById = useMemo(
-    () => new Map<ProjectId, string>(projects.map((project) => [project.id, project.title])),
+    () =>
+      new Map<ProjectId, string>(
+        projects.map((project) => [project.id, projectDisplayTitle(project, project.title)]),
+      ),
     [projects],
   );
 
@@ -1904,6 +1994,49 @@ function OpenCommandPaletteDialog(props: {
     ],
   );
   const recentThreadItems = allThreadItems.slice(0, RECENT_THREAD_LIMIT);
+  // Typed and spoken queries alike: threads and projects the query reaches by
+  // meaning are listed after word matches, server content matches in server order.
+  const meaningThreadItems = useMemo(() => {
+    if (threadSearchQuery.trim().length < 2) return allThreadItems;
+    const ranked = rankThreadsByMeaning({
+      threads,
+      query: threadSearchQuery,
+      contentMatches: threadSearch.matches,
+    });
+    return applyMeaningRanks(
+      allThreadItems,
+      ranked.map((thread) => `thread:${thread.id}`),
+    );
+  }, [allThreadItems, threadSearch.matches, threadSearchQuery, threads]);
+  const rankProjectsForQuery = useCallback(
+    (prefix: string) => {
+      if (threadSearchQuery.trim().length < 2) return [];
+      return rankProjectsByMeaning({
+        projects: listedPickerProjects,
+        query: threadSearchQuery,
+        name: (project) => project.displayName,
+        memberKeys: (project) =>
+          (
+            projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`)
+              ?.memberProjects ?? [project]
+          ).map((member) => projectMemberKey(member.environmentId, member.id)),
+        contentMatches: threadSearch.matches,
+        // "yesterday", "last week": projects with a thread active then, server or not.
+        threads,
+      }).map((project) => `${prefix}:${project.environmentId}:${project.id}`);
+    },
+    [
+      listedPickerProjects,
+      projectGroupByTargetKey,
+      threadSearch.matches,
+      threadSearchQuery,
+      threads,
+    ],
+  );
+  const meaningProjectItems = useMemo(
+    () => applyMeaningRanks(projectSearchItems, rankProjectsForQuery("project")),
+    [projectSearchItems, rankProjectsForQuery],
+  );
 
   const pushPaletteView = useCallback(
     (view: CommandPaletteView): void => {
@@ -2068,7 +2201,7 @@ function OpenCommandPaletteDialog(props: {
       pushPaletteView({
         addonIcon:
           kind === "personal" ? (
-            <ConciergeBellIcon className={ADDON_ICON_CLASS} />
+            <PersiGlyph tone="gold" className={ADDON_ICON_CLASS} />
           ) : (
             <FolderGit2Icon className={ADDON_ICON_CLASS} />
           ),
@@ -2232,7 +2365,7 @@ function OpenCommandPaletteDialog(props: {
   const newProjectEnvironmentOptions = addProjectEnvironmentOptions.filter(
     (option) => option.isConnected && newProjectsRootFor(option.environmentId) !== null,
   );
-  // Each machine saves its own Percy switch and they can disagree, so Set up is
+  // Each machine saves its own Persi switch and they can disagree, so Set up is
   // gated by the target machine's own settings, not only this device's.
   const aideEnabledOnMachine = (environmentId: EnvironmentId): boolean =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
@@ -2331,7 +2464,7 @@ function OpenCommandPaletteDialog(props: {
   const openNewProjectFlow = (kind: NewProjectKind = "code") => {
     if (kind === "personal" && !aideEnabled) return;
     if (kind === "personal") {
-      // Open or make this machine's seat of Percy, even from another machine's
+      // Open or make this machine's seat of Persi, even from another machine's
       // project, and only then the one in context.
       const connected = addProjectEnvironmentOptions.filter((option) => option.isConnected);
       const step = personalAssistantSetupStep({
@@ -2353,11 +2486,11 @@ function OpenCommandPaletteDialog(props: {
         return;
       }
       pushPaletteView({
-        addonIcon: <ConciergeBellIcon className={ADDON_ICON_CLASS} />,
+        addonIcon: <PersiGlyph tone="gold" className={ADDON_ICON_CLASS} />,
         groups: [
           {
             value: "assistant-choose-machine",
-            label: "Choose the machine to open Percy on",
+            label: "Choose the machine to open Persi on",
             items: addProjectEnvironmentOptions.map((option) => {
               const assistant = findMachineAssistant(projects, option.environmentId);
               const offered = machineOffersPersonalAssistant(option.environmentId);
@@ -2374,7 +2507,7 @@ function OpenCommandPaletteDialog(props: {
                 disabled: item.disabled || !offered,
                 description: option.isConnected
                   ? assistant
-                    ? `Open ${assistant.title}`
+                    ? `Open ${projectDisplayTitle(assistant)}`
                     : offered
                       ? "Set up its assistant"
                       : "Personal assistant is turned off on this machine"
@@ -2709,19 +2842,27 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
-  // Each machine's own Percy is one go-to entry of its own, never a project row.
+  // Each machine's own Persi is one go-to entry of its own, never a project row.
   const paletteAssistantList = paletteAssistants(projects, primaryEnvironmentId);
   const assistantItems: CommandPaletteActionItem[] = paletteAssistantList.map((assistant) => ({
     kind: "action",
     value: `assistant:${assistant.environmentId}:${assistant.id}`,
-    searchTerms: [assistant.title, "percy", "aide", "personal assistant", "assistant", "topics"],
-    title: assistantDisplayTitle(
+    searchTerms: [
       assistant.title,
+      "persi",
+      "percy",
+      "aide",
+      "personal assistant",
+      "assistant",
+      "topics",
+    ],
+    title: assistantDisplayTitle(
+      projectDisplayTitle(assistant),
       environmentLabelById.get(assistant.environmentId),
       environments.length,
     ),
     description: PERSONAL_ASSISTANT_LABEL,
-    icon: <ConciergeBellIcon className={ITEM_ICON_CLASS} />,
+    icon: <PersiGlyph tone="gold" className={ITEM_ICON_CLASS} />,
     run: async () => {
       openMachineAssistant(assistant);
     },
@@ -2748,7 +2889,7 @@ function OpenCommandPaletteDialog(props: {
       ],
       title: PERSONAL_ASSISTANT_LABEL,
       description: tx(PERSONAL_ASSISTANT_SHARED_LINE),
-      icon: <ConciergeBellIcon className={ITEM_ICON_CLASS} />,
+      icon: <PersiGlyph tone="gold" className={ITEM_ICON_CLASS} />,
       keepOpen: true,
       run: async () => {
         openNewProjectFlow("personal");
@@ -3008,6 +3149,8 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  actionItems.push(...accountItems);
+
   actionItems.push({
     kind: "action",
     value: "action:usage",
@@ -3041,6 +3184,17 @@ function OpenCommandPaletteDialog(props: {
     shortcutCommand: "design.open",
     run: async () => {
       await navigate({ to: "/design" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:live-processes",
+    searchTerms: ["processes", "cpu", "memory", "resources", "process tree", "activity monitor"],
+    title: "Open Live Processes",
+    icon: <CpuIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/processes" });
     },
   });
 
@@ -3469,30 +3623,38 @@ function OpenCommandPaletteDialog(props: {
             })),
           },
         ]
-      : currentView?.groups[0]?.value === WHITEBOARD_PICKER_GROUP
-        ? whiteboardPickerGroups
-        : currentView?.groups[0]?.value === "themes"
-          ? changeThemeItem.groups
-          : currentView?.groups[0]?.value === "appearance"
-            ? changeAppearanceItem.groups
-            : (currentView?.groups ??
-              (deferredQuery.trim() === "" || whiteboardItems.length === 0
-                ? rootGroups
-                : [
-                    ...rootGroups,
-                    {
-                      value: WHITEBOARD_SEARCH_GROUP,
-                      label: "Whiteboards",
-                      items: whiteboardItems,
-                    },
-                  ]));
+      : isProjectPickerView && currentView
+        ? currentView.groups.map((group) => ({
+            ...group,
+            items: applyMeaningRanks(
+              group.items as ReadonlyArray<CommandPaletteActionItem>,
+              rankProjectsForQuery("new-thread-in"),
+            ),
+          }))
+        : currentView?.groups[0]?.value === WHITEBOARD_PICKER_GROUP
+          ? whiteboardPickerGroups
+          : currentView?.groups[0]?.value === "themes"
+            ? changeThemeItem.groups
+            : currentView?.groups[0]?.value === "appearance"
+              ? changeAppearanceItem.groups
+              : (currentView?.groups ??
+                (deferredQuery.trim() === "" || whiteboardItems.length === 0
+                  ? rootGroups
+                  : [
+                      ...rootGroups,
+                      {
+                        value: WHITEBOARD_SEARCH_GROUP,
+                        label: "Whiteboards",
+                        items: whiteboardItems,
+                      },
+                    ]));
 
   const filteredGroups = limitGroupItems(
     filterCommandPaletteGroups({
       activeGroups,
       query: deferredQuery,
       isInSubmenu: currentView !== null,
-      projectSearchItems: projectSearchItems,
+      projectSearchItems: meaningProjectItems,
       settingsSearchItems,
       settingsSearchPreFiltered: true,
       threadSearchItems:
@@ -3508,10 +3670,40 @@ function OpenCommandPaletteDialog(props: {
                 });
               },
             })
-          : allThreadItems,
+          : meaningThreadItems,
     }),
     WHITEBOARD_SEARCH_GROUP,
     WHITEBOARD_SEARCH_LIMIT,
+  );
+
+  // Resolves to null once the project is open, else to why not.
+  const openExistingProject = useCallback(
+    async (existing: EnvironmentProject): Promise<AddProjectFailure | null> => {
+      const latestThread = getLatestThreadForProject(
+        threads.filter((thread) => thread.environmentId === existing.environmentId),
+        existing.id,
+        clientSettings.sidebarThreadSortOrder,
+      );
+      if (latestThread && latestThread.settledOverride !== "settled") {
+        await navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(
+            scopeThreadRef(latestThread.environmentId, latestThread.id),
+          ),
+        });
+        return null;
+      }
+      const navigationResult = await settlePromise(() =>
+        handleNewThread(scopeProjectRef(existing.environmentId, existing.id)),
+      );
+      if (navigationResult._tag === "Success") return null;
+      const error = squashAtomCommandFailure(navigationResult);
+      return {
+        title: "Failed to open project",
+        description: error instanceof Error ? error.message : "An error occurred.",
+      };
+    },
+    [clientSettings.sidebarThreadSortOrder, handleNewThread, navigate, threads],
   );
 
   const handleAddProjectForEnvironment = useCallback(
@@ -3554,30 +3746,8 @@ function OpenCommandPaletteDialog(props: {
         cwd,
       );
       if (existing) {
-        const latestThread = getLatestThreadForProject(
-          threads.filter((thread) => thread.environmentId === existing.environmentId),
-          existing.id,
-          clientSettings.sidebarThreadSortOrder,
-        );
-        if (latestThread && latestThread.settledOverride !== "settled") {
-          await navigate({
-            to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(
-              scopeThreadRef(latestThread.environmentId, latestThread.id),
-            ),
-          });
-        } else {
-          const navigationResult = await settlePromise(() =>
-            handleNewThread(scopeProjectRef(existing.environmentId, existing.id)),
-          );
-          if (navigationResult._tag === "Failure") {
-            const error = squashAtomCommandFailure(navigationResult);
-            return {
-              title: "Failed to open project",
-              description: error instanceof Error ? error.message : "An error occurred.",
-            };
-          }
-        }
+        const failure = await openExistingProject(existing);
+        if (failure !== null) return failure;
         rememberRecentFolder(input.environmentId, cwd);
         setOpen(false);
         return null;
@@ -3633,12 +3803,12 @@ function OpenCommandPaletteDialog(props: {
       };
 
       // A copy of a project on another machine is suggested for linking first.
-      // Without a match, or with no machine that can link, nothing changes.
+      // Without a match it is added at once, naming any machine that was not checked.
       if (checkingFolderCopiesRef.current) return null;
       checkingFolderCopiesRef.current = true;
       setIsCheckingFolderCopies(true);
       const folder = { environmentId: input.environmentId, workspaceRoot: cwd, title };
-      const matches = await findFolderCopies(folder).catch(() => []);
+      const { matches, notChecked } = await checkFolderCopies(findFolderCopies, folder);
       checkingFolderCopiesRef.current = false;
       setIsCheckingFolderCopies(false);
       if (matches.length > 0) {
@@ -3661,6 +3831,7 @@ function OpenCommandPaletteDialog(props: {
               }
               return null;
             }
+            announceNotChecked(notChecked);
             return waitForProject(scopeProjectRef(input.environmentId, projectId), 10_000).catch(
               () => null,
             );
@@ -3670,6 +3841,7 @@ function OpenCommandPaletteDialog(props: {
       }
 
       const added = await addFolder();
+      if (typeof added === "string") announceNotChecked(notChecked);
       if (added === "opened") setOpen(false);
       return typeof added === "string" || added.reason === null ? null : failed(added.reason);
     },
@@ -3679,14 +3851,12 @@ function OpenCommandPaletteDialog(props: {
       runFolderCheck,
       environments,
       findFolderCopies,
-      navigate,
       onFolderCopies,
+      openExistingProject,
       primaryEnvironmentId,
       projects,
       providers,
       setOpen,
-      clientSettings.sidebarThreadSortOrder,
-      threads,
     ],
   );
 
@@ -3737,7 +3907,7 @@ function OpenCommandPaletteDialog(props: {
       ? projects.filter(isPersonalAssistantProject).map((project) => ({
           icon: project.projectIcon,
           label: assistantDisplayTitle(
-            project.title,
+            projectDisplayTitle(project),
             environmentLabelById.get(project.environmentId),
             environmentLabelById.size,
           ),
@@ -3768,9 +3938,15 @@ function OpenCommandPaletteDialog(props: {
     setIsCreatingNewProject(true);
     setNewProjectFailure(null);
     const attemptKey = newProjectAttemptKey ?? "";
-    try {
+    // Without a form to say a failure in, the create reports it in a toast.
+    const create = async (form: { readonly open: boolean }): Promise<boolean> => {
       const created = await createNewProject({
-        onFailure: (failure) => setNewProjectFailure({ key: attemptKey, failure }),
+        ...(form.open
+          ? {
+              onFailure: (failure: NewProjectFailure) =>
+                setNewProjectFailure({ key: attemptKey, failure }),
+            }
+          : {}),
         environmentId: newProjectFlow.environmentId,
         name: newProjectName,
         kind: newProjectFlow.kind,
@@ -3792,6 +3968,44 @@ function OpenCommandPaletteDialog(props: {
           rememberRecentFolder(newProjectFlow.environmentId, folderChoice.path);
         }
         if (newProjectFlow.kind === "code") newProjectDraft.keep("");
+      }
+      return created;
+    };
+    try {
+      const machineProjects = (all: ReadonlyArray<EnvironmentProject>) =>
+        all.filter((project) => project.environmentId === newProjectFlow.environmentId);
+      // An existing folder becomes the project, so it may be a copy of one elsewhere.
+      const usedFolder =
+        newProjectFlow.kind === "code" &&
+        !newProjectWithoutFolder &&
+        folderChoice.outcome?.kind === "use"
+          ? folderChoice.outcome.path
+          : null;
+      let notChecked: ReadonlyArray<string> = [];
+      if (usedFolder !== null && !findProjectByPath(machineProjects(projects), usedFolder)) {
+        const folder = {
+          environmentId: newProjectFlow.environmentId,
+          workspaceRoot: usedFolder,
+          title: newProjectName,
+        };
+        const checked = await checkFolderCopies(findFolderCopies, folder);
+        notChecked = checked.notChecked;
+        if (checked.matches.length > 0) {
+          setOpen(false);
+          onFolderCopies({
+            folder,
+            matches: checked.matches,
+            addProject: async () => {
+              if (!(await create({ open: false }))) return null;
+              announceNotChecked(checked.notChecked);
+              return findProjectByPath(machineProjects(readProjects()), usedFolder) ?? null;
+            },
+          });
+          return;
+        }
+      }
+      if (await create({ open: true })) {
+        announceNotChecked(notChecked);
         setOpen(false);
       }
     } finally {
@@ -3927,80 +4141,156 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    // Older servers only offer the blocking clone: the palette has to wait
-    // for git so it can add the project afterwards.
-    if (browseEnvironment?.serverConfig?.environment.capabilities.projectCloneTracking !== true) {
+    const tracksClones =
+      browseEnvironment?.serverConfig?.environment.capabilities.projectCloneTracking === true;
+    // Clones into the folder, linking with `linkWith` once done; false when it did not start.
+    const clone = async (linkWith: RepositoryCopy | null): Promise<boolean> => {
+      // Older servers only offer the blocking clone: the palette has to wait
+      // for git so it can add the project afterwards.
+      if (!tracksClones) {
+        setIsRemoteProjectCloning(true);
+        const cloneResult = await cloneRepository({
+          environmentId: addProjectCloneFlow.environmentId,
+          input: {
+            remoteUrl: addProjectCloneFlow.remoteUrl,
+            destinationPath,
+          },
+        });
+        setIsRemoteProjectCloning(false);
+        if (cloneResult._tag === "Failure") {
+          if (!isAtomCommandInterrupted(cloneResult)) {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: "Clone failed",
+                description: errorMessage(squashAtomCommandFailure(cloneResult)),
+              }),
+            );
+          }
+          return false;
+        }
+        onRepositoryCopies(null);
+        const failure = await handleAddProject(cloneResult.value.cwd);
+        if (failure !== null) toastManager.add(stackedThreadToast({ type: "error", ...failure }));
+        return true;
+      }
+
+      // The server creates the project and clones in the background; progress
+      // shows in a toast and in the draft's composer banner, so the palette
+      // closes as soon as the clone is under way. Only problems found before
+      // git runs (bad destination, unknown repository) come back here.
+      const projectId = newProjectId();
       setIsRemoteProjectCloning(true);
-      const cloneResult = await cloneRepository({
-        environmentId: addProjectCloneFlow.environmentId,
-        input: {
-          remoteUrl: addProjectCloneFlow.remoteUrl,
-          destinationPath,
-        },
-      });
+      const { environmentId, remoteUrl } = addProjectCloneFlow;
+      const startResult = await startCloneWithJob(
+        linkWith === null
+          ? null
+          : cloneLinkJob(linkWith.project, {
+              environmentId,
+              projectId,
+              workspaceRoot: destinationPath,
+            }),
+        () =>
+          startProjectClone({
+            environmentId,
+            input: {
+              projectId,
+              title: linkWith?.project.title ?? inferProjectTitleFromPath(destinationPath),
+              createdAt: new Date().toISOString(),
+              remoteUrl,
+              destinationPath,
+            },
+          }),
+      );
       setIsRemoteProjectCloning(false);
-      if (cloneResult._tag === "Failure") {
-        if (!isAtomCommandInterrupted(cloneResult)) {
+      if (startResult._tag === "Failure") {
+        if (!isAtomCommandInterrupted(startResult)) {
           toastManager.add(
             stackedThreadToast({
               type: "error",
               title: "Clone failed",
-              description: errorMessage(squashAtomCommandFailure(cloneResult)),
+              description: errorMessage(squashAtomCommandFailure(startResult)),
             }),
           );
         }
-        return;
+        return false;
       }
-      await handleAddProject(cloneResult.value.cwd);
-      return;
-    }
-
-    // The server creates the project and clones in the background; progress
-    // shows in a toast and in the draft's composer banner, so the palette
-    // closes as soon as the clone is under way. Only problems found before
-    // git runs (bad destination, unknown repository) come back here.
-    const projectId = newProjectId();
-    setIsRemoteProjectCloning(true);
-    const startResult = await startProjectClone({
-      environmentId: addProjectCloneFlow.environmentId,
-      input: {
-        projectId,
-        title: inferProjectTitleFromPath(destinationPath),
-        createdAt: new Date().toISOString(),
-        remoteUrl: addProjectCloneFlow.remoteUrl,
-        destinationPath,
-      },
-    });
-    setIsRemoteProjectCloning(false);
-    if (startResult._tag === "Failure") {
-      if (!isAtomCommandInterrupted(startResult)) {
+      setOpen(false);
+      onRepositoryCopies(null);
+      const projectRef = scopeProjectRef(environmentId, projectId);
+      // The create event usually lands before this call returns; give the shell
+      // stream a moment so the draft opens with its project resolved instead of
+      // flashing the project picker.
+      await waitForProject(projectRef, 3_000).catch(() => null);
+      const navigationResult = await settlePromise(() => handleNewThread(projectRef));
+      if (navigationResult._tag === "Failure") {
+        const error = squashAtomCommandFailure(navigationResult);
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Clone failed",
-            description: errorMessage(squashAtomCommandFailure(startResult)),
+            title: "Failed to open project",
+            description: error instanceof Error ? error.message : "An error occurred.",
           }),
         );
       }
-      return;
-    }
-    setOpen(false);
-    const projectRef = scopeProjectRef(addProjectCloneFlow.environmentId, projectId);
-    // The create event usually lands before this call returns; give the shell
-    // stream a moment so the draft opens with its project resolved instead of
-    // flashing the project picker.
-    await waitForProject(projectRef, 3_000).catch(() => null);
-    const navigationResult = await settlePromise(() => handleNewThread(projectRef));
-    if (navigationResult._tag === "Failure") {
-      const error = squashAtomCommandFailure(navigationResult);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: "Failed to open project",
-          description: error instanceof Error ? error.message : "An error occurred.",
-        }),
-      );
-    }
+      return true;
+    };
+
+    // A second project of the same repository is made only when the person asks for it.
+    const look = () =>
+      lookForRepositoryCopies({
+        remoteUrl: addProjectCloneFlow.remoteUrl,
+        destination: addProjectCloneFlow.environmentId,
+        tracksClones,
+        machines: environments.map((environment) => ({
+          environmentId: environment.environmentId,
+          label: nickname(environment.environmentId, environment.label),
+          connected: environment.connection.phase === "connected",
+          supportsLink: environment.serverConfig?.environment.capabilities.equalCoordinators,
+        })),
+        waitForProjects: waitForEnvironmentShellLive,
+        readProjects,
+      });
+    const proceed = async ({
+      found,
+      notChecked,
+    }: Awaited<ReturnType<typeof look>>): Promise<boolean> => {
+      if (found === null) {
+        const started = await clone(null);
+        if (started) announceNotChecked(notChecked, "repository");
+        return started;
+      }
+      const copies: ReadonlyArray<RepositoryCopy> = found === "unchecked" ? [] : found.copies;
+      setOpen(false);
+      onRepositoryCopies({
+        repository:
+          addProjectCloneFlow.repository?.nameWithOwner ??
+          getCloneDirectoryName(addProjectCloneFlow.remoteUrl),
+        destination: nickname(addProjectCloneFlow.environmentId, browseEnvironment?.label),
+        found:
+          found === "unchecked"
+            ? {
+                where: "unchecked",
+                copies: [],
+                checkAgain: async (): Promise<boolean> => proceed(await look()),
+              }
+            : found,
+        open: async (projectId) => {
+          const existing = copies.find(({ project }) => project.id === projectId)?.project;
+          onRepositoryCopies(null);
+          const failure = existing ? await openExistingProject(existing) : null;
+          if (failure !== null) toastManager.add(stackedThreadToast({ type: "error", ...failure }));
+        },
+        clone,
+      });
+      return true;
+    };
+    setIsRemoteProjectCloning(true);
+    const looked = await look();
+    setIsRemoteProjectCloning(false);
+    // The palette was closed or moved on while the machines were asked.
+    if (shownCloneFlowRef.current !== addProjectCloneFlow) return;
+    await proceed(looked);
   }
 
   const remoteProjectContext = useMemo(() => {
@@ -4446,7 +4736,10 @@ function OpenCommandPaletteDialog(props: {
     () =>
       projects
         .filter((project) => project.environmentId === browseEnvironmentId)
-        .map((project) => ({ workspaceRoot: project.workspaceRoot, title: project.title })),
+        .map((project) => ({
+          workspaceRoot: project.workspaceRoot,
+          title: projectDisplayTitle(project, project.title),
+        })),
     [projects, browseEnvironmentId],
   );
   const addFolderProjectsFolder = browseEnvironment?.serverConfig?.suggestedProjectsRoot ?? null;
@@ -4502,7 +4795,13 @@ function OpenCommandPaletteDialog(props: {
   });
 
   const inputAccessory =
-    newProjectFlow !== null ? null : addProjectCloneFlow?.step === "repository" ? (
+    newProjectFlow !== null ? null : paletteSearchesByVoice ? (
+      <FinderDictationButton
+        dictation={paletteDictation}
+        label="threads, projects and commands"
+        className="absolute inset-e-2.5 top-1/2 -translate-y-1/2"
+      />
+    ) : addProjectCloneFlow?.step === "repository" ? (
       <Tooltip>
         <TooltipTrigger
           render={
@@ -4561,6 +4860,12 @@ function OpenCommandPaletteDialog(props: {
       autoHighlight={autoHighlightsFirstRow ? "always" : false}
       footerActionLabel={footerActionLabel}
       inputAccessory={inputAccessory}
+      fieldRef={paletteInputRef}
+      inputStatus={
+        paletteSearchesByVoice ? (
+          <FinderDictationStatus dictation={paletteDictation} className="px-4" />
+        ) : null
+      }
       primaryAction={
         newProjectFlow !== null ? (
           <ProjectCreationAction
@@ -4583,11 +4888,13 @@ function OpenCommandPaletteDialog(props: {
         // The submit button is absolutely positioned over the field, so the
         // inner input must reserve enough room for the full action label.
         className:
-          addProjectCloneFlow?.step === "repository"
-            ? "*:data-[slot=autocomplete-input]:pe-32!"
-            : isAddFolder && inDesktopApp
-              ? "*:data-[slot=autocomplete-input]:pe-28!"
-              : undefined,
+          paletteSearchesByVoice && paletteDictation.available
+            ? "*:data-[slot=autocomplete-input]:pe-10!"
+            : addProjectCloneFlow?.step === "repository"
+              ? "*:data-[slot=autocomplete-input]:pe-32!"
+              : isAddFolder && inDesktopApp
+                ? "*:data-[slot=autocomplete-input]:pe-28!"
+                : undefined,
         placeholder: inputPlaceholder,
         ...(newProjectFlow !== null
           ? {

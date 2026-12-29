@@ -1,0 +1,635 @@
+// Headless end-to-end check of a mod made from chat: proposed by an agent,
+// approved by a person on its card, running in the open window with no
+// reload, and paused by an edit.
+//
+//   node scripts/studio-mods/verify-live.mjs /absolute/owned/report-dir
+//   node scripts/studio-mods/verify-live.mjs --fake-agent   (what the server runs)
+//
+// Builds nothing: build the web app and `node apps/server/scripts/cli.ts build`
+// first. It starts the built server in a new temporary home whose only agent
+// is a scripted stand-in (this file with --fake-agent), so nothing reaches a
+// model, the network, a live store or a credential folder. In one thread, in
+// one window that loads once:
+//
+//   1. the agent calls the real `mod_propose` twice in one turn. The first
+//      card is closed, one card waits, and it shows the second proposal's
+//      source; the composer offers no Approve of its own;
+//   2. the module is edited on disk: the waiting card says the contents
+//      changed and Approve is off. The proposed bytes are put back and it is
+//      offered again;
+//   3. a session that is not a person's (the startup link) is told where to
+//      approve and has no working Approve, in Settings and on the card in the
+//      thread, and its own raw Approve answer to the card is refused;
+//   4. the person presses Approve on the card. The mod's toast shows it
+//      running and its pane opens as a tab beside the thread:
+//      `approveToRunningMs`, target 2,000;
+//   5. the module is edited again: the card says "Changed, paused" and the
+//      mod's frame is gone: `editToPausedMs`, target 5,000;
+//   6. the agent proposes the edited contents, the person approves them on the
+//      new card, and the mod runs again with its pane tab open again;
+//   7-12. a mod shared through the thread's project (verify-live-project.mjs):
+//      committed in the project it is pending, a session that is not a
+//      person's cannot approve it, the person's approval runs it, a checkout
+//      pauses it, the agent's `scope: "project"` proposal lands in the project
+//      with a card that names the project, and a second private home with
+//      the same project still lists it as pending.
+//
+// The timings land in receipt.json.
+import * as NodeAssert from "node:assert/strict";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
+import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import { until } from "./harness.mjs";
+import { standInAgent, standInSettings } from "./stand-in-agent.mjs";
+import { projectModPath, SHARED_MOD, sharedManifest, teamModule } from "./verify-live-project.mjs";
+
+const SCRIPT = NodeURL.fileURLToPath(import.meta.url);
+const root = NodePath.resolve(NodePath.dirname(SCRIPT), "../..");
+
+const RUNNING_TARGET_MS = 2000;
+const PAUSED_TARGET_MS = 5000;
+const MOD = "usage-pane";
+/** What the person types; the stand-in agent proposes one mod per mark it finds. */
+const ASK = "Make me a usage pane.";
+/** `SHARE:<mark>` proposes a second mod through the thread's project instead. */
+const PROPOSE = /\b(PROPOSE|SHARE):(\w+)/g;
+
+const manifest = {
+  name: MOD,
+  version: "0.1.0",
+  description: "Says when it runs and opens one pane",
+  main: "./register.js",
+  // Asked for so the card's plain words for a permission are checked; the mod reads nothing.
+  permissions: ["usage:read"],
+};
+const USAGE_WORDS = "See each provider's kind (Claude, Codex), used percent, reset time";
+const moduleSource = (mark) => `export function register(on) {
+  on("app.start", ($, e, next) => {
+    $.ui.toast("${MOD} runs ${mark}");
+    $.ui.open({ id: "usage", title: "Usage" });
+    return next(e);
+  });
+  on("ui.render", { component: "Pane", requestId: "usage" }, () =>
+    h("Text", { tone: "strong" }, "Usage pane ${mark}"),
+  );
+}
+`;
+
+// ── The stand-in agent: proposes one mod per mark it finds in the prompt ──────
+
+function fakeAgent() {
+  const toolLog = process.env.MODS_LIVE_E2E_TOOL_LOG;
+  standInAgent(async (text, callTool) => {
+    const replies = [];
+    for (const [, kind, mark] of text.matchAll(PROPOSE)) {
+      let outcome;
+      try {
+        outcome = await callTool(
+          "mod_propose",
+          kind === "SHARE"
+            ? {
+                name: SHARED_MOD,
+                manifest: sharedManifest,
+                source: teamModule(SHARED_MOD, mark),
+                scope: "project",
+              }
+            : { name: MOD, manifest, source: moduleSource(mark), scope: "machine" },
+        );
+      } catch (error) {
+        outcome = { status: "failed", error: String(error?.message ?? error) };
+      }
+      if (toolLog) NodeFS.appendFileSync(toolLog, `${JSON.stringify({ mark, outcome })}\n`);
+      replies.push(`Proposed ${mark}: ${outcome.status}.`);
+    }
+    return replies.join(" ");
+  });
+}
+
+// ── The run ──────────────────────────────────────────────────────────────────
+
+const freePort = () =>
+  new Promise((done, reject) => {
+    const socket = NodeNet.createServer();
+    socket.on("error", reject);
+    socket.listen(0, "127.0.0.1", () => {
+      const { port } = socket.address();
+      socket.close(() => done(port));
+    });
+  });
+/** One RPC over the app's WebSocket, with a ticket from a signed-in session. */
+async function rpc(session, tag, payload = {}) {
+  const ticket = await fetch(`${session.origin}/api/auth/websocket-ticket`, {
+    method: "POST",
+    headers: { Origin: session.origin, Cookie: session.cookie },
+  });
+  NodeAssert.equal(ticket.status, 200, "ticket exchange failed");
+  const url = new URL(session.origin);
+  url.protocol = "ws:";
+  url.pathname = "/ws";
+  url.searchParams.set("wsTicket", (await ticket.json()).ticket);
+  url.searchParams.set("orchestrationProtocol", "2");
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    const timer = setTimeout(() => {
+      ws.close();
+      reject(new Error(`${tag}: timed out`));
+    }, 30_000);
+    ws.addEventListener("open", () =>
+      ws.send(JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] })),
+    );
+    ws.addEventListener("error", () => reject(new Error(`${tag}: transport failed`)));
+    ws.addEventListener("message", (event) => {
+      for (const item of [JSON.parse(event.data)].flat()) {
+        if (item._tag !== "Exit" || String(item.requestId) !== "1") continue;
+        clearTimeout(timer);
+        ws.close();
+        if (item.exit?._tag === "Success") resolve(item.exit.value);
+        else reject(new Error(`${tag} failed: ${JSON.stringify(item.exit).slice(0, 400)}`));
+      }
+    });
+  });
+}
+
+async function run(out) {
+  NodeAssert.ok(process.versions.node.startsWith("22."));
+  process.env.PWDEBUG = "0";
+  process.env.PLAYWRIGHT_HTML_OPEN = "never";
+  NodeFS.mkdirSync(out, { recursive: true });
+
+  const home = NodeFS.mkdtempSync(
+    NodePath.join(NodeFS.realpathSync(NodeOS.tmpdir()), "studio-mods-live-"),
+  );
+  const state = NodePath.join(home, "state");
+  const modsDir = NodePath.join(state, "userdata/mods");
+  for (const dir of [modsDir, NodePath.join(home, "tmp"), NodePath.join(home, "Projects")])
+    NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const toolLog = NodePath.join(home, "tool-calls.jsonl");
+  const settings = standInSettings([SCRIPT, "--fake-agent"]);
+  const fixture = settings.defaultModelSelection;
+  NodeFS.writeFileSync(NodePath.join(state, "userdata/settings.json"), JSON.stringify(settings), {
+    mode: 0o600,
+  });
+
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const serverEnv = {
+    HOME: home,
+    USER: "mods-live-e2e",
+    LOGNAME: "mods-live-e2e",
+    TMPDIR: NodePath.join(home, "tmp"),
+    PATH: [NodePath.dirname(process.execPath), "/usr/bin", "/bin"].join(NodePath.delimiter),
+    CODEX_HOME: NodePath.join(home, "codex"),
+    CLAUDE_CONFIG_DIR: NodePath.join(home, "claude"),
+    XDG_CONFIG_HOME: NodePath.join(home, "config"),
+    XDG_CACHE_HOME: NodePath.join(home, "cache"),
+    LANG: "en_US.UTF-8",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "Mods live e2e",
+    GIT_AUTHOR_EMAIL: "e2e@example.invalid",
+    GIT_COMMITTER_NAME: "Mods live e2e",
+    GIT_COMMITTER_EMAIL: "e2e@example.invalid",
+    STUDIO_DISABLE_AUTO_UPDATE: "true",
+    MODS_LIVE_E2E_TOOL_LOG: toolLog,
+  };
+  const bin = NodePath.join(root, "apps/server/dist/bin.mjs");
+  const child = NodeChildProcess.spawn(
+    process.execPath,
+    [
+      bin,
+      "serve",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(port),
+      "--base-dir",
+      state,
+      "--no-browser",
+    ],
+    { cwd: state, env: serverEnv, stdio: ["ignore", "pipe", "pipe"] },
+  );
+
+  const receipt = {
+    headless: true,
+    nativeTurns: 0,
+    targets: { approveToRunningMs: RUNNING_TARGET_MS, editToPausedMs: PAUSED_TARGET_MS },
+    timings: {},
+    checks: [],
+  };
+  const check = (name, ok, detail) => {
+    receipt.checks.push({ name, ok, ...(detail === undefined ? {} : { detail }) });
+    NodeAssert.ok(ok, `${name}${detail === undefined ? "" : `: ${JSON.stringify(detail)}`}`);
+  };
+  let browser;
+  let page;
+  let log = "";
+  try {
+    const startupLink = await new Promise((done, reject) => {
+      const timer = setTimeout(() => reject(new Error("Private server did not start")), 60000);
+      const observe = (chunk) => {
+        log += chunk;
+        const match = log.match(/(?:^|\n)Token: ([^\s]+)/);
+        if (match) {
+          clearTimeout(timer);
+          done(match[1]);
+        }
+      };
+      child.stdout.on("data", observe);
+      child.stderr.on("data", observe);
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        reject(new Error(`Private server exited: ${code}`));
+      });
+    });
+    // A window paired on this machine with a one-time code is a person's session.
+    const pairedCode = () =>
+      JSON.parse(
+        NodeChildProcess.execFileSync(
+          process.execPath,
+          [bin, "auth", "pairing", "create", "--base-dir", state, "--json"],
+          { cwd: state, env: serverEnv, encoding: "utf8" },
+        ),
+      ).credential;
+
+    // The person's typing: the same RPCs the composer sends, from a paired session.
+    const signIn = await fetch(`${origin}/api/auth/browser-session`, {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ credential: pairedCode() }),
+    });
+    NodeAssert.equal(signIn.status, 200, "sign-in failed");
+    const session = {
+      origin,
+      cookie: signIn.headers
+        .getSetCookie()
+        .map((value) => value.split(";")[0])
+        .join("; "),
+    };
+    const config = await until("the stand-in agent is ready", async () => {
+      const value = await rpc(session, "server.getConfig");
+      const provider = value.providers.find((entry) => entry.instanceId === "fixture");
+      return { ok: provider?.status === "ready", value, seen: provider?.status };
+    });
+    const environmentId = config.environment.environmentId;
+    const made = await rpc(session, "projects.createNew", { name: "Mods live" });
+    const projectId = made.projectId;
+    const threadId = `mods-live-${process.pid}`;
+    const send = (text, commandId) =>
+      rpc(session, "orchestration.dispatchCommand", {
+        type: "message.dispatch",
+        commandId,
+        threadId,
+        messageId: `${commandId}-message`,
+        text,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    await rpc(session, "orchestration.dispatchCommand", {
+      type: "thread.create",
+      commandId: "mods-live-thread",
+      threadId,
+      projectId,
+      title: "Usage pane",
+      modelSelection: fixture,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    const { chromium } = NodeModule.createRequire(NodePath.join(root, "apps/server/package.json"))(
+      "playwright-core",
+    );
+    browser = await chromium.launch({
+      headless: true,
+      ...(process.env.STUDIO_TEST_CHROMIUM
+        ? { executablePath: process.env.STUDIO_TEST_CHROMIUM }
+        : {}),
+    });
+    const signedIn = async (credential) => {
+      const context = await browser.newContext({
+        viewport: { width: 1440, height: 900 },
+        reducedMotion: "reduce",
+      });
+      // Init scripts run in every frame; mod frames have no storage by design.
+      await context.addInitScript(() => {
+        if (window !== window.top) return;
+        if (!localStorage.getItem("studio:client-settings:v1"))
+          localStorage.setItem(
+            "studio:client-settings:v1",
+            JSON.stringify({ onboardingCompletedAt: "2026-10-09T00:00:00.000Z" }),
+          );
+      });
+      const auth = await context.request.post(origin + "/api/auth/browser-session", {
+        data: { credential },
+        headers: { Origin: origin },
+      });
+      NodeAssert.equal(auth.status(), 200);
+      return context.newPage();
+    };
+    const modFrames = (target) => target.locator(`iframe[title="Persi mod ${MOD}"]`).count();
+    const moduleFile = NodePath.join(modsDir, MOD, "register.js");
+
+    page = await signedIn(pairedCode());
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    // The one load of this window. Everything after reaches it live.
+    await page.goto(`${origin}/${environmentId}/${threadId}`);
+    await page
+      .locator("[data-chat-composer-form], form textarea, [contenteditable]")
+      .first()
+      .waitFor({
+        timeout: 45000,
+      });
+    await page.evaluate(() => {
+      window.__modsLiveLoadedOnce = true;
+    });
+
+    // 1. The agent proposes twice in one turn.
+    // Full access is on, and still only the person can approve.
+    await send(`${ASK} PROPOSE:v1 PROPOSE:v2`, "mods-live-ask");
+    const calls = await until("the agent called mod_propose twice", async () => {
+      const lines = NodeFS.existsSync(toolLog)
+        ? NodeFS.readFileSync(toolLog, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line))
+        : [];
+      return { ok: lines.length === 2, value: lines, seen: lines };
+    });
+    check(
+      "mod_propose answered asked for both proposals, with different hashes",
+      calls.every((call) => call.outcome.status === "asked") &&
+        calls[0].outcome.sha256 !== calls[1].outcome.sha256,
+      calls.map((call) => call.outcome),
+    );
+    const cards = page.locator("[data-mod-approval-card]");
+    const waitingCard = cards.filter({ hasText: "Needs your review" });
+    await waitingCard.first().waitFor({ timeout: 30000 });
+    await cards.filter({ hasText: "Closed" }).first().waitFor({ timeout: 15000 });
+    check(
+      "two cards in the thread, one waiting and the first one closed",
+      (await cards.count()) === 2 && (await waitingCard.count()) === 1,
+    );
+    const card = waitingCard.first();
+    check(
+      "the waiting card names the second proposal's hash",
+      (await card.textContent()).includes(calls[1].outcome.sha256),
+    );
+    const approve = card.getByRole("button", { name: "Approve", exact: true });
+    await approve.waitFor();
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll("[data-mod-approval-card] button")].some(
+          (button) => button.textContent?.trim() === "Approve" && !button.disabled,
+        ),
+      undefined,
+      { timeout: 15000 },
+    );
+    check(
+      "the card is the only place that offers Approve",
+      (await page.getByRole("button", { name: /^(A\.\s*)?Approve$/ }).count()) === 1 &&
+        (await page.getByText("A. Approve").count()) === 0,
+    );
+    await card.getByText(/^Source \(/).click();
+    await card.locator("pre").getByText(`${MOD} runs v2`).waitFor({ timeout: 10000 });
+    check("the card shows the source it would approve", true);
+    check(
+      "the card says the permission it asks for in plain words",
+      (await card.textContent()).includes(USAGE_WORDS) &&
+        !(await card.textContent()).includes("usage:read"),
+    );
+    check("nothing of a pending mod runs", (await modFrames(page)) === 0);
+    await page.screenshot({ path: NodePath.join(out, "live-card-waiting.png") });
+
+    // 2. The files change under the waiting card.
+    const proposed = NodeFS.readFileSync(moduleFile, "utf8");
+    NodeFS.writeFileSync(moduleFile, moduleSource("tampered"));
+    await card.getByText(/files changed after this card was shown/).waitFor({ timeout: 15000 });
+    check("an edited mod cannot be approved from its card", await approve.isDisabled());
+    check("the card no longer shows source", (await card.locator("pre").count()) === 0);
+    await page.screenshot({ path: NodePath.join(out, "live-card-changed.png") });
+    NodeFS.writeFileSync(moduleFile, proposed);
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll("[data-mod-approval-card] button")].some(
+          (button) => button.textContent?.trim() === "Approve" && !button.disabled,
+        ),
+      undefined,
+      { timeout: 15000 },
+    );
+    check("the proposed bytes put back are offered again", true);
+
+    // 3. A session that is not a person's cannot approve it.
+    const codeWindow = await signedIn(startupLink);
+    await codeWindow.goto(origin + "/settings/mods");
+    await codeWindow.locator(`#mod-${MOD}`).getByText("Needs review").waitFor({ timeout: 30000 });
+    await codeWindow
+      .locator(`#mod-${MOD}`)
+      .getByRole("button", { name: "Review and approve" })
+      .click();
+    const refusedDialog = codeWindow.getByRole("alertdialog");
+    await refusedDialog.locator("[data-mod-approve-blocked]").waitFor({ timeout: 15000 });
+    check(
+      "the startup link's window is told where to approve and has no working Approve",
+      await refusedDialog.getByRole("button", { name: "Approve", exact: true }).isDisabled(),
+    );
+    await codeWindow.screenshot({ path: NodePath.join(out, "live-refused.png") });
+    // The same session on the card itself, then past the card with its own answer.
+    await codeWindow.goto(`${origin}/${environmentId}/${threadId}`);
+    const codeCard = codeWindow
+      .locator("[data-mod-approval-card]")
+      .filter({ hasText: "Needs your review" })
+      .first();
+    await codeCard.waitFor({ timeout: 30000 });
+    await codeCard.locator("[data-mod-approve-blocked]").waitFor({ timeout: 15000 });
+    check(
+      "the card in the startup link's window has no working Approve either",
+      await codeCard.getByRole("button", { name: "Approve", exact: true }).isDisabled(),
+    );
+    await codeWindow.screenshot({ path: NodePath.join(out, "live-refused-card.png") });
+    const codeSession = {
+      origin,
+      cookie: (await codeWindow.context().cookies())
+        .map((cookie) => `${cookie.name}=${cookie.value}`)
+        .join("; "),
+    };
+    const rawApprove = await rpc(codeSession, "orchestration.dispatchCommand", {
+      type: "runtime-request.respond",
+      commandId: "mods-live-code-approve",
+      threadId,
+      requestId: calls[1].outcome.approvalRequestId,
+      answers: { approval: "Approve" },
+    }).then(
+      (value) => ({ refused: false, detail: JSON.stringify(value) }),
+      (error) => ({ refused: true, detail: String(error?.message ?? error) }),
+    );
+    check(
+      "a raw Approve answer to the card from that session is refused",
+      rawApprove.refused && /Only you can answer this card/u.test(rawApprove.detail),
+      rawApprove.detail,
+    );
+    const approvalsPath = NodePath.join(state, "userdata/mod-approvals.json");
+    check(
+      "nothing was approved from the startup link's window",
+      !NodeFS.existsSync(approvalsPath) ||
+        JSON.parse(NodeFS.readFileSync(approvalsPath, "utf8"))[MOD] === undefined,
+    );
+    // The project steps use this window once more, then close it.
+    check(
+      "the mod is still pending",
+      (await waitingCard.count()) === 1 && (await modFrames(page)) === 0,
+    );
+
+    // 4. The person approves on the card; the mod runs in this window.
+    const approvedAt = Date.now();
+    await approve.click();
+    await page.getByText(`${MOD} runs v2`, { exact: true }).first().waitFor({ timeout: 15000 });
+    receipt.timings.approveToRunningMs = Date.now() - approvedAt;
+    await cards.filter({ hasText: "Running" }).first().waitFor({ timeout: 15000 });
+    check("the approved mod runs in the open window", (await modFrames(page)) === 1);
+    await page.locator("[data-mod-pane]").getByText("Usage pane v2").waitFor({ timeout: 15000 });
+    check("its pane opened as a tab beside the thread", true);
+    check(
+      "the pane is not also a dialog",
+      (await page.getByRole("dialog").filter({ hasText: "Usage pane v2" }).count()) === 0,
+    );
+    await page.screenshot({ path: NodePath.join(out, "live-running.png") });
+
+    // 5. An edit on disk pauses it.
+    const editedAt = Date.now();
+    NodeFS.writeFileSync(moduleFile, moduleSource("v3"));
+    await cards.filter({ hasText: "Changed, paused" }).first().waitFor({ timeout: 15000 });
+    await page.waitForFunction(
+      (title) => document.querySelector(`iframe[title="${title}"]`) === null,
+      `Persi mod ${MOD}`,
+      { timeout: 15000 },
+    );
+    receipt.timings.editToPausedMs = Date.now() - editedAt;
+    check("the edited mod is paused and its frame is gone", true);
+    check("the edited contents never ran", (await page.getByText(`${MOD} runs v3`).count()) === 0);
+    check("its pane tab is gone with it", (await page.locator("[data-mod-pane]").count()) === 0);
+    await page.screenshot({ path: NodePath.join(out, "live-paused.png") });
+
+    // 6. The agent proposes the edited contents; the person approves them on the new card.
+    await send("Propose the edited one. PROPOSE:v3", "mods-live-ask-again");
+    const again = await until("the agent proposed the edited contents", async () => {
+      const lines = NodeFS.readFileSync(toolLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      return { ok: lines.length === 3, value: lines[2]?.outcome, seen: lines.length };
+    });
+    check(
+      "the edited contents get their own card, and the agent is told the mod is paused",
+      again.status === "asked" && /paused/u.test(again.replaced ?? ""),
+      again,
+    );
+    const nextCard = cards.filter({ hasText: "Needs your review" }).first();
+    await nextCard.waitFor({ timeout: 30000 });
+    check(
+      "the new card names the edited contents",
+      (await nextCard.textContent()).includes(again.sha256),
+    );
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll("[data-mod-approval-card] button")].some(
+          (button) => button.textContent?.trim() === "Approve" && !button.disabled,
+        ),
+      undefined,
+      { timeout: 15000 },
+    );
+    await nextCard.getByRole("button", { name: "Approve", exact: true }).click();
+    await page.getByText(`${MOD} runs v3`, { exact: true }).first().waitFor({ timeout: 15000 });
+    await page.locator("[data-mod-pane]").getByText("Usage pane v3").waitFor({ timeout: 15000 });
+    check(
+      "approved again, the mod runs the edited contents and its pane tab opens again",
+      (await modFrames(page)) === 1,
+    );
+    await page.screenshot({ path: NodePath.join(out, "live-reapproved.png") });
+
+    // 7-12. A mod shared through the thread's project.
+    receipt.timings = {
+      ...receipt.timings,
+      ...(await projectModPath({
+        out,
+        origin,
+        environmentId,
+        threadId,
+        projectId,
+        projectRoot: made.workspaceRoot,
+        projectTitle: "Mods live",
+        state,
+        home,
+        bin,
+        serverEnv,
+        session,
+        rpc,
+        until,
+        check,
+        page,
+        browser,
+        signedIn,
+        pairedCode,
+        codeWindow,
+        send,
+        toolLog,
+        freePort,
+      })),
+    };
+
+    check(
+      "the window was never reloaded",
+      await page.evaluate(() => window.__modsLiveLoadedOnce === true),
+    );
+    check(
+      `running within ${RUNNING_TARGET_MS} ms of approval`,
+      receipt.timings.approveToRunningMs <= RUNNING_TARGET_MS,
+      receipt.timings.approveToRunningMs,
+    );
+    check(
+      `paused within ${PAUSED_TARGET_MS} ms of an edit`,
+      receipt.timings.editToPausedMs <= PAUSED_TARGET_MS,
+      receipt.timings.editToPausedMs,
+    );
+    check("no page errors", errors.length === 0, errors);
+    receipt.ok = true;
+  } catch (error) {
+    receipt.ok = false;
+    receipt.error = String(error?.message ?? error);
+    receipt.serverLogTail = log
+      .replace(/Token: \S+/g, "Token: <withheld>")
+      .split("\n")
+      .slice(-30)
+      .join("\n");
+    if (NodeFS.existsSync(toolLog)) receipt.toolCalls = NodeFS.readFileSync(toolLog, "utf8");
+    await page?.screenshot({ path: NodePath.join(out, "failure.png") }).catch(() => {});
+    throw error;
+  } finally {
+    await browser?.close();
+    NodeFS.writeFileSync(
+      NodePath.join(out, "receipt.json"),
+      `${JSON.stringify(receipt, null, 2)}\n`,
+    );
+    // The server's own children still write under the home while it stops: wait
+    // for it, then let the removal try again instead of failing a passed run.
+    const stopped = new Promise((resolve) => child.once("exit", resolve));
+    child.kill("SIGTERM");
+    await Promise.race([stopped, new Promise((resolve) => setTimeout(resolve, 5000))]);
+    NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
+  console.log(
+    `A mod made from chat reaches an open window live: running ${receipt.timings.approveToRunningMs} ms after approval, paused ${receipt.timings.editToPausedMs} ms after an edit; evidence in ${out}`,
+  );
+}
+
+if (process.argv[2] === "--fake-agent") fakeAgent();
+else await run(NodePath.resolve(process.argv[2] ?? ".studio-build-evidence/mods-live"));

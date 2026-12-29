@@ -16,6 +16,7 @@ import {
   type CliArchivePlatformKey,
   type CliReleaseChannel,
 } from "@specweave-studio/shared/cliRelease";
+import { includePrereleasesFromSettingsText } from "@specweave-studio/shared/releasePromotion";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -27,6 +28,7 @@ import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import { currentCliName } from "./cliName.ts";
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import {
@@ -58,7 +60,13 @@ const ReleaseIndex = Schema.Array(
   Schema.Struct({
     tag_name: Schema.String,
     draft: Schema.optional(Schema.Boolean),
-    assets: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String }))),
+    // Without these the decode dropped GitHub's flag and the hold marker, and stable took
+    // builds the release train had not promoted.
+    prerelease: Schema.optional(Schema.Boolean),
+    body: Schema.optional(Schema.NullOr(Schema.String)),
+    assets: Schema.optional(
+      Schema.Array(Schema.Struct({ name: Schema.String, state: Schema.optional(Schema.String) })),
+    ),
   }),
 );
 const decodeReleaseIndex = Schema.decodeUnknownEffect(Schema.fromJsonString(ReleaseIndex));
@@ -71,11 +79,13 @@ const RELEASE_INDEX_MAX_PAGES = 10;
 /**
  * Asks GitHub for the newest published version on a channel, page by page,
  * that has this platform's archive. The Windows zips are attached by a later
- * workflow, so the newest release can briefly lack them.
+ * workflow, so the newest release can briefly lack them. An unpromoted build
+ * counts only with this machine's "Include pre-releases" setting on.
  */
-const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(function* (
+export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(function* (
   channel: CliReleaseChannel,
   platformKey: CliArchivePlatformKey | undefined,
+  options: { readonly includePrereleases: boolean },
 ) {
   const httpClient = yield* HttpClient.HttpClient;
   for (let page = 1; page <= RELEASE_INDEX_MAX_PAGES; page += 1) {
@@ -88,32 +98,41 @@ const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(function* (
       .pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap((response) => response.text),
-        Effect.mapError(
-          () => new CliUpdateError({ reason: "Could not list specweave-studio releases." }),
-        ),
+        Effect.mapError(() => new CliUpdateError({ reason: "Could not list Persi releases." })),
         Effect.timeoutOrElse({
           duration: RELEASE_INDEX_TIMEOUT,
           orElse: () =>
-            Effect.fail(
-              new CliUpdateError({ reason: "Timed out listing specweave-studio releases." }),
-            ),
+            Effect.fail(new CliUpdateError({ reason: "Timed out listing Persi releases." })),
         }),
       );
     const releases = yield* decodeReleaseIndex(body).pipe(
       Effect.mapError(
         () =>
           new CliUpdateError({
-            reason: "The specweave-studio release index had an unexpected shape.",
+            reason: "The Persi release index had an unexpected shape.",
           }),
       ),
     );
-    const version = newestCliReleaseVersion(releases, channel, platformKey);
+    const version = newestCliReleaseVersion(releases, channel, platformKey, options);
     if (version !== undefined) return version;
     if (releases.length === 0) break;
   }
   return yield* new CliUpdateError({
     reason: `No published ${channel} release was found${platformKey === undefined ? "" : ` with a ${platformKey} archive`}.`,
   });
+});
+
+/**
+ * This machine's "Include pre-releases" setting, read from the same
+ * settings.json the server and the macOS service agent read. A missing or
+ * unreadable file means Stable only.
+ */
+export const readIncludePrereleases = Effect.fn("cli.update.read_include_prereleases")(function* (
+  settingsPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const text = yield* fs.readFileString(settingsPath).pipe(Effect.orElseSucceed(() => null));
+  return includePrereleasesFromSettingsText(text);
 });
 
 /** Whether a launcher target lives inside `<baseDir>/runtime/versions`. */
@@ -161,7 +180,7 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
       Effect.mapError(
         () =>
           new CliUpdateError({
-            reason: `Could not rewrite the specweave-studio launcher at ${shimPath}.`,
+            reason: `Could not rewrite the Persi launcher at ${shimPath}.`,
           }),
       ),
     );
@@ -178,7 +197,7 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     Effect.mapError(
       () =>
         new CliUpdateError({
-          reason: `Could not repoint the specweave-studio launcher at ${input.launchedAs}.`,
+          reason: `Could not repoint the Persi launcher at ${input.launchedAs}.`,
         }),
     ),
   );
@@ -259,7 +278,7 @@ const updateFlags = {
   ...projectLocationFlags,
   channel: Flag.Literals("channel", CLI_RELEASE_CHANNELS).pipe(
     Flag.withDescription(
-      "Release channel to follow. Defaults to the channel this specweave-studio was published on.",
+      "Release channel to follow. Defaults to the channel this Persi was published on.",
     ),
     Flag.optional,
   ),
@@ -294,13 +313,13 @@ export const updateCommand = Command.make("update", {
   version: versionArgument,
 }).pipe(
   Command.withDescription(
-    "Download a newer specweave-studio and switch this machine to it, including the background service when one is installed. Off unless STUDIO_ENABLE_SELF_UPDATE=true.",
+    "Download a newer Persi and switch this machine to it, including the background service when one is installed. Off unless STUDIO_ENABLE_SELF_UPDATE=true.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       if (process.env.STUDIO_ENABLE_SELF_UPDATE !== "true") {
         yield* Console.log(
-          "SpecWithCode self-update is disabled. Install a verified SpecWithCode build explicitly.",
+          "Persi self-update is disabled. Install a verified Persi build explicitly.",
         );
         return;
       }
@@ -310,6 +329,7 @@ export const updateCommand = Command.make("update", {
         baseDir: config.baseDir,
         logsDir: config.logsDir,
         serverRuntimeStatePath: config.serverRuntimeStatePath,
+        settingsPath: config.settingsPath,
         channel: Option.getOrUndefined(flags.channel),
         requestedVersion: Option.getOrUndefined(flags.version),
         allowDowngrade: flags.allowDowngrade,
@@ -421,6 +441,8 @@ const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   readonly baseDir: string;
   readonly logsDir: string;
   readonly serverRuntimeStatePath: string;
+  /** This machine's server settings, which hold "Include pre-releases". */
+  readonly settingsPath: string;
   readonly channel: CliReleaseChannel | undefined;
   readonly requestedVersion: string | undefined;
   readonly allowDowngrade: boolean;
@@ -441,14 +463,20 @@ const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   const channel = input.channel ?? cliReleaseChannelOf(currentVersion);
   if (input.requestedVersion !== undefined && !isExactServiceVersion(input.requestedVersion)) {
     return yield* new CliUpdateError({
-      reason: `'${input.requestedVersion}' is not an exact specweave-studio version.`,
+      reason: `'${input.requestedVersion}' is not an exact Persi version.`,
     });
   }
   const progress = createUpdateProgress();
   progress.status("Checking for updates...");
   const targetVersion = yield* (
     input.requestedVersion === undefined
-      ? resolveNewestVersion(channel, cliArchivePlatformKey(platform, arch))
+      ? readIncludePrereleases(input.settingsPath).pipe(
+          Effect.flatMap((includePrereleases) =>
+            resolveNewestVersion(channel, cliArchivePlatformKey(platform, arch), {
+              includePrereleases,
+            }),
+          ),
+        )
       : Effect.succeed(input.requestedVersion)
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
   const targetChannel = cliReleaseChannelOf(targetVersion);
@@ -461,10 +489,10 @@ const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (targetChannel === "preview" && currentChannel !== "preview") {
     yield* Console.log(
       [
-        `specweave-studio@${targetVersion} is a preview build.`,
+        `Persi ${targetVersion} is a preview build.`,
         "  Preview builds are cut by maintainers from unreleased branches to exercise the release",
         "  pipeline. They can be broken, receive no fixes, and are never offered as updates; you",
-        `  will have to switch back to ${currentChannel} yourself with \`specweave-studio update --channel ${currentChannel} --allow-downgrade\`.`,
+        `  will have to switch back to ${currentChannel} yourself with \`${currentCliName()} update --channel ${currentChannel} --allow-downgrade\`.`,
       ].join("\n"),
     );
     if (!(process.stdin.isTTY && process.stdout.isTTY)) {
@@ -521,14 +549,14 @@ const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (executableCurrent && serviceCurrent) {
     yield* Console.log(
       serviceVersion !== undefined
-        ? `specweave-studio and its background service are already on ${targetVersion} (${targetChannel}).`
-        : `specweave-studio is already on ${targetVersion} (${targetChannel}).`,
+        ? `Persi and its background service are already on ${targetVersion} (${targetChannel}).`
+        : `Persi is already on ${targetVersion} (${targetChannel}).`,
     );
     return;
   }
   if (!input.allowDowngrade && compareExactServiceVersions(targetVersion, newestInstalled) < 0) {
     return yield* new CliUpdateError({
-      reason: `specweave-studio@${targetVersion} is older than the installed ${newestInstalled}. Pass --allow-downgrade to install it anyway.`,
+      reason: `Persi ${targetVersion} is older than the installed ${newestInstalled}. Pass --allow-downgrade to install it anyway.`,
     });
   }
 
@@ -545,8 +573,8 @@ const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       : executableCurrent
         ? `Updating the background service ${serviceVersion ?? "(unknown version)"} -> ${targetVersion} (${targetChannel}).`
         : alreadyOnDisk
-          ? "Switching SpecWithCode"
-          : "Updating SpecWithCode",
+          ? "Switching Persi"
+          : "Updating Persi",
     executableCurrent
       ? ""
       : `${currentVersion} → ${targetVersion}${targetChannel === "stable" ? "" : ` (${targetChannel})`}`,
@@ -554,7 +582,7 @@ const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   let restartService = false;
   if (serviceInstalled && !serviceCurrent) {
     yield* Console.log(
-      "  A background service is installed for this SpecWithCode home. Restarting it interrupts anything running in it: agent turns, terminals, remote clients.",
+      "  A background service is installed for this Persi home. Restarting it interrupts anything running in it: agent turns, terminals, remote clients.",
     );
     if (input.assumeYes) {
       restartService = true;
@@ -567,7 +595,7 @@ const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
     } else {
       yield* Console.log(
-        "  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run `specweave-studio service restart` later.",
+        `  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run \`${currentCliName()} service restart\` later.`,
       );
     }
   }
@@ -594,7 +622,7 @@ const runUpdate = Effect.fn("cli.update.run")(function* (input: {
           Effect.mapError(
             (cause) =>
               new PinnedRuntimeInstallError({
-                step: "verifying the downloaded specweave-studio",
+                step: "verifying the downloaded Persi",
                 cause,
               }),
           ),
@@ -603,7 +631,7 @@ const runUpdate = Effect.fn("cli.update.run")(function* (input: {
               ? Effect.void
               : Effect.fail(
                   new PinnedRuntimeInstallError({
-                    step: "verifying the downloaded specweave-studio",
+                    step: "verifying the downloaded Persi",
                     exitCode: Number(result.code),
                   }),
                 ),
@@ -614,15 +642,15 @@ const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     Effect.catchIf(
       (error): error is PinnedRuntimeInstallError =>
         error._tag === "PinnedRuntimeInstallError" &&
-        ((error.step.startsWith("downloading the specweave-studio release checksums") &&
+        ((error.step.startsWith("downloading the Persi release checksums") &&
           String(error.cause).includes("404")) ||
           error.step.startsWith("finding a ")),
       (error) =>
         Effect.fail(
           new CliUpdateError({
             reason: error.step.startsWith("finding a ")
-              ? `specweave-studio@${targetVersion} has no release archive for ${platform}-${arch} yet.`
-              : `No release archive was published for specweave-studio@${targetVersion}.`,
+              ? `Persi ${targetVersion} has no release archive for ${platform}-${arch} yet.`
+              : `No release archive was published for Persi ${targetVersion}.`,
           }),
         ),
     ),
@@ -721,7 +749,7 @@ const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       Effect.mapError(
         (error) =>
           new CliUpdateError({
-            reason: `specweave-studio@${targetVersion} is installed but the background service could not be ${restartService ? "updated" : "pointed at it"}: ${error.message}`,
+            reason: `Persi ${targetVersion} is installed but the background service could not be ${restartService ? "updated" : "pointed at it"}: ${error.message}`,
           }),
       ),
       Effect.onError(() => releaseHold),
@@ -730,13 +758,13 @@ const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   }
   if (notRestarted !== undefined) {
     return yield* new CliUpdateError({
-      reason: `specweave-studio@${targetVersion} is installed, but the background service was not restarted: ${notRestarted}. It keeps running ${serviceVersion ?? "its current version"}.`,
+      reason: `Persi ${targetVersion} is installed, but the background service was not restarted: ${notRestarted}. It keeps running ${serviceVersion ?? "its current version"}.`,
     });
   }
 
-  progress.success(`Installed SpecWithCode ${targetVersion}`);
+  progress.success(`Installed Persi ${targetVersion}`);
   if (Option.isSome(repointed) || repointedScripts.length > 0) {
-    yield* Console.log("  Run specweave-studio to get started.\n");
+    yield* Console.log(`  Run ${currentCliName()} to get started.\n`);
   } else {
     yield* Console.log(`  Run ${runtime.entryPath}\n`);
   }
@@ -746,11 +774,11 @@ const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     yield* Console.log(`  Background service already on ${targetVersion}`);
   } else if (serviceInstalled) {
     yield* Console.log(
-      `  Background service still running ${serviceVersion ?? "an unknown version"}. Run \`specweave-studio service restart\` when you are ready to switch it to ${targetVersion}.`,
+      `  Background service still running ${serviceVersion ?? "an unknown version"}. Run \`${currentCliName()} service restart\` when you are ready to switch it to ${targetVersion}.`,
     );
   } else if (status.installed && !servesThisHome) {
     yield* Console.log(
-      `  The background service serves ${status.installedBaseDir ?? "another SpecWithCode home"} and was left unchanged.`,
+      `  The background service serves ${status.installedBaseDir ?? "another Persi home"} and was left unchanged.`,
     );
   }
   if (foreground !== undefined) {

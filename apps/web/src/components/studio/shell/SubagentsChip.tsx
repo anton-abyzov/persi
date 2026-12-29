@@ -1,21 +1,28 @@
 /**
  * A thread's subagents, kept out of the thread list: one chip in the header
- * ("3 subagents", with a pulse while any works) opening a popover with a row
- * per subagent. A row opens that subagent's transcript in a read-only peek.
+ * ("3 subagents", with a pulse while any works, a still dot while one waits on
+ * the person) opening a popover with a row per subagent. A row opens that
+ * subagent's transcript in a read-only peek.
  */
 import { scopeThreadRef } from "@specweave-studio/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
+import { arrayElementsEqual } from "@specweave-studio/client-runtime/state/entities";
+import type {
+  EnvironmentThread,
+  EnvironmentThreadShell,
+} from "@specweave-studio/client-runtime/state/shell";
 import type { ThreadId } from "@specweave-studio/contracts";
 import { BotIcon, ChevronRightIcon, WorkflowIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { useNowMinute } from "../../../hooks/useNowMinute";
-import { useThreadProjection } from "../../../state/entities";
+import { observeVisibleAnimation } from "../../../lib/visibleAnimation";
+import { useThreadPart } from "../../../state/entities";
 import {
   firstLine,
   groupSubagentPopupEntries,
   workingSubagentEntryCount,
   isSubagentEntryActive,
+  isWorkflowCall,
   subagentEntryLabel,
   subagentStatusTone,
   threadSubagentEntries,
@@ -27,6 +34,30 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../../ui/popover";
 import { ModelBadge, useProviderEntriesByEnvironment } from "./ModelBadge";
 
 const NO_SUBAGENTS: SubagentEntry[] = [];
+
+/** What the list is made of. Every other step of the thread leaves it as it was. */
+function subagentSources(thread: EnvironmentThread | null) {
+  const projection = thread?.projection;
+  return {
+    subagents: projection?.subagents,
+    workflowCalls: projection?.turnItems.filter(isWorkflowCall) ?? [],
+    workflowTasks: (projection?.providerThreads ?? []).flatMap((providerThread) =>
+      providerThread.appThreadId == null || providerThread.appThreadId === projection?.thread.id
+        ? (providerThread.pendingBackgroundTasks ?? []).filter((task) => task.kind === "workflow")
+        : [],
+    ),
+  };
+}
+
+type SubagentSources = ReturnType<typeof subagentSources>;
+
+function sameSubagentSources(kept: SubagentSources, next: SubagentSources): boolean {
+  return (
+    kept.subagents === next.subagents &&
+    arrayElementsEqual(kept.workflowCalls, next.workflowCalls) &&
+    arrayElementsEqual(kept.workflowTasks, next.workflowTasks)
+  );
+}
 
 export function useThreadSubagents(input: {
   readonly thread: Pick<EnvironmentThreadShell, "id" | "environmentId"> | null;
@@ -41,15 +72,12 @@ export function useThreadSubagents(input: {
       environmentId === null || threadId === null ? null : scopeThreadRef(environmentId, threadId),
     [environmentId, threadId],
   );
-  const projection = useThreadProjection(ref)?.projection;
-  const projected = projection?.subagents;
-  const turnItems = projection?.turnItems;
-  const providerThreads = projection?.providerThreads;
+  const sources = useThreadPart(ref, subagentSources, sameSubagentSources);
   return useMemo(() => {
     if (environmentId === null || threadId === null) return NO_SUBAGENTS;
     const subagents = threadSubagentEntries({
       parent: { environmentId, id: threadId },
-      projected: projected ?? [],
+      projected: sources.subagents ?? [],
       shells: input.shells,
       coordinatorIds: input.coordinatorIds,
       unreachable: input.unreachable,
@@ -57,29 +85,15 @@ export function useThreadSubagents(input: {
     // Workflows are this thread's own work too: they list here, never as threads.
     const workflows = threadWorkflowEntries({
       parentThreadId: threadId,
-      turnItems: turnItems ?? [],
-      pendingBackgroundTasks: (providerThreads ?? [])
-        .filter(
-          (providerThread) =>
-            providerThread.appThreadId == null || providerThread.appThreadId === threadId,
-        )
-        .flatMap((providerThread) => providerThread.pendingBackgroundTasks ?? []),
+      turnItems: sources.workflowCalls,
+      pendingBackgroundTasks: sources.workflowTasks,
     });
     return workflows.length === 0
       ? subagents.length === 0
         ? NO_SUBAGENTS
         : subagents
       : [...workflows, ...subagents];
-  }, [
-    environmentId,
-    threadId,
-    projected,
-    turnItems,
-    providerThreads,
-    input.shells,
-    input.coordinatorIds,
-    input.unreachable,
-  ]);
+  }, [environmentId, threadId, sources, input.shells, input.coordinatorIds, input.unreachable]);
 }
 
 export function SubagentsChip(props: {
@@ -95,6 +109,9 @@ export function SubagentsChip(props: {
   const total = props.entries.length;
   // A subagent blocked on the person is waiting, not working.
   const running = workingSubagentEntryCount(props.entries);
+  const awaiting = props.entries.filter(
+    (entry) => entry.awaitingPerson !== undefined && entry.leadHandles !== true,
+  ).length;
   const summary = [
     running > 0 ? `${running} working` : null,
     ...(
@@ -114,9 +131,7 @@ export function SubagentsChip(props: {
       ).length;
       return count > 0 ? `${count} ${label}` : null;
     }),
-    props.entries.some((entry) => entry.awaitingPerson !== undefined)
-      ? `${props.entries.filter((entry) => entry.awaitingPerson !== undefined).length} need your input`
-      : null,
+    awaiting > 0 ? `${awaiting} need your input` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -129,6 +144,7 @@ export function SubagentsChip(props: {
       <PopoverTrigger
         className="sws-chip sws-subagents-chip"
         data-running={running > 0 ? "true" : undefined}
+        data-awaiting={awaiting > 0 ? "true" : undefined}
         aria-label={summary ? `${noun}, ${summary}` : noun}
       >
         <BotIcon aria-hidden />
@@ -136,7 +152,17 @@ export function SubagentsChip(props: {
         <span className="sr-only">
           {workflows === 0 ? ` ${agents === 1 ? "subagent" : "subagents"}` : ` (${noun})`}
         </span>
-        {running > 0 ? <span className="sws-dot" data-tone="working" aria-hidden /> : null}
+        {/* A subagent waiting on the person outranks working ones; its dot holds still. */}
+        {awaiting > 0 ? (
+          <span className="sws-dot" data-tone="waiting" aria-hidden />
+        ) : running > 0 ? (
+          <span
+            ref={observeVisibleAnimation}
+            className="sws-dot live-dot-pulse"
+            data-tone="working"
+            aria-hidden
+          />
+        ) : null}
       </PopoverTrigger>
       <PopoverPopup side="bottom" align="start" width="lg" padding="none">
         <div className="sws-subagents-popover">

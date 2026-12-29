@@ -156,8 +156,14 @@ export const primaryServerProvidersAtom = Atom.make(
     get(primaryServerConfigAtom)?.providers ?? EMPTY_SERVER_PROVIDERS,
 ).pipe(Atom.withLabel("web-primary-server-providers"));
 
+const NO_KEYBINDINGS: ServerConfig["keybindings"] = [];
+// Apart from the merge, which makes a new list: provider checks change the config, not these.
+const primaryServerOwnKeybindingsAtom = Atom.make(
+  (get): ServerConfig["keybindings"] => get(primaryServerConfigAtom)?.keybindings ?? NO_KEYBINDINGS,
+).pipe(Atom.withLabel("web-primary-server-own-keybindings"));
+
 export const primaryServerKeybindingsAtom = Atom.make((get): ServerConfig["keybindings"] =>
-  mergeWithDefaultKeybindings(get(primaryServerConfigAtom)?.keybindings ?? []),
+  mergeWithDefaultKeybindings(get(primaryServerOwnKeybindingsAtom)),
 ).pipe(Atom.withLabel("web-primary-server-keybindings"));
 
 export const primaryServerAvailableEditorsAtom = Atom.make(

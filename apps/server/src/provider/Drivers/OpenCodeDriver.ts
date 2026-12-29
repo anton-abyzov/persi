@@ -33,6 +33,7 @@ import * as OpenCode2AdapterV2 from "../../orchestration-v2/Adapters/OpenCode2Ad
 import type { ProviderAdapterV2Shape } from "../../orchestration-v2/ProviderAdapter.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import type {
+  InstructionRulesGenerationInput,
   PromptSuggestionGenerationInput,
   TextGeneration,
 } from "../../textGeneration/TextGeneration.ts";
@@ -181,6 +182,15 @@ function selectOpenCodeRuntimeTextGeneration(
               v2: v2.generatePromptSuggestion!(input),
             }),
         }),
+    ...(v1.generateInstructionRules === undefined || v2.generateInstructionRules === undefined
+      ? {}
+      : {
+          generateInstructionRules: (input: InstructionRulesGenerationInput) =>
+            byOpenCodeRuntime(probe.get, {
+              v1: v1.generateInstructionRules!(input),
+              v2: v2.generateInstructionRules!(input),
+            }),
+        }),
   };
 }
 
@@ -313,6 +323,7 @@ export const OpenCodeDriver: ProviderDriver<OpenCodeSettings, OpenCodeDriverEnv>
         serverPassword: effectiveConfig.serverPassword,
         directory: serverConfig.cwd,
         environment: processEnv,
+        providerInstanceId: instanceId,
       }).pipe(
         Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
         Effect.provideService(
@@ -387,6 +398,7 @@ export const OpenCodeDriver: ProviderDriver<OpenCodeSettings, OpenCodeDriverEnv>
           ? { serverPassword: effectiveConfig.serverPassword }
           : {}),
         environment: processEnv,
+        providerInstanceId: instanceId,
       });
       const textGeneration = selectOpenCodeRuntimeTextGeneration(
         runtimeProbe,

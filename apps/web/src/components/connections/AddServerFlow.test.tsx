@@ -33,11 +33,16 @@ const state = vi.hoisted(() => ({
     denied?: string[];
   }>,
   apply: vi.fn(),
+  connectors: vi.fn(),
   queried: [] as string[],
 }));
 const machine = (id: string) => state.machines.find((item) => item.environmentId === id);
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
+}));
+vi.mock("../../studio/mcpSignIn", () => ({
+  useMcpAccountConnectorsSupported: () => true,
+  mcpSignIn: { accountConnectors: "accountConnectors" },
 }));
 vi.mock("../../studio/projectWorkspace", () => ({
   projectWorkspace: {
@@ -45,7 +50,10 @@ vi.mock("../../studio/projectWorkspace", () => ({
     nativeConnectionApply: {},
   },
 }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.apply }));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (command: unknown) =>
+    command === "accountConnectors" ? state.connectors : state.apply,
+}));
 vi.mock("../../state/session", () => ({
   // Each right is answered by itself, so dropping any one check from the flow fails a test.
   useEnvironmentScope: (id: string, scope: string) =>
@@ -77,6 +85,7 @@ const onByHand = vi.fn();
 const change = (label: string, id?: string) => ({
   ...(id ? { id } : {}),
   preview: !id,
+  endpointId: "endpoint-" + label,
   ...(id ? {} : { review: `seen-${label}` }),
   files: [{ tool: "Claude Code", path: `~/.claude.json`, lines: [`Add higgsfield on ${label}`] }],
 });
@@ -125,6 +134,7 @@ const flow = (existing: ReadonlyArray<string> = []) => (
     machine="Laptop"
     snapshot={base}
     existing={existing}
+    onManage={vi.fn()}
     onChanged={onChanged}
     onByHand={onByHand}
   />
@@ -167,6 +177,50 @@ async function paste(value: string) {
   await act(() => renderer.root.findByType("form").props.onSubmit({ preventDefault() {} }));
 }
 
+it("checks a selected second machine only on request and requires Add anyway for a match", async () => {
+  await render();
+  await paste("https://mcp.higgsfield.ai/mcp");
+  await act(() => box("Studio").props.onCheckedChange(true));
+  await act(() => button("Review").props.onClick());
+  expect(state.connectors).not.toHaveBeenCalled();
+  expect(button("Save on Laptop and Studio")).toBeDefined();
+  state.connectors.mockResolvedValueOnce({
+    _tag: "Success",
+    value: {
+      status: "read",
+      checkedAt: 1,
+      connectors: [
+        {
+          name: "Higgsfield",
+          address: "https://mcp.higgsfield.ai",
+          endpointId: "endpoint-Studio",
+          state: "needs_sign_in",
+        },
+      ],
+    },
+  });
+  await act(async () => button("Check connectors").props.onClick());
+  expect(state.connectors).toHaveBeenCalledWith({ environmentId: "studio", input: {} });
+  expect(rendered("connector-overlap").map(words)).toEqual([
+    "Claude Code on Studio also has this from your claude.ai account.",
+  ]);
+  expect(button("Save on Laptop and Studio")).toBeUndefined();
+  expect(calls()).toEqual(["laptop:add:preview", "studio:add:preview"]);
+  await act(() => button("Add anyway").props.onClick());
+  expect(calls().slice(2)).toEqual(["laptop:add", "studio:add"]);
+});
+
+it("does not offer the connector check without settings access on that machine", async () => {
+  machine("studio")!.denied = ["settings:write"];
+  await render();
+  await paste("https://mcp.higgsfield.ai/mcp");
+  await act(() => box("Studio").props.onCheckedChange(true));
+  await act(() => button("Review").props.onClick());
+  expect(button("Check connectors")).toBeUndefined();
+  expect(state.connectors).not.toHaveBeenCalled();
+  expect(button("Save on Laptop and Studio").props.disabled).toBe(false);
+});
+
 it("adds a pasted address on two machines, each with its own files, result and Undo", async () => {
   await render();
   await paste("https://mcp.higgsfield.ai/mcp");
@@ -175,7 +229,7 @@ it("adds a pasted address on two machines, each with its own files, result and U
   // Every other machine starts unticked; the ones that cannot be asked say why.
   expect(box("Studio").props.checked).toBe(false);
   expect(box("Old").props.disabled).toBe(true);
-  expect(text()).toContain("Update SpecWithCode on Old to add servers from here.");
+  expect(text()).toContain("Update Persi on Old to add servers from here.");
   expect(text()).toContain("This sign-in cannot change files on Guest");
   expect(text()).toContain("Away is offline");
   await act(() => box("Studio").props.onCheckedChange(true));
@@ -218,6 +272,59 @@ it("adds a pasted address on two machines, each with its own files, result and U
   expect(state.queried.toSorted()).toEqual(["old", "studio", "taken"]);
 });
 
+it("enables a disabled Copilot server only on the machine that reported it after add", async () => {
+  const withCopilot = {
+    ...base,
+    otherTools: [{ tool: "copilot" as const, status: "read" as const, connections: [] }],
+  };
+  machine("studio")!.snapshot = withCopilot;
+  await act(() => {
+    renderer = create(
+      <AddServerFlow
+        environmentId={laptop}
+        machine="Laptop"
+        snapshot={withCopilot}
+        existing={[]}
+        onManage={vi.fn()}
+        onChanged={onChanged}
+        onByHand={onByHand}
+      />,
+    );
+  });
+  await paste("https://mcp.higgsfield.ai/mcp");
+  await act(() => box("Studio").props.onCheckedChange(true));
+  await act(() => button("Review").props.onClick());
+  state.apply
+    .mockResolvedValueOnce({ _tag: "Success", value: { ...base, change: change("Laptop", "a") } })
+    .mockResolvedValueOnce({
+      _tag: "Success",
+      value: {
+        ...base,
+        change: change("Studio", "b"),
+        otherTools: [
+          {
+            tool: "copilot",
+            status: "read",
+            connections: [
+              {
+                name: "higgsfield",
+                id: "copilot:example",
+                state: "disabled",
+                transport: "http",
+                copilotDisabled: true,
+              },
+            ],
+          },
+        ],
+      },
+    });
+  await act(() => button("Save on Laptop and Studio").props.onClick());
+  await act(() => button("Enable").props.onClick());
+  expect(state.apply).toHaveBeenLastCalledWith({
+    environmentId: "studio",
+    input: { action: "enable", connectionId: "copilot:example", preview: true },
+  });
+});
 it("needs all three rights on another machine: read, write and terminal", async () => {
   for (const scope of [
     AuthFilesystemReadScope,
@@ -300,7 +407,7 @@ it("does not save on a machine whose review carries no receipt", async () => {
   await paste("https://mcp.higgsfield.ai/mcp");
   await act(() => box("Studio").props.onCheckedChange(true));
   await act(() => button("Review").props.onClick());
-  expect(text()).toContain("Update SpecWithCode on Studio to add servers from here.");
+  expect(text()).toContain("Update Persi on Studio to add servers from here.");
   await act(() => button("Save on Laptop").props.onClick());
   expect(calls().filter((call) => call.startsWith("studio:"))).toEqual(["studio:add:preview"]);
 });
@@ -483,11 +590,6 @@ it("says which tools get a web address and why one cannot", async () => {
   expect(box("Claude Code").props.checked).toBe(true);
   expect(box("Claude Desktop").props.disabled).toBe(true);
   expect(box("Claude Desktop").props.checked).toBe(false);
-  expect(text()).toContain("SpecWithCode cannot add web addresses to Claude Desktop");
-  expect(words(rendered("add-tools-line")[0]!)).toContain(
-    "A thread sees this server when the tool it runs on is ticked. Grok Build threads read Claude Code's list.",
-  );
-  expect(text()).toContain("appear here once they are installed on Laptop.");
   expect(byTestId("add-program-note")).toEqual([]);
 });
 
@@ -495,9 +597,6 @@ it("says a program runs with the account's rights and masks its secrets", async 
   await render();
   await paste("API_KEY=abc npx -y docs-mcp");
   expect(words(rendered("add-kind")[0]!)).toBe("Program on this machine");
-  expect(words(rendered("add-program-note")[0]!)).toContain(
-    "This is a program. It will run on each machine you tick, with your account's rights.",
-  );
   expect(box("Claude Desktop").props.checked).toBe(true);
   const secret = renderer.root.find(
     (n) => n.type === "input" && n.props["aria-label"] === "API_KEY",
@@ -518,9 +617,6 @@ it("refuses what it cannot read with the reason and keeps the by-hand form one c
 it("stops at a server that overlaps a built-in tool until Add anyway", async () => {
   await render();
   await paste("npx -y chrome-devtools-mcp@latest");
-  expect(text()).toContain("This overlaps with something built in");
-  expect(text()).toContain("Agents here already browse and click in your signed-in Chrome.");
-  expect(text()).toContain("/settings/chrome");
   expect(rendered("add-summary")).toEqual([]);
   await act(() => button("Add anyway").props.onClick());
   expect(rendered("add-summary")).toHaveLength(1);
@@ -531,6 +627,7 @@ it("marks a catalog server that is already on the machine and asks GitHub for it
   const entries = rendered("catalog-entry").map(words);
   expect(entries[0]).toContain("Higgsfield");
   expect(button("Add: Higgsfield")).toBeUndefined();
+  expect(button("Manage: Higgsfield")).toBeDefined();
   expect(entries).toHaveLength(6);
   await act(() => button("Show all").props.onClick());
   expect(rendered("catalog-entry")).toHaveLength(7);

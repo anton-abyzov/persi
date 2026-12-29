@@ -2,6 +2,7 @@ import { ClerkProvider } from "@clerk/react";
 import type { ReactNode } from "react";
 
 import { ManagedRelayAuthProvider } from "../../cloud/managedAuth";
+import { AccountSignInFlows } from "./AccountSignInFlows";
 import { clerkAppearance } from "./clerkAppearance";
 
 /**
@@ -20,6 +21,7 @@ export default function BrowserManagedAuthShell({
   return (
     <ClerkProvider appearance={clerkAppearance} publishableKey={publishableKey}>
       <ManagedRelayAuthProvider>{children}</ManagedRelayAuthProvider>
+      <AccountSignInFlows />
     </ClerkProvider>
   );
 }

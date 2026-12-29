@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import serverPackageJson from "../../../server/package.json" with { type: "json" };
 
@@ -545,6 +546,47 @@ const buildObservabilityFragment = (observabilitySettings: BackendObservabilityS
   }),
 });
 
+const MACOS_TASK_POLICY = "/usr/sbin/taskpolicy";
+
+// macOS gives the server the same CPU rank as every agent and build it starts,
+// so with all cores busy it waits for its turn and the whole app waits with it.
+// `taskpolicy -a` gives it the rank of an app instead, and becomes the program
+// it was given, so the process id, pipes and signals stay those of the server.
+// The processes the server starts keep the ordinary rank.
+const withAppCpuRank = Effect.fn("desktop.backendConfiguration.withAppCpuRank")(function* (
+  executablePath: string,
+  args: ReadonlyArray<string>,
+): Effect.fn.Return<
+  Pick<DesktopBackendManager.DesktopBackendStartConfig, "executablePath" | "args">,
+  never,
+  DesktopEnvironment.DesktopEnvironment | ChildProcessSpawner.ChildProcessSpawner
+> {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  if (environment.platform !== "darwin") return { executablePath, args };
+
+  // A Mac whose tool refuses the flag must still get its server.
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const refusal = yield* spawner
+    .exitCode(
+      ChildProcess.make(MACOS_TASK_POLICY, ["-a", "/usr/bin/true"], {
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+        killSignal: "SIGKILL",
+      }),
+    )
+    .pipe(
+      Effect.timeout("2 seconds"),
+      Effect.map((exitCode) => (exitCode === 0 ? undefined : `exit code ${exitCode}`)),
+      Effect.catch((error) => Effect.succeed(error.message)),
+    );
+  if (refusal !== undefined) {
+    yield* Effect.logWarning(`Starting the server without an app's CPU rank: ${refusal}`);
+    return { executablePath, args };
+  }
+  return { executablePath: MACOS_TASK_POLICY, args: ["-a", executablePath, ...args] };
+});
+
 const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolvePrimary")(
   function* (
     input: SharedBootstrapInput & {
@@ -553,7 +595,9 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
   ): Effect.fn.Return<
     DesktopBackendManager.DesktopBackendStartConfig,
     never,
-    DesktopEnvironment.DesktopEnvironment | DesktopServerExposure.DesktopServerExposure
+    | DesktopEnvironment.DesktopEnvironment
+    | DesktopServerExposure.DesktopServerExposure
+    | ChildProcessSpawner.ChildProcessSpawner
   > {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
@@ -580,18 +624,19 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       ...buildObservabilityFragment(input.observabilitySettings),
     };
 
-    return {
-      executablePath: process.execPath,
+    const launch = yield* withAppCpuRank(process.execPath, [
       // Packaged builds only, so a dev instance never shares the cache with the
       // prod app it is often run from. `--require` rather than NODE_COMPILE_CACHE,
       // so the setting does not leak into the provider and terminal processes
       // the backend starts.
-      args: [
-        ...(environment.isPackaged ? ["--require", environment.compileCachePath] : []),
-        environment.backendEntryPath,
-        "--bootstrap-fd",
-        "3",
-      ],
+      ...(environment.isPackaged ? ["--require", environment.compileCachePath] : []),
+      environment.backendEntryPath,
+      "--bootstrap-fd",
+      "3",
+    ]);
+
+    return {
+      ...launch,
       entryPath: environment.backendEntryPath,
       cwd: environment.backendCwd,
       env: {
@@ -842,6 +887,7 @@ export const make = Effect.gen(function* () {
   const wslServerTree = yield* DesktopWslServerTree.DesktopWslServerTree;
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
   const crypto = yield* Crypto.Crypto;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // SynchronizedRef (not a plain Ref) so the read-generate-write is atomic.
   // crypto.randomBytes is a yield point, and resolvePrimary + resolveWsl can
   // resolve concurrently; with a plain Ref both could observe None, generate
@@ -917,6 +963,7 @@ export const make = Effect.gen(function* () {
     return yield* resolvePrimaryStartConfig({ ...shared, resourceMonitorPath }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
       Effect.provideService(DesktopServerExposure.DesktopServerExposure, serverExposure),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
   });
 

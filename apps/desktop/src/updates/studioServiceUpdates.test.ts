@@ -16,8 +16,8 @@ import {
   hasPendingForcedInstall,
   SERVICE_INSTALL_REQUEST_TTL_MAX_MS,
   launchdFailureReason,
-  LINUX_SERVICE_REPAIR_MESSAGE,
-  LINUX_SERVICE_UPDATES_MESSAGE,
+  linuxServiceRepairMessage,
+  linuxServiceUpdatesMessage,
   makeServiceUpdateController,
   parseServiceInstallOptions,
   postponeAutomaticPauseChange,
@@ -30,7 +30,6 @@ import {
   serviceInstallRequestRecord,
   withAgentStartFailure,
   selectAgentScriptPath,
-  serviceAgentLabel,
   toServiceUpdateState,
   effectiveUpdatePreferences,
 } from "./studioServiceUpdates.ts";
@@ -848,19 +847,6 @@ describe("studioServiceUpdates", () => {
     });
   });
 
-  it("reports the agent's write time", () => {
-    const installation = { identity: "m4", studioHome: Path.join(ROOT, "m4"), version: "0.1.4" };
-    expect(
-      toServiceUpdateState({
-        installation,
-        stateText: JSON.stringify({
-          status: "waiting-for-quiet",
-          updatedAt: "2026-10-12T20:08:31.123456+00:00",
-        }),
-      }).updatedAt,
-    ).toBe("2026-10-12T20:08:31.123456+00:00");
-  });
-
   describe("the pending install request every window follows", () => {
     const installation = { identity: "m4", studioHome: Path.join(ROOT, "m4"), version: "0.1.4" };
     const at = "2026-10-20T04:07:30.000Z";
@@ -1075,9 +1061,6 @@ describe("studioServiceUpdates", () => {
     });
   });
 
-  it("names the agent's launchd job after the service", () => {
-    expect(serviceAgentLabel("m4")).toBe("com.specweave.studio.m4.updater");
-  });
   describe("refreshThenRunAgent", () => {
     const recorder = (ensureAgent: () => Promise<void>) => {
       const calls: string[] = [];
@@ -1309,10 +1292,10 @@ describe("studioServiceUpdates", () => {
         status: "manual-required",
         identity: null,
         installedVersion: "1.0.62",
-        message: LINUX_SERVICE_UPDATES_MESSAGE,
+        message: linuxServiceUpdatesMessage(),
       });
-      expect(LINUX_SERVICE_UPDATES_MESSAGE).toContain("specweave-studio update");
-      expect(LINUX_SERVICE_UPDATES_MESSAGE).not.toMatch(/launchctl|launchd|Mac/);
+      expect(linuxServiceUpdatesMessage("persi")).toContain("`persi update`");
+      expect(linuxServiceUpdatesMessage()).not.toMatch(/launchctl|launchd|Mac/);
       expect(controller.pendingForcedInstall(Date.parse("2026-10-20T12:00:00.000Z"))).toBe(false);
     });
 
@@ -1329,10 +1312,10 @@ describe("studioServiceUpdates", () => {
       await expect(linuxController("/home/a/.specwithcode").repairAgent()).rejects.toMatchObject({
         _tag: "ServiceAgentError",
         step: "repair",
-        message: LINUX_SERVICE_REPAIR_MESSAGE,
+        message: linuxServiceRepairMessage(),
       });
-      expect(LINUX_SERVICE_REPAIR_MESSAGE).toContain("systemctl --user restart studio.service");
-      expect(LINUX_SERVICE_REPAIR_MESSAGE).not.toMatch(/launchctl|this Mac/);
+      expect(linuxServiceRepairMessage()).toContain("systemctl --user restart studio.service");
+      expect(linuxServiceRepairMessage()).not.toMatch(/launchctl|this Mac/);
     });
 
     it("stays not managed without an attached installed service", () => {

@@ -35,7 +35,7 @@ export type OrchestratorMcpMachineHardware = typeof OrchestratorMcpMachineHardwa
  */
 export const OrchestratorMcpMachineLoadSample = Schema.Struct({
   observedAt: IsoDateTime,
-  /** Recent host CPU utilization ratio (0..1); telemetry only. */
+  /** Recent host CPU usage (0..1). Saturation can defer automatic placement before load averages rise. */
   cpuUtilization: Schema.optionalKey(Schema.Number),
   /** 5-minute load average divided by logical CPU cores (omitted on Windows). */
   load5mPerCore: Schema.optionalKey(Schema.Number),
@@ -43,7 +43,7 @@ export const OrchestratorMcpMachineLoadSample = Schema.Struct({
   memoryAvailableGiB: Schema.optionalKey(Schema.Number),
   /** Used memory ratio (0..1); telemetry only. */
   memoryUsedRatio: Schema.optionalKey(Schema.Number),
-  /** Free disk space in GiB on the SpecWithCode state volume. */
+  /** Free disk space in GiB on the Persi state volume. */
   diskFreeGiB: Schema.optionalKey(Schema.Number),
   /** Actively working thread runs on this machine (excluding runs waiting on user input). */
   activeRuns: NonNegativeInt,
@@ -118,7 +118,7 @@ export const StudioFleetWorkers = Schema.Struct({
 });
 export type StudioFleetWorkers = typeof StudioFleetWorkers.Type;
 
-/** How a coordinator reaches a machine: its Tailscale name or its SpecWithCode Connect address. */
+/** How a coordinator reaches a machine: its Tailscale name or its Persi Connect address. */
 export const FleetTransport = Schema.Literals(["tailnet", "connect"]);
 export type FleetTransport = typeof FleetTransport.Type;
 export const StudioFleetMachine = Schema.Struct({
@@ -126,7 +126,7 @@ export const StudioFleetMachine = Schema.Struct({
   label: Schema.String,
   environmentId: EnvironmentId,
   url: Schema.String,
-  /** Second address over SpecWithCode Connect, beside a Tailscale `url`. Absent from older servers. */
+  /** Second address over Persi Connect, beside a Tailscale `url`. Absent from older servers. */
   connectUrl: Schema.optionalKey(Schema.String),
   /** The address that answered the last check. Absent when unreachable and from older servers. */
   transport: Schema.optionalKey(FleetTransport),
@@ -155,13 +155,37 @@ export const StudioFleetInvalidEntry = Schema.Struct({
   reason: Schema.String,
 });
 export type StudioFleetInvalidEntry = typeof StudioFleetInvalidEntry.Type;
-/** A machine that joined this one through the owner's SpecWithCode Connect account. */
+/** A machine that joined this one through the owner's Persi Connect account. */
 export const StudioFleetAccountJoin = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
   joinedAt: IsoDateTime,
 });
 export type StudioFleetAccountJoin = typeof StudioFleetAccountJoin.Type;
+/** This machine asked another one to let it start work there (2089). */
+export const StudioFleetWorkerAskSent = Schema.Struct({
+  environmentId: EnvironmentId,
+  askedAt: IsoDateTime,
+  /** waiting: that machine has not read it yet. received: it has. declined: Not now there. */
+  state: Schema.Literals(["waiting", "received", "declined"]),
+  /** After Not now: when this machine may ask again. Null when it may now. */
+  askAgainAt: Schema.NullOr(IsoDateTime),
+});
+export type StudioFleetWorkerAskSent = typeof StudioFleetWorkerAskSent.Type;
+/** Another machine asks to start work here. It grants nothing: the owner chooses Allow. */
+export const StudioFleetWorkerAskReceived = Schema.Struct({
+  environmentId: EnvironmentId,
+  id: Schema.String,
+  receivedAt: IsoDateTime,
+});
+export type StudioFleetWorkerAskReceived = typeof StudioFleetWorkerAskReceived.Type;
+export const StudioFleetWorkerAsks = Schema.Struct({
+  /** The machines that hold a key here, so they can read an ask from this one. */
+  canAsk: Schema.Array(EnvironmentId),
+  sent: Schema.Array(StudioFleetWorkerAskSent),
+  received: Schema.Array(StudioFleetWorkerAskReceived),
+});
+export type StudioFleetWorkerAsks = typeof StudioFleetWorkerAsks.Type;
 export const StudioFleetSnapshot = Schema.Struct({
   configured: Schema.Boolean,
   connectPermission: Schema.Literals(["access:write", "orchestration:operate"]),
@@ -172,6 +196,8 @@ export const StudioFleetSnapshot = Schema.Struct({
   invalidEntries: Schema.optionalKey(Schema.Array(StudioFleetInvalidEntry)),
   /** Joins of the last week, newest last. Absent with none, and from older servers. */
   accountJoins: Schema.optionalKey(Schema.Array(StudioFleetAccountJoin)),
+  /** Asks to start work, from and to this machine. Absent from older servers. */
+  workerAsks: Schema.optionalKey(StudioFleetWorkerAsks),
   /** This machine's hardware profile. Absent from older servers. */
   localHardware: Schema.optionalKey(OrchestratorMcpMachineHardware),
   /** This machine's evaluated live load. Absent from older servers or if sampling fails. */
@@ -223,7 +249,7 @@ export const StudioFleetWorkersSelfAllowInput = exactStruct({
 export type StudioFleetWorkersSelfAllowInput = typeof StudioFleetWorkersSelfAllowInput.Type;
 
 /**
- * Another machine of the same SpecWithCode Connect account hands this one its
+ * Another machine of the same Persi Connect account hands this one its
  * invitation line: this machine adds it and lets its own agents work there.
  */
 export const StudioFleetWorkersAccountJoinInput = exactStruct({
@@ -241,6 +267,18 @@ export const StudioFleetWorkersIncomingInput = exactStruct({
   access: StudioFleetWorkerAccess,
 });
 export type StudioFleetWorkersIncomingInput = typeof StudioFleetWorkersIncomingInput.Type;
+
+/** Asks a machine that holds a key here to let this one start work there. */
+export const StudioFleetWorkersAskInput = exactStruct({ environmentId: EnvironmentId });
+export type StudioFleetWorkersAskInput = typeof StudioFleetWorkersAskInput.Type;
+/** Not now, to the ask on screen. Allow answers it by itself. */
+export const StudioFleetWorkersAskDeclineInput = exactStruct({
+  environmentId: EnvironmentId,
+  id: Schema.String.check(Schema.isMinLength(8), Schema.isMaxLength(64)),
+});
+export type StudioFleetWorkersAskDeclineInput = typeof StudioFleetWorkersAskDeclineInput.Type;
+export const StudioFleetWorkersAskResult = Schema.Struct({ asks: StudioFleetWorkerAsks });
+export type StudioFleetWorkersAskResult = typeof StudioFleetWorkersAskResult.Type;
 
 export const StudioFleetWorkersStopInput = exactStruct({ id: StudioFleetMachineId });
 export type StudioFleetWorkersStopInput = typeof StudioFleetWorkersStopInput.Type;
@@ -268,7 +306,7 @@ export const StudioFleetAddResult = Schema.Struct({
   id: StudioFleetMachineId,
   label: Schema.String,
   url: Schema.String,
-  /** The machine's SpecWithCode Connect address, when the invitation carried one. */
+  /** The machine's Persi Connect address, when the invitation carried one. */
   connectUrl: Schema.optionalKey(Schema.String),
   environmentId: EnvironmentId,
   /** updated: a configured machine got a new address or token. */
@@ -291,7 +329,7 @@ export const StudioFleetInviteInput = exactStruct({
   /** How long the other machine may use the invitation. Default 365. */
   days: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 365 }))),
   /**
-   * Which address the line carries: Tailscale, SpecWithCode Connect, or
+   * Which address the line carries: Tailscale, Persi Connect, or
    * whatever works here (`auto`, both when both do). Absent: the original
    * Tailscale-only line with a management token, for older apps.
    */
@@ -302,7 +340,7 @@ export type StudioFleetInviteInput = typeof StudioFleetInviteInput.Type;
 /**
  * The invitation line holds a credential: shown once, never cached or logged.
  * A Tailscale-only line holds a management token, named by `sessionId` so it
- * can be revoked. A line with a SpecWithCode Connect address holds a one-time
+ * can be revoked. A line with a Persi Connect address holds a one-time
  * credential instead, named by `pairingId`, which the other machine must use
  * by `redeemBy`; it then holds a token bound to its own key.
  */
@@ -312,7 +350,7 @@ export const StudioFleetInviteResult = Schema.Struct({
   label: Schema.String,
   expiresAt: IsoDateTime,
   sessionId: Schema.optionalKey(AuthSessionId),
-  /** The SpecWithCode Connect address the line carries beside a Tailscale `url`. */
+  /** The Persi Connect address the line carries beside a Tailscale `url`. */
   connectUrl: Schema.optionalKey(Schema.String),
   /** The one-time credential's pairing link, for revoking an unused line. */
   pairingId: Schema.optionalKey(Schema.String),
@@ -353,9 +391,9 @@ export const StudioFleetInviteProblem = Schema.Literals([
   "dev_server_not_proxiable",
   "tailscale_needs_admin",
   "tailscale_sign_in_failed",
-  /** Asked for SpecWithCode Connect, and this machine is not linked to it. */
+  /** Asked for Persi Connect, and this machine is not linked to it. */
   "connect_not_linked",
-  /** Linked to SpecWithCode Connect, and its address does not answer as this machine. */
+  /** Linked to Persi Connect, and its address does not answer as this machine. */
   "connect_unreachable",
   /** The main machine named is this machine itself. */
   "coordinator_is_this_machine",
@@ -383,7 +421,7 @@ export const StudioFleetTailscaleStatus = Schema.Struct({
   platform: Schema.String,
   /** Whether Homebrew is installed here, so `brew install --cask tailscale` would work. */
   homebrew: Schema.Boolean,
-  /** Whether an invitation can carry this machine's SpecWithCode Connect address instead. */
+  /** Whether an invitation can carry this machine's Persi Connect address instead. */
   connect: Schema.optionalKey(
     Schema.Struct({ linked: Schema.Boolean, origin: Schema.NullOr(Schema.String) }),
   ),
@@ -441,11 +479,35 @@ export const StudioFleetRemoteWorker = Schema.Struct({
 });
 export type StudioFleetRemoteWorker = typeof StudioFleetRemoteWorker.Type;
 
-export const StudioFleetRemoteWorkersQuery = Schema.Struct({ projectId: ProjectId });
-export const StudioFleetRemoteWorkersResult = Schema.Struct({
+export const STUDIO_REMOTE_WORKER_BATCH_SIZE = 32;
+export const StudioFleetRemoteWorkersQuery = Schema.Struct({
+  projectId: ProjectId,
+  projectIds: Schema.optionalKey(
+    Schema.Array(ProjectId).check(Schema.isMaxLength(STUDIO_REMOTE_WORKER_BATCH_SIZE - 1)),
+  ),
+});
+const StudioFleetProjectRemoteWorkers = Schema.Struct({
+  projectId: ProjectId,
   workers: Schema.Array(StudioFleetRemoteWorker),
 });
+export type StudioFleetProjectRemoteWorkers = typeof StudioFleetProjectRemoteWorkers.Type;
+export const StudioFleetRemoteWorkersResult = Schema.Struct({
+  workers: Schema.Array(StudioFleetRemoteWorker),
+  /** Present when the server honored a multi-project request. */
+  projects: Schema.optionalKey(Schema.Array(StudioFleetProjectRemoteWorkers)),
+});
 export type StudioFleetRemoteWorkersResult = typeof StudioFleetRemoteWorkersResult.Type;
+
+export const StudioFleetRemoteWorkerDismissInput = Schema.Struct({
+  id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+});
+export type StudioFleetRemoteWorkerDismissInput = typeof StudioFleetRemoteWorkerDismissInput.Type;
+
+export const StudioFleetRemoteWorkerDismissResult = Schema.Struct({
+  id: Schema.String,
+  dismissed: Schema.Boolean,
+});
+export type StudioFleetRemoteWorkerDismissResult = typeof StudioFleetRemoteWorkerDismissResult.Type;
 
 /**
  * Which of this machine's projects a coordinator machine's workers may run
@@ -536,13 +598,21 @@ export const StudioWorkGrant = Schema.Struct({
   routines: Schema.optionalKey(Schema.Boolean).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(false)),
   ),
+  /**
+   * Whether its agents may message and stop threads this machine started
+   * itself, not only the ones they started here. Off until the owner turns it
+   * on, and never for another person's machine. Absent from a server without
+   * the choice, so clients offer it only when it is present.
+   */
+  messageThreads: Schema.optionalKey(Schema.Boolean),
   /** `own` or `team`; a server from before it sends none, which reads as `team`. */
   kind: Schema.optionalKey(StudioWorkGrantKind).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed("team" as const)),
   ),
   /**
-   * Whether its coordinator manages this machine, so it renews the grant on
-   * its own before it lapses. Absent from older servers: the date shows.
+   * Whether its coordinator renews the grant on its own before it lapses: it
+   * manages this machine and has not let the renewal window pass unused.
+   * Absent from older servers: the date shows.
    */
   renews: Schema.optionalKey(Schema.Boolean),
 });
@@ -576,6 +646,8 @@ export const StudioWorkGrantsSnapshot = Schema.Struct({
       account: Schema.NullOr(Schema.String),
       /** Whether the provider is signed in here. Absent when unknown and from older servers. */
       signedIn: Schema.optionalKey(Schema.Boolean),
+      /** The open-model preset of a Claude Code instance (`deepseek`), so it is drawn as its vendor. */
+      openModelPreset: Schema.optionalKey(Schema.String),
     }),
   ),
   /**
@@ -607,6 +679,8 @@ export const StudioWorkGrantUpdateInput = exactStruct({
   accounts: Schema.optionalKey(StudioWorkGrantAccounts),
   owner: Schema.optionalKey(StudioWorkGrantOwner),
   routines: Schema.optionalKey(Schema.Boolean),
+  /** Send it only to a machine whose grant reports `messageThreads`. */
+  messageThreads: Schema.optionalKey(Schema.Boolean),
   /**
    * Starts a fresh period from now, also after the grant ended or was
    * stopped. Send it only to a machine whose snapshot reports `durations`.
@@ -1032,7 +1106,7 @@ export const StudioFleetSkillRefusal = Schema.Literals([
 ]);
 export type StudioFleetSkillRefusal = typeof StudioFleetSkillRefusal.Type;
 
-/** How vskill ran: the installed one, or `npx --yes vskill@latest` where none is installed. */
+/** How vskill ran: the installed one, or `npx --yes vskill@<pinned version>` where none is installed. */
 export const StudioFleetSkillVia = Schema.Literals(["vskill", "npx"]);
 export type StudioFleetSkillVia = typeof StudioFleetSkillVia.Type;
 

@@ -1,5 +1,5 @@
 /**
- * ManagedProjectFolders - the project folders SpecWithCode makes for the user under
+ * ManagedProjectFolders - the project folders Persi makes for the user under
  * its data dir, rather than ones the user picks:
  *
  * - `<baseDir>/scratch`: the Scratch project ("No project"), with a folder of
@@ -21,6 +21,7 @@ import {
 } from "@specweave-studio/contracts";
 import { newProjectFolderName } from "@specweave-studio/shared/path";
 import { machineAssistantOf } from "@specweave-studio/shared/personalAssistant";
+import { projectMarkSvg } from "@specweave-studio/shared/projectMark";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
@@ -131,7 +132,7 @@ export class NamedProjectCreateError extends Schema.TaggedError<NamedProjectCrea
   }
 }
 
-/** A new personal assistant while Settings keeps Percy off. */
+/** A new personal assistant while Settings keeps Persi off. */
 export class PersonalAssistantDisabledError extends Schema.TaggedError<PersonalAssistantDisabledError>()(
   "PersonalAssistantDisabledError",
   {},
@@ -241,7 +242,7 @@ export class ManagedProjectFolders extends Context.Service<
      * (adding `-2`, `-3`, ... when taken), makes it a Git repository with a
      * README, an icon, and a first commit, then creates the project. Personal
      * projects return this machine's assistant when it has one; a new one is
-     * refused while Settings keeps Percy off, and otherwise claims a private
+     * refused while Settings keeps Persi off, and otherwise claims a private
      * managed folder without invoking Git. With `specweave`, a new code
      * project also runs `specweave init` before the first commit, so its
      * files land in that commit; a failed init keeps the project and returns
@@ -267,6 +268,12 @@ export class ManagedProjectFolders extends Context.Service<
        */
       readonly specweaveOnlyIfNew?: boolean | undefined;
       readonly sample?: "first-feature" | undefined;
+      /**
+       * Set for an agent's create: an existing folder bound as a new project
+       * starts untrusted when this says so, and any other project it makes is
+       * marked `checkoutTrustUndecided`, so it turns untrusted if it becomes a clone.
+       */
+      readonly untrustedIfBound?: ((workspaceRoot: string) => Effect.Effect<boolean>) | undefined;
     }) => Effect.Effect<
       {
         readonly projectId: ProjectId;
@@ -318,63 +325,9 @@ const folderWords = (text: string) =>
     .slice(0, 48)
     .replace(/-+$/, "");
 
-// Tailwind 600 shades: dark enough for white initials on every hue.
-const ICON_BACKGROUNDS = [
-  "#dc2626",
-  "#ea580c",
-  "#d97706",
-  "#16a34a",
-  "#059669",
-  "#0d9488",
-  "#0891b2",
-  "#0284c7",
-  "#2563eb",
-  "#4f46e5",
-  "#7c3aed",
-  "#9333ea",
-  "#c026d3",
-  "#db2777",
-  "#e11d48",
-] as const;
-
 const MAX_NAMED_FOLDER_ATTEMPTS = 100;
 /** Where people usually keep projects, most common first. */
 const USUAL_PROJECT_FOLDERS = ["Projects", "projects", "Developer", "dev", "code", "src", "repos"];
-
-function escapeXml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-/**
- * A rounded square with the name's initials, colored by a hash of the name.
- * It lives at `assets/icon.svg`, a path ProjectFaviconResolver already checks,
- * so every machine that clones the project shows the same icon.
- */
-function namedProjectIconSvg(name: string): string {
-  const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const initials =
-    words
-      .slice(0, 2)
-      .map((word) => Array.from(word)[0] ?? "")
-      .join("")
-      .toUpperCase() ||
-    Array.from(name.trim())[0] ||
-    "?";
-  let hash = 0;
-  for (const char of name) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
-  const background = ICON_BACKGROUNDS[hash % ICON_BACKGROUNDS.length];
-  return [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">`,
-    `  <rect width="64" height="64" rx="14" fill="${background}"/>`,
-    `  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="${initials.length > 1 ? 26 : 32}" font-weight="600" fill="#ffffff">${escapeXml(initials)}</text>`,
-    `</svg>`,
-    "",
-  ].join("\n");
-}
 
 function namedProjectReadme(name: string): string {
   return [
@@ -382,7 +335,7 @@ function namedProjectReadme(name: string): string {
     "",
     `# ${name}`,
     "",
-    "Created in [SpecWithCode](https://specwithcode.com).",
+    "Created in [Persi](https://specwithcode.com).",
     "",
   ].join("\n");
 }
@@ -795,7 +748,9 @@ const make = Effect.gen(function* () {
     yield* fileSystem.makeDirectory(path.join(cwd, "assets"));
     yield* fileSystem.writeFileString(
       path.join(cwd, "assets", "icon.svg"),
-      namedProjectIconSvg(name),
+      // The generated project mark (1750), tagged so the app draws it live
+      // instead of serving this copy; GitHub and other tools show the file.
+      projectMarkSvg(name),
     );
     // Named and forced so a global ignore rule (say `*.svg`) cannot drop one.
     yield* git.execute({
@@ -900,6 +855,7 @@ const make = Effect.gen(function* () {
     name: string,
     workspaceRoot: string,
     specweave: boolean,
+    untrustedIfBound: ((workspaceRoot: string) => Effect.Effect<boolean>) | undefined,
   ) {
     const owner = yield* projects
       .getByWorkspaceRoot(workspaceRoot)
@@ -922,6 +878,11 @@ const make = Effect.gen(function* () {
         title: name,
         kind: "code",
         workspaceRoot,
+        ...(untrustedIfBound === undefined
+          ? {}
+          : (yield* untrustedIfBound(workspaceRoot))
+            ? { untrustedCheckout: true }
+            : { checkoutTrustUndecided: true }),
       })
       .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })));
     return {
@@ -1047,6 +1008,7 @@ const make = Effect.gen(function* () {
             input.name,
             existing.value,
             input.specweave === true && input.specweaveOnlyIfNew !== true,
+            input.untrustedIfBound,
           );
         }
       }
@@ -1098,6 +1060,8 @@ const make = Effect.gen(function* () {
         title: name,
         ...(input.kind === undefined ? {} : { kind: input.kind }),
         workspaceRoot,
+        // An agent's new folder: nothing in it came from a clone yet.
+        ...(input.untrustedIfBound === undefined ? {} : { checkoutTrustUndecided: true }),
         ...(startedAt === undefined
           ? {}
           : {

@@ -41,7 +41,7 @@ export function secretFileEntries(text: string): string[] {
 }
 
 /**
- * Settings > Project: extra secret files a copy offers beside the built-in list
+ * Settings > Projects > Project: extra secret files a copy offers beside the built-in list
  * (.env, keys, credentials, .NET user secrets). Gitignore-style entries; `~/`
  * names a file or folder in the home folder. Written to every machine with a copy.
  */
@@ -96,18 +96,20 @@ export function ProjectSecretFilesSettings({
         description="One per line, like .gitignore: settings.local.json or config/keys/. A copy offers them only when you include secrets. A ~/ entry, such as ~/.config/acme/token.json, is listed so you can copy it yourself; sign-in and start-up files are never listed."
       />
       <div className="space-y-2 px-3 pb-3 sm:px-4">
-        <Textarea
-          aria-label={tx("Secret files")}
-          value={text}
-          disabled={pending}
-          rows={4}
-          className="font-mono text-xs"
-          placeholder={"settings.local.json\nconfig/keys/\n~/.config/acme/token.json"}
-          onChange={(event) => {
-            setText(event.currentTarget.value);
-            setError(null);
-          }}
-        />
+        <div className="font-mono">
+          <Textarea
+            aria-label={tx("Secret files")}
+            value={text}
+            disabled={pending}
+            rows={4}
+            size="sm"
+            placeholder={"settings.local.json\nconfig/keys/\n~/.config/acme/token.json"}
+            onChange={(event) => {
+              setText(event.currentTarget.value);
+              setError(null);
+            }}
+          />
+        </div>
         {problems.length > 0 || tooMany ? (
           <ul role="alert" className="space-y-1 text-xs text-destructive-foreground">
             {tooMany ? (

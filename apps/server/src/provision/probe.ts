@@ -331,10 +331,43 @@ export async function probeAll(ctx: Ctx): Promise<Probes> {
   };
 }
 
-const DESKTOP_APPS = (home: string) => [
-  "/Applications/SpecWithCode.app",
-  join(home, "Applications/SpecWithCode.app"),
-];
+/**
+ * The desktop app's bundle names, newest first. Every one carries the bundle id below; an app that
+ * an earlier release's own updater updated keeps the old name, holding the Persi executable, until
+ * it next opens and renames itself.
+ */
+const DESKTOP_APP_NAMES = ["Persi.app", "SpecWithCode.app"];
+const DESKTOP_EXECUTABLES = ["Persi", "SpecWithCode"]; // persi-rename-keep
+const DESKTOP_BUNDLE_ID = "com.specweave.studio";
+
+const DESKTOP_APPS = (home: string) =>
+  ["/Applications", join(home, "Applications")].flatMap((folder) =>
+    DESKTOP_APP_NAMES.map((name) => join(folder, name)),
+  );
+
+/** The string under KEY (a plain identifier) in an XML Info.plist. */
+function plistString(plist: string, key: string): string | undefined {
+  return new RegExp(`<key>${key}</key>\\s*<string>([^<]+)</string>`, "u").exec(plist)?.[1];
+}
+
+/**
+ * The app's executable when `app` is the desktop app: its Info.plist names this bundle id (or
+ * cannot be read as XML) and its CFBundleExecutable, else Persi or SpecWithCode, is executable.
+ */
+async function desktopExecutable(ctx: Ctx, app: string): Promise<string | null> {
+  const plist = await ctx.host.readText(join(app, "Contents/Info.plist"));
+  const id = plist ? plistString(plist, "CFBundleIdentifier") : undefined;
+  if (id !== undefined && id !== DESKTOP_BUNDLE_ID) return null;
+  // Persi.app is a name another program may carry: without a readable bundle id it is not ours.
+  if (id === undefined && !app.endsWith("/SpecWithCode.app")) return null;
+  const named = plist ? plistString(plist, "CFBundleExecutable") : undefined;
+  const names = named !== undefined && /^[^/]+$/u.test(named) ? [named] : DESKTOP_EXECUTABLES;
+  for (const name of names) {
+    const executable = join(app, "Contents/MacOS", name);
+    if (await ctx.host.isExecutable(executable)) return executable;
+  }
+  return null;
+}
 
 /** The same detection as install.sh's find_existing_install, for macOS only. */
 export async function probeManager(ctx: Ctx): Promise<Probes["manager"]> {
@@ -350,7 +383,7 @@ export async function probeManager(ctx: Ctx): Promise<Probes["manager"]> {
   }
   if (ctx.options.standalone) return null;
   for (const app of DESKTOP_APPS(host.home)) {
-    if (!(await host.isExecutable(join(app, "Contents/MacOS/SpecWithCode")))) continue;
+    if ((await desktopExecutable(ctx, app)) === null) continue;
     return { kind: "desktop", label: app, version: await desktopVersion(ctx, app) };
   }
   return null;
@@ -359,9 +392,9 @@ export async function probeManager(ctx: Ctx): Promise<Probes["manager"]> {
 async function desktopVersion(ctx: Ctx, only?: string): Promise<string | null> {
   for (const app of only ? [only] : DESKTOP_APPS(ctx.host.home)) {
     const plist = await ctx.host.readText(join(app, "Contents/Info.plist"));
-    const version = plist
-      ? /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/u.exec(plist)?.[1]
-      : undefined;
+    const id = plist ? plistString(plist, "CFBundleIdentifier") : undefined;
+    if (id !== undefined && id !== DESKTOP_BUNDLE_ID) continue;
+    const version = plist ? plistString(plist, "CFBundleShortVersionString") : undefined;
     if (version) return version;
   }
   return null;
@@ -500,46 +533,85 @@ export async function probeCredentialHelper(
     : { status: "unknown", helper: null, usesGh: false };
 }
 
+/**
+ * Whether Claude is signed in, without reading `.credentials.json` or calling
+ * the OS Keychain. Keeps the `ANTHROPIC_API_KEY` and `apiKeyHelper` branches
+ * unchanged; otherwise asks `claude auth status` (exit code) when the binary
+ * is present and can run, returning `null` if the status command times out or
+ * is killed (exit 128), and falling back to the credentials file's size only
+ * when no binary is present or spawning it fails (exit 127).
+ *
+ * Note: on an empty home, `claude auth status` itself may initialize Claude's
+ * first-run `.claude` / `.claude.json` files.
+ */
+export async function probeClaudeSignedIn(
+  host: ProvisionHost,
+  claudePath: string | null,
+  searchPath: string,
+): Promise<boolean | null> {
+  if (host.env.ANTHROPIC_API_KEY) return true;
+  const settings = (await host.readText(join(host.home, ".claude/settings.json"))) ?? "";
+  if (/"apiKeyHelper"/u.test(settings)) return true;
+  if (claudePath) {
+    const status = await host.exec(claudePath, ["auth", "status"], {
+      timeoutMs: 15_000,
+      env: { DISABLE_AUTOUPDATER: "1", NO_COLOR: "1", PATH: searchPath },
+    });
+    if (status.code === 0) return true;
+    // 128 means the CLI timed out or was killed by a signal: it never answered,
+    // so report unknown (`null`) rather than falsely signed out.
+    if (status.code === 128) return null;
+    if (status.code !== 127) return false;
+  }
+  const size = await host.fileSize(join(host.home, ".claude/.credentials.json"));
+  return size !== null && size > 0;
+}
+
+/**
+ * Whether Codex is signed in, without reading `auth.json`. Asks `codex login
+ * status` (exit code) when the binary is present and can run, returning `null`
+ * if the status command times out or is killed (exit 128), and falling back to
+ * `auth.json`'s size only when no binary is present or spawning it fails (exit 127).
+ */
+export async function probeCodexSignedIn(
+  host: ProvisionHost,
+  codexPath: string | null,
+  searchPath: string,
+): Promise<boolean | null> {
+  if (codexPath) {
+    const status = await host.exec(codexPath, ["login", "status"], {
+      timeoutMs: 15_000,
+      env: { DISABLE_AUTOUPDATER: "1", NO_COLOR: "1", PATH: searchPath },
+    });
+    if (status.code === 0) return true;
+    if (status.code === 128) return null;
+    if (status.code !== 127) return false;
+  }
+  const codexHome = host.env.CODEX_HOME ?? join(host.home, ".codex");
+  const size = await host.fileSize(join(codexHome, "auth.json"));
+  return size !== null && size > 0;
+}
+
 export async function probeProviders(
   ctx: Ctx,
   paths: { claude: string | null; codex: string | null; gh: string | null },
   searchPath: string,
 ): Promise<ProvisionProvider[]> {
   const { host } = ctx;
-  const claudeSignedIn = async () => {
-    if (host.env.ANTHROPIC_API_KEY) return true;
-    const credentials = await host.readText(join(host.home, ".claude/.credentials.json"));
-    if (credentials && credentials.trim().length > 0) return true;
-    const settings = (await host.readText(join(host.home, ".claude/settings.json"))) ?? "";
-    if (/"apiKeyHelper"/u.test(settings)) return true;
-    if (ctx.target.platform === "darwin") {
-      // Presence of the keychain item only; -w (the secret) is never asked for.
-      const item = await host.exec(
-        "security",
-        ["find-generic-password", "-s", "Claude Code-credentials"],
-        { timeoutMs: 5000 },
-      );
-      return item.code === 0;
-    }
-    return false;
-  };
-  const codexHome = host.env.CODEX_HOME ?? join(host.home, ".codex");
   return [
     {
       id: "claude",
       found: paths.claude !== null,
       version: await versionOf(host, paths.claude, undefined, searchPath),
       path: paths.claude,
-      signedIn: paths.claude ? await claudeSignedIn() : null,
+      signedIn: paths.claude ? await probeClaudeSignedIn(host, paths.claude, searchPath) : null,
     },
     {
       id: "codex",
       found: paths.codex !== null,
       version: await versionOf(host, paths.codex, undefined, searchPath),
       path: paths.codex,
-      signedIn: paths.codex
-        ? ((await host.readText(join(codexHome, "auth.json")))?.trim().length ?? 0) > 0
-        : null,
+      signedIn: paths.codex ? await probeCodexSignedIn(host, paths.codex, searchPath) : null,
     },
     {
       id: "gh",

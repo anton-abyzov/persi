@@ -2,6 +2,7 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   type AuthEnvironmentScope,
+  type AuthPrincipal,
   type EnvironmentId,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -16,9 +17,11 @@ import {
   StudioFleetUpdateError,
 } from "@specweave-studio/contracts";
 import type { TeamRulesRefusal } from "@specweave-studio/contracts";
+import { ConnectDevicesApproveResult } from "@specweave-studio/contracts/connectDevices";
 import {
   type StudioFleetInviteInput,
   type StudioFleetWorkerAccess,
+  type StudioFleetWorkers,
   StudioFleetWorkersResult,
   StudioFleetWorkersSelfAllowInput,
 } from "@specweave-studio/contracts/studioFleet";
@@ -29,6 +32,7 @@ import {
   type TeamRulesState,
 } from "@specweave-studio/shared/teamRules";
 import { DEFAULT_TAILSCALE_SERVE_PORT } from "@specweave-studio/tailscale";
+import { currentCliName } from "./cli/cliName.ts";
 import { currentTeamRules } from "./teamRules/TeamRules.ts";
 import { isConnectSubject, isPhoneSession } from "./teamRules/TeamRulesReach.ts";
 import * as Clock from "effect/Clock";
@@ -58,6 +62,16 @@ import {
 import { requestRemoteAddress } from "./auth/utils.ts";
 import * as Config from "./config.ts";
 import { readAccountJoins, recordAccountJoin } from "./fleet/accountJoins.ts";
+import {
+  askAnswered,
+  askForWork,
+  forgetReceivedAsk,
+  forgetSentAsk,
+  readWorkerAsks,
+  receiveAsk,
+  silenceAsk,
+  workerAsksView,
+} from "./fleet/workerAsks.ts";
 import * as FleetDiskRoom from "./fleet/fleetDiskRoom.ts";
 import * as FleetSkills from "./fleet/fleetSkills.ts";
 import * as FleetUpdate from "./fleet/fleetUpdate.ts";
@@ -94,6 +108,7 @@ import {
   readFleetTailscaleStatus,
   startFleetTailscaleSignIn,
 } from "./studioFleetInvite.ts";
+import { recordOwnServeMappingWith } from "./tailscalePublish.ts";
 import {
   addFleetMachine,
   decodeFleetJoinCode,
@@ -104,9 +119,12 @@ import * as FleetTargets from "./fleet/FleetTargets.ts";
 import { defaultLocalMachineFacts } from "./fleet/machineProbeFacts.ts";
 import * as PhoneLinks from "./fleet/phoneLinks.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import { GUEST_SECRET_REFUSAL, sessionMayReceiveSecrets } from "./fleet/guestAccess.ts";
 import * as WorkGrants from "./fleet/WorkGrants.ts";
+import { coordinatorOfPrincipal, managingCoordinators } from "./fleet/workGrantPolicy.ts";
 import { coordinatorLabels, workGrantsSnapshot } from "./fleet/workGrantsSnapshot.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
+import * as PersonalShare from "./project/PersonalShare.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ServerSettings from "./serverSettings.ts";
@@ -240,7 +258,14 @@ export const layer = HttpApiBuilder.group(
           : Effect.void,
       ),
     );
+    /** A machine marked as someone else's gets no way into the owner's other machines (1296). */
+    const refuseSomeoneElses = (session: { readonly principal?: AuthPrincipal | undefined }) =>
+      Effect.gen(function* () {
+        if (!(yield* sessionMayReceiveSecrets(yield* WorkGrants.WorkGrants, session)))
+          return yield* new EnvironmentHttpForbiddenError({ message: GUEST_SECRET_REFUSAL });
+      });
     const directEndpoints = yield* Effect.serviceOption(DirectEndpoints.DirectEndpoints);
+    const personalShare = yield* Effect.serviceOption(PersonalShare.PersonalShare);
     const managedFolders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
     const isScratch = Option.isSome(managedFolders) ? managedFolders.value.isScratch : undefined;
     const authFailure = () =>
@@ -315,7 +340,7 @@ export const layer = HttpApiBuilder.group(
     // One proof key and address book for every fleet call this group makes.
     const fleetLink = FleetTargets.linkOf(fleetTargets);
     const secretStore = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
-    /** This machine's validated SpecWithCode Connect origin, or null when not linked. */
+    /** This machine's validated Persi origin, or null when not linked. */
     const connectOrigin: Effect.Effect<string | null> = Option.isSome(secretStore)
       ? readConnectOrigin.pipe(
           Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore.value),
@@ -385,6 +410,7 @@ export const layer = HttpApiBuilder.group(
                       machine: added.id,
                       fetcher: fleetLink,
                       revokeWorkerAccess,
+                      leavePersi: false,
                     }).catch(() => undefined),
                   );
                   const remote = yield* Effect.serviceOption(RemoteWorkers.RemoteWorkers);
@@ -436,6 +462,7 @@ export const layer = HttpApiBuilder.group(
           servePort: config.tailscaleServeEnabled
             ? config.tailscaleServePort
             : DEFAULT_TAILSCALE_SERVE_PORT,
+          onServeConfigured: yield* recordOwnServeMappingWith(config.baseDir),
           label: input.label,
           ...(input.days !== undefined ? { ttl: Duration.days(input.days) } : {}),
           via: input.via,
@@ -508,6 +535,75 @@ export const layer = HttpApiBuilder.group(
           });
         return { grant };
       });
+    const askFailure = () =>
+      new EnvironmentHttpInternalServerError({
+        message: "Could not save this ask on this machine. Try again.",
+      });
+    /** The machines whose own key here lets them read an ask and then allow this one. */
+    const askableMachines = environmentAuth.listSessions().pipe(
+      Effect.map((sessions) => [
+        ...managingCoordinators(
+          sessions.filter((session) => session.scopes.includes(AuthAccessWriteScope)),
+          EnvironmentAuth.FLEET_INVITATION_SUBJECT,
+        ),
+      ]),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
+    /** Both sides of the asks as the app shows them; an ask that was allowed is taken back. */
+    const readAsks = (
+      machines: ReadonlyArray<{
+        readonly environmentId: string;
+        readonly workers: StudioFleetWorkers;
+      }>,
+    ) =>
+      Effect.gen(function* () {
+        const file = yield* Effect.promise(() => readWorkerAsks(config.baseDir));
+        const workersOf = (environmentId: string) =>
+          machines.find((machine) => machine.environmentId === environmentId)?.workers;
+        for (const ask of file.sent)
+          if (askAnswered(ask, workersOf(ask.environmentId)))
+            yield* Effect.tryPromise(() =>
+              forgetSentAsk(config.baseDir, ask.environmentId, ask.id),
+            ).pipe(Effect.ignore);
+        const sessions = yield* environmentAuth
+          .listSessions()
+          .pipe(Effect.orElseSucceed((): ReadonlyArray<never> => []));
+        /** When the machine last got worker access here, however it was allowed. */
+        const allowedAt = (environmentId: string) =>
+          Math.max(
+            0,
+            ...sessions.flatMap((session) =>
+              session.subject === EnvironmentAuth.MCP_CLIENT_SUBJECT &&
+              coordinatorOfPrincipal(session.principal) === environmentId
+                ? [DateTime.toEpochMillis(session.issuedAt)]
+                : [],
+            ),
+          );
+        // Dropped, not only hidden: stopping that access later must not bring it back.
+        for (const ask of file.received)
+          if (allowedAt(ask.environmentId) > ask.receivedAt)
+            yield* Effect.tryPromise(() =>
+              forgetReceivedAsk(config.baseDir, { environmentId: ask.environmentId, id: ask.id }),
+            ).pipe(Effect.ignore);
+        return workerAsksView(file, {
+          canAsk: yield* askableMachines,
+          allowedAt,
+          fleet: new Set(machines.map((machine) => machine.environmentId)),
+          workersOf,
+        });
+      });
+    /** The same, for the answer to a press. */
+    const currentAsks = Effect.gen(function* () {
+      const fleetConfig = yield* attempt(() => readFleetConfig(config.baseDir));
+      return yield* readAsks(
+        yield* Effect.forEach(fleetConfig?.machines ?? [], (machine) =>
+          Effect.map(grants.status(machine.id), (workers) => ({
+            environmentId: machine.environmentId,
+            workers,
+          })),
+        ),
+      );
+    });
     return (
       handlers
         .handle("fleet", () =>
@@ -567,10 +663,12 @@ export const layer = HttpApiBuilder.group(
               { concurrency: 4 },
             );
             const accountJoins = yield* Effect.promise(() => readAccountJoins(config.baseDir));
+            const workerAsks = yield* readAsks(machines);
             return {
               ...snapshot,
               machines,
               ...(accountJoins.length === 0 ? {} : { accountJoins }),
+              workerAsks,
               ...(localFacts?.hardware === undefined ? {} : { localHardware: localFacts.hardware }),
               ...(localFacts?.load === undefined ? {} : { localLoad: localFacts.load }),
             };
@@ -664,7 +762,7 @@ export const layer = HttpApiBuilder.group(
               yield* refuseByTeamRules((state) => teamRulesReachRefusal(state, "connect"));
             }
             yield* requireInviteMaker(
-              "Inviting this machine hands out full access to it, so it needs a sign-in that has full access here. Use Join one of your machines in the SpecWithCode app on this machine, or run `specwithcode fleet invite --coordinator '<main-machine-environment-id>'` there. Replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine. This explicitly approves that machine to manage access here.",
+              `Inviting this machine hands out full access to it, so it needs a sign-in that has full access here. Use Join one of your machines in the Persi app on this machine, or run \`${currentCliName()} fleet invite --coordinator '<main-machine-environment-id>'\` there. Replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine. This explicitly approves that machine to manage access here.`,
             );
             return yield* issueInvitation(payload);
           }),
@@ -711,7 +809,7 @@ export const layer = HttpApiBuilder.group(
               .verifyRequestProof(request)
               .pipe(Effect.catch(failed));
             const redeemed = yield* environmentAuth
-              .consumeFleetRedemption(payload.credential)
+              .consumeFleetRedemption(payload.credential, thumbprint)
               .pipe(Effect.catch(failed));
             const forwarded = arrivedOverConnect(request)
               ? request.headers["cf-connecting-ip"]?.trim()
@@ -739,7 +837,11 @@ export const layer = HttpApiBuilder.group(
                 // A revoke-all since the line was spent refuses the session.
                 revocationEpoch: redeemed.revocationEpoch,
               })
-              .pipe(Effect.mapError(internal));
+              .pipe(
+                Effect.catch((error) =>
+                  failed(EnvironmentAuth.verificationIssue(error.cause) ?? error),
+                ),
+              );
             // A leaked line can be redeemed by someone else's key: leave a
             // trace the owner can match against the client list.
             yield* Effect.logInfo("Redeemed a fleet invitation for a main machine.", {
@@ -782,6 +884,61 @@ export const layer = HttpApiBuilder.group(
             );
           }),
         )
+        .handle("approveDeviceOnFleetMachine", ({ payload }) =>
+          Effect.gen(function* () {
+            // The code lets a device in there: never cached, never logged.
+            yield* noStore;
+            yield* requireGrantManager;
+            const fleetConfig = yield* attempt(() => readFleetConfig(config.baseDir));
+            const target = fleetConfig?.machines.find(
+              (machine) => machine.id === payload.machineId,
+            );
+            if (target === undefined)
+              return yield* new EnvironmentHttpBadRequestError({
+                message: new FleetError("unknown-machine").message,
+              });
+            const token = target.managementToken;
+            if (token === undefined)
+              return yield* new EnvironmentHttpBadRequestError({
+                message: `No management key for ${target.label} is saved here, so it cannot be approved from here.`,
+              });
+            const answer = yield* attempt(async () => {
+              const { response } = await fleetRequest(
+                fleetLink,
+                target,
+                "/api/auth/connect-devices/approve",
+                {
+                  method: "POST",
+                  token,
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ code: payload.code }),
+                  timeoutMs: 15_000,
+                },
+              );
+              return {
+                status: response.status,
+                body: await readBoundedJson(response, 16_384).catch(() => null),
+              };
+            });
+            if (answer.status === 403)
+              return yield* new EnvironmentHttpForbiddenError({
+                message: `${target.label} does not take approval from here: it has a desktop app (approve there), or it runs an older Persi (update it from Settings > Machines first).`,
+              });
+            const decoded = Schema.decodeUnknownOption(ConnectDevicesApproveResult)(answer.body);
+            if (answer.status !== 200 || Option.isNone(decoded))
+              return yield* new EnvironmentHttpInternalServerError({
+                message: `${target.label} did not approve the code (HTTP ${String(answer.status)}). Try again.`,
+              });
+            yield* Effect.logInfo(
+              "Approved this app's device on a fleet machine with its fleet key.",
+              {
+                machineId: target.id,
+                status: decoded.value.status,
+              },
+            );
+            return decoded.value;
+          }),
+        )
         .handle("allowFleetWorkers", ({ payload }) =>
           Effect.gen(function* () {
             yield* noStore;
@@ -794,6 +951,8 @@ export const layer = HttpApiBuilder.group(
                 pairingCode: payload.pairingCode,
               })
               .pipe(Effect.mapError(grantFailure));
+            const remote = yield* RemoteWorkers.RemoteWorkers;
+            if (remote.recheckAuth) yield* remote.recheckAuth.pipe(Effect.ignore);
             return { id: payload.id, workers };
           }),
         )
@@ -824,6 +983,8 @@ export const layer = HttpApiBuilder.group(
               payload.invitation,
               payload.access,
             );
+            const remote = yield* RemoteWorkers.RemoteWorkers;
+            if (remote.recheckAuth) yield* remote.recheckAuth.pipe(Effect.ignore);
             yield* Effect.logInfo("A main machine added itself and allowed its workers here.", {
               coordinatorEnvironmentId: principal.environmentId,
               machine: added.id,
@@ -832,7 +993,7 @@ export const layer = HttpApiBuilder.group(
             return { id: added.id, workers };
           }),
         )
-        // The owner, on another machine of the same SpecWithCode Connect
+        // The owner, on another machine of the same Persi
         // account, lets this machine's agents work there: that app made the
         // line on its own machine and hands it over through its Connect
         // sign-in here. The relay proved that sign-in is this machine's own
@@ -849,14 +1010,14 @@ export const layer = HttpApiBuilder.group(
             if (!isConnectSubject(session.subject) || session.principal?.kind === "coordinator")
               return yield* new EnvironmentHttpForbiddenError({
                 message:
-                  "Only the desktop app signed in to this machine's own SpecWithCode Connect account can add a machine this way. Sign in to SpecWithCode Connect with the same account on both machines, then choose Allow again.",
+                  "Only the desktop app signed in to this machine's own Persi account can add a machine this way. Sign in to Persi with the same account on both machines, then choose Allow again.",
               });
             // A phone signs in through Connect too. It is known by its own word,
             // so this keeps the app's phones out of it, not a forged client.
             if (isPhoneSession({ subject: session.subject, deviceType: session.clientDeviceType }))
               return yield* new EnvironmentHttpForbiddenError({
                 message:
-                  "A phone cannot add a machine. Open the SpecWithCode desktop app on the machine that should take work, then choose Allow there.",
+                  "A phone cannot add a machine. Open the Persi desktop app on the machine that should take work, then choose Allow there.",
               });
             yield* refuseByTeamRules(teamRulesMachineLinkRefusal);
             yield* refuseByTeamRules((state) => teamRulesReachRefusal(state, "connect"));
@@ -866,6 +1027,8 @@ export const layer = HttpApiBuilder.group(
               payload.access,
               true,
             );
+            const remote = yield* RemoteWorkers.RemoteWorkers;
+            if (remote.recheckAuth) yield* remote.recheckAuth.pipe(Effect.ignore);
             yield* Effect.logInfo("A machine of this Connect account joined and was allowed.", {
               machine: added.id,
               environmentId: added.environmentId,
@@ -916,7 +1079,7 @@ export const layer = HttpApiBuilder.group(
             });
             if ((remote.capabilities as Record<string, unknown>).fleetSelfAllowWorkers !== true)
               return yield* new EnvironmentHttpBadRequestError({
-                message: `${target.label} runs an older SpecWithCode; update it, then try again.`,
+                message: `${target.label} runs an older Persi; update it, then try again.`,
               });
             const descriptor = yield* serverEnvironment.getDescriptor;
             const issued = yield* issueInvitation({
@@ -980,11 +1143,55 @@ export const layer = HttpApiBuilder.group(
                 message: `${target.label} gave no answer about its workers.`,
               });
             }
+            // Answered: gone here at once, not at the next read of that machine.
+            if (result.value.workers.problem === null)
+              yield* Effect.tryPromise(() =>
+                receiveAsk(config.baseDir, { environmentId: target.environmentId, id: null }),
+              ).pipe(Effect.ignore);
             yield* Effect.logInfo("Asked a fleet machine to add and allow this one.", {
               machine: target.id,
               workers: result.value.workers.status,
             });
             return result.value;
+          }),
+        )
+        // The waiting side: leaves an ask that the other machine reads with its own key here.
+        .handle("askFleetWorkers", ({ payload }) =>
+          Effect.gen(function* () {
+            yield* noStore;
+            yield* requireGrantManager;
+            yield* refuseByTeamRules(teamRulesMachineLinkRefusal);
+            if (!(yield* askableMachines).includes(payload.environmentId))
+              return yield* new EnvironmentHttpBadRequestError({
+                message:
+                  "That machine has no key to this one, so it cannot read an ask. On that machine, open Settings > Machines and allow this machine there.",
+              });
+            const fleetConfig = yield* attempt(() => readFleetConfig(config.baseDir));
+            const target = fleetConfig?.machines.find(
+              (machine) => machine.environmentId === payload.environmentId,
+            );
+            const held = target === undefined ? null : yield* grants.status(target.id);
+            yield* Effect.tryPromise({
+              try: () =>
+                askForWork(config.baseDir, {
+                  environmentId: payload.environmentId,
+                  heldUntil: held?.expiresAt ?? null,
+                }),
+              catch: askFailure,
+            });
+            return { asks: yield* currentAsks };
+          }),
+        )
+        // Not now, on the machine that was asked.
+        .handle("declineFleetWorkersAsk", ({ payload }) =>
+          Effect.gen(function* () {
+            yield* noStore;
+            yield* requireGrantManager;
+            yield* Effect.tryPromise({
+              try: () => silenceAsk(config.baseDir, payload),
+              catch: askFailure,
+            });
+            return { asks: yield* currentAsks };
           }),
         )
         .handle("stopFleetWorkers", ({ payload }) =>
@@ -1012,6 +1219,7 @@ export const layer = HttpApiBuilder.group(
                   machine: payload.id,
                   fetcher: fleetLink,
                   revokeWorkerAccess,
+                  leavePersi: true,
                   unlinkPhones: (target) =>
                     Effect.runPromise(serverEnvironment.getEnvironmentId).then((hubEnvironmentId) =>
                       PhoneLinks.unlinkPhonesFrom({
@@ -1024,9 +1232,17 @@ export const layer = HttpApiBuilder.group(
                 }),
               catch: joinFailure,
             });
+            // Out of Persi now (1448 AC-07); its note keeps it out and is tried again if this fails.
+            if (Option.isSome(personalShare))
+              yield* Effect.ignore(personalShare.value.forgetRemoved);
             const remote = yield* Effect.serviceOption(RemoteWorkers.RemoteWorkers);
-            if (Option.isSome(remote) && remote.value.forgetMachineProfile) {
-              yield* remote.value.forgetMachineProfile(removed.environmentId).pipe(Effect.ignore);
+            if (Option.isSome(remote)) {
+              if (remote.value.forgetMachineProfile) {
+                yield* remote.value.forgetMachineProfile(removed.environmentId).pipe(Effect.ignore);
+              }
+              if (remote.value.recheckAuth) {
+                yield* remote.value.recheckAuth.pipe(Effect.ignore);
+              }
             }
             return removed;
           }),
@@ -1071,7 +1287,33 @@ export const layer = HttpApiBuilder.group(
             yield* requireEnvironmentScope(AuthOrchestrationReadScope);
             yield* noStore;
             const remote = yield* RemoteWorkers.RemoteWorkers;
+            if (query.projectIds !== undefined) {
+              const projectIds = [...new Set([query.projectId, ...query.projectIds])];
+              const projects = yield* remote.workersForProjects(projectIds);
+              return { workers: projects[0]?.workers ?? [], projects };
+            }
             return { workers: yield* remote.workersForProject(query.projectId) };
+          }),
+        )
+        .handle("dismissRemoteWorker", ({ payload }) =>
+          Effect.gen(function* () {
+            yield* noStore;
+            yield* requireTrustedRequest(
+              AuthOrchestrationOperateScope,
+              "Stopping a remote worker requires an authorized same-origin request.",
+            );
+            const remote = yield* RemoteWorkers.RemoteWorkers;
+            const dismissed = remote.dismissWorker
+              ? yield* remote.dismissWorker(payload.id).pipe(
+                  Effect.mapError(
+                    () =>
+                      new EnvironmentHttpInternalServerError({
+                        message: "Could not stop following that remote worker.",
+                      }),
+                  ),
+                )
+              : false;
+            return { id: payload.id, dismissed };
           }),
         )
         .handle("connectFleet", ({ payload }) =>
@@ -1080,6 +1322,8 @@ export const layer = HttpApiBuilder.group(
             yield* noStore;
             const fleetConfig = yield* attempt(() => readFleetConfig(config.baseDir));
             const principal = yield* requireEnvironmentScope(fleetConnectPermission(fleetConfig));
+            // The code opens another of the owner's machines.
+            yield* refuseSomeoneElses(principal);
             const request = yield* HttpServerRequest.HttpServerRequest;
             if (
               !capacityMutationOriginAllowed({
@@ -1119,6 +1363,7 @@ export const layer = HttpApiBuilder.group(
               return yield* new EnvironmentHttpForbiddenError({
                 message: "Only a phone paired with this machine can link to the other machines.",
               });
+            yield* refuseSomeoneElses(principal);
             const hub = yield* serverEnvironment.getDescriptor;
             const fleetConfig = yield* Effect.tryPromise(() =>
               readFleetConfig(config.baseDir),

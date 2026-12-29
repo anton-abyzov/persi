@@ -1,9 +1,20 @@
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
-import { formatStorageFreeSpace, type StorageHomeUsage } from "@specweave-studio/contracts";
+import {
+  formatStorageFreeSpace,
+  type EnvironmentId,
+  type StorageHomeUsage,
+} from "@specweave-studio/contracts";
+import { Link } from "@tanstack/react-router";
 
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { useCleanOldAppVersions } from "../../lib/oldAppVersions";
+import {
+  describeStorageCleanupFreed,
+  pickStorageCleanupFreed,
+  useStorageCleanupRunFreed,
+} from "../../lib/storageCleanupPlan";
+import { storageReclaimLink, storageReclaimShown } from "../../lib/storageReclaim";
 import { homeUsagePartLabel, oldAppVersionsBytesOf } from "../LowDiskSpaceBanner.logic";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -83,6 +94,8 @@ export function AppFolderUsage() {
             label: environment.label,
             usage,
             oldAppVersionsBytes: canClean ? oldAppVersionsBytesOf(usage) : undefined,
+            // Only a machine that shows the Reclaim view gets a link to it.
+            reclaim: storageReclaimShown(environment),
           },
         ];
   });
@@ -93,7 +106,7 @@ export function AppFolderUsage() {
         description="Measured a few minutes after the app starts, then every six hours."
       />
     );
-  return measured.map(({ environmentId, label, usage, oldAppVersionsBytes }) => (
+  return measured.map(({ environmentId, label, usage, oldAppVersionsBytes, reclaim }) => (
     <SettingsRow
       key={`${label}:${usage.path}`}
       control={
@@ -117,11 +130,21 @@ export function AppFolderUsage() {
           : `App folder size: ${formatStorageFreeSpace(usage.totalBytes)}`
       }
       status={
-        usage.level === "large"
-          ? "Over the warning size"
-          : usage.level === "growing"
-            ? "Growing fast"
-            : undefined
+        usage.level === "large" ? (
+          reclaim ? (
+            <Link
+              {...storageReclaimLink(environmentId)}
+              className="underline underline-offset-2"
+              data-storage-reclaim-link=""
+            >
+              Over the warning size
+            </Link>
+          ) : (
+            "Over the warning size"
+          )
+        ) : usage.level === "growing" ? (
+          "Growing fast"
+        ) : undefined
       }
       description={
         <>
@@ -140,10 +163,32 @@ export function AppFolderUsage() {
               },
             )}
           </span>
+          <StorageCleanupFreedLine environmentId={environmentId} usage={usage} />
         </>
       }
     />
   ));
+}
+
+/**
+ * What cleanup removed in the last 30 days, under the folder size; nothing when
+ * the server sent nothing. A "Clean up now" since this measurement shows its own total.
+ */
+function StorageCleanupFreedLine({
+  environmentId,
+  usage,
+}: {
+  environmentId: EnvironmentId;
+  usage: StorageHomeUsage;
+}) {
+  const tx = useTx();
+  const run = useStorageCleanupRunFreed(environmentId);
+  const line = describeStorageCleanupFreed(pickStorageCleanupFreed(usage, run), tx);
+  return line === null ? null : (
+    <span className="block text-muted-foreground" data-storage-cleanup-freed="">
+      {line}
+    </span>
+  );
 }
 
 /** Shell steps that move the app folder to a roomier volume and leave a link behind. */

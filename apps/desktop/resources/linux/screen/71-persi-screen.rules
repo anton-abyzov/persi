@@ -1,0 +1,3 @@
+# Passwords are typed on this keyboard at the login screen, so only root may read it. The desktop
+# still gets its keys: logind opens the device for it.
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Persi Virtual Keyboard", OWNER="root", GROUP="root", MODE="0600", TAG-="uaccess"

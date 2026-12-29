@@ -129,50 +129,17 @@ export function createEnvironmentCatalogAtoms<R, E>(
   const sessionGenerationAtom = (environmentId: EnvironmentIdType) =>
     environmentSessionGenerationAtom(runtime, environmentId);
 
-  const accountScopeAtom = runtime.atom(
-    Stream.unwrap(
-      EnvironmentRegistry.EnvironmentRegistry.pipe(
-        Effect.map((registry) => SubscriptionRef.changes(registry.accountScope)),
-      ),
-    ),
-    { initialValue: undefined as string | null | undefined },
-  );
-  const accountScopeValueAtom = Atom.make((get) =>
-    Option.getOrUndefined(AsyncResult.value(get(accountScopeAtom))),
-  ).pipe(Atom.keepAlive, Atom.withLabel("environment-account-scope"));
-  type RegisterOptions = Parameters<
-    EnvironmentRegistry.EnvironmentRegistry["Service"]["register"]
-  >[1];
-  const registerForAccount = createRuntimeCommand(runtime, {
+  const register = createRuntimeCommand(runtime, {
     label: "environment-catalog:register",
     scheduler: commandScheduler,
     concurrency: serial,
-    execute: (input: {
-      readonly target: Parameters<
-        EnvironmentRegistry.EnvironmentRegistry["Service"]["register"]
-      >[0];
-      readonly options: RegisterOptions;
-    }) =>
+    execute: (
+      target: Parameters<EnvironmentRegistry.EnvironmentRegistry["Service"]["register"]>[0],
+    ) =>
       EnvironmentRegistry.EnvironmentRegistry.pipe(
-        Effect.flatMap((registry) => registry.register(input.target, input.options)),
+        Effect.flatMap((registry) => registry.register(target)),
       ),
   });
-  // The account is read when the save is asked for, not when it reaches the
-  // front of the catalog lane, so a save queued before a switch is refused (1434).
-  const register: AtomCommand<
-    Parameters<EnvironmentRegistry.EnvironmentRegistry["Service"]["register"]>[0],
-    void,
-    E | Persistence.ConnectionPersistenceError | ConnectionBlockedError
-  > = {
-    label: registerForAccount.label,
-    run: (atomRegistry, target) => {
-      const forAccount = atomRegistry.get(accountScopeValueAtom);
-      return registerForAccount.run(atomRegistry, {
-        target,
-        options: forAccount === undefined ? undefined : { forAccount },
-      });
-    },
-  };
   const remove = createRuntimeCommand(runtime, {
     label: "environment-catalog:remove",
     scheduler: commandScheduler,
@@ -182,15 +149,14 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.remove(environmentId)),
       ),
   });
-  // Not on the catalog lane: a newer account must reach the registry at once,
-  // so removals still running for the previous one stop (1434).
-  const setAccount = createRuntimeCommand(runtime, {
-    label: "environment-catalog:set-account",
+  // On this client only: an SSH machine's server keeps running (2005 upgrade).
+  const forget = createRuntimeCommand(runtime, {
+    label: "environment-catalog:forget",
     scheduler: commandScheduler,
-    concurrency: { mode: "parallel" },
-    execute: (account: string | null) =>
+    concurrency: serial,
+    execute: (environmentId: EnvironmentIdType) =>
       EnvironmentRegistry.EnvironmentRegistry.pipe(
-        Effect.flatMap((registry) => registry.setAccount(account)),
+        Effect.flatMap((registry) => registry.remove(environmentId, { keepRemote: true })),
       ),
   });
   const removeRelayEnvironments = createRuntimeCommand(runtime, {
@@ -253,8 +219,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
     sessionGenerationAtom,
     register,
     remove,
-    setAccount,
-    accountScopeValueAtom,
+    forget,
     removeRoute,
     reorderRoutes,
     removeRelayEnvironments,

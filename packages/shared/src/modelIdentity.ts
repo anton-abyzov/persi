@@ -30,22 +30,35 @@ function identityKey(spelling: string): string | null {
   return key.length > 0 && /\d/.test(key) ? key : null;
 }
 
+/**
+ * The keys already worked out for a model. One ranking compares every listed model with
+ * every track entry, and a changed model always arrives as a new object.
+ */
+const keysOfModel = new WeakMap<ModelNames, ReadonlySet<string>>();
+
 /** Every key a model answers to: its slug, display name and aliases. */
 export function modelIdentityKeys(model: ModelNames): ReadonlySet<string> {
+  const known = keysOfModel.get(model);
+  if (known !== undefined) return known;
   const keys = new Set<string>();
   for (const spelling of [model.slug, model.name, ...(model.aliases ?? [])]) {
     if (spelling === undefined) continue;
     const key = identityKey(spelling);
     if (key !== null) keys.add(key);
   }
+  // A bare `{ slug }` is made for one comparison and never asked about again.
+  if (model.name !== undefined) keysOfModel.set(model, keys);
   return keys;
 }
 
+const sharesKey = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => {
+  for (const key of b) if (a.has(key)) return true;
+  return false;
+};
+
 /** Whether two provider models are the same model under different names. */
 export function isSameModel(a: ModelNames, b: ModelNames): boolean {
-  const keys = modelIdentityKeys(a);
-  for (const key of modelIdentityKeys(b)) if (keys.has(key)) return true;
-  return false;
+  return sharesKey(modelIdentityKeys(a), modelIdentityKeys(b));
 }
 
 /**
@@ -68,8 +81,11 @@ export function sameModelOn(
   provider: Pick<ServerProvider, "models">,
   model: ModelNames,
 ): string | undefined {
-  return (
-    provider.models.find((candidate) => candidate.slug === model.slug && !candidate.isCustom) ??
-    provider.models.find((candidate) => isSameModel(candidate, model))
-  )?.slug;
+  const listed = provider.models.find(
+    (candidate) => candidate.slug === model.slug && !candidate.isCustom,
+  );
+  if (listed !== undefined) return listed.slug;
+  const wanted = modelIdentityKeys(model);
+  if (wanted.size === 0) return undefined;
+  return provider.models.find((candidate) => sharesKey(modelIdentityKeys(candidate), wanted))?.slug;
 }

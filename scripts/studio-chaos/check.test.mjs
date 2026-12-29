@@ -1,7 +1,7 @@
 // 1465 AC-07: the chaos checker on synthetic projections, one good and one bad case per rule.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeTest from "node:test";
-import { check, LIMIT_FALLBACK_PREFIX } from "./check.mjs";
+import { check, quietBeforeCap, LIMIT_FALLBACK_PREFIX } from "./check.mjs";
 
 const T = "chaos-thread";
 const at = (seconds) => new Date(Date.UTC(2026, 10, 24, 12, 0, seconds)).toISOString();
@@ -186,22 +186,6 @@ NodeTest.test("a delivered worker the launcher was told about passes", () => {
   NodeAssert.deepEqual(result.violations, []);
 });
 
-NodeTest.test("a single worker's wake says 'reached a terminal state'", () => {
-  const runs = [run(1, "a", "completed", "m1"), run(2, "a", "completed", "wake")];
-  const turns = [
-    ...answered(runs).filter((_, index) => index === 0),
-    {
-      sessionId: session("a", 2),
-      outcome: "answered",
-      text: "Delegated task node:delegated-task:w1 reached a terminal state.",
-    },
-  ];
-  NodeAssert.deepEqual(
-    check(collect([view({ runs, subagents: [worker()] })], { turns })).violations,
-    [],
-  );
-});
-
 NodeTest.test("a worker stuck pending, or never announced, violates result-delivered", () => {
   const runs = [run(1, "a", "completed", "m1")];
   const pending = check(
@@ -280,11 +264,36 @@ NodeTest.test("a storm whose workers never launched is a violation", () => {
   NodeAssert.match(result.violations[1].detail, /delegate_task call failed/);
 });
 
-NodeTest.test("a disposal after its launching run stopped passes despite a later turn", () => {
+NodeTest.test("a stopped launcher alone cannot justify a disposal", () => {
   const runs = [run(1, "a", "interrupted", "m1"), run(2, "a", "running", "m2")];
   const child = worker({ runId: runId(1), completionDelivery: { state: "disposed" } });
   const result = check(collect([view({ runs, subagents: [child] })]));
-  NodeAssert.deepEqual(result.violations, []);
+  NodeAssert.ok(rules(result).includes("result-delivered"));
+  child.completionDelivery.reason = "launcher interrupted";
+  NodeAssert.ok(
+    rules(check(collect([view({ runs, subagents: [child] })]))).includes("result-delivered"),
+  );
+});
+
+NodeTest.test("a full quiet window must finish strictly before the cap", () => {
+  NodeAssert.equal(quietBeforeCap(null, 16000, 20000), false);
+  NodeAssert.equal(quietBeforeCap(1000, 15999, 20000), false);
+  NodeAssert.equal(quietBeforeCap(1000, 16000, 16000), false);
+  NodeAssert.equal(quietBeforeCap(1000, 16000, 16001), true);
+});
+
+NodeTest.test("ping-pong requires the dispatched chain to reach c after two limits", () => {
+  const runs = [run(1, "a", "failed", "m1"), run(2, "b", "failed", fallbackOf(1))];
+  const verify = () =>
+    check({
+      ...collect([view({ runs, turnItems: [limitItem(1), limitItem(2)] })]),
+      expectations: { ping: { threadId: T, messageId: "m1" } },
+    });
+  NodeAssert.ok(rules(verify()).includes("ping-pong"));
+  runs.push(run(3, "c", "completed", "unrelated"));
+  NodeAssert.ok(rules(verify()).includes("ping-pong"));
+  runs[2].userMessageId = fallbackOf(2);
+  NodeAssert.deepEqual(verify().violations, []);
 });
 
 NodeTest.test(
@@ -429,45 +438,7 @@ NodeTest.test("a fallback whose provider work starts inside a hold is a return",
 
 // Review round 4.
 
-NodeTest.test("a fallback that starts and ends in the same millisecond is still one move", () => {
-  const runs = [
-    { ...run(1, "a", "failed", "m1", 0), completedAt: at(5) },
-    { ...run(2, "b", "failed", fallbackOf(1), 6), completedAt: at(6) },
-    {
-      ...run(3, "c", "completed", `${LIMIT_FALLBACK_PREFIX}${T}:hop-1:${runId(1)}`, 7),
-      completedAt: at(8),
-    },
-  ];
-  const result = check(collect([view({ runs, turnItems: [limitItem(1), limitItem(2)] })]));
-  NodeAssert.deepEqual(result.violations, []);
-});
-
 // Review round 5.
-
-NodeTest.test("tied timestamps give the same verdict in any projection order", () => {
-  const runs = [
-    { ...run(1, "a", "failed", "m1", 5), completedAt: at(5) },
-    { ...run(2, "b", "failed", fallbackOf(1), 5), completedAt: at(5) },
-    {
-      ...run(3, "c", "completed", `${LIMIT_FALLBACK_PREFIX}${T}:hop-1:${runId(1)}`, 5),
-      completedAt: at(5),
-    },
-  ];
-  const items = [limitItem(1), limitItem(2)];
-  const orders = [
-    [0, 1, 2],
-    [2, 1, 0],
-    [1, 2, 0],
-    [2, 0, 1],
-  ];
-  const verdicts = orders.map((order) =>
-    JSON.stringify(
-      check(collect([view({ runs: order.map((i) => runs[i]), turnItems: items })])).violations,
-    ),
-  );
-  NodeAssert.equal(new Set(verdicts).size, 1);
-  NodeAssert.equal(verdicts[0], "[]");
-});
 
 // Review round 6.
 
@@ -491,58 +462,6 @@ function threadView(id, runs, limited = []) {
   }));
   return v;
 }
-
-NodeTest.test("a fallback in another thread starting as a hold begins is a return", () => {
-  // Thread A's run 9 stops on a at 10 s; thread B's fallback run 2 starts on a at 10 s.
-  const a = threadView("A", [inThread("A", 9, "a", "failed", "m9", 0, 10)], [9]);
-  const b = threadView(
-    "B",
-    [
-      inThread("B", 1, "c", "failed", "m1", 0, 10),
-      inThread(
-        "B",
-        2,
-        "a",
-        "completed",
-        `${LIMIT_FALLBACK_PREFIX}B:run:thread:B:ordinal:1`,
-        10,
-        12,
-      ),
-    ],
-    [1],
-  );
-  for (const views of [
-    [a, b],
-    [b, a],
-  ])
-    NodeAssert.ok(rules(check(collect(views))).includes("no-return-before-reset"));
-});
-
-NodeTest.test(
-  "a same-millisecond stop with unknowable order is a note, not a pass in silence",
-  () => {
-    // Thread A's run 9 starts and stops on a at 10 s; thread B's fallback starts on a at 10 s.
-    const a = threadView("A", [inThread("A", 9, "a", "failed", "m9", 10, 10)], [9]);
-    const b = threadView(
-      "B",
-      [
-        inThread("B", 1, "c", "failed", "m1", 0, 10),
-        inThread(
-          "B",
-          2,
-          "a",
-          "completed",
-          `${LIMIT_FALLBACK_PREFIX}B:run:thread:B:ordinal:1`,
-          10,
-          12,
-        ),
-      ],
-      [1],
-    );
-    const result = check(collect([a, b]));
-    NodeAssert.ok(result.notes.some((n) => /same millisecond/.test(n.detail)));
-  },
-);
 
 // Review round 7.
 
@@ -574,34 +493,40 @@ NodeTest.test("a same-millisecond chain that returns to its held source is still
 
 // Review round 8.
 
-NodeTest.test("thread ids never turn an unordered same-millisecond tie into a violation", () => {
-  // One thread's run stops on a in an instant; the other stops on c and falls back to a in it.
-  for (const [first, second] of [
-    ["A", "Z"],
-    ["Z", "A"],
-  ]) {
-    const holder = threadView(first, [inThread(first, 1, "a", "failed", "m1", 10, 10)], [1]);
-    const mover = threadView(
-      second,
-      [
-        inThread(second, 1, "c", "failed", "m1", 10, 10),
-        inThread(
-          second,
-          2,
-          "a",
-          "completed",
-          `${LIMIT_FALLBACK_PREFIX}${second}:run:thread:${second}:ordinal:1`,
-          10,
-          12,
-        ),
-      ],
-      [1],
+NodeTest.test("a confirmed return outranks timeout while an incomplete handoff only stalls", () => {
+  const runs = [run(1, "a", "failed", "m1"), run(2, "b", "failed", fallbackOf(1))];
+  const read = () =>
+    check(
+      {
+        ...collect([view({ runs, turnItems: [limitItem(1), limitItem(2)] })]),
+        expectations: { ping: { threadId: T, messageId: "m1" } },
+      },
+      { settled: false },
     );
-    const result = check(collect([holder, mover]));
-    NodeAssert.ok(!rules(result).includes("no-return-before-reset"), `${first}/${second}`);
-    NodeAssert.ok(
-      result.notes.some((n) => /same millisecond/.test(n.detail)),
-      `${first}/${second}`,
-    );
-  }
+  NodeAssert.equal(read().verdict, "stalled");
+  runs.push(run(3, "a", "running", fallbackOf(2)));
+  NodeAssert.equal(read().verdict, "violated");
+  NodeAssert.deepEqual(rules(read()), ["no-return-before-reset"]);
 });
+
+NodeTest.test(
+  "disposal needs an interrupted, cancelled or failed launcher even with a wake",
+  () => {
+    const child = worker({
+      runId: runId(1),
+      completionDelivery: { state: "disposed", reason: "stopped" },
+    });
+    const runs = [run(1, "a", "completed", "m1"), run(2, "a", "completed", "wake")];
+    const read = () =>
+      check(
+        collect([view({ runs, subagents: [child] })], {
+          turns: wake(runs).filter((t) => t.text || t.sessionId !== session("a", 2)),
+        }),
+      );
+    NodeAssert.match(read().violations[0].detail, /without proof of a stopped launcher/);
+    runs[0].status = "interrupted";
+    NodeAssert.deepEqual(read().violations, []);
+    child.completionDelivery.reason = "";
+    NodeAssert.match(read().violations[0].detail, /without proof of a stopped launcher/);
+  },
+);

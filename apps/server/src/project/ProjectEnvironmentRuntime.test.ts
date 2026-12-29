@@ -10,6 +10,7 @@ import {
   ThreadId,
   type Project,
 } from "@specweave-studio/contracts";
+import { symlinksSupported } from "@specweave-studio/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -19,8 +20,15 @@ import type {
   ProviderAdapterV2SessionRuntime,
   ProviderAdapterV2TurnInput,
 } from "../orchestration-v2/ProviderAdapter.ts";
-import type { ProjectEnvironmentProblem } from "./ProjectEnvironmentPaths.ts";
-import { makeEnvironmentRuntime } from "./ProjectEnvironmentRuntime.ts";
+import {
+  describeProjectEnvironmentProblem,
+  type ProjectEnvironmentProblem,
+} from "./ProjectEnvironmentPaths.ts";
+import { makeEnvironmentRuntime, originUrlOfGitConfig } from "./ProjectEnvironmentRuntime.ts";
+import { managedRepositoryFolder } from "./DeclaredRepositories.ts";
+import { resolveRunFolder } from "./ProjectRunFolder.ts";
+import * as ServerConfig from "../config.ts";
+import { writeWorktreeSet } from "../worktreeSet.ts";
 import { makeProviderFailure } from "../orchestration-v2/ProviderFailure.ts";
 import { buildCodexTurnStartParams } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { makeClaudeQueryOptions } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
@@ -77,11 +85,13 @@ it.layer(NodeServices.layer)("project folder runtime boundary", (it) => {
         ]) {
           const error = yield* operation.pipe(Effect.flip);
           assert.equal(error._tag, "ProviderAdapterTurnStartError");
+          const failureMessage = makeProviderFailure({ cause: error }).message;
           assert.include(
-            makeProviderFailure({ cause: error }).message,
-            "additional project folders under the current permissions",
+            failureMessage,
+            "needs Full access to use additional project folders, but this thread is set to Auto",
           );
-          assert.include(makeProviderFailure({ cause: error }).message, "Full access");
+          assert.include(failureMessage, "Full access");
+          assert.notInclude(failureMessage, "ACP");
         }
         assert.equal(providerCalls, 0);
       }),
@@ -133,7 +143,7 @@ it.layer(NodeServices.layer)("project folder runtime boundary", (it) => {
         assert.isUndefined(yield* directories("opencode", thread));
       }),
   );
-  it.effect("refuses a project folder that moved or went missing, naming it", () =>
+  it.effect("refuses a moved project folder, and a turn pointed at the missing one", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -168,11 +178,213 @@ it.layer(NodeServices.layer)("project folder runtime boundary", (it) => {
       assert.equal((moved.cause as { code: string }).code, "folder_changed");
       assert.include((moved.cause as Error).message, `now leads to ${elsewhere}`);
       yield* fs.remove(main);
+      // A root thread runs in the app folder by now; this turn still names the folder itself.
       const missing = yield* runtime.startTurn(input).pipe(Effect.flip);
       assert.equal((missing.cause as { code: string }).code, "folder_changed");
       assert.include((missing.cause as Error).message, main);
       assert.equal(providerCalls, 0);
     }),
+  );
+  it.effect("runs a root thread in the app folder while its project folder is missing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs
+        .makeTempDirectoryScoped({ prefix: "environment-root-missing-" })
+        .pipe(Effect.flatMap((folder) => fs.realPath(folder)));
+      const main = path.join(root, "studio-host");
+      const extra = path.join(root, "extra");
+      yield* fs.makeDirectory(path.join(extra, "service"), { recursive: true });
+      const project = {
+        id: ProjectId.make("project-1"),
+        workspaceRoot: main,
+        workspaceSettings: {
+          ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+          environment: {
+            additionalFolders: [extra, path.join(main, "docs")],
+            repositories: [
+              { id: "own", url: "https://github.com/synthetic/own", localPath: null },
+              { id: "main", url: "https://github.com/synthetic/main", localPath: main },
+              {
+                id: "service",
+                url: "https://github.com/synthetic/service",
+                localPath: path.join(extra, "service"),
+              },
+            ],
+          },
+        },
+      } as unknown as Project;
+      const received: ProviderAdapterV2TurnInput[] = [];
+      const bound: (readonly string[])[] = [];
+      const skipped: ProjectEnvironmentProblem[] = [];
+      const wrap = yield* makeEnvironmentRuntime;
+      const runtime = wrap(
+        {
+          driver: ProviderDriverKind.make("codex"),
+          bindProjectFolders: (value: ProviderAdapterV2TurnInput) =>
+            Effect.sync(() => {
+              bound.push(value.projectAdditionalDirectories ?? []);
+              return value.providerThread;
+            }),
+          startTurn: (value: ProviderAdapterV2TurnInput) =>
+            Effect.sync(() => {
+              received.push(value);
+            }),
+        } as unknown as ProviderAdapterV2SessionRuntime,
+        () => Effect.succeed(Option.some(project)),
+        (_turn, problems) =>
+          Effect.sync(() => {
+            skipped.push(...problems);
+          }),
+      );
+      const input = Effect.promise(() => resolveRunFolder(path.join(root, "data"), project)).pipe(
+        Effect.map((folder) => ({
+          ...turn(),
+          runtimePolicy: { ...turn().runtimePolicy, ...folder },
+        })),
+      );
+      const away = yield* input;
+      assert.notEqual(away.runtimePolicy.cwd, main);
+      yield* runtime.bindProjectFolders!(away);
+      yield* runtime.startTurn(away);
+      // Only the approval saved outside the project folder: neither the missing folder nor
+      // the app folder is granted.
+      assert.deepEqual(bound, [[extra]]);
+      assert.deepEqual(received[0]?.projectAdditionalDirectories, [extra]);
+      // Entries inside the missing folder are named where they are saved, the app's own place
+      // for a repository included, never looked for in the app folder.
+      assert.deepEqual(
+        skipped.map((problem) => [problem.path, problem.reason]),
+        [
+          [path.join(main, "docs"), "missing"],
+          [path.join(main, ".studio-repositories", "own"), "missing"],
+          [main, "missing"],
+        ],
+      );
+      for (const problem of skipped)
+        assert.notInclude(describeProjectEnvironmentProblem(problem), "Update or remove");
+      assert.isFalse(yield* fs.exists(main));
+      // Back again: the next turn runs in the project folder with its own approvals.
+      yield* fs.makeDirectory(path.join(main, "docs"), { recursive: true });
+      const back = yield* input;
+      assert.equal(back.runtimePolicy.cwd, main);
+      yield* runtime.startTurn(back);
+      assert.deepEqual(received[1]?.projectAdditionalDirectories, [extra, path.join(main, "docs")]);
+      assert.equal(skipped.length, 3);
+    }),
+  );
+  it.effect.skipIf(!symlinksSupported)(
+    "starts a worktree thread whose project folder is a dead link, granting nothing of it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs
+          .makeTempDirectoryScoped({ prefix: "environment-worktree-root-gone-" })
+          .pipe(Effect.flatMap((folder) => fs.realPath(folder)));
+        const target = path.join(root, "drive", "studio-host");
+        const main = path.join(root, "studio-host");
+        const worktree = path.join(root, "worktrees", "one");
+        yield* fs.symlink(target, main);
+        yield* fs.makeDirectory(worktree, { recursive: true });
+        // Approvals are saved by real path, so this one names the link's target.
+        const saved = {
+          additionalFolders: [],
+          repositories: [
+            {
+              id: "service",
+              url: "https://github.com/synthetic/service",
+              localPath: path.join(target, "service"),
+            },
+          ],
+        };
+        let environment: object = saved;
+        const received: ProviderAdapterV2TurnInput[] = [];
+        const skipped: ProjectEnvironmentProblem[] = [];
+        const wrap = yield* makeEnvironmentRuntime;
+        const runtime = wrap(
+          {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            startTurn: (value: ProviderAdapterV2TurnInput) =>
+              Effect.sync(() => {
+                received.push(value);
+              }),
+          } as unknown as ProviderAdapterV2SessionRuntime,
+          () =>
+            Effect.succeed(
+              Option.some({
+                id: ProjectId.make("project-1"),
+                workspaceRoot: main,
+                workspaceSettings: { ...DEFAULT_PROJECT_WORKSPACE_SETTINGS, environment },
+              } as unknown as Project),
+            ),
+          (_turn, problems) =>
+            Effect.sync(() => {
+              skipped.push(...problems);
+            }),
+        );
+        const input = { ...turn(), runtimePolicy: { ...turn().runtimePolicy, cwd: worktree } };
+        yield* runtime.startTurn(input);
+        assert.equal(received[0]?.runtimePolicy.cwd, worktree);
+        assert.deepEqual(received[0]?.projectAdditionalDirectories, []);
+        assert.deepEqual(
+          skipped.map((problem) => [problem.path, problem.reason]),
+          [[path.join(target, "service"), "missing"]],
+        );
+        // With nothing saved, a folder of several worktrees reads the project folder too.
+        environment = { additionalFolders: [], repositories: [] };
+        yield* writeWorktreeSet(worktree, [{ repository: main, relativePath: "" }]);
+        yield* runtime.startTurn(input);
+        assert.deepEqual(received[1]?.projectAdditionalDirectories, []);
+        assert.equal(yield* fs.readLink(main), target);
+        assert.isFalse(yield* fs.exists(path.join(root, "drive")));
+      }),
+  );
+  it.effect.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "names a project folder the app cannot read instead of calling it missing",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs
+          .makeTempDirectoryScoped({ prefix: "environment-root-unreadable-" })
+          .pipe(Effect.flatMap((folder) => fs.realPath(folder)));
+        const locked = path.join(root, "locked");
+        const main = path.join(locked, "studio-host");
+        const extra = path.join(root, "extra");
+        yield* fs.makeDirectory(main, { recursive: true });
+        yield* fs.makeDirectory(extra);
+        let calls = 0;
+        const wrap = yield* makeEnvironmentRuntime;
+        const runtime = wrap(
+          {
+            driver: ProviderDriverKind.make("codex"),
+            startTurn: () => Effect.sync(() => calls++),
+          } as unknown as ProviderAdapterV2SessionRuntime,
+          () =>
+            Effect.succeed(
+              Option.some({
+                id: ProjectId.make("project-1"),
+                workspaceRoot: main,
+                workspaceSettings: {
+                  ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+                  environment: { additionalFolders: [extra], repositories: [] },
+                },
+              } as unknown as Project),
+            ),
+        );
+        const refused = yield* Effect.acquireUseRelease(
+          fs.chmod(locked, 0o000),
+          () =>
+            runtime
+              .startTurn({ ...turn(), runtimePolicy: { ...turn().runtimePolicy, cwd: main } })
+              .pipe(Effect.flip),
+          () => fs.chmod(locked, 0o700).pipe(Effect.orDie),
+        );
+        assert.include((refused.cause as Error).message, `cannot read the project folder ${main}`);
+        assert.include((refused.cause as Error).message, "EACCES");
+        assert.equal(calls, 0);
+      }),
   );
   it.effect(
     "passes canonical approvals to both supported drivers and reflects removed approvals next turn",
@@ -243,7 +455,7 @@ it.layer(NodeServices.layer)("project folder runtime boundary", (it) => {
       }),
   );
   it.effect(
-    "allows the Percy ACP coordinator's approved folders only with effective Full access",
+    "allows the Persi ACP coordinator's approved folders only with effective Full access",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -333,6 +545,125 @@ it.layer(NodeServices.layer)("project folder runtime boundary", (it) => {
         assert.deepEqual(skips, [
           [{ kind: "folder", path: second, reason: "moved", resolvedPath: first }],
         ]);
+      }),
+  );
+  it.effect(
+    "allows Antigravity under full access and explains exact missing permissions when restricted",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs
+          .makeTempDirectoryScoped({ prefix: "persi-antigravity-folders-" })
+          .pipe(Effect.flatMap((folder) => fs.realPath(folder)));
+        const main = path.join(root, "persi");
+        const extra = path.join(root, "approved");
+        yield* fs.makeDirectory(main);
+        yield* fs.makeDirectory(extra);
+        const project = {
+          id: ProjectId.make("p"),
+          workspaceRoot: main,
+          workspaceSettings: {
+            ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+            environment: { additionalFolders: [extra], repositories: [] },
+          },
+        } as unknown as Project;
+        const received: ProviderAdapterV2TurnInput[] = [];
+        const bound: (readonly string[])[] = [];
+        const wrap = yield* makeEnvironmentRuntime;
+        const runtime = wrap(
+          {
+            driver: ProviderDriverKind.make("antigravity"),
+            bindProjectFolders: (value: ProviderAdapterV2TurnInput) =>
+              Effect.sync(() => {
+                bound.push(value.projectAdditionalDirectories ?? []);
+                return value.providerThread;
+              }),
+            startTurn: (value: ProviderAdapterV2TurnInput) =>
+              Effect.sync(() => {
+                received.push(value);
+              }),
+          } as unknown as ProviderAdapterV2SessionRuntime,
+          () => Effect.succeed(Option.some(project)),
+        );
+        const input = {
+          ...turn(),
+          runtimePolicy: {
+            ...turn().runtimePolicy,
+            cwd: main,
+            runtimeMode: "full-access" as const,
+            interactionMode: "default" as const,
+          },
+        };
+        yield* runtime.bindProjectFolders!({ ...input, projectAdditionalDirectories: [root] });
+        const refused = yield* runtime.bindProjectFolders!({
+          ...input,
+          runtimePolicy: { ...input.runtimePolicy, runtimeMode: "approval-required" },
+        }).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(refused));
+        assert.deepEqual(bound, [[extra]]);
+        yield* runtime.startTurn(input);
+        yield* runtime.startTurn({
+          ...input,
+          runtimePolicy: {
+            ...input.runtimePolicy,
+            approvalPolicy: "never",
+            sandboxPolicy: { type: "dangerFullAccess" },
+          },
+        });
+        assert.equal(received.length, 2);
+        assert.deepEqual(received[0]?.projectAdditionalDirectories, [extra]);
+        assert.include(received[0]!.message.text, JSON.stringify([extra]));
+        assert.isTrue(received[0]!.message.text.endsWith("\n\nuser"));
+
+        const supervisedError = yield* runtime
+          .startTurn({
+            ...input,
+            runtimePolicy: { ...input.runtimePolicy, runtimeMode: "approval-required" },
+          })
+          .pipe(Effect.flip);
+        assert.equal(supervisedError._tag, "ProviderAdapterTurnStartError");
+        assert.equal((supervisedError.cause as { code: string }).code, "unsupported_provider");
+        assert.include(
+          (supervisedError.cause as { detail?: string }).detail ?? "",
+          "Antigravity needs Full access",
+        );
+        assert.include(
+          (supervisedError.cause as { detail?: string }).detail ?? "",
+          "set to Supervised",
+        );
+        assert.notInclude((supervisedError.cause as { detail?: string }).detail ?? "", "ACP");
+
+        const planError = yield* runtime
+          .startTurn({
+            ...input,
+            runtimePolicy: { ...input.runtimePolicy, interactionMode: "plan" },
+          })
+          .pipe(Effect.flip);
+        assert.include(
+          (planError.cause as { detail?: string }).detail ?? "",
+          "while Plan mode is on",
+        );
+
+        const overrideError = yield* runtime
+          .startTurn({
+            ...input,
+            runtimePolicy: {
+              ...input.runtimePolicy,
+              approvalPolicy: "on-request",
+              sandboxPolicy: { type: "readOnly" },
+            },
+          })
+          .pipe(Effect.flip);
+        assert.include(
+          (overrideError.cause as { detail?: string }).detail ?? "",
+          "approval override is set to Ask on request",
+        );
+        assert.include(
+          (overrideError.cause as { detail?: string }).detail ?? "",
+          "sandbox override is set to Read only",
+        );
+        assert.equal(received.length, 2);
       }),
   );
   it.effect(
@@ -461,6 +792,354 @@ it.layer(NodeServices.layer)("project folder runtime boundary", (it) => {
         assert.equal(seen.length, 1);
       }),
   );
+  it.effect(
+    "keeps a project attached through a linked parent running after its thread gains a repository",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs
+          .makeTempDirectoryScoped({ prefix: "environment-linked-parent-" })
+          .pipe(Effect.flatMap((folder) => fs.realPath(folder)));
+        // The project was attached as home/project, and home has always been a link.
+        const real = path.join(root, "disk", "project");
+        yield* fs.makeDirectory(real, { recursive: true });
+        yield* fs.symlink(path.join(root, "disk"), path.join(root, "home"));
+        const attached = path.join(root, "home", "project");
+        const threadFolder = path.join(root, "threads", "one");
+        yield* fs.makeDirectory(threadFolder, { recursive: true });
+        const project = {
+          id: ProjectId.make("p"),
+          workspaceRoot: attached,
+          workspaceSettings: DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+        } as unknown as Project;
+        const received: ProviderAdapterV2TurnInput[] = [];
+        const wrap = yield* makeEnvironmentRuntime;
+        const runtime = wrap(
+          {
+            driver: ProviderDriverKind.make("codex"),
+            startTurn: (input: ProviderAdapterV2TurnInput) =>
+              Effect.sync(() => {
+                received.push(input);
+              }),
+          } as unknown as ProviderAdapterV2SessionRuntime,
+          () => Effect.succeed(Option.some(project)),
+        );
+        const input = { ...turn(), runtimePolicy: { ...turn().runtimePolicy, cwd: threadFolder } };
+        yield* runtime.startTurn(input);
+        assert.equal(received[0]?.projectAdditionalDirectories, undefined);
+        // Adding a repository writes the thread folder's manifest, which turns the check on.
+        yield* writeWorktreeSet(threadFolder, [{ repository: attached, relativePath: "" }]);
+        yield* runtime.startTurn(input);
+        assert.deepEqual(received[1]?.projectAdditionalDirectories, [real]);
+      }),
+  );
+
+  it.effect(
+    "keeps a chat that left a project in that project's folders, never in every chat's",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs
+          .makeTempDirectoryScoped({ prefix: "environment-left-project-" })
+          .pipe(Effect.flatMap((folder) => fs.realPath(folder)));
+        const main = path.join(root, "main");
+        const extra = path.join(root, "extra");
+        const later = path.join(root, "later");
+        const scratch = path.join(root, "scratch");
+        for (const folder of [main, extra, later, scratch]) yield* fs.makeDirectory(folder);
+        const project = (id: string, workspaceRoot: string, additionalFolders: string[]) =>
+          ({
+            id: ProjectId.make(id),
+            workspaceRoot,
+            deletedAt: null,
+            workspaceSettings: {
+              ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+              environment: { additionalFolders, repositories: [] },
+            },
+          }) as unknown as Project;
+        const projects = new Map([
+          ["old", project("old", main, [extra])],
+          ["chats", project("chats", scratch, [])],
+        ]);
+        const received: ProviderAdapterV2TurnInput[] = [];
+        const wrap = yield* makeEnvironmentRuntime;
+        const runtime = wrap(
+          {
+            driver: ProviderDriverKind.make("codex"),
+            startTurn: (input: ProviderAdapterV2TurnInput) =>
+              Effect.sync(() => {
+                received.push(input);
+              }),
+          } as unknown as ProviderAdapterV2SessionRuntime,
+          (id) => Effect.succeed(Option.fromNullishOr(projects.get(id))),
+        );
+        const input = {
+          ...turn(),
+          appThread: {
+            projectId: ProjectId.make("chats"),
+            leftProject: {
+              projectId: ProjectId.make("old"),
+              pinnedFolder: main,
+              additionalFolders: [extra],
+              repositoryIds: [],
+            },
+          },
+          runtimePolicy: { ...turn().runtimePolicy, cwd: main },
+        } as unknown as ProviderAdapterV2TurnInput;
+        yield* runtime.startTurn(input);
+        assert.deepEqual(received[0]?.projectAdditionalDirectories, [extra]);
+        // A folder the project gains later is the project's alone.
+        projects.set("old", project("old", main, [extra, later]));
+        yield* runtime.startTurn(input);
+        assert.deepEqual(received[1]?.projectAdditionalDirectories, [extra]);
+        projects.delete("old");
+        yield* runtime.startTurn(input);
+        assert.isUndefined(received[2]?.projectAdditionalDirectories);
+      }),
+  );
+
+  it.effect("follows a linked project folder with approvals only on a saved repository", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs
+        .makeTempDirectoryScoped({ prefix: "environment-linked-saved-" })
+        .pipe(Effect.flatMap((folder) => fs.realPath(folder)));
+      const real = path.join(root, "disk", "project");
+      const clone = path.join(real, "service");
+      yield* fs.makeDirectory(path.join(clone, ".git"), { recursive: true });
+      const origin = (url: string) =>
+        fs.writeFileString(
+          path.join(clone, ".git", "config"),
+          `[core]\n\tbare = false\n[remote "origin"]\n\turl = ${url}\n`,
+        );
+      yield* origin("git@github.com:synthetic/service.git");
+      yield* fs.symlink(path.join(root, "disk"), path.join(root, "home"));
+      const attached = path.join(root, "home", "project");
+      const saved = (localPath: string) =>
+        ({
+          id: ProjectId.make("p"),
+          workspaceRoot: attached,
+          workspaceSettings: {
+            ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+            environment: {
+              additionalFolders: [],
+              repositories: [
+                { id: "service", url: "https://github.com/synthetic/service", localPath },
+              ],
+            },
+          },
+        }) as unknown as Project;
+      let project = saved(path.join(attached, "service"));
+      const received: ProviderAdapterV2TurnInput[] = [];
+      const wrap = yield* makeEnvironmentRuntime;
+      const runtime = wrap(
+        {
+          driver: ProviderDriverKind.make("codex"),
+          startTurn: (input: ProviderAdapterV2TurnInput) =>
+            Effect.sync(() => {
+              received.push(input);
+            }),
+        } as unknown as ProviderAdapterV2SessionRuntime,
+        () => Effect.succeed(Option.some(project)),
+      );
+      const input = { ...turn(), runtimePolicy: { ...turn().runtimePolicy, cwd: attached } };
+      // The saved repository is really inside where the folder leads: the turn runs there,
+      // and nothing beyond the folder itself is granted.
+      yield* runtime.startTurn(input);
+      assert.deepEqual(received[0]?.projectAdditionalDirectories, [real]);
+      // Another repository at that place vouches for nothing.
+      yield* origin("https://github.com/synthetic/other");
+      const other = yield* runtime.startTurn(input).pipe(Effect.flip);
+      assert.equal((other.cause as { code: string }).code, "folder_changed");
+      // Nor does a saved repository kept outside the project folder.
+      yield* origin("https://github.com/synthetic/service");
+      project = saved(path.join(root, "disk", "elsewhere"));
+      const outside = yield* runtime.startTurn(input).pipe(Effect.flip);
+      assert.equal((outside.cause as { code: string }).code, "folder_changed");
+      assert.equal(received.length, 1);
+      // A checkout whose `.git` is a link to another repository's vouches for nothing.
+      project = saved(path.join(attached, "service"));
+      const donor = path.join(root, "disk", "donor");
+      yield* fs.rename(path.join(clone, ".git"), donor);
+      yield* fs.symlink(donor, path.join(clone, ".git"));
+      const linked = yield* runtime.startTurn(input).pipe(Effect.flip);
+      assert.equal((linked.cause as { code: string }).code, "folder_changed");
+      // A saved repository with no folder of its own is looked for at the app's place for it.
+      project = saved(null as never);
+      const unset = yield* runtime.startTurn(input).pipe(Effect.flip);
+      assert.equal((unset.cause as { code: string }).code, "folder_changed");
+      const kept = path.join(real, ".studio-repositories", "service", ".git");
+      yield* fs.makeDirectory(kept, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(kept, "config"),
+        '[Remote "origin"]\n\tURL = "https://github.com/synthetic/service.git" ; ours\n',
+      );
+      yield* runtime.startTurn(input);
+      assert.equal(received.length, 2);
+    }),
+  );
+
+  it.effect("never follows a linked project folder into a folder the app protects", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs
+        .makeTempDirectoryScoped({ prefix: "environment-linked-protected-" })
+        .pipe(Effect.flatMap((folder) => fs.realPath(folder)));
+      // The registered folder was replaced by a link to the top of the disk.
+      const attached = path.join(root, "project");
+      yield* fs.symlink(path.parse(root).root, attached);
+      const threadFolder = path.join(root, "threads", "one");
+      yield* fs.makeDirectory(threadFolder, { recursive: true });
+      yield* writeWorktreeSet(threadFolder, [{ repository: attached, relativePath: "" }]);
+      const received: ProviderAdapterV2TurnInput[] = [];
+      const wrap = yield* makeEnvironmentRuntime;
+      const runtime = wrap(
+        {
+          driver: ProviderDriverKind.make("codex"),
+          startTurn: (input: ProviderAdapterV2TurnInput) =>
+            Effect.sync(() => {
+              received.push(input);
+            }),
+        } as unknown as ProviderAdapterV2SessionRuntime,
+        () =>
+          Effect.succeed(
+            Option.some({
+              id: ProjectId.make("p"),
+              workspaceRoot: attached,
+              workspaceSettings: DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+            } as unknown as Project),
+          ),
+      );
+      const refused = yield* runtime
+        .startTurn({ ...turn(), runtimePolicy: { ...turn().runtimePolicy, cwd: threadFolder } })
+        .pipe(Effect.flip);
+      assert.equal((refused.cause as { code: string }).code, "folder_changed");
+      assert.equal(received.length, 0);
+    }),
+  );
+
+  it("reads a clone's origin as Git writes it", () => {
+    assert.equal(
+      originUrlOfGitConfig('[core]\n\tbare = false\n[remote "origin"]\n\turl = git@host:a/b.git\n'),
+      "git@host:a/b.git",
+    );
+    assert.equal(
+      originUrlOfGitConfig('[REMOTE "origin"]\n  Url = "https://host/a/b" # note\n'),
+      "https://host/a/b",
+    );
+    assert.equal(
+      originUrlOfGitConfig('[remote "origin"]\n\turl = https://host/a/b ; note\n'),
+      "https://host/a/b",
+    );
+    // Subsection names keep their case, and another remote is not the origin.
+    assert.equal(originUrlOfGitConfig('[remote "Origin"]\n\turl = https://host/a/b\n'), null);
+    assert.equal(originUrlOfGitConfig('[remote "fork"]\n\turl = https://host/a/b\n'), null);
+  });
+
+  it.effect("lets a worktree of the app's own clone commit into that clone", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs
+        .makeTempDirectoryScoped({ prefix: "environment-managed-clone-" })
+        .pipe(Effect.flatMap((folder) => fs.realPath(folder)));
+      const main = path.join(root, "main");
+      const baseDir = path.join(root, "data");
+      const managed = managedRepositoryFolder(baseDir, "p", {
+        key: "github.com/synthetic/app",
+        name: "synthetic/app",
+        path: "repositories/synthetic/app",
+      });
+      const threadFolder = path.join(root, "threads", "one");
+      // Another project's clone, and a link out of this project's clones: neither is opened.
+      const theirs = managedRepositoryFolder(baseDir, "q", {
+        key: "github.com/synthetic/app",
+        name: "synthetic/app",
+        path: "repositories/synthetic/app",
+      });
+      const link = managedRepositoryFolder(baseDir, "p", {
+        key: "github.com/synthetic/link",
+        name: "synthetic/link",
+        path: "link",
+      });
+      yield* fs.makeDirectory(main);
+      yield* fs.makeDirectory(managed, { recursive: true });
+      yield* fs.makeDirectory(theirs, { recursive: true });
+      yield* fs.makeDirectory(path.join(root, "unrelated"));
+      yield* fs.makeDirectory(path.dirname(link), { recursive: true });
+      yield* fs.symlink(path.join(root, "unrelated"), link);
+      yield* fs.makeDirectory(threadFolder, { recursive: true });
+      yield* writeWorktreeSet(threadFolder, [
+        { repository: main, relativePath: "" },
+        { repository: managed, relativePath: "app" },
+        { repository: theirs, relativePath: "theirs" },
+        { repository: link, relativePath: "link" },
+        { repository: path.join(root, "unrelated"), relativePath: "unrelated" },
+      ]);
+      const project = {
+        id: ProjectId.make("p"),
+        workspaceRoot: main,
+        workspaceSettings: DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+      } as unknown as Project;
+      const received: ProviderAdapterV2TurnInput[] = [];
+      const wrap = yield* makeEnvironmentRuntime.pipe(
+        Effect.provideService(ServerConfig.ServerConfig, { baseDir } as never),
+      );
+      const runtime = wrap(
+        {
+          driver: ProviderDriverKind.make("codex"),
+          startTurn: (input: ProviderAdapterV2TurnInput) =>
+            Effect.sync(() => {
+              received.push(input);
+            }),
+        } as unknown as ProviderAdapterV2SessionRuntime,
+        () => Effect.succeed(Option.some(project)),
+      );
+      yield* runtime.startTurn({
+        ...turn(),
+        runtimePolicy: { ...turn().runtimePolicy, cwd: threadFolder },
+      });
+      assert.deepEqual(received[0]?.projectAdditionalDirectories, [main, managed]);
+      // A single worktree of the clone (a launch naming one repository) has no manifest:
+      // its `.git` file names the clone.
+      const single = path.join(root, "threads", "two");
+      yield* fs.makeDirectory(single, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(single, ".git"),
+        `gitdir: ${path.join(managed, ".git", "worktrees", "two")}\n`,
+      );
+      yield* runtime.startTurn({
+        ...turn(),
+        runtimePolicy: { ...turn().runtimePolicy, cwd: single },
+      });
+      assert.deepEqual(received[1]?.projectAdditionalDirectories, [main, managed]);
+      // A relative pointer (`worktree.useRelativePaths`) names the same clone.
+      yield* fs.writeFileString(
+        path.join(single, ".git"),
+        `gitdir: ${path.relative(single, path.join(managed, ".git", "worktrees", "two"))}\n`,
+      );
+      yield* runtime.startTurn({
+        ...turn(),
+        runtimePolicy: { ...turn().runtimePolicy, cwd: single },
+      });
+      assert.deepEqual(received[2]?.projectAdditionalDirectories, [main, managed]);
+      // A worktree of any other checkout runs as it did.
+      yield* fs.writeFileString(
+        path.join(single, ".git"),
+        `gitdir: ${path.join(theirs, ".git", "worktrees", "two")}\n`,
+      );
+      yield* runtime.startTurn({
+        ...turn(),
+        runtimePolicy: { ...turn().runtimePolicy, cwd: single },
+      });
+      assert.equal(received[3]?.projectAdditionalDirectories, undefined);
+    }),
+  );
+
   it.effect("rejects a replaced primary folder before passing any grant to an adapter", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

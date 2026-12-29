@@ -27,7 +27,6 @@ import * as MachineHandoff from "../MachineHandoff.ts";
 import {
   AGENT_COPY_SELECTION,
   type AgentCopyReceiveInput,
-  listRebuildableFolders,
   receiveAgentCopy,
   runAgentCopy,
 } from "./agentCopy.ts";
@@ -65,7 +64,11 @@ interface World {
   readonly source: Array<string>;
   readonly destination: Array<string>;
   readonly link: Array<{ readonly step: string; readonly options?: unknown }>;
-  started?: { readonly targetFolder: string; readonly selection: ReadonlyArray<string> };
+  started?: {
+    readonly targetFolder: string;
+    readonly selection: ReadonlyArray<string>;
+    readonly untrustedCheckout?: boolean;
+  };
   /** What each approval named. */
   readonly approvals: Array<unknown>;
 }
@@ -90,6 +93,8 @@ const setup = (options: {
   readonly homeDir?: string;
   /** The other machine says it keeps its coordinator when it joins; absent, it does. */
   readonly equalPeer?: boolean;
+  /** The source project does not trust its checkout's agent settings. */
+  readonly untrustedSource?: boolean;
 }) => {
   const world: World = { source: [], destination: [], link: [], approvals: [] };
   let state: FolderCopyStatus["state"] = "planned";
@@ -116,6 +121,7 @@ const setup = (options: {
         title: "Widgets",
         mode: "copy-only",
         status: { ...sourceStatus(true), operationId: input.operationId },
+        ...(options.untrustedSource ? { untrustedCheckout: true } : {}),
       } as FolderCopyOffer);
     },
     copySourceStatus: (input) => {
@@ -180,7 +186,13 @@ const setup = (options: {
   const destination = Layer.mock(MachineHandoff.MachineHandoff)({
     copyStart: (input) => {
       world.destination.push("start");
-      world.started = { targetFolder: input.targetFolder, selection: input.selection ?? [] };
+      world.started = {
+        targetFolder: input.targetFolder,
+        selection: input.selection ?? [],
+        ...(input.untrustedCheckout === undefined
+          ? {}
+          : { untrustedCheckout: input.untrustedCheckout }),
+      };
       target = input.targetFolder;
       return Effect.succeed(status(input.operationId, target));
     },
@@ -272,7 +284,7 @@ const setup = (options: {
       ? Effect.fail(
           new OrchestratorMcpFailure({
             code: "machine_unsupported",
-            message: "M1 needs a newer SpecWithCode for this.",
+            message: "M1 needs a newer Persi for this.",
           }),
         )
       : receiveAgentCopy(args, { environmentId: SOURCE }).pipe(
@@ -351,6 +363,18 @@ describe("agent folder copy", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live("carries an untrusted source's mark to the copy there, and nothing otherwise", () =>
+    Effect.gen(function* () {
+      const root = yield* plainFolder;
+      const untrusted = setup({ workspaceRoot: root, untrustedSource: true });
+      yield* untrusted.run(NodePath.join(yield* tempFolder, "widgets"));
+      expect(untrusted.world.started?.untrustedCheckout).toBe(true);
+      const trusted = setup({ workspaceRoot: root });
+      yield* trusted.run(NodePath.join(yield* tempFolder, "widgets"));
+      expect(trusted.world.started && "untrustedCheckout" in trusted.world.started).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
   it.live("approves only the preview it checked was clean", () =>
     Effect.gen(function* () {
       const there = NodePath.join(yield* tempFolder, "widgets");
@@ -372,7 +396,7 @@ describe("agent folder copy", () => {
       expect(result.projectId).toBe(copyId);
       expect(result.linked).toBe(false);
       expect(result).toMatchObject({
-        linkProblem: expect.stringContaining("Update SpecWithCode on"),
+        linkProblem: expect.stringContaining("Update Persi on"),
       });
       expect(world.link).toEqual([]);
     }).pipe(Effect.scoped),
@@ -471,12 +495,12 @@ describe("agent folder copy", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("tells the agent to update SpecWithCode on a machine without the receiving step", () =>
+  it.live("tells the agent to update Persi on a machine without the receiving step", () =>
     Effect.gen(function* () {
       const { world, run } = setup({ workspaceRoot: yield* plainFolder, olderDestination: true });
       const error = yield* Effect.flip(run("~/widgets"));
       expect(error.code).toBe("machine_unsupported");
-      expect(error.message).toContain("Update SpecWithCode on M1");
+      expect(error.message).toContain("Update Persi on M1");
       expect(error.message).toContain("nothing was copied");
       expect(world.source).toEqual([]);
     }).pipe(Effect.scoped),
@@ -641,17 +665,5 @@ describe("agent folder copy", () => {
           "lanRetire",
         );
       }).pipe(Effect.scoped),
-  );
-
-  it.live("names rebuildable folders as the scan collapses them, skipping repositories", () =>
-    Effect.gen(function* () {
-      const root = yield* plainFolder;
-      expect(yield* Effect.promise(() => listRebuildableFolders(root))).toEqual([
-        "dist",
-        "node_modules",
-        "src/out",
-        "tools/bin",
-      ]);
-    }).pipe(Effect.scoped),
   );
 });

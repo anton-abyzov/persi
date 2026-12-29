@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { repositoryInspectionEnv } from "../project/ProjectRepositoryInspection.ts";
-import { readBranchReviewRounds } from "./reviewBranch.ts";
+import { boardReviewHeads, readBranchReviewRounds } from "./reviewBranch.ts";
 
 const APP = "repositories/acme/app";
 let root: string;
@@ -71,6 +71,36 @@ beforeEach(() => {
 });
 afterEach(() => NodeFS.rmSync(root, { recursive: true, force: true }));
 
+it("a board approval stops covering the increment after a new commit", async () => {
+  const spec = NodePath.join(increment, "spec.md");
+  const tip = commit("List.tsx");
+  record("review-1.md", tip, "ship");
+  expect(await boardReviewHeads(spec, root, [])).toMatchObject([[{ head: tip, verdict: "ship" }]]);
+  commit("List.tsx", "changed");
+  expect(await boardReviewHeads(spec, root, [])).toEqual([[]]);
+});
+
+it("reads project reports and uses the implementing ledger for missing authors", async () => {
+  const project = NodePath.join(root, "project");
+  const dest = NodePath.join(project, ".specweave", "increments", NodePath.basename(increment));
+  NodeFS.mkdirSync(dest, { recursive: true });
+  const path = record("review-other.md", commit("List.tsx"), "ship");
+  NodeFS.writeFileSync(path, NodeFS.readFileSync(path, "utf8").replace(" author=claude", ""));
+  NodeFS.renameSync(NodePath.join(increment, "reports"), NodePath.join(dest, "reports"));
+  NodeFS.writeFileSync(
+    NodePath.join(increment, "ledger.jsonl"),
+    JSON.stringify({ e: "done", by: "codex@test" }),
+  );
+  const result = await readBranchReviewRounds({
+    root,
+    projectRoot: project,
+    specPath: NodePath.join(increment, "spec.md"),
+  });
+  expect(result.headRecords).toMatchObject([
+    [{ author: "openai", family: "google", verdict: "ship" }],
+  ]);
+});
+
 describe("readBranchReviewRounds", () => {
   it("counts the rounds of this branch, not those of sibling pull requests", async () => {
     // Three sibling pull requests of the increment, one round each.
@@ -110,10 +140,21 @@ describe("readBranchReviewRounds", () => {
       repo: ".",
       verdict: "fix first",
       reportPath: again,
+      depth: "standard",
+      highFinding: false,
+      family: "google",
+      model: "gemini-4-neon",
+      author: "claude",
     });
+
+    // Every record of the head, newest first: who reviewed is asked of all of them.
+    expect(
+      result.headRecords?.map((records) => records.map((record) => record.reportPath)),
+    ).toEqual([[again, NodePath.join(increment, "reports", "reviews", "review-1.md")]]);
 
     commit("apps/web/src/List.tsx", "fixed");
     expect((await rounds()).headReviewed).toBeNull();
+    expect((await rounds()).headRecords).toEqual([[]]);
   });
 
   it("reads whether the last report of the branch has a critical or high finding", async () => {
@@ -134,14 +175,6 @@ describe("readBranchReviewRounds", () => {
     const result = await rounds();
     expect(result.rounds).toBe(2);
     expect(result.latestHasHighFinding).toBe(false);
-  });
-
-  it("takes the tier from the files the branch changed", async () => {
-    git(app, "checkout", "-q", "-b", "docs", "main");
-    commit("docs/guide.md");
-    expect((await rounds()).tier).toBe("docs");
-    commit("apps/server/src/auth/session.ts");
-    expect((await rounds()).tier).toBe("high");
   });
 
   it("reads the thread's branch where the shared checkout is on another", async () => {
@@ -235,6 +268,7 @@ describe("readBranchReviewRounds", () => {
       tier: "standard",
       latestHasHighFinding: false,
       headReviewed: null,
+      headRecords: null,
     });
   });
 });

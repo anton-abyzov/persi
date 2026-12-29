@@ -1,3 +1,4 @@
+import { currentCliName } from "./cli/cliName.ts";
 import { shellQuote } from "./cli/shellLauncher.ts";
 import {
   teamRulesMachineLinkRefusal,
@@ -8,6 +9,7 @@ import { readMachineTeamRules } from "./teamRules/TeamRules.ts";
 import * as NodeFSP from "node:fs/promises";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - a random temp name keeps two writers from sharing one file.
 import * as NodeCrypto from "node:crypto";
+import * as DateTime from "effect/DateTime";
 import {
   AuthAccessWriteScope,
   AuthSessionId,
@@ -25,8 +27,10 @@ import {
   reachFleetMachine,
   toFleetLink,
 } from "./fleet/fleetTransport.ts";
+import { removeFleetWorkFallback } from "./fleet/fleetWorkFallback.ts";
 import { join } from "./nodePath.ts";
 import {
+  FLEET_WORK_FALLBACK_FILE,
   FLEET_CONFIG_FILE,
   type FleetFetch,
   FleetError,
@@ -41,6 +45,7 @@ import {
   sessionIdOfToken,
   workerClientName,
 } from "./fleet/workerGrantMint.ts";
+import { notePersonalRemoval } from "./project/personalRemovalNotes.ts";
 
 /**
  * A machine's invitation to join a fleet, made by `fleet invite` on that
@@ -105,7 +110,7 @@ export class FleetJoinError extends Error {
           "wrong-coordinator":
             "This line was made for a different main machine, so it no longer works. On that machine choose Join one of your machines again, paste this machine's environment ID (Settings > Machines) as the main machine environment ID, and add the new line here.",
           "coordinator-unknown":
-            "Start SpecWithCode on this machine first: adding this machine needs its environment ID.",
+            "Start Persi on this machine first: adding this machine needs its environment ID.",
           "own-machine":
             "This line came from this machine, so there is nothing to add here. On the machine you want to add, choose Join one of your machines in Settings > Machines, then paste its line here.",
         }[kind],
@@ -238,16 +243,22 @@ export function fleetMachineIdFor(label: string, taken: ReadonlySet<string>): st
  */
 export async function writeFleetConfigSource(baseDir: string, value: unknown): Promise<void> {
   parseFleetConfig(value);
-  const target = join(baseDir, FLEET_CONFIG_FILE);
+  await writePrivateFleetFile(baseDir, FLEET_CONFIG_FILE, value);
+}
+
+/** The write itself, also for the files kept beside the fleet file. */
+export async function writePrivateFleetFile(
+  baseDir: string,
+  name: string,
+  value: unknown,
+): Promise<void> {
+  const target = join(baseDir, name);
   const existing = await NodeFSP.lstat(target).catch((error: unknown) => {
     if (isRecord(error) && error.code === "ENOENT") return null;
     throw new FleetJoinError("write");
   });
   if (existing !== null && !existing.isFile()) throw new FleetJoinError("write");
-  const temp = join(
-    baseDir,
-    `.${FLEET_CONFIG_FILE}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`,
-  );
+  const temp = join(baseDir, `.${name}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`);
   try {
     const file = await NodeFSP.open(temp, "wx", 0o600);
     try {
@@ -272,7 +283,7 @@ export interface FleetAddResult {
   readonly change: "added" | "updated";
   /** The machine was configured before at another address. */
   readonly previousUrl?: string;
-  /** The machine's SpecWithCode Connect address, when the invitation carried one. */
+  /** The machine's Persi address, when the invitation carried one. */
   readonly connectUrl?: string;
   /**
    * The management session a v2 line was redeemed for on that machine, so a
@@ -376,7 +387,7 @@ export async function addFleetMachine(input: {
         throw error instanceof FleetJoinError && error.kind === "wrong-coordinator" && index !== -1
           ? new FleetJoinError(
               "wrong-coordinator",
-              `${label} is already added here, and this line was made for a different main machine, so nothing changed and the line is now used up. To add this machine to ${label}, run \`specwithcode fleet invite --coordinator ${shellQuote(invite.environmentId)}\` on this machine and add its line on ${label}.`,
+              `${label} is already added here, and this line was made for a different main machine, so nothing changed and the line is now used up. To add this machine to ${label}, run \`${currentCliName()} fleet invite --coordinator ${shellQuote(invite.environmentId)}\` on this machine and add its line on ${label}.`,
             )
           : error;
       })
@@ -553,6 +564,15 @@ export async function removeFleetMachine(input: {
       String(machine.id) === wanted || String(machine.label).trim().toLowerCase() === wanted,
   );
   if (!found) throw new FleetJoinError("unknown-machine");
+  // First, so a machine added again later never starts with it. An untrusted
+  // file gives no fallback; it is deleted, or repairing it would bring this one
+  // back. A failed write or delete stops the removal.
+  await removeFleetWorkFallback(input.baseDir, String(found.environmentId)).catch(async (error) => {
+    if (!(error instanceof FleetError)) throw error;
+    await NodeFSP.rm(join(input.baseDir, FLEET_WORK_FALLBACK_FILE), { force: true }).catch(() => {
+      throw new FleetJoinError("write");
+    });
+  });
   await writeFleetConfigSource(input.baseDir, {
     ...document,
     machines: document.machines.filter((machine) => machine !== found),
@@ -629,6 +649,11 @@ export async function removeFleetMachineEverywhere(input: {
   readonly revokeWorkerAccess: (target: FleetTarget) => Promise<FleetRemoteRevoke>;
   /** Revokes the phone sessions this machine linked there; must not throw. */
   readonly unlinkPhones?: (target: FleetTarget) => Promise<void>;
+  /**
+   * Whether the owner removes the machine from Persi too (1448 AC-07). Not for a
+   * rollback of an add that failed, and not for a caller that is not the owner.
+   */
+  readonly leavePersi: boolean;
 }): Promise<FleetRemoveResult> {
   const source = await readFleetConfigSource(input.baseDir);
   if (source === null) throw new FleetJoinError("unknown-machine");
@@ -638,6 +663,15 @@ export async function removeFleetMachineEverywhere(input: {
     (machine) => machine.id === wanted || machine.label.trim().toLowerCase() === wanted,
   );
   if (!target) throw new FleetJoinError("unknown-machine");
+  // First: from here on this machine shares no Persi with it, whatever fails below.
+  if (input.leavePersi)
+    await notePersonalRemoval(
+      input.stateDir ?? join(input.baseDir, "userdata"),
+      target.environmentId,
+      DateTime.formatIso(DateTime.nowUnsafe()),
+    ).catch(() => {
+      throw new FleetJoinError("write");
+    });
   const workerAccess = await input.revokeWorkerAccess(target);
   // Before the management token goes: it is what reaches the phone links there.
   await input.unlinkPhones?.(target).catch(() => undefined);

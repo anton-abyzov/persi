@@ -23,8 +23,8 @@ export function PairingPendingSurface() {
     <StandalonePage tone="pairing">
       <StandalonePageHeader
         eyebrow={APP_DISPLAY_NAME}
-        title="Pairing with this computer"
-        description="Checking the pairing link."
+        title="Connecting to this computer"
+        description="Checking the connection link."
       />
     </StandalonePage>
   );
@@ -116,9 +116,8 @@ export function PairingRouteSurface({
           Get the phone app
         </h2>
         <p className="text-muted-foreground text-sm">
-          On a phone, the app is the easy way in. Install it, then sign in to SpecWithCode Connect
-          in the app with the same account as this computer. The computer shows up there once
-          Connect is on for it.
+          On a phone, the app is the easy way in. Install it, then sign in to Persi in the app with
+          the same account as this computer. The computer shows up there once Connect is on for it.
         </p>
         <Button
           size="sm"
@@ -136,11 +135,11 @@ export function PairingRouteSurface({
         open={codeOpen}
         onToggle={(event) => setCodeOpen(event.currentTarget.open)}
       >
-        <summary className="cursor-default font-medium text-sm">I have a pairing code</summary>
+        <summary className="cursor-default font-medium text-sm">I have a connection code</summary>
         <form className="mt-4 space-y-4" onSubmit={(event) => void handleSubmit(event)}>
           <div className="space-y-2">
             <label className="text-sm font-medium" htmlFor="pairing-token">
-              Pairing code
+              Connection code
             </label>
             <Input
               id="pairing-token"
@@ -172,7 +171,7 @@ export function PairingRouteSurface({
               type="submit"
               variant={canAskToSignIn ? "outline" : "default"}
             >
-              {isSubmitting ? "Pairing…" : "Continue"}
+              {isSubmitting ? "Connecting…" : "Continue"}
             </Button>
             <Button
               disabled={isSubmitting}
@@ -200,7 +199,7 @@ export function HostedPairingRouteSurface() {
   const [message, setMessage] = useState(() =>
     hostedPairingRequestRef.current
       ? "Connecting to this computer."
-      : "This pairing link is missing the computer's address or its code.",
+      : "This connection link is missing the computer's address or its code.",
   );
   const [canRetry, setCanRetry] = useState(false);
   const submitAttemptedRef = useRef(false);
@@ -211,14 +210,14 @@ export function HostedPairingRouteSurface() {
 
     if (!request) {
       setStatus("error");
-      setMessage("This pairing link is missing the computer's address or its code.");
+      setMessage("This connection link is missing the computer's address or its code.");
       setCanRetry(false);
       return;
     }
 
     if (tokenSubmittedRef.current) {
       setStatus("error");
-      setMessage("This pairing code was already used. Ask for a new pairing link.");
+      setMessage("This connection code was already used. Ask for a new connection link.");
       setCanRetry(false);
       return;
     }
@@ -242,7 +241,7 @@ export function HostedPairingRouteSurface() {
     setStatus("error");
     setCanRetry(true);
     setMessage(
-      `${errorMessageFromUnknown(squashAtomCommandFailure(result))} If the computer already took this code, ask for a new pairing link before you try again.`,
+      `${errorMessageFromUnknown(squashAtomCommandFailure(result))} If the computer already took this code, ask for a new connection link before you try again.`,
     );
   }, [connectPairingEnvironment]);
 
@@ -264,10 +263,10 @@ export function HostedPairingRouteSurface() {
         eyebrow={APP_DISPLAY_NAME}
         title={
           status === "paired"
-            ? "Computer paired"
+            ? "Computer connected"
             : status === "error"
-              ? "Pairing failed"
-              : "Pairing with this computer"
+              ? "Could not connect"
+              : "Connecting to this computer"
         }
         description={message}
       />
@@ -290,7 +289,7 @@ export function HostedPairingRouteSurface() {
       <div className="mt-6 flex flex-wrap gap-2">
         {status === "pairing" ? (
           <Button disabled size="sm">
-            Pairing…
+            Connecting…
           </Button>
         ) : canRetry ? (
           <Button size="sm" onClick={() => void submitHostedPairingRequest()}>
@@ -324,5 +323,5 @@ function describeCodeField(bootstrapMethods: ReadonlyArray<string>): string {
   if (!bootstrapMethods.includes("one-time-token")) {
     return "This computer is opened from its desktop app. Paste a code here only if you were given one.";
   }
-  return "A pairing link opens this page and fills the code in. You can also paste the code here.";
+  return "A connection link opens this page and fills the code in. You can also paste the code here.";
 }

@@ -6,7 +6,14 @@ const identity = { canonicalKey: "example.com/acme/atlas", rootPath: "/work/atla
 const project = (
   environmentId: string,
   id: string,
-  over: { root?: string; logical?: string; members?: string[]; repository?: string } = {},
+  over: {
+    root?: string;
+    logical?: string;
+    members?: string[];
+    repository?: string;
+    /** The repository's root, when it is not the folder; null when the record has none. */
+    repositoryRoot?: string | null;
+  } = {},
 ) =>
   ({
     environmentId,
@@ -15,7 +22,10 @@ const project = (
     repositoryIdentity: {
       ...identity,
       canonicalKey: over.repository ?? identity.canonicalKey,
-      rootPath: over.root ?? identity.rootPath,
+      rootPath:
+        over.repositoryRoot === null
+          ? undefined
+          : (over.repositoryRoot ?? over.root ?? identity.rootPath),
     },
     workspaceSettings: over.logical
       ? {
@@ -52,6 +62,28 @@ describe("addableMachineIds", () => {
   it("never offers a member this window has not loaded", () => {
     // kioskD is a member the project names: it has the project though no folder is loaded here.
     expect(addableMachineIds({ project: shown, machineIds: ["kioskD"], projects })).toEqual([]);
+  });
+
+  it("offers a machine that has only another folder of the same repository", () => {
+    const web = project("laptopE", "web", {
+      root: "/work/mono/apps/web",
+      repositoryRoot: "/work/mono",
+    });
+    const on = (environmentId: string, place: string, repositoryRoot: string | null) =>
+      project(environmentId, environmentId, { root: `/srv/mono/${place}`, repositoryRoot });
+    expect(
+      addableMachineIds({
+        project: web,
+        machineIds: ["rackF", "shelfG", "deskB"],
+        projects: [
+          web,
+          on("rackF", "apps/api", "/srv/mono"),
+          on("shelfG", "apps/web", "/srv/mono"),
+          // Its place is unknown, so it may be the project: no second copy is offered.
+          on("deskB", "apps/web", null),
+        ],
+      }),
+    ).toEqual(["rackF"]);
   });
 
   it("counts a linked folder whose repository reads differently, and no handoff scratch folder", () => {

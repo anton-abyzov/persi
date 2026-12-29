@@ -1,12 +1,15 @@
 # Permission modes
 
-Permission modes control when an agent needs your approval to act. Choose a mode in the message
-composer; it applies to that thread.
+Permission modes let you decide when an agent must ask before it runs a command or changes a file.
+Choose a mode in the message composer; it applies to that thread.
 
-Set the default for new threads in **Settings → General → New threads → Permissions**.
+Set the default for new threads in **Settings → Projects → Threads → New threads → Permissions**.
 Projects can override the environment default. New threads use this setting rather than the
-mode of the thread you were viewing. The initial default is **Full access**; existing threads
-and modes you choose in a draft keep their permissions.
+mode of the thread you were viewing. The initial default is **Full access**.
+
+Changing the machine default leaves existing threads as they are. Changing a project's permissions
+also changes its existing threads, archived ones too. A thread that is working gets the new mode
+after its current turn finishes.
 
 | Mode                  | Behavior                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------- |
@@ -15,10 +18,32 @@ and modes you choose in a draft keep their permissions.
 | **Auto**              | Uses the provider's automatic review to approve routine actions and ask about others. |
 | **Full access**       | Allows commands and edits without approval prompts.                                   |
 
+![An approval request shows the exact command, with Approve, Always allow this session, Decline, Switch chat to Full access and Cancel](../images/approvals/request.webp)
+
 Approve or reject requests in the conversation to let the agent continue. Permission modes do
 not prevent the agent from asking questions about the task.
 
-Providers take a new mode on their next turn. On **Full access**, SpecWithCode approves the
+![A question card with three answers, the first one marked Recommended](../images/coordinator/decision.webp)
+
+On **Full access**, agents take the recommended option, say what they chose and keep going, and
+Persi refuses avoidable question cards (such as ordinary window management, routine process-step
+approvals, agent-written brief gates and verified duplicate cleanup) at the card boundary. Agents
+still ask before public posts, new spend, data migrations, sign-in or payment changes, discarding
+unique or unsaved work, deleting cloud resources, another person's device, protected system prompts
+(lock screen, Touch ID, passwords, Keychain, System Settings, macOS privacy permissions), and any
+limit you set. A sign-in already saved on the machine needs no question when the agent uses it in
+its own app for the task you gave. Ordinary computer use (minimizing, moving, resizing and restoring
+windows including Finder, switching apps, opening files and players, then restoring windows without
+closing unsaved work) needs no question either. Git work for that task (commits, branches, pushes,
+pull requests and a repository's own Git settings) needs no question: when an instruction file such
+as `AGENTS.md` says to ask before Git operations, or never to commit or push without approval,
+giving the task counts as that approval. Agents also do not add unrequested stop gates to briefs
+they write for other agents, and never escalate an agent-written gate on an ordinary reversible step
+to you. An outright ban, such as "never push to main", and any limit you set for the task still
+hold. Input the work can finish without, such as rotating a password, is listed in the final report
+as a recommended follow-up. The other modes, and plan mode, ask as before.
+
+Providers take a new mode on their next turn. On **Full access**, Persi approves the
 command, file and permission requests a turn still sends, including ones left from before the
 thread was raised, and MCP server requests that only ask you to confirm. It checks again every two
 minutes and retries an answer that failed. Questions, sign-ins and MCP requests that ask you to fill
@@ -48,10 +73,10 @@ Grok offers no **Auto-accept edits**. A Grok thread already set to it runs in **
 file-change approvals offer **Allow all edits this session**. Its command approvals have no
 session-wide choice, because Grok would remember that command for the whole project.
 
-ACP Registry agents run their own tools in their own mode; SpecWithCode answers their approval requests
+ACP Registry agents run their own tools in their own mode; Persi answers their approval requests
 by the permission mode. See [ACP Registry permissions](./providers-acp.md#permissions-and-terminals).
 
-Antigravity can still send native approval requests in **Full access**; SpecWithCode approves its
+Antigravity can still send native approval requests in **Full access**; Persi approves its
 command and file requests. It only offers remembered approvals for actions that support them.
 
 See the [provider guides](./install.md#providers) for setup and provider-specific limits.

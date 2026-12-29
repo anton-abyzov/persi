@@ -9,7 +9,7 @@ import { createElement, type ReactNode } from "react";
 
 import { requestChoiceDialog } from "../confirmDialog";
 import { ensureLocalApi } from "../localApi";
-import { markRestartStep } from "./restartTrace";
+import { currentRestartPress, markRestartStep } from "./restartTrace";
 import {
   APP_RESTART_UNKNOWN,
   describeAppRestartWarning,
@@ -223,12 +223,12 @@ export async function confirmAppRestartForUpdate(
     startedAt: lookAt,
     detail: warning === null ? "nothing runs" : "asks before the restart",
   });
-  if (warning === null) return "now";
+  if (warning === null) return confirmPress("now");
   // The listed question is one title and one line: the list says the rest.
   const question =
     listed && checked !== null
       ? describeListedRestart({
-          title: `Restart to install SpecWithCode ${options.version ?? "the update"}?`,
+          title: `Restart to install Persi ${options.version ?? "the update"}?`,
           continues: working.every((blocker) => blocker.continuesAfterRestart === true),
           folderCopies: checked.folderCopies ?? 0,
         })
@@ -242,12 +242,26 @@ export async function confirmAppRestartForUpdate(
   if (choice === undefined) {
     const text =
       checked === null ? warning : (describeAppRestartWarning(checked, options) ?? warning);
-    return (await ensureLocalApi().dialogs.confirm(text, { variant: "destructive" }))
-      ? "now"
-      : "cancel";
+    return confirmPress(
+      (await ensureLocalApi().dialogs.confirm(text, { variant: "destructive" })) ? "now" : "cancel",
+    );
   }
   const picked = await choice;
-  return picked === "wait" ? "idle" : picked === "now" ? "now" : "cancel";
+  return confirmPress(picked === "wait" ? "idle" : picked === "now" ? "now" : "cancel");
+}
+
+// The press whose person chose to restart now. Only that press's drain is
+// `interactive`: a wait for idle that comes due later is a new press nobody
+// confirmed, and keeps the default budget.
+let confirmedPress: string | null = null;
+
+function confirmPress(choice: AppRestartChoice): AppRestartChoice {
+  confirmedPress = choice === "now" ? (currentRestartPress()?.runId ?? null) : null;
+  return choice;
+}
+
+export function forgetConfirmedPressForTests(): void {
+  confirmedPress = null;
 }
 
 /**
@@ -286,14 +300,24 @@ export async function isServiceUpdateStopNeeded(): Promise<boolean | null> {
  * Before an app restart that takes the bundled service down with it: stops
  * running work for the update, as "Update now" does, and holds the service so
  * nothing new starts. Runs stopped this way carry the update as their cause,
- * so they continue after the restart instead of ending as cancelled. Resolves
- * true when the service answered.
+ * so they continue after the restart instead of ending as cancelled. When the
+ * person confirmed this press (`confirmAppRestartForUpdate`), the drain is
+ * `interactive`: about 15 s at worst instead of 70 s. Older services ignore
+ * that for an app restart. Resolves true when the service answered.
  */
 export async function drainWorkForAppRestart(): Promise<boolean> {
+  const press = currentRestartPress();
+  const interactive = press !== null && press.runId === confirmedPress;
+  confirmedPress = null;
   // A short hold: should the service outlive the restart, it lets work start again soon.
   const prepareAt = Date.now();
   const prepared = await callPrepare(
-    { stopWork: true, hold: true, reason: "app-restart" },
+    {
+      stopWork: true,
+      hold: true,
+      reason: "app-restart",
+      ...(interactive ? { interactive: true } : {}),
+    },
     STOP_WORK_TIMEOUT_MS,
   );
   markRestartStep("prepare", {

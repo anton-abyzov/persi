@@ -34,12 +34,6 @@ vi.mock("react", async (importOriginal) => ({
   useCallback: <T>(callback: T) => callback,
   useMemo: <T>(factory: () => T) => factory(),
 }));
-vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () =>
-    new Map(
-      fixture.projects.map((project) => [project.environmentId, { settings: fixture.settings }]),
-    ),
-}));
 vi.mock("@tanstack/react-router", () => ({
   useParams: () => null,
   useRouter: () => fixture.router,
@@ -52,6 +46,7 @@ vi.mock("../state/entities", () => ({
 }));
 vi.mock("../state/server", () => ({ environmentServerConfigsAtom: {} }));
 vi.mock("../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
+vi.mock("../state/session", () => ({ useEnvironmentsWithScope: () => new Set() }));
 // New chat's own reads (machine names, which machine is this one) are covered in
 // useScratchProject.newChat.test.ts; here they must not pull in the live connection.
 vi.mock("../studio/machineNickname", () => ({
@@ -99,7 +94,14 @@ vi.mock("@specweave-studio/client-runtime/state/runtime", () => ({
   },
 }));
 vi.mock("@specweave-studio/client-runtime/rpc", () => ({ subscribe: fixture.subscribe }));
-vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
+vi.mock("../rpc/atomRegistry", () => ({
+  appAtomRegistry: {
+    get: () =>
+      new Map(
+        fixture.projects.map((project) => [project.environmentId, { settings: fixture.settings }]),
+      ),
+  },
+}));
 vi.mock("../connection/runtime", () => ({
   connectionAtomRuntime: { atom: (effect: unknown) => effect },
 }));

@@ -37,11 +37,13 @@ export function useSidebarThreadPlans(allThreads: ReadonlyArray<EnvironmentThrea
 } {
   const groups = useMemo(() => {
     const byProject = new Map<string, EnvironmentThreadShell[]>();
-    const newestFirst = allThreads.toSorted((left, right) =>
-      right.updatedAt.localeCompare(left.updatedAt),
-    );
+    // Every shell writes its dates in one ISO format, so plain string order is time order.
+    const newestFirst = allThreads
+      .filter((thread) => thread.archivedAt === null)
+      .sort((left, right) =>
+        left.updatedAt === right.updatedAt ? 0 : left.updatedAt < right.updatedAt ? 1 : -1,
+      );
     for (const thread of newestFirst) {
-      if (thread.archivedAt !== null) continue;
       const key = `${thread.environmentId}\u0000${thread.projectId}`;
       const threads = byProject.get(key) ?? [];
       if (threads.length < THREAD_INCREMENT_PROGRESS_MAX_THREADS) threads.push(thread);

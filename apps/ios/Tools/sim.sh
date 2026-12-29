@@ -1,5 +1,5 @@
 #!/bin/bash
-# Simulator-first runs of the iPhone app: no phone, no unlocked screen, no
+# Simulator-first runs of the iPhone and iPad app: no phone, no unlocked screen, no
 # Simulator window. Everything targets one dedicated simulator that this
 # script creates and owns, booted headless with simctl.
 #
@@ -16,7 +16,10 @@
 #
 # Environment: SIM_NAME names the simulator (default "SWC Sim-First"; give each
 # worktree its own name to run in parallel), SIM_DEVICE_TYPE and SIM_RUNTIME
-# pick what to create, DERIVED_DATA the build folder (default build/DerivedData),
+# pick what to create. An existing simulator is reused by name whatever its
+# type, so an iPad needs its own name, for example
+#   SIM_NAME="SWC iPad" SIM_DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB
+# DERIVED_DATA the build folder (default build/DerivedData),
 # OUT the evidence folder (default build/sim-first). Run from apps/ios.
 set -euo pipefail
 
@@ -25,7 +28,7 @@ SIM_DEVICE_TYPE=${SIM_DEVICE_TYPE:-com.apple.CoreSimulator.SimDeviceType.iPhone-
 DERIVED_DATA=${DERIVED_DATA:-build/DerivedData}
 OUT=${OUT:-build/sim-first}
 BUNDLE=com.specwithcode.ios.dev
-APP="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/SpecWithCode.app"
+APP="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/Persi.app"
 # The routine UI suite: every fixture-driven class. LiveServerTests needs a real
 # machine and skips itself without SWC_LIVE_LINK.
 SMOKE=${SMOKE:-SpecWithCodeUITests}
@@ -54,8 +57,12 @@ for runtime, devices in json.load(sys.stdin)["devices"].items():
 latest_ios_runtime() {
   xcrun simctl list runtimes -j | python3 -I -c '
 import json, sys
+import re
 ios = [r for r in json.load(sys.stdin)["runtimes"] if r.get("platform") == "iOS" and r.get("isAvailable")]
 if not ios: sys.exit("No iOS Simulator runtime is installed. Add one in Xcode > Settings > Components.")
+# A runtime made for one device (identifier ending in its model) cannot create other devices.
+general = [r for r in ios if re.search(r"iOS-[0-9]+(-[0-9]+)*$", r["identifier"])]
+ios = general or ios
 ios.sort(key=lambda r: [int(p) for p in r["version"].split(".")])
 print(ios[-1]["identifier"])
 '
@@ -190,7 +197,7 @@ case "$cmd" in
     mkdir -p "$OUT"
     file="$OUT/$(stamp)-app.log"
     xcrun simctl spawn "$udid" log show --last "${minutes}m" --style compact \
-      --predicate 'process == "SpecWithCode"' >"$file" 2>&1 || true
+      --predicate 'process == "Persi"' >"$file" 2>&1 || true
     echo "$file"
     ;;
   stop)

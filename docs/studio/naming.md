@@ -1,13 +1,82 @@
 # Naming
 
-The product is **SpecWithCode**. Tagline: _The spec travels with the code._
+The product is **Persi** (PUR-see): the app and the
+assistant inside it share the name. It was called SpecWithCode until December 2026.
 
-Why the name: every change an agent makes lands with its spec (what was asked, what counts as
-done, and the proof) in the same repo as the code, so any agent on any machine can pick it up.
+Persi is built on [SpecWeave](https://spec-weave.com). The open-source CLI and npm package
+`specweave` keep their name; Persi is the workspace that runs agents on top of it.
 
-SpecWithCode is built on [SpecWeave](https://spec-weave.com). The open-source CLI and npm
-package `specweave` keep their name; SpecWithCode is the workspace that runs agents on top of it.
-"Skill Studio" is a different product (the vskill desktop app) and is not part of this rename.
+## Renamed to Persi (December 2026)
+
+What people read says Persi: window titles, menus, the About panel, notifications, settings, CLI
+help and messages, the text agents receive, the docs, the mobile apps, the store listings, the
+website and the Chrome extension. Use Persi for the account and extension. Use “Persi remote access” for the switch that makes a machine reachable. Persi is presented as a new product: nothing a
+person reads names the earlier brand or says "formerly" (owner's ruling, December 10, 2026). The
+brand audit fails on a new visible mention (`scripts/brand/persi-rename.mjs` holds the keep rules).
+
+`scripts/desktop-naming.ts` is the source of truth for the desktop names on each platform and for
+release asset names:
+
+- **App name.** The desktop `productName` is `Persi`, or `Persi (Nightly)`, on macOS and Windows.
+- **macOS bundle.** The bundle, its `CFBundleName` and the menu bar say Persi. An install that still
+  has the older bundle name renames itself to `Persi.app` on its first launch. Keep `CFBundleName`
+  equal to `productName`: Electron finds its helper apps as `<CFBundleName> Helper.app`, and a
+  mismatch stops the app at launch (`FATAL: Unable to find helper app`, tested December 9, 2026).
+- **Release assets.** They are named `Persi-<version>-<arch>.<ext>`.
+
+The CLI installs as `persi`, `specwithcode` and `specweave-studio`. All three start the same program.
+The npm package `persi` adds only the `persi` command.
+
+No install has all three on every platform, so text never hard-codes a name:
+
+| Install                       | Commands                                      |
+| ----------------------------- | --------------------------------------------- |
+| npm `persi`                   | `persi`                                       |
+| npm `specwithcode`            | `specwithcode`, `specweave-studio`            |
+| `install.sh`, fleet installer | `specwithcode`, `specweave-studio`, `persi`\* |
+| Desktop app command installer | `persi`\*, `specwithcode`                     |
+| `install.ps1` (Windows)       | `specweave-studio`, `persi`\*                 |
+
+\* Left out when another program already owns the name.
+
+- **CLI output** uses the name the person ran: `currentCliName()` in `apps/server/src/cli/cliName.ts`. An npm command is a link named after itself, so its own path wins over a `STUDIO_CLI_NAME` inherited from an outer shell. The other launchers start `bin.mjs` and set the variable.
+- **A running server, and the agents it starts,** use the name the server was started with. A background service always runs a launcher called `specweave-studio`, so there the server looks for a command that is really installed (`packages/shared/src/installedCli.ts`), `persi` first.
+- **The desktop app** does the same lookup with `localCliName()`. Web pages, which cannot look, say `persi`; onboarding adds that an older install uses `specwithcode`.
+- **A command for another machine** goes through `crossMachineCliName`.
+
+`apps/server/src/cli/cliNameText.test.ts` fails when text hard-codes `specweave-studio <command>`.
+
+Nothing an install depends on changed. Every identity in the table under "Rename scope" below
+still applies, and these stay SpecWithCode as well:
+
+| Identity                         | Value                                                                        | Why it stays                                                                                                                                                                                                        |
+| -------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux `productName`              | `SpecWithCode`, `SpecWithCode (Nightly)`                                     | It names the `/opt` folder, which the old app opens again after a `.deb` upgrade. The menu entry shows Persi.                                                                                                       |
+| Xcode project, targets, schemes  | `SpecWithCode.xcodeproj`, `SpecWithCode*`, Swift module `SpecWithCode`       | Developer names only. The built iPhone and Watch bundles, executables and processes are Persi (`productName` and `PRODUCT_NAME` in `apps/ios/project.yml`); `scanIosProductNames` in the brand audit keeps them so. |
+| Windows executable               | `SpecWithCode.exe`                                                           | The command shim, installed page shortcuts and taskbar pins point at it.                                                                                                                                            |
+| Release assets without a version | `SpecWithCode-<arch>.<ext>`                                                  | Shared links use this name. The same files are also published as `Persi-<arch>.<ext>`.                                                                                                                              |
+| userData folder                  | `SpecWithCode`                                                               | Chromium profile and Windows safeStorage keys.                                                                                                                                                                      |
+| Installed pages folder           | `SpecWithCode Apps`                                                          | Pages people installed and their shortcuts live there (`artifactAppsFolderName`).                                                                                                                                   |
+| Session label                    | `SpecWithCode Desktop`                                                       | Saved sessions carry it and device lists match on it.                                                                                                                                                               |
+| Command shim markers             | the lines the command installer wrote into shell startup files               | Remove finds them by their text.                                                                                                                                                                                    |
+| Font family in rendered pages    | `SpecWithCode Display`                                                       | Saved pages name it.                                                                                                                                                                                                |
+| Speech terms                     | `SpecWithCode` in the voice vocabulary                                       | It corrects how the earlier name is heard.                                                                                                                                                                          |
+| Commands, packages, home         | `specwithcode`, `specweave-studio`, `@specweave-studio/*`, `~/.specwithcode` | Installed launchers, services and data.                                                                                                                                                                             |
+
+Text that another machine or an older build wrote is read under both names (update messages,
+device messages, the app's own page, user agents): see the patterns marked
+`(?:Persi|SpecWithCode)`.
+
+`node scripts/brand/persi-rename.mjs --report` lists every mention with its class and reason, and
+`node scripts/studio-brand-audit.mjs` fails when the earlier name appears in visible text.
+
+The GitHub repository is renamed to `anton-abyzov/persi` separately. The desktop updater already
+asks that name first (`apps/desktop/src/updates/releaseRepository.ts`).
+
+## The SpecWithCode rename (1.0.0)
+
+The sections below record the earlier rename from SpecWeave Studio to SpecWithCode. They are kept
+as written.
 
 ## Rename scope
 
@@ -23,10 +92,9 @@ Kept on purpose, with the reason:
 | CLI binary and npm package          | `specweave-studio`, `@specweave-studio/*`                                                                                                       | Installed launchers, service plists and scripts call it. `specwithcode` is a second bin for the same entry (npm, runtime bundle, fleet `~/.local/bin` launcher).                                                                                                                                                                                                                                                                             |
 | Launch agent and systemd identities | `com.specweave.studio.*` labels, unit `Description=SpecWeave Studio server`                                                                     | Changing the unit text makes `service status` report an installed unit as needing repair.                                                                                                                                                                                                                                                                                                                                                    |
 | Packaged app `package.json` name    | `studio` (no `productName` there)                                                                                                               | Electron starts under this name and, when it creates the main message loop (before `ready`), names the macOS Keychain item that holds the safeStorage key after it: service `studio Safe Storage`, account `studio` (Electron 44 `electron_browser_main_parts.cc`). A different name or a `productName` in that file would strand every encrypted saved connection. `scripts/build-desktop-artifact.ts` fails the build if it changes.       |
-| Electron `app.setName` off macOS    | `SpecWeave Studio (<stage>)` on Linux and Windows (`electronAppName` in `DesktopEnvironment`)                                                   | The Linux secret-store entry may be keyed by it; it stays until that is checked. On macOS it is the display name, SpecWithCode, and it is set only after `ready` (`setsNameBeforeReady` in `DesktopAppIdentity`), so it can never rename the Keychain item.                                                                                                                                                                                  |
+| Electron `app.setName` off macOS    | `SpecWeave Studio (<stage>)` on Linux and Windows (`electronAppName` in `DesktopEnvironment`)                                                   | The Linux secret-store entry may be keyed by it; it stays until that is checked. On macOS it is the display name, Persi, and it is set only after `ready` (`setsNameBeforeReady` in `DesktopAppIdentity`), so it can never rename the Keychain item.                                                                                                                                                                                         |
 | Linux secret-store helper           | `g_set_application_name("SpecWeave Studio")` in `native/browser-secret`                                                                         | Same reason as above.                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Electron userData folders           | `SpecWithCode` since the release after 1.0.266; `studio-v2` before it, `studio-dev` in development, legacy `SpecWeave Studio (Alpha)` / `(Dev)` | Profile paths with Chromium databases and Windows safeStorage keys. The first start that finds no running app renames `studio-v2` to `SpecWithCode` in one step and leaves `studio-v2` as a link, so an older build opens the same profile; a rename that fails keeps `studio-v2` and is tried again at the next start (`resolveUserDataPath` in `DesktopUserData`). The Keychain item, app ids and URL scheme do not depend on this folder. |
-| Dev launcher bundle                 | `SpecWeave Studio (Dev).app` in `.electron-runtime`                                                                                             | A new bundle name would be a new app to macOS, so developers would grant screen-recording and other permissions again.                                                                                                                                                                                                                                                                                                                       |
 | Release manifest product            | `product: "SpecWeave Studio"` in `studio-manifest.json`                                                                                         | The server, `scripts/studio-projects/version.mjs` and the fleet updater (`scripts/studio-fleet`) reject any other value.                                                                                                                                                                                                                                                                                                                     |
 | Update manifest and user agent      | `latest-mac.yml` / `nightly-mac.yml`, GitHub release feed, `SpecWeave-Studio-Updater` user agent                                                | Existing installs look for these exact names. The zip they download is whatever `latest-mac.yml` names, so asset file names can change (see below).                                                                                                                                                                                                                                                                                          |
 | App IDs and URL scheme              | `com.specweave.studio` appId and bundle IDs, `studio://` / `studio-dev://`, Info.plist URL type name                                            | OS registrations and OAuth callbacks are bound to them.                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -34,7 +102,7 @@ Kept on purpose, with the reason:
 | Mobile app config                   | `apps/mobile/app.config.ts` (Expo `name`, bundle IDs)                                                                                           | Expo derives the native project name (`SpecWeaveStudio.xcworkspace`) from `name`; renaming it is a separate mobile release.                                                                                                                                                                                                                                                                                                                  |
 | Protocol client and server names    | Codex `initialize` `clientInfo` and the `/mcp` server `serverInfo` name `SpecWeave Studio`                                                      | Codex receives the client name as the caller's identity, agents already registered the MCP server under its name, and the recorded replay transcripts assert the exact `initialize` frame.                                                                                                                                                                                                                                                   |
 | Session cookies, branch namespace   | `studio_session_*`, `specweave-studio/` branches                                                                                                | Live sessions and existing worktrees.                                                                                                                                                                                                                                                                                                                                                                                                        |
-| Checkpoint git email                | `noreply@specweave-studio.invalid`                                                                                                              | The author name shows SpecWithCode; the email stays stable.                                                                                                                                                                                                                                                                                                                                                                                  |
+| Checkpoint git email                | `noreply@specweave-studio.invalid`                                                                                                              | The author name shows Persi; the email stays stable.                                                                                                                                                                                                                                                                                                                                                                                         |
 | Relay infrastructure name           | `SpecWeaveStudioRelay`                                                                                                                          | Deployed resource name.                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Attribution                         | `THIRD_PARTY_NOTICES.md`, third-party notices                                                                                                   | Kept verbatim.                                                                                                                                                                                                                                                                                                                                                                                                                               |
 

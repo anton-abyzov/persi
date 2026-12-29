@@ -3,12 +3,14 @@
 // Runs only on a throwaway CI machine: it installs packages and rewrites the installed feed config.
 //
 //   node scripts/linux-update-proof.mjs --previous old.deb --candidate new.deb --evidence dir \
-//     [--candidate-feed latest-linux.yml] [--phases update,retry,replaced,signed]
+//     [--candidate-feed latest-linux.yml] [--phases update,retry,replaced,signed,hosting]
 //
 // update:   the previous release updates itself to the candidate from a local feed.
 // retry:    the candidate meets a package dpkg refuses, reports why, and Retry responds.
 // replaced: a package replaces the running binary; the install relaunches without the updater.
 // signed:   the helper refuses a tampered package, then installs a signed one, with no /bin/bash run.
+// hosting:  the Shared Desktop service arrives off, an update keeps it on once a person turned it on,
+//           and a removal takes the service, its grants and its keys away.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -27,6 +29,7 @@ import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { quitApp as quitAppOnce } from "./lib/app-quit.ts";
+import { reportTiming } from "./release/update-timing.mjs";
 
 const arg = (name, fallback) => {
   const index = process.argv.indexOf(`--${name}`);
@@ -39,7 +42,7 @@ const previousDeb = arg("previous");
 const candidateDeb = arg("candidate");
 const evidence = arg("evidence");
 const candidateFeed = arg("candidate-feed", "");
-const KNOWN_PHASES = ["update", "retry", "replaced", "signed"];
+const KNOWN_PHASES = ["update", "retry", "replaced", "signed", "hosting"];
 const requestedPhases = arg("phases", KNOWN_PHASES.join(",")).split(",");
 const unknownPhase = requestedPhases.find((phase) => !KNOWN_PHASES.includes(phase));
 if (unknownPhase) throw new Error(`Unknown phase ${unknownPhase}`);
@@ -55,6 +58,25 @@ const HELPER = "/usr/lib/specwithcode/update-helper";
 const KEYRING = "/usr/lib/specwithcode/update-key.gpg";
 const POLICY = "/usr/share/polkit-1/actions/com.specwithcode.studio.update.policy";
 const ACTION = "com.specwithcode.studio.update";
+const SCREEN_BROKER = "/usr/lib/specwithcode/persi-screen-broker";
+const SCREEN_UNIT = "persi-screen-host.service";
+/** What the package installs for Shared Desktop hosting, with the owner, group and mode of each. */
+const SCREEN_FILES = [
+  [SCREEN_BROKER, "root root 755"],
+  ["/usr/lib/specwithcode/screen-host.cjs", "root root 644"],
+  ["/usr/lib/systemd/system/persi-screen-host.service", "root root 644"],
+  ["/usr/lib/sysusers.d/persi-screen.conf", "root root 644"],
+  ["/usr/lib/udev/rules.d/71-persi-screen.rules", "root root 644"],
+  ["/etc/pam.d/persi-screen", "root root 644"],
+  ["/usr/share/polkit-1/actions/dev.persi.screen.policy", "root root 644"],
+  ["/etc/xdg/autostart/persi-screen-agent.desktop", "root root 644"],
+];
+/** What turning hosting on creates: who hosts, the public key, and the grants and private key. */
+const SCREEN_OWNER_FILES = [
+  "/etc/persi/screen-host.conf",
+  "/etc/persi/screen-host.pub",
+  "/var/lib/persi-screen/store.bin",
+];
 
 mkdirSync(evidence, { recursive: true });
 const log = (message) => console.log(`[proof] ${message}`);
@@ -85,13 +107,25 @@ const until = async (what, timeoutMs, read) => {
 // Feed: what electron-updater's generic provider reads, the same manifest shape a release carries.
 let feed = { version: "0.0.0", file: null, signature: null };
 const sha512 = (file) => createHash("sha512").update(readFileSync(file)).digest("base64");
+// amd64 or arm64, from the candidate's name.
+const debArch = /-(arm64)\.deb$/u.exec(basename(candidateDeb))?.[1] ?? "amd64";
 const setFeed = (version, file, signature = null) => {
-  feed = { version, file, signature, name: `SpecWithCode-${version}-amd64.deb`, sha: sha512(file) };
+  // Named as the candidate's release names its .deb: Persi-<v>-<arch>.deb from the rename on,
+  // SpecWithCode-<v>-<arch>.deb before it.
+  const prefix = /^(Persi|SpecWithCode)-/u.exec(basename(candidateDeb))?.[1] ?? "SpecWithCode";
+  feed = {
+    version,
+    file,
+    signature,
+    name: `${prefix}-${version}-${debArch}.deb`,
+    sha: sha512(file),
+  };
 };
 const server = createServer((request, response) => {
   const name = basename(new URL(request.url, "http://x").pathname);
   log(`feed ${request.method} ${name}`);
-  if (name === "latest-linux.yml") {
+  // The updater reads latest-linux.yml on x64 and latest-linux-arm64.yml on arm64.
+  if (name === "latest-linux.yml" || name === "latest-linux-arm64.yml") {
     response.end(
       [
         `version: ${feed.version}`,
@@ -120,12 +154,13 @@ const pointInstallAtFeed = () => {
   sudo("cp", join(evidence, "app-update.yml"), FEED_CONFIG);
 };
 
-const appPid = () => {
+const appPids = () => {
   const out = spawnSync("pgrep", ["-f", `^${APP}( --remote-debugging-port=${CDP_PORT})?$`], {
     encoding: "utf8",
   }).stdout.trim();
-  return out === "" ? null : Number(out.split("\n")[0]);
+  return out === "" ? [] : out.split("\n").map(Number);
 };
+const appPid = () => appPids()[0] ?? null;
 /** As a desktop session does, the app's output goes to the journal, where the failure review reads it. */
 const SESSION_ENV = {
   DISPLAY,
@@ -265,12 +300,24 @@ const pkexecRunsOf = (command) =>
     .stdout.split("\n")
     .filter((line) => line.includes(`COMMAND=${command}`)).length;
 const pkexecRuns = () => pkexecRunsOf("/bin/bash");
+/** Whether the app process `pid` wrote a line containing `text` to the journal. */
+const appLogged = (pid, text) =>
+  spawnSync(
+    "journalctl",
+    ["-t", "specweave-studio-desktop.desktop", "-S", "-30min", "--no-pager", "-q", "-o", "short"],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  )
+    .stdout.split("\n")
+    .some(
+      (line) => line.includes(`specweave-studio-desktop.desktop[${pid}]: `) && line.includes(text),
+    );
 const helperRuns = () => pkexecRunsOf(HELPER);
-const hasHelper = (deb) =>
+const packageHolds = (deb, file) =>
   execFileSync("dpkg-deb", ["-c", deb], {
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
-  }).includes(`.${HELPER}`);
+  }).includes(`.${file}`);
+const hasHelper = (deb) => packageHolds(deb, HELPER);
 
 // A throwaway key stands in for the release key in the phases that need packages the release never
 // signed. The real signature is what the update phase checks, against the previous release's key.
@@ -306,16 +353,19 @@ const repackAs = (version) => {
   rmSync(dir, { recursive: true, force: true });
   return out;
 };
-/** The installed files must stay out of the user's reach, or the action would give root away. */
-const checkInstalledHelper = () => {
-  for (const [file, mode] of [
-    [HELPER, "root root 755"],
-    [KEYRING, "root root 644"],
-    [POLICY, "root root 644"],
-  ]) {
+const checkOwnerAndMode = (files) => {
+  for (const [file, mode] of files) {
     const found = execFileSync("stat", ["-c", "%U %G %a", file], { encoding: "utf8" }).trim();
     if (found !== mode) fail(`${file} is ${found}, expected ${mode}`);
   }
+};
+/** The installed files must stay out of the user's reach, or the action would give root away. */
+const checkInstalledHelper = () => {
+  checkOwnerAndMode([
+    [HELPER, "root root 755"],
+    [KEYRING, "root root 644"],
+    [POLICY, "root root 644"],
+  ]);
   // Ubuntu 22.04's pkaction exits 1 even when it prints the action, so only its output counts.
   const action = spawnSync("pkaction", ["--verbose", "--action-id", ACTION], {
     encoding: "utf8",
@@ -331,6 +381,35 @@ const checkInstalledHelper = () => {
   ]);
   if (allowed.status !== 0) fail(`pkcheck answered ${allowed.status} for ${ACTION}`);
 };
+const systemctl = (...args) => spawnSync("systemctl", args, { encoding: "utf8" }).stdout.trim();
+const screenPid = () => Number(systemctl("show", "-p", "MainPID", "--value", SCREEN_UNIT));
+/** As root: the service's folder is closed to everyone else. */
+const rootSees = (file) => spawnSync("sudo", ["-n", "test", "-e", file]).status === 0;
+/** Installed, complete, and off: only a person at the machine turns Shared Desktop hosting on. */
+const checkHostingInstalledOff = () => {
+  checkOwnerAndMode(SCREEN_FILES);
+  const enabled = systemctl("is-enabled", SCREEN_UNIT);
+  if (enabled !== "disabled") fail(`${SCREEN_UNIT} is ${enabled} after an install, not disabled`);
+  const active = systemctl("is-active", SCREEN_UNIT);
+  if (active !== "inactive") fail(`${SCREEN_UNIT} is ${active} after an install, not inactive`);
+  const account = spawnSync("getent", ["passwd", "persi-screen"], {
+    encoding: "utf8",
+  }).stdout.trim();
+  if (!/^persi-screen:.*:\/\S*(?:nologin|false)$/.test(account))
+    fail(`The persi-screen account is missing or can sign in: ${account}`);
+  for (const file of SCREEN_OWNER_FILES)
+    if (rootSees(file)) fail(`${file} exists after an install`);
+  const action = spawnSync("pkaction", ["--verbose", "--action-id", "dev.persi.screen.control"], {
+    encoding: "utf8",
+  }).stdout;
+  // Never "yes", which grants without a person, and never "_keep", which reuses an earlier answer.
+  if (
+    !/implicit active:\s+auth_admin\s*$/m.test(action) ||
+    !/implicit inactive:\s+no\s*$/m.test(action) ||
+    !/implicit any:\s+no\s*$/m.test(action)
+  )
+    fail(`Unexpected polkit defaults:\n${action}`);
+};
 const feedSignature = () => {
   if (candidateFeed === "" || !existsSync(candidateFeed)) return null;
   return readFileSync(candidateFeed, "utf8").match(/^debSignature: (.+)$/m)?.[1] ?? null;
@@ -342,6 +421,7 @@ const firstDifference = candidateParts.findIndex((part, index) => part !== FIRST
 const hasRetry =
   firstDifference === -1 || candidateParts[firstDifference] > FIRST_WITH_RETRY[firstDifference];
 const candidateHasHelper = hasHelper(candidateDeb);
+const candidateHosts = packageHolds(candidateDeb, SCREEN_BROKER);
 // A candidate whose windows reconnect when the desktop restarts its backend must have reconnected
 // before Retry is pressed; an older one may still ask first, which only warns.
 const reconnectsOnBackendReady = (deb) => {
@@ -361,9 +441,9 @@ const strictReconnect =
   process.env.PROOF_STRICT_RECONNECT === undefined
     ? reconnectsOnBackendReady(candidateDeb)
     : process.env.PROOF_STRICT_RECONNECT === "1";
-const phases = (
-  hasRetry ? requestedPhases : requestedPhases.filter((phase) => phase === "update")
-).filter((phase) => phase !== "signed" || candidateHasHelper);
+const phases = (hasRetry ? requestedPhases : requestedPhases.filter((phase) => phase === "update"))
+  .filter((phase) => phase !== "signed" || candidateHasHelper)
+  .filter((phase) => phase !== "hosting" || candidateHosts);
 const previous = debVersion(previousDeb);
 const parts = candidate.split(".");
 const next = [parts[0], parts[1], Number(parts[2]) + 1].join(".");
@@ -440,12 +520,17 @@ const prove = async () => {
     setFeed(candidate, candidateDeb, signature);
     launch();
     const before = await waitForApp(previous);
+    const checkStarted = Date.now();
     await downloadOffered(candidate);
+    const downloadMs = Date.now() - checkStarted;
     const runs = throughHelper ? helperRuns() : pkexecRuns();
     const passwordRuns = pkexecRuns();
+    const installStarted = Date.now();
     await install();
     await until("dpkg to hold the candidate", 180_000, () => installedVersion() === candidate);
+    const onDiskMs = Date.now() - installStarted;
     const after = await waitForApp(candidate);
+    const upMs = Date.now() - installStarted;
     if (after.pid === before.pid) fail("The app did not restart into the candidate");
     if ((throughHelper ? helperRuns() : pkexecRuns()) <= runs)
       fail("The install never ran through pkexec");
@@ -460,11 +545,23 @@ const prove = async () => {
     );
     if (leftover.length > 0) fail(`The clean restart left its environment file: ${leftover}`);
     log("update: passed");
+    // Polled once a second, so each time is good to about a second.
+    reportTiming({
+      kind: `deb ${debArch}`,
+      runner: process.env.ImageOS || "linux",
+      from: previous,
+      to: candidate,
+      downloadMs,
+      onDiskMs,
+      upMs,
+    });
   } else {
     sudo("apt-get", "install", "-y", candidateDeb);
   }
 
   if (candidateHasHelper) checkInstalledHelper();
+  // After an update from a release without it, or a fresh install: there, and off either way.
+  if (candidateHosts) checkHostingInstalledOff();
 
   if (phases.includes("retry") && candidateHasHelper) {
     log("== retry: the helper refuses a package, the app says why, and Retry reaches it again");
@@ -569,6 +666,39 @@ const prove = async () => {
     if (!link.endsWith(" (deleted)")) fail(`Binary not replaced: ${link}`);
     const runs = pkexecRuns();
     await install();
+    await until("the replaced process to exit", 60_000, () => !existsSync(`/proc/${before}`));
+    // The app's own relaunch is a new process on the new binary that got as far as its window. It
+    // is read again on every poll: the first such process can be the short-lived one that only
+    // starts the app again without no_new_privs.
+    // The app starts its successor before it exits, so the successor can find the DevTools port
+    // still held and run without it. Only then, started and alive and with Chromium's own line as
+    // proof, does the proof start the app again to read the version. Anything else times out here.
+    const relaunch = await until("the app to relaunch itself and open its window", 180_000, () => {
+      const pid = appPids().find((candidate) => {
+        try {
+          return (
+            candidate !== before &&
+            readlinkSync(`/proc/${candidate}/exe`) === APP &&
+            appLogged(candidate, "main window created")
+          );
+        } catch {
+          return false;
+        }
+      });
+      if (pid === undefined) return false;
+      return updateState().then(
+        () => ({ pid, portLost: false }),
+        () =>
+          appLogged(pid, "Cannot start http server for devtools") ? { pid, portLost: true } : false,
+      );
+    });
+    if (pkexecRuns() !== runs) fail("The relaunch ran the updater's install");
+    if (relaunch.portLost) {
+      log(
+        `relaunched app (pid ${relaunch.pid}) opened its window without DevTools port ${CDP_PORT}; starting it again to read it`,
+      );
+      await relaunchOnFeed(previous);
+    }
     const after = await waitForApp(previous);
     if (after.pid === before) fail("The app did not relaunch");
     if (pkexecRuns() !== runs) fail("The relaunch ran the updater's install");
@@ -613,6 +743,54 @@ const prove = async () => {
     if (after.pid === before) fail("The app did not relaunch");
     if (pkexecRuns() !== passwordRuns) fail("The install asked for a password");
     log("signed: passed");
+  }
+
+  if (phases.includes("hosting")) {
+    log("== hosting: installed off, stays on after an update, gone after a removal");
+    await quitApp();
+    sudo("apt-get", "install", "-y", "--allow-downgrades", candidateDeb);
+    checkHostingInstalledOff();
+
+    // This machine has no display and nobody to answer polkit, so the service cannot be turned on for
+    // real. A stand-in process runs under the package's own unit and stop step: that proves what the
+    // package does with a service that is on, not that hosting works.
+    const dropIn = `/etc/systemd/system/${SCREEN_UNIT}.d`;
+    writeFileSync(
+      join(evidence, "screen-proof.conf"),
+      "[Service]\nType=simple\nWatchdogSec=0\nExecStart=\nExecStart=/bin/sleep infinity\n",
+    );
+    sudo("mkdir", "-p", dropIn, "/etc/persi", "/var/lib/persi-screen");
+    sudo("cp", join(evidence, "screen-proof.conf"), `${dropIn}/proof.conf`);
+    for (const file of SCREEN_OWNER_FILES) sudo("cp", join(evidence, "screen-proof.conf"), file);
+    sudo("systemctl", "daemon-reload");
+    sudo("systemctl", "enable", "--now", SCREEN_UNIT);
+    const before = await until("the stand-in service", 30_000, screenPid);
+
+    sudo("apt-get", "install", "-y", repackAs(next));
+    if (installedVersion() !== next) fail(`Installed ${installedVersion()}, not ${next}`);
+    if (systemctl("is-enabled", SCREEN_UNIT) !== "enabled") fail("The update turned hosting off");
+    const after = await until("the service after the update", 30_000, screenPid);
+    if (after === before) fail("The update left the old service running");
+    for (const file of SCREEN_OWNER_FILES) if (!rootSees(file)) fail(`The update deleted ${file}`);
+    log(`hosting stayed on across the update, pid ${before} then ${after}`);
+
+    sudo("apt-get", "remove", "-y", "studio");
+    await until("the service to stop", 30_000, () => !existsSync(`/proc/${after}`));
+    sudo("rm", "-r", dropIn);
+    sudo("systemctl", "daemon-reload");
+    const left = [
+      ...SCREEN_FILES.map(([file]) => file),
+      ...SCREEN_OWNER_FILES,
+      "/var/lib/persi-screen",
+      "/run/persi-screen",
+    ].filter(rootSees);
+    if (left.length > 0) fail(`The removal left ${left.join(", ")}`);
+    const state = systemctl("show", "-p", "LoadState", "--value", SCREEN_UNIT);
+    if (state !== "not-found") fail(`${SCREEN_UNIT} is ${state} after the removal`);
+
+    sudo("apt-get", "install", "-y", candidateDeb);
+    checkHostingInstalledOff();
+    log("hosting: passed");
   }
 };
 

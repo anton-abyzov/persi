@@ -10,8 +10,13 @@
  * keeps its own MCP entries and sign-ins, which neither the matrix nor this
  * check shows.
  */
+import { folderOwnerUntrustedHere } from "../../orchestration-v2/checkoutTrustForCwd.ts";
+import { checkoutSettingsTrusted } from "../checkoutRemote.ts";
 import { runtimeRootOf } from "../ProjectRuntimeRoot.ts";
 import * as NodeChildProcess from "node:child_process";
+import { ServerConfig } from "../../config.ts";
+import { CanRetryCopilot } from "../../auth/RpcAuthorization.ts";
+import { copilotFailureTools } from "../../provider/acp/CopilotMcpSignInGuard.ts";
 import * as NodeOS from "node:os";
 
 import {
@@ -42,6 +47,7 @@ import {
 } from "./ClaudeAccountConnectors.ts";
 import { makeMcpSignInFlow, McpSignInRefused, type McpSignInFlow } from "./McpSignInFlow.ts";
 import { checkMcpSignIn, type McpToolRun } from "./McpSignInStatus.ts";
+import { checkInSignInFolders, signInFolder } from "./mcpSignInCheckoutTrust.ts";
 
 const RUN_TIMEOUT_MS = 30_000;
 const OUTPUT_LIMIT = 1_048_576;
@@ -54,6 +60,8 @@ export class McpSignInTools extends Context.Service<
       servers: ReadonlyArray<{ readonly tool: McpSignInTool; readonly name: string }>,
       cwd: string,
     ) => Promise<McpSignInEntry[]>;
+    readonly copilotFailures: ReturnType<typeof copilotFailureTools>["copilotFailures"];
+    readonly clearCopilotFailure: ReturnType<typeof copilotFailureTools>["clearCopilotFailure"];
     readonly flow: McpSignInFlow;
     /** The claude.ai connectors Claude Code has on this machine. */
     readonly accountConnectors: AccountConnectorsReader["read"];
@@ -184,7 +192,14 @@ export const layerTools = Layer.effect(
           execTool(spawn.command, spawn.args, spawn.shell, NodeOS.tmpdir(), env),
         ),
     }));
-    return McpSignInTools.of({ check, flow, accountConnectors: connectors.read });
+    const { stateDir } = yield* ServerConfig;
+
+    return McpSignInTools.of({
+      check,
+      flow,
+      accountConnectors: connectors.read,
+      ...copilotFailureTools(stateDir),
+    });
   }),
 );
 
@@ -198,40 +213,75 @@ export const layerHandlers = WsMcpSignInRpcGroup.middleware(RpcInstrumentation).
   Effect.gen(function* () {
     const tools = yield* McpSignInTools;
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const folderOwnerUntrusted = yield* folderOwnerUntrustedHere;
+    const home = { folder: NodeOS.homedir(), untrusted: false, home: NodeOS.homedir() };
     const folder = (projectId: ProjectId | undefined) =>
       projectId === undefined
-        ? Effect.succeed(NodeOS.homedir())
+        ? Effect.succeed(home)
         : projects.get(projectId).pipe(
             Effect.flatMap((project) =>
               Option.isNone(project)
-                ? Effect.succeed(NodeOS.homedir())
+                ? Effect.succeed(home)
                 : // A project with no folder checks from its app-managed folder. When that
                   // cannot be made the check reads as for no project: only sign-ins, no agent.
                   runtimeRootOf({
                     id: project.value.projectId,
                     workspaceRoot: project.value.workspaceRoot,
-                  }).pipe(Effect.map((root) => root ?? NodeOS.homedir())),
+                  }).pipe(
+                    // Untrusted too inside a project the person does not trust (AC-05).
+                    Effect.flatMap((root) =>
+                      (!checkoutSettingsTrusted(project.value) || root === null
+                        ? Effect.succeed(!checkoutSettingsTrusted(project.value))
+                        : folderOwnerUntrusted(root)
+                      ).pipe(
+                        Effect.map((untrusted) => ({
+                          ...home,
+                          folder: root ?? home.folder,
+                          untrusted,
+                        })),
+                      ),
+                    ),
+                  ),
             ),
-            Effect.orElseSucceed(() => NodeOS.homedir()),
+            Effect.orElseSucceed(() => home),
           );
     return {
       [WS_METHODS.mcpSignInCheck]: (input) =>
         Effect.gen(function* () {
-          const cwd = yield* folder(input.projectId);
-          const entries = yield* Effect.promise(() => tools.check(input.servers, cwd));
+          const where = yield* folder(input.projectId);
+          const entries = yield* Effect.promise(() =>
+            checkInSignInFolders(tools.check, input.servers, where),
+          );
           return { checkedAt: yield* Clock.currentTimeMillis, entries };
         }),
       [WS_METHODS.mcpSignInStart]: (input) =>
         Effect.gen(function* () {
           const refused = teamRulesConnectionRefusal(yield* currentTeamRules, [input.name]);
           if (refused !== null) return yield* failure(refused.message);
-          const cwd = yield* folder(input.projectId);
+          const cwd = signInFolder(input.tool, yield* folder(input.projectId));
           return yield* Effect.try({
             try: () => tools.flow.start(input.tool, input.name, cwd),
             catch: refusal,
           });
         }),
-      [WS_METHODS.mcpSignInStatus]: () => Effect.sync(() => tools.flow.status()),
+      [WS_METHODS.mcpSignInStatus]: (input) =>
+        Effect.gen(function* () {
+          const status = tools.flow.status();
+          if (!input.includeCopilotFailures) return status;
+          // A missing Copilot snapshot must not interrupt another tool's active flow.
+          const rows = yield* Effect.promise(() => tools.copilotFailures().catch(() => undefined));
+          if (rows === undefined) return status;
+          return {
+            ...status,
+            copilotFailures: rows,
+            canRetryCopilot: yield* CanRetryCopilot,
+          };
+        }),
+      [WS_METHODS.clearCopilotSignInFailure]: ({ name, homeId }) =>
+        Effect.tryPromise({
+          try: () => tools.clearCopilotFailure(name, homeId),
+          catch: () => failure("Could not clear the Copilot sign-in record."),
+        }),
       [WS_METHODS.mcpSignInSubmit]: (input) =>
         Effect.try({
           try: () => tools.flow.submit(input.flowId, input.redirectUrl),

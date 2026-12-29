@@ -17,7 +17,6 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  threadTurnKey,
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -27,6 +26,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
 import { unscopedGrant } from "../fleet/workGrantPolicy.ts";
 import { writeCheckpoint } from "../handoff/checkpointGit.ts";
+import { threadTurnKey } from "../handoff/handoffIds.ts";
 import { HandoffMode } from "../handoff/HandoffMode.ts";
 import * as HandoffMoves from "../handoff/HandoffMoves.ts";
 import { HandoffPeerError, HandoffPeers } from "../handoff/handoffPeers.ts";
@@ -276,6 +276,7 @@ const scenario = (options: { readonly modeOn: boolean }) =>
         Effect.succeed({ machineId: "towerH", environmentId: towerH, label: "Tower H" }),
       targets: Effect.succeed([{ machineId: "towerH", environmentId: towerH, label: "Tower H" }]),
       negotiate: (_, request) => viaNetwork(destinationReceiver.negotiate(asSource, request)),
+      bundlePart: () => Effect.die("This fixture sends no bundle in parts."),
       replicate: (_, meta, bundle) =>
         viaNetwork(destinationReceiver.replicate(asSource, meta, bundle)),
       preflight: (_, request) => viaNetwork(destinationReceiver.preflight(asSource, request)),
@@ -293,6 +294,7 @@ const scenario = (options: { readonly modeOn: boolean }) =>
       linkedReplica: () => Effect.die("unused"),
       linkedSupersede: () => Effect.die("unused"),
       linkedMembers: () => Effect.die("unused"),
+      personalContinuation: () => Effect.die("unused"),
       personalShare: () => Effect.die("unused"),
       reachable: () => Effect.die("unused"),
       planExport: () => Effect.die("unused"),

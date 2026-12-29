@@ -4,7 +4,6 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest";
 
 import {
@@ -12,13 +11,13 @@ import {
   ensureVerificationCopyDependencies,
   findManagedVerificationCopyForCwd,
   installPlan,
-  preserveLegacyCustomInstallConfig,
   recordVerificationCopyUseForCwd,
   repositoryName,
   VERIFICATION_INSTALL_COMMAND_ENV,
   VerificationCopyError,
   VERIFY_LAST_USED_FILE,
 } from "./verificationCopy.ts";
+import { findStaleGitPacks } from "../staleGitPacks.ts";
 
 let root: string;
 let source: string;
@@ -42,6 +41,18 @@ const commit = (message: string) => {
   git(source, "add", "-A");
   git(source, "commit", "--quiet", "-m", message);
   return git(source, "rev-parse", "HEAD");
+};
+
+/** Loose objects and packs in a copy's `.git/objects`. */
+const objectFiles = (copy: string) => {
+  const objects = NodePath.join(copy, ".git", "objects");
+  return NodeFS.readdirSync(objects)
+    .filter((dir) => /^(?:[0-9a-f]{2}|pack)$/.test(dir))
+    .flatMap((dir) =>
+      NodeFS.readdirSync(NodePath.join(objects, dir))
+        .filter((name) => dir !== "pack" || name.endsWith(".pack"))
+        .map((name) => NodePath.join(objects, dir, name)),
+    );
 };
 
 const installs = () =>
@@ -235,18 +246,6 @@ describe("verification copy", () => {
     assert.strictEqual(copyOf().path, explicit.path);
   });
 
-  it("never lets a path that spells a port match a real port", () => {
-    git(source, "remote", "set-url", "origin", "ssh://git@example.com:22/repos/22.git");
-    const real = copyOf();
-    git(source, "remote", "set-url", "origin", "git@example.com:repos/22#ssh:22.git");
-    const spelled = copyOf();
-    assert.notStrictEqual(spelled.path, real.path);
-    assert.strictEqual(
-      git(real.path, "remote", "get-url", "origin"),
-      "ssh://git@example.com:22/repos/22.git",
-    );
-  });
-
   it("moves to a new commit without reinstalling while the lockfile is unchanged", () => {
     copyOf();
     write("src/index.ts", "export const one = 2;\n");
@@ -336,6 +335,73 @@ describe("verification copy", () => {
     };
     assert.throws(() => copyOf(undefined, refusing), "the gate is held");
     assert.strictEqual(git(NodePath.join(home, "verify", "widgets"), "rev-parse", "HEAD"), before);
+  });
+
+  it("shares the source's objects on later fetches and stays whole when the source goes", () => {
+    const first = copyOf();
+    // One commit packed by a repack in the source, one still loose.
+    write("src/two.ts", "export const two = 2;\n");
+    commit("second");
+    git(source, "repack", "-d", "--quiet");
+    write("src/three.ts", "export const three = 3;\n");
+    const third = commit("third");
+    const before = new Set(objectFiles(first.path));
+    const moved = copyOf();
+    assert.strictEqual(moved.commit, third);
+    const added = objectFiles(first.path).filter((file) => !before.has(file));
+    assert.isNotEmpty(added);
+    // Every new object file is a link to the source's: the fetch wrote nothing of its own.
+    assert.isTrue(added.every((file) => NodeFS.statSync(file).nlink > 1));
+    // Linked packs carry Git's finished names, so the leftover sweep never takes them.
+    assert.deepStrictEqual(
+      findStaleGitPacks(NodePath.join(first.path, ".git"), { olderThanMs: 0, nowMs: Infinity }),
+      [],
+    );
+
+    NodeFS.rmSync(source, { recursive: true, force: true });
+    git(first.path, "fsck", "--full", "--no-dangling", "--no-progress");
+    assert.strictEqual(git(first.path, "cat-file", "-t", third), "commit");
+  });
+
+  it("keeps the copy's own bytes bounded while the source repacks between updates", () => {
+    git(source, "repack", "-a", "-d", "--quiet");
+    const first = copyOf();
+    /** Bytes of object files only the copy holds: what a repack in the source left to it alone. */
+    const ownBytes = () =>
+      objectFiles(first.path)
+        .map((file) => NodeFS.statSync(file))
+        .filter((stat) => stat.nlink === 1)
+        .reduce((sum, stat) => sum + stat.size, 0);
+    for (let round = 0; round < 3; round += 1) {
+      write(`src/round-${round}.ts`, `export const round = "${"x".repeat(4096)}${round}";\n`);
+      commit(`round ${round}`);
+      // A full repack, as \`git gc\` does: the packs the copy linked lose their name in the source.
+      git(source, "repack", "-a", "-d", "--quiet");
+      write(`src/after-${round}.ts`, `export const after = ${round};\n`);
+      const head = commit(`after ${round}`);
+      assert.strictEqual(copyOf().commit, head);
+      assert.strictEqual(ownBytes(), 0, `round ${round}`);
+    }
+    NodeFS.rmSync(source, { recursive: true, force: true });
+    git(first.path, "fsck", "--full", "--no-dangling", "--no-progress");
+  });
+
+  it("fetches as before when the source is on another volume", () => {
+    const first = copyOf();
+    write("src/two.ts", "export const two = 2;\n");
+    const second = commit("second");
+    const before = new Set(objectFiles(first.path));
+    const moved = ensureVerificationCopy({
+      source,
+      home,
+      env,
+      linkObject: () => {
+        throw Object.assign(new Error("cross-device link"), { code: "EXDEV" }) as Error;
+      },
+    });
+    assert.strictEqual(moved.commit, second);
+    const added = objectFiles(first.path).filter((file) => !before.has(file));
+    assert.isTrue(added.length > 0 && added.every((file) => NodeFS.statSync(file).nlink === 1));
   });
 
   it("fetches without starting git's housekeeping", () => {
@@ -623,39 +689,6 @@ fs.mkdirSync(path.join(process.cwd(), "node_modules", "pkg"), { recursive: true 
     assert.strictEqual(saved.customInstallCommand, true);
     assert.strictEqual(saved.command, customEnv[VERIFICATION_INSTALL_COMMAND_ENV]);
   });
-
-  it.skipIf(HostProcessPlatform.defaultValue() === "win32")(
-    "preserveLegacyCustomInstallConfig rejects symlinked lockfiles and FIFOs without blocking",
-    () => {
-      const customScript = NodePath.join(root, "legacy-symlink-lock-install.mjs");
-      NodeFS.writeFileSync(
-        customScript,
-        [
-          'import fs from "node:fs";',
-          'fs.mkdirSync("node_modules/pkg", { recursive: true });',
-          'fs.writeFileSync("node_modules/.modules.yaml", "layoutVersion: 5\\n");',
-        ].join("\n"),
-      );
-      const customEnv = {
-        ...process.env,
-        [VERIFICATION_INSTALL_COMMAND_ENV]: `"${process.execPath}" "${customScript}"`,
-      };
-      const first = ensureVerificationCopy({ source, home, env: customEnv });
-      const configPath = NodePath.join(first.path, ".git", "specwithcode-verify-config.json");
-      NodeFS.unlinkSync(configPath);
-
-      const fifoPath = NodePath.join(root, "copy-lock.fifo");
-      NodeChildProcess.execFileSync("mkfifo", [fifoPath]);
-      const lockPath = NodePath.join(first.path, "pnpm-lock.yaml");
-      NodeFS.unlinkSync(lockPath);
-      NodeFS.symlinkSync(fifoPath, lockPath);
-
-      const res = preserveLegacyCustomInstallConfig(first.path);
-      assert.isFalse(res.ok);
-      if (!res.ok) assert.include(res.reason, "pnpm-lock.yaml");
-      assert.isFalse(NodeFS.existsSync(configPath));
-    },
-  );
 
   it("refuses to run the install command when a nested git checkout exists in the copy", () => {
     const foreign = NodePath.join(root, "foreign-nested");

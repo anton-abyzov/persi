@@ -19,8 +19,12 @@ struct ThreadStatusMark: View {
         ProgressView()
           .controlSize(.small)
           .tint(Color.weave.iris)
-      case .done: symbol("checkmark", Color.weave.muted)
-      case .idle: StatusDot(.idle)
+      case .waiting: symbol("hourglass", Color.weave.iris)
+      case .stopped: symbol("stop.circle", Color.weave.muted)
+      case .paused: symbol("pause.circle", Color.weave.muted)
+      case .finished: symbol("checkmark", Color.weave.muted)
+      case .resolved: symbol("checkmark.circle", Color.weave.muted)
+      case .planned: StatusDot(.idle)
       }
     }
     .frame(width: 20, height: 20)
@@ -33,18 +37,23 @@ struct ThreadStatusMark: View {
       .foregroundStyle(color)
   }
 
+  /// The desktop's states, with an unreachable machine's unknown drawn apart.
   enum State: Equatable {
-    case unknown, offline, needsYou, failed, working, done, idle
+    case unknown, offline, needsYou, failed, working, waiting, stopped, paused, finished, resolved, planned
 
+    /// The status word, always one of the desktop's states.
     var label: String {
       switch self {
-      case .unknown: "Unknown"
-      case .offline: "Offline"
-      case .needsYou: "Needs you"
-      case .failed: "Failed"
-      case .working: "Working"
-      case .done: "Done"
-      case .idle: "Idle"
+      case .unknown, .offline: CanonicalThreadState.unknown.label
+      case .needsYou: CanonicalThreadState.needsYou.label
+      case .failed: CanonicalThreadState.failed.label
+      case .working: CanonicalThreadState.working.label
+      case .waiting: CanonicalThreadState.waiting.label
+      case .stopped: CanonicalThreadState.stopped.label
+      case .paused: CanonicalThreadState.paused.label
+      case .finished: CanonicalThreadState.finished.label
+      case .resolved: CanonicalThreadState.resolved.label
+      case .planned: CanonicalThreadState.planned.label
       }
     }
   }
@@ -55,18 +64,18 @@ struct ThreadStatusMark: View {
   }
 
   static func state(of thread: ThreadSummary) -> State {
+    switch thread.state {
     // An offline machine's run state is out of date, so nothing else is claimed.
-    // One still on its first attempt shows the saved state until it answers.
-    if thread.showsMachineOffline { return .offline }
-    if thread.isUnknown { return .unknown }
-    switch thread.activity {
-    case .needsYou: return .needsYou
-    case .working: return .working
-    case .failed: return .failed
-    case .idle:
-      if thread.waitsOnUser { return .needsYou }
-      if thread.waitReason != nil { return .working }
-      return thread.isDone ? .done : .idle
+    case .unknown: thread.showsMachineOffline ? .offline : .unknown
+    case .needsYou: .needsYou
+    case .working: .working
+    case .waiting: .waiting
+    case .failed: .failed
+    case .stopped: .stopped
+    case .planned: .planned
+    case .paused: .paused
+    case .finished: .finished
+    case .resolved: .resolved
     }
   }
 }

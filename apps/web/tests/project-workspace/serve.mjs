@@ -8,15 +8,16 @@ const app = NodePath.resolve(fixture, "../..");
 const repo = NodePath.resolve(app, "../..");
 const mocks = NodePath.join(fixture, "mocks.tsx");
 const recoverySettings = NodePath.join(fixture, "recovery-settings.ts");
+const session = NodePath.join(fixture, "session-fixture.ts");
 const remoteWorkers = NodePath.join(fixture, "remote-workers-fixture.ts");
 const stubs = [
   "lib/archivedThreadsState",
+  "lib/machineResourcesState",
   "assets/assetUrls",
   "components/files/AttachmentFilePreview",
   "state/entities",
   "state/shell",
   "state/environments",
-  "state/session",
   "state/query",
   "state/use-atom-command",
   "state/use-atom-query-runner",
@@ -30,7 +31,6 @@ const stubs = [
   "studio/projectWorkspace",
   "env",
   "components/settings/useSettingsProjectGroups",
-  "components/WorkspacePageHeader",
   "components/ui/sidebar",
   "components/studio/ProjectModels",
   "hooks/useProviderQuickSetup",
@@ -59,18 +59,27 @@ const server = await createServer({
           ? NodePath.join(app, "src", source.slice(2))
           : source.startsWith(".")
             ? NodePath.resolve(NodePath.dirname(importer), source)
-            : // The "~" alias may already have made this one absolute; left real, it
-              // imports this fixture's session stub back while that stub loads.
-              source.replace(/\.(tsx?|jsx?)$/, "") === NodePath.join(app, "src/state/server")
+            : // The "~" alias may already have made this one absolute; left real, a stubbed
+              // module would load beside its stub and ask it for exports it does not have.
+              source.startsWith(NodePath.join(app, "src") + NodePath.sep)
               ? source
               : null;
         if (target === null) return;
         const resolved = target.replace(/\.(tsx?|jsx?)$/, "");
+        if (resolved === NodePath.join(app, "src/state/session")) return session;
         if (
           resolved === NodePath.join(app, "src/hooks/useSettings") &&
           importer !== recoverySettings
         )
           return recoverySettings;
+        if (
+          process.env.PROJECT_USAGE_DIALOG === "1" &&
+          ((importer.endsWith("/ProjectUsage.tsx") &&
+            resolved === NodePath.join(app, "src/state/query")) ||
+            (/\/(HostLimits|ProjectUsageIndicator)\.tsx$/.test(importer) &&
+              resolved === NodePath.join(app, "src/state/presentation")))
+        )
+          return NodePath.join(fixture, "usage-dialog-fixture.tsx");
         if (files.has(resolved)) return mocks;
         // The coordinator's remote worker cards read this machine's fleet.
         if (
@@ -93,7 +102,7 @@ const server = await createServer({
       configureServer(server) {
         server.middlewares.use(async (req, res, next) => {
           if (req.url?.split("?", 1)[0] !== "/") return next();
-          const html = `<!DOCTYPE html><html><head><link rel="stylesheet" href="/@fs/${app}/dist/assets/${css}"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/fixture.tsx"></script></body></html>`;
+          const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><link rel="stylesheet" href="/@fs/${app}/dist/assets/${css}"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/fixture.tsx"></script></body></html>`;
           res.setHeader("Content-Type", "text/html");
           res.end(await server.transformIndexHtml("/", html));
         });

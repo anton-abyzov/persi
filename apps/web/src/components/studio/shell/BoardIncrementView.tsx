@@ -15,6 +15,8 @@ import type {
   ProjectBoardIncrementResult,
   ProjectId,
 } from "@specweave-studio/contracts";
+import { isReviewThread } from "@specweave-studio/shared/adversarialReview";
+import { reviewRepoKey } from "@specweave-studio/shared/reviewPolicy";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import {
   ChevronDownIcon,
@@ -43,6 +45,7 @@ import {
   taskIsClosed,
   threadTaskLabel,
   threadsAtWork,
+  threadsBusy,
   viewCoordinatorPrompt,
   viewPrimaryAction,
   viewTaskOrder,
@@ -51,6 +54,7 @@ import {
 import {
   BOARD_GROUP_LABELS,
   boardCardGroup,
+  boardCardNeedsYou,
   boardCardPaused,
   boardCardShelf,
   boardCardTitle,
@@ -63,10 +67,11 @@ import {
   pullRequestLabel,
   threadIsLive,
 } from "../../../studio/projectBoardModel";
+import { boardCardWaits } from "../../../studio/boardNeedsYou";
 import { projectWorkspace } from "../../../studio/projectWorkspace";
 import { useTx } from "../../../i18n";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
-import { THREAD_TONE_LABELS, compactAge } from "../../../studio/shellModel";
+import { compactAge } from "../../../studio/shellModel";
 import { PullRequestGlyph } from "../../pullRequest/pullRequestIcons";
 import {
   BoardIncrementReports,
@@ -74,7 +79,9 @@ import {
   boardReportsOpening,
 } from "./BoardIncrementReports";
 import { parentPath, pathInside } from "./boardPaths";
-import { BoardMachineMark, type BoardThread } from "./BoardThreads";
+import { BoardNeedsYouBlock } from "./BoardNeedsYouBlock";
+import { BoardIncrementSkills } from "../board/BoardIncrementSkills";
+import { BoardMachineMark, boardThreadStatusLabel, type BoardThread } from "./BoardThreads";
 
 export interface BoardViewFile {
   readonly path: string;
@@ -94,6 +101,7 @@ export interface BoardIncrementViewProps {
   /** Its threads, not its files, put it in Active. */
   movedByThreads: boolean;
   threads: ReadonlyArray<BoardThread>;
+  reviewThreads?: ReadonlyArray<EnvironmentThreadShell>;
   showMachine: boolean;
   /** "Merged", "Open"… for the pull requests the project's threads know. */
   pullRequestStates: ReadonlyMap<string, string>;
@@ -222,13 +230,37 @@ export function BoardIncrementView(props: BoardIncrementViewProps) {
   const lead = liveThreads[0] ?? null;
   const abandoned = detail?.abandoned === true;
   const done = card?.column === "done";
+  const reviews = [...(card?.reviews ?? [])].reverse();
+  const rounds = new Map<string, number>();
+  const reviewThreads = [...(props.reviewThreads ?? [])];
+  for (const { thread } of threads) {
+    if (
+      isReviewThread({
+        title: thread.title,
+        routing: thread.source?.routing,
+        lineage: thread.lineage,
+        reviewOf: thread.source?.reviewOf,
+      }) &&
+      (!thread.source?.reviewOf?.incrementId ||
+        thread.source.reviewOf.incrementId === incrementId) &&
+      !reviewThreads.some((t) => t.id === thread.id && t.environmentId === thread.environmentId)
+    )
+      reviewThreads.push(thread);
+  }
   const paused = card !== null && boardCardPaused(card) && !done;
   const needsFix = paused && card !== null && boardCardShelf(card) === "needsFix";
   // A removed increment has nothing left to start, resume or open.
   const primary =
     card && !missing
-      ? viewPrimaryAction({ card, abandoned, liveThreads: liveThreads.length })
+      ? viewPrimaryAction({
+          card,
+          abandoned,
+          liveThreads: liveThreads.length,
+          busyThreads: threadsBusy(threads),
+        })
       : null;
+  // What the work waits on the person for, one row per waiting thread.
+  const waits = card && !missing && boardCardNeedsYou(card, threads) ? boardCardWaits(threads) : [];
   const progress = card ? boardProgress(card.tasks) : null;
   const criteria = detail?.criteria ?? [];
   const metCriteria = criteria.filter((entry) => entry.met).length;
@@ -283,7 +315,7 @@ export function BoardIncrementView(props: BoardIncrementViewProps) {
 
   const threadRow = (entry: BoardThread) => {
     const taskLabel = threadTaskLabel(entry, tasks, threads);
-    const status = entry.status ?? THREAD_TONE_LABELS[entry.tone];
+    const status = boardThreadStatusLabel(entry);
     const from = entry.machine.moved ? entry.machine.label.split(" → ")[0] : null;
     return (
       <li
@@ -295,7 +327,7 @@ export function BoardIncrementView(props: BoardIncrementViewProps) {
           type="button"
           className="sws-board-view-thread-open"
           data-tone={entry.tone}
-          aria-label={`Open thread ${entry.thread.title}, ${THREAD_TONE_LABELS[entry.tone]}`}
+          aria-label={`Open thread ${entry.thread.title}, ${status}`}
           onClick={() => props.onOpenThread(entry.thread)}
         >
           <span className="sws-dot" data-tone={entry.tone} aria-hidden />
@@ -325,9 +357,13 @@ export function BoardIncrementView(props: BoardIncrementViewProps) {
           {card ? (
             <span
               className="sws-chip sws-board-view-column"
-              data-column={abandoned ? "abandoned" : card.column}
+              data-column={abandoned ? "abandoned" : waits.length > 0 ? "needsYou" : card.column}
             >
-              {abandoned ? "Abandoned" : BOARD_GROUP_LABELS[boardCardGroup(card)]}
+              {abandoned
+                ? "Abandoned"
+                : waits.length > 0
+                  ? BOARD_GROUP_LABELS.needsYou
+                  : BOARD_GROUP_LABELS[boardCardGroup(card)]}
             </span>
           ) : null}
           {stateLine ? <span className="sws-board-view-age">{stateLine}</span> : null}
@@ -454,7 +490,7 @@ export function BoardIncrementView(props: BoardIncrementViewProps) {
           <p className="sws-board-view-note" role="status">
             {supported
               ? "Reading the increment…"
-              : "This increment is not on the board, and the machine that serves this project needs a newer SpecWithCode to read it."}
+              : "This increment is not on the board, and the machine that serves this project needs a newer Persi to read it."}
           </p>
         ) : null}
 
@@ -464,12 +500,15 @@ export function BoardIncrementView(props: BoardIncrementViewProps) {
             <span>{detail?.abandonedReason ?? "No reason was recorded."}</span>
           </div>
         ) : null}
-        {done && !abandoned && detail && (detail.verify || detail.review?.latest) ? (
+        {done &&
+        !abandoned &&
+        detail &&
+        (detail.verify || (!reviews.length && detail.review?.latest)) ? (
           <p className="sws-board-view-why">
             {detail.verify
               ? `${detail.verify.ok ? "Verified" : "Verify failed"} on ${longDate(detail.verify.ranAt)}. `
               : ""}
-            {detail.review?.latest
+            {!reviews.length && detail.review?.latest
               ? `Reviewed by ${detail.review.latest.model ?? detail.review.latest.family}${
                   detail.review.latest.verdict ? `: ${detail.review.latest.verdict}` : ""
                 }.`
@@ -477,6 +516,34 @@ export function BoardIncrementView(props: BoardIncrementViewProps) {
           </p>
         ) : null}
 
+        {reviews.length > 0 || reviewThreads.length > 0 ? (
+          <Section title="Reviews" note={String(reviews.length)}>
+            {reviews.map((review, index) => {
+              const repo = reviewRepoKey(review.repo);
+              const round = rounds.get(repo) ?? 1;
+              rounds.set(repo, review.verdict === "fix first" ? round + 1 : 1);
+              return (
+                <p className="sws-board-view-why" key={index}>
+                  {repo && repo !== "." ? `${repo} · ` : ""}
+                  Round {round} · {review.model ?? "Unknown model"} ({review.family}) ·{" "}
+                  <strong>{review.verdict ?? "No verdict"}</strong>
+                </p>
+              );
+            })}
+            {reviewThreads.map((thread) => (
+              <button
+                type="button"
+                className="sws-board-view-more"
+                key={`${thread.environmentId}:${thread.id}`}
+                onClick={() => props.onOpenThread(thread)}
+              >
+                Open review thread · {thread.title}
+              </button>
+            ))}
+          </Section>
+        ) : null}
+
+        <BoardNeedsYouBlock entries={waits} place="view" onOpenThread={props.onOpenThread} />
         {paused && card && !missing ? (
           <div className="sws-board-view-blocker" data-kind={needsFix ? "needsFix" : "paused"}>
             <strong className="sws-board-view-blocker-title">
@@ -486,7 +553,7 @@ export function BoardIncrementView(props: BoardIncrementViewProps) {
             <p className="sws-board-view-blocker-reason">
               {boardNoteText(card.pausedReason ?? "") ||
                 (card.paused === undefined
-                  ? "The reason shows after the machine that serves this project updates SpecWithCode."
+                  ? "The reason shows after the machine that serves this project updates Persi."
                   : "No reason was given.")}
             </p>
           </div>
@@ -552,15 +619,21 @@ export function BoardIncrementView(props: BoardIncrementViewProps) {
               Blocked
             </strong>
             <p className="sws-board-view-blocker-reason">
-              The reason shows after the machine that serves this project updates SpecWithCode.
+              The reason shows after the machine that serves this project updates Persi.
             </p>
           </div>
         ) : null}
 
+        {card && !why && waits.length === 0 && card.column === "review" ? (
+          <p className="sws-board-view-why">
+            In <strong>{BOARD_GROUP_LABELS.review}</strong>. Nothing here waits on you: an agent
+            verifies the criteria and closes it with specweave complete.
+          </p>
+        ) : null}
         {why ? (
           <p className="sws-board-view-why">
             In <strong>{why.column}</strong> because {why.because}. Its status file still says{" "}
-            {why.status}.
+            {why.status}.{why.next && waits.length === 0 ? ` ${why.next}` : ""}
           </p>
         ) : null}
 
@@ -609,13 +682,14 @@ export function BoardIncrementView(props: BoardIncrementViewProps) {
             )}
           </Section>
         ) : null}
+        {threads.length > 0 ? <BoardIncrementSkills threads={threads} /> : null}
 
         {!supported && card ? (
           <div className="sws-board-view-note">
             <strong>Tasks and criteria need a newer server</strong>
             <span>
-              The machine that serves this project runs an older SpecWithCode. Update it to see
-              tasks, criteria and blocker reasons here; the spec file still opens.
+              The machine that serves this project runs an older Persi. Update it to see tasks,
+              criteria and blocker reasons here; the spec file still opens.
             </span>
           </div>
         ) : null}

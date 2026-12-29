@@ -68,6 +68,7 @@ const state = vi.hoisted(() => ({
 vi.mock("~/connection/runtime", () => ({ connectionAtomRuntime: undefined }));
 vi.mock("./ProjectHandoffModeSettings", () => ({ ProjectHandoffModeSettings: () => null }));
 vi.mock("./ProjectSecretFilesSettings", () => ({ ProjectSecretFilesSettings: () => null }));
+vi.mock("./ProjectCheckoutTrustSettings", () => ({ ProjectCheckoutTrustSettings: () => null }));
 vi.mock("@specweave-studio/client-runtime/state/session", () => ({
   createEnvironmentSessionAtoms: () => ({
     sessionStateAtom: (id: EnvironmentId) => state.sessions.get(id)!,
@@ -80,6 +81,7 @@ vi.mock("~/rpc/atomRegistry", () => ({
 }));
 vi.mock("~/state/environments", () => ({
   useEnvironments: () => ({ environments }),
+  useMachinePlaces: () => machinePlaces,
   usePrimaryEnvironmentId: () => primaryId,
 }));
 vi.mock("~/state/entities", () => ({
@@ -91,6 +93,9 @@ vi.mock("~/state/projects", () => ({
   projectEnvironment: { update: "update", delete: "delete" },
 }));
 vi.mock("../../studio/machineNickname", () => ({
+  shownMachineName: (_sources: unknown, _environmentId: string, label?: string | null) =>
+    label ?? "",
+  useMachineNameSources: () => machineNameSources,
   useMachineNicknames: () => (_environmentId: string, label?: string | null) => label ?? "",
 }));
 vi.mock("~/state/server", () => ({
@@ -253,6 +258,13 @@ const environments = [primaryId, remoteId].map((environmentId) => ({
   connection: { phase: "connected" },
   serverConfig: { keybindings: DEFAULT_RESOLVED_KEYBINDINGS },
 }));
+const machinePlaces = environments.map(({ environmentId, label }) => ({
+  environmentId,
+  label,
+  desktopLocal: false,
+  wsl: false,
+}));
+const machineNameSources = { nicknames: {}, labels: new Map() };
 const session = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState => ({
   authenticated: true,
   scopes,

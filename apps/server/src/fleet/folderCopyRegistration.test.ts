@@ -55,3 +55,37 @@ it.live("registers and reuses the relative child without reviving an umbrella re
     expect(wrongId.message).toContain("Another project");
   }),
 );
+
+it.live("registers a copy of an untrusted checkout untrusted, and any other copy as before", () =>
+  Effect.gen(function* () {
+    const target = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "copy-registration-trust-")),
+    );
+    roots.push(target);
+    const inputs: Array<Record<string, unknown>> = [];
+    const projects = {
+      getByWorkspaceRoot: () => Effect.succeed(Option.none()),
+      snapshot: Effect.succeed({ projects: [] }),
+      bootstrap: (input: Record<string, unknown>) =>
+        Effect.sync(() => {
+          inputs.push(input);
+          return { project: { id: input.projectId } };
+        }),
+    } as unknown as ProjectService["Service"];
+    const record = {
+      operationId: "00000000-0000-4000-8000-000000000995",
+      targetFolder: target,
+      projectRelativePath: ".",
+      requestedProjectId: null,
+      title: "Copied",
+      sourceMachine: "Mac",
+    } as unknown as DestinationRecord;
+    const register = makeCopyRegistration(projects);
+    yield* register({ ...record, untrustedCheckout: true } as DestinationRecord);
+    yield* register(record);
+    expect(inputs[0]?.untrustedCheckout).toBe(true);
+    expect(inputs[0]?.workspaceRoot).toBe(target);
+    expect("untrustedCheckout" in (inputs[1] ?? {})).toBe(false);
+    expect(inputs[1]?.workspaceRoot).toBe(target);
+  }),
+);

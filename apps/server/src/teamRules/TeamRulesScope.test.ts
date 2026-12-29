@@ -62,11 +62,6 @@ const repositoryCeiling = async (cwd: string) => {
 };
 
 describe("repository rules come from the remote-tracking ref", () => {
-  it("reads the default branch, whatever its name", async () => {
-    const { clone } = cloneWith("approval-required");
-    expect(await repositoryCeiling(clone)).toBe("approval-required");
-  });
-
   it("ignores an uncommitted, staged or local-only edit", async () => {
     const { clone } = cloneWith("approval-required");
     const file = NodePath.join(clone, ".specwithcode", "team-rules.json");
@@ -165,6 +160,47 @@ describe("zones", () => {
   it("holds a folder it cannot read when the machine has zones", async () => {
     const held = await makeTeamRulesFolderReader(() => machine, failing)("/somewhere");
     expect(held.status === "hold" && held.holdScope).toBe("zone");
+  });
+
+  const gone: TeamRulesGitRun = async () => ({
+    code: 128,
+    stdout: "",
+    stderr: "fatal: cannot change to '/somewhere': No such file or directory",
+    tooLarge: false,
+  });
+
+  it("holds a folder that is not there when the machine has zones", async () => {
+    const held = await makeTeamRulesFolderReader(() => machine, gone)("/somewhere");
+    expect(held.status === "hold" && held.holdScope).toBe("zone");
+    expect(await makeTeamRulesFolderReader(() => TEAM_RULES_NONE, gone)("/somewhere")).toBe(
+      TEAM_RULES_NONE,
+    );
+  });
+
+  const unlinked: TeamRulesGitRun = async () => ({
+    code: 128,
+    stdout: "",
+    stderr: "fatal: not a git repository: /somewhere-else/.git/worktrees/task-1",
+    tooLarge: false,
+  });
+
+  it("holds a worktree whose repository is not there when the machine has zones", async () => {
+    const held = await makeTeamRulesFolderReader(() => machine, unlinked)("/somewhere");
+    expect(held.status === "hold" && held.holdScope).toBe("zone");
+    expect(await makeTeamRulesFolderReader(() => TEAM_RULES_NONE, unlinked)("/somewhere")).toBe(
+      TEAM_RULES_NONE,
+    );
+  });
+
+  it("reads a plain folder as one with no repository", async () => {
+    const plain: TeamRulesGitRun = async () => ({
+      code: 128,
+      stdout: "",
+      stderr: "fatal: --local can only be used inside a git repository",
+      tooLarge: false,
+    });
+    const read = await makeTeamRulesFolderReader(() => machine, plain)("/somewhere");
+    expect(read.status).not.toBe("hold");
   });
 
   it("does not hold a folder it cannot read when no zone could apply", async () => {

@@ -5,6 +5,7 @@ import {
   ProviderDriverKind,
   type ServerProviderModel,
 } from "@specweave-studio/contracts";
+import { CLAUDE_FAST_MODE_DESCRIPTION } from "@specweave-studio/shared/claudeFastMode";
 import * as Option from "effect/Option";
 import {
   getModelSelectionStringOptionValue,
@@ -70,18 +71,26 @@ export const CLAUDE_ULTRACODE_DESCRIPTOR = {
   type: "boolean",
 } as const satisfies NonNullable<ModelCapabilities["optionDescriptors"]>[number];
 
-/** Anthropic's own claim for fast mode, shown wherever the toggle appears. */
-export const CLAUDE_FAST_MODE_DESCRIPTION = "Up to 2.5x faster at a higher cost per token";
+/**
+ * Texts custom models saved with an earlier release: before the billing was
+ * named, and before the usage-credits step was (2034).
+ */
+const OLD_FAST_MODE_DESCRIPTIONS: ReadonlySet<string> = new Set([
+  "Up to 2.5x faster at a higher cost per token",
+  "Up to 2.5x faster. Costs more per token and is paid from usage credits, not your plan.",
+]);
 
 /**
  * Names the cost of fast mode on catalog descriptors that lack a description,
  * so manifest-sourced models (pending providers, probe fallbacks, versions
  * without native discovery) say the same thing as natively discovered ones.
  */
-function withClaudeFastModeCost(model: ServerProviderModel): ServerProviderModel {
+export function withClaudeFastModeCost(model: ServerProviderModel): ServerProviderModel {
   const descriptors = model.capabilities?.optionDescriptors;
   const fast = descriptors?.find((descriptor) => descriptor.id === "fastMode");
-  if (!fast || fast.type !== "boolean" || fast.description !== undefined) return model;
+  if (!fast || fast.type !== "boolean") return model;
+  if (fast.description !== undefined && !OLD_FAST_MODE_DESCRIPTIONS.has(fast.description))
+    return model;
   return {
     ...model,
     capabilities: {
@@ -183,9 +192,11 @@ export function scopeClaudeModelCatalog(
   for (const entry of customEntries) {
     if (!entry.capabilities || builtInSlugs.has(entry.slug)) continue;
     customCatalogModels.push({
-      model: withClaudeUltracodeToggle(
-        { slug: entry.slug, name: entry.name, isCustom: true, capabilities: entry.capabilities },
-        {},
+      model: withClaudeFastModeCost(
+        withClaudeUltracodeToggle(
+          { slug: entry.slug, name: entry.name, isCustom: true, capabilities: entry.capabilities },
+          {},
+        ),
       ),
       runtime: {},
       compatibility: {},

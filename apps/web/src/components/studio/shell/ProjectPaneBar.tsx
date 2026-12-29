@@ -10,9 +10,7 @@ import {
   CalendarClockIcon,
   FolderOpenIcon,
   KanbanIcon,
-  Maximize2Icon,
   MessagesSquareIcon,
-  Minimize2Icon,
   ShapesIcon,
   PlusIcon,
   XIcon,
@@ -24,13 +22,14 @@ import { isElectron } from "../../../env";
 import { cn } from "../../../lib/utils";
 
 import {
-  PROJECT_PANE_TAB_LABELS,
   PROJECT_PANE_TABS,
+  projectPaneTabLabel,
   type ProjectPaneTab,
 } from "../../../studio/projectPaneModel";
 import { paneWords } from "../../../studio/assistantTerms";
 import { PullRequestGlyph } from "../../pullRequest/pullRequestIcons";
 import { Tip } from "./Tip";
+import { ProjectPanelToggle } from "./ProjectPanelToggle";
 
 const TAB_ICONS: Record<ProjectPaneTab, LucideIcon> = {
   threads: MessagesSquareIcon,
@@ -90,7 +89,7 @@ export function ProjectPaneBar({ tools, ...props }: ProjectPaneBarProps & { tool
       <div
         className="sws-pane-tabs"
         role="tablist"
-        aria-label={props.personal ? "Percy panel" : "Project panel"}
+        aria-label={props.personal ? "Persi panel" : "Project panel"}
         onKeyDown={onKeyDown}
       >
         {tabs.map((tab) => {
@@ -115,7 +114,9 @@ export function ProjectPaneBar({ tools, ...props }: ProjectPaneBarProps & { tool
               onClick={() => props.onTabChange(tab)}
             >
               <Icon aria-hidden />
-              <span className="sws-pane-tab-label">{say(PROJECT_PANE_TAB_LABELS[tab])}</span>
+              <span className="sws-pane-tab-label">
+                {say(projectPaneTabLabel(tab, props.personal))}
+              </span>
               {count && count.value > 0 ? (
                 <span
                   className={`sws-count${count.tone === "waiting" ? " sws-count-waiting" : ""}`}
@@ -140,17 +141,11 @@ export function ProjectPaneBar({ tools, ...props }: ProjectPaneBarProps & { tool
       </Tip>
       <div className="sws-threads-tools">
         {tools}
-        <Tip label={props.expanded ? "Restore panel" : "Expand panel"}>
-          <button
-            type="button"
-            className="sws-icon-button"
-            aria-label={props.expanded ? "Restore panel" : "Expand panel"}
-            aria-pressed={props.expanded}
-            onClick={props.onToggleExpanded}
-          >
-            {props.expanded ? <Minimize2Icon aria-hidden /> : <Maximize2Icon aria-hidden />}
-          </button>
-        </Tip>
+        <ProjectPanelToggle
+          expanded={props.expanded}
+          personal={props.personal}
+          onToggleExpanded={props.onToggleExpanded}
+        />
         <Tip label="Hide overview">
           <button
             type="button"

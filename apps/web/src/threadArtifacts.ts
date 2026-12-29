@@ -144,10 +144,81 @@ function linkArtifact(url: string, messageId: string, title?: string): ThreadLin
   }
 }
 
+/** What one message or written file names, with what the answer was read for. */
+interface NamedArtifacts {
+  readonly cwd: string | undefined;
+  readonly folders: string;
+  readonly artifacts: ReadonlyArray<ThreadArtifact>;
+}
+
+const artifactsByMessage = new WeakMap<ThreadArtifactMessage, NamedArtifacts>();
+const artifactsByFile = new WeakMap<ThreadCreatedFile, NamedArtifacts>();
+
+/** The kept answer, or a new one. The same artifact objects come back until an input changes. */
+function namedArtifacts<Source extends object>(
+  known: WeakMap<Source, NamedArtifacts>,
+  source: Source,
+  cwd: string | undefined,
+  folders: string,
+  read: () => ReadonlyArray<ThreadArtifact>,
+): ReadonlyArray<ThreadArtifact> {
+  const kept = known.get(source);
+  if (kept && kept.cwd === cwd && kept.folders === folders) return kept.artifacts;
+  const artifacts = read();
+  known.set(source, { cwd, folders, artifacts });
+  return artifacts;
+}
+
+/** What one message names, in the order it names them, so the newest mention lists first. */
+function messageArtifacts(
+  message: ThreadArtifactMessage,
+  cwd: string | undefined,
+  contextFolders: ReadonlyArray<string>,
+): ReadonlyArray<ThreadArtifact> {
+  const found: Array<readonly [number, ThreadArtifact]> = [];
+  const text = renderCodexFileCitationsAsMarkdown(message.text);
+  const at = (needle: string) => Math.max(0, text.indexOf(needle));
+  for (const href of extractMarkdownLinkHrefs(text)) {
+    if (parseComposerContextHref(href) || /^https?:\/\//i.test(href)) continue;
+    const meta = resolveMarkdownFileLinkMeta(href, cwd, cwd);
+    if (meta && !mayBeDirectory(meta)) found.push([at(`(${href}`), fileArtifact(meta, message.id)]);
+  }
+  for (const [span, meta] of resolveInlineCodeFileLinks(
+    fileReferenceSpans(message.text),
+    cwd,
+    cwd,
+    contextFolders,
+  )) {
+    // Shorthand (`shot-{dark,light}.png`, `shot-*.png`) stays one entry with
+    // the files it names: the host settles which exist, or that a file
+    // really has the written name (`useSettledArtifacts`), as chat chips do.
+    const files = meta.expansions?.filter((file) => !mayBeDirectory(file));
+    if (files ? files.length > 0 : !mayBeDirectory(meta)) {
+      found.push([
+        at(`\`${span}`),
+        fileArtifact(files ? { ...meta, expansions: files } : meta, message.id),
+      ]);
+    }
+  }
+  for (const match of text.matchAll(TITLED_LINK_PATTERN)) {
+    const link = linkArtifact(match[2]!, message.id, match[1]);
+    if (link) found.push([match.index, link]);
+  }
+  const prose = proseSegments(text).join("\n").replace(INLINE_CODE_SPAN_PATTERN, "");
+  for (const match of prose.matchAll(BARE_URL_PATTERN)) {
+    const link = linkArtifact(match[0], message.id);
+    if (link) found.push([at(match[0]), link]);
+  }
+  return found.toSorted((left, right) => left[0] - right[0]).map(([, artifact]) => artifact);
+}
+
 /**
  * Every file, page, document and link a thread's messages name, newest first,
  * each once. Folders are left out: they are places, not things the thread made.
  * Paths are as the messages wrote them; `useExistingFileLinks` settles them.
+ *
+ * It runs for every event of a running thread, so each message is read once:
+ * pass the messages as the thread state holds them, which keeps their objects.
  */
 export function collectThreadArtifacts(
   messages: ReadonlyArray<ThreadArtifactMessage>,
@@ -159,57 +230,23 @@ export function collectThreadArtifacts(
     byKey.delete(artifact.key);
     byKey.set(artifact.key, artifact);
   };
-  const contextFolders = threadFileFolders(
-    messages.map((message) => message.text),
-    cwd,
-  );
   // Files the thread wrote outside its workspace (a store listing in
   // ~/Downloads) are deliverables even when no reply names them; edits inside
   // the workspace are the diff's business.
   for (const file of createdFiles) {
-    const meta = resolveMarkdownFileLinkMeta(file.path, cwd, cwd);
-    if (meta && !mayBeDirectory(meta) && isDeliverableFile(meta)) {
-      add(fileArtifact(meta, file.itemId));
-    }
+    namedArtifacts(artifactsByFile, file, cwd, "", () => {
+      const meta = resolveMarkdownFileLinkMeta(file.path, cwd, cwd);
+      return meta && !mayBeDirectory(meta) && isDeliverableFile(meta)
+        ? [fileArtifact(meta, file.itemId)]
+        : [];
+    }).forEach(add);
   }
+  const contextFolders = threadFileFolders(messages, cwd);
+  const folders = contextFolders.join("\n");
   for (const message of messages) {
-    // In the order the message names them, so the newest mention lists first.
-    const found: Array<readonly [number, ThreadArtifact]> = [];
-    const text = renderCodexFileCitationsAsMarkdown(message.text);
-    const at = (needle: string) => Math.max(0, text.indexOf(needle));
-    for (const href of extractMarkdownLinkHrefs(text)) {
-      if (parseComposerContextHref(href) || /^https?:\/\//i.test(href)) continue;
-      const meta = resolveMarkdownFileLinkMeta(href, cwd, cwd);
-      if (meta && !mayBeDirectory(meta))
-        found.push([at(`(${href}`), fileArtifact(meta, message.id)]);
-    }
-    for (const [span, meta] of resolveInlineCodeFileLinks(
-      fileReferenceSpans(message.text),
-      cwd,
-      cwd,
-      contextFolders,
-    )) {
-      // Shorthand (`shot-{dark,light}.png`, `shot-*.png`) stays one entry with
-      // the files it names: the host settles which exist, or that a file
-      // really has the written name (`useSettledArtifacts`), as chat chips do.
-      const files = meta.expansions?.filter((file) => !mayBeDirectory(file));
-      if (files ? files.length > 0 : !mayBeDirectory(meta)) {
-        found.push([
-          at(`\`${span}`),
-          fileArtifact(files ? { ...meta, expansions: files } : meta, message.id),
-        ]);
-      }
-    }
-    for (const match of text.matchAll(TITLED_LINK_PATTERN)) {
-      const link = linkArtifact(match[2]!, message.id, match[1]);
-      if (link) found.push([match.index, link]);
-    }
-    const prose = proseSegments(text).join("\n").replace(INLINE_CODE_SPAN_PATTERN, "");
-    for (const match of prose.matchAll(BARE_URL_PATTERN)) {
-      const link = linkArtifact(match[0], message.id);
-      if (link) found.push([at(match[0]), link]);
-    }
-    for (const [, artifact] of found.toSorted((left, right) => left[0] - right[0])) add(artifact);
+    namedArtifacts(artifactsByMessage, message, cwd, folders, () =>
+      messageArtifacts(message, cwd, contextFolders),
+    ).forEach(add);
   }
   return [...byKey.values()].reverse();
 }

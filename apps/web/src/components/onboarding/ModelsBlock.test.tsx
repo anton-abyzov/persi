@@ -127,47 +127,46 @@ const button = (label: string) =>
   [...host.querySelectorAll("button")].find((node) => node.textContent === label);
 
 describe("ModelsBlock", () => {
+  it("says where hard work goes when Complex has no models by choice (1934)", () => {
+    show([claude, codex]);
+    mocks.config = {
+      providers: [claude, codex],
+      settings: {
+        ...settings,
+        modelLanes: { routine: [], complex: [], complexEmpty: true },
+      },
+    };
+    act(() => root.render(<ModelsBlock environmentId={environmentId} machineLabel="This Mac" />));
+    expect(named("complex")).toEqual([]);
+    expect(line("complex")?.getAttribute("data-model-line")).toBe("no-models");
+    expect(line("complex")?.textContent).toBe("No models. Hard work starts on the Daily track.");
+  });
+
   it("shows the three tracks by their Settings names, three models, then a count", () => {
     show([claude, codex, copilot, muse]);
-    expect([...host.querySelectorAll("dt")].map((node) => node.textContent)).toEqual([
-      "Daily",
-      "Complex",
-      "Review",
-    ]);
     // 1339 built-in Daily order: Opus, Sonnet, Sol, then the free GPT-6 Luna; no Muse.
     expect(named("daily")).toEqual(["Claude Opus 5.5", "Claude Sonnet 5.5", "GPT-6.1 Sol"]);
     expect(line("daily")?.textContent).toContain("+1 more");
     expect(named("complex")).toEqual(["Claude Fable 5.2", "GPT-6 Astra"]);
     expect(named("review")).toEqual(["Gemini 4 Neon", "GPT-6.1 Sol"]);
-    for (const track of ["daily", "complex", "review"]) {
-      const first = line(track)?.querySelectorAll("[data-model-first]");
-      expect(first?.length).toBe(1);
-      expect(first?.[0]?.closest("[data-model-name]")).toBe(
-        line(track)?.querySelector("[data-model-name]"),
-      );
-    }
   });
 
-  it("draws each model's own provider mark, in light and dark", () => {
-    for (const dark of [false, true]) {
-      document.documentElement.classList.toggle("dark", dark);
-      show([claude, codex, copilot, muse]);
-      expect(marks("daily")).toEqual(["claude", "claude", "openai"]);
-      expect(marks("complex")).toEqual(["claude", "openai"]);
-      expect(marks("review")).toEqual(["gemini", "openai"]);
-    }
-    document.documentElement.classList.remove("dark");
-  });
-
-  it("reads one line while no agent is ready", () => {
-    show([signedOut(claude), signedOut(codex)]);
-    expect(host.querySelector("[data-models-block]")?.getAttribute("data-models-state")).toBe(
-      "none-ready",
-    );
-    expect(host.querySelector("[data-models-block] p")?.textContent).toBe(
-      "Ready once an agent is signed in.",
-    );
-    expect(host.querySelector("dl")).toBeNull();
+  it("says what happens at a limit only where it holds", () => {
+    const rule = () => host.querySelector("[data-models-rule]");
+    show([claude, codex]);
+    expect(rule()).not.toBeNull();
+    // Muse Code runs no Daily model, and with no agent ready there is no Daily line.
+    show([muse]);
+    expect(rule()).toBeNull();
+    show([signedOut(claude)]);
+    expect(rule()).toBeNull();
+    // On One model a thread follows no track.
+    mocks.config = {
+      providers: [claude, codex],
+      settings: { ...settings, threadModelMode: "model" },
+    };
+    act(() => root.render(<ModelsBlock environmentId={environmentId} machineLabel="This Mac" />));
+    expect(rule()).toBeNull();
   });
 
   it("follows a sign-in on the step on the next render", () => {

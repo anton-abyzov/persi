@@ -43,7 +43,7 @@ const MAX_ADD_ATTEMPTS = 3;
 /** How often the Connect list is re-read while a saved machine can't be reached. */
 const UNREACHABLE_REFRESH_MS = 5 * 60_000;
 /**
- * While signed in to SpecWithCode Connect, keeps a Connect route on every
+ * While signed in to Persi, keeps a Connect route on every
  * saved machine this account reaches, placed first when it is added so
  * Tailscale and other direct routes become fallbacks. A route dropped by a
  * sign-out or a failed add comes back; only one the user removed from the
@@ -60,18 +60,23 @@ export function ConnectRouteReconciler() {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const fleetSnapshot = usePrimaryFleetSnapshot(primaryEnvironmentId);
   const register = useAtomCommand(environmentCatalog.register, {
-    label: "Add SpecWithCode Connect route",
+    label: "Add Persi route",
     reportFailure: false,
   });
   const registerRequested = useAtomCommand(environmentCatalog.register, {
-    label: "Add SpecWithCode Connect route",
+    label: "Add Persi route",
   });
   const reorder = useAtomCommand(environmentCatalog.reorderRoutes, {
-    label: "Put SpecWithCode Connect first",
+    label: "Put Persi first",
     reportFailure: false,
   });
   const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
-    label: "Refresh SpecWithCode Connect machines",
+    label: "Refresh Persi machines",
+    reportFailure: false,
+  });
+  // The timer reads only the listed ids, so it probes only machines that are due.
+  const refreshDiscoveryDue = useAtomCommand(relayEnvironmentDiscovery.refreshDue, {
+    label: "Refresh Persi machines",
     reportFailure: false,
   });
   const inFlightRef = useRef<Set<string>>(new Set());
@@ -239,9 +244,9 @@ export function ConnectRouteReconciler() {
     ).length > 0;
   useEffect(() => {
     if (!anyUnreachable) return;
-    const timer = setInterval(() => void refreshDiscovery(), UNREACHABLE_REFRESH_MS);
+    const timer = setInterval(() => void refreshDiscoveryDue(), UNREACHABLE_REFRESH_MS);
     return () => clearInterval(timer);
-  }, [anyUnreachable, refreshDiscovery]);
+  }, [anyUnreachable, refreshDiscoveryDue]);
 
   return <GrantedAccountMachines snapshot={fleetSnapshot} />;
 }

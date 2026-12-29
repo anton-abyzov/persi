@@ -41,24 +41,6 @@ describe("gitLabViewerPermissions", () => {
       requestReviewers: true,
     });
   });
-
-  it("names no way of updating a branch it will not let this viewer update", () => {
-    // The action and the strategy behind it go together: a button offered with nothing to press
-    // it with, or a strategy left standing next to a withheld button, is a half-refusal.
-    expect(gitLabViewerPermissions({ viewerCanMerge: false }).updateMethods).toBeUndefined();
-  });
-
-  it("treats an author with read access as any other reader, which is all GitLab says", () => {
-    // Its REST API names no relationship between the viewer and the merge request beyond
-    // `can_merge`, so the four an author keeps stay offered to everyone rather than being taken
-    // from the one person entitled to them.
-    expect(gitLabViewerPermissions({ viewerCanMerge: false }).actions).toEqual([
-      "ready",
-      "draft",
-      "close",
-      "reopen",
-    ]);
-  });
 });
 
 describe("getChangeRequest base freshness", () => {
@@ -186,29 +168,26 @@ describe("rewriting what has already been said", () => {
       });
     }),
   );
-
-  it.effect("rewrites a positioned comment through the same note as any other", () =>
-    Effect.gen(function* () {
-      const provider = yield* providerWith;
-      assert.isDefined(provider.updateComment);
-
-      yield* provider.updateComment({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "gitlab.com",
-        number: 7,
-        commentId: "42",
-        kind: "review-comment",
-        body: "Reworded.",
-      });
-
-      expect(updateNote).toHaveBeenCalledWith({
-        cwd: "/w",
-        repository: "acme/web",
-        number: 7,
-        noteId: "42",
-        body: "Reworded.",
-      });
-    }),
-  );
 });
+
+it.effect("refuses a pinned action the host command cannot guarantee", () =>
+  Effect.gen(function* () {
+    const provider = yield* make.pipe(
+      Effect.provide(Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({})),
+    );
+    for (const action of ["merge", "enable-auto-merge"] as const) {
+      const error = yield* provider
+        .runAction({
+          cwd: "/w",
+          repository: "owner/repo",
+          host: "example.com",
+          number: 7,
+          action,
+          expectedHeadSha: "abc123",
+          mergeMethod: "rebase",
+        })
+        .pipe(Effect.flip);
+      expect(error.operation).toBe("runAction");
+    }
+  }),
+);

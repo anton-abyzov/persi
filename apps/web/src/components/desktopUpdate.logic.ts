@@ -2,7 +2,7 @@ import type { DesktopUpdateActionResult, DesktopUpdateState } from "@specweave-s
 
 export type DesktopUpdateButtonAction = "download" | "install" | "none";
 
-const DESKTOP_RELEASE_HISTORY_URL = "https://github.com/anton-abyzov/specwithcode/releases";
+const DESKTOP_RELEASE_HISTORY_URL = "https://github.com/anton-abyzov/persi/releases";
 const DESKTOP_RELEASE_TAG_URL = `${DESKTOP_RELEASE_HISTORY_URL}/tag`;
 
 /**
@@ -62,15 +62,21 @@ export function getArm64IntelBuildWarningDescription(state: DesktopUpdateState):
 
   const action = resolveDesktopUpdateButtonAction(state);
   if (action === "download") {
-    return "This Mac has Apple Silicon, but SpecWithCode is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.";
+    return "This Mac has Apple Silicon, but Persi is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.";
   }
   if (action === "install") {
-    return "This Mac has Apple Silicon, but SpecWithCode is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.";
+    return "This Mac has Apple Silicon, but Persi is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.";
   }
-  return "This Mac has Apple Silicon, but SpecWithCode is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.";
+  return "This Mac has Apple Silicon, but Persi is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.";
 }
 
 export function getDesktopUpdateButtonTooltip(state: DesktopUpdateState): string {
+  if (state.errorContext === "download" && state.availableVersion) {
+    return `Download failed for ${state.availableVersion}. Click to retry.`;
+  }
+  if (state.errorContext === "install" && state.downloadedVersion) {
+    return `Install failed for ${state.downloadedVersion}. Click to retry.`;
+  }
   if (state.status === "available") {
     return `Update ${state.availableVersion ?? "available"} ready to download`;
   }
@@ -81,12 +87,6 @@ export function getDesktopUpdateButtonTooltip(state: DesktopUpdateState): string
     return `Update ${state.downloadedVersion ?? state.availableVersion ?? "ready"} downloaded. Click to restart and install.`;
   }
   if (state.status === "error") {
-    if (state.errorContext === "download" && state.availableVersion) {
-      return `Download failed for ${state.availableVersion}. Click to retry.`;
-    }
-    if (state.errorContext === "install" && state.downloadedVersion) {
-      return `Install failed for ${state.downloadedVersion}. Click to retry.`;
-    }
     if (state.downloadedVersion) {
       return `Update ${state.downloadedVersion} downloaded. Click to restart and install.`;
     }
@@ -101,6 +101,9 @@ function describeDesktopUpdateDownload(state: DesktopUpdateState): string {
     typeof state.downloadPercent === "number" ? ` (${Math.floor(state.downloadPercent)}%)` : "";
   return `Downloading update${version}${progress}`;
 }
+
+const DOWNLOAD_FOLLOW_UP =
+  "You can keep working. Restart to update appears at the bottom of the sidebar when the download finishes.";
 
 export interface DesktopUpdateBusyNotice {
   readonly title: string;
@@ -124,8 +127,7 @@ export function getDesktopUpdateBusyNotice(
   if (state.status === "downloading") {
     return {
       title: describeDesktopUpdateDownload(state),
-      description:
-        "You can keep working. Restart to update appears at the bottom of the sidebar when the download finishes.",
+      description: DOWNLOAD_FOLLOW_UP,
     };
   }
   if (pendingAction === "download") {
@@ -146,11 +148,84 @@ export function getDesktopUpdateBusyNotice(
   };
 }
 
+export interface DesktopUpdateCheckNotice {
+  readonly type: "success" | "info" | "error";
+  readonly title: string;
+  readonly description: string;
+}
+
+/**
+ * What a manual check found, for the toast that answers the press. Null while
+ * the updater is still checking (the state event that follows carries the
+ * answer) and for a state that says nothing yet. A found release is named, so
+ * it is never silent until its download ends.
+ */
+export function getDesktopUpdateCheckNotice(
+  state: DesktopUpdateState,
+): DesktopUpdateCheckNotice | null {
+  const reason = state.message?.trim();
+  if (state.errorContext === "download") {
+    return {
+      type: "error",
+      title: `Could not download update${state.availableVersion ? ` ${state.availableVersion}` : ""}`,
+      description: `${reason ? `${reason} ` : ""}Press the update button to retry.`,
+    };
+  }
+  if (state.errorContext === "install") {
+    return {
+      type: "error",
+      title: `Could not install update${state.downloadedVersion ? ` ${state.downloadedVersion}` : ""}`,
+      description: `${reason ? `${reason} ` : ""}Press the update button to retry.`,
+    };
+  }
+  const found = state.availableVersion;
+  switch (state.status) {
+    case "checking":
+    case "idle":
+      return null;
+    case "up-to-date":
+      return {
+        type: "success",
+        title: "No newer update available",
+        description: `Persi ${state.currentVersion} is installed.`,
+      };
+    case "available":
+      return {
+        type: "info",
+        title: found ? `Update ${found} found` : "Update available",
+        description:
+          "If the download doesn’t start automatically, click the update button again to download it.",
+      };
+    case "downloading":
+      return {
+        type: "info",
+        title: describeDesktopUpdateDownload(state),
+        description: DOWNLOAD_FOLLOW_UP,
+      };
+    case "downloaded":
+      // DesktopUpdateDownloadedToast announces this once per version.
+      return null;
+    case "disabled":
+      return {
+        type: "info",
+        title: "Automatic updates are off",
+        description: state.message ?? "This build does not update itself.",
+      };
+    case "error": {
+      return {
+        type: "error",
+        title: "Could not check for updates",
+        description: reason || "Update check failed.",
+      };
+    }
+  }
+}
+
 export function getDesktopUpdateInstallConfirmationMessage(
   state: Pick<DesktopUpdateState, "availableVersion" | "downloadedVersion">,
 ): string {
   const version = state.downloadedVersion ?? state.availableVersion;
-  return `Install update${version ? ` ${version}` : ""} and restart SpecWithCode?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.`;
+  return `Install update${version ? ` ${version}` : ""} and restart Persi?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.`;
 }
 
 export function getDesktopUpdateActionError(result: DesktopUpdateActionResult): string | null {
@@ -172,7 +247,7 @@ export function canCheckForUpdate(state: DesktopUpdateState | null): boolean {
 }
 
 /**
- * Settings > About line for the app version: what the updater has and when it
+ * Settings > App > General > About line for the app version: what the updater has and when it
  * last looked. `lastChecked` is a ready relative label such as "5m ago".
  */
 export function describeDesktopUpdateStatus(

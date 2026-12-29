@@ -81,8 +81,18 @@ describe("activity reports across versions", () => {
     };
     const decode = fromWire(BackgroundPolicySnapshot);
     expect("notificationTarget" in decode(snapshot)).toBe(false);
+    expect("ownerInUse" in decode(snapshot)).toBe(false);
     expect(decode({ ...snapshot, notificationTarget: null }).notificationTarget).toBeNull();
-    const { notificationTarget: _target, ...fields } = BackgroundPolicySnapshot.fields;
+    const { ownerInUse: _owner, ...beforeOwnerRule } = BackgroundPolicySnapshot.fields;
+    const newer = {
+      ...snapshot,
+      notificationTarget: { clientId: "client-1", reason: "recent" },
+      ownerInUse: true,
+    };
+    const prior = fromWire(Schema.Struct(beforeOwnerRule))(newer);
+    expect(prior.notificationTarget).toEqual(newer.notificationTarget);
+    expect("ownerInUse" in prior).toBe(false);
+    const { notificationTarget: _target, ...fields } = beforeOwnerRule;
     const old = fromWire(Schema.Struct(fields))({
       ...snapshot,
       notificationTarget: { clientId: "client-1", reason: "recent" },

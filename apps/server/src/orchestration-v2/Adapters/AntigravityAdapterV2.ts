@@ -18,6 +18,12 @@ import type { ServerConfig } from "../../config.ts";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "../../provider/acp/AcpSessionRuntime.ts";
 import {
+  reachableAntigravityMcpServers,
+  readAntigravityMcpServers,
+  type RemoteMcpProbe,
+} from "../../provider/acp/AntigravityMcpServers.ts";
+import type { AntigravityLauncher } from "../../provider/antigravityAuthSupport.ts";
+import {
   antigravityPermissionMode,
   applyAntigravityAcpModelSelection,
   type AntigravityAcpRuntimeInput,
@@ -62,6 +68,9 @@ const AntigravityProviderCapabilitiesV2 = {
 } satisfies OrchestrationV2ProviderCapabilities;
 
 export interface AntigravityAdapterV2Options {
+  readonly userMcpHome?: string;
+  /** Checks a remote user MCP server before it joins a session. Defaults to an HTTP `initialize`. */
+  readonly remoteMcpProbe?: RemoteMcpProbe;
   readonly instanceId: ProviderInstanceId;
   readonly crypto: Crypto.Crypto;
   readonly selfInvocation: SelfInvocation;
@@ -81,6 +90,8 @@ export interface AntigravityAdapterV2Options {
   readonly withProcess: AntigravityAuth["withProcess"];
   /** Model to select for the provider default alias, from the manifest. */
   readonly defaultModel: Effect.Effect<string | undefined>;
+  /** The program that runs sessions, read when a session picks its mode. Defaults to the bundle. */
+  readonly launcher?: () => AntigravityLauncher;
   readonly onSessionStarted?: (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     cwd: string,
@@ -124,22 +135,47 @@ export function makeAntigravityAcpAdapterFlavor(
   // The attachments dir grant lets the agent read pasted files at the paths
   // the turn text references. It is a leaf directory of uploads. A session
   // without a workspace gets no workspace root rather than the server's cwd.
-  const antigravityClientFileRoots = (cwd: string | null) =>
-    cwd === null
-      ? [options.serverConfig.attachmentsDir]
-      : [cwd, options.serverConfig.attachmentsDir];
+  const antigravitySessionAdditionalDirectories = (
+    projectAdditionalDirectories: ReadonlyArray<string> = [],
+  ) => [...new Set([options.serverConfig.attachmentsDir, ...projectAdditionalDirectories])];
+  const antigravityClientFileRoots = (
+    cwd: string | null,
+    projectAdditionalDirectories: ReadonlyArray<string> = [],
+  ) => [
+    ...new Set([
+      ...(cwd === null ? [] : [cwd]),
+      ...antigravitySessionAdditionalDirectories(projectAdditionalDirectories),
+    ]),
+  ];
   const makeRuntime = (input: AcpAdapterV2RuntimeInput) =>
     Effect.gen(function* () {
       // AcpAdapterV2 owns the runtime scope; sign-in and sign-out stop the
       // process by closing a child of it, and the adapter respawns on the next turn.
       const scope = yield* Scope.fork(yield* Effect.scope);
+      const userMcpServers = options.userMcpHome
+        ? yield* readAntigravityMcpServers(
+            options.fileSystem,
+            options.path,
+            options.userMcpHome,
+          ).pipe(
+            Effect.flatMap((servers) =>
+              reachableAntigravityMcpServers(servers, options.remoteMcpProbe),
+            ),
+          )
+        : [];
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
+            userMcpServers,
+            ...(input.runtimePolicy.repositoryGitHub
+              ? { repositoryToken: input.runtimePolicy.repositoryGitHub.token }
+              : {}),
             clientFileSystem: true,
-            additionalDirectories: [options.serverConfig.attachmentsDir],
+            additionalDirectories: antigravitySessionAdditionalDirectories(
+              input.additionalDirectories,
+            ),
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
@@ -184,20 +220,22 @@ export function makeAntigravityAcpAdapterFlavor(
           mapError: (cause) => cause,
         });
       }),
-    sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),
+    sessionModeForPolicy: (policy) =>
+      antigravityPermissionMode(policy.runtimeMode, options.launcher?.() ?? "bundle"),
+    sessionAdditionalDirectories: antigravitySessionAdditionalDirectories,
     clientFileSystem: {
-      readTextFile: (request, cwd) =>
+      readTextFile: (request, cwd, additionalDirectories) =>
         readAntigravityClientTextFile({
           fileSystem: options.fileSystem,
           path: options.path,
-          allowedRoots: antigravityClientFileRoots(cwd),
+          allowedRoots: antigravityClientFileRoots(cwd, additionalDirectories),
           request,
         }),
-      writeTextFile: (request, cwd) =>
+      writeTextFile: (request, cwd, additionalDirectories) =>
         writeAntigravityClientTextFile({
           fileSystem: options.fileSystem,
           path: options.path,
-          allowedRoots: antigravityClientFileRoots(cwd),
+          allowedRoots: antigravityClientFileRoots(cwd, additionalDirectories),
           request,
         }),
     },

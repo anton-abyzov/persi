@@ -23,7 +23,7 @@ set -euo pipefail
 
 DERIVED_DATA=${DERIVED_DATA:-build/DerivedData-device}
 BUNDLE=com.specwithcode.ios
-APP="$DERIVED_DATA/Build/Products/Release-iphoneos/SpecWithCode.app"
+APP="$DERIVED_DATA/Build/Products/Release-iphoneos/Persi.app"
 
 # Same as Tools/sim.sh: injected GIT_CONFIG_* breaks SwiftPM resolution.
 xcb() {

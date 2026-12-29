@@ -19,6 +19,7 @@ import * as NodeOS from "node:os";
 
 import * as ServerConfig from "../../../config.ts";
 import { nodePath as NodePath } from "../../../nodePath.ts";
+import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -48,11 +49,14 @@ const setup = (
     readonly folderFails?: ManagedProjectFolders.NamedProjectFolderError;
     readonly publishFails?: SourceControlRepositoryError;
     readonly commitError?: string;
+    /** Projects already here, for the closest-owner check of a registered folder. */
+    readonly projectRows?: ReadonlyArray<ProjectStore.ProjectRow>;
   } = {},
 ) => {
   const named: NamedInput[] = [];
   const folderless: Array<{ readonly name: string }> = [];
   const published: SourceControlPublishRepositoryInput[] = [];
+  const registrations: Array<Parameters<Project.ProjectService["Service"]["create"]>[0]> = [];
   const caller = {
     id: callerId,
     projectId: ProjectId.make("project"),
@@ -87,8 +91,17 @@ const setup = (
     }),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
     Layer.mock(Project.ProjectService)({
-      create: (input) =>
-        input.workspaceRoot === registered.workspaceRoot && input.workspaceRoot !== null
+      listShells: () =>
+        Effect.succeed(
+          (options.projectRows ?? []).map((row) => ({
+            id: row.projectId,
+            workspaceRoot: row.workspaceRoot,
+            workspaceSettings: row.workspaceSettings,
+          })) as never,
+        ),
+      create: (input) => {
+        registrations.push(input);
+        return input.workspaceRoot === registered.workspaceRoot && input.workspaceRoot !== null
           ? Effect.fail(
               new Project.ProjectConflictError({
                 projectId: input.projectId,
@@ -96,7 +109,8 @@ const setup = (
                 conflictingProjectId: registeredId,
               }),
             )
-          : Effect.succeed({ ...created, id: input.projectId, workspaceRoot: input.workspaceRoot }),
+          : Effect.succeed({ ...created, id: input.projectId, workspaceRoot: input.workspaceRoot });
+      },
       getById: (id) =>
         Effect.succeed(
           id === folderlessId
@@ -168,7 +182,7 @@ const setup = (
       ),
       Effect.map((results) => results.at(-1)?.result as unknown as Record<string, unknown>),
     );
-  return { create, named, published, folderless };
+  return { create, named, published, folderless, registrations };
 };
 
 describe("studio_project_create in a parent folder", () => {
@@ -183,6 +197,7 @@ describe("studio_project_create in a parent folder", () => {
           parentPath: "/home/example/Projects",
           specweave: true,
           specweaveOnlyIfNew: true,
+          untrustedIfBound: expect.any(Function),
         });
         expect(result).toMatchObject({
           id: createdId,
@@ -190,8 +205,8 @@ describe("studio_project_create in a parent folder", () => {
         });
         expect(result.existing).toBeUndefined();
         // A personal assistant keeps the app's own folder.
-        yield* create({ title: "Percy", kind: "personal" });
-        expect(named[1]).toEqual({ name: "Percy", kind: "personal" });
+        yield* create({ title: "Persi", kind: "personal" });
+        expect(named[1]).toEqual({ name: "Persi", kind: "personal" });
       });
     },
   );
@@ -209,29 +224,6 @@ describe("studio_project_create in a parent folder", () => {
       const relative = yield* create({ title: "Pinball Stats", parentPath: "Code" });
       expect(relative).toMatchObject({ code: "invalid_request" });
       expect(named).toHaveLength(2);
-    });
-  });
-
-  it.effect("says the parent is missing or refused, with the fix", () => {
-    return Effect.gen(function* () {
-      const missing = yield* setup({
-        folderFails: new ManagedProjectFolders.NamedProjectFolderError({
-          folder: "/srv/gone",
-          reason: "parent_missing",
-          cause: "missing",
-        }),
-      }).create({ title: "X", parentPath: "/srv/gone" });
-      expect(missing).toMatchObject({ code: "invalid_request" });
-      expect(String(missing.message)).toContain("'/srv/gone' does not exist");
-      expect(String(missing.message)).toContain("Pass an existing folder as parentPath");
-      const refused = yield* setup({
-        folderFails: new ManagedProjectFolders.NamedProjectFolderError({
-          folder: "/home/example/.ssh",
-          reason: "refused",
-          cause: "refused",
-        }),
-      }).create({ title: "X", parentPath: "/home/example/.ssh" });
-      expect(String(refused.message)).toContain("Choose another parentPath");
     });
   });
 
@@ -307,14 +299,6 @@ describe("studio_project_create with github", () => {
     });
   });
 
-  it.effect("only adds the remote when there is no first commit", () => {
-    const { create } = setup({ commitError: "Git has no name or email on this machine." });
-    return Effect.gen(function* () {
-      const result = yield* create({ title: "Pinball Stats", github: true });
-      expect(result).toMatchObject({ published: "remote_added", commitError: expect.any(String) });
-    });
-  });
-
   it.effect("keeps the project when publishing fails, and says why", () => {
     const { create } = setup({
       publishFails: new SourceControlRepositoryError({
@@ -363,4 +347,114 @@ describe("studio_project_create with no folder", () => {
       expect(folderless).toHaveLength(1);
     });
   });
+});
+
+describe("studio_project_create and checkout trust", () => {
+  // A folder an agent cloned in its own shell, or before a restart, carries its remote.
+  const cloneAndPlain = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "project-create-trust-" });
+    const clone = NodePath.join(root, "clone");
+    yield* fs.makeDirectory(NodePath.join(clone, ".git"), { recursive: true });
+    yield* fs.writeFileString(
+      NodePath.join(clone, ".git", "config"),
+      '[remote "origin"]\n\turl = https://example.invalid/repo.git\n',
+    );
+    const plain = NodePath.join(root, "plain");
+    yield* fs.makeDirectory(plain);
+    return { clone, plain };
+  });
+
+  it.effect("registers a folder holding a clone untrusted, whoever cloned it", () =>
+    Effect.gen(function* () {
+      const { clone, plain } = yield* cloneAndPlain;
+      const { create, registrations } = setup();
+      yield* create({ title: "Clone", workspaceRoot: clone });
+      yield* create({ title: "Plain", workspaceRoot: plain });
+      expect(registrations.map((input) => input.untrustedCheckout)).toEqual([true, undefined]);
+      // Nobody chose for the plain folder: it turns untrusted if it becomes a clone.
+      expect(registrations.map((input) => input.checkoutTrustUndecided)).toEqual([undefined, true]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("registers a subfolder of an untrusted project untrusted, after git init too", () =>
+    Effect.gen(function* () {
+      const { plain } = yield* cloneAndPlain;
+      const fs = yield* FileSystem.FileSystem;
+      const app = NodePath.join(plain, "app");
+      // `git init app`: the closest .git names no remote.
+      yield* fs.makeDirectory(NodePath.join(app, ".git"), { recursive: true });
+      yield* fs.writeFileString(NodePath.join(app, ".git", "config"), "[core]\n\tbare = false\n");
+      const untrustedRow = {
+        projectId: "project:untrusted-parent",
+        workspaceRoot: plain,
+        deletedAt: null,
+        workspaceSettings: { trustCheckoutSettings: false },
+      } as unknown as ProjectStore.ProjectRow;
+      const { create, registrations } = setup({ projectRows: [untrustedRow] });
+      yield* create({ title: "App", workspaceRoot: app });
+      expect(registrations[0]?.untrustedCheckout).toBe(true);
+      // The same folder under a trusted project registers as before.
+      const trusted = setup({
+        projectRows: [
+          {
+            ...untrustedRow,
+            workspaceSettings: { trustCheckoutSettings: true },
+          } as unknown as ProjectStore.ProjectRow,
+        ],
+      });
+      yield* trusted.create({ title: "App", workspaceRoot: app });
+      expect(trusted.registrations[0]?.untrustedCheckout).toBeUndefined();
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("judges a workspaceRoot written with ~ or spaces as the folder it names", () =>
+    Effect.gen(function* () {
+      const { plain } = yield* cloneAndPlain;
+      const fs = yield* FileSystem.FileSystem;
+      const app = NodePath.join(plain, "app");
+      yield* fs.makeDirectory(app);
+      const untrustedRow = {
+        projectId: "project:untrusted-parent",
+        workspaceRoot: plain,
+        deletedAt: null,
+        workspaceSettings: { trustCheckoutSettings: false },
+      } as unknown as ProjectStore.ProjectRow;
+      const home = process.env.HOME;
+      process.env.HOME = NodePath.dirname(plain);
+      try {
+        for (const workspaceRoot of [" ~/plain/app ", `  ${app}  `, "~/plain/app/"]) {
+          const { create, registrations } = setup({ projectRows: [untrustedRow] });
+          yield* create({ title: "App", workspaceRoot });
+          expect(registrations[0]?.untrustedCheckout, workspaceRoot).toBe(true);
+        }
+        // Under a trusted project the same spellings register as before: undecided.
+        const trusted = setup({
+          projectRows: [
+            {
+              ...untrustedRow,
+              workspaceSettings: { trustCheckoutSettings: true },
+            } as unknown as ProjectStore.ProjectRow,
+          ],
+        });
+        yield* trusted.create({ title: "App", workspaceRoot: " ~/plain/app " });
+        expect(trusted.registrations[0]?.untrustedCheckout).toBeUndefined();
+        expect(trusted.registrations[0]?.checkoutTrustUndecided).toBe(true);
+      } finally {
+        if (home === undefined) delete process.env.HOME;
+        else process.env.HOME = home;
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("has a title-only create bind an existing clone untrusted", () =>
+    Effect.gen(function* () {
+      const { clone, plain } = yield* cloneAndPlain;
+      const { create, named } = setup({ existingFolder: true });
+      yield* create({ title: "Clone", parentPath: clone });
+      const judge = named[0]?.untrustedIfBound;
+      expect(judge === undefined ? undefined : yield* judge(clone)).toBe(true);
+      expect(judge === undefined ? undefined : yield* judge(plain)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

@@ -86,27 +86,53 @@ describe("fromRunner output cleanup", () => {
   );
 });
 
-it.effect("routes skill generation with the exact chosen model and preserves Markdown", () =>
-  Effect.gen(function* () {
-    let captured: Parameters<Runner>[0] | undefined;
-    const body = "## Procedure\n\nKeep `CODE` intact.";
-    const runner: Runner = (request) => {
-      captured = request;
-      return Effect.succeed({
-        name: "sample",
-        description: "Use for sample work",
-        instructions: body,
-      } as never);
+describe("fromRunner checkout trust", () => {
+  const commit = (untrustedCheckout?: boolean) => ({
+    cwd: "/repo",
+    branch: "main",
+    stagedSummary: "M login.ts",
+    stagedPatch: "diff",
+    modelSelection,
+    ...(untrustedCheckout === undefined ? {} : { untrustedCheckout }),
+  });
+  const recording = (honoursCheckoutTrust?: boolean) => {
+    const seen: Array<{ cwd: string; untrustedCheckout: boolean | undefined }> = [];
+    const run: Runner = (request) =>
+      Effect.sync(() => {
+        seen.push({ cwd: request.cwd, untrustedCheckout: request.untrustedCheckout });
+        return { subject: "Fix the login loop", body: "" } as never;
+      });
+    return {
+      seen,
+      service: fromRunner(
+        "TestTextGeneration",
+        run,
+        honoursCheckoutTrust === undefined ? undefined : { honoursCheckoutTrust },
+      ),
     };
-    const service = fromRunner("Fixture", runner);
-    const result = yield* service.generateSkill!({
-      cwd: "/fixture",
-      prompt: "Create a sample skill",
-      modelSelection,
-    });
-    expect(captured?.modelSelection).toEqual(modelSelection);
-    expect(captured?.operation).toBe("generateSkill");
-    expect(captured?.prompt).toContain("Create a sample skill");
-    expect(result.instructions).toBe(body);
-  }),
-);
+  };
+
+  it.effect(
+    "runs a provider that cannot honour it in an empty folder for an untrusted checkout",
+    () =>
+      Effect.gen(function* () {
+        const { seen, service } = recording();
+        yield* service.generateCommitMessage(commit(true));
+        expect(seen[0]?.cwd).not.toBe("/repo");
+        expect(seen[0]?.cwd.startsWith("/repo")).toBe(false);
+        // A trusted or unset checkout runs where it is, as before.
+        yield* service.generateCommitMessage(commit(false));
+        yield* service.generateCommitMessage(commit());
+        expect(seen[1]?.cwd).toBe("/repo");
+        expect(seen[2]?.cwd).toBe("/repo");
+      }),
+  );
+
+  it.effect("leaves the folder to a provider that honours the switch itself", () =>
+    Effect.gen(function* () {
+      const { seen, service } = recording(true);
+      yield* service.generateCommitMessage(commit(true));
+      expect(seen[0]).toEqual({ cwd: "/repo", untrustedCheckout: true });
+    }),
+  );
+});

@@ -1,3 +1,4 @@
+import { RoutineTrackPicker } from "../settings/RoutineTrackPicker";
 /**
  * A short form for a reusable routine, started from a template: what it does,
  * what it works from, where the result goes, and when it runs. It runs only
@@ -12,6 +13,7 @@ import {
   ROUTINE_BRIEF_MAX_INPUTS,
   type EnvironmentId,
   type ModelSelection,
+  type ScheduledTaskModelTrack,
   type ProjectId,
   type ScheduledTaskUpsertSchedule,
 } from "@specweave-studio/contracts";
@@ -26,6 +28,22 @@ import { Button } from "../ui/button";
 const DAYS = Array.from({ length: 28 }, (_, index) => index + 1);
 
 /** "Every 2 hours", "Every hour", "Every 30 minutes". */
+const WEEKDAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
+/** "Every day", or the days a weekly template runs on. */
+export function fixedTimeLabel(weekdays: ReadonlyArray<number> | null): string {
+  if (weekdays === null || weekdays.length === 0 || weekdays.length === 7) return "Every day";
+  return `Every ${weekdays.map((day) => WEEKDAY_NAMES[day] ?? "day").join(", ")}`;
+}
+
 export function everyLabel(everyMs: number): string {
   const minutes = Math.round(everyMs / 60_000);
   if (minutes % 60 === 0) {
@@ -51,9 +69,10 @@ export function RoutineQuickForm({
   const teamRules = useTeamRules(environmentId);
   const id = useId();
   const upsert = useAtomCommand(serverEnvironment.upsertScheduledTask);
-  // An everyday template runs on the coordinator's provider at its everyday model.
+  // A safe baseline for the definition. The runner resolves the track each time.
   const routineModel = useRoutineModel(environmentId, template, modelSelection);
   const modelsLoading = routineModel.kind === "loading";
+  const [modelTrack, setModelTrack] = useState<ScheduledTaskModelTrack>("project");
   const [title, setTitle] = useState(template.title);
   const [prompt, setPrompt] = useState(template.prompt);
   const [inputs, setInputs] = useState(() =>
@@ -62,6 +81,11 @@ export function RoutineQuickForm({
   const [output, setOutput] = useState(template.output ?? "");
   const suggested = template.suggestedCadence;
   const daily = suggested?.type === "fixed_time";
+  // A template for one day of the week keeps its days; without them it would run every day.
+  const weekdays =
+    suggested?.type === "fixed_time" && suggested.weekdays && suggested.weekdays.length > 0
+      ? suggested.weekdays
+      : null;
   const everyMs = suggested?.type === "interval" ? suggested.everyMs : null;
   const [scheduled, setScheduled] = useState(template.cadenceOnByDefault === true);
   const [dayOfMonth, setDayOfMonth] = useState(
@@ -92,7 +116,7 @@ export function RoutineQuickForm({
       : everyMs !== null
         ? { type: "interval", everyMs }
         : daily
-          ? { type: "fixed_time", timeOfDay }
+          ? { type: "fixed_time", timeOfDay, ...(weekdays ? { weekdays: [...weekdays] } : {}) }
           : { type: "monthly", dayOfMonth, timeOfDay };
     setSaving(true);
     setError(null);
@@ -109,6 +133,7 @@ export function RoutineQuickForm({
           threadId: null,
           workspaceStrategy: { type: "root" },
           modelSelection: routineModel.selection,
+          modelTrack,
           runtimeMode: teamRulesClampRoutineMode(teamRules.state, "full-access"),
           interactionMode: "default",
           ownThread: true,
@@ -204,7 +229,11 @@ export function RoutineQuickForm({
             checked={scheduled}
             onChange={() => setScheduled(true)}
           />
-          {everyMs !== null ? everyLabel(everyMs) : daily ? "Every day" : "Every month"}
+          {everyMs !== null
+            ? everyLabel(everyMs)
+            : daily
+              ? fixedTimeLabel(weekdays)
+              : "Every month"}
         </label>
         {scheduled && everyMs === null ? (
           <div className="sws-routine-when">
@@ -235,16 +264,10 @@ export function RoutineQuickForm({
         />
         Prepare and draft only: you file, pay and send
       </label>
+      <RoutineTrackPicker value={modelTrack} onChange={setModelTrack} disabled={saving} />
       <p className="project-muted">
-        Runs in a thread of its own, named after the routine; each run continues it.
-        {routineModel.kind === "ready" && routineModel.note !== null ? ` ${routineModel.note}` : ""}
-        {scheduled && routineModel.kind === "ready"
-          ? routineModel.perToken
-            ? " Each scheduled run is billed per token."
-            : routineModel.planBilled
-              ? " Each scheduled run uses your plan's limits."
-              : ""
-          : ""}
+        Each run continues the routine’s own thread. Automatic routing skips models billed per
+        token.
       </p>
       {error ? <p role="alert">{error}</p> : null}
       <div className="project-actions">

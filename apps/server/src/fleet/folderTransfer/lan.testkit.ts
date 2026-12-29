@@ -1,10 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off - real loopback sockets for the local-network tests.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
+import type { FolderCopyLanCheck } from "@specweave-studio/contracts";
 
 import { createLanCertificate, type LanCertificate } from "./lanCertificate.ts";
 import type { LanPolicy } from "./lanInterfaces.ts";
+import { LanSource, type LanControlPeer, type LanSourceAccess } from "./lanSource.ts";
 import { LAN_ALPN, LAN_CLIENT_LIMITS, LAN_SOURCE_LIMITS } from "./lanWire.ts";
 import { FOLDER_TRANSFER_PREFIX } from "./wire.ts";
 
@@ -65,6 +69,63 @@ export const quickClientLimits = {
   manifestMs: 4_000,
   chunksMs: 4_000,
 };
+
+/** A source half on its own: every destination says yes, and the listeners are real. */
+export async function sourceAlone(folder: string, policy: LanPolicy) {
+  const recipient = certificate("recipient");
+  const root = await NodeFSP.stat(folder);
+  const state = (operationId: string, destination: string) => ({
+    operationId,
+    projectId: "p",
+    folder,
+    projectRelativePath: ".",
+    mode: "copy-only",
+    destinationEnvironmentId: destination,
+    purpose: "sync-measured" as const,
+    ceiling: ["tracked"],
+    rootIdentity: `${root.dev}:${root.ino}`,
+    terminal: false,
+    denial: null,
+    generation: 0,
+    issued: [] as ReadonlyArray<number>,
+  });
+  const destinations = new Map<string, string>();
+  const source = new LanSource({
+    access: {
+      lanState: async (operationId) => state(operationId, destinations.get(operationId)!),
+      lanSaveGeneration: async () => undefined,
+      lanAuthorize: async () => null,
+      lanManifest: async () => ({ ready: false, body: {} }),
+      lanChunks: async () => new Uint8Array(),
+      lanDeny: async () => undefined,
+    } as LanSourceAccess,
+    environmentId: () => "source-env",
+    enabled: () => true,
+    policy,
+    limits: quickSourceLimits,
+    peer: {
+      probe: async () => true,
+      retire: async () => undefined,
+      check: async (_destination: string, body: FolderCopyLanCheck) => ({
+        lan: {
+          version: 1,
+          generation: body.generation,
+          recipientCertificateSha256: recipient.sha256,
+          recipientCertificate: recipient.certificateDer.toString("base64"),
+          targetSha256: "a".repeat(64),
+          usable: [0],
+        },
+      }),
+      offer: async () => true,
+    } as unknown as LanControlPeer,
+  });
+  const run = (destination: string) => {
+    const operationId = NodeCrypto.randomUUID();
+    destinations.set(operationId, destination);
+    return source.exchange(operationId);
+  };
+  return { source, run };
+}
 
 export interface RawClient {
   readonly socket: NodeTls.TLSSocket;

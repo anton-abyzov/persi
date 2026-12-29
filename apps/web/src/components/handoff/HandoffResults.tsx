@@ -79,10 +79,22 @@ export function HandoffDestinationSelect(props: {
   );
 }
 
+/** Why a destination could not be checked. */
+export interface HandoffCheckError {
+  readonly message: string;
+  /** It did not answer. Otherwise the check failed for another reason, often on this machine. */
+  readonly unreachable: boolean;
+}
+
+export const handoffCheckErrorText = (machine: string, error: HandoffCheckError) =>
+  error.unreachable
+    ? `Couldn't reach ${machine}: ${error.message}`
+    : `Couldn't check ${machine}: ${error.message}`;
+
 export type PreflightView =
   | { readonly state: "idle" }
   | { readonly state: "checking" }
-  | { readonly state: "error"; readonly message: string }
+  | ({ readonly state: "error" } & HandoffCheckError)
   | { readonly state: "done"; readonly results: readonly HandoffPreflightResult[] };
 
 /** Every failed check, worded by the destination exactly as it sent it: "Minis: no .env.local". */
@@ -128,11 +140,11 @@ export function preflightBlockedHere(preflight: PreflightView): boolean {
   );
 }
 
-const VERSION_FAILURE = /^(.+?) runs SpecWithCode .* Update (.+) first\.$/s;
-// A machine from before transfer records: "Needs update: Desk runs a SpecWithCode from before
-// handoff transfer records[…]. Update SpecWithCode on Desk first." A destination that relays
+const VERSION_FAILURE = /^(.+?) runs (?:Persi|SpecWithCode) .* Update (.+) first\.$/s;
+// A machine from before transfer records: "Needs update: Desk runs a Persi from before
+// handoff transfer records[…]. Update Persi on Desk first." A destination that relays
 // it about the source puts its own name and a colon in front.
-const NEEDS_UPDATE = /(?:^|: )Needs update: (.+?) runs a SpecWithCode from before /s;
+const NEEDS_UPDATE = /(?:^|: )Needs update: (.+?) runs a (?:Persi|SpecWithCode) from before /s;
 
 /**
  * The machine a version check says keeps no transfer records, or null. Such a
@@ -219,7 +231,7 @@ export function destinationUpdateRows(
 
 /**
  * True when a version check says to update the destination first. The
- * destination words it "<destination> runs SpecWithCode … Update <machine>
+ * destination words it "<destination> runs Persi … Update <machine>
  * first.", so the machine to update is the destination when both names match.
  * A check that names a machine from before transfer records names the
  * destination unless the destination relayed it about the source.
@@ -283,7 +295,7 @@ export function HandoffPreflightPanel({
     case "error":
       return (
         <p role="alert" className="text-xs text-destructive-foreground">
-          {`Couldn't reach ${machine}: ${preflight.message}`}
+          {handoffCheckErrorText(machine, preflight)}
         </p>
       );
     case "done":

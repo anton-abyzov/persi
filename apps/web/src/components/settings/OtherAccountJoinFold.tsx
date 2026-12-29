@@ -1,11 +1,15 @@
 import { type ReactNode, useEffect, useState } from "react";
 
 import { useTx } from "../../i18n";
-import { scrollToSettingsTarget, useSettingsSearchTargetId } from "./settingsLayout";
+import {
+  scrollToSettingsTarget,
+  useSettingsSearchTargetHandled,
+  useSettingsSearchTargetId,
+} from "./settingsLayout";
 
 /**
  * "Another account, or no Connect" in Settings > Machines: the join line and
- * code paths, folded because machines on one SpecWithCode Connect account no
+ * code paths, folded because machines on one Persi account no
  * longer need them. Everything inside stays mounted, so a settings-search jump
  * still finds it; an entry point that needs what is inside opens the fold.
  */
@@ -22,6 +26,7 @@ export function OtherAccountJoinFold({
 }) {
   const tx = useTx();
   const searchTargetId = useSettingsSearchTargetId();
+  const jumpHandled = useSettingsSearchTargetHandled();
   const jumpTarget =
     searchTargetId !== null && targetIds.includes(searchTargetId) ? searchTargetId : null;
   const needed = openFor || jumpTarget !== null;
@@ -33,9 +38,13 @@ export function OtherAccountJoinFold({
     if (needed) setOpen(true);
   }
   // A search jump lands on the row itself, not only on an opened section somewhere below.
+  // The rows inside are plain ids, so the fold ends the jump: left in the address, it would
+  // reopen the fold on the next visit and make a second jump to the same row do nothing.
   useEffect(() => {
-    if (jumpTarget) scrollToSettingsTarget(jumpTarget);
-  }, [jumpTarget]);
+    if (!jumpTarget) return;
+    scrollToSettingsTarget(jumpTarget);
+    jumpHandled();
+  }, [jumpTarget, jumpHandled]);
   return (
     <details
       id="private-machines-other-account"
@@ -48,7 +57,7 @@ export function OtherAccountJoinFold({
           <span className="block text-sm">{tx("Another account, or no Connect")}</span>
           <span className="mt-0.5 block text-xs text-muted-foreground">
             {tx(
-              "A friend's machine, or one that cannot reach SpecWithCode Connect, joins with a code or a join line.",
+              "A friend's machine, or one that cannot reach Persi, joins with a code or a join line.",
             )}
           </span>
         </span>

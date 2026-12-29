@@ -17,6 +17,7 @@ import com.specwithcode.sync.WaitingDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -139,6 +140,65 @@ class ConnectUiTest {
             isSignedIn = false
             return Result.success(Unit)
         }
+    }
+
+    /** An account that "Check again" finds was removed from this phone. */
+    private class RemovableConnect : ConnectSignIn {
+        @Volatile override var isSignedIn = true
+        val removed = MutableStateFlow(false)
+        val notice = MutableStateFlow<String?>(null)
+        val providers = mutableListOf<String>()
+        override val accountLabel: String? get() = if (isSignedIn) "person@example.com" else null
+        override val displayName: String? get() = if (isSignedIn) "Ada" else null
+        override val methods = listOf("google", "github")
+        override val wasRemovedChanges = removed
+        override val noticeChanges = notice
+
+        override suspend fun signIn(): Result<Unit> = signIn("google")
+
+        override suspend fun signIn(provider: String): Result<Unit> {
+            providers += provider
+            isSignedIn = true
+            removed.value = false
+            return Result.success(Unit)
+        }
+
+        override suspend fun signOut() {
+            isSignedIn = false
+        }
+
+        override suspend fun refresh() {
+            isSignedIn = false
+            removed.value = true
+        }
+    }
+
+    @Test fun checkAgainShowsARemovalAndSigningInWithAProviderClearsIt() = runTest(dispatcher) {
+        val settings = InMemorySettingsStore()
+        val holder = AppSessionHolder(settings, scopeFactory = { CoroutineScope(dispatcher) }, fixtureDelays = false)
+        val connect = RemovableConnect()
+        val app = ViewModelProvider.create(store, viewModelFactory { initializer { AppViewModel(holder, settings, connect, io = dispatcher) } })[AppViewModel::class]
+        advanceUntilIdle()
+        assertEquals(listOf("google", "github"), app.signIn.value.methods)
+        assertEquals("Ada", app.signIn.value.displayName)
+
+        connect.notice.value = "Persi couldn't check your sign-in. Retrying."
+        advanceUntilIdle()
+        assertEquals("Persi couldn't check your sign-in. Retrying.", app.signIn.value.notice)
+
+        app.refreshAccount()
+        advanceUntilIdle()
+        assertFalse(app.signIn.value.signedIn)
+        assertTrue(app.signIn.value.wasRemoved)
+        assertFalse(app.signIn.value.refreshing)
+        assertNull(app.signIn.value.displayName)
+
+        app.signIn("github")
+        advanceUntilIdle()
+        assertEquals(listOf("github"), connect.providers)
+        assertTrue(app.signIn.value.signedIn)
+        assertFalse(app.signIn.value.wasRemoved)
+        assertNull(app.signIn.value.pendingMethod)
     }
 
     @Test fun deletingTheAccountSignsOutOrSaysWhyNot() = runTest(dispatcher) {

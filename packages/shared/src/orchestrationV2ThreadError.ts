@@ -231,13 +231,13 @@ export function providerFailureFallbackMessage(
 }
 
 /**
- * The failure code of a turn SpecWithCode could not save: the disk filled up
+ * The failure code of a turn Persi could not save: the disk filled up
  * or SQLite could not open its database. The class stays `unknown`, because
  * older peers decode the class as a closed set; the code carries the cause.
  */
 export const LOCAL_STORAGE_FAILURE_CODE = "local_storage";
 export const LOCAL_STORAGE_FAILURE_MESSAGE =
-  "SpecWithCode could not save this turn because the disk is full or the database could not be opened. Free disk space, then press Continue.";
+  "Persi could not save this turn because the disk is full or the database could not be opened. Free disk space, then press Continue.";
 
 /** The failure code of a start that found the provider still running the previous turn. */
 export const PREVIOUS_TURN_ACTIVE_FAILURE_CODE = "previous_turn_active";
@@ -262,6 +262,8 @@ export function isContinuableProviderFailure(
   failure: Pick<OrchestrationV2ProviderFailure, "class" | "code" | "message"> | null | undefined,
 ): boolean {
   if (failure == null) return false;
+  // The session holds the declined turn: continuing in it is declined again.
+  if (isSafeguardRefusalFailure(failure)) return false;
   if (
     failure.code === LOCAL_STORAGE_FAILURE_CODE ||
     failure.code === PREVIOUS_TURN_ACTIVE_FAILURE_CODE ||
@@ -301,7 +303,7 @@ export function resumableRunId(input: {
  * next to the request, so the thread needs a model with a larger window.
  */
 export const CONTEXT_HANDOFF_TOO_LARGE_MESSAGE =
-  "The conversation is too large to hand over to this model's context window. When the project switches providers automatically, SpecWithCode sends your message again whole on a model with room; otherwise choose a larger-context model. Your message was not truncated.";
+  "The conversation is too large to hand over to this model's context window. When the project switches providers automatically, Persi sends your message again whole on a model with room; otherwise choose a larger-context model. Your message was not truncated.";
 
 /** Builds before 1.0.73 stored this wording, which promised a compaction that did not always run. */
 const LEGACY_CONTEXT_HANDOFF_BUDGET_PREFIX =
@@ -419,6 +421,61 @@ export function isWorkspaceMissingFailureCode(code: string | null | undefined): 
   );
 }
 
+/** Stored on runs that failed before threads could run in the app folder instead (2033). */
+const LEGACY_WORKSPACE_MISSING_SENTENCE =
+  "This thread's workspace folder no longer exists or is not a directory";
+
+/** The server's own sentences about a project folder that is not there, old and new. */
+const PROJECT_FOLDER_MISSING_SENTENCE =
+  /^(?:The )?project folder \S.*? (?:is missing\b|is a link to |is not a folder\b|is on the drive )/isu;
+
+/** Whether a failure's text says its project's folder is missing, whatever its thread. */
+export function namesMissingProjectFolder(message: string): boolean {
+  return PROJECT_FOLDER_MISSING_SENTENCE.test(message.trim());
+}
+
+/**
+ * Whether a failure is a missing folder: by its code, or by its text where a surface
+ * holds no code. Another model fails the same way.
+ */
+export function isWorkspaceMissingFailure(failure: {
+  readonly code?: string | null | undefined;
+  readonly message: string;
+}): boolean {
+  return (
+    isWorkspaceMissingFailureCode(failure.code) ||
+    failure.message.includes(LEGACY_WORKSPACE_MISSING_SENTENCE) ||
+    namesMissingProjectFolder(failure.message)
+  );
+}
+
+/**
+ * The model's safeguards declined the message. The class stays `provider_error`,
+ * because older peers decode the class as a closed set; the code carries the
+ * cause. Sending the same message again is declined again, and the declined
+ * turn stays in its native session, so nothing may resend it by itself.
+ */
+export const SAFEGUARD_REFUSAL_FAILURE_CODE = "safeguard_refusal";
+export const SAFEGUARD_REFUSAL_MESSAGE =
+  "The model's safeguards declined this message, so it was not answered and nothing was sent again. Send a different message to continue: your next turn here starts a new session with the earlier history and without the declined message.";
+
+/** By its text, for a surface that holds the failure's message but not its code. */
+export function isSafeguardRefusalMessage(message: string | null | undefined): boolean {
+  return message != null && unwrapProviderErrorMessage(message).trim() === SAFEGUARD_REFUSAL_MESSAGE;
+}
+
+export function isSafeguardRefusalFailure(
+  failure:
+    | { readonly code?: string | null | undefined; readonly message?: string | null | undefined }
+    | null
+    | undefined,
+): boolean {
+  if (failure == null) return false;
+  return (
+    failure.code === SAFEGUARD_REFUSAL_FAILURE_CODE || isSafeguardRefusalMessage(failure.message)
+  );
+}
+
 /**
  * The provider refused its own sign-in (an expired, revoked or reused token).
  * Another model on the same sign-in fails the same way; signing in again on
@@ -433,12 +490,18 @@ export function isProviderSignInExpiredFailureCode(code: string | null | undefin
 export function providerFailureDisplayTitle(
   failure: Pick<OrchestrationV2ProviderFailure, "class" | "message"> & {
     readonly code?: string | null | undefined;
+    /** The thread runs in its project's folder, not a worktree of its own. */
+    readonly projectFolder?: boolean | undefined;
   },
 ): string {
-  if (isWorkspaceMissingFailureCode(failure.code)) return "Thread folder is missing";
+  if (isWorkspaceMissingFailureCode(failure.code))
+    return failure.projectFolder === true || namesMissingProjectFolder(failure.message)
+      ? "Project folder is missing"
+      : "Thread folder is missing";
   if (failure.code === BACKGROUND_WORK_BLOCKS_CHANGE_FAILURE_CODE)
     return "Background work is still running";
   if (isProviderSignInExpiredFailureCode(failure.code)) return "Sign-in expired";
+  if (isSafeguardRefusalFailure(failure)) return "Message declined";
   if (failure.class === "usage_limit") return "Usage limit reached";
   if (isContextLimitError(failure.message)) return "Context limit reached";
   return "Provider error";

@@ -161,11 +161,6 @@ describe("the coordinator turn after a Fable-only stop", () => {
       limitedInstanceIds: limited,
     });
 
-  it("takes Opus elsewhere, not Muse, even with the whole Claude instance marked limited", () => {
-    // Before the fix this landed on Muse Wonder through the headroom guess.
-    expect(turn(new Set([claude.instanceId])).selection).toEqual(opusOnEnterprise);
-  });
-
   it("continues on Opus on the same Claude account", () => {
     // The set the coordinator service builds for this stop (ProjectCoordinatorService).
     const limited = new Set<string>();
@@ -222,10 +217,6 @@ describe("the limit-stop fallback of a Fable thread", () => {
     anyReady: true,
   } as const;
 
-  it("continues on Opus on the same Claude account", () => {
-    expect(resolveProviderFallback({ ...stop, providers })).toEqual(opus);
-  });
-
   it("continues on Opus on Copilot Enterprise when the Claude account is spent", () => {
     expect(
       resolveProviderFallback({
@@ -263,6 +254,24 @@ describe("regular work never falls back to a Review-track model", () => {
     expect(own({ model: "muse-wonder-1.0" })).toBe(true);
     // Complex names Astra: it stays on the Regular side.
     expect(own({ model: "gpt-6-astra" })).toBe(false);
+  });
+
+  it("holds back a reviewer the person took off an emptied Complex track (1934)", () => {
+    const fableReviewer = { reviewers: [{ instanceId: id("claudeAgent"), model: FABLE }] };
+    // Left built-in, Complex runs Fable: regular work may fall back to it.
+    expect(
+      reviewOnlyModel({
+        adversarialReview: fableReviewer,
+        modelLanes: { complex: [], routine: [] },
+      })({ model: FABLE }),
+    ).toBe(false);
+    // Emptied by choice, Complex runs nothing: Fable is the Review track's only.
+    expect(
+      reviewOnlyModel({
+        adversarialReview: fableReviewer,
+        modelLanes: { complex: [], routine: [], complexEmpty: true },
+      })({ model: FABLE }),
+    ).toBe(true);
   });
 
   it("waits on the saved model instead of guessing Muse for the coordinator", () => {

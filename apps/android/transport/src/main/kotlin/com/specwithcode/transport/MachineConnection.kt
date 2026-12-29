@@ -21,23 +21,28 @@ import kotlin.math.roundToLong
 import kotlin.random.Random
 
 /**
- * The reconnect ladder of `packages/client-runtime/src/connection/supervisor.ts`: the ceiling
- * doubles from 2 s up to [maxDelayMillis], and the delay is a random point in its upper half.
+ * The reconnect ladder of the iPhone's `MachineConnection.Backoff`: `base * 2^failures`, scaled
+ * by a random factor in `1 ± jitter`, kept within `base..max`. With the defaults a first retry
+ * waits 0.5 s and a long outage probes every 4 to 5 minutes.
  */
 data class RetryPolicy(
-    val baseDelayMillis: Long = 1_000,
+    val baseDelayMillis: Long = 500,
     val maxDelayMillis: Long = 300_000,
-    /** A connection that lasts at least this long resets the ladder when it drops. */
-    val resetAfterMillis: Long = 30_000,
+    /** A connection that lasts at least this long resets the ladder when it drops (the iPhone's `stableConnection`). */
+    val resetAfterMillis: Long = 10_000,
+    val jitter: Double = 0.2,
 ) {
     /**
      * Delay before the next attempt after [failureCount] earlier failed retries (0 for the
      * first retry). [random] is in `[0, 1)`. [retryAfterMillis] is a floor the server asked for.
      */
     fun delayMillis(failureCount: Int, random: Double, retryAfterMillis: Long = 0): Long {
-        val exponent = (failureCount + 1).coerceIn(0, 30)
-        val ceiling = minOf(maxDelayMillis.toDouble(), baseDelayMillis * Math.pow(2.0, exponent.toDouble()))
-        val delay = (ceiling / 2 + ceiling / 2 * random.coerceIn(0.0, 1.0)).roundToLong()
+        val exponent = failureCount.coerceIn(0, 30)
+        val base = baseDelayMillis.toDouble()
+        val maximum = maxDelayMillis.toDouble()
+        val raw = minOf(maximum, base * Math.pow(2.0, exponent.toDouble()))
+        val factor = 1 - jitter + 2 * jitter * random.coerceIn(0.0, 1.0)
+        val delay = minOf(maximum, maxOf(base, raw * factor)).roundToLong()
         return maxOf(delay, retryAfterMillis)
     }
 }
@@ -79,8 +84,8 @@ class MachineConnection(
         val ticketReuseMarginSeconds: Long = 30,
         /** Query parameters after `wsTicket` and `orchestrationProtocol`. */
         val clientParameters: List<Pair<String, String>> = DEFAULT_CLIENT_PARAMETERS,
-        /** A phone waiting for its owner's approval asks again this often, not on the growing ladder. */
-        val approvalRetryMillis: Long = 5_000,
+        /** A phone waiting for its owner's approval asks again this often, not on the growing ladder (the iPhone's 4 s). */
+        val approvalRetryMillis: Long = 4_000,
         val sleep: suspend (Long) -> Unit = { delay(it) },
         val random: () -> Double = { Random.nextDouble() },
         val now: () -> Instant = Instant::now,
@@ -178,7 +183,7 @@ class MachineConnection(
         }
     }
 
-    /** Tries again now, also after "Pair again" or "Update needed". Closes a live socket first. */
+    /** Tries again now, also after "Connect again" or "Update needed". Closes a live socket first. */
     fun reconnect() = synchronized(lock) {
         failures = 0
         cachedTicket = null
@@ -295,7 +300,7 @@ class MachineConnection(
 
     /**
      * Runs a request about the machine's devices ("Allow a device") with this phone's best
-     * credential there: SpecWithCode Connect's DPoP session first, since only it can approve,
+     * credential there: Persi Connect's DPoP session first, since only it can approve,
      * then the direct pairing's bearer token. A typed code is never replayed on another route
      * after a failure that may have reached the machine. When Connect failed and the direct
      * answer does not count ([directAnswerCounts]), the Connect failure is what the caller sees.
@@ -357,16 +362,15 @@ class MachineConnection(
     }
 
     /** Posts bytes to a signed URL this machine issued, on the route in use. */
-    suspend fun uploadSigned(body: ByteArray, contentType: String, relativeUrl: String) {
+    suspend fun uploadSigned(body: ByteArray, contentType: String, relativeUrl: String): ByteArray {
         val route = _status.value.route
         if (_status.value.state != State.CONNECTED || route == null) throw TransportException.Unreachable("Offline")
-        http.uploadSigned(body, contentType, relativeUrl, route.httpBase)
+        return http.uploadSigned(body, contentType, relativeUrl, route.httpBase)
     }
 
-    /** Posts bytes to a signed URL on the [route] that issued it, never a newer one. */
-    suspend fun uploadSigned(body: ByteArray, contentType: String, relativeUrl: String, route: MachineRoute) {
+    /** Posts bytes to a signed URL on the [route] that issued it, never a newer one, and returns the machine's reply. */
+    suspend fun uploadSigned(body: ByteArray, contentType: String, relativeUrl: String, route: MachineRoute): ByteArray =
         http.uploadSigned(body, contentType, relativeUrl, route.httpBase)
-    }
 
     // Supervisor
 
@@ -526,7 +530,7 @@ class MachineConnection(
         return MachineAuth.Bearer(credential.token)
     }
 
-    /** SpecWithCode Connect first; independently paired direct routes remain a fallback. */
+    /** Persi Connect first; independently paired direct routes remain a fallback. */
     private suspend fun establish(gen: Int): Established {
         val connectRoute = record.connectRoute
         val authorizer = authorizer

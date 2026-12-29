@@ -24,7 +24,10 @@ import * as Schema from "effect/Schema";
 
 import type * as WorkGrants from "../fleet/WorkGrants.ts";
 import { LinkedPersonalSettings, UNKNOWN_PEER_ICON } from "../handoff/linkedSyncWire.ts";
-import { ownershipRejection } from "../orchestration-v2/ProjectCommands.ts";
+import {
+  ownershipRejection,
+  resolveSharedSettingsStamp,
+} from "../orchestration-v2/ProjectCommands.ts";
 import { PERSONAL_SEAT_LEFT_MESSAGE, PERSONAL_SEAT_REMOVED_MESSAGE } from "./LinkedPeerRoute.ts";
 import {
   computeLeftPeerPatch,
@@ -49,14 +52,14 @@ const SELF = selfSeat.environmentId;
 
 const identityOf = (members: ReadonlyArray<LogicalProjectMember>): LogicalProject => ({
   id: "logical:personal",
-  title: "Percy",
+  title: "Persi",
   coordinatorId: selfSeat.coordinatorThreadId,
   members,
 });
 
 const makeProject = (settings: Partial<ProjectWorkspaceSettings> = {}): Project => ({
   id: selfSeat.projectId,
-  title: "Percy",
+  title: "Persi",
   workspaceRoot: "/tmp/personal-a",
   defaultModelSelection: null,
   scripts: [],
@@ -85,7 +88,7 @@ const linked = (
 
 const peerSettings = (overrides: Partial<LinkedPersonalSettings> = {}): LinkedPersonalSettings => ({
   updatedAt: "2026-11-22T11:00:00.000Z",
-  title: "Percy",
+  title: "Persi",
   instructions: "Keep replies short.",
   icon: { kind: "lucide", name: "concierge-bell", color: "violet" },
   repositoryUrls: [],
@@ -359,6 +362,8 @@ describe("a seat that left (C1)", () => {
       logicalProjectId: "logical:personal",
       members: [selfSeat, peerSeat],
       leftAt: "2026-11-23T12:00:00.000Z",
+      // No runner was ever chosen, so this seat ran its routines there.
+      routineOwner: true,
     });
     assert.deepStrictEqual(fresh!.logicalProject.members, [selfSeat]);
     assert.isUndefined(
@@ -375,6 +380,8 @@ describe("a seat that left (C1)", () => {
 const hooks = (input: {
   readonly project: Project;
   readonly refuse?: (update: ProjectUpdateInput) => boolean;
+  /** When the owner last turned Persi on here. */
+  readonly switchedOnAt?: string | undefined | null;
 }) => {
   const updates: ProjectUpdateInput[] = [];
   const deps = personalPeerSyncDeps(
@@ -388,6 +395,8 @@ const hooks = (input: {
             }),
     },
     { getEnvironmentId: Effect.succeed(SELF) },
+    undefined,
+    Effect.succeed(input.switchedOnAt),
   );
   return { deps, updates };
 };
@@ -443,6 +452,43 @@ describe("personalPeerSyncDeps", () => {
     }),
   );
 
+  it.effect("on a REMOVED answer stays once its owner turned Persi on after that removal", () =>
+    Effect.gen(function* () {
+      const ON = "2026-11-24T10:00:00.000Z";
+      const OLDER = "2026-11-23T10:00:00.000Z";
+      const NEWER = "2026-11-25T10:00:00.000Z";
+      const project = linked([selfSeat, peerSeat, thirdSeat]);
+      const told = (
+        removedAt: string | undefined,
+        options: { readonly on?: string | null; readonly peer?: LogicalProjectMember } = {},
+      ) => {
+        const { deps, updates } = hooks({ project, switchedOnAt: options.on });
+        return deps
+          .personalPeerFenced(
+            project,
+            options.peer ?? peerSeat,
+            PERSONAL_SEAT_REMOVED_MESSAGE,
+            removedAt,
+          )
+          .pipe(Effect.map((reaction) => ({ reaction, writes: updates.length })));
+      };
+      const stays = { reaction: null, writes: 0 };
+      const leaves = { reaction: "unlinked" as const, writes: 1 };
+      assert.deepStrictEqual(yield* told(OLDER, { on: ON }), stays);
+      assert.deepStrictEqual(yield* told(NEWER, { on: ON }), leaves);
+      assert.deepStrictEqual(yield* told(ON, { on: ON }), leaves);
+      // Its own setting cannot be read now: it decides on a later pass.
+      assert.deepStrictEqual(yield* told(NEWER, { on: null }), stays);
+      // Nothing shows that a removal is over: it stands.
+      assert.deepStrictEqual(yield* told(undefined, { on: ON }), leaves);
+      assert.deepStrictEqual(yield* told(OLDER), leaves);
+      // A seat this one does not list on its link may not say it, nor may this seat itself.
+      const stranger = { ...peerSeat, projectId: ProjectId.make("other") };
+      assert.deepStrictEqual(yield* told(NEWER, { on: ON, peer: stranger }), stays);
+      assert.deepStrictEqual(yield* told(NEWER, { on: ON, peer: selfSeat }), stays);
+    }),
+  );
+
   it.effect("applies each setting alone when the bundled write is refused", () =>
     Effect.gen(function* () {
       // Peer stamps more than ten minutes ahead of the clock are ignored: set it to their day.
@@ -460,8 +506,104 @@ describe("personalPeerSyncDeps", () => {
       assert.strictEqual(updates.length, 1);
       assert.isUndefined(updates[0]!.title);
       assert.strictEqual(updates[0]!.workspaceSettings?.instructions, "Answer in Russian.");
-      assert.strictEqual(updates[0]!.sharedSettingsStamp, "2026-11-22T11:00:00.000Z");
+      // Just before the peer's time: the refused name stays newer there, so it is tried again.
+      assert.strictEqual(updates[0]!.sharedSettingsStamp, "2026-11-22T10:59:59.999Z");
     }),
+  );
+
+  it.effect(
+    "tries a refused name again until this machine accepts it, then takes the peer's time",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-11-23T12:30:00.000Z"));
+        let project = makeProject({ sharedSettingsUpdatedAt: "2026-11-22T10:00:00.000Z" });
+        let taken = true;
+        // As the server does it: a refused command answers the same refusal when sent again.
+        const receipts = new Set<string>();
+        const deps = personalPeerSyncDeps(
+          {
+            update: (update) =>
+              Effect.suspend(() => {
+                const id = String(update.commandId);
+                if (receipts.has(id) || (taken && update.title !== undefined)) {
+                  receipts.add(id);
+                  return Effect.fail(new Error("refused") as never);
+                }
+                const { expectedRevision: _seen, ...settings } = (update.workspaceSettings ??
+                  {}) as Record<string, unknown>;
+                const stamp = resolveSharedSettingsStamp(
+                  project,
+                  project.workspaceSettings!,
+                  update as never,
+                  "2026-11-23T12:30:00.000Z",
+                );
+                if (stamp.refused) return Effect.fail(new Error("not newer") as never);
+                project = {
+                  ...project,
+                  title: update.title ?? project.title,
+                  workspaceSettings: {
+                    ...project.workspaceSettings!,
+                    ...settings,
+                    ...(stamp.stamp === undefined ? {} : { sharedSettingsUpdatedAt: stamp.stamp }),
+                    revision: project.workspaceSettings!.revision + 1,
+                  },
+                } as Project;
+                return Effect.succeed(project);
+              }),
+          },
+          { getEnvironmentId: Effect.succeed(SELF) },
+        );
+        const peer = peerSettings({ title: "Jarvis", instructions: "Answer in Russian." });
+        const pass = Effect.suspend(() =>
+          deps.syncPersonalSettings({ project, peerSettings: peer }),
+        );
+        yield* pass;
+        assert.strictEqual(project.workspaceSettings?.instructions, "Answer in Russian.");
+        assert.notStrictEqual(project.title, "Jarvis");
+        yield* pass;
+        assert.notStrictEqual(project.title, "Jarvis");
+        // The name is free now.
+        taken = false;
+        yield* TestClock.adjust("11 minutes");
+        yield* pass;
+        assert.strictEqual(project.title, "Jarvis");
+        assert.strictEqual(
+          project.workspaceSettings?.sharedSettingsUpdatedAt,
+          "2026-11-22T11:00:00.000Z",
+        );
+      }),
+  );
+
+  it.effect(
+    "keeps its own time when the peer's is only a millisecond newer and a field is refused",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-11-23T12:30:00.000Z"));
+        const project = makeProject({ sharedSettingsUpdatedAt: "2026-11-22T10:59:59.999Z" });
+        const { deps, updates } = hooks({
+          project,
+          refuse: (update) => update.title !== undefined,
+        });
+        yield* deps.syncPersonalSettings({
+          project,
+          peerSettings: peerSettings({ title: "Taken", instructions: "Answer in Russian." }),
+        });
+        assert.strictEqual(updates.length, 1);
+        assert.strictEqual(updates[0]!.sharedStampMode, "suppress");
+        const stampAt = (own: string) =>
+          resolveSharedSettingsStamp(
+            project,
+            { ...project.workspaceSettings!, sharedSettingsUpdatedAt: own },
+            updates[0]! as never,
+            "2026-11-23T12:30:00.000Z",
+          );
+        assert.deepStrictEqual(stampAt("2026-11-22T10:59:59.999Z"), {
+          refused: false,
+          stamp: undefined,
+        });
+        // The owner edited here after this copy was read: the peer's older value is refused.
+        assert.deepStrictEqual(stampAt("2026-11-22T11:00:00.000Z"), { refused: true });
+      }),
   );
 
   it.effect("writes the other settings together, under the peer's stamp, in one update", () =>

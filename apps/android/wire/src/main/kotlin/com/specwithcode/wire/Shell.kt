@@ -21,8 +21,9 @@ object ShellSnapshotSerializer : ObjectSerializer<ShellSnapshot>("ShellSnapshot"
     override fun JsonReader.read() = ShellSnapshot(
         schemaVersion = optInt("schemaVersion") ?: 1,
         snapshotSequence = int("snapshotSequence"),
-        threads = list("threads"),
-        archivedThreads = list("archivedThreads"),
+        // One thread this build cannot read must not empty the whole machine's list.
+        threads = lossyList("threads"),
+        archivedThreads = lossyList("archivedThreads"),
         projects = list("projects"),
     )
 

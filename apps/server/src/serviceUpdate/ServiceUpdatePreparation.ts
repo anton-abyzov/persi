@@ -75,6 +75,7 @@
  */
 import {
   CommandId,
+  personalAssistantDisplayName,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -113,8 +114,10 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import { readBackgroundBusy } from "./ServiceUpdateBackgroundWork.ts";
 import {
   type BlockerRow,
+  personWaitThreads,
   STALE_WAIT_REQUEST_KINDS,
   summarizeBlockers,
 } from "./ServiceUpdateBlockers.ts";
@@ -128,6 +131,7 @@ import {
   INTERACTIVE_TIMINGS,
   type ServiceUpdatePreparationTimings,
 } from "./ServiceUpdatePreparationTimings.ts";
+import { stopRunsInParallel } from "./ServiceUpdateParallelStop.ts";
 import { captureOpenRequests } from "./ServiceUpdateReopenQuestions.ts";
 
 /** The questions and approvals a drain is about to close could not be recorded. */
@@ -154,8 +158,8 @@ export const WORKING_SESSION_STATUSES = ServiceUpdateCleanup.WORKING_SESSION_STA
 
 export const STOP_REASON = SERVICE_UPDATE_STOP_REASON;
 export const ROLLBACK_CANCELLED_MESSAGE =
-  "The rollback was cancelled to install the SpecWithCode update. Run it again.";
-const RELEASE_DETAIL = "Closed to install the SpecWithCode update.";
+  "The rollback was cancelled to install the Persi update. Run it again.";
+const RELEASE_DETAIL = "Closed to install the Persi update.";
 /** Effects enqueued after the drain's own cancel get at least this long to finish. */
 const LATE_EFFECT_POLLS = 5;
 /** Passes over new work an interrupted worker can start on its coordinator. */
@@ -299,31 +303,11 @@ export interface StaleWaitThread {
 }
 
 const quoted = (values: ReadonlyArray<string>) => values.map((value) => `'${value}'`).join(", ");
-const TERMINAL_RUNS_SQL = quoted(TERMINAL_RUN_STATUSES);
+/** Every run not in a finished status. An index names them, so no finished run's row is read. */
+export const UNFINISHED_RUNS_SQL = `rowid IN (SELECT live.rowid
+  FROM orchestration_v2_projection_runs live WHERE live.status NOT IN (${quoted(TERMINAL_RUN_STATUSES)}))`;
 const TERMINAL_EFFECTS_SQL = quoted(TERMINAL_EFFECT_STATUSES);
 const WORKING_SESSIONS_SQL = quoted(WORKING_SESSION_STATUSES);
-
-/**
- * Threads whose active run still works in the background: a subagent, or a
- * background task the provider reports pending. Neither has a blocker row,
- * so a thread asking a question meanwhile is still at work.
- *
- * The subagent half reads a partial index from migration 074 that holds only
- * live subagent nodes; without it each call walked every node. A partial
- * index is used only when the query repeats its WHERE: keep that predicate
- * and the migration's identical.
- */
-export const selectBackgroundBusyThreads = (sql: SqlClient.SqlClient) =>
-  sql<{ readonly thread_id: string }>`
-      SELECT n.thread_id AS thread_id FROM orchestration_v2_projection_nodes n
-        JOIN orchestration_v2_projection_runs r ON r.run_id = n.run_id
-       WHERE n.kind = 'subagent' AND n.status IN ('pending', 'running', 'waiting')
-         AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-      UNION
-      SELECT thread_id FROM orchestration_v2_projection_provider_threads
-       WHERE thread_id IS NOT NULL
-         AND json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
-    `;
 
 /**
  * The service and what its sweep uses: `releaseStaleWaits` and whether this
@@ -361,7 +345,7 @@ export const makePartsWithTimings = (
         SELECT CASE WHEN status = 'queued' THEN 'queued' ELSE 'run' END AS kind,
                thread_id, run_id, NULL AS request_kind
           FROM orchestration_v2_projection_runs
-         WHERE status NOT IN (${TERMINAL_RUNS_SQL})
+         WHERE ${UNFINISHED_RUNS_SQL}
            -- A held queue starts only when someone resumes it, so it is not work the
            -- update waits for, and it stays held across the restart (update.py agrees).
            AND NOT (status = 'queued' AND json_extract(payload_json, '$.queueHeld') IS 1)
@@ -387,8 +371,12 @@ export const makePartsWithTimings = (
           readonly title: string;
           readonly project_id: string | null;
           readonly project_title: string | null;
+          readonly project_kind: string | null;
         }>`
-          SELECT t.title AS title, t.project_id AS project_id, p.title AS project_title
+          SELECT t.title AS title, t.project_id AS project_id, p.title AS project_title,
+                 CASE WHEN json_valid(p.workspace_settings_json)
+                      THEN json_extract(p.workspace_settings_json, '$.kind')
+                  END AS project_kind
             FROM orchestration_v2_projection_threads t
             LEFT JOIN projection_projects p ON p.project_id = t.project_id
            WHERE t.thread_id = ${threadId}
@@ -398,7 +386,10 @@ export const makePartsWithTimings = (
           names.set(threadId, {
             title: row.title,
             projectId: row.project_id,
-            projectTitle: row.project_title,
+            projectTitle:
+              row.project_title !== null && row.project_kind === "personal"
+                ? personalAssistantDisplayName(row.project_title)
+                : row.project_title,
           });
       }
       return rows.map((row): BlockerRow => ({
@@ -412,10 +403,6 @@ export const makePartsWithTimings = (
         ...(row.kind === "request" ? { requestKind: row.request_kind } : {}),
       }));
     });
-
-    const readBackgroundBusy = selectBackgroundBusyThreads(sql).pipe(
-      Effect.map((found) => new Set(found.map((row) => row.thread_id))),
-    );
 
     const readActiveRuns = sql<{
       readonly run_id: string;
@@ -738,47 +725,47 @@ export const makePartsWithTimings = (
         yield* record;
         const rows = yield* readBlockerRows;
         yield* cancelQueued(nonce, rows, touched);
-        const interrupted = new Set<string>();
-        const stopThreads = new Set<string>();
-        for (const row of rows) {
-          if (row.kind !== "run" || row.threadId === null || !row.runId) continue;
-          if (interrupted.has(row.runId)) continue;
-          interrupted.add(row.runId);
-          touched.add(row.threadId);
-          const accepted = yield* threads
-            .dispatch({
-              type: "run.interrupt",
-              commandId: CommandId.make(`service-update:${nonce}:interrupt:${row.runId}`),
-              threadId: ThreadId.make(row.threadId),
-              runId: RunId.make(row.runId),
-              reason: STOP_REASON,
-              cause: "service_update",
-            })
-            .pipe(dispatched("interrupt-failed", { threadId: row.threadId, runId: row.runId }));
-          if (!accepted) stopThreads.add(row.threadId);
-        }
-        // A request whose run already ended is closed by the cleanup below. A full
-        // Stop here would also end that thread's pull request watches and wakes.
-        for (const threadId of stopThreads) {
-          touched.add(threadId);
-          yield* threads
-            .dispatch({
-              type: "thread.stop",
-              commandId: CommandId.make(`service-update:${nonce}:stop:${threadId}`),
-              threadId: ThreadId.make(threadId),
-              reason: STOP_REASON,
-              cause: "service_update",
-            })
-            .pipe(logged("stop-failed", { threadId }));
-        }
-        if (
-          !(yield* awaitRunsSettled(
-            yield* within(deadline, budget.interruptGraceMs),
-            undefined,
-            record,
-          ))
-        )
-          yield* forceEndRuns(nonce, deadline, undefined, record, budget);
+        const runs = rows.flatMap((row) =>
+          row.kind === "run" && row.threadId !== null && row.runId
+            ? [{ threadId: row.threadId, runId: row.runId }]
+            : [],
+        );
+        for (const run of runs) touched.add(run.threadId);
+        const graceUntil =
+          (yield* Clock.currentTimeMillis) + (yield* within(deadline, budget.interruptGraceMs));
+        yield* stopRunsInParallel({
+          runs,
+          until: graceUntil,
+          minWaitMs: timings.pollMs,
+          interrupt: (run) =>
+            threads
+              .dispatch({
+                type: "run.interrupt",
+                commandId: CommandId.make(`service-update:${nonce}:interrupt:${run.runId}`),
+                threadId: ThreadId.make(run.threadId),
+                runId: RunId.make(run.runId),
+                reason: STOP_REASON,
+                cause: "service_update",
+              })
+              .pipe(dispatched("interrupt-failed", { ...run })),
+          // A request whose run already ended is closed by the cleanup below. A full
+          // Stop here would also end that thread's pull request watches and wakes.
+          stop: (threadId) =>
+            threads
+              .dispatch({
+                type: "thread.stop",
+                commandId: CommandId.make(`service-update:${nonce}:stop:${threadId}`),
+                threadId: ThreadId.make(threadId),
+                reason: STOP_REASON,
+                cause: "service_update",
+              })
+              .pipe(logged("stop-failed", { threadId })),
+        });
+        const graceLeft = Math.max(0, graceUntil - (yield* Clock.currentTimeMillis));
+        if (yield* awaitRunsSettled(graceLeft, undefined, record)) return;
+        yield* forceEndRuns(nonce, deadline, undefined, record, budget);
+        const mark = cleanup.markStoppedForUpdate({ nonce, reason: STOP_REASON, runs });
+        yield* mark.pipe(logged("mark-stopped-failed", {}));
       });
 
     /** Closes agent processes, busy ones too, no longer than the drain's budget. */
@@ -928,18 +915,8 @@ export const makePartsWithTimings = (
       leftover: Option.Option<number> = Option.none(),
     ) =>
       Effect.gen(function* () {
-        // Unreadable background work counts every thread as busy: none is marked.
-        const summarized = summarizeBlockers(
-          rows,
-          rows.some((row) => row.kind === "request")
-            ? yield* readBackgroundBusy.pipe(
-                Effect.orElseSucceed(
-                  () =>
-                    new Set(rows.flatMap((row) => (row.threadId === null ? [] : [row.threadId]))),
-                ),
-              )
-            : new Set(),
-        );
+        const busy = yield* readBackgroundBusy(sql, personWaitThreads(rows));
+        const summarized = summarizeBlockers(rows, busy);
         const current = Option.isSome(settings)
           ? yield* settings.value.getSettings.pipe(Effect.orElseSucceed(() => null))
           : null;
@@ -1182,8 +1159,8 @@ export const makePartsWithTimings = (
           yield* Effect.logWarning("service-update.hold.refused", {
             reason: "no service update is on its way",
           });
-        // A person waits on an install they pressed for: a tighter drain.
-        const interactive = input.interactive === true && reason === "install";
+        // A person waits on the install or app restart they confirmed: a tighter drain.
+        const interactive = input.interactive === true;
         const { rows, drained } = yield* whileDraining(
           drain({ holding, reason, interactive }),
         ).pipe(

@@ -49,9 +49,14 @@ export interface ClaudeTranscriptLocation {
   readonly file: string;
 }
 
+const modifiedAt = (stat: FileSystem.File.Info) =>
+  Option.getOrElse(stat.mtime, () => DateTime.toDateUtc(DateTime.makeUnsafe(0))).getTime();
+
 /**
  * Where `sessionId` lives under `home`. The slug is read from disk, not
  * recomputed, so the copy lands in the directory Claude Code will look in.
+ * A session that ran in several folders has a copy under each: the newest one
+ * holds the latest turns.
  */
 export const findClaudeTranscript = Effect.fn("findClaudeTranscript")(function* (input: {
   readonly home: string;
@@ -63,13 +68,20 @@ export const findClaudeTranscript = Effect.fn("findClaudeTranscript")(function* 
   const entries = yield* fs
     .readDirectory(projects)
     .pipe(Effect.catch(() => Effect.succeed<ReadonlyArray<string>>([])));
+  let newest: {
+    readonly location: ClaudeTranscriptLocation;
+    readonly stat: FileSystem.File.Info;
+  } | null = null;
   for (const entry of entries) {
     const file = NodePath.join(projects, entry, `${input.sessionId}.jsonl`);
     const stat = yield* fs.stat(file).pipe(Effect.catch(() => Effect.succeed(null)));
-    if (stat?.type === "File")
-      return { projectSlug: entry, file } satisfies ClaudeTranscriptLocation;
+    if (stat?.type !== "File") continue;
+    const age = newest === null ? 1 : modifiedAt(stat) - modifiedAt(newest.stat);
+    // A copy can keep its source's time, so a tie goes to the longer transcript.
+    if (newest === null || age > 0 || (age === 0 && stat.size > newest.stat.size))
+      newest = { location: { projectSlug: entry, file }, stat };
   }
-  return null;
+  return newest === null ? null : newest.location;
 });
 
 export type ClaudeTranscriptTransferResult =
@@ -95,9 +107,6 @@ const copyTree = (
       else if (stat.type === "File") yield* fs.copyFile(source, target);
     }
   });
-
-const modifiedAt = (stat: FileSystem.File.Info) =>
-  Option.getOrElse(stat.mtime, () => DateTime.toDateUtc(DateTime.makeUnsafe(0))).getTime();
 
 /**
  * Copy one transcript and its subagent folder into `targetDir` unless the copy
@@ -156,7 +165,8 @@ export const transferClaudeTranscript = Effect.fn("transferClaudeTranscript")(fu
  * Claude Code looks a session up under the directory named after the cwd it
  * runs in. When a thread's folder changes, copy the session into the new
  * folder's directory in the same home so the next turn still resumes it. The
- * old copy stays, so nothing is lost if the folder changes back.
+ * old copy stays, so nothing is lost if the folder changes back. Claude Code
+ * names the directory after the real path, so a linked folder is resolved.
  */
 export const relocateClaudeTranscript = Effect.fn("relocateClaudeTranscript")(function* (input: {
   readonly home: string;
@@ -165,7 +175,9 @@ export const relocateClaudeTranscript = Effect.fn("relocateClaudeTranscript")(fu
 }) {
   const source = yield* findClaudeTranscript({ home: input.home, sessionId: input.sessionId });
   if (source === null) return { status: "missing" } satisfies ClaudeTranscriptTransferResult;
-  const projectSlug = encodeClaudeProjectDir(input.toCwd);
+  const fs = yield* FileSystem.FileSystem;
+  const realCwd = yield* fs.realPath(input.toCwd).pipe(Effect.orElseSucceed(() => input.toCwd));
+  const projectSlug = encodeClaudeProjectDir(realCwd);
   if (source.projectSlug === projectSlug)
     return { status: "current", file: source.file } satisfies ClaudeTranscriptTransferResult;
   return yield* copyTranscriptInto({

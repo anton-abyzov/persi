@@ -8,15 +8,18 @@ export const iphoneZh: PhraseCatalog = {
   "Ready to try": "可以试试",
   "Needs Mac apps first": "请先允许 Mac App",
   "Open iPhone Mirroring": "打开 iPhone 镜像",
-  "Open iPhone Mirroring and enter your iPhone's passcode once.":
-    "打开 iPhone 镜像，并输入一次 iPhone 密码。",
+  "Open iPhone Mirroring. Apple may ask for your iPhone's passcode the first time. Persi never asks for it.":
+    "打开 iPhone 镜像。首次使用时，Apple 可能会要求输入 iPhone 密码。Persi 从不索要该密码。",
   "Allow Mac apps above.": "在上方允许 Mac App。",
   "Ask an agent, and approve the access card for iPhone Mirroring the first time.":
     "让代理去做，并在第一次批准 iPhone 镜像的访问卡片。",
   "Tried with": "试过的例子",
-  "Tell the agent where to stop. These examples do.": "告诉代理在哪里停下。这些例子都这样做。",
+  "Walk through the App Store app on the phone and screenshot each screen.":
+    "在手机上逐一浏览 App Store 应用，并为每个屏幕截图。",
+  'Tell the agent where to stop, for example "stop before Share and ask me".':
+    "告诉代理在哪里停下，例如“在共享之前停下来问我”。",
   "One Mac and one iPhone at a time.": "一次一台 Mac 和一部 iPhone。",
-  "Not available in the EU.": "在欧盟不可用。",
+  "Apple does not offer iPhone Mirroring in the EU.": "Apple 未在欧盟提供 iPhone 镜像。",
   "The iPhone's camera and microphone do not work while mirrored, Face ID included.":
     "镜像时 iPhone 的相机和麦克风无法使用，包括面容 ID。",
   "It pauses after a while with no activity, and stops when the iPhone is unlocked.":

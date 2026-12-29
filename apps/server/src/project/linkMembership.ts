@@ -46,6 +46,9 @@ const linkedAtIn = (relinked: ReadonlyArray<RelinkedMember>, key: string) =>
     undefined,
   );
 
+/** When an unlink was made, in epoch milliseconds; 0 for one without a readable time. */
+export const removalTime = (removal: Pick<RemovedMember, "removedAt">) => millis(removal.removedAt);
+
 /** Whether an unlink still holds, given every later link these lists know of. */
 export const removalStands = (
   removal: RemovedMember,

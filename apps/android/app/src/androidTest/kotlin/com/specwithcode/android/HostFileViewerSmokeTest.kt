@@ -36,7 +36,7 @@ class HostFileViewerSmokeTest {
 
     private fun launch(): ActivityScenario<MainActivity> {
         val intent = Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
-            .putExtra(MainActivity.EXTRA_FIXTURE, "artifacts")
+            .putExtra(MainActivity.EXTRA_FIXTURE, "artifacts").putExtra(MainActivity.EXTRA_HARDWARE_KEYBOARD, "no")
         return ActivityScenario.launch(intent)
     }
 
@@ -125,6 +125,23 @@ class HostFileViewerSmokeTest {
             compose.waitUntilExactlyOneExists(hasTestTag("chat.transcript"), timeoutMillis = 10_000)
             // The thread the link names, not the one the report came from.
             compose.waitUntil(10_000) { exists(hasText("Release 3.1 checklist")) && !exists(hasText("Add verify gate to CI")) }
+        }
+    }
+
+    /** As the iPhone's LiveInlineMediaTests: a picture a reply names opens as its file, and Close dismisses it. */
+    @Test fun aHostPictureInAReplyOpensInTheFileViewer() {
+        launch().use {
+            compose.waitUntilExactlyOneExists(hasTestTag("thread.list"), timeoutMillis = 15_000)
+            compose.onNodeWithTag("thread.list").performScrollToNode(hasTestTag("thread.row.t-verify-gate"))
+            compose.onNodeWithTag("thread.row.t-verify-gate").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("chat.transcript"), timeoutMillis = 10_000)
+            compose.onNodeWithTag("chat.transcript").performScrollToNode(hasTestTag("markdown.mediaFallback"))
+            compose.waitUntil(15_000) { compose.has("markdown.mediaFallback") }
+            compose.onAllNodesWithTag("markdown.mediaFallback", useUnmergedTree = true).onFirst().performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("hostFile.viewer"), timeoutMillis = 10_000)
+            compose.waitUntil(30_000) { compose.has("hostFile.picture") }
+            compose.onNodeWithTag("hostFile.close").performClick()
+            compose.waitUntilDoesNotExist(hasTestTag("hostFile.viewer"), timeoutMillis = 5_000)
         }
     }
 

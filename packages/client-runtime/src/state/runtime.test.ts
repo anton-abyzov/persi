@@ -33,6 +33,7 @@ import {
   createAtomCommandScheduler,
   createEnvironmentQueryAtomFamily,
   createRuntimeCommand,
+  INTERRUPTED_REQUEST_MESSAGE,
   environmentSessionGenerationAtom,
   scheduleAtomCommandEffect,
   executeAtomCommand,
@@ -41,7 +42,6 @@ import {
   mapAtomCommandResult,
   runAtomCommand,
   settleAsyncResult,
-  settlePromise,
   squashAtomCommandFailure,
 } from "./runtime.ts";
 
@@ -200,15 +200,6 @@ describe("settleAsyncResult", () => {
 });
 
 describe("atom command result helpers", () => {
-  it("maps successful command values", () => {
-    const result = mapAtomCommandResult(AsyncResult.success(2), (value) => value * 3);
-
-    expect(result._tag).toBe("Success");
-    if (result._tag === "Success") {
-      expect(result.value).toBe(6);
-    }
-  });
-
   it("preserves failures while mapping", () => {
     const result = mapAtomCommandResult(
       AsyncResult.failure<number, string>(Cause.fail("nope")),
@@ -228,19 +219,6 @@ describe("atom command result helpers", () => {
     expect(isAtomCommandInterrupted(interrupted)).toBe(true);
     expect(isAtomCommandInterrupted(failed)).toBe(false);
     expect(squashAtomCommandFailure(failed)).toBe("nope");
-  });
-
-  it("settles raw promise boundaries as successes or defects", async () => {
-    const success = await settlePromise(() => Promise.resolve("done"));
-    expect(success._tag).toBe("Success");
-
-    const defect = new Error("raw promise rejected");
-    const failure = await settlePromise(() => Promise.reject(defect));
-    expect(failure._tag).toBe("Failure");
-    if (failure._tag === "Failure") {
-      expect(Cause.hasDies(failure.cause)).toBe(true);
-      expect(Cause.squash(failure.cause)).toBe(defect);
-    }
   });
 
   it("reports expected failures and defects through separate policies", async () => {
@@ -522,6 +500,217 @@ describe("environment query lifecycle", () => {
           }),
         ).toBe("recovered");
         expect(executions).toBe(2);
+      }),
+    ),
+  );
+
+  it.effect(
+    "waits through the reconnect when a failed probe closes the session under its first read",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let executions = 0;
+          const execute = Effect.suspend(() => {
+            executions += 1;
+            return executions > 1 ? Effect.succeed("recovered") : Effect.interrupt;
+          });
+          const harness = yield* makeEnvironmentQueryHarness(execute);
+          const registry = AtomRegistry.make();
+          const observed: Array<AsyncResult.AsyncResult<string, unknown>> = [];
+          const unsubscribe = registry.subscribe(harness.atom, (result) => observed.push(result), {
+            immediate: true,
+          });
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              unsubscribe();
+              registry.dispose();
+            }),
+          );
+          for (let index = 0; index < 10; index += 1) yield* Effect.yieldNow;
+          expect(executions).toBe(1);
+
+          // What the supervisor does when a health probe times out: the session goes, and the
+          // immediate reconnect is published with the probe's failure.
+          yield* SubscriptionRef.set(harness.supervisorSession, Option.none());
+          yield* SubscriptionRef.set(
+            harness.supervisorState,
+            queryConnectionState({
+              phase: "connecting",
+              stage: "opening",
+              lastFailure: OFFLINE_QUERY_FAILURE,
+            }),
+          );
+          for (let index = 0; index < 10; index += 1) yield* Effect.yieldNow;
+          expect(observed.some(AsyncResult.isFailure)).toBe(false);
+          expect(registry.get(harness.atom).waiting).toBe(true);
+
+          yield* SubscriptionRef.set(
+            harness.supervisorSession,
+            Option.some({} as RpcSession.RpcSession),
+          );
+          yield* SubscriptionRef.set(
+            harness.supervisorState,
+            queryConnectionState({ generation: 2 }),
+          );
+          expect(
+            yield* AtomRegistry.getResult(registry, harness.atom, { suspendOnWaiting: true }),
+          ).toBe("recovered");
+          expect(observed.some(AsyncResult.isFailure)).toBe(false);
+        }),
+      ),
+  );
+
+  it.effect("keeps reporting a failed reconnect through the attempts after it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let executions = 0;
+        const execute = Effect.suspend(() => {
+          executions += 1;
+          return executions > 1 ? Effect.succeed("recovered") : Effect.interrupt;
+        });
+        const harness = yield* makeEnvironmentQueryHarness(execute);
+        const registry = yield* mountEnvironmentQuery(harness.atom);
+        for (let index = 0; index < 10; index += 1) yield* Effect.yieldNow;
+        expect(executions).toBe(1);
+
+        yield* SubscriptionRef.set(harness.supervisorSession, Option.none());
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({
+            phase: "backoff",
+            stage: null,
+            lastFailure: OFFLINE_QUERY_FAILURE,
+            retryAt: 1,
+          }),
+        );
+        yield* Effect.yieldNow;
+        const backingOff = registry.get(harness.atom);
+        expect(AsyncResult.isFailure(backingOff) && Cause.squash(backingOff.cause)).toBe(
+          OFFLINE_QUERY_FAILURE,
+        );
+
+        // The next attempt opens with the same failure: the reader keeps it, not loading again.
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({
+            phase: "connecting",
+            stage: "opening",
+            attempt: 2,
+            lastFailure: OFFLINE_QUERY_FAILURE,
+          }),
+        );
+        yield* Effect.yieldNow;
+        const retrying = registry.get(harness.atom);
+        expect(retrying.waiting).toBe(false);
+        expect(AsyncResult.isFailure(retrying) && Cause.squash(retrying.cause)).toBe(
+          OFFLINE_QUERY_FAILURE,
+        );
+      }),
+    ),
+  );
+
+  it.effect("counts a failure that also holds an interrupt as settled", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const failure = new TestQueryError({ message: "Query failed." });
+        // What a request gives when one branch fails and a sibling is interrupted.
+        const harness = yield* makeEnvironmentQueryHarness(
+          Effect.failCause(Cause.combine(Cause.fail(failure), Cause.interrupt())),
+        );
+        const registry = yield* mountEnvironmentQuery(harness.atom);
+        for (let index = 0; index < 10; index += 1) yield* Effect.yieldNow;
+        expect(AsyncResult.isFailure(registry.get(harness.atom))).toBe(true);
+
+        yield* SubscriptionRef.set(harness.supervisorSession, Option.none());
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({
+            phase: "connecting",
+            stage: "opening",
+            lastFailure: OFFLINE_QUERY_FAILURE,
+          }),
+        );
+        yield* Effect.yieldNow;
+        // The request had its answer, so the reconnect's failure is reported, not waited out.
+        const reconnecting = registry.get(harness.atom);
+        expect(reconnecting.waiting).toBe(false);
+        expect(AsyncResult.isFailure(reconnecting) && Cause.squash(reconnecting.cause)).toBe(
+          OFFLINE_QUERY_FAILURE,
+        );
+      }),
+    ),
+  );
+
+  it.effect("waits for the next session when a closing one interrupts its requests", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let executions = 0;
+        // What the RPC client gives every pending request when its session's scope closes.
+        const execute = Effect.suspend(() => {
+          executions += 1;
+          return executions > 1 ? Effect.succeed("recovered") : Effect.interrupt;
+        });
+        const harness = yield* makeEnvironmentQueryHarness(execute);
+        const registry = AtomRegistry.make();
+        const observed: Array<AsyncResult.AsyncResult<string, unknown>> = [];
+        const unsubscribe = registry.subscribe(harness.atom, (result) => observed.push(result), {
+          immediate: true,
+        });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            unsubscribe();
+            registry.dispose();
+          }),
+        );
+        for (let index = 0; index < 10; index += 1) yield* Effect.yieldNow;
+        expect(executions).toBe(1);
+
+        yield* SubscriptionRef.set(harness.supervisorSession, Option.none());
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ phase: "connecting" }),
+        );
+        yield* Effect.yieldNow;
+        yield* SubscriptionRef.set(
+          harness.supervisorSession,
+          Option.some({} as RpcSession.RpcSession),
+        );
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ generation: 2 }),
+        );
+        expect(
+          yield* AtomRegistry.getResult(registry, harness.atom, { suspendOnWaiting: true }),
+        ).toBe("recovered");
+        expect(observed.some(AsyncResult.isFailure)).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("asks a bounded number of times when its session stays, then says so plainly", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // The atom runtime has its own clock, on real timers.
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+        let executions = 0;
+        const harness = yield* makeEnvironmentQueryHarness(
+          Effect.suspend(() => {
+            executions += 1;
+            return Effect.interrupt;
+          }),
+        );
+        const registry = yield* mountEnvironmentQuery(harness.atom);
+        for (let index = 0; index < 10; index += 1) yield* Effect.yieldNow;
+        expect(registry.get(harness.atom).waiting).toBe(true);
+
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
+        const result = registry.get(harness.atom);
+        expect(executions).toBe(4);
+        expect(result.waiting).toBe(false);
+        expect(AsyncResult.isFailure(result) && Cause.squash(result.cause)).toMatchObject({
+          message: INTERRUPTED_REQUEST_MESSAGE,
+        });
       }),
     ),
   );

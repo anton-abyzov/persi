@@ -21,6 +21,7 @@ import type {
 } from "@specweave-studio/contracts";
 import { PROVISION_READBACK_SCHEMA_VERSION } from "@specweave-studio/contracts";
 
+import { currentCliName } from "../cli/cliName.ts";
 import { type ProvisionHost } from "./host.ts";
 import { rootPlanIsEmpty } from "./rootScript.ts";
 import { checkTarget } from "./target.ts";
@@ -35,6 +36,7 @@ import {
 } from "./context.ts";
 
 export { ProvisionRunError, type ProvisionOptions } from "./context.ts";
+import { extraAccountServiceRefusal, isExtraAccountHome } from "../accountHome.ts";
 import { emptyService, probeAll, readTargetFacts, resolvePaths, stripTarget } from "./probe.ts";
 import {
   SETUP_GIT_COMMAND,
@@ -62,6 +64,9 @@ export async function runProvision(
   const emit = (event: ProvisionEvent) => options.onEvent?.(event);
   const target = checkTarget(await readTargetFacts(host));
   const paths = await resolvePaths(host, options);
+  // install.sh would write installation.json and a launch agent into an extra account's home (2005).
+  if (isExtraAccountHome(paths.home))
+    throw new ProvisionRunError("unsupported", extraAccountServiceRefusal(paths.home));
   const runId = `${host.now().toISOString().replace(/[-:.]/gu, "").slice(0, 15)}-${process.pid}`;
 
   const base = {
@@ -97,7 +102,7 @@ export async function runProvision(
   if (options.resume && (!previous || previous.finished))
     throw new ProvisionRunError(
       "no-run-to-resume",
-      "There is no unfinished provisioning run to resume; run `specwithcode provision` without --resume.",
+      `There is no unfinished provisioning run to resume; run \`${currentCliName()} provision\` without --resume.`,
     );
   let release: (() => Promise<void>) | null = null;
   if (!options.dryRun) {
@@ -254,7 +259,7 @@ export async function runProvision(
         continue;
       }
       if (id !== "server" && items.get("server")?.status === "failed") {
-        await put(failItem(before, "Waits for the SpecWithCode server, which did not install."));
+        await put(failItem(before, "Waits for the Persi server, which did not install."));
         continue;
       }
       await put({ ...before, status: "running" });
@@ -321,7 +326,7 @@ async function assemble(
     userSteps.push({
       id: "root",
       title: `Run the root steps (${rootStep.items.join(", ")}) in this machine's terminal, then run provisioning again.`,
-      command: `${rootStep.command} && specwithcode provision`,
+      command: `${rootStep.command} && ${currentCliName()} provision`,
       optional: false,
     });
   for (const entry of list)
@@ -374,15 +379,15 @@ async function assemble(
         ? {
             id: "join",
             title:
-              "This machine is linked to SpecWithCode Connect, so it already appears under Connections on your other devices. Optional: to also add it to a main machine's fleet, replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine, run this, then paste the line it prints into Settings > Machines > Add a machine.",
-            command: "specwithcode fleet invite --coordinator '<main-machine-environment-id>'",
+              "This machine is linked to Persi, so it already appears under Connections on your other devices. Optional: to also add it to a main machine's fleet, replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine, run this, then paste the line it prints into Settings > Machines > Add a machine.",
+            command: `${currentCliName()} fleet invite --coordinator '<main-machine-environment-id>'`,
             optional: true,
           }
         : {
             id: "join",
             title:
               "Add this machine to your main one, if it is not listed there yet: Replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine to approve it to manage access here. Run this, then paste the line it prints into Settings > Machines > Add a machine.",
-            command: "specwithcode fleet invite --coordinator '<main-machine-environment-id>'",
+            command: `${currentCliName()} fleet invite --coordinator '<main-machine-environment-id>'`,
             optional: false,
           },
     );
@@ -411,7 +416,7 @@ async function assemble(
       ? "Dry run: nothing to change."
       : `Dry run: would change ${planned.map((entry) => entry.id).join(", ")}. Nothing was changed.`
     : failed.length > 0
-      ? `Failed: ${failed.map((entry) => entry.id).join(", ")}. Fix the problem shown, then run specwithcode provision --resume.`
+      ? `Failed: ${failed.map((entry) => entry.id).join(", ")}. Fix the problem shown, then run ${currentCliName()} provision --resume.`
       : waiting.length > 0
         ? `Waiting for root: ${waiting.map((entry) => entry.id).join(", ")}. Run ${rootStep?.command}, then provisioning again.`
         : changed

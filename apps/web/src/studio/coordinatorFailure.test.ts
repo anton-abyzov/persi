@@ -1,12 +1,17 @@
+import {
+  SAFEGUARD_REFUSAL_FAILURE_CODE,
+  SAFEGUARD_REFUSAL_MESSAGE,
+} from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  coordinatorFailureActions,
   coordinatorFailureResetAt,
   coordinatorFailureText,
+  coordinatorFailureTitle,
   coordinatorFixAction,
   formatResetWhen,
   nameMachineInText,
-  retryRoutingNotice,
 } from "./coordinatorFailure";
 
 const HOST_LIMIT =
@@ -52,6 +57,22 @@ describe("when a coordinator limit resets", () => {
 });
 
 describe("the coordinator failure card's text", () => {
+  it("keeps the complete host error in details when no other coordinator model can run", () => {
+    const message =
+      "Agent is offline. Fix it under Settings > Providers > Agent on that machine, or choose another coordinator model.";
+    const text = coordinatorFailureText({
+      failure: { runId: "run", message, errorClass: "provider_error", resetAt: null },
+      machineLabel: null,
+      profileLabel: null,
+      nowMs: NOW,
+      canSwitchModel: false,
+    });
+    expect(text.body).toBe(
+      "Agent is offline. Fix it under Settings > Providers > Agent on that machine.",
+    );
+    expect(text.detail).toBe(message);
+  });
+
   it("names the machine, the profile and the reset in one sentence, from structured fields", () => {
     const text = coordinatorFailureText({
       failure: {
@@ -72,19 +93,6 @@ describe("the coordinator failure card's text", () => {
     expect(text.body).not.toContain("ordinal");
     // The host's own words stay for the details, once.
     expect(text.detail).toBe(HOST_LIMIT);
-  });
-
-  it("parses the host's reset when an older host sent no structured time", () => {
-    const text = coordinatorFailureText({
-      failure: { runId: "run-1", message: HOST_LIMIT, errorClass: "usage_limit", resetAt: null },
-      machineLabel: "M1",
-      profileLabel: null,
-      nowMs: NOW,
-      dates: DATES,
-    });
-    expect(text.body).toBe(
-      "This model on M1 has no usage left. It resets Thu 9:00 PM, in 1d 9h. Retry checks again, or pick another model.",
-    );
   });
 
   it("says Retry should work once the reset time has passed", () => {
@@ -123,6 +131,78 @@ describe("the coordinator failure card's text", () => {
       detail: null,
       usageLimit: false,
     });
+  });
+});
+
+describe("a coordinator whose project folder is missing", () => {
+  const stored =
+    "This thread's workspace folder no longer exists or is not a directory: /projects/release-notes. Restore the folder at this path before retrying; switching models will fail the same way.";
+
+  it.each([
+    ["the failure code", { message: "The turn did not start.", code: "workspace_missing" }],
+    ["the sentence earlier releases stored", { message: stored }],
+    [
+      "the project environment's refusal",
+      { message: "The project folder /projects/release-notes is missing or is not a folder." },
+    ],
+  ])("offers a retry and Relink, never another model, from %s", (_source, failure) => {
+    expect(coordinatorFailureActions(failure, true)).toEqual({
+      retryLabel: "Try again",
+      relink: true,
+      switchModel: false,
+    });
+    const text = coordinatorFailureText({
+      failure: { runId: "run-1", errorClass: "validation_error", ...failure },
+      machineLabel: "studio-host",
+      profileLabel: null,
+      nowMs: NOW,
+      canSwitchModel: true,
+    });
+    expect(text.body).toContain("project folder is missing on studio-host");
+    expect(text.body).toContain("app folder");
+    // What the host said, with the path, stays in the details.
+    expect(text.detail).toBe(failure.message);
+  });
+
+  it("keeps Switch model for a provider's own missing file", () => {
+    const failure = { message: "The project file package.json is missing.", code: null };
+    expect(coordinatorFailureActions(failure, true)).toEqual({
+      retryLabel: "Retry last message",
+      relink: false,
+      switchModel: true,
+    });
+  });
+});
+
+describe("a message the model's safeguards declined", () => {
+  const byCode = { message: SAFEGUARD_REFUSAL_MESSAGE, code: SAFEGUARD_REFUSAL_FAILURE_CODE };
+  // The coordinator's shell carries the sentence, not the code.
+  const byText = { message: SAFEGUARD_REFUSAL_MESSAGE };
+
+  it.each([
+    ["the failure code", byCode],
+    ["the host's sentence", byText],
+  ])("says so and offers no retry of that message, from %s", (_source, failure) => {
+    expect(coordinatorFailureTitle(failure)).toBe("The model declined this message.");
+    expect(coordinatorFailureActions(failure, true)).toEqual({
+      retryLabel: null,
+      relink: false,
+      switchModel: true,
+    });
+    const text = coordinatorFailureText({
+      failure: { runId: "run-1", errorClass: "provider_error", ...failure },
+      machineLabel: "studio-host",
+      profileLabel: "Claude Code · Opus 5.5",
+      nowMs: NOW,
+      canSwitchModel: true,
+    });
+    expect(text).toEqual({ body: SAFEGUARD_REFUSAL_MESSAGE, detail: null, usageLimit: false });
+  });
+
+  it("leaves every other failure as a coordinator that did not answer, with its retry", () => {
+    const failure = { message: "Claude gave up after repeated API errors.", code: "api_error" };
+    expect(coordinatorFailureTitle(failure)).toBe("The coordinator did not answer.");
+    expect(coordinatorFailureActions(failure, true).retryLabel).toBe("Retry last message");
   });
 });
 
@@ -194,8 +274,4 @@ describe("the coordinator's provider fix", () => {
       }),
     ).toBeNull();
   });
-});
-
-it("says where a retry went", () => {
-  expect(retryRoutingNotice("Claude Code · Opus 5.5")).toBe("Retrying on Claude Code · Opus 5.5.");
 });

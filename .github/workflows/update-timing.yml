@@ -1,0 +1,243 @@
+name: Update timing
+
+# Times a real update where no proof timed one: the Windows installer (NSIS) and the AppImage on
+# x64 (scripts/release/update-timing-proof.mjs) and the .deb on arm64 (scripts/linux-update-proof.mjs,
+# update phase only). Each goes from the previous published release to the candidate through the
+# app's own updater and a local feed, and prints its seconds in the job summary in the same row
+# format as the .deb x64 proof in linux-update-proof.yml. A manual run with deb_compression also
+# times a .deb install with xz and with zstd (scripts/release/deb-compression-timing.mjs).
+#
+# Nothing waits for this workflow and no release job needs it. "Release Windows and Linux" starts
+# it for its version once the files are attached, in its last step; a person can start it for any
+# published release. It is dispatched, not chained with workflow_run: the real release run is
+# itself started with the Actions token, and GitHub starts no workflow_run for such a run (only
+# the skipped release-event run and the hourly catch-up got one, and they build nothing).
+# A release without a package's file, or without an older release that has it, skips that package
+# with a notice.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Candidate, a published X.Y.Z
+        required: true
+        type: string
+      deb_compression:
+        description: Also time a .deb install with xz and with zstd
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-timing-${{ inputs.version }}
+  cancel-in-progress: true
+
+env:
+  PUBLIC_REPOSITORY: ${{ contains(fromJSON('["anton-abyzov/persi","anton-abyzov/specwithcode"]'), github.repository) && github.repository || 'anton-abyzov/persi' }}
+
+jobs:
+  plan:
+    name: Check the version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.find.outputs.version }}
+    steps:
+      - name: Check the version
+        id: find
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must look like 1.2.3"; exit 1; }
+          echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+
+  nsis:
+    name: Windows installer update ${{ needs.plan.outputs.version }}
+    needs: plan
+    runs-on: windows-2025
+    continue-on-error: true
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.20.0
+      - name: Fetch the previous release
+        id: fetch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release/update-timing-proof.mjs fetch --kind nsis --version "$VERSION" \
+            --candidate-dir "$RUNNER_TEMP/candidate" --previous-dir "$RUNNER_TEMP/previous"
+      - name: Time the update
+        if: steps.fetch.outputs.ready == 'true'
+        shell: bash
+        run: |
+          node scripts/release/update-timing-proof.mjs run --kind nsis --runner windows-2025 \
+            --candidate-dir "$RUNNER_TEMP/candidate" --previous-dir "$RUNNER_TEMP/previous" --evidence "$RUNNER_TEMP/evidence"
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-timing-${{ needs.plan.outputs.version }}-nsis
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: warn
+          retention-days: 14
+
+  appimage:
+    name: AppImage update ${{ needs.plan.outputs.version }}
+    needs: plan
+    # The release builds Linux here; Ubuntu 24.04 restricts the user namespaces the AppImage's
+    # sandbox needs.
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.20.0
+      - name: Install what a desktop has
+        run: |
+          sudo apt-get update -q
+          # FUSE mounts the AppImage, as on a desktop.
+          sudo apt-get install -y -q xvfb libfuse2
+          # The AppImage's runtime mounts itself with fusermount3 or fusermount.
+          if ! command -v fusermount3 >/dev/null && ! command -v fusermount >/dev/null; then
+            sudo apt-get install -y -q fuse3
+          fi
+      - name: Fetch the previous release
+        id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release/update-timing-proof.mjs fetch --kind appimage --version "$VERSION" \
+            --candidate-dir "$RUNNER_TEMP/candidate" --previous-dir "$RUNNER_TEMP/previous"
+      - name: Time the update
+        if: steps.fetch.outputs.ready == 'true'
+        run: |
+          node scripts/release/update-timing-proof.mjs run --kind appimage --runner ubuntu-22.04 \
+            --candidate-dir "$RUNNER_TEMP/candidate" --previous-dir "$RUNNER_TEMP/previous" --evidence "$RUNNER_TEMP/evidence"
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-timing-${{ needs.plan.outputs.version }}-appimage
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: warn
+          retention-days: 14
+
+  deb-arm64:
+    name: .deb arm64 update ${{ needs.plan.outputs.version }}
+    needs: plan
+    # The runner the release builds arm64 Linux on.
+    runs-on: ubuntu-22.04-arm
+    continue-on-error: true
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.20.0
+      - name: Install what a desktop has
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb dbus-user-session policykit-1
+          # The user service manager a desktop session has: the app restarts through it.
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl start "user@$(id -u).service"
+      - name: Fetch the previous release
+        id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release/update-timing-proof.mjs fetch --kind deb-arm64 --version "$VERSION" \
+            --candidate-dir "$RUNNER_TEMP/candidate" --previous-dir "$RUNNER_TEMP/previous"
+      - name: Time the update
+        if: steps.fetch.outputs.ready == 'true'
+        # The versioned .deb by name: the artifact also carries the version-free copies.
+        run: |
+          set -euo pipefail
+          candidate=""
+          for name in "Persi-$VERSION-arm64.deb" "SpecWithCode-$VERSION-arm64.deb"; do
+            if [ -f "$RUNNER_TEMP/candidate/$name" ]; then candidate="$RUNNER_TEMP/candidate/$name"; break; fi
+          done
+          [ -n "$candidate" ] || { echo "::error::No $VERSION arm64 .deb in the candidate"; exit 1; }
+          previous=$(ls "$RUNNER_TEMP"/previous/*-arm64.deb | head -1)
+          node scripts/linux-update-proof.mjs --previous "$previous" --candidate "$candidate" \
+            --candidate-feed "$RUNNER_TEMP/candidate/latest-linux-arm64.yml" --evidence "$RUNNER_TEMP/evidence" --phases update
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-timing-${{ needs.plan.outputs.version }}-deb-arm64
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: warn
+          retention-days: 14
+
+  deb-compression:
+    name: .deb install time, xz and zstd ${{ needs.plan.outputs.version }}
+    needs: plan
+    # Manual only: it answers one question (zstd or xz for the .deb), not one per release.
+    if: inputs.deb_compression
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.20.0
+      - name: Install zstd
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q zstd xz-utils
+      - name: Fetch the candidate
+        id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets=$(gh release view "v$VERSION" -R "$PUBLIC_REPOSITORY" --json assets --jq '.assets[].name')
+          for name in "Persi-$VERSION-amd64.deb" "SpecWithCode-$VERSION-amd64.deb"; do
+            if grep -qx -- "$name" <<<"$assets"; then
+              gh release download "v$VERSION" -R "$PUBLIC_REPOSITORY" -p "$name" -D "$RUNNER_TEMP/candidate"
+              echo "deb=$RUNNER_TEMP/candidate/$name" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::notice::Update timing skipped: v$VERSION has no amd64 .deb"
+      - name: Time the installs
+        if: steps.fetch.outputs.deb != ''
+        env:
+          DEB: ${{ steps.fetch.outputs.deb }}
+        run: |
+          node scripts/release/deb-compression-timing.mjs --deb "$DEB" --work "$RUNNER_TEMP/variants" --runner ubuntu-22.04

@@ -96,6 +96,12 @@ describe("retryTransientSend", () => {
   it("finds a transient failure wrapped in a cause", () => {
     expect(isTransientSendFailure({ cause: tagged("RpcClientError") })).toBe(true);
     expect(isTransientSendFailure(new Error("Model not available"))).toBe(false);
+    // A server from before the Persi name words its update hold with the earlier name.
+    expect(
+      isTransientSendFailure(
+        new Error("SpecWithCode is finishing an update. Send this again in a minute."), // persi-rename-keep
+      ),
+    ).toBe(true);
   });
 
   it("never sends again a message send that already gave up waiting for the host", () => {
@@ -237,5 +243,39 @@ describe("hostSendFailureText", () => {
     expect(hostSendFailureText("odd", { isThisMachine: true, fallback: "Not sent." })).toBe(
       "Not sent.",
     );
+  });
+});
+
+describe("a send that ended without an answer", () => {
+  it("is one the host never confirmed, a lost connection or a transport failure", async () => {
+    const { isUnconfirmedSendFailure } = await import("./transientSendRetry");
+    // What `startThreadTurn` fails with after its own retries and deadline.
+    expect(
+      isUnconfirmedSendFailure({
+        _tag: "EnvironmentSendUnconfirmedError",
+        environmentId: "m5",
+        message: "The message may not have been sent.",
+      }),
+    ).toBe(true);
+    expect(
+      isUnconfirmedSendFailure(
+        new Error("wrapped", { cause: { _tag: "EnvironmentSendUnconfirmedError" } }),
+      ),
+    ).toBe(true);
+    expect(isUnconfirmedSendFailure({ _tag: "RpcClientError" })).toBe(true);
+    expect(isUnconfirmedSendFailure({ _tag: "EnvironmentRpcUnavailableError" })).toBe(true);
+    expect(isUnconfirmedSendFailure({ _tag: "SocketReadError" })).toBe(true);
+    expect(
+      isUnconfirmedSendFailure(new Error("SocketReadError: An error occurred during Read")),
+    ).toBe(true);
+  });
+
+  it("is not a host that said no", async () => {
+    const { isUnconfirmedSendFailure } = await import("./transientSendRetry");
+    expect(isUnconfirmedSendFailure(new Error("Choose a model for the coordinator."))).toBe(false);
+    expect(isUnconfirmedSendFailure({ _tag: "OrchestratorCommandPreviouslyRejectedError" })).toBe(
+      false,
+    );
+    expect(isUnconfirmedSendFailure(null)).toBe(false);
   });
 });

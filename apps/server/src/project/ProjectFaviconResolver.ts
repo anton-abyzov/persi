@@ -19,6 +19,8 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
+import { isAppGeneratedProjectIcon } from "@specweave-studio/shared/projectMark";
+
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as StudioProjectFileLoader from "./StudioProjectFileLoader.ts";
 
@@ -70,6 +72,13 @@ const FAVICON_CANDIDATES = [
   "assets/logo.png",
   ".idea/icon.svg",
 ] as const;
+
+// The path ManagedProjectFolders writes the generated mark to. Automatic
+// discovery skips that file when the app wrote it, so the app draws the mark
+// live (it follows the theme); a file the user made there still wins (1750).
+const APP_GENERATED_ICON_PATH = "assets/icon.svg";
+// The generated files are well under 2 KB; anything larger is someone's own art.
+const APP_GENERATED_ICON_MAX_BYTES = 4096;
 
 // Files that may contain a <link rel="icon"> or icon metadata declaration.
 const ICON_SOURCE_FILES = [
@@ -206,6 +215,22 @@ export const make = Effect.gen(function* () {
     return null;
   });
 
+  // The well-known file, unless it is the mark the app generated itself. A read
+  // failure keeps the file: showing a generated icon beats showing none.
+  const findUserIcon = Effect.fn("ProjectFaviconResolver.findUserIcon")(function* (
+    projectCwd: string,
+    relativePath: string,
+  ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
+    const existing = yield* findExistingFile(projectCwd, [relativePath], "workspace");
+    if (!existing) return null;
+    const stats = yield* fileSystem.stat(existing).pipe(Effect.option);
+    if (Option.isNone(stats) || Number(stats.value.size) > APP_GENERATED_ICON_MAX_BYTES) {
+      return existing;
+    }
+    const contents = yield* fileSystem.readFileString(existing).pipe(Effect.option);
+    return Option.isSome(contents) && isAppGeneratedProjectIcon(contents.value) ? null : existing;
+  });
+
   // Reads one source file and resolves the icon it declares, if any.
   const findIconFromSource = Effect.fn("ProjectFaviconResolver.findIconFromSource")(function* (
     projectCwd: string,
@@ -306,7 +331,9 @@ export const make = Effect.gen(function* () {
     }
 
     const wellKnown = yield* firstInOrder(FAVICON_CANDIDATES, (candidate) =>
-      findExistingFile(projectCwd, [candidate], "workspace"),
+      candidate === APP_GENERATED_ICON_PATH
+        ? findUserIcon(projectCwd, candidate)
+        : findExistingFile(projectCwd, [candidate], "workspace"),
     );
     if (wellKnown) {
       return wellKnown;

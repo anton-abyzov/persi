@@ -147,7 +147,7 @@ describe("AcpClientTerminals", () => {
         command: process.execPath,
         args: [
           "-e",
-          "console.log(JSON.stringify([process.env.STUDIO_ACP_MCP_AUTHORIZATION ?? '', process.env.studio_acp_mcp_endpoint ?? '', process.env.SPECWEAVE_STUDIO_THREAD_ID ?? '', process.env.STUDIO_TEST_KEPT ?? '']))",
+          "console.log(JSON.stringify([process.env.STUDIO_ACP_MCP_AUTHORIZATION ?? '', process.env.studio_acp_mcp_endpoint ?? '', process.env.SPECWEAVE_STUDIO_THREAD_ID ?? '', process.env.SPECWEAVE_AGENT_SCOPE ?? '', process.env.STUDIO_TEST_KEPT ?? '']))",
         ],
       };
       const inherited = {
@@ -155,6 +155,7 @@ describe("AcpClientTerminals", () => {
         STUDIO_ACP_MCP_AUTHORIZATION: "Bearer server-thread",
         studio_acp_mcp_endpoint: "http://127.0.0.1:9/server-thread",
         SPECWEAVE_STUDIO_THREAD_ID: "server-thread",
+        SPECWEAVE_AGENT_SCOPE: "server-scope",
         STUDIO_TEST_KEPT: "kept",
       };
       const run = (terminals: AcpClientTerminals, sessionId: string) =>
@@ -169,6 +170,7 @@ describe("AcpClientTerminals", () => {
           ? {
               STUDIO_ACP_MCP_AUTHORIZATION: "Bearer own",
               SPECWEAVE_STUDIO_THREAD_ID: "own-thread",
+              SPECWEAVE_AGENT_SCOPE: "own-scope",
             }
           : undefined;
 
@@ -180,8 +182,14 @@ describe("AcpClientTerminals", () => {
         environmentForSession,
       });
       yield* Effect.addFinalizer(() => withBase.disposeAll);
-      expect(yield* run(withBase, "unknown")).toEqual(["", "", "", "kept"]);
-      expect(yield* run(withBase, "own")).toEqual(["Bearer own", "", "own-thread", "kept"]);
+      expect(yield* run(withBase, "unknown")).toEqual(["", "", "", "", "kept"]);
+      expect(yield* run(withBase, "own")).toEqual([
+        "Bearer own",
+        "",
+        "own-thread",
+        "own-scope",
+        "kept",
+      ]);
 
       // No base environment: the terminal starts from the server's process env.
       const saved = { ...process.env };
@@ -200,8 +208,14 @@ describe("AcpClientTerminals", () => {
         environmentForSession,
       });
       yield* Effect.addFinalizer(() => withoutBase.disposeAll);
-      expect(yield* run(withoutBase, "unknown")).toEqual(["", "", "", "kept"]);
-      expect(yield* run(withoutBase, "own")).toEqual(["Bearer own", "", "own-thread", "kept"]);
+      expect(yield* run(withoutBase, "unknown")).toEqual(["", "", "", "", "kept"]);
+      expect(yield* run(withoutBase, "own")).toEqual([
+        "Bearer own",
+        "",
+        "own-thread",
+        "own-scope",
+        "kept",
+      ]);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 

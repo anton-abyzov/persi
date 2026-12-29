@@ -1,20 +1,20 @@
 # Source control
 
-SpecWithCode integrates with GitHub, GitLab, Forgejo, Gitea, Bitbucket, and Azure DevOps to clone and publish
-repositories, create pull requests, and review changes.
+You can clone and publish repositories, create pull requests, and review and merge changes without
+leaving Persi. It works with GitHub, GitLab, Forgejo, Gitea, Bitbucket, and Azure DevOps.
 
 ## Connect an account
 
-Install Git and configure authentication on the machine running your SpecWithCode server. For a remote
-environment, do this on the remote machine. After signing in, open **Settings → Source Control**
+Install Git and configure authentication on the machine running your Persi server. For a remote
+environment, do this on the remote machine. After signing in, open **Settings → Projects → Source Control**
 and choose **Rescan**.
 
 ### GitHub
 
-SpecWithCode talks to GitHub's API directly and only needs a token. Any of these works, in this
+Persi talks to GitHub's API directly and only needs a token. Any of these works, in this
 order of precedence:
 
-1. A token saved in **Settings → Source Control → GitHub**. It is kept in the server's secret
+1. A token saved in **Settings → Projects → Source Control → GitHub**. It is kept in the server's secret
    store, and works without the GitHub CLI.
 2. `GH_TOKEN` (`GH_ENTERPRISE_TOKEN` with `GH_HOST` for GitHub Enterprise Server) in the
    server's environment.
@@ -27,14 +27,14 @@ over that choice; a host turned off stays off either way.
 #### Another machine's GitHub sign-in
 
 On a machine you added, the GitHub card shows what it already uses: a saved token, a token
-variable, or `gh` and its accounts. A machine with a working login keeps it, and SpecWithCode
+variable, or `gh` and its accounts. A machine with a working login keeps it, and Persi
 never switches, logs out or replaces `gh`'s accounts there.
 
 With no login yet, **Use this Mac's GitHub sign-in** copies this machine's token (a saved one
 first, then `gh auth token`) to that machine over Tailscale only; a machine reached only
-through SpecWithCode Connect cannot receive one. A short confirmation names the account, its
+through Persi cannot receive one. A short confirmation names the account, its
 scopes and expiry. The copy is stored only in that machine's secret store as its saved token,
-so it wins over `GH_TOKEN` and `gh` there. Agents, terminals and git that SpecWithCode starts
+so it wins over `GH_TOKEN` and `gh` there. Agents, terminals and git that Persi starts
 on that machine get it as `GH_TOKEN` and `GITHUB_TOKEN` and as a per-process git credential
 for `https://github.com`, so they can clone, push and open pull requests. A process whose
 environment already sets `GH_TOKEN` or `GITHUB_TOKEN` (for example in a provider instance's
@@ -53,18 +53,18 @@ machine that uses it.
 **Sign in with a code instead** runs `gh auth login` on that machine and shows its one-time
 code here. It is offered only while `gh` there holds no github.com login.
 
-In **Settings → Source Control → GitHub**, **When adding a machine, copy this machine's GitHub
+In **Settings → Projects → Source Control → GitHub**, **When adding a machine, copy this machine's GitHub
 sign-in** (on by default) makes the copy the first choice, and **Ask before copying** controls
 the confirmation.
 
 ### Forgejo and Gitea
 
 Install [Forgejo CLI (`fj`)](https://codeberg.org/forgejo-contrib/forgejo-cli) or
-[Gitea CLI (`tea`)](https://gitea.com/gitea/tea) 0.16 or later on your SpecWithCode server.
+[Gitea CLI (`tea`)](https://gitea.com/gitea/tea) 0.16 or later on your Persi server.
 Sign in with `fj --host https://your-server auth add-token` or `tea login add`.
 Repeat for each server you use, including Codeberg.
 
-SpecWithCode prefers a matching `fj` login and falls back to `tea` when `fj` is unavailable
+Persi prefers a matching `fj` login and falls back to `tea` when `fj` is unavailable
 or has no login for that server. Once an account is selected, failed actions stay on that
 account. Settings shows the detected CLI. Forgejo and Gitea share one integration entry.
 Servers hosted under a URL subpath, such as `https://example.com/forgejo`, use `tea` because
@@ -87,7 +87,7 @@ glab auth login
 
 ### Bitbucket
 
-Open **Settings → Source Control**, expand **Bitbucket**, and choose how to sign in:
+Open **Settings → Projects → Source Control**, expand **Bitbucket**, and choose how to sign in:
 
 - **Access token**: a token created for one repository, project, or workspace. It can only reach
   what it was created for.
@@ -100,7 +100,7 @@ method. Credentials are saved on the environment's server, so select a remote en
 configure it. Saved tokens can't be viewed again; enter a new one to replace it, or choose
 **Remove**.
 
-If no credentials are saved, SpecWithCode falls back to these variables in the server's environment.
+If no credentials are saved, Persi falls back to these variables in the server's environment.
 Restart the server after changing them:
 
 ```bash
@@ -122,12 +122,13 @@ az login
 ## Start, clone, or publish a project
 
 To start from nothing, choose **New project** in the command palette (`Cmd/Ctrl+K`), or
-**New project** under **Add Project** on any client, and type a name. SpecWithCode makes a Git
-repository in `~/.specweave-studio/projects` (the `projects` folder of your SpecWithCode data directory) with a README,
-an icon, and a first commit, then opens a new thread in it. The folder is named after the project,
-like `pinball-stats` for "Pinball Stats". Turn on **Create private repository on GitHub** to also
-publish it. If Git has no name or email on that machine, the project is created without the
-first commit.
+**New project** under **Add Project**, and type a name. Under **Project location**, choose the
+folder to create the project in, such as `~/Projects`. Persi makes a Git repository there with a
+README, an icon, and a first commit, then opens the project. The folder is named after the
+project, like `pinball-stats` for "Pinball Stats". Projects made without a location go in
+`~/.specwithcode/projects` (the `projects` folder of your Persi data directory). Turn on **Create
+private repository on GitHub** to also publish it. If Git has no name or email on that machine, the
+project is created without the first commit.
 
 Use **Add Project** in the command palette (`Cmd/Ctrl+K`) to clone a repository. Choose a hosting
 provider or paste a Git URL, then choose where to save it. The project opens right away while the
@@ -141,19 +142,19 @@ make your first commit before pushing.
 
 ## Create a pull request
 
-Use a thread's Git actions to commit, push, and create a pull request. SpecWithCode can generate commit
+Use a thread's Git actions to commit, push, and create a pull request. Persi can generate commit
 messages, review titles, and descriptions from your changes.
 
-Choose the writing style and model in **Settings → Source Control**. **Repository conventions**
+Choose the writing style and model in **Settings → Projects → Source Control**. **Repository conventions**
 uses the project's instructions and recent commit subjects.
 
 ## Review and merge
 
-Open **Pull requests** to review changes and comments, request reviewers, check out a branch,
-or merge. You can edit review titles and descriptions and your own comments where the host allows it.
+Open **Code Review** from the account menu to review changes and comments, request reviewers,
+ask the coordinator to check out a branch, or merge. You can edit review titles and descriptions and your own comments where the host allows it.
 GitLab calls these merge requests.
 
-Enable **Remove agent credits when merging** in Settings → Source Control to remove recognized
+Enable **Remove agent credits when merging** in Settings → Projects → Source Control to remove recognized
 agent co-author and generated-by lines from GitHub merge and squash commit messages. Human
 co-authors stay credited. The setting is off by default and projects can override it. It also
 applies to auto-merge, but not merge queues or native stack merges. Original commits keep their
@@ -166,7 +167,7 @@ Press **Escape** before releasing to cancel. Failed closes stay in the list so y
 GitHub, GitLab, and Azure DevOps support auto-merge while checks are outstanding. GitHub also
 supports approving waiting fork workflows and opening a revert pull request for a merged change.
 
-GitHub sharing is off by default. In Settings → Machines → GitHub sharing (Environments on mobile), choose
+GitHub sharing is off by default. On web and desktop, in Settings → Machines → GitHub sharing, choose
 **Read PRs** or **Read and act** for each environment you trust to share GitHub access.
 Enable both the original environment and the environment answering its requests on this client.
 **Read and act** can use broader GitHub permissions than the original environment's credential;
@@ -176,7 +177,7 @@ environment clears its permission.
 GitHub review details, linked PR status, and permitted review actions can then use another
 connected environment signed in to the same GitHub account. Each needs a project on that host.
 A connected local environment is preferred for actions and can answer slow or failed reads.
-Browsers and mobile clients need a paired environment to use its GitHub credentials.
+A browser needs a paired environment to use its GitHub credentials.
 Credentials stay on their machines. Previously verified credentials remain usable for routing
 for ten minutes during a GitHub outage; new credentials must be verified first. An action with
 an uncertain result is never automatically retried elsewhere. Listings, diffs, and checkout or
@@ -191,20 +192,19 @@ Tick a file off in the **Code** tab once you have read it and it collapses; the 
 running count. A tick belongs to the pull request rather than to a commit, so scoping the tab to a
 single commit keeps them. A file pushed to after you cleared it comes back marked **Changed**.
 
-On GitHub these are GitHub's own viewed marks, so a review carries between SpecWithCode and github.com
-in either direction. Forgejo, GitLab, Bitbucket, and Azure DevOps expose no record SpecWithCode can read, so the
+On GitHub these are GitHub's own viewed marks, so a review carries between Persi and github.com
+in either direction. Forgejo, GitLab, Bitbucket, and Azure DevOps expose no record Persi can read, so the
 server you are connected to keeps them instead: they follow you across the apps connected to that
-server, but the host's own site will not show them, and the count reads **viewed in SpecWithCode**.
+server, but the host's own site will not show them, and the count reads **viewed in Persi**.
 
-The **Code** tab is a web and desktop surface. The mobile app reports a pull request's status but
-does not show its diff, so marks are made and read on web and desktop.
+The **Code** tab is on web and desktop only, so marks are made and read there.
 
 ## Troubleshooting
 
 - **Not authenticated:** run the provider's login command on the server, then rescan. For Bitbucket,
-  check the credentials saved in Settings → Source Control, or confirm the running server received
+  check the credentials saved in Settings → Projects → Source Control, or confirm the running server received
   the environment variables.
-- **GitHub sign-in cannot be verified:** update GitHub CLI to at least 2.81.0, or save a token in Settings → Source Control.
+- **GitHub sign-in cannot be verified:** update GitHub CLI to at least 2.81.0, or save a token in Settings → Projects → Source Control.
 - **Push fails despite a connected account:** check the Git remote's credentials. SSH and HTTPS
   remotes can require separate setup from the hosting provider's API access.
 - **A review cannot load:** open it on the host website while resolving connectivity, permissions,
@@ -217,19 +217,20 @@ Use **Link pull request** in the command palette or **Linked pull requests** pan
 pull request link in the conversation. Creating a pull request from Git actions links it automatically.
 Agents can link their pull requests with the `link_pull_request` tool.
 
-Use **Link this PR** in a branch-detected badge's tooltip to keep it with the thread. From a review
-on the Pull Requests page, **Link to thread** lets you search for an active thread. The review header
-also lists the threads that link to it, including archived threads, so you can return to their context.
+From a review on the Pull Requests page, **Link to thread** lets you search for an active thread.
+The review header also lists the threads that link to it, including archived threads, so you can
+return to their context.
 
 Thread badges show a stack's layer count or the current review number with a count of additional
-links. Clicking a badge with more than one review opens the **Linked pull requests** panel. On mobile, the Git overview lists linked reviews and their stacks; tap a review to open it.
+links. Clicking a badge with more than one review opens the **Linked pull requests** panel.
 Linking and unlinking are available in the web and desktop clients.
 
 The **Linked pull requests** panel lists every review and groups stacks. Unlink a review from its
 row menu. An unlinked stack layer stays out of later syncs. Open linked reviews refresh on the server;
 closed reviews refresh periodically so reopening one on the host is detected. Merged reviews refresh
-when requested. With **Auto-settle merged threads** enabled, a thread can settle after every linked
-review is terminal. An open or unsynced link keeps it active.
+when requested. With **Auto-resolve verified merged threads** on, a thread is resolved once every
+linked pull request is merged with passing checks and an approved review, and the latest turn
+recorded the push, merge, deployment and verification. An open or unsynced link keeps it active.
 
 Ask the agent to watch, monitor, or babysit a pull request and it calls `watch_pull_request`. While
 the thread is active, the server checks the pull request every two minutes and wakes the agent when a
@@ -239,14 +240,13 @@ first asks whether anything changed and reads the pull request only when it did,
 watching inside GitHub's rate limit. Comments from your own account do not wake it. Watching ends
 when the pull request merges or closes, after 10 wakes in a row that bring only comments, after 8
 failed reads in a row, or when you press Stop on the thread. A rate limit only pauses watching.
-Settling or archiving a thread also ends all its watches. Unsettle the thread before starting a new
+Resolving or archiving a thread also ends all its watches. Reopen the thread before starting a new
 watch. Subagents cannot watch pull requests; the thread that delegated to them does. To start or stop
 it yourself, use the row menu in the **Linked pull requests** panel. In the thread details card, a
 watched pull request shows an eye; click it to stop watching.
 
-A watched thread counts as working between wakes, so it stays in the **Working** section and does
-not auto-settle. Agents stop watching when they hand the work back to you, and the thread then
-returns to your inbox.
+Between wakes a watched thread stands in the **Waiting** group and is not resolved automatically.
+Agents stop watching when they hand the work back to you, and the thread then returns to your inbox.
 
 Cross-repository links use a project on the same host. Azure DevOps reviews require a project checked
 out from the matching organization and repository.

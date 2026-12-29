@@ -11,7 +11,7 @@
  *
  * @module usage/usageAccountSpans
  */
-import type { UsageAccountIdentityRule } from "@specweave-studio/contracts";
+import type { ServerProvider, UsageAccountIdentityRule } from "@specweave-studio/contracts";
 
 const HOUR = 60 * 60_000;
 
@@ -86,6 +86,35 @@ export interface ResolvedAccount {
    * account a Claude session owner is.
    */
   readonly strong?: true;
+}
+
+/** Names the account of a record written at a time. */
+export type AccountResolver = (atMs: number) => ResolvedAccount;
+
+/**
+ * What this home knows about its accounts at one moment, for one report or scan.
+ * Declared here, not beside its service: UsageService takes it too, and an import
+ * cycle between the two services exceeds the type depth limit in ws.ts.
+ */
+export interface AccountResolution {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  /** The account a signed-in instance is on now; null when it is signed out. */
+  readonly signedInKey: (provider: ServerProvider | undefined) => string | null;
+  /**
+   * The resolver for a transcript folder of `driver` that these instances use
+   * as their home; a folder no instance owns belongs to all of the driver's.
+   */
+  readonly forFolder: (
+    driver: string,
+    instanceIds: readonly string[],
+    unknownAccountKey?: string,
+  ) => AccountResolver;
+  /** The resolver for turns Persi recorded on one instance; the same one each call. */
+  readonly forInstance: (driver: string, instanceId: string) => AccountResolver;
+  /** Every account key a span, a limit reading or a sign-in here names. */
+  readonly knownKeys: ReadonlySet<string>;
+  /** The provider account (email or login) a key names, memoised; null when none. */
+  readonly providerAccount: (accountKey: string) => string | null;
 }
 
 /**

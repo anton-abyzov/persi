@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -16,12 +17,12 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   PROVIDER_NICE,
-  ProviderProcessSupervisor,
   type ProviderProcessHost,
   type ProviderProcessSupervisorShape,
   make,
   makeHost,
 } from "./ProviderProcessSupervisor.ts";
+import * as ProviderProcessLedger from "./ProviderProcessLedger.ts";
 import type { ProcessRow, ReapTarget } from "./providerDescendants.ts";
 
 const row = (pid: number, ppid: number, pgid: number, nice = 0): ProcessRow => ({
@@ -164,12 +165,153 @@ it.effect("never supervises this server, pid 1 or a missing pid", () =>
   }).pipe(Effect.scoped),
 );
 
-it.effect("is a no-op unless the server provides the live layer", () =>
-  Effect.gen(function* () {
-    const supervisor = yield* ProviderProcessSupervisor;
-    const supervise = yield* supervisor.reserve;
-    yield* supervise(200);
-  }).pipe(Effect.scoped),
+it.effect(
+  "persists tracked spawns, updates descendants, and forgets on close (POSIX and Windows)",
+  () =>
+    Effect.gen(function* () {
+      const events: Array<string> = [];
+      const fakeLedger: ProviderProcessLedger.ProviderProcessLedgerShape = {
+        track: (input) =>
+          Effect.sync(() => {
+            events.push(
+              `track:${input.pid}:${input.threadId ?? ""}:${input.providerInstanceId ?? ""}:${input.shared === true}`,
+            );
+            return {
+              updateDescendants: (pids, groups) =>
+                Effect.sync(() => {
+                  events.push(
+                    `update:${input.pid}:pids=${[...pids].sort((a, b) => a - b).join(",")}:groups=${[...groups].sort((a, b) => a - b).join(",")}`,
+                  );
+                }),
+              refreshDescendants: (table) =>
+                Effect.sync(() => {
+                  events.push(`refresh:${input.pid}:rows=${table?.length ?? "none"}`);
+                }),
+              forgetIfStopped: Effect.sync(() => {
+                events.push(`forget:${input.pid}`);
+              }),
+            };
+          }),
+        readProcessTable: Effect.sync(() => {
+          events.push("readTable");
+          return [];
+        }),
+        reapBeforeRecovery: () =>
+          Effect.succeed({
+            inspectedEntries: 0,
+            clearedEntries: 0,
+            skippedLiveOwnerEntries: 0,
+            stoppedPids: [],
+            stoppedThreadIds: [],
+            blocked: [],
+            isBlocked: () => false,
+            blockedReasonFor: () => undefined,
+          }),
+        isThreadBlocked: () => false,
+        ensureClearedForThread: () => Effect.succeed({ cleared: true }),
+      };
+
+      // POSIX path: tracks root, updates descendants on sample, forgets on close.
+      const posix = makeFakeHost("darwin");
+      posix.state.table.push(row(200, 100, 200), row(201, 200, 201));
+      const posixSupervisor = yield* make(posix.fake, {
+        sampleInterval: "1 second",
+        grace: "1 second",
+      });
+      const posixScope = yield* Scope.make();
+      const supervisePosix = yield* posixSupervisor.reserve.pipe(
+        Effect.provideService(Scope.Scope, posixScope),
+        Effect.provideService(ProviderProcessLedger.ProviderProcessLedger, fakeLedger),
+      );
+      yield* supervisePosix(200, { threadId: "t-1", providerInstanceId: "claude-default" });
+      yield* TestClock.adjust("1 second");
+      posix.state.table = [...host];
+      yield* closeRuntime(posixScope);
+
+      // Windows path (recordingOnly): tracks multiple providers, shares ONE readProcessTable per tick, and forgets on close.
+      const win = makeFakeHost("win32");
+      const winSupervisor = yield* make(win.fake, { sampleInterval: "1 second" });
+      const winScope = yield* Scope.make();
+      const superviseWin = yield* winSupervisor.reserve.pipe(
+        Effect.provideService(Scope.Scope, winScope),
+        Effect.provideService(ProviderProcessLedger.ProviderProcessLedger, fakeLedger),
+      );
+      yield* superviseWin(300, {
+        threadId: "t-win",
+        shared: true,
+        providerInstanceId: "codex-main",
+      });
+      yield* superviseWin(301, { threadId: "t-win-2" });
+      yield* TestClock.adjust("1 second");
+      yield* Scope.close(winScope, Exit.void);
+
+      assert.include(events, "track:200:t-1:claude-default:false");
+      assert.isTrue(events.some((e) => e.startsWith("update:200:pids=200,201:groups=200,201")));
+      assert.include(events, "forget:200");
+      assert.include(events, "track:300:t-win:codex-main:true");
+      assert.include(events, "track:301:t-win-2::false");
+      const readTableCount = events.filter((e) => e === "readTable").length;
+      const refresh300Count = events.filter((e) => e === "refresh:300:rows=0").length;
+      const refresh301Count = events.filter((e) => e === "refresh:301:rows=0").length;
+      assert.isAbove(readTableCount, 0);
+      // Shared table read: 1 readProcessTable per tick across both active Windows providers (not 2 per tick).
+      assert.equal(readTableCount, refresh300Count);
+      assert.equal(refresh300Count, refresh301Count);
+      assert.include(events, "forget:300");
+      assert.include(events, "forget:301");
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "registers cleanup finalizer before durable ledger tracking finishes so an interrupt still reaps",
+  () =>
+    Effect.gen(function* () {
+      const trackStarted = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      const hangingLedger: ProviderProcessLedger.ProviderProcessLedgerShape = {
+        track: () =>
+          Deferred.succeed(trackStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(gate)),
+            Effect.as({
+              updateDescendants: () => Effect.void,
+              refreshDescendants: () => Effect.void,
+              forgetIfStopped: Effect.void,
+            }),
+          ),
+        readProcessTable: Effect.succeed(undefined),
+        reapBeforeRecovery: () =>
+          Effect.succeed({
+            inspectedEntries: 0,
+            clearedEntries: 0,
+            skippedLiveOwnerEntries: 0,
+            stoppedPids: [],
+            stoppedThreadIds: [],
+            blocked: [],
+            isBlocked: () => false,
+            blockedReasonFor: () => undefined,
+          }),
+        isThreadBlocked: () => false,
+        ensureClearedForThread: () => Effect.succeed({ cleared: true }),
+      };
+
+      const { state, fake } = makeFakeHost("darwin");
+      state.table.push(row(200, 100, 200), row(201, 200, 200));
+      const supervisor = yield* make(fake, { sampleInterval: "1 second", grace: "1 second" });
+      const runtimeScope = yield* Scope.make();
+      const supervise = yield* supervisor.reserve.pipe(
+        Effect.provideService(Scope.Scope, runtimeScope),
+        Effect.provideService(ProviderProcessLedger.ProviderProcessLedger, hangingLedger),
+      );
+
+      const fiber = yield* supervise(200, { threadId: "t-interrupt" }).pipe(Effect.forkChild);
+      yield* Deferred.await(trackStarted);
+      yield* Fiber.interrupt(fiber);
+
+      // Closing the scope must still reap the runtime's descendants even though track was interrupted.
+      yield* closeRuntime(runtimeScope);
+      assert.deepEqual(state.signals, [["pid 201", "SIGTERM"]]);
+      assert.deepEqual(state.table, [...host, row(200, 100, 200)]);
+    }).pipe(Effect.scoped),
 );
 
 const isAlive = (pid: number) => {

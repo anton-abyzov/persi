@@ -57,7 +57,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { type DraftId, settledComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
@@ -1105,7 +1105,8 @@ export function PullRequestDetailPanel({
   const handoffLabels = pullRequestHandoffLabels(attachTarget !== null);
 
   const writeTaskToComposer = (target: ScopedThreadRef | DraftId, task: ThreadTask) => {
-    const store = useComposerDraftStore.getState();
+    // A worktree hand-off writes after it prepared the code: the reader may be typing.
+    const store = settledComposerDraftStore();
     const draft = store.getComposerDraft(target);
     const key = composerTargetKey(target);
     const previousCommentIds = new Set((draft?.reviewComments ?? []).map((comment) => comment.id));

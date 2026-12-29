@@ -5,6 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 const state = vi.hoisted(() => ({
   list: [] as unknown[],
+  second: [] as unknown[],
+  reads: [] as Array<[string, readonly string[] | undefined]>,
+  padding: 0,
+  omitFirst: false,
+  legacy: false,
+  online: true,
   owner: true,
   connected: true,
   delivery: "post" as "post" | "badge" | "skip",
@@ -17,24 +23,64 @@ const state = vi.hoisted(() => ({
   shown: [] as boolean[],
   toasts: [] as unknown[],
   sounds: 0,
+  allowedHere: true,
+  scopeChecks: [] as Array<[string, string]>,
+  read: (): Promise<unknown> => Promise.resolve(null),
 }));
 
 vi.mock("../studio/useCoordinatorMessages", () => ({
-  useCoordinatorMessages: () => ({ list: state.list }),
+  useCoordinatorMessages: (input: {
+    enabled: boolean;
+    projectId: string;
+    otherStepProjectIds?: readonly string[];
+    observeStepsFor?: string;
+  }) => {
+    if (input.enabled && !input.observeStepsFor)
+      state.reads.push([input.projectId, input.otherStepProjectIds]);
+    return {
+      list:
+        !input.enabled || (input.observeStepsFor && state.legacy)
+          ? []
+          : (input.observeStepsFor ?? input.projectId) === "p-2"
+            ? state.second
+            : state.list,
+      needsIndividualReads: state.legacy,
+    };
+  },
 }));
 vi.mock("../state/entities", () => ({
-  useProjects: () => [
-    {
-      id: "p-1",
-      environmentId: "env-m4",
-      title: "Umbrella",
-      workspaceSettings: { logicalProject: { id: "lp" }, coordinatorThreadId: "coord-m4" },
-    },
-  ],
+  useProjects: () =>
+    [
+      ...Array.from({ length: state.padding }, (_, i) => ({
+        id: `a-${i}`,
+        environmentId: "env-local",
+        title: "Padding",
+        workspaceSettings: { logicalProject: { id: `pad-${i}` } },
+      })),
+      {
+        id: "p-2",
+        environmentId: "env-local",
+        title: "Second",
+        workspaceSettings: { logicalProject: { id: "second" }, coordinatorThreadId: "coord-2" },
+      },
+      {
+        id: "elsewhere",
+        environmentId: "env-peer",
+        title: "Other",
+        workspaceSettings: { logicalProject: { id: "lp" } },
+      },
+      {
+        id: "p-1",
+        environmentId: "env-local",
+        title: "Umbrella",
+        workspaceSettings: { logicalProject: { id: "lp" }, coordinatorThreadId: "coord-m4" },
+      },
+    ].filter((project) => !state.omitFirst || project.id !== "p-1"),
 }));
 vi.mock("../state/environments", () => ({
-  useEnvironmentIds: () => ["env-m4", "env-m5"],
-  usePrimaryEnvironmentId: () => "env-m4",
+  useConnectedEnvironmentIds: () => (state.online ? ["env-local", "env-peer"] : ["env-peer"]),
+  useEnvironmentIds: () => ["env-local", "env-peer"],
+  usePrimaryEnvironmentId: () => "env-local",
   useUnreachableEnvironmentIds: () => [],
 }));
 vi.mock("../hooks/useOpenChat", () => ({ useOpenChat: () => vi.fn() }));
@@ -50,8 +96,14 @@ vi.mock("../notificationHistory", () => ({
     await deliver();
   },
 }));
+vi.mock("../notificationProjectScope", () => ({
+  projectAlertsAllowedHere: (environmentId: string, projectId: string) => {
+    state.scopeChecks.push([environmentId, projectId]);
+    return state.allowedHere;
+  },
+}));
 vi.mock("../notificationTarget", () => ({
-  readNotificationTarget: async () => null,
+  readNotificationTarget: () => state.read(),
   decideNotificationDelivery: () => state.delivery,
   ownerMachineReachable: () => true,
 }));
@@ -84,11 +136,11 @@ function step(over: Partial<CoordinatorMessageView> = {}): CoordinatorMessageVie
     id: `cm-${"a".repeat(40)}`,
     externalId: "ext-1",
     direction: "incoming",
-    peerEnvironmentId: "env-m5",
+    peerEnvironmentId: "env-peer",
     kind: "request",
     subject: "Sign in",
     text: "",
-    userStep: { text: "sign in to GitHub", environmentId: "env-m5" },
+    userStep: { text: "sign in to GitHub", environmentId: "env-peer" },
     refs: [],
     count: 1,
     state: "delivered",
@@ -101,18 +153,24 @@ function step(over: Partial<CoordinatorMessageView> = {}): CoordinatorMessageVie
 let renderer: ReactTestRenderer | undefined;
 async function render() {
   await act(async () => {
-    renderer = create(<CoordinatorStepNotifications environmentId={"env-m4" as never} />);
+    renderer = create(<CoordinatorStepNotifications environmentId={"env-local" as never} />);
   });
 }
 async function rerender() {
   await act(async () => {
-    renderer!.update(<CoordinatorStepNotifications environmentId={"env-m4" as never} />);
+    renderer!.update(<CoordinatorStepNotifications environmentId={"env-local" as never} />);
   });
 }
 
 beforeEach(() => {
   Object.assign(state, {
     list: [],
+    second: [],
+    reads: [],
+    padding: 0,
+    omitFirst: false,
+    legacy: false,
+    online: true,
     owner: true,
     connected: true,
     delivery: "post",
@@ -120,6 +178,9 @@ beforeEach(() => {
     shown: [],
     toasts: [],
     sounds: 0,
+    allowedHere: true,
+    scopeChecks: [],
+    read: () => Promise.resolve(null),
   });
   state.settings = {
     notificationMode: "desktop",
@@ -147,6 +208,77 @@ afterEach(() => {
 });
 
 describe("CoordinatorStepNotifications (1427 AC-19)", () => {
+  it("delivers once when removing an earlier project moves a pending alert across slots", async () => {
+    state.padding = 63;
+    state.focused = true;
+    state.second = [step()];
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const read = vi.fn(() => pending);
+    state.read = read;
+    await render();
+    expect(state.reads).toHaveLength(2);
+    expect(state.reads[1]).toEqual(["p-2", undefined]);
+    expect(read).toHaveBeenCalledOnce();
+    state.omitFirst = true;
+    state.reads = [];
+    await rerender();
+    expect(state.reads).toHaveLength(1);
+    expect(state.reads[0]?.[1]?.at(-1)).toBe("p-2");
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    expect(read).toHaveBeenCalledOnce();
+    expect(state.toasts).toHaveLength(1);
+    state.omitFirst = false;
+    await rerender();
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the pending delivery when the first project leaves the batch", async () => {
+    state.focused = true;
+    state.second = [step()];
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const read = vi.fn(() => pending);
+    state.read = read;
+    await render();
+    state.omitFirst = true;
+    state.reads = [];
+    await rerender();
+    expect(read).toHaveBeenCalledOnce();
+    expect(state.reads).toEqual([["p-2", undefined]]);
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    expect(state.toasts).toHaveLength(1);
+  });
+
+  it("polls once for this machine, routes the second project's step and skips offline reads", async () => {
+    state.second = [step()];
+    await render();
+    expect(state.reads).toEqual([["p-1", ["p-2"]]]);
+    expect(state.scopeChecks).toEqual([["env-local", "p-2"]]);
+    state.online = false;
+    state.reads = [];
+    await rerender();
+    expect(state.reads).toHaveLength(0);
+    state.online = true;
+    state.legacy = true;
+    await rerender();
+    expect(state.reads).toEqual([
+      ["p-1", ["p-2"]],
+      ["p-2", undefined],
+    ]);
+    expect(state.scopeChecks).toHaveLength(1);
+  });
+
   it("retries a step whose delivery failed on the next read, then raises it once", async () => {
     const bridge = vi.fn(async () => false);
     (globalThis.window as { desktopBridge: unknown }).desktopBridge = {
@@ -184,7 +316,7 @@ describe("CoordinatorStepNotifications (1427 AC-19)", () => {
     state.list = [step()];
     await render();
     expect(state.toasts).toHaveLength(1);
-    expect(JSON.stringify(state.toasts[0])).toContain("m5");
+    expect(JSON.stringify(state.toasts[0])).toContain("On peer: sign in to GitHub");
     expect(state.sounds).toBe(1);
   });
 
@@ -250,5 +382,45 @@ describe("CoordinatorStepNotifications (1427 AC-19)", () => {
     await render();
     expect(bridge).not.toHaveBeenCalled();
     expect(state.toasts).toHaveLength(0);
+  });
+
+  it.each([true, false])(
+    "keeps a step quiet for a project this device takes no alerts from, focus=%s (1701)",
+    async (focused) => {
+      const bridge = vi.fn(async () => true);
+      (globalThis.window as { desktopBridge: unknown }).desktopBridge = {
+        showThreadNotification: bridge,
+      };
+      state.focused = focused;
+      state.allowedHere = false;
+      state.list = [step()];
+      await render();
+      expect(state.scopeChecks).toEqual([["env-local", "p-1"]]);
+      expect(state.toasts).toHaveLength(0);
+      expect(state.sounds).toBe(0);
+      expect(bridge).not.toHaveBeenCalled();
+      // Deliberately skipped, like a project set to nothing: never replayed later.
+      state.allowedHere = true;
+      state.list = [step()];
+      await rerender();
+      expect(bridge).not.toHaveBeenCalled();
+      expect(state.toasts).toHaveLength(0);
+    },
+  );
+
+  it("reads the device's choice after the serving machine answers (1701)", async () => {
+    const bridge = vi.fn(async () => true);
+    (globalThis.window as { desktopBridge: unknown }).desktopBridge = {
+      showThreadNotification: bridge,
+    };
+    let answer: (value: unknown) => void = () => undefined;
+    state.read = () => new Promise((resolve) => (answer = resolve));
+    state.list = [step()];
+    await render();
+    expect(state.scopeChecks).toEqual([]);
+    state.allowedHere = false;
+    await act(async () => answer(null));
+    expect(bridge).not.toHaveBeenCalled();
+    expect(state.sounds).toBe(0);
   });
 });

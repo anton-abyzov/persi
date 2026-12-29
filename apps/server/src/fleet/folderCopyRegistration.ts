@@ -44,6 +44,9 @@ export const makeCopyRegistration =
             : ProjectId.make(record.requestedProjectId),
         title: taken ? `${record.title} (${record.sourceMachine})` : record.title,
         workspaceRoot,
+        // A copy of an untrusted checkout stays untrusted; a folder already
+        // registered here keeps its own choice (above).
+        ...(record.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
       });
       return created.project.id as string;
     });

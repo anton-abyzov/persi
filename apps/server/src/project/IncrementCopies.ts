@@ -34,10 +34,11 @@
  * the readers and the file viewer, which work on folders, can open it.
  *
  * Cost per read with nothing changed: a few small reads for the remote
- * commit, one stat per worktree, and two stats per worktree copy of an
- * increment that is still open. An increment closed in the project folder or
- * on the remote branch is settled between those two and is not looked up in
- * worktrees.
+ * commit, one stat per worktree, and two stats (three while it is planned)
+ * per worktree copy of an increment that is still open. An increment closed
+ * in the project folder or on the remote branch is settled between those two
+ * and is not looked up in worktrees. A list also skips those stats for up to
+ * its `quietForMs` when no file changed in the last ten minutes (`heldCopy`).
  */
 import * as NodeChildProcess from "node:child_process";
 import { isParkedIncrementStatus } from "@specweave-studio/shared/specweaveIncrement";
@@ -99,6 +100,8 @@ const STATUS_MEANINGS: Readonly<Record<string, BoardStatus>> = {
   "ready-for-review": "review",
   "in-review": "review",
   review: "review",
+  "ready-to-post": "review",
+  "ready-for-post": "review",
   completed: "completed",
   complete: "completed",
   done: "completed",
@@ -137,6 +140,21 @@ export interface CopyMeta {
   readonly category: string | null;
   readonly type: string | null;
   readonly tags: ReadonlyArray<string>;
+  /** Optional explicit execution authorization, wait-state, schedule, and publish metadata. */
+  readonly authorized: boolean | null;
+  readonly origin: string | null;
+  readonly executionMode: string | null;
+  readonly planOnly: boolean;
+  readonly proposal: boolean;
+  readonly proposalReason: string | null;
+  readonly stopped: boolean | null;
+  readonly stopReason: string | null;
+  readonly scheduledFor: string | null;
+  readonly approvalRequired: boolean;
+  readonly approvalReason: string | null;
+  readonly publishState: string | null;
+  readonly blockedBy: ReadonlyArray<string>;
+  readonly waitReason: string | null;
 }
 
 const isoOrNull = (value: unknown): string | null => {
@@ -188,6 +206,46 @@ export function copyMetaOf(metadata: Record<string, unknown>): CopyMeta {
           .slice(0, 20)
           .map((entry) => entry.trim().slice(0, 40))
       : [],
+    authorized: typeof metadata.authorized === "boolean" ? metadata.authorized : null,
+    origin:
+      typeof metadata.origin === "string" && metadata.origin.trim()
+        ? metadata.origin.trim().slice(0, 40)
+        : null,
+    executionMode:
+      typeof metadata.executionMode === "string" && metadata.executionMode.trim()
+        ? metadata.executionMode.trim().slice(0, 40)
+        : null,
+    planOnly: metadata.planOnly === true,
+    proposal: metadata.proposal === true,
+    proposalReason:
+      typeof metadata.proposalReason === "string" && metadata.proposalReason.trim()
+        ? metadata.proposalReason.trim().slice(0, PAUSED_REASON_CHARS)
+        : null,
+    stopped: typeof metadata.stopped === "boolean" ? metadata.stopped : null,
+    stopReason:
+      typeof metadata.stopReason === "string" && metadata.stopReason.trim()
+        ? metadata.stopReason.trim().slice(0, PAUSED_REASON_CHARS)
+        : null,
+    scheduledFor: isoOrNull(metadata.scheduledFor) ?? isoOrNull(metadata.notBefore),
+    approvalRequired: metadata.approvalRequired === true,
+    approvalReason:
+      typeof metadata.approvalReason === "string" && metadata.approvalReason.trim()
+        ? metadata.approvalReason.trim().slice(0, PAUSED_REASON_CHARS)
+        : null,
+    publishState:
+      typeof metadata.publishState === "string" && metadata.publishState.trim()
+        ? metadata.publishState.trim().slice(0, 40)
+        : null,
+    blockedBy: Array.isArray(metadata.blockedBy)
+      ? metadata.blockedBy
+          .filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
+          .slice(0, 20)
+          .map((entry) => entry.trim().slice(0, 80))
+      : [],
+    waitReason:
+      typeof metadata.waitReason === "string" && metadata.waitReason.trim()
+        ? metadata.waitReason.trim().slice(0, PAUSED_REASON_CHARS)
+        : null,
   };
 }
 
@@ -204,7 +262,12 @@ function remember<K, V>(cache: Map<K, V>, key: K, value: V, entries = CACHE_ENTR
 const metaCache = new Map<string, { signature: string; value: CopyMeta }>();
 
 /** One folder copy's metadata; a folder without the file reads as `unknown`. */
-export async function readCopyMeta(root: string, folder: string): Promise<CopyMeta> {
+export async function readCopyMeta(
+  root: string,
+  folder: string,
+  /** `root` with its links resolved, when the caller has it. */
+  realRoot?: string,
+): Promise<CopyMeta> {
   const file = NodePath.join(folder, "metadata.json");
   const stat = await NodeFSP.stat(file).catch(() => null);
   const signature = stat === null ? "-" : `${stat.mtimeMs}:${stat.size}`;
@@ -213,7 +276,7 @@ export async function readCopyMeta(root: string, folder: string): Promise<CopyMe
   const value =
     stat === null
       ? NO_METADATA
-      : copyMetaOf(parseIncrementMetadata(await readBounded(root, file, SMALL_BYTES)));
+      : copyMetaOf(parseIncrementMetadata(await readBounded(root, file, SMALL_BYTES, realRoot)));
   remember(metaCache, file, { signature, value });
   return value;
 }
@@ -402,7 +465,7 @@ async function remoteDefault(
 }
 
 /** The commit checked out in the checkout whose top is `top`. */
-async function checkedOutCommit(top: string, common: string): Promise<string | null> {
+export async function checkedOutCommit(top: string, common: string): Promise<string | null> {
   const dotGit = NodePath.join(top, ".git");
   const stat = await NodeFSP.lstat(dotGit).catch(() => null);
   if (stat === null) return null;
@@ -879,11 +942,109 @@ async function remoteCopyRoot(copies: BoardCopies, id: string): Promise<string |
 // ── Worktrees ───────────────────────────────────────────────────────────────
 
 export interface WorktreeCopies {
-  /** The worktree's top, which holds `.specweave/increments`. */
+  /** The worktree's top, links resolved, which holds `.specweave/increments`. */
   readonly root: string;
   /** Its folder name, as the card says it. */
   readonly name: string;
   readonly ids: ReadonlySet<string>;
+  /** What was last read of its open increments, by folder name. */
+  readonly held: Map<string, HeldCopy>;
+}
+
+/** One worktree copy as last read. */
+interface HeldCopy {
+  readonly signature: string;
+  readonly meta: CopyMeta;
+  readonly ledgerBytes: number;
+  /** When its files were last looked at, if they were quiet then; 0 for a busy copy. */
+  readonly quietAt: number;
+  /** The share of a list's `quietForMs` this copy gives up, from 0 to a half. */
+  readonly spread: number;
+}
+
+/** A copy whose files have not changed for this long is quiet: nobody is working in it. */
+const QUIET_AFTER_MS = 10 * 60_000;
+/** Checks are spread over the second half of `quietForMs`, so they do not all fall on one read. */
+const SPREAD_STEPS = 30_000;
+let quietSpread = 0;
+
+/**
+ * Held copies by project folder, then worktree. A project with a hundred
+ * worktrees holds tens of thousands, so they are kept for as long as Git
+ * lists the worktree and not under one shared limit: past a limit every read
+ * would drop what the next one needs.
+ */
+const heldCopies = new Map<string, Map<string, Map<string, HeldCopy>>>();
+/** Counts `lookAgain` calls, so a look that began before one cannot call its copy quiet. */
+let looksAgain = 0;
+
+/**
+ * Has every copy of one increment looked at on the next read, for a caller
+ * that just changed its files. A read still running may keep what it saw,
+ * but only as a copy the next read checks.
+ */
+export function lookAgain(id: string): void {
+  looksAgain += 1;
+  for (const worktrees of heldCopies.values()) {
+    for (const held of worktrees.values()) held.delete(id);
+  }
+}
+
+/**
+ * A worktree copy's metadata and ledger size. A quiet copy answers without a
+ * stat for up to `quietForMs` after its files were last looked at. The inode
+ * change time counts too, so a file put in place with an old time is not quiet.
+ */
+async function heldCopy(
+  worktree: WorktreeCopies,
+  id: string,
+  quietForMs: number,
+): Promise<HeldCopy> {
+  const cached = worktree.held.get(id);
+  // As a distance: after the clock is set back, a read that allows no age must still look.
+  if (
+    cached !== undefined &&
+    Math.abs(Date.now() - cached.quietAt) < quietForMs * (1 - cached.spread)
+  ) {
+    return cached;
+  }
+  const began = looksAgain;
+  const folder = folderOf(worktree.root, id);
+  const file = NodePath.join(folder, "metadata.json");
+  const [stat, ledger] = await Promise.all([
+    NodeFSP.stat(file).catch(() => null),
+    NodeFSP.stat(NodePath.join(folder, "ledger.jsonl")).catch(() => null),
+  ]);
+  const signature = stat === null ? "-" : `${stat.mtimeMs}:${stat.size}`;
+  const meta =
+    cached?.signature === signature
+      ? cached.meta
+      : stat === null
+        ? NO_METADATA
+        : copyMetaOf(
+            parseIncrementMetadata(
+              await readBounded(worktree.root, file, SMALL_BYTES, worktree.root),
+            ),
+          );
+  // Planning writes only the spec. A copy that is worked on writes its ledger too.
+  const spec =
+    meta.status === "planned"
+      ? await NodeFSP.stat(NodePath.join(folder, "spec.md")).catch(() => null)
+      : null;
+  const now = Date.now();
+  const changedAt = Math.max(
+    ...[stat, ledger, spec].flatMap((entry) => (entry ? [entry.mtimeMs, entry.ctimeMs] : [0])),
+  );
+  quietSpread = (quietSpread + 7_919) % SPREAD_STEPS;
+  const value: HeldCopy = {
+    signature,
+    meta,
+    ledgerBytes: ledger?.isFile() === true ? ledger.size : 0,
+    quietAt: stat !== null && began === looksAgain && now - changedAt > QUIET_AFTER_MS ? now : 0,
+    spread: quietSpread / (2 * SPREAD_STEPS),
+  };
+  worktree.held.set(id, value);
+  return value;
 }
 
 /** A worktree's increment folder names, valid while its increments folder is unchanged. */
@@ -893,6 +1054,10 @@ async function worktreesOf(root: string): Promise<WorktreeCopies[]> {
   const real = await NodeFSP.realpath(root).catch(() => null);
   if (real === null) return [];
   const tops = (await registeredCheckouts([real])).filter((top) => top !== real);
+  const held = heldCopies.get(real) ?? new Map<string, Map<string, HeldCopy>>();
+  remember(heldCopies, real, held, 64);
+  const listed = new Set(tops);
+  for (const top of held.keys()) if (!listed.has(top)) held.delete(top);
   const read = await inBatches(tops, async (top): Promise<WorktreeCopies | null> => {
     const stat = await NodeFSP.stat(NodePath.join(top, INCREMENTS_DIR)).catch(() => null);
     if (stat === null || !stat.isDirectory()) return null;
@@ -906,7 +1071,10 @@ async function worktreesOf(root: string): Promise<WorktreeCopies[]> {
         512,
       );
     }
-    return { root: top, name: NodePath.basename(top), ids: listing.ids };
+    let own = held.get(top);
+    if (own === undefined) held.set(top, (own = new Map()));
+    for (const id of own.keys()) if (!listing.ids.has(id)) own.delete(id);
+    return { root: top, name: NodePath.basename(top), ids: listing.ids, held: own };
   });
   return read.filter((entry): entry is WorktreeCopies => entry !== null);
 }
@@ -929,6 +1097,8 @@ export interface BoardCopies {
   readonly fetchedAt: string | null;
   readonly cacheDir: string | null;
   readonly git: BoardGitRun;
+  /** How old the answer for a quiet worktree copy may be; 0 looks at every copy's files. */
+  readonly quietForMs: number;
 }
 
 export interface BoardCopyOptions {
@@ -936,6 +1106,8 @@ export interface BoardCopyOptions {
   readonly cacheDir?: string | undefined;
   /** Tests replace Git. */
   readonly git?: BoardGitRun | undefined;
+  /** For lists only, see BoardCopies: a read of one increment always looks at its files. */
+  readonly quietForMs?: number | undefined;
 }
 
 /** Every copy of the project's increments that can be read now. Never fails. */
@@ -954,6 +1126,7 @@ export async function openBoardCopies(
     fetchedAt: null,
     cacheDir: options.cacheDir ?? null,
     git,
+    quietForMs: options.quietForMs ?? 0,
   };
   try {
     // Only a checkout's top: the remote paths and the worktree list are its own.
@@ -988,6 +1161,8 @@ export interface IncrementCopy {
   readonly meta: CopyMeta;
   /** The root holding its folder; null for a remote copy until `copyRoot` writes it. */
   readonly root: string | null;
+  /** Its ledger's size, when reading the copy already told. */
+  readonly ledgerBytes?: number;
 }
 
 const isClosed = (meta: CopyMeta) => {
@@ -1012,6 +1187,7 @@ const remoteCopy = (branch: RemoteBranch, increment: RemoteIncrement): Increment
 });
 
 async function ledgerBytes(copies: BoardCopies, id: string, copy: IncrementCopy): Promise<number> {
+  if (copy.ledgerBytes !== undefined) return copy.ledgerBytes;
   if (copy.root === null)
     return copies.remote?.increments.get(id)?.files.get("ledger.jsonl")?.size ?? 0;
   const stat = await NodeFSP.stat(NodePath.join(folderOf(copy.root, id), "ledger.jsonl")).catch(
@@ -1023,7 +1199,8 @@ async function ledgerBytes(copies: BoardCopies, id: string, copy: IncrementCopy)
 /**
  * Whether a folder copy has its `spec.md`, by path and the copy's metadata
  * (status, reopens, time): a reopen or any metadata change asks again.
- * Trusted for SPEC_SEEN_MS.
+ * Trusted for SPEC_SEEN_MS by lists; opening or moving one increment
+ * (`quietForMs` 0) always looks.
  */
 const specSeen = new Map<string, { readonly at: number; readonly has: boolean }>();
 /**
@@ -1039,7 +1216,7 @@ async function hasSpec(copies: BoardCopies, id: string, copy: IncrementCopy): Pr
   const key = [path, copy.meta.status, copy.meta.reopened, copy.meta.updatedAt ?? ""].join(
     "\u0000",
   );
-  const seen = specSeen.get(key);
+  const seen = copies.quietForMs > 0 ? specSeen.get(key) : undefined;
   if (seen !== undefined && Date.now() - seen.at < SPEC_SEEN_MS) return seen.has;
   const stat = await NodeFSP.stat(path).catch(() => null);
   const has = stat?.isFile() === true;
@@ -1109,12 +1286,16 @@ async function firstWithSpec(
 async function worktreeCopiesOf(copies: BoardCopies, id: string): Promise<IncrementCopy[]> {
   const holding = copies.worktrees.filter((worktree) => worktree.ids.has(id));
   return Promise.all(
-    holding.map(async (worktree): Promise<IncrementCopy> => ({
-      kind: "worktree",
-      name: worktree.name,
-      meta: await readCopyMeta(worktree.root, folderOf(worktree.root, id)),
-      root: worktree.root,
-    })),
+    holding.map(async (worktree): Promise<IncrementCopy> => {
+      const held = await heldCopy(worktree, id, copies.quietForMs);
+      return {
+        kind: "worktree",
+        name: worktree.name,
+        meta: held.meta,
+        root: worktree.root,
+        ledgerBytes: held.ledgerBytes,
+      };
+    }),
   );
 }
 

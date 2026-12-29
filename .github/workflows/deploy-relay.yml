@@ -90,6 +90,8 @@ jobs:
           # of the repo-root .env; nothing on the runner reads it.
           STUDIO_RELAY_CLIENT_CONFIG_ENV: ${{ runner.temp }}/relay-client-config.env
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RELAY_VERIFICATION_OWNER: ${{ vars.RELAY_VERIFICATION_OWNER }}
+          RELAY_VERIFICATION_POLICY: ${{ secrets.RELAY_VERIFICATION_POLICY }}
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           CLERK_WEBHOOK_SIGNING_SECRET: ${{ secrets.CLERK_WEBHOOK_SIGNING_SECRET }}
           APNS_PRIVATE_KEY: ${{ secrets.APNS_PRIVATE_KEY }}

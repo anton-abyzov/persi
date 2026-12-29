@@ -8,7 +8,15 @@ import {
 } from "@specweave-studio/contracts";
 import * as DateTime from "effect/DateTime";
 import { SmartphoneIcon } from "lucide-react";
-import { memo, useCallback, useMemo, useState, useEffect, useRef } from "react";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useState,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 
 import {
   createServerPairingCredential,
@@ -22,6 +30,11 @@ import {
   type PhonePairingAddress,
   resolvePhonePairingAddress,
 } from "./PairPhone.logic";
+import {
+  readPhoneCodeRequest,
+  subscribePhoneCodeRequest,
+  takePhoneCodeRequest,
+} from "./phoneCodeRequest";
 import { PhoneSetupDialog, type PhoneSetupCode } from "./PhoneSetupDialog";
 import type { TeamRulesLock } from "../../teamRules/teamRulesView";
 import {
@@ -53,7 +66,7 @@ function formatClockTime(value: DateTime.Utc): string {
 }
 
 type PairPhoneSettingsProps = {
-  /** The endpoint Settings uses for pairing links on this machine. */
+  /** The endpoint Settings uses for connection links on this machine. */
   readonly endpoint: AdvertisedEndpoint | null;
   /** Addresses the server reports for itself, for windows without the desktop bridge. */
   readonly serverEndpoints: ReadonlyArray<ServerDirectEndpoint> | undefined;
@@ -69,17 +82,22 @@ type PairPhoneSettingsProps = {
   readonly onTurnOnNetworkAccess?: (() => void) | undefined;
   /**
    * Connect is the way to add a phone here, so this is one quiet row,
-   * "Cannot use Connect? Pair over your own network", never a primary button.
+   * "No account? Connect with a QR code.", never a primary button.
    */
   readonly folded?: boolean;
   /** Set when this machine's rules refuse new phones. */
   readonly teamRulesLock?: TeamRulesLock | null;
+  /**
+   * This window has read its access, the rules and this computer's addresses. Until then a
+   * "Show QR code" press made elsewhere waits, so "no address" is never guessed.
+   */
+  readonly loaded?: boolean;
 };
 
 /**
- * Pairing a phone over the person's own network, the alternative to
- * SpecWithCode Connect: prepare the phone's route to this computer, then mint
- * a short-lived pairing credential. Its dialog opens straight at those steps.
+ * Connecting a phone with a QR code, for a person without an account: the phone
+ * dials this computer itself. The press that opens the dialog also makes the
+ * one-time code, when this computer has an address a phone can reach.
  */
 export const PairPhoneSettings = memo(function PairPhoneSettings({
   endpoint,
@@ -92,6 +110,7 @@ export const PairPhoneSettings = memo(function PairPhoneSettings({
   onTurnOnNetworkAccess,
   folded = false,
   teamRulesLock = null,
+  loaded = true,
 }: PairPhoneSettingsProps) {
   const tx = useTx();
   const address = useMemo(
@@ -111,12 +130,12 @@ export const PairPhoneSettings = memo(function PairPhoneSettings({
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
-  const generation = useRef(0);
+  const openNow = useRef(false);
   const creating = useRef(false);
   useEffect(() => {
     if (!open || created === null) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
   }, [open, created]);
   const codeState =
     created === null
@@ -138,12 +157,23 @@ export const PairPhoneSettings = memo(function PairPhoneSettings({
           }
         : { status: codeState! };
   const changeOpen = (next: boolean) => {
-    generation.current += 1;
+    openNow.current = next;
     setOpen(next);
     setCreated(null);
     setError(null);
     setNow(Date.now());
   };
+
+  // Rules that arrive while the dialog is open close it for good: lifting them later must not
+  // open it again without a press.
+  const locked = teamRulesLock !== null;
+  useEffect(() => {
+    if (!locked) return;
+    openNow.current = false;
+    setOpen(false);
+    setCreated(null);
+    setError(null);
+  }, [locked]);
 
   const phoneScopes = useMemo(
     () => AuthStandardClientScopes.filter((scope) => delegatableScopes.includes(scope)),
@@ -153,7 +183,6 @@ export const PairPhoneSettings = memo(function PairPhoneSettings({
 
   const handlePair = useCallback(async () => {
     if (!canPair || address === null || creating.current) return;
-    const attempt = generation.current;
     creating.current = true;
     setIsCreating(true);
     setError(null);
@@ -163,15 +192,14 @@ export const PairPhoneSettings = memo(function PairPhoneSettings({
         scopes: phoneScopes,
       });
       onPairingLinkCreated(result);
-      if (attempt === generation.current) {
+      // A code that arrives after the dialog closed is not shown when it opens again.
+      if (openNow.current) {
         setNow(Date.now());
         setCreated({ result, address });
       }
     } catch (error) {
-      if (attempt === generation.current) {
-        setError(
-          error instanceof Error ? error.message : "Could not create a pairing code. Try again.",
-        );
+      if (openNow.current) {
+        setError(error instanceof Error ? error.message : "Could not make a QR code. Try again.");
       }
     } finally {
       creating.current = false;
@@ -179,29 +207,48 @@ export const PairPhoneSettings = memo(function PairPhoneSettings({
     }
   }, [canPair, address, phoneScopes, onPairingLinkCreated]);
 
+  // The press is what makes a code: turning an address on later only offers the button.
+  const showCode = () => {
+    changeOpen(true);
+    void handlePair();
+  };
+
+  const request = useSyncExternalStore(
+    subscribePhoneCodeRequest,
+    readPhoneCodeRequest,
+    readPhoneCodeRequest,
+  );
+  // Someone pressed "Show QR code" in the add dialog. Taking the request is one-shot, so this
+  // answers that press exactly once, whether the row was here already or the press led to it.
+  // No dependency list: it must use this render's address and access, not an earlier one's.
+  useEffect(() => {
+    if (request === null || !loaded || !takePhoneCodeRequest()) return;
+    if (teamRulesLock === null) showCode();
+  });
+
   const copy = async (value: string, title: string) => {
     try {
       await navigator.clipboard.writeText(value);
       toastManager.add(stackedThreadToast({ type: "success", title }));
     } catch {
-      setError("Could not copy. Select the computer address or scan the code instead.");
+      setError("Could not copy. Scan the QR code instead.");
     }
   };
 
   const cannotPair = tx(
-    "This window cannot create pairing codes. Quit and reopen SpecWithCode so it signs in with full access to this computer.",
+    "This window cannot make a QR code. Quit and reopen Persi so it signs in with full access to this computer.",
   );
   const description = !canPair
     ? cannotPair
     : address === null
       ? hasAccessControls
         ? tx(
-            "To pair over your own network, your phone needs an address for this computer. Turn on Network access or Tailscale HTTPS first.",
+            "To connect with a QR code, the phone needs an address for this computer. Turn on Network access or Tailscale HTTPS first.",
           )
         : tx(
-            "To pair over your own network, open these settings in the SpecWithCode desktop app on this computer and turn on Network access or Tailscale HTTPS.",
+            "To connect with a QR code, open these settings in the Persi desktop app on this computer and turn on Network access or Tailscale HTTPS.",
           )
-      : tx("Scan a one-time code with the SpecWithCode app on your phone. It connects to {url}.", {
+      : tx("Scan a one-time QR code with Persi on the phone. It connects to {url}.", {
           url: address.httpBaseUrl.replace(/\/$/u, ""),
         });
 
@@ -214,36 +261,26 @@ export const PairPhoneSettings = memo(function PairPhoneSettings({
         >
           <p className="min-w-0 flex-1 text-xs text-muted-foreground">
             {teamRulesLock?.message ??
-              (canPair ? tx("Cannot use Connect? Pair over your own network.") : cannotPair)}
+              (canPair ? tx("No account? Connect with a QR code.") : cannotPair)}
           </p>
           {teamRulesLock ? <TeamRulesLabel>{teamRulesLock.setBy}</TeamRulesLabel> : null}
           <TeamRulesInert lock={teamRulesLock}>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={!canPair}
-              onClick={() => changeOpen(true)}
-            >
-              {tx("Pair with a private QR code")}
+            <Button size="xs" variant="outline" disabled={!canPair} onClick={showCode}>
+              {tx("Show QR code")}
             </Button>
           </TeamRulesInert>
         </div>
       ) : (
         <SettingsRow
-          title={tx("Pair a phone")}
+          title={tx("Connect a phone")}
           description={teamRulesLock?.message ?? description}
           status={
             teamRulesLock ? <TeamRulesLabel>{teamRulesLock.setBy}</TeamRulesLabel> : undefined
           }
           control={
             <TeamRulesInert lock={teamRulesLock}>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!canPair}
-                onClick={() => changeOpen(true)}
-              >
-                {tx("Pair a phone")}
+              <Button size="sm" variant="outline" disabled={!canPair} onClick={showCode}>
+                {tx("Show QR code")}
               </Button>
             </TeamRulesInert>
           }
@@ -280,7 +317,7 @@ export const PairPhoneSettings = memo(function PairPhoneSettings({
           ) {
             void copy(
               buildPhonePairingUrl(created.address, created.result.credential),
-              "Pairing link copied",
+              "Connection link copied",
             );
           }
         }}

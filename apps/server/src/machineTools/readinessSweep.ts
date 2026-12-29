@@ -26,7 +26,7 @@ import * as NodePath from "node:path";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import { makeNodeProvisionHost } from "../provision/host.ts";
-import { TERMINAL_RUN_STATUSES } from "../serviceUpdate/ServiceUpdatePreparation.ts";
+import { UNFINISHED_RUNS_SQL } from "../serviceUpdate/ServiceUpdatePreparation.ts";
 import { checkMachineTools, machineToolName } from "./machineTools.ts";
 import {
   machineToolsContext,
@@ -110,13 +110,11 @@ export async function sweepOnce(deps: SweepDeps): Promise<"skipped" | "waiting" 
   return "done";
 }
 
-const TERMINAL_RUNS_SQL = TERMINAL_RUN_STATUSES.map((status) => `'${status}'`).join(", ");
-
 /** Any run not finished (queued turns held by a person aside), or a question or tool call pending. */
 export const BUSY_SQL = `
   SELECT
     (SELECT COUNT(*) FROM orchestration_v2_projection_runs
-      WHERE status NOT IN (${TERMINAL_RUNS_SQL})
+      WHERE ${UNFINISHED_RUNS_SQL}
         AND NOT (status = 'queued' AND json_extract(payload_json, '$.queueHeld') IS 1))
   + (SELECT COUNT(*) FROM orchestration_v2_projection_runtime_requests WHERE status = 'pending')
   AS count`;

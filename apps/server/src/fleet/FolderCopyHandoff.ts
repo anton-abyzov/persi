@@ -29,7 +29,7 @@ import {
   type SourceOperationRecord,
   type SourceSummary,
 } from "./folderTransfer/sourceService.ts";
-import type { SentSecret } from "./folderTransfer/secrets.ts";
+import { SECRETS_CHANGED, type SentSecret } from "./folderTransfer/secrets.ts";
 import type { UndoPreview, UndoResult } from "./folderTransfer/undo.ts";
 import { copiedProjectFolder } from "./folderCopyScope.ts";
 import { handoffRef, safeRelativePath } from "./handoffGitTypes.ts";
@@ -48,7 +48,7 @@ export const asCopyError = (cause: MachineHandoffError) =>
   });
 
 export const UPDATING_DETAIL =
-  "This machine is installing a SpecWithCode update. Try again once it restarts.";
+  "This machine is installing a Persi update. Try again once it restarts.";
 
 /**
  * Starts a copy step (offer, start, retry, approve) only while the service is not held for an
@@ -110,6 +110,8 @@ export function folderCopyError(failure: unknown): FolderCopyError {
       });
     if (cause.status === 400)
       return new FolderCopyError({ code: "invalid", detail: text(cause.message, 3000) });
+    if (cause.code === SECRETS_CHANGED)
+      return new FolderCopyError({ code: "refused", detail: cause.message });
     if (cause.status === 409)
       return new FolderCopyError({ code: "refused", detail: `The copy is ${cause.code}.` });
     return new FolderCopyError({ code: "copy_failed", detail: text(cause.code, 200) });
@@ -383,7 +385,7 @@ export function undoResult(
 
 /**
  * Where a destination may pull a folder from this machine: its private
- * tailnet HTTPS address when it has one, and its SpecWithCode Connect address.
+ * tailnet HTTPS address when it has one, and its Persi address.
  * Destinations pull from the Connect address first; the tailnet address is
  * the fallback. On a machine without Tailscale the Connect address is the
  * only one. Null when it has neither.
@@ -411,6 +413,7 @@ export function offerResult(input: {
   readonly sourceConnectUrl?: string | undefined;
   readonly sourceMachine: string;
   readonly title: string;
+  readonly untrustedCheckout?: boolean;
 }): FolderCopyOffer {
   return {
     copyRoot: input.record.folder,
@@ -425,6 +428,7 @@ export function offerResult(input: {
     title: text(input.title, 1000),
     mode: input.record.mode,
     status: sourceStatus(input.record),
+    ...(input.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
   };
 }
 

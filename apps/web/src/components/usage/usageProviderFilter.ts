@@ -5,15 +5,17 @@
  * `providerGroupOf`, so the filter never shows one "ACP Registry" entry that
  * stands for several agents. Every tab maps its rows onto the same keys.
  */
-import type { ServerProvider } from "@specweave-studio/contracts";
+import type { ServerProvider, UsageSummary } from "@specweave-studio/contracts";
+import { openModelPresetById } from "@specweave-studio/shared/openModelPresets";
 import { usageAccountKey, usageAccountKeyDriver } from "@specweave-studio/shared/usageAccountKey";
 
 import {
+  isOpenModelGroup,
   type ProviderGroupSource,
   REGISTRY_DRIVER,
   providerGroupOf,
 } from "./subscriptions/providerGroups";
-import { driverLabel, usageKindOfDriver } from "./usageScope";
+import { driverLabel, keepsDriver, usageKindOfDriver } from "./usageScope";
 import { PROVIDER_ORDER } from "./usageProviders";
 
 /** Why a provider is listed but cannot run: switched off, or its program is missing. */
@@ -25,7 +27,14 @@ export interface ProviderFilterOption {
   readonly driver: string;
   /** A registry icon URL naming the agent, for its mark; null for built-in drivers. */
   readonly iconUrl: string | null;
+  /** The open-model preset when the key is a vendor run through Claude Code (`deepseek`). */
+  readonly openModelPreset: string | null;
   readonly mark: ProviderAvailabilityMark | null;
+}
+
+/** The preset a provider key names, when it is an open model run through Claude Code. */
+function presetOfKey(key: string): string | null {
+  return openModelPresetById(key) ? key : null;
 }
 
 /** A provider instance as a machine reports it, enough to group, name and mark it. */
@@ -42,19 +51,29 @@ export function providerFilterKeyOf(source: ProviderGroupSource): string {
 /** A provider's name as the Usage page reads it: Cost's label, or the registry agent's. */
 export function providerSourceLabel(source: ProviderGroupSource): string {
   const group = providerGroupOf(source);
-  return group.driver === REGISTRY_DRIVER ? group.label : driverLabel(String(source.driver));
+  return isOpenModelGroup(group) || group.driver === REGISTRY_DRIVER
+    ? group.label
+    : driverLabel(String(source.driver));
 }
+
+// Bare acpRegistry is the legacy selection for all agents. Keep the new
+// picker option for unidentified agents separate from that saved selection.
+const OTHER_REGISTRY = "acpRegistry:other";
+const optionKey = (key: string) => (key === REGISTRY_DRIVER ? OTHER_REGISTRY : key);
 
 /** Empty selection keeps everything. */
 export function keepsProviderKey(selected: ReadonlySet<string>, key: string): boolean {
-  return selected.size === 0 || selected.has(key);
+  return keepsDriver(selected, key);
 }
 
 export function keepsProviderSource(
   selected: ReadonlySet<string>,
   source: ProviderGroupSource,
 ): boolean {
-  return selected.size === 0 || selected.has(providerFilterKeyOf(source));
+  return (
+    (source.driver === REGISTRY_DRIVER && selected.has(REGISTRY_DRIVER)) ||
+    keepsProviderKey(selected, providerFilterKeyOf(source))
+  );
 }
 
 /**
@@ -77,9 +96,13 @@ export function providerAvailabilityMark(
 /** What a key reads as when no instance names it: the driver's label, or the agent's. */
 export function providerKeyLabel(key: string): string {
   if (!key.startsWith(`${REGISTRY_DRIVER}:`)) {
+    const preset = openModelPresetById(key);
+    if (preset) return preset.label;
     return key === REGISTRY_DRIVER ? "Other registry agents" : driverLabel(key);
   }
+  if (key === OTHER_REGISTRY) return "Other registry agents";
   const rest = key.slice(REGISTRY_DRIVER.length + 1);
+  if (rest === "agent:devin") return "Devin";
   if (rest.startsWith("agent:")) return rest.slice("agent:".length);
   if (rest.startsWith("name:")) return rest.slice("name:".length);
   return providerGroupOf({ driver: REGISTRY_DRIVER as ServerProvider["driver"], displayName: rest })
@@ -120,9 +143,10 @@ export function providerFilterCatalog(
   >();
   for (const instance of instances) {
     const group = providerGroupOf(instance);
-    const entry = grouped.get(group.key);
+    const key = optionKey(group.key);
+    const entry = grouped.get(key);
     if (entry === undefined) {
-      grouped.set(group.key, {
+      grouped.set(key, {
         label: providerSourceLabel(instance),
         driver: String(group.driver),
         iconUrl: group.iconUrl,
@@ -141,6 +165,7 @@ export function providerFilterCatalog(
         label: entry.label,
         driver: entry.driver,
         iconUrl: entry.iconUrl,
+        openModelPreset: entry.driver === "claudeAgent" ? presetOfKey(key) : null,
         mark: providerAvailabilityMark(entry.members),
       },
     ]),
@@ -158,7 +183,7 @@ export function providerFilterOptions(input: {
   readonly used: Iterable<string>;
   readonly selected: ReadonlySet<string>;
 }): readonly ProviderFilterOption[] {
-  const used = new Set(input.used);
+  const used = new Set(Array.from(input.used, optionKey));
   const keys = new Set<string>();
   for (const [key, option] of input.catalog) {
     if (option.mark === null || used.has(key) || input.selected.has(key)) keys.add(key);
@@ -168,9 +193,11 @@ export function providerFilterOptions(input: {
   const optionOf = (key: string): ProviderFilterOption =>
     input.catalog.get(key) ?? {
       key,
-      label: providerKeyLabel(key),
-      driver: driverOfProviderKey(key),
+      label: key === REGISTRY_DRIVER ? "All registry agents" : providerKeyLabel(key),
+      // A vendor key with no instance left (`deepseek`) is still drawn as the vendor.
+      driver: presetOfKey(key) ? "claudeAgent" : driverOfProviderKey(key),
       iconUrl: null,
+      openModelPreset: presetOfKey(key),
       mark: null,
     };
   return sortProviderKeys(keys, (key) => optionOf(key).label).map(optionOf);
@@ -203,18 +230,68 @@ export function accountProviderKeyResolver(
   instances: Iterable<ProviderAccountInstance>,
 ): (accountKey: string, fallbackName?: string | null) => string {
   const byAccount = new Map<string, string>();
+  const aliases = new Map<string, string | null>();
   for (const instance of instances) {
-    const accountKey = usageAccountKey(instance);
+    // An open model never claims the Claude account key of the home it shares.
+    const preset = instance.driver === "claudeAgent" ? instance.openModelPreset : null;
+    const accountKey = preset
+      ? `${preset}:instance:${instance.instanceId}`
+      : usageAccountKey(instance);
     const key = providerFilterKeyOf(instance);
-    // A named agent beats the catch-all when two machines describe one account.
     if (!byAccount.has(accountKey) || byAccount.get(accountKey) === REGISTRY_DRIVER) {
       byAccount.set(accountKey, key);
     }
+    if (instance.driver !== REGISTRY_DRIVER || key === REGISTRY_DRIVER) continue;
+    // A successful probe changes the primary key. Keep historical identities
+    // without guessing when two different agents share an alias.
+    const email = instance.auth.email?.trim().toLowerCase();
+    const login = instance.auth.login?.trim().toLowerCase();
+    const fingerprint = instance.usageLimits?.credentialFingerprint;
+    for (const alias of [
+      `acpRegistry:instance:${instance.instanceId}`,
+      email && `acpRegistry:${email}`,
+      login && `acpRegistry:login:${login}`,
+      fingerprint && `acpRegistry:credential:${fingerprint}`,
+    ]) {
+      if (!alias) continue;
+      const previous = aliases.get(alias);
+      aliases.set(alias, previous === undefined || previous === key ? key : null);
+    }
   }
-  return (accountKey, fallbackName) =>
-    byAccount.get(accountKey) ??
-    providerFilterKeyOf({
-      driver: usageAccountKeyDriver(accountKey) as ServerProvider["driver"],
-      displayName: fallbackName ?? null,
-    });
+  return (accountKey, fallbackName) => {
+    // The subscription digest still identifies the agent if no machine
+    // currently has a reading. Never use the digest itself as a label.
+    if (accountKey.startsWith("acpRegistry:subscription:copilot:sha256:"))
+      return "acpRegistry:copilot";
+    const exact = byAccount.get(accountKey);
+    if (exact && exact !== REGISTRY_DRIVER) return exact;
+    return (
+      aliases.get(accountKey) ??
+      exact ??
+      providerFilterKeyOf({
+        driver: usageAccountKeyDriver(accountKey) as ServerProvider["driver"],
+        displayName: fallbackName ?? null,
+      })
+    );
+  };
+}
+
+/** A shared chart series is not a filter key. Keep each recorded source addressable. */
+export function otherRecordedDrivers(
+  environments: readonly { summary?: UsageSummary | null | undefined }[],
+) {
+  const drivers = new Map<string, string>();
+  for (const { summary } of environments)
+    for (const { recorded, fingerprint } of summary?.sources ?? []) {
+      if (!recorded || fingerprint.provider !== "other") continue;
+      drivers.set(
+        fingerprint.resolvedHomePath,
+        providerFilterKeyOf({
+          driver: recorded.driver as ServerProvider["driver"],
+          displayName: recorded.name,
+          iconUrl: recorded.iconUrl,
+        }),
+      );
+    }
+  return drivers;
 }

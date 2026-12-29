@@ -12,7 +12,7 @@
  * on this machine the CLI asks the running service for an MCP client token
  * through the route `auth mcp-token create` uses, and keeps it owner-only in
  * the home's secrets folder until it expires or is refused. It shows in
- * `auth mcp-token list` as "SpecWithCode CLI" and is revoked there. For
+ * `auth mcp-token list` as "Persi CLI" and is revoked there. For
  * another machine the caller passes `--url` and `--token` (or the
  * `SPECWITHCODE_MCP_URL` and `SPECWITHCODE_MCP_TOKEN` variables).
  *
@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import { Flag, GlobalFlag } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 
+import { crossMachineCliName, currentCliName } from "./cliName.ts";
 import { writeFileStringAtomically } from "../atomicWrite.ts";
 import { isConnectionRefused, responsePayloads } from "../mcp/AcpMcpStdioBridge.ts";
 import { baseDirFlag, resolveCliAuthConfig } from "./config.ts";
@@ -44,7 +45,7 @@ const MCP_PROTOCOL_VERSION = "2025-06-18";
 export const CLI_MCP_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 /** A cached token this close to its end is replaced instead of used. */
 const CLI_MCP_TOKEN_MARGIN_MS = 5 * 60 * 1000;
-export const CLI_MCP_TOKEN_LABEL = "SpecWithCode CLI";
+export const CLI_MCP_TOKEN_LABEL = "Persi CLI";
 export const CLI_MCP_TOKEN_FILE = "cli-mcp-client.json";
 
 export class StudioMcpError extends Schema.TaggedError<StudioMcpError>()("StudioMcpError", {
@@ -159,22 +160,22 @@ const transportError = (endpoint: string) => (cause: unknown) =>
   new StudioMcpError({
     kind: isConnectionRefused(cause) ? "not_running" : "transport",
     reason: isConnectionRefused(cause)
-      ? `Nothing answers at ${endpoint}. Start SpecWithCode there, or check --url.`
-      : `Could not reach SpecWithCode at ${endpoint}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      ? `Nothing answers at ${endpoint}. Start Persi there, or check --url.`
+      : `Could not reach Persi at ${endpoint}: ${cause instanceof Error ? cause.message : String(cause)}`,
   });
 
 const statusError = (endpoint: string, status: number) =>
   status === 401
     ? new StudioMcpError({
         kind: "unauthorized",
-        reason: `SpecWithCode at ${endpoint} refused the token (HTTP 401). It has expired or was revoked.`,
+        reason: `Persi at ${endpoint} refused the token (HTTP 401). It has expired or was revoked.`,
       })
     : new StudioMcpError({
         kind: "protocol",
         reason:
           status === 403
-            ? `SpecWithCode at ${endpoint} refused this caller (HTTP 403). Team rules or a revoked machine can cause this.`
-            : `SpecWithCode at ${endpoint} answered HTTP ${status}.`,
+            ? `Persi at ${endpoint} refused this caller (HTTP 403). Team rules or a revoked machine can cause this.`
+            : `Persi at ${endpoint} answered HTTP ${status}.`,
       });
 
 /**
@@ -250,15 +251,14 @@ export const openStudioMcpSession = (
         if (!isRecord(answer)) {
           return yield* new StudioMcpError({
             kind: "protocol",
-            reason: `SpecWithCode at ${target.endpoint} did not answer ${method}.`,
+            reason: `Persi at ${target.endpoint} did not answer ${method}.`,
           });
         }
         if (answer.error !== undefined) {
           const error = isRecord(answer.error) ? answer.error : {};
           return yield* new StudioMcpError({
             kind: "protocol",
-            reason:
-              typeof error.message === "string" ? error.message : `SpecWithCode refused ${method}.`,
+            reason: typeof error.message === "string" ? error.message : `Persi refused ${method}.`,
             ...(typeof error.code === "number" ? { code: String(error.code) } : {}),
           });
         }
@@ -372,7 +372,7 @@ export const studioMcpFlags = {
   baseDir: baseDirFlag,
   url: Flag.String("url").pipe(
     Flag.withDescription(
-      "Another machine's SpecWithCode address, such as https://host:3773. Needs --token. Default: the app running on this machine.",
+      "Another machine's Persi address, such as https://host:3773. Needs --token. Default: the app running on this machine.",
     ),
     Flag.optional,
   ),
@@ -431,8 +431,7 @@ export const resolveStudioMcpTarget = Effect.fn("cli.studioMcp.resolveTarget")(f
     if (Option.isNone(token)) {
       return yield* new StudioMcpError({
         kind: "usage",
-        reason:
-          "--url needs a token: pass --token or set SPECWITHCODE_MCP_TOKEN. Mint one on that machine with `specweave-studio auth mcp-token create --label <name>`.",
+        reason: `--url needs a token: pass --token or set SPECWITHCODE_MCP_TOKEN. Mint one on that machine with \`${crossMachineCliName(currentCliName())} auth mcp-token create --label <name>\`.`,
       });
     }
     return {
@@ -450,8 +449,7 @@ export const resolveStudioMcpTarget = Effect.fn("cli.studioMcp.resolveTarget")(f
   if (Option.isNone(live)) {
     return yield* new StudioMcpError({
       kind: "not_running",
-      reason:
-        "SpecWithCode is not running on this machine. Open the app or run `specweave-studio start`, then try again. For another machine pass --url and --token.",
+      reason: `Persi is not running on this machine. Open the app or run \`${currentCliName()} start\`, then try again. For another machine pass --url and --token.`,
     });
   }
   const origin = live.value.state.origin;

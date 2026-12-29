@@ -9,10 +9,12 @@ final class WatchSessionModel: Identifiable, Hashable {
   nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 
   let target: WatchTarget
+  var utteranceId: String?
   var title: String
   var state = SessionState()
   /// An answer to a request is on its way.
   var isAnswering = false
+  var answeredQuestionId: String?
   /// When what was heard is sent by itself; nil waits for a tap.
   var sendsAt: Date?
   @ObservationIgnored var countdown: Task<Void, Never>?
@@ -40,8 +42,12 @@ final class WatchSessionModel: Identifiable, Hashable {
 final class WatchStore {
   var snapshot = WatchSnapshot(isLoading: true)
   var isReachable = false
+  private(set) var phoneAnswered = false
+  private var connectionRevision = 0
   var session: WatchSessionModel?
   var showsSettings = false
+  /// Settings > Persi's voice is open.
+  var showsVoices = false
   let settings: WatchSettings
 
   @ObservationIgnored private let link: any PhoneLinking
@@ -58,10 +64,27 @@ final class WatchStore {
   @ObservationIgnored private var heardByPhone: String?
   /// The complication asked to talk before the iPhone had said to whom.
   @ObservationIgnored private var wantsTalk = false
-  /// How long a sent message may go without any sign of its run.
-  static let replyWait: Duration = .seconds(20)
-  /// How many times it looks again before leaving it to pushes (10 minutes).
-  static let replyLooks = 30
+  /// The person is looking: the app is in front and the wrist is raised.
+  /// Words already counting down to be sent wait for a tap once the wrist drops.
+  @ObservationIgnored var isInFront = true {
+    didSet {
+      recorder.showsLevel = isInFront
+      if !isInFront { holdHeard() }
+    }
+  }
+
+  func findThreads(_ query: String) async -> WatchReply { await link.send(.findThreads(query)) }
+
+  /// Why the last voice change did not take, for Settings.
+  var voiceProblem: String?
+
+  /// Persi's live voice, kept on the iPhone for both (1705 AC-05).
+  func chooseVoice(_ id: String?) async {
+    voiceProblem = nil
+    let reply = await link.send(.chooseVoice(id))
+    if let fresh = reply.snapshot { took(fresh) }
+    if !reply.ok { voiceProblem = reply.message ?? PhoneLinkCopy.looking }
+  }
 
   init(link: any PhoneLinking, speaker: any Speaking, settings: WatchSettings, recorder: any VoiceRecording = NoRecorder(), listensByItself: Bool = true, isStill: Bool = false) {
     self.recorder = recorder
@@ -85,12 +108,15 @@ final class WatchStore {
 
   /// The coordinator "Talk to" reaches: the chosen one while the iPhone still lists it.
   var coordinator: WatchCoordinator? {
-    snapshot.coordinators.first { $0.id == settings.coordinatorId } ?? snapshot.coordinators.first
+    snapshot.talkDestination(selectedId: settings.coordinatorId)
   }
 
   func refresh() async {
-    guard link.isReachable else { return }
+    guard WatchLiveConnection.active == nil, link.isReachable else { return }
+    let revision = connectionRevision
     let reply = await link.send(.snapshot)
+    guard revision == connectionRevision, link.isReachable else { return }
+    phoneAnswered = reply.ok
     if let fresh = reply.snapshot { took(fresh) }
   }
 
@@ -105,8 +131,18 @@ final class WatchStore {
   }
 
   private func reachabilityChanged(_ reachable: Bool) {
+    connectionRevision += 1
     isReachable = reachable
+    phoneAnswered = false
+    WatchLiveConnection.active?.reachabilityChanged(reachable)
     guard reachable else { return }
+    if WatchLiveConnection.active != nil {
+      WatchLiveConnection.afterCall = { [weak self] in
+        guard let self, self.link.isReachable else { return }
+        self.reachabilityChanged(true)
+      }
+      return
+    }
     Task {
       await refresh()
       await sendPending()
@@ -174,11 +210,20 @@ final class WatchStore {
     open(coordinator.target, title: coordinator.title, listening: listening)
   }
 
+  /// A daily question from Home: asks the chosen coordinator without the
+  /// microphone, and the answer comes back like any other (1702 AC-07).
+  func ask(_ question: WatchQuickQuestions.Question) {
+    guard coordinator != nil else { return }
+    talk(listening: false)
+    Task { await say(question.words) }
+  }
+
   func open(_ thread: WatchThread) {
     open(thread.target, title: thread.title, listening: false)
   }
 
   private func open(_ target: WatchTarget, title: String, listening: Bool) {
+    wantsTalk = false
     if let session, session.target != target { end() }
     let next = WatchSessionModel(target: target, title: title)
     session = next
@@ -214,12 +259,15 @@ final class WatchStore {
     Haptics.play(.heard)
     // Words the app respelled always wait for a tap: the person reads them first.
     guard settings.sendsAfterPause, !isStill, words == raw.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-    session.sendsAt = Date().addingTimeInterval(3)
     session.countdown = Task { [weak self, weak session] in
+      // With the wrist down nobody can read the words: they wait for a tap (1883).
+      guard await self?.comesToFront() == true, !Task.isCancelled, let shown = session, shown.state.phase == .heard else { return }
+      shown.sendsAt = Date().addingTimeInterval(3)
       try? await Task.sleep(for: Self.sendPause)
       // Only while the words are still on screen with their countdown.
       guard !Task.isCancelled, let self, let session, self.session === session,
-            session.state.phase == .heard, session.sendsAt != nil, self.settings.sendsAfterPause else { return }
+            session.state.phase == .heard, session.sendsAt != nil else { return }
+      guard self.settings.sendsAfterPause else { session.sendsAt = nil; return }
       await self.sendHeard()
     }
   }
@@ -283,9 +331,10 @@ final class WatchStore {
     let id = earlier?.id ?? UUID().uuidString
     // Kept from before it leaves until it is known to have arrived.
     if earlier == nil { settings.unconfirmed.append(UnconfirmedSend(target: session.target, words: words, id: id, at: now)) }
+    session.utteranceId = id
     run(session.state.willSend(words))
     Haptics.play(.sent)
-    let reply = await link.send(.say(text: words, to: session.target, spoken: settings.speaksReplies && settings.shortAnswers, id: id))
+    let reply = await link.send(.say(text: words, to: session.target, spoken: WatchQuickQuestions.asksShortAnswer(shortAnswers: settings.shortAnswers, speaksReplies: settings.speaksReplies, words: words), id: id))
     // Forgotten only once the outcome is known: it ran, or this was its first
     // attempt and it certainly did not leave. A refusal of a later attempt
     // says nothing about an earlier one that may have run.
@@ -313,8 +362,8 @@ final class WatchStore {
   private func watchForReply(in session: WatchSessionModel) {
     session.watcher?.cancel()
     session.watcher = Task { [weak self, weak session] in
-      for round in 0..<Self.replyLooks {
-        try? await Task.sleep(for: Self.replyWait)
+      for (round, delay) in WatchReplyFallback.waits.enumerated() {
+        try? await Task.sleep(for: delay)
         guard !Task.isCancelled, let self, let session, self.session === session, session.state.phase == .thinking else { return }
         let look = await self.link.send(.open(session.target))
         guard !Task.isCancelled, self.session === session else { return }
@@ -326,6 +375,18 @@ final class WatchStore {
       guard !Task.isCancelled, let self, let session, self.session === session, session.state.phase == .thinking else { return }
       session.state.gaveUp(PhoneLinkCopy.stillWorking)
     }
+  }
+
+  func answerQuestions(_ answers: [String: WatchAnswer], card: WatchApproval) async -> Bool {
+    guard let session, !session.isAnswering, session.state.conversation?.approval?.requestId == card.requestId else { return false }
+    session.isAnswering = true
+    defer { session.isAnswering = false }
+    let reply = await link.send(.answerQuestions(requestId: card.requestId, answers: answers, in: session.target))
+    guard self.session === session else { return false }
+    if let chat = reply.conversation { apply(chat, to: session) }
+    if reply.ok { session.answeredQuestionId = card.requestId }
+    else { session.state.failed(reply.message ?? PhoneLinkCopy.noAnswer) }
+    return reply.ok
   }
 
   func answer(_ choice: WatchChoice, to approval: WatchApproval) async {
@@ -381,6 +442,12 @@ final class WatchStore {
     }
   }
 
+  private func canStartListening(_ session: WatchSessionModel, turn: Int) -> Bool {
+    self.session === session && session.listenTurn == turn
+      && session.state.phase != .listening && session.state.phase != .needsYou
+      && !session.isSending && session.state.conversation?.approval == nil
+  }
+
   private func startListening(_ session: WatchSessionModel) async {
     // One opening at a time: a second tap while the first waits for the microphone does nothing.
     guard session.state.phase != .listening, session.state.phase != .needsYou, !session.isSending, !opensMicrophone else { return }
@@ -388,16 +455,31 @@ final class WatchStore {
     defer { opensMicrophone = false }
     session.listenTurn += 1
     let turn = session.listenTurn
-    let opened = await recorder.start()
-    // Asking for the microphone took time: the chat may have closed, a request
-    // may have come, or another tap may have started over.
-    guard self.session === session, session.listenTurn == turn, session.state.conversation?.approval == nil else {
+    var refused = false
+    let opened = await recorder.start {
+      // Asked while the microphone is still closed. The permission question took
+      // time: the wrist may be down, the chat closed, or a request on screen (1883).
+      let wanted: Bool
+      if self.canStartListening(session, turn: turn) {
+        let inFront = await self.comesToFront()
+        wanted = inFront && self.canStartListening(session, turn: turn)
+      } else {
+        wanted = false
+      }
+      refused = !wanted
+      return wanted
+    }
+    if refused { return }
+    guard canStartListening(session, turn: turn) else {
       if self.session !== session || session.listenTurn == turn { recorder.cancel() }
       return
     }
     guard opened else {
       // No microphone here: the watch's own dictation takes over for this chat.
+      // When permission was refused, `wanted` did not run, so wait for the
+      // foreground before presenting Watch dictation (1907).
       recorder.cancel()
+      guard await comesToFront(), canStartListening(session, turn: turn) else { return }
       session.usesDictation = true
       session.listenRequests += 1
       return
@@ -410,7 +492,17 @@ final class WatchStore {
   private func stopRecording(in session: WatchSessionModel) {
     recorder.cancel()
     session.listenTurn += 1
+    session.isRecognizing = false
     session.state.stopListening()
+  }
+
+  /// Abandon the phone attempt before presenting Watch dictation. A late
+  /// transcript belongs to the abandoned turn and must never be sent.
+  func useWatchDictation(_ session: WatchSessionModel) {
+    guard self.session === session, session.isRecognizing else { return }
+    stopRecording(in: session)
+    session.usesDictation = true
+    session.listenRequests += 1
   }
 
   /// The phrase ended: the iPhone turns the recording into words, which then wait on screen as "Heard".
@@ -423,11 +515,12 @@ final class WatchStore {
     }
     guard let audio = recorder.finish() else {
       session.state.stopListening()
+      session.state.failed("The watch couldn’t capture that recording. Tap to try again.")
       return
     }
     let turn = session.listenTurn
     session.isRecognizing = true
-    defer { session.isRecognizing = false }
+    defer { if session.listenTurn == turn { session.isRecognizing = false } }
     let reply = await link.send(.transcribe(audio: audio, language: settings.language))
     // An answer for a phrase that was dropped meanwhile is dropped too.
     guard self.session === session, session.listenTurn == turn else { return }
@@ -437,11 +530,12 @@ final class WatchStore {
       session.state.stopListening()
       session.state.failed(reply.message ?? PhoneLinkCopy.noAnswer)
       // The iPhone cannot recognize speech at all: dictate on the watch from now on.
-      if reply.message == PhoneLinkCopy.noListening || reply.message == PhoneLinkCopy.allowSpeech { session.usesDictation = true }
+      if [PhoneLinkCopy.noListening, PhoneLinkCopy.allowSpeech, PhoneLinkCopy.allowSpeechBeforePersi, WatchRecognition.timedOut].contains(reply.message ?? "") { session.usesDictation = true }
     }
   }
 
   private func apply(_ chat: WatchConversation, to session: WatchSessionModel) {
+    guard chat.target == session.target else { return }
     if !chat.title.isEmpty { session.title = chat.title }
     let before = session.state.phase
     let effect = session.state.apply(chat, speaks: settings.speaksReplies)
@@ -461,10 +555,20 @@ final class WatchStore {
 
   private func run(_ effect: SessionState.Effect?) {
     switch effect {
-    case let .speak(text, _):
-      let spoken = SpokenText.forListening(text)
+    case let .speak(text, replyId):
+      let spoken = SpokenText.forListening(text, answering: session?.state.said)
       // Nothing to read aloud (a reply that is all code): the turn is over.
-      if spoken.isEmpty { speechFinished() } else { speaker.speak(spoken, rate: settings.rate) }
+      if spoken.isEmpty { speaker.stop(); speechFinished(); return }
+      if let system = speaker as? SystemSpeaker, let session, let utterance = session.utteranceId,
+         session.state.conversation?.replyUtteranceId == utterance, link.isReachable {
+        let request = WatchReplyAudioRequest(target: session.target, replyId: replyId, utteranceId: utterance, question: session.state.said)
+        system.speakReply(spoken, request: request) { [weak self, weak session] in
+          guard let self, let session, self.session === session, self.settings.speaksReplies else { return nil }
+          return self.settings.rate
+        }
+      } else {
+        speaker.speak(spoken, rate: settings.rate)
+      }
     case .stopSpeaking: speaker.stop()
     case nil: break
     }
@@ -473,16 +577,28 @@ final class WatchStore {
   private func speechFinished() {
     guard let session else { return }
     session.state.speechFinished()
-    if settings.handsFree, session.state.phase == .ready { requestListening(session) }
+    // Background audio lets a reply finish with the wrist down; the
+    // microphone must not open there by itself (1883).
+    if settings.handsFree, isInFront, session.state.phase == .ready { requestListening(session) }
   }
 
   private func requestListening(_ session: WatchSessionModel) {
     guard listensByItself else { return }
-    if recordsVoice(session) {
-      Task { await startListening(session) }
-    } else {
-      session.listenRequests += 1
+    Task {
+      guard await comesToFront(), self.session === session, session.state.phase == .ready else { return }
+      if recordsVoice(session) {
+        await startListening(session)
+      } else {
+        session.listenRequests += 1
+      }
     }
+  }
+
+  /// Whether the person is looking. A launch or a permission question leaves
+  /// the app inactive for a moment, so this waits up to two seconds (1883).
+  private func comesToFront() async -> Bool {
+    for _ in 0..<20 where !isInFront && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+    return isInFront
   }
 
   // MARK: Launch
@@ -491,7 +607,10 @@ final class WatchStore {
   func handle(url: URL) {
     guard url.host() == "talk" else { return }
     showsSettings = false
-    guard session == nil else { return }
+    if let session {
+      if session.target == coordinator?.target { return }
+      end()
+    }
     // Before the first list arrives there is nobody to talk to yet: remember the ask.
     if coordinator == nil { wantsTalk = true } else { talk() }
   }

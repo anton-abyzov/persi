@@ -24,7 +24,7 @@ struct FleetRowTests {
 
   private func plain(_ text: String) -> String { text.replacingOccurrences(of: "\u{202F}", with: " ") }
 
-  @Test func threadsOnAnOfflineMachineGroupAsOffline() {
+  @Test func threadsOnAnOfflineMachineGroupAsUnknown() {
     let lost = ThreadPlacement(owner: "M4", unknown: .init(machine: "M4", lastSeenAt: now))
     let groups = ThreadGroups([
       row("live", activity: .working, placement: ThreadPlacement(owner: "Minis")),
@@ -32,10 +32,11 @@ struct FleetRowTests {
       row("was-failed", activity: .failed, placement: lost, minutesAgo: 5),
       row("done", placement: lost, resolved: true),
     ])
-    #expect(groups.working.map(\.ref.threadId) == ["live"])
+    #expect(groups.threads(in: .working).map(\.ref.threadId) == ["live"])
     #expect(groups.needsYou.isEmpty)
-    #expect(groups.offline.map(\.ref.threadId) == ["was-working", "was-failed"])
-    #expect(groups.resolved.map(\.ref.threadId) == ["done"])
+    #expect(groups.threads(in: .unknown).map(\.ref.threadId) == ["was-working", "was-failed"])
+    #expect(groups.threads(in: .resolved).map(\.ref.threadId) == ["done"])
+    #expect(groups.groups.map(\.heading) == ["Working", "Unknown & offline", "Resolved"])
     #expect(!ThreadGroups([row("x", placement: lost)]).isEmpty)
   }
 
@@ -44,7 +45,7 @@ struct FleetRowTests {
     // A thread that runs away from home names both machines, whatever the project spans.
     #expect(ProjectOverviewView.note(moved, showsMachine: false, now: now) == "M4 → Minis · Last message")
     #expect(ProjectOverviewView.age(moved, now: now) == "1m")
-    #expect(ProjectOverviewView.spoken(moved, now: now) == "Idle, M4, running on Minis online")
+    #expect(ProjectOverviewView.spoken(moved, now: now) == "Planned, M4, running on Minis online")
 
     let lost = row("lost", activity: .working, placement: ThreadPlacement(owner: "M4", runsOn: "Minis", unknown: .init(machine: "Minis", lastSeenAt: now.addingTimeInterval(-60))))
     let note = plain(ProjectOverviewView.note(lost, showsMachine: false, now: now) ?? "")

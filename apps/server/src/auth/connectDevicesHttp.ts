@@ -12,8 +12,11 @@ import * as HttpEffect from "effect/http/HttpEffect";
 import { HttpServerResponse } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import { currentCliName } from "../cli/cliName.ts";
 import * as ConnectDeviceTrust from "../fleet/ConnectDeviceTrust.ts";
+import { machineMayReceiveSecrets } from "../fleet/guestAccess.ts";
 import { linkedMachineOf, makeLinkedMachineResolver } from "../fleet/linkedMachineNames.ts";
+import * as WorkGrants from "../fleet/WorkGrants.ts";
 import { deviceApprover, type DeviceApprover } from "./deviceApprover.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 
@@ -45,12 +48,13 @@ const canReadList = (session: {
   !MACHINE_SUBJECTS.has(session.subject) &&
   ConnectDeviceTrust.gatedDevice(session) === null;
 
-const refused = new EnvironmentHttpForbiddenError({
-  message:
-    "Only this machine's owner or a device it approved can change who uses it. " +
-    "On a machine without the app, run specwithcode service restart and open the new " +
-    "Pairing URL from the service log within 5 minutes, or use an approved device.",
-});
+const refused = () =>
+  new EnvironmentHttpForbiddenError({
+    message:
+      "Only this machine's owner or a device it approved can change who uses it. " +
+      `On a machine without the app, run \`${currentCliName()} pair --owner\` as the service's OS user ` +
+      "and open the link it prints within 5 minutes, or use an approved device.",
+  });
 
 const storageFailure = (error: ConnectDeviceTrust.DeviceTrustError) =>
   new EnvironmentHttpInternalServerError({ message: error.message });
@@ -62,6 +66,7 @@ export const layer = HttpApiBuilder.group(
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const trust = yield* ConnectDeviceTrust.ConnectDeviceTrust;
     const machines = yield* makeLinkedMachineResolver;
+    const workGrants = yield* WorkGrants.WorkGrants;
 
     const approver = Effect.gen(function* () {
       yield* noStore;
@@ -71,9 +76,19 @@ export const layer = HttpApiBuilder.group(
         approver: yield* deviceApprover(session, trust.isApproved, auth.startupLinkCounts),
       };
     });
+    /** Approving alone also accepts the managing machine's fleet key on a headless machine. */
+    const requireCodeApprover = Effect.gen(function* () {
+      yield* noStore;
+      const session = yield* EnvironmentAuthenticatedPrincipal;
+      const caller = yield* deviceApprover(session, trust.isApproved, auth.startupLinkCounts, {
+        toApprove: true,
+        ownMachine: machineMayReceiveSecrets(workGrants, session),
+      });
+      return caller === null ? yield* refused() : caller;
+    });
     const requireApprover = approver.pipe(
       Effect.flatMap(({ approver }) =>
-        approver === null ? Effect.fail(refused) : Effect.succeed(approver),
+        approver === null ? Effect.fail(refused()) : Effect.succeed(approver),
       ),
     );
 
@@ -116,7 +131,7 @@ export const layer = HttpApiBuilder.group(
       .handle("list", () =>
         Effect.gen(function* () {
           const { session, approver: caller } = yield* approver;
-          if (caller === null && !canReadList(session)) return yield* refused;
+          if (caller === null && !canReadList(session)) return yield* refused();
           const snapshot = yield* trust.snapshot.pipe(Effect.mapError(storageFailure));
           // A device linked to one of the owner's machines is named as this machine
           // names that machine. The file's own link stays on this machine.
@@ -140,7 +155,7 @@ export const layer = HttpApiBuilder.group(
       )
       .handle("approve", ({ payload }) =>
         Effect.gen(function* () {
-          const caller = yield* requireApprover;
+          const caller = yield* requireCodeApprover;
           const outcome = yield* trust
             .approve({ code: payload.code, approvedBy: caller.name, approverKey: caller.key })
             .pipe(Effect.mapError(storageFailure));
@@ -192,7 +207,7 @@ export const layer = HttpApiBuilder.group(
       .handle("repair", () =>
         Effect.gen(function* () {
           const caller = yield* requireApprover;
-          if (caller.kind !== "owner") return yield* refused;
+          if (caller.kind !== "owner") return yield* refused();
           yield* trust.repair.pipe(Effect.mapError(storageFailure));
           return { done: true };
         }),

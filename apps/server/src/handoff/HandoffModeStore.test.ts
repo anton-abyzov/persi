@@ -196,6 +196,33 @@ describe("the handoff file", () => {
     }).pipe(Effect.provide(storeOn(folder)));
   });
 
+  it.effect("a value the file cannot hold fails that write and leaves the file as it was", () => {
+    const folder = stateFolder(null);
+    return Effect.gen(function* () {
+      const store = yield* HandoffModeStore.HandoffModeStore;
+      yield* store.update((current) => [undefined, { ...current, pausedSince: now }] as const);
+      const before = folder.bytes();
+      const error = yield* store
+        .update((current) => [
+          undefined,
+          {
+            ...current,
+            threads: {
+              [localThread]: {
+                ...emptyThreadRecord(project),
+                checkpoint: { ...checkpoint, turnKey: "k".repeat(301) },
+              },
+            },
+          },
+        ])
+        .pipe(Effect.flip);
+      expect(error.message).toContain("This machine could not save its handoff state");
+      expect(folder.bytes()).toBe(before);
+      expect((yield* store.read).pausedSince).toBe(now);
+      expect((yield* store.read).threads).toEqual({});
+    }).pipe(Effect.provide(storeOn(folder)));
+  });
+
   it("keeps every launch receipt over unlaunched ones, and the newest of each", () => {
     // Read through the module, so a build without receipts fails here, not on import.
     expect(typeof HandoffState.noteContinuation).toBe("function");
@@ -420,6 +447,42 @@ describe("this machine when its handoff file does not read", () => {
       expect(yield* gate.check(localThread)).not.toBeNull();
       expect(yield* gate.check(ThreadId.make("thread-never-handed-off"))).not.toBeNull();
       folder.write(readable);
+      expect(yield* gate.check(localThread)).toBeNull();
+    }).pipe(Effect.provide(sourceOn(folder)));
+  });
+
+  // The gate reads the record itself, for a resumed and an idle continuation alike.
+  it.effect("starts no first turn while a continuation's handoff record is lost", () => {
+    const folder = stateFolder(readable);
+    return Effect.gen(function* () {
+      const store = yield* HandoffModeStore.HandoffModeStore;
+      const gate = yield* HandoffTurnGate.HandoffTurnGate;
+      const set = (runEpochs: Record<string, number>) =>
+        store.update((document) => [
+          null,
+          {
+            ...document,
+            threads: {
+              ...document.threads,
+              [localThread]: {
+                ...document.threads[localThread]!,
+                runEpochs,
+                contextRecord: {
+                  digest: "0".repeat(64),
+                  sourceEnvironmentId: m4,
+                  sourceLabel: "M4",
+                  sourceThreadId: sourceThread,
+                  sequence: 1,
+                  epoch: 2,
+                  reason: "handoff",
+                },
+              },
+            },
+          },
+        ]);
+      yield* set({});
+      expect(yield* gate.check(localThread)).toContain("handoff record from M4 is missing");
+      yield* set({ "run-1": 2 });
       expect(yield* gate.check(localThread)).toBeNull();
     }).pipe(Effect.provide(sourceOn(folder)));
   });

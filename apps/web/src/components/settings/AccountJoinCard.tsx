@@ -1,9 +1,16 @@
+import { actionError, appKey, beginMachineAction, useMachineActions } from "./machineAction";
 import { useAuth, useUser } from "@clerk/react";
 import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
 } from "@specweave-studio/client-runtime/connection";
 import { isAtomCommandInterrupted } from "@specweave-studio/client-runtime/state/runtime";
+import {
+  managementAccess,
+  reverseUnchanged,
+  secretAccess,
+  type WorkAccessResult,
+} from "./machineAccessCopy";
 import type { EnvironmentId } from "@specweave-studio/contracts";
 import type {
   StudioFleetWorkerAccess,
@@ -13,6 +20,7 @@ import * as Option from "effect/Option";
 import { CheckIcon, LaptopIcon } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 
+import { useManagedMachineIds } from "../../cloud/managedMachines";
 import { usePrimaryCloudLinkState } from "../../cloud/primaryCloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { environmentCatalog } from "../../connection/catalog";
@@ -26,6 +34,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useMachineWorkGrants } from "../../studio/fleet";
 import {
   DEFAULT_FLEET_WORKER_ACCESS,
+  accessLabel,
   FLEET_WORKER_ACCESS_CHOICES,
 } from "../../studio/fleetWorkers";
 import { useMachineNicknames } from "../../studio/machineNickname";
@@ -58,7 +67,7 @@ const NO_CONNECT: JoinCardConnect = { kind: "none" };
 export interface AccountJoinCardAllowed {
   environmentId: EnvironmentId;
   label: string;
-  access: StudioFleetWorkerAccess;
+  access: StudioFleetWorkerAccess | null;
 }
 
 export interface AccountJoinCardProps {
@@ -74,7 +83,7 @@ export interface AccountJoinCardProps {
   onDone?: ((allowed: AccountJoinCardAllowed) => void) | undefined;
   /** First run only: the owner chose Skip. */
   onSkip?: (() => void) | undefined;
-  /** Takes the owner to the SpecWithCode Connect switch. Without it the notice has no button. */
+  /** Takes the owner to the Persi remote access switch. Without it the notice has no button. */
   onShowConnectSwitch?: (() => void) | undefined;
 }
 
@@ -82,9 +91,9 @@ type BodyProps = AccountJoinCardProps & { snapshot: StudioWorkGrantsSnapshot };
 
 /**
  * "Let another of your machines run work here": the machines of this
- * SpecWithCode Connect account, one choice, one Allow. It reads who may run
+ * Persi account, one choice, one Allow. It reads who may run
  * work here by itself and needs no page around it, so Settings > Machines and
- * a first-run step both mount it as it is. A build without SpecWithCode
+ * a first-run step both mount it as it is. A build without Persi
  * Connect still lists the machines this app saved.
  */
 export function AccountJoinCard(props: AccountJoinCardProps) {
@@ -144,8 +153,13 @@ export function AccountJoinCardBody({
 }) {
   const tx = useTx();
   const firstRun = variant === "first-run";
-  const { refresh: refreshGrants } = useMachineWorkGrants(environmentId);
-  const { environments } = useEnvironments();
+  const { refresh: refreshGrants, loading, failed } = useMachineWorkGrants(environmentId);
+  // 1724: cloud environments and SSH hosts this machine set up have their own
+  // fleet row with Allow workers, so the card does not offer them.
+  const managed = useManagedMachineIds(environmentId);
+  const environments = useEnvironments().environments.filter(
+    (environment) => !managed.has(environment.environmentId),
+  );
   const discovery = useRelayEnvironmentDiscovery();
   const openEnvironment = useAtomCommand(environmentCatalog.register, { reportFailure: false });
   const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
@@ -154,7 +168,8 @@ export function AccountJoinCardBody({
   const name = useMachineNicknames();
   const [selected, setSelected] = useState<EnvironmentId | null>(null);
   const [opening, setOpening] = useState<EnvironmentId | null>(null);
-  const [openError, setOpenError] = useState<string | null>(null);
+  // Both opening and allowing can finish after a refresh removes the chosen row.
+  const [stepError, setStepError] = useState<string | null>(null);
   // Allow is running for the chosen machine: the choice must not change under it.
   const [allowing, setAllowing] = useState(false);
   // Kept across choices, so picking another machine does not reset the cap.
@@ -182,13 +197,13 @@ export function AccountJoinCardBody({
   }, [refreshDiscovery]);
   // Kept here, not in the action: a granted machine leaves the list once the
   // snapshot refreshes, which unmounts the action.
-  const [saved, setSaved] = useState<{
-    coordinator: EnvironmentId;
-    coordinatorLabel: string;
-    access: StudioFleetWorkerAccess;
-    expiresAt: string | null;
-    renewable: boolean;
-  } | null>(null);
+  const [saved, setSaved] = useState<
+    | ({
+        coordinator: EnvironmentId;
+        coordinatorLabel: string;
+      } & WorkAccessResult)
+    | null
+  >(null);
   const savedGrant = saved
     ? snapshot.grants.find((grant) => grant.coordinatorEnvironmentId === saved.coordinator)
     : undefined;
@@ -200,8 +215,10 @@ export function AccountJoinCardBody({
     (environment) =>
       environment.environmentId !== environmentId && !granted(environment.environmentId),
   );
-  const discovered = [...discovery.environments.values()];
-  // Machines of this SpecWithCode Connect account that this app has not opened yet.
+  const discovered = [...discovery.environments.values()].filter(
+    (entry) => !managed.has(entry.environment.environmentId),
+  );
+  // Machines of this Persi account that this app has not opened yet.
   const accountOnly = accountMachinesToOffer({
     discovered: discovered.map((entry) => entry.environment),
     here: environmentId,
@@ -237,37 +254,54 @@ export function AccountJoinCardBody({
     ].filter((id) => id !== environmentId),
   );
   const allAllowed = others.size > 0 && [...others].every(granted);
-  const chosen = candidates.find((environment) => environment.environmentId === selected);
+  // A refreshed grant may remove this choice before Allow returns.
+  const chosen = (allowing ? environments : candidates).find(
+    (environment) => environment.environmentId === selected,
+  );
+  const previous = snapshot.grants.find((grant) => grant.coordinatorEnvironmentId === selected);
   const here = environments.find((environment) => environment.environmentId === environmentId);
   async function choose(machine: JoinCardMachine) {
     if (opening || allowing || !canChooseJoinCardMachine(machine)) return;
-    setOpenError(null);
+    const record = accountOnly.find((item) => item.environmentId === machine.environmentId);
+    const operation = record ? beginMachineAction(appKey(record.environmentId), "open") : null;
+    if (record && !operation) return;
+    setStepError(null);
     setSelected(machine.environmentId);
     // A join the owner starts: a code card closed earlier for this machine shows again.
     reopenJoinCodes([machine.environmentId]);
-    const record = accountOnly.find((item) => item.environmentId === machine.environmentId);
-    if (!record) return;
-    // Choosing an account machine opens it through SpecWithCode Connect; Allow follows.
+    if (!record || !operation) return;
+    // Choosing an account machine opens it through Persi; Allow follows.
     setOpening(record.environmentId);
-    const result = await openEnvironment(
-      new RelayConnectionRegistration({
-        target: new RelayConnectionTarget({
-          environmentId: record.environmentId,
-          label: record.label,
+    operation.watch(setStepError);
+    try {
+      const result = await openEnvironment(
+        new RelayConnectionRegistration({
+          target: new RelayConnectionTarget({
+            environmentId: record.environmentId,
+            label: record.label,
+          }),
         }),
-      }),
-    );
-    setOpening(null);
-    if (result._tag === "Success") return;
-    // Back to no choice: picking the same machine again must be a change.
-    setSelected(null);
-    if (!isAtomCommandInterrupted(result))
-      setOpenError(
-        tx(
-          "Could not open {label} through SpecWithCode Connect. Check that it is online, then choose it again.",
-          { label: record.label },
-        ),
       );
+      setStepError(null);
+      if (result._tag === "Success") return;
+      // Back to no choice: picking the same machine again must be a change.
+      setSelected(null);
+      if (!isAtomCommandInterrupted(result))
+        setStepError(
+          tx(
+            "Could not open {label} through Persi. Check that it is online, then choose it again.",
+            {
+              label: record.label,
+            },
+          ),
+        );
+    } catch (error) {
+      setSelected(null);
+      setStepError(actionError(error));
+    } finally {
+      operation.finish();
+      setOpening(null);
+    }
   }
   const leave = () => (firstRun ? onSkip?.() : setFolded(true));
   const openingLabel = machines.find((item) => item.environmentId === opening)?.label;
@@ -283,6 +317,7 @@ export function AccountJoinCardBody({
           </span>
           <div className="min-w-0 flex-1 space-y-2">
             <IncomingWorkerSaved
+              hereLabel={name(environmentId, here?.label ?? "this machine")}
               coordinatorLabel={saved.coordinatorLabel}
               access={saved.access}
               expiresAt={saved.expiresAt ?? savedGrant?.expiresAt ?? null}
@@ -290,7 +325,7 @@ export function AccountJoinCardBody({
             />
             <p className="rounded-lg bg-success/10 px-3 py-2 text-xs">
               {tx(
-                "On {coordinatorLabel}, agents can pick this machine now. Keep SpecWithCode open here; while this machine sleeps or the app is closed it shows there as not answering. To stop it, choose Stop under Who can run work here in Settings > Machines.",
+                "On {coordinatorLabel}, agents can pick this machine now. Keep Persi open here; while this machine sleeps or the app is closed it shows there as not answering. To stop it, choose Stop under Who can run work here in Settings > Machines.",
                 { coordinatorLabel: saved.coordinatorLabel },
               )}
             </p>
@@ -343,7 +378,7 @@ export function AccountJoinCardBody({
           : connect.kind !== "signed-in"
             ? tx("Pick the machine whose agents may start work here.")
             : tx(
-                "Pick the machine whose agents may start work here. Machines on your SpecWithCode Connect account show up by themselves.",
+                "Pick the machine whose agents may start work here. Machines on your Persi account show up by themselves.",
               )}
       </p>
       {connect.kind === "signed-in" && connect.connectOn === false ? (
@@ -353,7 +388,7 @@ export function AccountJoinCardBody({
         >
           <p className="min-w-0 sm:flex-1">
             {tx(
-              "SpecWithCode Connect is off on this machine, so your other machines cannot reach it. Turn on the SpecWithCode Connect switch in Settings > Machines, then choose Allow.",
+              "Persi remote access is off on this machine, so your other machines cannot reach it. Turn on the Persi remote access switch in Settings > Machines, then choose Allow.",
             )}
           </p>
           {onShowConnectSwitch ? (
@@ -383,15 +418,31 @@ export function AccountJoinCardBody({
       )}
       {opening !== null && openingLabel ? (
         <p role="status" className="mt-2 text-xs text-muted-foreground">
-          {tx("Opening {label} through SpecWithCode Connect…", { label: openingLabel })}
+          {tx("Opening {label} through Persi…", { label: openingLabel })}
         </p>
       ) : null}
-      {openError ? (
+      {stepError ? (
         <p role="alert" className="mt-2 text-xs text-destructive-foreground">
-          {openError}
+          {stepError}
         </p>
       ) : null}
-      {chosen ? (
+      {chosen && !allowing && (loading || failed) ? (
+        <div className="mt-3 space-y-2">
+          <p role="status" className="text-xs text-muted-foreground">
+            {failed
+              ? tx("Could not read who can run work here. Refresh to retry.")
+              : tx("Checking who can run work here…")}
+          </p>
+          {failed ? (
+            <Button size="xs" onClick={refreshGrants}>
+              {tx("Refresh")}
+            </Button>
+          ) : null}
+          <Button size="sm" variant="outline" onClick={leave}>
+            {firstRun ? tx("Skip") : tx("Not now")}
+          </Button>
+        </div>
+      ) : chosen ? (
         <JoinCardChosenAction
           key={chosen.environmentId}
           here={environmentId}
@@ -403,14 +454,20 @@ export function AccountJoinCardBody({
           accountJoin={
             chosen.serverConfig?.environment.capabilities.fleetAccountJoinWorkers === true
           }
-          access={access}
-          onAccessChange={setAccess}
-          onPendingChange={setAllowing}
+          previous={previous}
+          access={previous ? undefined : access}
+          onAccessChange={previous ? undefined : setAccess}
+          onPendingChange={(next) => {
+            if (next) setStepError(null);
+            setAllowing(next);
+          }}
+          onFailed={setStepError}
           // First-run setup: the card states what Allow gives, so it asks once.
           confirm={!firstRun}
           leaveLabel={firstRun ? tx("Skip") : tx("Not now")}
           onLeave={leave}
           onGranted={(grant) => {
+            setStepError(null);
             const coordinatorLabel = name(chosen.environmentId, chosen.label);
             setSaved({ coordinator: chosen.environmentId, coordinatorLabel, ...grant });
             setSelected(null);
@@ -424,13 +481,13 @@ export function AccountJoinCardBody({
         />
       ) : machines.length ? (
         <JoinCardAction
+          hereLabel={name(environmentId, here?.label ?? "this machine")}
           coordinatorLabel={null}
           access={access}
           onAccessChange={setAccess}
           lasts={tx("Until you stop it, here or on that machine.")}
           pending={false}
           unavailable={null}
-          error={null}
           onAllow={null}
           leaveLabel={firstRun ? tx("Skip") : tx("Not now")}
           onLeave={leave}
@@ -481,6 +538,7 @@ function JoinCardMachineList({
 }) {
   const tx = useTx();
   const group = useId();
+  const actions = useMachineActions();
   const stateText: Record<JoinCardMachine["state"], string> = {
     online: tx("online"),
     checking: tx("checking…"),
@@ -491,6 +549,7 @@ function JoinCardMachineList({
     <fieldset className="mt-3 space-y-2">
       <legend className="sr-only">{tx("Machine sending work")}</legend>
       {machines.map((machine) => {
+        const opening = actions.has(appKey(machine.environmentId));
         const choosable = canChooseJoinCardMachine(machine);
         const checked = machine.environmentId === selected;
         const facts = [machine.os, machine.version].filter(Boolean).join(" · ");
@@ -510,9 +569,9 @@ function JoinCardMachineList({
               value={machine.environmentId}
               checked={checked}
               disabled={!choosable}
-              aria-disabled={locked || !choosable}
+              aria-disabled={locked || opening || !choosable}
               onChange={() => {
-                if (!locked) onChoose(machine);
+                if (!locked && !opening) onChoose(machine);
               }}
             />
             <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
@@ -525,7 +584,7 @@ function JoinCardMachineList({
                 <span
                   className={machine.state === "online" ? "text-success-foreground" : undefined}
                 >
-                  {stateText[machine.state]}
+                  {opening ? tx("Connecting…") : stateText[machine.state]}
                 </span>
               </span>
             </span>
@@ -558,7 +617,7 @@ function JoinCardEmpty({
   const signIn =
     connect.kind === "signed-out" && onSignIn ? (
       <Button size="xs" onClick={onSignIn}>
-        {tx("Sign in to SpecWithCode Connect")}
+        {tx("Sign in to Persi")}
       </Button>
     ) : null;
   // Signed out or still reading, more machines may yet appear: the next step comes first.
@@ -572,30 +631,30 @@ function JoinCardEmpty({
       : connect.kind === "none"
         ? firstRun
           ? tx(
-              "No machine to choose yet. This build has no SpecWithCode Connect, so a machine joins with a code or a join line: open Settings > Machines, then Another account, or no Connect.",
+              "No machine to choose yet. This build has no remote access through Persi, so a machine joins with a code or a join line: open Settings > Machines, then Another account, or no Connect.",
             )
           : tx(
-              "No machine to choose yet. This build has no SpecWithCode Connect, so a machine joins with a code or a join line: open Another account, or no Connect below.",
+              "No machine to choose yet. This build has no remote access through Persi, so a machine joins with a code or a join line: open Another account, or no Connect below.",
             )
         : connect.kind === "loading"
-          ? tx("Checking your SpecWithCode Connect sign-in…")
+          ? tx("Checking your Persi sign-in…")
           : connect.kind === "signed-out"
             ? tx(
-                "Sign in to SpecWithCode Connect on this machine. Your other machines on the same account are then listed here.",
+                "Sign in to Persi on this machine. Your other machines on the same account are then listed here.",
               )
             : refreshing
               ? tx("Looking for your other machines…")
               : offline
                 ? tx(
-                    "SpecWithCode Connect cannot be reached right now, so your machines cannot be listed. Check this machine's internet connection, then choose Check again.",
+                    "Persi cannot be reached right now, so your machines cannot be listed. Check this machine's internet connection, then choose Check again.",
                   )
                 : connect.account
                   ? tx(
-                      "No other machine is signed in to {account} yet. On the other machine, install SpecWithCode and sign in to SpecWithCode Connect with this account. It is then listed here.",
+                      "No other machine is signed in to {account} yet. On the other machine, install Persi and sign in with this account. It is then listed here.",
                       { account: connect.account },
                     )
                   : tx(
-                      "No other machine is on your SpecWithCode Connect account yet. On the other machine, install SpecWithCode and sign in to SpecWithCode Connect with this account. It is then listed here.",
+                      "No other machine is on your Persi account yet. On the other machine, install Persi and sign in with this account. It is then listed here.",
                     );
   return (
     <div className="mt-3 flex flex-col items-start gap-2 rounded-lg border border-dashed border-border/60 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
@@ -619,10 +678,11 @@ function JoinCardChosenAction({
 }: Parameters<typeof useIncomingWorkerAllow>[0] & { leaveLabel: string; onLeave: () => void }) {
   const tx = useTx();
   const { coordinatorLabel } = input;
-  const { access, setAccess, pending, error, unavailable, waitingCode, throughAccount, allow } =
+  const { access, setAccess, pending, unavailable, waitingCode, throughAccount, allow } =
     useIncomingWorkerAllow(input);
   return (
     <JoinCardAction
+      hereLabel={input.hereLabel}
       coordinatorLabel={coordinatorLabel}
       access={access}
       onAccessChange={setAccess}
@@ -647,7 +707,6 @@ function JoinCardChosenAction({
           />
         )
       }
-      error={error}
       onAllow={() => void allow()}
       leaveLabel={leaveLabel}
       onLeave={onLeave}
@@ -657,6 +716,7 @@ function JoinCardChosenAction({
 
 /** The cap, how long it lasts, what is left out, and the one button. */
 function JoinCardAction({
+  hereLabel,
   coordinatorLabel,
   access,
   onAccessChange,
@@ -664,11 +724,11 @@ function JoinCardAction({
   pending,
   unavailable,
   waiting = null,
-  error,
   onAllow,
   leaveLabel,
   onLeave,
 }: {
+  hereLabel: string;
   /** Null while no machine is chosen: the rows show, the button waits. */
   coordinatorLabel: string | null;
   access: StudioFleetWorkerAccess;
@@ -678,7 +738,6 @@ function JoinCardAction({
   unavailable: string | null;
   /** The code the chosen machine wants typed on it, in place of `unavailable`. */
   waiting?: ReactNode;
-  error: string | null;
   onAllow: (() => void) | null;
   /** "Not now" in Settings, "Skip" in a first-run step. */
   leaveLabel: string;
@@ -688,6 +747,20 @@ function JoinCardAction({
   const blocked = pending || unavailable !== null || onAllow === null;
   return (
     <div className="mt-3 space-y-3">
+      {coordinatorLabel ? (
+        <div className="space-y-1 text-compact" aria-live="polite">
+          <p className="font-medium">
+            {tx("Agents on {from} can start threads on {to} with up to {level}.", {
+              from: coordinatorLabel,
+              to: hereLabel,
+              level: tx(accessLabel(access)),
+            })}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {reverseUnchanged(coordinatorLabel, hereLabel, tx)}
+          </p>
+        </div>
+      ) : null}
       <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-[10rem_minmax(0,1fr)] sm:items-center">
         <dt className="text-muted-foreground">{tx("Most its work may do")}</dt>
         <dd className="flex flex-wrap items-center gap-2">
@@ -711,16 +784,21 @@ function JoinCardAction({
         {/* What the confirmation used to be the only place to say. */}
         <dt className="text-muted-foreground">{tx("Management key")}</dt>
         <dd>
-          {tx(
-            "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Project limits stay in force.",
+          {coordinatorLabel ? (
+            <>
+              {managementAccess(coordinatorLabel, hereLabel, tx)}{" "}
+              {tx("This allows every project and sign-in on {to} and clears previous limits.", {
+                to: hereLabel,
+              })}
+            </>
+          ) : (
+            tx(
+              "It also gets a key to this machine for a year: terminals, files, settings and sign-ins, plus access, updates and skills. It may use every project and sign-in here; limits set before are cleared.",
+            )
           )}
         </dd>
         <dt className="text-muted-foreground">{tx("Secrets")}</dt>
-        <dd>
-          {tx(
-            "Not sent on their own. Each secret transfer asks first, and that card appears on the machine that asks, not on this one.",
-          )}
-        </dd>
+        <dd>{secretAccess(tx)}</dd>
         {/* 1422 AC-03: the other machine's app is a separate device approval here. */}
         <dt className="text-muted-foreground">{tx("Its app")}</dt>
         <dd>
@@ -746,11 +824,6 @@ function JoinCardAction({
       ) : unavailable ? (
         <p role="status" className="text-xs text-muted-foreground">
           {unavailable}
-        </p>
-      ) : null}
-      {error ? (
-        <p role="alert" className="text-xs text-destructive-foreground">
-          {error}
         </p>
       ) : null}
     </div>

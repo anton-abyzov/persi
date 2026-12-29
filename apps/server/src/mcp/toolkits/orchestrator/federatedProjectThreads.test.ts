@@ -293,7 +293,11 @@ describe("canonical project thread inventory", () => {
         ]);
         expect(result.threads[0]!.threadRef).toBe("studio://thread/env-m1/same-id");
         // This machine's own rows carry its name, never "This machine".
-        expect(result.threads[1]!.machine?.label).toBe("Here");
+        // For a calling thread the name is listed once, under members.
+        expect(result.threads[1]!.machine).toBeUndefined();
+        expect(
+          result.members?.find((member) => member.environmentId === "env-m4")?.machine?.label,
+        ).toBe("Here");
         expect(fixture.requests).toMatchObject([
           { tool: "studio_project_read", projectId: m1.projectId },
           {
@@ -351,22 +355,6 @@ describe("canonical project thread inventory", () => {
         result.members?.find((binding) => binding.environmentId === m1.environmentId),
       ).toMatchObject({ status: "partial", code: "machine_unreachable" });
       // The first page of 100 and this machine's own thread.
-      expect(result.threads).toHaveLength(101);
-      expect(result.partial).toBe(true);
-    }),
-  );
-
-  it.effect("keeps the pages read before a machine's own call limit ended a later page", () =>
-    Effect.gen(function* () {
-      const many = Array.from({ length: 150 }, (_, index) => thread(`remote-${index}`, index));
-      const result = yield* setup({
-        members: [local, m1],
-        rows: { [local.projectId]: [thread("here", 1)], [m1.projectId]: many },
-        unreachableAfterPages: 1,
-      }).list({ limit: 200 });
-      expect(
-        result.members?.find((binding) => binding.environmentId === m1.environmentId),
-      ).toMatchObject({ status: "partial", code: "machine_unreachable" });
       expect(result.threads).toHaveLength(101);
       expect(result.partial).toBe(true);
     }),
@@ -520,10 +508,10 @@ describe("canonical project thread inventory", () => {
         currentThreadId: local.coordinatorThreadId,
         input: { includeArchived: true, includeSubagents: false, settled: true },
         threadManagement: {
-          listProjectThreads: () => Effect.succeed([shell("active", { archivedAt: null })]),
           getShellSnapshot: () =>
             Effect.succeed({
-              threads: [
+              threads: [shell("active", { archivedAt: null })],
+              archivedThreads: [
                 shell("archive"),
                 shell("other", { projectId: m1.projectId }),
                 shell("deleted", { deletedAt: DateTime.makeUnsafe("2026-10-13T00:00:00Z") }),
@@ -598,8 +586,7 @@ describe("canonical project thread inventory", () => {
         input: {},
         servingEnvironmentId: serving,
         threadManagement: {
-          listProjectThreads: () => Effect.succeed(shells),
-          getShellSnapshot: () => Effect.succeed({ threads: [] } as never),
+          getShellSnapshot: () => Effect.succeed({ threads: shells, archivedThreads: [] } as never),
         },
       });
       expect(

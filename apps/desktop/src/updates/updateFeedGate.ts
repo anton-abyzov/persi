@@ -14,13 +14,18 @@ export function getAutoUpdateDisabledReason(args: {
   feedIsUpstream?: boolean;
   /** Team rules name a company feed, so the public one is off whatever else applies. */
   teamRulesFeedReason?: string | null;
+  /** An extra account's process: the main account's updates the app for all of them. */
+  extraAccount?: boolean;
 }): string | null {
+  if (args.extraAccount) {
+    return "Persi updates from the first account on this computer. Switch to it to check for updates.";
+  }
   if (args.teamRulesFeedReason) return args.teamRulesFeedReason;
   if (!args.hasUpdateFeedConfig) {
     return "Automatic updates are not available because no update feed is configured.";
   }
   if (args.feedIsUpstream) {
-    return "Automatic updates are off because this build points at a feed SpecWithCode does not own.";
+    return "Automatic updates are off because this build points at a feed Persi does not own.";
   }
   if (args.isDevelopment || !args.isPackaged) {
     return "Automatic updates are only available in packaged production builds.";

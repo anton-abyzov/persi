@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_SWITCH_KEYBINDING_COMMANDS,
   type KeybindingRule,
   type KeybindingShortcut,
   type KeybindingWhenNode,
@@ -102,12 +103,11 @@ export function matchesKeybindingShortcut(
   shortcut: KeybindingShortcut,
   platform: string,
 ): boolean {
-  if (
-    !isMacPlatform(platform) &&
-    event.getModifierState?.("AltGraph") &&
-    !/^[a-z0-9]$/i.test(event.key)
-  )
-    return false;
+  if (!isMacPlatform(platform) && event.getModifierState?.("AltGraph")) {
+    if (!/^[a-z0-9]$/i.test(event.key)) return false;
+    // AltGr types a character on a digit on most layouts (2005): never a shortcut.
+    if (/^[0-9]$/.test(shortcut.key)) return false;
+  }
   if (!matchesKeybindingShortcutModifiers(event, shortcut, platform)) return false;
   return resolveEventKeys(event).has(shortcut.key);
 }
@@ -193,6 +193,8 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+o", command: "editor.openFavorite" },
   { key: "mod+shift+[", command: "thread.previous" },
   { key: "mod+shift+]", command: "thread.next" },
+  // N for "needs you"; the same Cmd/Ctrl+Alt+Shift family as machines.open.
+  { key: "mod+alt+shift+n", command: "thread.nextNeedsYou" },
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
   { key: "mod+shift+s", command: "thread.settle", when: "!terminalFocus" },
   { key: "mod+shift+p", command: "thread.pin", when: "!terminalFocus" },
@@ -207,9 +209,15 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     command,
     when: "modelPickerOpen && isDesktop",
   })),
+  // Cmd+Option+N, Ctrl+Alt+N: free in every default above (thread jumps are mod+N).
+  ...ACCOUNT_SWITCH_KEYBINDING_COMMANDS.map((command, index) => ({
+    key: `mod+alt+${index + 1}`,
+    command,
+  })),
   { key: "c", command: "usage.cost", when: "usagePageOpen" },
   { key: "t", command: "usage.tokens", when: "usagePageOpen" },
   { key: "l", command: "usage.limits", when: "usagePageOpen" },
+  { key: "a", command: "usage.accounts", when: "usagePageOpen" },
   { key: "m", command: "usage.machines", when: "usagePageOpen" },
   { key: "d", command: "usage.delivered", when: "usagePageOpen" },
   { key: "mod+shift+1", command: "usage.period.day", when: "usagePageOpen" },

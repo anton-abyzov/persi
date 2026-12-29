@@ -2,6 +2,10 @@ import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAss
 import { THREAD_LIFECYCLE_LABELS } from "@specweave-studio/shared/threadLifecycleLabels";
 import { scopeProjectRef } from "@specweave-studio/client-runtime/environment";
 import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
+import { requestPersonalContinuation } from "../components/chat/PersonalContinuationDialog";
+import { requestMoveToChats } from "../components/MoveToChatsDialog";
+import { readThreadPlacement } from "../components/threadPlacement";
+import { otherListing } from "../components/threadPlacement.logic";
 import { requestThreadMove } from "../components/ThreadMoveDialog";
 import { requestChatSettings } from "../studio/chatSettingsRequest";
 import {
@@ -26,6 +30,7 @@ import {
   type ContextMenuItem,
   type ScopedThreadRef,
   type ThreadId,
+  projectDisplayTitle,
 } from "@specweave-studio/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
@@ -97,9 +102,20 @@ function failureToast(title: string, error: unknown) {
 }
 
 /**
+ * Whether this window may unpin the thread: its own machine grants changes and knows
+ * pinning. The same two reads the menu makes for its Unpin item.
+ */
+function canUnpinThread(target: ScopedThreadRef): boolean {
+  return (
+    readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope) &&
+    readEnvironmentSupportsPinning(target.environmentId)
+  );
+}
+
+/**
  * The per-thread action menu (pin, settle, snooze, rename, copy, delete…) as
- * a self-contained hook, for surfaces other than the sidebar row — today the
- * chat header. Renders through the native context-menu bridge and dispatches
+ * a self-contained hook, for surfaces other than the sidebar row: a thread's
+ * heading (`openMenu`) and the rows of a thread list (`openMenuFor`). Renders through the native context-menu bridge and dispatches
  * through the same mutations the sidebar uses.
  *
  * Unlike the sidebar, settle and snooze here never navigate away: the caller
@@ -115,7 +131,7 @@ export function useThreadActionMenu(input: {
   const { threadRef, projectCwd, onStartRename } = input;
   const router = useRouter();
   const projects = useProjects();
-  const configs = useServerConfigs();
+  const configs = useServerConfigs({ providers: false });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const logicalProjectKeyByPhysicalKey = useMemo(
@@ -175,16 +191,21 @@ export function useThreadActionMenu(input: {
       failureToast(paneWords(personal)("Failed to copy thread ID"), error),
   });
 
-  const openMenu = useCallback(
-    (position: { x: number; y: number }, overflow: ReadonlyArray<ThreadMenuOverflowItem> = []) => {
-      if (threadRef === null) return;
+  const openFor = useCallback(
+    (
+      threadRef: ScopedThreadRef,
+      position: { x: number; y: number },
+      overflow: ReadonlyArray<ThreadMenuOverflowItem>,
+      // Null where the caller has no title editor (a list row): the menu then has no Rename.
+      startRename: (() => void) | null,
+    ): boolean => {
+      const api = readLocalApi();
+      if (!api) return false;
+      // Snapshot at open time — the menu is modal, so state read now is
+      // what the user is looking at.
+      const thread = readThreadShell(threadRef);
+      if (!thread) return false;
       void (async () => {
-        const api = readLocalApi();
-        if (!api) return;
-        // Snapshot at open time — the menu is modal, so state read now is
-        // what the user is looking at.
-        const thread = readThreadShell(threadRef);
-        if (!thread) return;
         const handoffSnapshot = readHandoffModeSnapshot(threadRef.environmentId);
         const now = new Date();
         const supports = {
@@ -195,6 +216,7 @@ export function useThreadActionMenu(input: {
           titleRegeneration: readEnvironmentSupportsTitleRegeneration(threadRef.environmentId),
           projectMove: readEnvironmentSupportsProjectMove(threadRef.environmentId),
         };
+        const placement = readThreadPlacement(threadRef);
         const isRegeneratingTitle = thread.titleRegeneration != null;
         const snoozePresets = resolveSnoozePresets(now, timestampFormat);
         const menuProject = projects.find(
@@ -205,7 +227,7 @@ export function useThreadActionMenu(input: {
           ? (logicalProjectKeyByPhysicalKey.get(derivePhysicalProjectKey(menuProject)) ??
             deriveLogicalProjectKeyFromSettings(menuProject, projectGroupingSettings))
           : null;
-        // Percy calls its threads topics, in the menu and in what it reports.
+        // Persi calls its threads topics, in the menu and in what it reports.
         const personal = isPersonalAssistantProject(menuProject);
         const say = paneWords(personal);
         const items = buildThreadActionMenuItems({
@@ -225,11 +247,13 @@ export function useThreadActionMenu(input: {
           canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
           isRegeneratingTitle,
           titleLocked: isCoordinatorNamedThread(thread),
-          renameFromHeading: true,
+          renameFromHeading: startRename !== null,
+          renameUnavailable: startRename === null,
           isPersonal: personal,
           isRunning: !threadRuntimeCanArchive(thread.runtime),
           canOpenProjectWindow: canOpenProjectWindowFor(menuProjectKey),
           moveToProjectBlockedReason: threadMoveBlockedReason(thread, menuProject),
+          placement,
           // A personal assistant's threads stay on their machine: no handoff items.
           handoff: personal
             ? undefined
@@ -308,7 +332,10 @@ export function useThreadActionMenu(input: {
               logicalProjectKeyByPhysicalKey.get(derivePhysicalProjectKey(project)) ??
               deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings);
             if (action === "open-project-window") {
-              void openProjectWindow({ projectKey, title: project.title });
+              void openProjectWindow({
+                projectKey,
+                title: projectDisplayTitle(project, project.title),
+              });
               return;
             }
             void router.navigate({
@@ -362,7 +389,7 @@ export function useThreadActionMenu(input: {
             );
             return;
           case "rename":
-            onStartRename();
+            startRename?.();
             return;
           case "regenerate-title":
             if (isRegeneratingTitle || isCoordinatorNamedThread(thread)) return;
@@ -377,7 +404,8 @@ export function useThreadActionMenu(input: {
             markThreadUnread(threadRef);
             return;
           case "copy-path": {
-            const workspacePath = thread.worktreePath ?? projectCwd;
+            // The thread's own project folder: in a list it may live on another machine.
+            const workspacePath = thread.worktreePath ?? menuProject?.workspaceRoot ?? projectCwd;
             if (!workspacePath) {
               toastManager.add(
                 stackedThreadToast({
@@ -413,6 +441,9 @@ export function useThreadActionMenu(input: {
               failureToast("Couldn't change Keep ready to move", new Error(result.error));
             return;
           }
+          case "continue-personal":
+            requestPersonalContinuation(threadRef);
+            return;
           case "hand-off":
             requestHandOffThread(threadRef);
             return;
@@ -424,6 +455,19 @@ export function useThreadActionMenu(input: {
             return;
           case "move-to-project":
             await requestThreadMove(threadRef);
+            return;
+          case "move-to-chats":
+            await requestMoveToChats(threadRef);
+            return;
+          case "show-in-chats":
+          case "show-only-in-project":
+            if (placement === null) return;
+            await reportFailure("Couldn't change where this thread is listed", () =>
+              updateThreadMetadata({
+                environmentId: threadRef.environmentId,
+                input: { threadId: threadRef.threadId, listing: otherListing(placement) },
+              }),
+            );
             return;
           case "archive": {
             if (confirmThreadArchive) {
@@ -480,6 +524,7 @@ export function useThreadActionMenu(input: {
             return;
         }
       })();
+      return true;
     },
     [
       archiveThread,
@@ -494,7 +539,6 @@ export function useThreadActionMenu(input: {
       handleNewThread,
       logicalProjectKeyByPhysicalKey,
       markThreadUnread,
-      onStartRename,
       pinThread,
       projectCwd,
       projectGroupingSettings,
@@ -504,7 +548,6 @@ export function useThreadActionMenu(input: {
       settleThread,
       snoozeThread,
       startAdversarialReview,
-      threadRef,
       timestampFormat,
       unsettleThread,
       unsnoozeThread,
@@ -512,9 +555,26 @@ export function useThreadActionMenu(input: {
     ],
   );
 
+  const openMenu = useCallback(
+    (position: { x: number; y: number }, overflow: ReadonlyArray<ThreadMenuOverflowItem> = []) => {
+      if (threadRef !== null) openFor(threadRef, position, overflow, onStartRename);
+    },
+    [onStartRename, openFor, threadRef],
+  );
+
+  /**
+   * The same menu for any thread of a list, opened from its row. False when no menu
+   * opens (the thread is not in the live store), so the row keeps its default.
+   */
+  const openMenuFor = useCallback(
+    (target: ScopedThreadRef, position: { x: number; y: number }) =>
+      openFor(target, position, [], null),
+    [openFor],
+  );
+
   const closeMenu = useCallback(() => {
     void readLocalApi()?.contextMenu.close();
   }, []);
 
-  return { openMenu, closeMenu };
+  return { openMenu, openMenuFor, canUnpin: canUnpinThread, closeMenu };
 }

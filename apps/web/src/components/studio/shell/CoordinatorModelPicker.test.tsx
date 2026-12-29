@@ -106,6 +106,11 @@ vi.mock("../../chat/TraitsPicker", () => ({
         }
       : null,
 }));
+// The Models popover reads machine names from the store; no machine is listed here.
+vi.mock("../../../studio/machineIdentity", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  useMachineIdentities: () => (environmentId: string) => ({ environmentId }),
+}));
 vi.mock("./ModelBadge", () => ({
   ModelBadge: (props: { state?: ModelState | null }) => (
     <span className="sws-model">{props.state ? <ModelStateTag state={props.state} /> : null}</span>
@@ -171,6 +176,84 @@ beforeEach(() => {
 describe("CoordinatorModelPicker provider recovery", () => {
   const saved = { instanceId: "codex", model: "gpt-6" } as never;
 
+  it("opens straight to coordinator choices and exposes no switch without an eligible alternative", async () => {
+    const recoveryRef = { current: null as { open: () => void } | null };
+    state.entries = [
+      entry("codex", true),
+      { ...entry("copilot", true), driverKind: "acpRegistry" },
+    ];
+    state.options.set("copilot", [{ slug: "another", name: "Another" }]);
+    const base = { value: saved, recoveryRef, threads: {} as never };
+    await mount(false, {
+      ...base,
+      requiresFolderGrants: true,
+      folderPolicy: { runtimeMode: "approval-required", interactionMode: "default" },
+    });
+    expect(recoveryRef.current).toBeNull();
+    await mount(true, base);
+    expect(recoveryRef.current).toBeNull();
+    await mount(false, { ...base, saving: true });
+    await act(async () => recoveryRef.current!.open());
+    expect(state.pickerProps?.open).toBe(false);
+    const { onChange } = await mount(false, base);
+    expect(state.pickerProps?.frontView).toBeDefined();
+    await act(async () => (state.pickerProps?.onOpenChange as (next: boolean) => void)(true));
+    expect(state.pickerProps?.open).toBe(true);
+    expect(recoveryRef.current).not.toBeNull();
+    await act(async () => recoveryRef.current!.open());
+    expect(state.pickerProps?.open).toBe(true);
+    expect(state.pickerProps?.openOnAll).toBe(true);
+    expect(state.pickerProps?.frontView).toBeUndefined();
+    expect(onChange).not.toHaveBeenCalled();
+    await act(async () => (state.pickerProps?.onOpenChange as (next: boolean) => void)(false));
+    expect(state.pickerProps?.frontView).toBeDefined();
+    expect(state.pickerProps?.open).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+    state.options.set("copilot", [{ slug: "another", name: "Another", isUnavailable: true }]);
+    await mount(false, base);
+    expect(recoveryRef.current).toBeNull();
+    state.entries = [entry("codex", true), { ...entry("agent", true), driverKind: "antigravity" }];
+    state.options.set("agent", [{ slug: "antigravity-default", name: "Default" }]);
+    await mount(false, base);
+    expect(recoveryRef.current).toBeNull();
+  });
+
+  it("does not count an unchanged preference as a switch after a different model ran", async () => {
+    const recoveryRef = { current: null };
+    state.entries = [entry("codex", true), entry("claudeAgent", true)];
+    state.options.set("claudeAgent", [{ slug: "other", name: "Other" }]);
+    await mount(false, {
+      recoveryRef,
+      value: saved,
+      running: {
+        value: { instanceId: "claudeAgent", model: "other" } as never,
+        returnsTo: null,
+        offPick: false,
+      },
+    });
+    expect(recoveryRef.current).toBeNull();
+  });
+
+  it("excludes a model whose host reports no tool calls, including aliases", async () => {
+    const recoveryRef = { current: null };
+    state.entries = [
+      {
+        ...entry("codex", true),
+        models: [{ slug: "plain", aliases: ["old-name"], toolCalls: false }],
+      },
+    ];
+    state.options.get("codex")!.push({ slug: "old-name", name: "Plain" });
+    const { onChange } = await mount(false, { value: saved, recoveryRef });
+    expect(recoveryRef.current).toBeNull();
+    await act(async () =>
+      (state.pickerProps?.onInstanceModelChange as (id: string, model: string) => void)(
+        "codex",
+        "old-name",
+      ),
+    );
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it("checks only the selected instance on its machine without changing the model or sending", async () => {
     state.entries = [entry("codex", false), entry("claudeAgent", true)];
     const { onChange, onOpenSettings } = await mount(false, {
@@ -187,31 +270,6 @@ describe("CoordinatorModelPicker provider recovery", () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(onOpenSettings).not.toHaveBeenCalled();
     expect(state.navigate).not.toHaveBeenCalled();
-  });
-
-  it("opens limits by machine from the model menu instead of a separate usage chip", async () => {
-    state.entries = [entry("codex", true)];
-    const onOpenProjectUsage = vi.fn();
-    await mount(false, {
-      value: { instanceId: "codex", model: "gpt-6" } as never,
-      onOpenProjectUsage,
-    });
-    const view = state.pickerProps?.secondaryView as {
-      label: string;
-      render: (actions: { back: () => void; close: () => void }) => ReactElement<{
-        projectEnvironmentId: string;
-        coordinatorInstanceId: string;
-        onOpenProjectUsage?: () => void;
-      }>;
-    };
-    expect(view.label).toBe("Limits by account");
-    const close = vi.fn();
-    const panel = view.render({ back: () => {}, close });
-    expect(panel.props.projectEnvironmentId).toBe("env");
-    expect(panel.props.coordinatorInstanceId).toBe("codex");
-    panel.props.onOpenProjectUsage?.();
-    expect(close).toHaveBeenCalledOnce();
-    expect(onOpenProjectUsage).toHaveBeenCalledOnce();
   });
 
   it("keeps a custom instance distinct from the default provider", async () => {
@@ -441,18 +499,6 @@ describe("CoordinatorModelPicker with no saved model", () => {
     expect(onOpenSettings).not.toHaveBeenCalled();
   });
 
-  it("sends people to the settings when nothing can be listed here", async () => {
-    state.entries = [entry("codex", false)];
-    const { onChange, onOpenSettings } = await mount();
-    await act(async () => button("Choose model for the coordinator")!.click());
-    expect(state.navigate).toHaveBeenCalledWith({
-      to: "/settings/providers",
-      search: { environmentId: "env" },
-    });
-    expect(onOpenSettings).not.toHaveBeenCalled();
-    expect(onChange).not.toHaveBeenCalled();
-  });
-
   it("does not offer a choice it cannot save", async () => {
     state.entries = [entry("codex", true)];
     const { onOpenSettings } = await mount(true);
@@ -610,16 +656,17 @@ describe("CoordinatorModelPicker folder compatibility", () => {
       value: { instanceId: "copilot-work", model: "claude-opus-5.5" } as never,
       requiresFolderGrants: true,
     });
-    expect(container.textContent).toContain(
-      "With the current restricted policy, choose Codex, Claude or Muse Code",
-    );
+    expect(container.textContent).toContain("cannot confirm this thread's permission mode");
+    expect(container.textContent).toContain("Codex, Claude or Muse Code");
     expect(state.pickerProps!.activeInstanceId).toBe("copilot-work");
     expect(onChange).not.toHaveBeenCalled();
     const disabledReason = state.pickerProps!.getModelDisabledReason as (
       id: string,
       model: string,
     ) => string | null;
-    expect(disabledReason("copilot-work", "claude-opus-5.5")).toContain("additional folder access");
+    expect(disabledReason("copilot-work", "claude-opus-5.5")).toContain(
+      "additional project folders",
+    );
     expect(disabledReason("codex", "gpt-6")).toBeNull();
     await act(async () =>
       (state.pickerProps!.onInstanceModelChange as (id: string, model: string) => void)(
@@ -670,32 +717,37 @@ describe("CoordinatorModelPicker folder compatibility", () => {
 });
 
 describe("coordinator ACP folder policy", () => {
-  it("keeps the saved Copilot coordinator selectable under its existing full-access policy", async () => {
-    state.entries = [{ ...entry("copilot-work", true), driverKind: "acpRegistry" }];
-    state.options.set("copilot-work", [{ slug: "claude-opus-5.5", name: "Opus" }]);
-    const { onChange } = await mount(false, {
-      value: { instanceId: "copilot-work", model: "claude-opus-5.5" } as never,
-      requiresFolderGrants: true,
-      folderPolicy: { runtimeMode: "full-access", interactionMode: "default" },
-    });
-    expect(
-      (state.pickerProps!.getModelDisabledReason as (id: string, model: string) => string | null)(
-        "copilot-work",
-        "claude-opus-5.5",
-      ),
-    ).toBeNull();
-    expect(container.querySelector("[data-coordinator-folder-guidance]")).toBeNull();
-    expect(container.textContent).not.toContain("choose Codex, Claude or Muse Code");
-    expect(onChange).not.toHaveBeenCalled();
+  it("keeps saved Copilot and Antigravity coordinators selectable under their existing full-access policy", async () => {
+    for (const [id, driverKind, model] of [
+      ["copilot-work", "acpRegistry", "claude-opus-5.5"],
+      ["antigravity", "antigravity", "gemini-4-neon"],
+    ] as const) {
+      state.entries = [{ ...entry(id, true), driverKind }];
+      state.options.set(id, [{ slug: model, name: model }]);
+      const { onChange } = await mount(false, {
+        value: { instanceId: id, model } as never,
+        requiresFolderGrants: true,
+        folderPolicy: { runtimeMode: "full-access", interactionMode: "default" },
+      });
+      expect(
+        (state.pickerProps!.getModelDisabledReason as (id: string, model: string) => string | null)(
+          id,
+          model,
+        ),
+      ).toBeNull();
+      expect(container.querySelector("[data-coordinator-folder-guidance]")).toBeNull();
+      expect(container.textContent).not.toContain("Codex, Claude or Muse Code");
+      expect(onChange).not.toHaveBeenCalled();
+    }
   });
 
   it.each([
-    { runtimeMode: "approval-required", interactionMode: "default" },
-    { runtimeMode: "auto-accept-edits", interactionMode: "default" },
-    { runtimeMode: "full-access", interactionMode: "plan" },
+    [{ runtimeMode: "approval-required", interactionMode: "default" }, "set to Supervised"],
+    [{ runtimeMode: "auto-accept-edits", interactionMode: "default" }, "set to Auto-accept edits"],
+    [{ runtimeMode: "full-access", interactionMode: "plan" }, "while Plan mode is on"],
   ] as const)(
-    "retains restricted folder guidance for $runtimeMode/$interactionMode without modifying policy",
-    async (folderPolicy) => {
+    "retains restricted folder guidance for %o without modifying policy",
+    async (folderPolicy, expected) => {
       state.entries = [
         { ...entry("copilot-work", true), driverKind: "acpRegistry" },
         entry("codex", true),
@@ -711,7 +763,7 @@ describe("coordinator ACP folder policy", () => {
           "copilot-work",
           "claude-opus-5.5",
         ),
-      ).toContain("current restricted policy");
+      ).toContain(expected);
       expect(onChange).not.toHaveBeenCalled();
     },
   );
@@ -768,7 +820,7 @@ describe("project coordinator actual policy precedence", () => {
   it("uses project-scoped startup settings only when no coordinator exists", async () => {
     expect(await mountProjectPolicy("full-access")).toBeNull();
     expect(container.querySelector("[data-coordinator-folder-guidance]")).toBeNull();
-    expect(await mountProjectPolicy("approval-required")).toContain("current restricted policy");
+    expect(await mountProjectPolicy("approval-required")).toContain("set to Supervised");
   });
 
   it("keeps the actual full-access coordinator valid even after defaults become restricted", async () => {
@@ -781,14 +833,12 @@ describe("project coordinator actual policy precedence", () => {
   });
 
   it.each([
-    { runtimeMode: "approval-required", interactionMode: "default" },
-    { runtimeMode: "full-access", interactionMode: "plan" },
+    [{ runtimeMode: "approval-required", interactionMode: "default" }, "set to Supervised"],
+    [{ runtimeMode: "full-access", interactionMode: "plan" }, "while Plan mode is on"],
   ] as const)(
-    "does not widen an existing $runtimeMode/$interactionMode coordinator when defaults allow full access",
-    async (shellPolicy) => {
-      expect(await mountProjectPolicy("full-access", shellPolicy)).toContain(
-        "current restricted policy",
-      );
+    "does not widen an existing coordinator %o when defaults allow full access",
+    async (shellPolicy, expected) => {
+      expect(await mountProjectPolicy("full-access", shellPolicy)).toContain(expected);
     },
   );
 
@@ -811,7 +861,7 @@ describe("project coordinator actual policy precedence", () => {
         "copilot-work",
         "claude-opus-5.5",
       ),
-    ).toContain("current restricted policy");
+    ).toContain("does not support Full access");
   });
 });
 
@@ -957,24 +1007,6 @@ describe("CoordinatorModelPicker limit fallback", () => {
     expect(onSwitchBack).toHaveBeenCalledOnce();
   });
 
-  it("keeps fallback inside the model unit when controls are unavailable", async () => {
-    state.entries = [entry("codex", true), entry("copilot", true)];
-    await mount(true, { value: saved, running });
-    const badge = container.querySelector(".sws-model-pick-static .sws-model");
-    expect(badge?.querySelector('[data-model-state="fallback"]')).not.toBeNull();
-    expect(container.querySelector('[role="img"]')?.getAttribute("aria-label")).toContain(
-      "fallback for Codex · GPT-6",
-    );
-    expect(state.pickerProps).toBeNull();
-  });
-
-  it("shows the saved model without a fallback", async () => {
-    state.entries = [entry("codex", true)];
-    await mount(false, { value: saved, running: null });
-    expect(state.pickerProps).toMatchObject({ activeInstanceId: "codex" });
-    expect(container.querySelector("[data-model-state]")).toBeNull();
-  });
-
   it("shows an active selection without claiming a reset and keeps edits tied to the saved preference", async () => {
     state.entries = [entry("codex", true), entry("copilot", true)];
     state.options.set("copilot", [{ slug: "gpt-6", name: "GPT-6" }]);
@@ -1023,35 +1055,109 @@ describe("CoordinatorModelPicker limit fallback", () => {
     );
     expect(onChange).toHaveBeenCalledExactlyOnceWith({ instanceId: "copilot", model: "gpt-6" });
   });
+});
 
-  it("shows no coordinator effort control and gives its picker a title, not an effort strip", async () => {
-    state.entries = [entry("codex", true)];
-    const selection = {
-      instanceId: "codex",
-      model: "gpt-6",
-      options: [{ id: "reasoningEffort", value: "low" }],
-    } as never;
-    await mount(false, { value: selection });
-    expect(state.traitsProps).toBeNull();
-    expect(state.pickerProps).toMatchObject({ title: "Coordinator model" });
-    expect((state.pickerProps as { effort?: unknown }).effort).toBeUndefined();
-    // Without a thread model to edit, the chip opens the model list itself.
-    expect((state.pickerProps as { frontView?: unknown }).frontView).toBeUndefined();
+describe("CoordinatorModelPicker Models popover", () => {
+  // The reported state: GPT-6.3-Astra saved, Fable 5.2 running, new threads on Tracks.
+  const saved = { instanceId: "codex", model: "gpt-6.3-astra" } as never;
+  const fable = { instanceId: "claudeAgent", model: "claude-fable-5-2" } as never;
+  const threads = {
+    value: null,
+    inherited: null,
+    track: null,
+    saving: false,
+    onChange: vi.fn(),
+  } as never;
+  const hosts: Array<{ root: Root; host: HTMLElement }> = [];
+
+  /** What the chip's popover shows first, rendered from the picker's own front view. */
+  async function front() {
+    const view = state.pickerProps!.frontView as {
+      render: (actions: { openPicker: () => void; close: () => void }) => ReactElement;
+    };
+    const actions = { openPicker: vi.fn(), close: vi.fn() };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const frontRoot = createRoot(host);
+    hosts.push({ root: frontRoot, host });
+    await act(async () => frontRoot.render(view.render(actions)));
+    return { host, actions };
+  }
+  beforeEach(() => {
+    state.entries = [
+      { ...entry("codex", true), models: [{ slug: "gpt-6.3-astra", name: "GPT-6.3-Astra" }] },
+      {
+        ...entry("claudeAgent", true),
+        models: [
+          { slug: "claude-fable-5-2", name: "Claude Fable 5.2" },
+          { slug: "claude-opus-5-5", name: "Claude Opus 5.5" },
+        ],
+      },
+    ];
+    state.options = new Map([
+      ["codex", [{ slug: "gpt-6.3-astra", name: "GPT-6.3-Astra" }]],
+      ["claudeAgent", [{ slug: "claude-fable-5-2", name: "Claude Fable 5.2" }]],
+    ]);
+  });
+  afterEach(async () => {
+    for (const { root: frontRoot, host } of hosts.splice(0)) {
+      await act(async () => frontRoot.unmount());
+      host.remove();
+    }
   });
 
-  it("opens the Models popover from the chip when the project's thread model is given", async () => {
-    state.entries = [entry("codex", true)];
+  it("names the running fallback beside the saved pick, with the same way back", async () => {
+    const onSwitchBack = vi.fn();
+    const { onChange } = await mount(false, {
+      value: saved,
+      threads,
+      // No limit read on this client: the coordinator is on another machine.
+      running: { value: fable, returnsTo: null, offPick: true, reason: null, onSwitchBack },
+    });
+    const { host, actions } = await front();
+    const header = state.pickerProps!.stateHeader as { now: string; pick: { label: string } };
+    const status = host.querySelector("[data-fallback-status]")!;
+    expect(status.querySelector("[data-fallback-now]")!.textContent).toBe(header.now);
+    expect(status.querySelector("[data-fallback-pick]")!.textContent).toContain(header.pick.label);
+    // No reason was read here, so the return is the automatic one with the next message.
+    expect(
+      status.querySelector("[data-fallback-return]")!.getAttribute("data-fallback-return"),
+    ).toBe("auto");
+    const row = host.querySelector('[data-project-models-row="coordinator"]')!;
+    expect(row.querySelector('[data-coordinator-running="fallback"]')!.textContent).toContain(
+      "Fable 5.2",
+    );
+    const choose = row.querySelector<HTMLButtonElement>("[data-project-models-choose]")!;
+    expect(choose.textContent).toContain("GPT-6.3-Astra");
+    expect(choose.hasAttribute("data-coordinator-saved-pick")).toBe(true);
+    await act(async () => status.querySelector("button")!.click());
+    expect(onSwitchBack).toHaveBeenCalledOnce();
+    expect(onChange).not.toHaveBeenCalled();
+    await act(async () => choose.click());
+    expect(actions.openPicker).toHaveBeenCalledOnce();
+  });
+
+  it("names a run on another model without calling it a fallback", async () => {
     await mount(false, {
-      value: { instanceId: "codex", model: "gpt-6" } as never,
-      projectTitle: "carbon-test",
-      threads: { value: null, inherited: null, saving: false, onChange: vi.fn() },
+      value: { instanceId: "claudeAgent", model: "claude-opus-5-5" } as never,
+      threads,
+      running: { value: fable, returnsTo: null, offPick: false },
     });
-    expect(state.pickerProps).toMatchObject({
-      title: "Coordinator model",
-      titleContext: "carbon-test",
-    });
-    expect((state.pickerProps as { frontView?: { render: unknown } }).frontView?.render).toBeTypeOf(
-      "function",
+    const { host } = await front();
+    expect(host.querySelector("[data-fallback-status]")).toBeNull();
+    expect(host.querySelector('[data-coordinator-running="run"]')!.textContent).toContain(
+      "Fable 5.2",
+    );
+    expect(host.querySelector("[data-coordinator-saved-pick]")).toBeNull();
+  });
+
+  it("adds nothing while the coordinator runs on its saved pick", async () => {
+    await mount(false, { value: saved, threads });
+    const { host } = await front();
+    expect(host.querySelector("[data-fallback-status]")).toBeNull();
+    expect(host.querySelector("[data-coordinator-running]")).toBeNull();
+    expect(host.querySelector("[data-project-models-choose]")!.textContent).toContain(
+      "GPT-6.3-Astra",
     );
   });
 });

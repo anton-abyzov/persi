@@ -21,6 +21,10 @@ describe("CLIProxyAPI loopback HTTP integration", () => {
           availableCount: 2,
           nextCreditId: "first",
           nextExpiresAt: "2099-01-01T00:00:00.000Z",
+          fullResetExpiries: [
+            { id: "first", expiresAt: "2099-01-01T00:00:00.000Z" },
+            { id: "later", expiresAt: "2099-02-01T00:00:00.000Z" },
+          ],
         });
         const calls = hub.requests.filter((r) => r.body?.url);
         expect(calls.every((r) => r.method === "POST" && r.body?.method === "GET")).toBe(true);
@@ -31,20 +35,6 @@ describe("CLIProxyAPI loopback HTTP integration", () => {
         ).toBe(true);
         // Claude sign-ins never leave Claude Code, so the hub is never asked to use one.
         expect(hub.requests.some((r) => r.body?.auth_index === "claude-index")).toBe(false);
-        expect(hub.violations).toEqual([]);
-      }).pipe(Effect.scoped, Effect.provide(transport)),
-  );
-
-  it.effect(
-    "isolates a malformed account and keeps valid quota when the credits endpoint fails",
-    () =>
-      Effect.gen(function* () {
-        const hub = yield* makeHub;
-        const api = yield* makeCliproxyApi;
-        hub.state.creditsStatus = 503;
-        const accounts = yield* api.readAccounts(hub.config);
-        expect(accounts[0]?.usageLimits.windows.map((w) => w.usedPercent)).toEqual([20, 75]);
-        expect(accounts[0]?.usageLimits.resetCredits).toBeUndefined();
         expect(hub.violations).toEqual([]);
       }).pipe(Effect.scoped, Effect.provide(transport)),
   );

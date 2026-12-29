@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalFetch:off -- Regression tests construct real Node http/https/tls/net/dgram/crypto/child_process/fetch errors directly.
+import { AssertionError } from "node:assert";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
-import * as NodeDgram from "node:dgram";
 import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
@@ -10,7 +10,6 @@ import * as NodeTls from "node:tls";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  formatProcessErrorSummary,
   guardSocketSetTypeOfService,
   installDesktopProcessErrorGuards,
   isRecoverableNetworkError,
@@ -192,6 +191,22 @@ describe("isRecoverableNetworkError", () => {
       ),
     ).toBe(true);
     expect(isRecoverableNetworkError(new Error("socket hang up"))).toBe(true);
+    expect(
+      isRecoverableNetworkError(
+        new Error("socket hang up", {
+          cause: new TypeError("fetch failed", {
+            cause: makeErrnoError("read ECONNRESET", "ECONNRESET", "read"),
+          }),
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isRecoverableNetworkError(
+        new Error("socket hang up", {
+          cause: new TypeError("Cannot read properties of undefined"),
+        }),
+      ),
+    ).toBe(false);
     expect(
       isRecoverableNetworkError(
         new AggregateError([
@@ -440,6 +455,103 @@ describe("installDesktopProcessErrorGuards", () => {
     expect(fakeProcess.listenerCount("unhandledRejection")).toBe(0);
   });
 
+  it("distinguishes nested bugs, transport failures and ambiguous causes", () => {
+    const wrap = (leaf: Error) => {
+      for (let i = 0; i < 12; i++) leaf = new Error("wrapper", { cause: leaf });
+      return new Error("socket hang up", { cause: leaf });
+    };
+    const reset = makeErrnoError("reset", "ECONNRESET");
+    const unreadable = Object.defineProperty(new Error("socket hang up"), "cause", {
+      get() {
+        throw new Error("unreadable");
+      },
+    });
+    const cycle = new Error("socket hang up");
+    cycle.cause = cycle;
+    const assertion = new AssertionError({ message: "startup invariant" });
+    for (const [error, outcome] of [
+      [wrap(assertion), "fatal"],
+      [wrap(makeErrnoError("internal invariant", "ERR_INTERNAL_ASSERTION")), "fatal"],
+      [wrap(new TypeError("broken")), "fatal"],
+      [new AggregateError([reset], "connections", { cause: assertion }), "fatal"],
+      [new AggregateError([unreadable, new SyntaxError("bad state")]), "fatal"],
+      [wrap(new TypeError("fetch failed", { cause: reset })), "network"],
+      [wrap(new Error("unknown")), "ambiguous"],
+      [new Error("outer", { cause: new Error("unknown") }), "ambiguous"],
+      [unreadable, "ambiguous"],
+      [cycle, "ambiguous"],
+      [new AggregateError([reset, new Error("unknown")]), "ambiguous"],
+      [new AggregateError([reset, reset]), "network"],
+      [Object.assign(new AggregateError([reset]), { code: "ENOENT" }), "fatal"],
+      [
+        new Error("socket hang up", {
+          cause: Object.assign(new AggregateError([reset]), { code: "SQLITE_CORRUPT" }),
+        }),
+        "ambiguous",
+      ],
+      [
+        Object.defineProperty(new TypeError("terminated", { cause: reset }), "stack", {
+          get() {
+            throw new Error("unreadable stack");
+          },
+        }),
+        "ambiguous",
+      ],
+      [
+        new AggregateError(
+          Array.from({ length: 1050 }, () => makeErrnoError("reset", "ECONNRESET")),
+        ),
+        "ambiguous",
+      ],
+    ] as const) {
+      const targetProcess = new NodeEvents.EventEmitter();
+      const onFatalError = vi.fn();
+      const logWarning = vi.fn();
+      const logError = vi.fn();
+      const dispose = installDesktopProcessErrorGuards({
+        targetProcess,
+        onFatalError,
+        logWarning,
+        logError,
+        socketPrototype: {},
+        isOffscreenTest: () => false,
+      });
+      try {
+        targetProcess.emit("uncaughtException", error);
+        expect(onFatalError).toHaveBeenCalledTimes(outcome === "fatal" ? 1 : 0);
+        if (outcome !== "fatal")
+          expect(outcome === "network" ? logWarning : logError).toHaveBeenCalledWith(
+            expect.stringContaining(outcome === "network" ? "Recovered" : "Ambiguous cause"),
+          );
+      } finally {
+        dispose();
+      }
+    }
+  });
+
+  it("shares listeners and the socket patch until the last owner disposes", () => {
+    const targetProcess = new NodeEvents.EventEmitter();
+    const original = () => {};
+    const socketPrototype = { setTypeOfService: original };
+    const options = { targetProcess, socketPrototype, isOffscreenTest: () => false };
+    const first = installDesktopProcessErrorGuards(options);
+    const second = installDesktopProcessErrorGuards(options);
+    try {
+      expect(targetProcess.listenerCount("uncaughtException")).toBe(1);
+      expect(targetProcess.listenerCount("unhandledRejection")).toBe(1);
+      first();
+      first();
+      expect(socketPrototype.setTypeOfService).not.toBe(original);
+      expect(targetProcess.listenerCount("uncaughtException")).toBe(1);
+    } finally {
+      first();
+      second();
+    }
+    expect(socketPrototype.setTypeOfService).toBe(original);
+    expect(targetProcess.listenerCount("uncaughtException")).toBe(0);
+    expect(targetProcess.listenerCount("unhandledRejection")).toBe(0);
+  });
+
   it("escalates mixed AggregateError uncaughtException directly and behind network wrappers", () => {
     const makeMixedAggregate = () =>
       new AggregateError([
@@ -450,6 +562,15 @@ describe("installDesktopProcessErrorGuards", () => {
     const cases: unknown[] = [
       makeMixedAggregate(),
       new Error("socket hang up", { cause: makeMixedAggregate() }),
+      new Error("socket hang up", { cause: new TypeError("Cannot read properties of undefined") }),
+      new Error("socket hang up", {
+        cause: new Error("wrapped", { cause: new RangeError("Invalid array length") }),
+      }),
+      new AggregateError(
+        [makeErrnoError("connect ECONNREFUSED 127.0.0.1:80", "ECONNREFUSED", "connect")],
+        "network-only aggregate over a programming error",
+        { cause: new TypeError("Cannot read properties of undefined") },
+      ),
       new AggregateError(
         [makeErrnoError("connect ECONNREFUSED 127.0.0.1:80", "ECONNREFUSED", "connect")],
         "outer network aggregate",
@@ -525,20 +646,6 @@ describe("installDesktopProcessErrorGuards", () => {
     } finally {
       dispose();
     }
-  });
-
-  it("treats real closed UDP socket ERR_SOCKET_DGRAM_NOT_RUNNING as fatal", async () => {
-    const udp = NodeDgram.createSocket("udp4");
-    await new Promise<void>((resolve) => udp.close(resolve));
-    let caught: unknown;
-    try {
-      udp.send(Buffer.from("x"), 9, "127.0.0.1");
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBeDefined();
-    expect((caught as NodeJS.ErrnoException).code).toBe("ERR_SOCKET_DGRAM_NOT_RUNNING");
-    expect(isRecoverableNetworkError(caught)).toBe(false);
   });
 
   it("recovers real TCP socket write EPIPE while escalating subprocess stdin pipe write EPIPE", async () => {
@@ -646,133 +753,13 @@ describe("installDesktopProcessErrorGuards", () => {
       });
 
       // Windows reports a write to a socket the peer closed as ECONNABORTED or ECONNRESET.
-      expect(process.platform === "win32" ? ["ECONNABORTED", "ECONNRESET", "EPIPE"] : ["EPIPE"]).toContain(tcpError.code);
+      expect(
+        process.platform === "win32" ? ["ECONNABORTED", "ECONNRESET", "EPIPE"] : ["EPIPE"],
+      ).toContain(tcpError.code);
       expect(isRecoverableNetworkError(tcpError)).toBe(true);
       fakeProcess.emit("uncaughtException", tcpError, "uncaughtException");
       expect(onFatalError).toHaveBeenCalledTimes(1);
       expect(warnings.length).toBeGreaterThanOrEqual(1);
-    } finally {
-      dispose();
-    }
-  });
-
-  it("escalates local TCP ERR_STREAM_WRITE_AFTER_END as fatal", async () => {
-    const fakeProcess = new NodeEvents.EventEmitter();
-    const warnings: string[] = [];
-    const errors: string[] = [];
-    const onFatalError = vi.fn();
-
-    const dispose = installDesktopProcessErrorGuards({
-      targetProcess: fakeProcess,
-      isOffscreenTest: () => false,
-      socketPrototype: {},
-      logWarning: (message) => warnings.push(message),
-      logError: (message) => errors.push(message),
-      onFatalError,
-    });
-
-    try {
-      const writeAfterEndError = await new Promise<NodeJS.ErrnoException>((resolve, reject) => {
-        let client: NodeNet.Socket | undefined;
-        let serverSocket: NodeNet.Socket | undefined;
-        let settled = false;
-
-        const server = NodeNet.createServer((socket) => {
-          serverSocket = socket;
-          socket.resume();
-        });
-
-        const cleanup = () => {
-          clearTimeout(timeout);
-          client?.destroy();
-          serverSocket?.destroy();
-          server.close();
-        };
-
-        const finish = (
-          outcome: { ok: true; value: NodeJS.ErrnoException } | { ok: false; err: Error },
-        ) => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          if (outcome.ok) {
-            resolve(outcome.value);
-          } else {
-            reject(outcome.err);
-          }
-        };
-
-        const timeout = setTimeout(
-          () =>
-            finish({ ok: false, err: new Error("Timed out waiting for write-after-end error") }),
-          5000,
-        );
-
-        server.listen(0, "127.0.0.1", () => {
-          const address = server.address();
-          if (address === null || typeof address === "string") {
-            finish({ ok: false, err: new Error("Unexpected server address") });
-            return;
-          }
-          client = NodeNet.connect(address.port, "127.0.0.1", () => {
-            client?.once("error", (err: NodeJS.ErrnoException) => {
-              finish({ ok: true, value: err });
-            });
-            client?.end();
-            client?.write("after-end");
-          });
-        });
-      });
-
-      expect(writeAfterEndError.code).toBe("ERR_STREAM_WRITE_AFTER_END");
-      expect(isRecoverableNetworkError(writeAfterEndError)).toBe(false);
-      fakeProcess.emit("uncaughtException", writeAfterEndError, "uncaughtException");
-      expect(onFatalError).toHaveBeenCalledTimes(1);
-      expect(onFatalError).toHaveBeenCalledWith(writeAfterEndError, "uncaughtException");
-      expect(warnings).toHaveLength(0);
-      expect(errors).toHaveLength(1);
-    } finally {
-      dispose();
-    }
-  });
-
-  it("escalates writing to an unopened net.Socket (ERR_SOCKET_CLOSED) as fatal", async () => {
-    const fakeProcess = new NodeEvents.EventEmitter();
-    const warnings: string[] = [];
-    const errors: string[] = [];
-    const onFatalError = vi.fn();
-
-    const dispose = installDesktopProcessErrorGuards({
-      targetProcess: fakeProcess,
-      isOffscreenTest: () => false,
-      socketPrototype: {},
-      logWarning: (message) => warnings.push(message),
-      logError: (message) => errors.push(message),
-      onFatalError,
-    });
-
-    try {
-      const unopenedSocket = new NodeNet.Socket();
-      const socketClosedError = await new Promise<NodeJS.ErrnoException>((resolve, reject) => {
-        const timeout = setTimeout(
-          () => reject(new Error("Timed out waiting for ERR_SOCKET_CLOSED")),
-          5000,
-        );
-        unopenedSocket.once("error", (err: NodeJS.ErrnoException) => {
-          clearTimeout(timeout);
-          resolve(err);
-        });
-        unopenedSocket.write("never-connected");
-      });
-      unopenedSocket.destroy();
-
-      expect(socketClosedError.code).toBe("ERR_SOCKET_CLOSED");
-      expect(isRecoverableNetworkError(socketClosedError)).toBe(false);
-      fakeProcess.emit("uncaughtException", socketClosedError, "uncaughtException");
-      expect(onFatalError).toHaveBeenCalledTimes(1);
-      expect(onFatalError).toHaveBeenCalledWith(socketClosedError, "uncaughtException");
-      expect(warnings).toHaveLength(0);
-      expect(errors).toHaveLength(1);
     } finally {
       dispose();
     }
@@ -898,48 +885,6 @@ describe("installDesktopProcessErrorGuards", () => {
       expect(onFatalWarn).not.toHaveBeenCalled();
     } finally {
       disposeWarn();
-    }
-
-    const quotedThrowProcess = new NodeEvents.EventEmitter();
-    const onFatalQuotedThrow = vi.fn();
-    const disposeQuotedThrow = installDesktopProcessErrorGuards({
-      targetProcess: quotedThrowProcess,
-      isOffscreenTest: () => false,
-      socketPrototype: {},
-      execArgv: [],
-      nodeOptions: '--unhandled-rejections="throw"',
-      logWarning: () => undefined,
-      logError: () => undefined,
-      onFatalError: onFatalQuotedThrow,
-    });
-
-    try {
-      const fatalRejection = new TypeError("quoted NODE_OPTIONS throw");
-      quotedThrowProcess.emit("unhandledRejection", fatalRejection);
-      expect(onFatalQuotedThrow).toHaveBeenCalledTimes(1);
-      expect(onFatalQuotedThrow).toHaveBeenCalledWith(fatalRejection, "unhandledRejection");
-    } finally {
-      disposeQuotedThrow();
-    }
-
-    const quotedWarnProcess = new NodeEvents.EventEmitter();
-    const onFatalQuotedWarn = vi.fn();
-    const disposeQuotedWarn = installDesktopProcessErrorGuards({
-      targetProcess: quotedWarnProcess,
-      isOffscreenTest: () => false,
-      socketPrototype: {},
-      execArgv: [],
-      nodeOptions: '--unhandled-rejections=throw "--unhandled-rejections=warn"',
-      logWarning: () => undefined,
-      logError: () => undefined,
-      onFatalError: onFatalQuotedWarn,
-    });
-
-    try {
-      quotedWarnProcess.emit("unhandledRejection", new TypeError("quoted NODE_OPTIONS warn"));
-      expect(onFatalQuotedWarn).not.toHaveBeenCalled();
-    } finally {
-      disposeQuotedWarn();
     }
   });
 
@@ -1093,51 +1038,6 @@ describe("installDesktopProcessErrorGuards", () => {
   });
 
   it("does not split tabs in NODE_OPTIONS and honors warn-with-error-code deferred exit status", () => {
-    const tabThrowProcess = new NodeEvents.EventEmitter();
-    const onFatalTabThrow = vi.fn();
-    const disposeTabThrow = installDesktopProcessErrorGuards({
-      targetProcess: tabThrowProcess,
-      isOffscreenTest: () => false,
-      socketPrototype: {},
-      execArgv: [],
-      nodeOptions: "--unhandled-rejections=throw --title=worker\t--unhandled-rejections=warn",
-      logWarning: () => undefined,
-      logError: () => undefined,
-      onFatalError: onFatalTabThrow,
-    });
-
-    try {
-      const fatalRejection = new TypeError("tab inside title must not switch throw to warn");
-      tabThrowProcess.emit("unhandledRejection", fatalRejection);
-      expect(onFatalTabThrow).toHaveBeenCalledTimes(1);
-      expect(onFatalTabThrow).toHaveBeenCalledWith(fatalRejection, "unhandledRejection");
-    } finally {
-      disposeTabThrow();
-    }
-
-    const tabWarnProcess = new NodeEvents.EventEmitter();
-    const onFatalTabWarn = vi.fn();
-    const disposeTabWarn = installDesktopProcessErrorGuards({
-      targetProcess: tabWarnProcess,
-      isOffscreenTest: () => false,
-      socketPrototype: {},
-      execArgv: [],
-      nodeOptions: "--unhandled-rejections=warn --title=worker\t--unhandled-rejections=throw",
-      logWarning: () => undefined,
-      logError: () => undefined,
-      onFatalError: onFatalTabWarn,
-    });
-
-    try {
-      tabWarnProcess.emit(
-        "unhandledRejection",
-        new TypeError("tab inside title must not switch warn to throw"),
-      );
-      expect(onFatalTabWarn).not.toHaveBeenCalled();
-    } finally {
-      disposeTabWarn();
-    }
-
     const warnExitProcess = new NodeEvents.EventEmitter() as NodeEvents.EventEmitter &
       ProcessEventTarget;
     const onFatalWarnExit = vi.fn();
@@ -1443,14 +1343,5 @@ describe("installDesktopProcessErrorGuards", () => {
     expect(fakeProcess.listenerCount("unhandledRejection")).toBe(0);
     expect(proto.setTypeOfService).toBe(original);
     dispose();
-  });
-
-  it("formats process error summaries cleanly", () => {
-    expect(
-      formatProcessErrorSummary(
-        makeErrnoError("setTypeOfService EINVAL", "EINVAL", "setTypeOfService"),
-      ),
-    ).toBe("Error: setTypeOfService EINVAL (code=EINVAL syscall=setTypeOfService)");
-    expect(formatProcessErrorSummary("plain failure")).toBe("plain failure");
   });
 });

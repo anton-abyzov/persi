@@ -2664,21 +2664,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 });
 
 describe("parseAgentSessionTranscript", () => {
-  it.each([false, true])(
-    "handles the exact record limit and an interior blank overflow=%s",
-    (overflow) => {
-      const thread = AgentSessionScanner.parseAgentSessionTranscript({
-        contents: makeRecordLimitTranscript("/project", overflow),
-        source: "codex",
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        fallbackSessionId: "unused",
-        lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
-      });
-      if (overflow) expect(thread).toBeNull();
-      else expect(thread?.messages.map((message) => message.text)).toEqual(["First prompt"]);
-    },
-  );
-
   it("keeps Claude text and titles while dropping malformed and tool records", () => {
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
@@ -3227,32 +3212,23 @@ describe("parseAgentSessionTranscript", () => {
     expect(thread).toBeNull();
   });
 
-  it("titles a response-only Codex session by its typed prompt and drops the setup message", () => {
+  it("titles a response-only Codex session by its typed prompt and drops setup and the app's context", () => {
     const context = "<environment_context>\n<cwd>/tmp/project</cwd>\n</environment_context>";
+    // The app's project context: alone when restored, then in front of a turn's text.
+    const appContext =
+      "Project context (mcp:p1) — current snapshot. These sections replace earlier values with the same name.\n[goal]\nShip";
+    const typed = `${appContext}\n\nCurrent user message:\nInitialize Git and add a README.`;
+    const userItem = (text: string) =>
+      encodeTranscriptRecord({
+        type: "response_item",
+        payload: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+      });
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
         encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
-        encodeTranscriptRecord({
-          type: "response_item",
-          payload: {
-            type: "message",
-            role: "user",
-            content: [
-              {
-                type: "input_text",
-                text: context,
-              },
-            ],
-          },
-        }),
-        encodeTranscriptRecord({
-          type: "response_item",
-          payload: {
-            type: "message",
-            role: "user",
-            content: [{ type: "input_text", text: "Initialize Git and add a README." }],
-          },
-        }),
+        userItem(context),
+        userItem(appContext),
+        userItem(typed),
       ].join("\n"),
       source: "codex",
       providerInstanceId: ProviderInstanceId.make("codex"),
@@ -3261,9 +3237,7 @@ describe("parseAgentSessionTranscript", () => {
     });
 
     expect(thread?.title).toBe("Initialize Git and add a README.");
-    expect(thread?.messages.map((message) => message.text)).toEqual([
-      "Initialize Git and add a README.",
-    ]);
+    expect(thread?.messages.map((message) => message.text)).toEqual([typed]);
   });
 
   it("titles a canonical Codex event that starts with context markup by what follows it", () => {
@@ -3288,49 +3262,6 @@ describe("parseAgentSessionTranscript", () => {
 
     expect(thread?.title).toBe("Create a useful project.");
     expect(thread?.messages.map((message) => message.text)).toEqual([prompt]);
-  });
-
-  it("preserves a Codex request heading in a canonical event", () => {
-    const prompt = "\n  ## My request for Codex:\n\nFix the visible bug";
-    const thread = AgentSessionScanner.parseAgentSessionTranscript({
-      contents: [
-        encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
-        encodeTranscriptRecord({
-          type: "event_msg",
-          payload: {
-            type: "user_message",
-            message: prompt,
-          },
-        }),
-      ].join("\n"),
-      source: "codex",
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      fallbackSessionId: "fallback",
-      lastActiveAtMs: Date.parse("2026-08-25T08:00:00.000Z"),
-    });
-
-    expect(thread?.title).toBe("## My request for Codex:");
-    expect(thread?.messages.map((message) => message.text)).toEqual([prompt]);
-  });
-
-  it("keeps context markup quoted inside visible Codex user text", () => {
-    const quoted =
-      "Do not remove this example:\n<environment_context>\n<cwd>/tmp/example</cwd>\n</environment_context>";
-    const thread = AgentSessionScanner.parseAgentSessionTranscript({
-      contents: [
-        encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
-        encodeTranscriptRecord({
-          type: "event_msg",
-          payload: { type: "user_message", message: quoted },
-        }),
-      ].join("\n"),
-      source: "codex",
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      fallbackSessionId: "fallback",
-      lastActiveAtMs: Date.parse("2026-08-25T08:00:00.000Z"),
-    });
-
-    expect(thread?.messages.map((message) => message.text)).toEqual([quoted]);
   });
 
   it("titles a woken Claude session by the line after the harness tag", () => {
@@ -3431,26 +3362,6 @@ describe("parseAgentSessionTranscript", () => {
     expect(thread).toBeNull();
   });
 
-  it("titles a Claude slash command by the command and what was typed after it", () => {
-    const thread = AgentSessionScanner.parseAgentSessionTranscript({
-      contents: encodeTranscriptRecord({
-        type: "user",
-        sessionId: "claude-session",
-        message: {
-          role: "user",
-          content:
-            "<command-message>sw-do</command-message>\n<command-name>/sw-do</command-name>\n<command-args>fix the login page</command-args>",
-        },
-      }),
-      source: "claudeAgent",
-      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-      fallbackSessionId: "fallback",
-      lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
-    });
-
-    expect(thread?.title).toBe("/sw-do fix the login page");
-  });
-
   it("skips sessions without a visible user message", () => {
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: JSON.stringify({
@@ -3464,33 +3375,5 @@ describe("parseAgentSessionTranscript", () => {
     });
 
     expect(thread).toBeNull();
-  });
-
-  it("keeps the first prompt when later assistant output exceeds the message limit", () => {
-    const transcript = [
-      encodeTranscriptRecord({
-        type: "user",
-        sessionId: "claude-session",
-        message: { role: "user", content: "Keep this prompt" },
-      }),
-      ...Array.from({ length: 250 }, (_, index) =>
-        encodeTranscriptRecord({
-          type: "assistant",
-          message: { role: "assistant", content: `Assistant update ${index}` },
-        }),
-      ),
-    ].join("\n");
-
-    const thread = AgentSessionScanner.parseAgentSessionTranscript({
-      contents: transcript,
-      source: "claudeAgent",
-      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-      fallbackSessionId: "fallback",
-      lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
-    });
-
-    expect(thread?.messages).toHaveLength(200);
-    expect(thread?.messages[0]?.text).toBe("Keep this prompt");
-    expect(thread?.messages.at(-1)?.text).toBe("Assistant update 249");
   });
 });

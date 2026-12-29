@@ -7,6 +7,10 @@
  * know; it is shown once, never next to a sentence that already says it.
  */
 import type { TimestampFormat } from "@specweave-studio/contracts/settings";
+import {
+  isSafeguardRefusalFailure,
+  isWorkspaceMissingFailure,
+} from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { formatDuration } from "@specweave-studio/shared/usageLimits";
 
 import { resolveTimestampLocale } from "../timestampFormat";
@@ -87,6 +91,55 @@ export function nameMachineInText(text: string, machineLabel: string | null | un
   return text.replace(/\b(this|that) machine\b/gi, name);
 }
 
+/**
+ * The coordinator runs in the project's folder, so a missing folder is that one. Read
+ * from the failure code where the host sent it, else from the host's sentence, which
+ * also covers failures stored by earlier releases. Another model cannot fix it.
+ */
+export function isMissingFolderFailure(
+  failure: Pick<CoordinatorTurnFailure, "message"> & { readonly code?: string | null | undefined },
+): boolean {
+  return isWorkspaceMissingFailure(failure);
+}
+
+/**
+ * The model's safeguards declined the message. Read from the failure code where
+ * the host sent it, else from the host's sentence. Sending it again is declined again.
+ */
+export function isDeclinedMessageFailure(
+  failure: Parameters<typeof isMissingFolderFailure>[0],
+): boolean {
+  return isSafeguardRefusalFailure(failure);
+}
+
+/** What the card is titled: a declined message is not a coordinator that did not answer. */
+export function coordinatorFailureTitle(
+  failure: Parameters<typeof isMissingFolderFailure>[0],
+): string {
+  return isDeclinedMessageFailure(failure)
+    ? "The model declined this message."
+    : "The coordinator did not answer.";
+}
+
+/**
+ * The actions the card offers beside the provider fix. A declined message has
+ * no retry (`retryLabel` is null): the same message would be declined again.
+ */
+export function coordinatorFailureActions(
+  failure: Parameters<typeof isMissingFolderFailure>[0],
+  canSwitchModel: boolean,
+): {
+  readonly retryLabel: string | null;
+  readonly relink: boolean;
+  readonly switchModel: boolean;
+} {
+  if (isDeclinedMessageFailure(failure))
+    return { retryLabel: null, relink: false, switchModel: canSwitchModel };
+  return isMissingFolderFailure(failure)
+    ? { retryLabel: "Try again", relink: true, switchModel: false }
+    : { retryLabel: "Retry last message", relink: false, switchModel: canSwitchModel };
+}
+
 export interface CoordinatorFailureText {
   /** The sentence the card leads with. */
   readonly body: string;
@@ -106,13 +159,29 @@ export function coordinatorFailureText(input: {
   readonly machineLabel: string | null | undefined;
   /** "Claude Code · Opus 5.5": the profile and model the failed run used. */
   readonly profileLabel: string | null | undefined;
+  readonly canSwitchModel?: boolean;
   readonly nowMs: number;
   readonly dates?: ResetWhenOptions;
 }): CoordinatorFailureText {
   const { failure } = input;
   const machine = namedMachine(input.machineLabel);
   const named = nameMachineInText(failure.message, machine);
-  if (failure.errorClass !== "usage_limit") return { body: named, detail: null, usageLimit: false };
+  if (isMissingFolderFailure(failure)) {
+    const where = machine ? ` on ${machine}` : "";
+    return {
+      body: `The project folder is missing${where}. Try again to run your message in the app folder until the folder is back.`,
+      detail: named,
+      usageLimit: false,
+    };
+  }
+  if (failure.errorClass !== "usage_limit") {
+    // Keep the host's complete setup guidance in details if there is no model to switch to.
+    const body =
+      input.canSwitchModel === false
+        ? named.replace(/, or choose another coordinator model\.$/, ".")
+        : named;
+    return { body, detail: body === named ? null : named, usageLimit: false };
+  }
   const who = input.profileLabel?.trim() || "This model";
   const where = machine ? ` on ${machine}` : "";
   const resetAt = coordinatorFailureResetAt(failure);
@@ -121,7 +190,7 @@ export function coordinatorFailureText(input: {
   const body =
     Number.isFinite(resetMs) && resetMs <= input.nowMs
       ? `${who}${where} hit its usage limit. The limit reset ${formatResetClock(resetMs, input.dates)}, so Retry should work.`
-      : `${who}${where} has no usage left.${resetSentence(resetAt, input.nowMs, input.dates)} Retry checks again, or pick another model.`;
+      : `${who}${where} has no usage left.${resetSentence(resetAt, input.nowMs, input.dates)} ${input.canSwitchModel === false ? "Retry checks again." : "Retry checks again, or pick another model."}`;
   return { body, detail: named === body ? null : named, usageLimit: true };
 }
 

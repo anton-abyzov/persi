@@ -1,13 +1,13 @@
-import { effortRank } from "@specweave-studio/shared/effortLevel";
+import { effortRank, isLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 
 import { cn } from "~/lib/utils";
 
-export type EffortGlyphMark = "agents" | "sparkle";
+export type EffortGlyphMark = "agents" | "sparkle" | "loop";
 
 export interface EffortGlyphLevel {
   /** Filled bars out of five. */
   readonly bars: 0 | 1 | 2 | 3 | 4 | 5;
-  /** Ultracode adds an agent graph, Ultrathink a sparkle, both over a full meter. */
+  /** Ultracode adds an agent graph, Ultrathink a sparkle, Persistent a loop, each over a full meter. */
   readonly mark: EffortGlyphMark | null;
 }
 
@@ -22,6 +22,8 @@ export function effortGlyphLevel(value: string | null | undefined): EffortGlyphL
   const key = normalize(value);
   if (key === "ultracode") return { bars: 5, mark: "agents" };
   if (key === "ultrathink") return { bars: 5, mark: "sparkle" };
+  // Off the ladder: it keeps working rather than thinking deeper, so it gets its own mark.
+  if (isLongRunningEffort(value)) return { bars: 5, mark: "loop" };
   const rank = effortRank(value);
   return rank === undefined ? null : { bars: BARS_BY_RANK[rank] ?? 5, mark: null };
 }
@@ -35,6 +37,8 @@ const EFFORT_DESCRIPTIONS: Readonly<Record<string, string>> = {
   high: "Deeper reasoning for harder problems",
   xhigh: "Extended reasoning for complex work",
   max: "Longest reasoning, slowest replies",
+  ultra: "Longest reasoning, hands work to other agents",
+  persistent: "Keeps working on long tasks. Uses limits faster.",
   ultracode: "Extra High plus multi-agent workflows",
   ultrathink: "Deepest thinking, for this message only",
 };
@@ -48,6 +52,8 @@ const EFFORT_LABELS: Readonly<Record<string, string>> = {
   high: "High",
   xhigh: "Extra High",
   max: "Max",
+  ultra: "Ultra",
+  persistent: "Persistent",
   ultracode: "Ultracode",
   ultrathink: "Ultrathink",
 };
@@ -116,6 +122,12 @@ export function EffortGlyph({
           <circle cx={1.6} cy={1.6} r={1.05} fill="currentColor" />
           <circle cx={5.9} cy={1.6} r={1.05} fill="currentColor" />
           <circle cx={3.75} cy={5.6} r={1.05} fill="currentColor" />
+        </g>
+      ) : null}
+      {level.mark === "loop" ? (
+        <g data-effort-mark="loop" fill="none" stroke="currentColor" strokeLinecap="round">
+          <path d="M5.9 3.4A2.25 2.25 0 1 1 5.2 1.75" strokeWidth={0.9} />
+          <path d="M5.35 0.35 5.3 1.85 3.85 1.75" strokeWidth={0.8} strokeLinejoin="round" />
         </g>
       ) : null}
       {level.mark === "sparkle" ? (

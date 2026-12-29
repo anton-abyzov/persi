@@ -33,6 +33,7 @@ export function providerMenuOption(option: ProviderFilterOption): MenuOption {
     icon: (
       <ProviderInstanceIcon
         driverKind={option.driver as Parameters<typeof ProviderInstanceIcon>[0]["driverKind"]}
+        openModelPreset={option.openModelPreset}
         displayName={option.label}
         {...(option.iconUrl ? { acpRegistryIconUrl: option.iconUrl } : {})}
         className="size-4"
@@ -120,6 +121,7 @@ export function UsageScopeBar({
   metric,
   filters,
   setFilters,
+  onClearMachines,
   driverOptions,
   projectOptions,
   periodLabel,
@@ -129,6 +131,7 @@ export function UsageScopeBar({
   readonly metric: UsageMetric;
   readonly filters: UsageFilters;
   readonly setFilters: Dispatch<SetStateAction<UsageFilters>>;
+  readonly onClearMachines?: (() => void) | undefined;
   readonly driverOptions: readonly ProviderFilterOption[];
   readonly projectOptions: readonly string[];
   readonly periodLabel: string | null;
@@ -187,8 +190,15 @@ export function UsageScopeBar({
             {periodLabel} ×
           </Button>
         ) : null}
-        {hasUsageFilters(filters) ? (
-          <InlineButton onClick={() => setFilters(NO_USAGE_FILTERS)}>Clear filters</InlineButton>
+        {hasUsageFilters(filters) || onClearMachines ? (
+          <InlineButton
+            onClick={() => {
+              setFilters(NO_USAGE_FILTERS);
+              onClearMachines?.();
+            }}
+          >
+            Clear filters
+          </InlineButton>
         ) : null}
         {actions ? <span className="ms-auto flex items-center gap-2">{actions}</span> : null}
       </div>

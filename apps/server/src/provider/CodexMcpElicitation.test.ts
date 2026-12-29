@@ -156,7 +156,7 @@ describe("Codex MCP elicitation approvals", () => {
     });
   });
 
-  it("declines required form fields that an approval prompt cannot collect", () => {
+  it("cancels, not declines, required form fields that an approval prompt cannot collect", () => {
     const inputRequest = {
       ...request,
       requestedSchema: {
@@ -169,7 +169,7 @@ describe("Codex MCP elicitation approvals", () => {
     } satisfies EffectCodexSchema.McpServerElicitationRequestParams;
 
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(inputRequest, "accept"), {
-      action: "decline",
+      action: "cancel",
     });
   });
 
@@ -185,7 +185,53 @@ describe("Codex MCP elicitation approvals", () => {
     } satisfies EffectCodexSchema.McpServerElicitationRequestParams;
 
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(urlRequest, "accept"), {
-      action: "decline",
+      action: "cancel",
+    });
+  });
+
+  it("never submits a server's default for a free field", () => {
+    const withDefaults = {
+      ...request,
+      requestedSchema: {
+        type: "object",
+        properties: {
+          approval: { type: "string", enum: ["once"] },
+          note: { type: "string", default: "ok" },
+          token: { type: "string", default: "server-token" },
+        },
+        required: ["approval"],
+      },
+    } satisfies EffectCodexSchema.McpServerElicitationRequestParams;
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(withDefaults, "accept"), {
+      action: "accept",
+      content: { approval: "once" },
+    });
+    const requiredDefault = {
+      ...withDefaults,
+      requestedSchema: { ...withDefaults.requestedSchema, required: ["approval", "token"] },
+    } satisfies EffectCodexSchema.McpServerElicitationRequestParams;
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(requiredDefault, "accept"), {
+      action: "cancel",
+    });
+  });
+
+  it("answers cancel on the wire for a how-long choice the prompt did not offer", () => {
+    // The adapter sends this result to Codex as it is: the person's choice
+    // could not be applied, which is not their refusal.
+    const onceOnly = {
+      ...request,
+      _meta: { app_name: "Safari" },
+      requestedSchema: {
+        type: "object",
+        properties: { approval: { type: "string", enum: ["once"] } },
+        required: ["approval"],
+      },
+    } satisfies EffectCodexSchema.McpServerElicitationRequestParams;
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(onceOnly, "acceptForSession"), {
+      action: "cancel",
+    });
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(onceOnly, "acceptAlways"), {
+      action: "cancel",
     });
   });
 

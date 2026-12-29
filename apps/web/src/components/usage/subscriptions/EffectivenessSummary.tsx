@@ -18,6 +18,7 @@ import {
   type IndexProvider,
   effectivenessIndex,
 } from "./effectivenessIndex";
+import { openModelPresetOfGroup } from "./providerGroups";
 import { subscriptionRows } from "./subscriptionRows";
 import { useUsageResetLedger } from "./usageResetLedgerState";
 
@@ -175,6 +176,7 @@ export function EffectivenessSummaryView({
               >
                 <ProviderInstanceIcon
                   driverKind={provider.driver}
+                  openModelPreset={openModelPresetOfGroup(provider.group)}
                   displayName={name}
                   acpRegistryIconUrl={provider.group.iconUrl ?? undefined}
                   showBadge={false}
@@ -184,7 +186,7 @@ export function EffectivenessSummaryView({
                 />
                 <div className="min-w-0">
                   <div className="truncate text-xs font-medium text-foreground">{name}</div>
-                  <div className="truncate text-2xs text-muted-foreground">
+                  <div className="text-2xs text-pretty text-muted-foreground">
                     {subline(provider, now)}
                   </div>
                 </div>

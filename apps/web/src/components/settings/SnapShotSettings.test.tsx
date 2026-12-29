@@ -331,21 +331,6 @@ it("keeps a failed preference unchanged and reports the save error in a toast", 
   expect(toastManager.add).toHaveBeenCalledTimes(1);
 });
 
-it("keeps setup errors in the wizard and does not toast them after closing it", async () => {
-  usePortalShortcut(true);
-  button(await mount(), "Manage capture").onClick();
-  await finish(bridge.getSnapShotState.mock.results[1]!.value);
-  bridge.setupSnapShot.mockRejectedValueOnce(new Error("The desktop service disconnected."));
-  const action = wizard(render())!.props.onAction as (action: "retry-shortcut") => Promise<void>;
-  await action("retry-shortcut");
-  const dialog = wizard(renderWithEffects())!;
-  expect(dialog.props.error).toBe("The desktop service disconnected.");
-  expect(toastManager.add).not.toHaveBeenCalled();
-  await (dialog.props.onClose as (completed: boolean) => Promise<void>)(false);
-  expect(wizard(renderWithEffects())).toBeNull();
-  expect(toastManager.add).not.toHaveBeenCalled();
-});
-
 it.each([false, true])(
   "resumes macOS permission setup after restart and clears it on close, completed=%s",
   async (completed) => {

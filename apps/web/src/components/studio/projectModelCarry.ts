@@ -40,6 +40,8 @@ export interface HeldProjectModelOptions {
   /** The selection the picker produced; the options apply only while it is still the saved one. */
   readonly after: ModelSelection;
   readonly options: ReadonlyArray<ProviderOptionSelection>;
+  /** The provider a held `fastMode` was chosen on; another provider's never turns it on. */
+  readonly fastFrom?: ProviderDriverKind | undefined;
 }
 
 export interface CarriedProjectModel {
@@ -115,6 +117,8 @@ export function carriedProjectModelSelection(input: {
 }): CarriedProjectModel {
   const { previous, instanceId, model, entries } = input;
   const planModeEnabled = input.planModeEnabled ?? true;
+  const driverOf = (id: ProviderInstanceId | undefined) =>
+    entries.find((entry) => entry.instanceId === id)?.driverKind;
   const previousDescriptors = previous
     ? descriptorsFor(entries, previous.instanceId, previous.model, planModeEnabled)
     : undefined;
@@ -129,15 +133,20 @@ export function carriedProjectModelSelection(input: {
     const selection = createModelSelection(instanceId, model);
     return { selection, note: null, held: { after: selection, options } };
   }
+  const fastFrom = current.some((option) => option.id === "fastMode")
+    ? driverOf(previous?.instanceId)
+    : input.held?.fastFrom;
   const carried = carryModelOptions({
     previous: options,
     previousDescriptors,
     nextDescriptors: descriptorsFor(entries, instanceId, model, planModeEnabled),
+    sameDriver: fastFrom === driverOf(instanceId),
+    nextDriver: driverOf(instanceId),
   });
   const selection = createModelSelection(instanceId, model, carried.options);
   return {
     selection,
     note: describeCarriedOptions(carried, modelName(entries, instanceId, model)),
-    held: { after: selection, options },
+    held: { after: selection, options, fastFrom },
   };
 }

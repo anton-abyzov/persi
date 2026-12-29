@@ -8,16 +8,19 @@ export const iphoneKo: PhraseCatalog = {
   "Ready to try": "사용해 볼 준비됨",
   "Needs Mac apps first": "먼저 Mac 앱 허용",
   "Open iPhone Mirroring": "iPhone 미러링 열기",
-  "Open iPhone Mirroring and enter your iPhone's passcode once.":
-    "iPhone 미러링을 열고 iPhone 암호를 한 번 입력하세요.",
+  "Open iPhone Mirroring. Apple may ask for your iPhone's passcode the first time. Persi never asks for it.":
+    "iPhone 미러링을 여세요. 처음에는 Apple이 iPhone 암호를 물을 수 있습니다. Persi는 암호를 묻지 않습니다.",
   "Allow Mac apps above.": "위에서 Mac 앱을 허용하세요.",
   "Ask an agent, and approve the access card for iPhone Mirroring the first time.":
     "에이전트에게 요청하고, 처음에는 iPhone 미러링 접근 카드를 승인하세요.",
   "Tried with": "사용해 본 예",
-  "Tell the agent where to stop. These examples do.":
-    "에이전트에게 어디서 멈출지 알려 주세요. 이 예들은 그렇게 합니다.",
+  "Walk through the App Store app on the phone and screenshot each screen.":
+    "휴대폰의 App Store 앱을 둘러보며 화면마다 스크린샷을 찍어 줘.",
+  'Tell the agent where to stop, for example "stop before Share and ask me".':
+    '에이전트에게 어디서 멈출지 알려 주세요. 예: "공유 전에 멈추고 나에게 물어봐".',
   "One Mac and one iPhone at a time.": "한 번에 Mac 한 대와 iPhone 한 대.",
-  "Not available in the EU.": "EU에서는 사용할 수 없습니다.",
+  "Apple does not offer iPhone Mirroring in the EU.":
+    "Apple은 EU에서 iPhone 미러링을 제공하지 않습니다.",
   "The iPhone's camera and microphone do not work while mirrored, Face ID included.":
     "미러링 중에는 iPhone의 카메라와 마이크를 쓸 수 없으며 Face ID도 마찬가지입니다.",
   "It pauses after a while with no activity, and stops when the iPhone is unlocked.":

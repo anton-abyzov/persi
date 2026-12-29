@@ -5,9 +5,11 @@ import {
   chatNavigationTarget,
   chatProjectPaneTarget,
   currentSidebarChatKey,
+  fullPageThreadEnvironment,
   isProjectOwnedChat,
   paneSelectionCorrection,
   parseProjectWorkspaceSearch,
+  projectWorkspaceSearch,
   projectKeyMoveSearch,
   projectPaneTargetForChat,
   projectPaneThread,
@@ -56,6 +58,19 @@ describe("projectPaneThread", () => {
     ];
     for (const id of ["native", "grandchild", "fork"])
       expect(projectPaneThread(threads, scope, id).kind).toBe("pane");
+  });
+  it("opens a thread named by id alone on the machine it was found on", () => {
+    const threads = [shell("remote", { environmentId: "laptop" })];
+    const open = (id: string, requested?: string) =>
+      fullPageThreadEnvironment(
+        projectPaneThread(threads, scope, id, requested),
+        requested,
+        scope.environmentId,
+      );
+    expect(open("remote")).toBe("laptop");
+    // The caller's own machine wins; a thread found nowhere opens on the checkout shown.
+    expect(open("remote", "desk")).toBe("desk");
+    expect(open("unlisted")).toBe("host");
   });
   it("leaves another project's thread, another environment's, and its subagents outside", () => {
     const threads = [
@@ -355,6 +370,7 @@ describe("chatProjectPaneTarget", () => {
         createdBy?: string;
         lineage?: unknown;
         forkedFrom?: unknown;
+        listing?: "project" | "chats";
       } = {},
     ) =>
       ({
@@ -426,6 +442,31 @@ describe("chatProjectPaneTarget", () => {
       ).toBe(false);
       // The coordinator itself is the project row, never a thread in its panel.
       expect(check(owned("project-coordinator:atlas", { createdBy: "agent" }))).toBe(false);
+    });
+    it("follows the person's choice over who started the thread", () => {
+      const moved = owned("moved", { createdBy: "user", listing: "project" });
+      expect(check(moved)).toBe(true);
+      expect(check(owned("kept", { createdBy: "agent", listing: "chats" }))).toBe(false);
+      // Its subagent goes where it goes.
+      const helper = (parent: string) =>
+        owned("helper", {
+          createdBy: "agent",
+          lineage: {
+            parentThreadId: parent,
+            relationshipToParent: "subagent",
+            rootThreadId: parent,
+          },
+        });
+      expect(check(helper("moved"), [moved])).toBe(true);
+      // Never hidden from Chats while the page shows another checkout.
+      expect(check(moved, [], { environmentId: "laptop", id: "atlas" })).toBe(false);
+      // A project without a coordinator lists it as well.
+      const laptop = owned("moved", {
+        environmentId: "laptop",
+        createdBy: "user",
+        listing: "project",
+      });
+      expect(check(laptop, [], { environmentId: "laptop", id: "atlas" })).toBe(true);
     });
   });
 });
@@ -824,4 +865,14 @@ describe("projectKeyMoveSearch", () => {
       increment: "0040-search",
     });
   });
+});
+
+it("preserves validated board filters through a thread or project key change", () => {
+  const filters = parseProjectWorkspaceSearch({ kind: "social-post", status: "needs-you" });
+  expect(projectKeyMoveSearch(filters)).toEqual(filters);
+  expect(projectWorkspaceSearch(null, null, null, filters)).toEqual({
+    kind: "social-post",
+    status: "needs-you",
+  });
+  expect(parseProjectWorkspaceSearch({ kind: "invalid", status: 42 })).toEqual({});
 });

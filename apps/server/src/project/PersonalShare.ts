@@ -1,6 +1,6 @@
 /**
- * "Use my Percy on this machine" (1448 D-12): the owner's switch that lets
- * this machine join the one personal assistant of its SpecWithCode Connect
+ * "Use my Persi on this machine" (1448 D-12): the owner's switch that lets
+ * this machine join the one personal assistant of its Persi
  * account, what the machine knows about that link, and undo.
  *
  * The switch is the server setting `personalAssistantShared`. Only this
@@ -32,8 +32,12 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 
+import { currentCliName } from "../cli/cliName.ts";
 import * as CloudLink from "../cloud/CloudLink.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as FleetTargets from "../fleet/FleetTargets.ts";
@@ -42,16 +46,18 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import { personalLinkIdForAccount } from "./personalLinkId.ts";
 import * as PersonalLinkService from "./PersonalLinkService.ts";
+import { type PersonalRemovalNote, personalRemovalNotes } from "./personalRemovalNotes.ts";
 import * as PersonalRestorePoint from "./personalRestorePoint.ts";
+import { PersonalContinuation, type OwnerCheck } from "./personalContinuationAccess.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 /** Said when the switch is turned on on a machine that is not linked to Connect. */
-export const PERSONAL_SHARE_NOT_CONNECTED_MESSAGE =
-  "This machine is not linked to SpecWithCode Connect, so it cannot use your Percy. Link it in Settings > Machines > SpecWithCode Connect (or run `specwithcode connect` in a terminal), then turn Percy on.";
+export const personalShareNotConnectedMessage = () =>
+  `This machine is not linked to Persi, so it cannot use your Persi. Link it in Settings > Machines > Persi remote access (or run \`${currentCliName()} connect\` in a terminal), then turn Persi on.`;
 
 /** Said when the switch is turned on while Settings keeps the assistant off. */
 export const PERSONAL_SHARE_ASSISTANT_OFF_MESSAGE =
-  "The personal assistant is turned off on this machine. Turn it on in Settings > General, then turn Percy on.";
+  "The personal assistant is turned off on this machine. Turn it on in Settings > Persi, then turn Persi on.";
 
 /** What the reconciler last learned about one other machine. */
 export interface PersonalSharePeerState {
@@ -81,7 +87,7 @@ export class PersonalSharePeers extends Context.Service<
 export class PersonalShare extends Context.Service<
   PersonalShare,
   {
-    /** This machine's part in the account's Percy; reads only. */
+    /** This machine's part in the account's Persi; reads only. */
     readonly status: Effect.Effect<PersonalShareStatus, PersonalLinkError>;
     /**
      * Turns the switch on or off. On needs a Connect link and the assistant
@@ -92,7 +98,13 @@ export class PersonalShare extends Context.Service<
     readonly setShared: (
       input: PersonalLinkSetSharedInput,
     ) => Effect.Effect<PersonalShareStatus, PersonalLinkError>;
-    /** Puts this machine's Percy back to a restore point (D-16). */
+    /**
+     * Takes the machines the owner removed from this one out of its Persi (1448 AC-07):
+     * the confirmed list, then the link. Repeats what an earlier try left; does nothing
+     * when no removal waits.
+     */
+    readonly forgetRemoved: Effect.Effect<void, PersonalLinkError>;
+    /** Puts this machine's Persi back to a restore point (D-16). */
     readonly undo: (
       input: PersonalLinkUndoInput,
     ) => Effect.Effect<PersonalShareStatus, PersonalLinkError>;
@@ -100,7 +112,7 @@ export class PersonalShare extends Context.Service<
 >()("specweave-studio/project/PersonalShare") {}
 
 const NO_RESTORE_POINT_MESSAGE =
-  "This machine has no saved copy of Percy to go back to. Nothing was changed.";
+  "This machine has no saved copy of Persi to go back to. Nothing was changed.";
 
 /** How many older copies a refused undo names. */
 const OLDER_COPIES_NAMED = 3;
@@ -115,8 +127,10 @@ export const noSeriesPointMessage = (older: ReadonlyArray<{ readonly id: string 
     .map((point) => point.id)
     .join(", ");
   const more =
-    older.length > OLDER_COPIES_NAMED ? ", and more that `specwithcode percy status` lists" : "";
-  return `This machine has no copy of Percy saved before its current link, so nothing was changed. Older copies are on this machine: ${named}${more}. Run \`specwithcode percy undo --restore-point <id>\` to go back to one of them.`;
+    older.length > OLDER_COPIES_NAMED
+      ? `, and more that \`${currentCliName()} percy status\` lists`
+      : "";
+  return `This machine has no copy of Persi saved before its current link, so nothing was changed. Older copies are on this machine: ${named}${more}. Run \`${currentCliName()} percy undo --restore-point <id>\` to go back to one of them.`;
 };
 
 const refuse = (code: PersonalLinkError["code"], message: string, detail?: string) =>
@@ -169,6 +183,7 @@ const make = Effect.gen(function* () {
   // One change at a time, and the engine's lock: two windows turning the switch never
   // interleave, and the switch never goes off while a join writes the link (1448 D-12).
   const changes = peers.changing;
+  const removals = yield* personalRemovalNotes;
 
   const readSettings = settings.getSettings.pipe(
     Effect.mapError((cause) =>
@@ -273,12 +288,12 @@ const make = Effect.gen(function* () {
     if (sameShared(current, next)) return Effect.void;
     const write = settings.setPersonalAssistantShared;
     if (write === undefined)
-      return Effect.fail(refuse("storage_failed", "This server cannot store the Percy switch."));
+      return Effect.fail(refuse("storage_failed", "This server cannot store the Persi switch."));
     return write(next).pipe(
       Effect.mapError((cause) =>
         refuse(
           "storage_failed",
-          "Could not save the Percy switch on this machine.",
+          "Could not save the Persi switch on this machine.",
           cause.message.slice(0, 500),
         ),
       ),
@@ -315,9 +330,48 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const notesFailed = (cause: { readonly message: string }) =>
+    refuse("storage_failed", cause.message);
+
+  /** One removed machine out of the confirmed list and the link; then its note is done. */
+  const forgetOne = (note: PersonalRemovalNote) =>
+    Effect.gen(function* () {
+      const { environmentId } = note;
+      const shared = (yield* readSettings).personalAssistantShared;
+      yield* store(shared, {
+        ...shared,
+        machines: shared.machines.filter((id) => id !== environmentId),
+      });
+      const assistant = yield* readAssistant;
+      const members = assistant?.workspaceSettings?.logicalProject?.members ?? [];
+      if (
+        assistant !== undefined &&
+        members.length > 1 &&
+        members.some((member) => member.environmentId === environmentId)
+      )
+        yield* link.leave({ projectId: assistant.id, removeEnvironmentId: environmentId });
+      yield* removals.settle(note).pipe(Effect.mapError(notesFailed));
+    });
+
+  /** The waiting removals, each on its own: one that fails never holds back another. */
+  const forgetWaiting = Effect.gen(function* () {
+    const notes = yield* removals.all.pipe(Effect.mapError(notesFailed));
+    let failure: PersonalLinkError | undefined;
+    for (const note of notes) {
+      if (!note.waiting) continue;
+      const done = yield* forgetOne(note).pipe(Effect.result);
+      if (Result.isFailure(done)) failure ??= done.failure;
+    }
+    if (failure !== undefined) return yield* failure;
+  });
+  const forgetRemoved: PersonalShare["Service"]["forgetRemoved"] = changes(forgetWaiting);
+
   const setShared: PersonalShare["Service"]["setShared"] = (input) =>
     changes(
       Effect.gen(function* () {
+        // Older removals first, so none of them undoes a machine the owner confirms now.
+        yield* input.enabled ? forgetWaiting : Effect.ignore(forgetWaiting);
+        const removed = input.enabled ? yield* removals.all.pipe(Effect.mapError(notesFailed)) : [];
         const self = yield* environment.getEnvironmentId;
         const current = yield* readSettings;
         const stored = current.personalAssistantShared;
@@ -325,7 +379,7 @@ const make = Effect.gen(function* () {
         if (machines.length > PERSONAL_ASSISTANT_SHARED_MAX_MACHINES)
           return yield* refuse(
             "invalid",
-            `Percy can be shared with at most ${PERSONAL_ASSISTANT_SHARED_MAX_MACHINES} other machines.`,
+            `Persi can be shared with at most ${PERSONAL_ASSISTANT_SHARED_MAX_MACHINES} other machines.`,
           );
         const name = input.name ?? stored.name;
         // Turning the switch on is the owner's word: it clears an older removal of this machine.
@@ -344,11 +398,17 @@ const make = Effect.gen(function* () {
         if (input.enabled) {
           // Refused before anything is made or stored, so a refusal changes nothing.
           if ((yield* readCloudUserId) === null)
-            return yield* refuse("not_connected", PERSONAL_SHARE_NOT_CONNECTED_MESSAGE);
+            return yield* refuse("not_connected", personalShareNotConnectedMessage());
           if (!current.aideEnabled)
             return yield* refuse("assistant_off", PERSONAL_SHARE_ASSISTANT_OFF_MESSAGE);
           yield* ensureAssistant;
           yield* store(stored, next);
+          // Confirming a removed machine again is the owner's newer word: its removal ends,
+          // but only once that word is stored, and never one made meanwhile. A done removal
+          // took the machine off the stored list, so one listed there was confirmed since.
+          for (const note of removed)
+            if (!note.waiting && machines.includes(note.environmentId))
+              yield* removals.drop(note).pipe(Effect.mapError(notesFailed));
         } else {
           // Off first, so nothing links this seat again while it leaves.
           yield* store(stored, next);
@@ -359,7 +419,7 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * Puts this machine's Percy back to a saved copy (D-16): the one the
+   * Puts this machine's Persi back to a saved copy (D-16): the one the
    * current join series saved before it linked (`seriesPointOf`, the series
    * start the join uses), or the one named. Older copies are never picked by
    * themselves. The switch goes off first, so nothing links this seat again,
@@ -392,7 +452,7 @@ const make = Effect.gen(function* () {
           return yield* refuse(
             "no_restore_point",
             input.restorePointId !== undefined
-              ? "That saved copy of Percy is not on this machine. Nothing was changed."
+              ? "That saved copy of Persi is not on this machine. Nothing was changed."
               : points.length === 0
                 ? NO_RESTORE_POINT_MESSAGE
                 : noSeriesPointMessage(points),
@@ -413,18 +473,59 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  return PersonalShare.of({ status, setShared, undo });
+  return PersonalShare.of({ status, setShared, undo, forgetRemoved });
 });
 
 export const layer = Layer.effect(PersonalShare, make);
 
-export const layerRpcHandlers = WsPersonalShareRpcGroup.middleware(RpcInstrumentation).toLayer(
+/** How often a removal that could not finish is tried again. */
+const FORGET_REMOVED_EVERY = "1 minute";
+
+/**
+ * Finishes the removals this server did not make itself (the command line without a
+ * server) or could not finish, at start and every minute.
+ */
+export const layerForgetRemoved = Layer.effectDiscard(
   Effect.gen(function* () {
-    const service = yield* PersonalShare;
-    return {
-      [WS_METHODS.personalLinkSetShared]: (input) => service.setShared(input),
-      [WS_METHODS.personalLinkShareStatus]: () => service.status,
-      [WS_METHODS.personalLinkUndo]: (input) => service.undo(input),
-    };
+    const share = yield* PersonalShare;
+    yield* share.forgetRemoved.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("A removed machine is not out of Persi yet; it is tried again", {
+          cause,
+        }),
+      ),
+      Effect.repeat(Schedule.spaced(FORGET_REMOVED_EVERY)),
+      Effect.forkScoped,
+    );
   }),
 );
+
+export const layerRpcHandlers = (owner: OwnerCheck) =>
+  WsPersonalShareRpcGroup.middleware(RpcInstrumentation).toLayer(
+    Effect.gen(function* () {
+      const service = yield* PersonalShare;
+      // Servers exposing just the switch and status still answer those calls.
+      // A missing continuation service cannot grant permission or start a copy.
+      const available = yield* Effect.serviceOption(PersonalContinuation);
+      const unavailable = () =>
+        Effect.fail(
+          new PersonalLinkError({
+            code: "version_skew",
+            message: "Update Persi on both machines to continue this conversation.",
+          }),
+        );
+      const continuation = Option.getOrElse(available, () => ({
+        preview: unavailable,
+        prepare: unavailable,
+        send: unavailable,
+      }));
+      return {
+        [WS_METHODS.personalLinkPreviewContinuation]: (input) => continuation.preview(input, owner),
+        [WS_METHODS.personalLinkPrepareContinuation]: (input) => continuation.prepare(input, owner),
+        [WS_METHODS.personalLinkSendContinuation]: (input) => continuation.send(input, owner),
+        [WS_METHODS.personalLinkSetShared]: (input) => service.setShared(input),
+        [WS_METHODS.personalLinkShareStatus]: () => service.status,
+        [WS_METHODS.personalLinkUndo]: (input) => service.undo(input),
+      };
+    }),
+  );

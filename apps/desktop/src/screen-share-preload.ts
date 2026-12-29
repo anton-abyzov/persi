@@ -6,17 +6,26 @@ import { formatElapsed } from "./screenShare/screenShareWindows.logic.ts";
 
 // This preload belongs only to the screen sharing prompt and banner (1490).
 // No general desktop bridge is exposed: the page can say Deny, Allow once,
-// Always allow or Stop, and nothing else. Allowing still needs Touch ID or the
-// password, which the main process asks the system for.
+// Always allow (with Can unlock or without) or Stop, and nothing else. Allowing
+// still needs Touch ID or the password, which the main process asks the system for.
 window.addEventListener("DOMContentLoaded", () => {
-  const { window: kind, sid, expires, started } = document.body.dataset;
-  const on = (id: string, message: unknown) =>
+  const { window: kind, sid, expires, started, painted } = document.body.dataset;
+  const on = (id: string, message: () => unknown) =>
     document.getElementById(id)?.addEventListener("click", () => {
-      ipcRenderer.send(SCREEN_SHARE_WINDOW_CHANNEL, message);
+      ipcRenderer.send(SCREEN_SHARE_WINDOW_CHANNEL, message());
     });
   if (kind === "prompt" && sid !== undefined) {
+    // 1958: Can unlock is read when Always allow is clicked, not when the page opened, and only
+    // on the control prompt. An unticked or missing box sends no `unlock` at all.
+    const unlockTicked = () =>
+      document.body.dataset.kind === "control" &&
+      (document.getElementById("canUnlock") as HTMLInputElement | null)?.checked === true;
     for (const answer of ["deny", "once", "always"] as const)
-      on(answer, { window: "prompt", sid, answer });
+      on(answer, () =>
+        answer === "always" && unlockTicked()
+          ? { window: "prompt", sid, answer, unlock: true }
+          : { window: "prompt", sid, answer },
+      );
     const left = document.getElementById("left");
     const until = Number(expires);
     const tick = () => {
@@ -35,7 +44,11 @@ window.addEventListener("DOMContentLoaded", () => {
       stop.addEventListener("click", () => {
         ipcRenderer.send(SCREEN_SHARE_WINDOW_CHANNEL, { window: "banner", action: "stop" });
       });
-      ipcRenderer.send(SCREEN_SHARE_WINDOW_CHANNEL, { window: "banner", action: "ready" });
+      const ready = () =>
+        ipcRenderer.send(SCREEN_SHARE_WINDOW_CHANNEL, { window: "banner", action: "ready" });
+      // 2018, Linux: the second frame begins only after the first, with the banner, was painted.
+      if (painted === undefined) ready();
+      else requestAnimationFrame(() => requestAnimationFrame(ready));
     }
     const elapsed = document.getElementById("elapsed");
     const since = Number(started);

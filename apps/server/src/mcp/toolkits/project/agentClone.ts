@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off -- a clone is matched by its folder's identity on disk.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import {
   OrchestratorMcpFailure,
   SourceControlCloneRepositoryInput,
@@ -8,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { expandHomePath } from "../../../pathExpansion.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 
@@ -50,6 +55,67 @@ const resumeRefusal = (
 const seconds = (millis: number) => `${Math.round(millis / 1_000)} seconds`;
 
 /**
+ * The folders studio_project_clone cloned from a URL since the server started,
+ * so studio_project_create registers them, and any folder inside them,
+ * untrusted. A folder is known by its resolved path and by its identity on
+ * disk, so a relative, `~`, symlinked or differently cased name for it matches
+ * too. In memory only: a folder cloned before a restart is registered as any
+ * other folder is.
+ */
+const agentClones = new Set<string>();
+const AGENT_CLONES_KEPT = 1_000;
+// resolve drops trailing separators and resolves a relative path from the
+// server's folder, as WorkspacePaths does when the project is saved.
+const resolved = (path: string) => NodePath.resolve(expandHomePath(path.trim()));
+const identityKey = (path: string): string | undefined => {
+  try {
+    const found = NodeFS.statSync(path, { bigint: true });
+    return found.isDirectory() ? `folder:${found.dev}:${found.ino}` : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const folderKeys = (path: string) =>
+  [`path:${path}`, identityKey(path)].filter((key): key is string => key !== undefined);
+const realPath = (path: string): string | undefined => {
+  try {
+    return NodeFS.realpathSync.native(path);
+  } catch {
+    return undefined;
+  }
+};
+/** The folder and every folder above it, under the name given and its real name. */
+const enclosingFolders = (path: string): ReadonlyArray<string> => {
+  const folders = new Set<string>();
+  for (const start of [path, realPath(path)]) {
+    for (let folder = start; folder !== undefined;) {
+      folders.add(folder);
+      const parent = NodePath.dirname(folder);
+      folder = parent === folder ? undefined : parent;
+    }
+  }
+  return [...folders];
+};
+
+export const recordAgentClone = (path: string): void => {
+  for (const key of folderKeys(resolved(path))) {
+    agentClones.delete(key);
+    agentClones.add(key);
+  }
+  for (const oldest of agentClones) {
+    if (agentClones.size <= AGENT_CLONES_KEPT) break;
+    agentClones.delete(oldest);
+  }
+};
+
+/** Whether this folder is, or is inside, one studio_project_clone cloned from a URL. */
+export const isAgentClone = (path: string): boolean =>
+  agentClones.size > 0 &&
+  enclosingFolders(resolved(path)).some((folder) =>
+    folderKeys(folder).some((key) => agentClones.has(key)),
+  );
+
+/**
  * The clone behind studio_project_clone. It runs up to AGENT_CLONE_TIMEOUT_MS
  * and removes what a failed clone left in a destination that was missing or
  * empty before; with resumeExisting, a clean clone of the same repository
@@ -81,10 +147,12 @@ export const agentClone = Effect.fn("mcp.agentClone")(function* (input: AgentClo
     const refused = resumeRefusal(before, dirty);
     if (refused !== null || clone.remoteUrl === undefined)
       return yield* failure(refused ?? "Pass remoteUrl to use an earlier clone.");
+    recordAgentClone(before.path);
     return { cwd: before.path, remoteUrl: clone.remoteUrl, repository: null };
   }
   const started = yield* Clock.currentTimeMillis;
   return yield* repositories.cloneRepository(clone, { timeoutMs: AGENT_CLONE_TIMEOUT_MS }).pipe(
+    Effect.tap((cloned) => Effect.sync(() => recordAgentClone(cloned.cwd))),
     Effect.catch((error) =>
       Effect.gen(function* () {
         const elapsed = (yield* Clock.currentTimeMillis) - started;

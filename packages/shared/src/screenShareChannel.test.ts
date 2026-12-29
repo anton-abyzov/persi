@@ -707,4 +707,77 @@ describe("screen share records", () => {
     expect(() => fromBase64Url("not base64!")).toThrow();
     expect(toBase64Url(fromBase64Url("AQID"))).toBe("AQID");
   });
+
+  it("carries a signed takeover token inside the proof JWS and rejects tampering or bad shapes (2090)", async () => {
+    const mine = await device();
+    const machineKey = newScreenShareMachineKey();
+    const token = "AbCdEf0123456789_-xyz123";
+    const viewer = startScreenShareViewer({
+      mode: "view",
+      deviceJwk: mine.jwk,
+      knowsMachine: true,
+    });
+    const target = startScreenShareTarget({
+      hello: viewer.hello,
+      environmentId: ENV,
+      sessionId: SID,
+      attestedThumbprint: mine.thumbprint,
+      machineKey,
+    });
+    const answer = await answerScreenShareChallenge({
+      start: viewer,
+      challenge: target.challenge,
+      environmentId: ENV,
+      sessionId: SID,
+      pinnedMachineKey: machineKey.publicKey,
+      nowEpochSeconds: NOW,
+      takeOver: token,
+      sign: mine.sign,
+    });
+    const accepted = acceptScreenShareProof({
+      start: target,
+      proof: answer.proof,
+      environmentId: ENV,
+      sessionId: SID,
+      nowEpochSeconds: NOW,
+    });
+    expect(accepted.takeOver).toBe(token);
+
+    // Tampering with `to` in the JWS payload breaks the device signature.
+    const [header, payloadText, sig] = answer.proof.jws.split(".") as [string, string, string];
+    const parsed = JSON.parse(new TextDecoder().decode(fromBase64Url(payloadText))) as Record<
+      string,
+      unknown
+    >;
+    const tamperedPayload = toBase64Url(
+      new TextEncoder().encode(JSON.stringify({ ...parsed, to: "OtherToken0123456789_xyz" })),
+    );
+    expect(
+      await reason(() =>
+        acceptScreenShareProof({
+          start: target,
+          proof: { jws: `${header}.${tamperedPayload}.${sig}` },
+          environmentId: ENV,
+          sessionId: SID,
+          nowEpochSeconds: NOW,
+        }),
+      ),
+    ).toBe("device_signature");
+
+    // Malformed takeover tokens are rejected before signing.
+    expect(
+      await reason(() =>
+        answerScreenShareChallenge({
+          start: viewer,
+          challenge: target.challenge,
+          environmentId: ENV,
+          sessionId: SID,
+          pinnedMachineKey: machineKey.publicKey,
+          nowEpochSeconds: NOW,
+          takeOver: "too-short",
+          sign: mine.sign,
+        }),
+      ),
+    ).toBe("malformed");
+  });
 });

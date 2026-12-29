@@ -58,7 +58,8 @@ describe("starting a session", () => {
 
     const r = rig();
     await connect(r, device);
-    r.sessions.opened(SID2, ENV, (await makeDevice()).device);
+    const second = await connect(r, await makeDevice("Second laptop"), { sid: SID2 });
+    expect(second?.states).toEqual([{ phase: "ended", reason: "busy", busy: "asking" }]);
     expect(r.closes).toEqual([{ sid: SID2, reason: "busy" }]);
     expect(r.prompts).toHaveLength(1);
   });
@@ -579,6 +580,23 @@ describe("a live session", () => {
     expect(r.closes).toEqual([{ sid: SID, reason: "time_limit" }]);
   }, 60_000);
 
+  it("tells the time left as a duration, by the device's session or the 2 hours, whichever is first", async () => {
+    const r = rig();
+    const device = await makeDevice();
+    const hour = 60 * 60_000;
+    const viewer = await live(r, device, { sessionLeftMs: hour });
+    const left = () => (viewer.states.at(-1) as { endsInMs?: number }).endsInMs;
+    expect(left()).toBe(hour - (r.now() - START));
+    // A later update counts from its own time, not from the first one's.
+    await r.advance(60_000);
+    await viewer.tell(SCREEN_SHARE_RECORD.showDisplay, { displayId: "2" });
+    expect(left()).toBe(hour - (r.now() - START));
+
+    const long = rig();
+    const other = await live(long, await makeDevice(), { sessionLeftMs: 24 * hour });
+    expect(other.states.at(-1)).toMatchObject({ endsInMs: SCREEN_SHARE_SESSION_MAX_MS });
+  });
+
   it("records each attempt with how it was allowed, when, why it ended, and never a frame", async () => {
     const r = rig();
     const device = await makeDevice();
@@ -634,14 +652,6 @@ describe("what was sealed as the session ended", () => {
     expect(r.store.audit.at(-1)).toMatchObject({ reason: "stopped_at_machine", frames: 1 });
     expect(r.sent.length).toBe(before);
     expect(r.closes.at(-1)).toEqual({ sid: SID, reason: "stopped_at_machine" });
-  });
-
-  it("with nothing held back, the last word is sealed and says why", async () => {
-    const r = rig();
-    const viewer = await live(r, await makeDevice());
-    r.sessions.stop();
-    await viewer.drain();
-    expect(viewer.states.at(-1)).toEqual({ phase: "ended", reason: "stopped_at_machine" });
   });
 });
 
@@ -1010,5 +1020,19 @@ describe("version skew with slice 1 (1519)", () => {
     expect(r.closes).toEqual([]);
     await viewer.tell(SCREEN_SHARE_RECORD.viewport, { width: 1.5, height: 800, picture: "auto" });
     expect(r.closes).toEqual([{ sid: SID, reason: "protocol_error" }]);
+  });
+
+  it("lists the relay's own end reason, and a plain close as the viewer leaving (1490 AC-12)", async () => {
+    const removed = rig();
+    await live(removed, await makeDevice());
+    removed.sessions.closed(SID, "device_removed");
+    await settle(removed);
+    expect(removed.store.audit.at(-1)).toMatchObject({ id: SID, reason: "device_removed" });
+
+    const left = rig();
+    await live(left, await makeDevice());
+    left.sessions.closed(SID);
+    await settle(left);
+    expect(left.store.audit.at(-1)).toMatchObject({ id: SID, reason: "viewer_ended" });
   });
 });

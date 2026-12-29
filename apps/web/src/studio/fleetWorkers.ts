@@ -11,6 +11,7 @@ import type {
   StudioFleetWorkers,
 } from "@specweave-studio/contracts/studioFleet";
 import { runtimeModeConfig, runtimeModeOptions } from "../components/chat/runtimeModeConfig";
+import { englishPhrase, type TranslatePhrase } from "../i18n";
 
 /** The same names the composer's permission picker uses. */
 export const FLEET_WORKER_ACCESS_CHOICES: ReadonlyArray<{
@@ -55,33 +56,43 @@ export const accessLabel = (access: StudioFleetWorkerAccess | null) =>
   access === null ? "Auto" : runtimeModeConfig[access].label;
 
 const PROBLEMS: Record<NonNullable<StudioFleetWorkers["problem"]>, string> = {
-  unsupported: "That machine's SpecWithCode is too old to run workers for another machine.",
+  unsupported: "That machine's Persi is too old to run workers for another machine.",
   route_mismatch: "That machine answers on a different address than configured here.",
   pairing_unavailable:
-    "This machine's key there cannot make a code. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.",
+    "This machine's key there does not work any more, so it cannot renew by itself. On that machine, open Settings > Machines and choose Allow… on this machine's card.",
   pairing_code_rejected:
-    "That machine did not accept the code. A code from Create link does not work here. On that machine, open Settings > Machines > Let another of your machines run work here and choose this machine.",
+    "That machine did not accept the code. A code works once, for a few minutes, and only for this machine. Without a code: on that machine, open Settings > Machines and choose Allow… on this machine's card.",
   unreachable: "That machine could not be reached.",
-  identity_mismatch: "A different SpecWithCode answers at that machine's address.",
+  identity_mismatch: "A different Persi answers at that machine's address.",
 };
 
 /** The sentence for a refused mint's reason, such as an unreachable machine. */
 export const fleetWorkersProblemText = (problem: NonNullable<StudioFleetWorkers["problem"]>) =>
   PROBLEMS[problem];
 
+/** The problems where that machine itself answered no. The others never got that far. */
+const REFUSED_THERE: ReadonlySet<StudioFleetWorkers["problem"]> = new Set([
+  "pairing_unavailable",
+  "pairing_code_rejected",
+]);
+
 /**
  * Why Allow did not take, from the status the server answered with: it answers
  * a refused mint with the old status, so without this the press looks ignored.
+ * Only a machine that answered no is said to have refused.
  */
 export function fleetWorkersAllowFailure(
   workers: StudioFleetWorkers,
   label: string,
+  tx: TranslatePhrase = englishPhrase,
 ): string | null {
   // A refused mint keeps the old grant's status beside its problem: that is no success.
   if ((workers.status === "allowed" || workers.status === "expiring") && workers.problem === null)
     return null;
-  const why = workers.problem ? PROBLEMS[workers.problem] : null;
-  return `${label} did not allow workers from this machine.${why ? ` ${why}` : " Refresh, then retry."}`;
+  const what = REFUSED_THERE.has(workers.problem)
+    ? tx("{machine} did not allow workers from this machine.", { machine: label })
+    : tx("Could not change access on {machine}.", { machine: label });
+  return `${what} ${tx(workers.problem ? PROBLEMS[workers.problem] : "Refresh, then retry.")}`;
 }
 
 export interface FleetWorkersView {
@@ -90,7 +101,10 @@ export interface FleetWorkersView {
   /** Why the last attempt did not finish, when it did not. */
   readonly problem: string | null;
   readonly action: "allow" | "stop";
-  /** Allowing needs a pairing code made on that machine. */
+  /**
+   * This machine cannot allow itself there: only that machine can, or a code from its
+   * terminal. Never a reason to turn a button off.
+   */
   readonly codeNeeded: boolean;
   /**
    * An allowed grant's access can be changed by allowing again; that needs a
@@ -122,7 +136,11 @@ export function fleetWorkersView(
     case "allowed":
     case "expiring": {
       const until = workers.expiresAt ? ` until ${formatDate(workers.expiresAt)}` : "";
-      const renewal = workers.renewable ? "Renews on its own." : "Allow again before it lapses.";
+      const renewal = !workers.renewable
+        ? "Allow again before it lapses."
+        : workers.status === "expiring"
+          ? "Automatic renewal failed. Persi will retry."
+          : "Renews on its own.";
       return {
         summary: `${workers.status === "expiring" ? "Expiring" : "Allowed"}: ${accessLabel(workers.access)}${until}. ${renewal}`,
         problem,

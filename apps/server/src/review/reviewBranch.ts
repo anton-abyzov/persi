@@ -16,7 +16,9 @@ import * as NodeFSP from "node:fs/promises";
 import { reviewRepoKey } from "@specweave-studio/shared/reviewPolicy";
 
 import { nodePath as NodePath } from "../nodePath.ts";
+import { checkedOutCommit } from "../project/IncrementCopies.ts";
 import { repositoryInspectionEnv } from "../project/ProjectRepositoryInspection.ts";
+import { checkoutCommonDir } from "../project/registeredCheckout.ts";
 import {
   type IncrementReviewRounds,
   readIncrementRepos,
@@ -62,6 +64,12 @@ export interface ReviewedHead {
   readonly repo: string | null;
   readonly verdict: "ship" | "fix first" | null;
   readonly reportPath: string;
+  /** Who reviewed, and whose work the record says it read: what tells a review by another family. */
+  readonly family: string;
+  readonly model: string | null;
+  readonly author: string | null;
+  readonly depth?: string | null;
+  readonly highFinding?: boolean;
 }
 
 export interface BranchReviewRounds extends IncrementReviewRounds {
@@ -73,6 +81,13 @@ export interface BranchReviewRounds extends IncrementReviewRounds {
    * recorded review: the newest such record. Another round would read nothing new.
    */
   readonly headReviewed: ReviewedHead | null;
+  /**
+   * Every recorded review of each repository's commit under review, one list
+   * per repository, newest first. Null when a repository under review could
+   * not be read. `headReviewed` names one record; a rule about who reviewed
+   * (another model family) must hold for every repository, so it reads these.
+   */
+  readonly headRecords: ReadonlyArray<ReadonlyArray<ReviewedHead>> | null;
 }
 
 /** Whether two commit ids name one commit; a record may hold a short id. */
@@ -96,6 +111,66 @@ async function isCheckoutRoot(git: ReviewGit, dir: string): Promise<boolean> {
   return asked !== null && asked === found;
 }
 
+const reviewedHead = (
+  record: Awaited<ReturnType<typeof readIncrementReviewRecords>>[number],
+): ReviewedHead => ({
+  head: record.head,
+  repo: record.repo,
+  verdict: record.verdict,
+  reportPath: record.path,
+  family: record.family,
+  model: record.model,
+  author: record.author,
+  depth: record.depth ?? null,
+  highFinding: record.highFinding,
+});
+
+/**
+ * The commit checked out in `dir` (links resolved), or null when `dir` is not
+ * the top of its own checkout. Read from Git's files, since the Board asks for
+ * every card about to close on every read; Git answers where the files do not
+ * (a submodule, reftable).
+ */
+async function checkoutTip(dir: string): Promise<string | null> {
+  const common = await checkoutCommonDir(dir);
+  const filed = common === null ? null : await checkedOutCommit(dir, common);
+  if (filed !== null) return filed;
+  const head = await runGit(dir, ["rev-parse", "--show-toplevel", "HEAD"]);
+  const [top, tip] = head.stdout.split("\n");
+  return head.code === 0 && top && tip && (await realpath(top)) === dir ? tip : null;
+}
+
+/** Board reads need only HEAD, never history or a diff. Only inspect task
+ * repositories within the checkout, never paths supplied by report headers. */
+export async function boardReviewHeads(
+  specPath: string,
+  root: string,
+  alsoFrom: ReadonlyArray<string>,
+) {
+  const [records, repos, base] = await Promise.all([
+    readIncrementReviewRecords(specPath, alsoFrom),
+    readIncrementRepos(specPath),
+    realpath(root),
+  ]);
+  if (!base) return null;
+  const result: ReviewedHead[][] = [];
+  for (const repo of repos.length ? repos : ["."]) {
+    const dir = await realpath(NodePath.resolve(root, repo));
+    if (!dir || (dir !== base && !dir.startsWith(base + NodePath.sep))) return null;
+    const tip = await checkoutTip(dir);
+    if (tip === null) return null;
+    result.push(
+      records
+        .filter(
+          (record) =>
+            reviewRepoKey(record.repo) === reviewRepoKey(repo) && sameCommit(record.head, tip),
+        )
+        .map(reviewedHead),
+    );
+  }
+  return result;
+}
+
 /** The commit a branch left the default branch at, or null. */
 async function branchBase(git: ReviewGit, cwd: string, tip: string): Promise<string | null> {
   const origin = await git(cwd, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
@@ -116,6 +191,7 @@ export async function readBranchReviewRounds(input: {
   readonly specPath: string;
   /** The checkout the work is in: the thread's worktree, else the project folder. */
   readonly root: string;
+  readonly projectRoot?: string | null | undefined;
   /**
    * The branch the work is on. A project folder shared by several threads may
    * have another branch checked out, so the thread's branch is read where a
@@ -127,7 +203,15 @@ export async function readBranchReviewRounds(input: {
   readonly git?: ReviewGit | undefined;
 }): Promise<BranchReviewRounds> {
   const git = input.git ?? runGit;
-  const records = await readIncrementReviewRecords(input.specPath);
+  const folder = NodePath.dirname(input.specPath);
+  const id = NodePath.basename(folder);
+  const siblings = new Set<string>();
+  for (const root of [input.root, input.projectRoot]) {
+    if (!root) continue;
+    const other = NodePath.resolve(root, ".specweave", "increments", id);
+    if (other !== NodePath.resolve(folder)) siblings.add(other);
+  }
+  const records = await readIncrementReviewRecords(input.specPath, [...siblings]);
   const repos = input.repos ?? (await readIncrementRepos(input.specPath));
   const named = [...new Set(repos.map(reviewRepoKey))];
   const recorded = [...new Set(records.map((record) => reviewRepoKey(record.repo)))];
@@ -200,6 +284,17 @@ export async function readBranchReviewRounds(input: {
       ? matches.reduce((a, b) => (b!.atMs > a!.atMs ? b : a))!
       : null;
 
+  const headRecords =
+    underReview.length > 0 && underReview.length === wanted.length
+      ? underReview.map((repo) =>
+          onBranch
+            .filter(
+              (entry) => entry.repo === repo && sameCommit(entry.record.head, heads.get(repo)!),
+            )
+            .map((entry) => reviewedHead(entry.record)),
+        )
+      : null;
+
   const changed: string[] = [];
   // A repository under review whose change could not be read: what it holds is unknown.
   let unread = named.length > 0 && underReview.length < named.length;
@@ -222,14 +317,7 @@ export async function readBranchReviewRounds(input: {
     ...reviewRoundsOf(counted),
     tier,
     latestHasHighFinding: counted[0]?.highFinding ?? false,
-    headReviewed:
-      newest === null
-        ? null
-        : {
-            head: newest.head,
-            repo: newest.repo,
-            verdict: newest.verdict,
-            reportPath: newest.path,
-          },
+    headReviewed: newest === null ? null : reviewedHead(newest),
+    headRecords,
   };
 }

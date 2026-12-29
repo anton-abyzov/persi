@@ -1,0 +1,166 @@
+/* The winter scene (WinterScene.tsx). Only transform, translate and opacity move. */
+
+[data-winter-snow] {
+  --snow: #fff;
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none;
+}
+
+/* White snow is invisible on a light page, so it is drawn in ice blue there. */
+html:not(.dark) [data-winter-snow] {
+  --snow: #8fb0dc;
+}
+
+[data-winter-snow] > i {
+  position: absolute;
+  top: -16px;
+  width: var(--flake-size);
+  height: var(--flake-size);
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--snow) 35%, transparent 72%);
+  opacity: var(--flake-opacity);
+  animation:
+    winter-fall var(--flake-fall) linear var(--flake-delay) infinite,
+    winter-sway var(--flake-sway-time) ease-in-out var(--flake-delay) infinite alternate;
+}
+
+[data-winter-snow] > i[data-crystal] {
+  width: calc(var(--flake-size) * 1.25);
+  height: calc(var(--flake-size) * 1.25);
+  border-radius: 0;
+  background: var(--snow);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'%3E%3Cg transform='rotate(0 12 12)'%3E%3Cpath d='M12 12V1.500M12 5.500 9 3M12 5.500 15 3M12 8.500 10 7M12 8.500 14 7'/%3E%3C/g%3E%3Cg transform='rotate(60 12 12)'%3E%3Cpath d='M12 12V1.500M12 5.500 9 3M12 5.500 15 3M12 8.500 10 7M12 8.500 14 7'/%3E%3C/g%3E%3Cg transform='rotate(120 12 12)'%3E%3Cpath d='M12 12V1.500M12 5.500 9 3M12 5.500 15 3M12 8.500 10 7M12 8.500 14 7'/%3E%3C/g%3E%3Cg transform='rotate(180 12 12)'%3E%3Cpath d='M12 12V1.500M12 5.500 9 3M12 5.500 15 3M12 8.500 10 7M12 8.500 14 7'/%3E%3C/g%3E%3Cg transform='rotate(240 12 12)'%3E%3Cpath d='M12 12V1.500M12 5.500 9 3M12 5.500 15 3M12 8.500 10 7M12 8.500 14 7'/%3E%3C/g%3E%3Cg transform='rotate(300 12 12)'%3E%3Cpath d='M12 12V1.500M12 5.500 9 3M12 5.500 15 3M12 8.500 10 7M12 8.500 14 7'/%3E%3C/g%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+[data-winter-snow][data-paused] > i {
+  animation-play-state: paused;
+}
+
+@keyframes winter-fall {
+  to {
+    transform: translate3d(0, calc(100vh + 32px), 0) rotate(200deg);
+  }
+}
+
+@keyframes winter-sway {
+  to {
+    translate: var(--flake-sway) 0;
+  }
+}
+
+/* The pictures come from scripts/studio-mods/draw-settled-snow.mjs; the input's edge is 21px down. */
+[data-winter-trim] {
+  position: absolute;
+  inset: -21px 5px auto;
+  z-index: 11;
+  height: 32px;
+  overflow: hidden;
+  border-radius: 30px 30px var(--radius-xl) var(--radius-xl) / 24px 24px var(--radius-xl)
+    var(--radius-xl);
+  pointer-events: none;
+}
+
+/* The project page's input card is not positioned on its own. */
+.sws-composer-card:has(> [data-winter-trim]) {
+  position: relative;
+  z-index: 2;
+}
+
+/* What a person picks or removes at the top of that card stays above the settled snow. */
+.sws-composer-card:has(> [data-winter-trim]) > :is(.sws-attachments, .coordinator-slash-menu) {
+  position: relative;
+  z-index: 12;
+}
+
+[data-winter-hat] {
+  --hat-outline: #8fa6c8;
+  position: absolute;
+  top: -4px;
+  left: 13px;
+  width: 13px;
+  height: 11px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.dark [data-winter-hat] {
+  --hat-outline: transparent;
+}
+
+[data-winter-hat] > [data-part="cap"] {
+  fill: #d92d3a;
+}
+
+[data-winter-hat] > [data-part="fold"] {
+  fill: #a81c2b;
+}
+
+[data-winter-hat] > [data-part="fur"] {
+  fill: #fff;
+  stroke: var(--hat-outline);
+  stroke-width: 1.5px;
+}
+
+[data-winter-trim] > span {
+  position: absolute;
+  inset: 0;
+  background-repeat: repeat-x;
+}
+
+[data-winter-trim] > [data-winter-bank] {
+  background-image: url("./settled-snow-light.webp");
+  background-size: 720px 32px;
+}
+
+.dark [data-winter-trim] > [data-winter-bank] {
+  background-image: url("./settled-snow-dark.webp");
+}
+
+[data-winter-trim] > [data-winter-lights] {
+  inset: 9px 0 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 22'%3E%3Ccircle cx='20' cy='11' r='7' fill='%23ffb938' opacity='.22'/%3E%3Ccircle cx='20' cy='11' r='4.500' fill='%23ffb938' opacity='.35'/%3E%3Ccircle cx='20' cy='11' r='2.600' fill='%23ffb938'/%3E%3Ccircle cx='19.2' cy='10.2' r='.9' fill='%23fff' opacity='.85'/%3E%3Ccircle cx='80' cy='13' r='7' fill='%23f2545b' opacity='.22'/%3E%3Ccircle cx='80' cy='13' r='4.500' fill='%23f2545b' opacity='.35'/%3E%3Ccircle cx='80' cy='13' r='2.600' fill='%23f2545b'/%3E%3Ccircle cx='79.2' cy='12.2' r='.9' fill='%23fff' opacity='.85'/%3E%3Ccircle cx='140' cy='14' r='7' fill='%235aa9ff' opacity='.22'/%3E%3Ccircle cx='140' cy='14' r='4.500' fill='%235aa9ff' opacity='.35'/%3E%3Ccircle cx='140' cy='14' r='2.600' fill='%235aa9ff'/%3E%3Ccircle cx='139.2' cy='13.2' r='.9' fill='%23fff' opacity='.85'/%3E%3C/svg%3E");
+  background-size: 180px 22px;
+}
+
+/* Set by WinterScene.tsx while snow falls: lights hold still wherever the snow does. */
+[data-winter-moving] [data-winter-lights] {
+  animation: winter-twinkle 3.2s ease-in-out infinite alternate;
+}
+
+[data-winter-trim] > [data-winter-lights="b"] {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 22'%3E%3Ccircle cx='50' cy='13' r='7' fill='%2346c784' opacity='.22'/%3E%3Ccircle cx='50' cy='13' r='4.500' fill='%2346c784' opacity='.35'/%3E%3Ccircle cx='50' cy='13' r='2.600' fill='%2346c784'/%3E%3Ccircle cx='49.2' cy='12.2' r='.9' fill='%23fff' opacity='.85'/%3E%3Ccircle cx='110' cy='10' r='7' fill='%23ffb938' opacity='.22'/%3E%3Ccircle cx='110' cy='10' r='4.500' fill='%23ffb938' opacity='.35'/%3E%3Ccircle cx='110' cy='10' r='2.600' fill='%23ffb938'/%3E%3Ccircle cx='109.2' cy='9.2' r='.9' fill='%23fff' opacity='.85'/%3E%3Ccircle cx='170' cy='15' r='7' fill='%23f2545b' opacity='.22'/%3E%3Ccircle cx='170' cy='15' r='4.500' fill='%23f2545b' opacity='.35'/%3E%3Ccircle cx='170' cy='15' r='2.600' fill='%23f2545b'/%3E%3Ccircle cx='169.2' cy='14.2' r='.9' fill='%23fff' opacity='.85'/%3E%3C/svg%3E");
+}
+
+[data-winter-moving] [data-winter-lights="b"] {
+  animation-delay: -3.2s;
+}
+
+@keyframes winter-twinkle {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-winter-snow] {
+    display: none;
+  }
+  [data-winter-moving] [data-winter-lights] {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active), print {
+  [data-winter-snow],
+  [data-winter-trim] {
+    display: none;
+  }
+}

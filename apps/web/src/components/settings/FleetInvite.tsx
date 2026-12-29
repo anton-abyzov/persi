@@ -1,6 +1,9 @@
 import { renderRich } from "../../i18n/rich";
 import { useLocale, useTx } from "../../i18n";
-import { useEffect, useState } from "react";
+import { requestConfirmDialog } from "../../confirmDialog";
+import { beginMachineAction, useMachineAction, workKey, unconfirmed } from "./machineAction";
+import { managementPrompt } from "./machineAccessCopy";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { EnvironmentId } from "@specweave-studio/contracts";
@@ -13,6 +16,7 @@ import type {
 import {
   FleetInviteFailure,
   inviteStudioFleetMachine,
+  useMachineWorkGrants,
   readStudioFleetTailscale,
   revokeStudioFleetInvitation,
   signInStudioFleetTailscale,
@@ -38,7 +42,7 @@ import { Input } from "../ui/input";
 
 /**
  * The in-app `specwithcode fleet invite`: this machine publishes itself on its
- * own Tailscale name and/or names its SpecWithCode Connect address, and shows
+ * own Tailscale name and/or names its Persi address, and shows
  * one line to paste on the main machine. The line is a credential, so it
  * lives only in this component's state and is dropped as soon as the person
  * leaves.
@@ -74,9 +78,9 @@ export function fleetInviteProblemTitle(reason: FleetInviteReason): string {
     case "tailscale_sign_in_failed":
       return "Could not start signing in";
     case "connect_not_linked":
-      return "SpecWithCode Connect is not linked";
+      return "Persi is not linked";
     case "connect_unreachable":
-      return "SpecWithCode Connect is not answering";
+      return "Persi is not answering";
     case "coordinator_is_this_machine":
       return "That ID is this machine";
     case "permission":
@@ -98,10 +102,10 @@ export function fleetInviteAddresses(
     }
   };
   if (invitation.connectUrl)
-    return `Reached at ${host(invitation.url)} over Tailscale, or ${host(invitation.connectUrl)} over SpecWithCode Connect.`;
+    return `Reached at ${host(invitation.url)} over Tailscale, or ${host(invitation.connectUrl)} over Persi.`;
   return invitation.sessionId
     ? `Reached at ${host(invitation.url)} over Tailscale.`
-    : `Reached at ${host(invitation.url)} over SpecWithCode Connect.`;
+    : `Reached at ${host(invitation.url)} over Persi.`;
 }
 
 /** "valid for 365 days, until Oct 18, 2027" in the viewer's own date format. */
@@ -119,7 +123,8 @@ export interface FleetInviteController {
   readonly coordinatorEnvironmentId: string;
   readonly setCoordinatorEnvironmentId: (id: string) => void;
   readonly setName: (name: string) => void;
-  readonly pending: "create" | "revoke" | null;
+  readonly pending: "create" | "revoke" | "other" | null;
+  readonly slow?: boolean;
   readonly invitation: StudioFleetInviteResult | null;
   readonly revoked: boolean;
   readonly problem: FleetInviteProblemView | null;
@@ -130,35 +135,60 @@ export interface FleetInviteController {
 }
 
 /**
- * `connectAware`: the server reported a SpecWithCode Connect status, so it
+ * `connectAware`: the server reported a Persi status, so it
  * understands `via`. An older server rejects that field, and gets the
  * original Tailscale-only request instead.
  */
 export function useFleetInvite(
   environmentId: EnvironmentId | null,
   connectAware = false,
+  defaultName?: string | null,
+  mainMachines: ReadonlyArray<MainMachineOption> = [],
 ): FleetInviteController {
+  const tx = useTx();
+  const grants = useMachineWorkGrants(environmentId);
+  const generation = useRef(0);
   const [name, setName] = useState("");
   const [coordinatorEnvironmentId, setCoordinatorEnvironmentId] = useState("");
   const [pending, setPending] = useState<"create" | "revoke" | null>(null);
   const [invitation, setInvitation] = useState<StudioFleetInviteResult | null>(null);
   const [revoked, setRevoked] = useState(false);
   const [problem, setProblem] = useState<FleetInviteProblemView | null>(null);
+  const sender = coordinatorEnvironmentId.trim();
+  const key = workKey(sender, environmentId ?? "");
+  const active = useMachineAction(key);
   async function create() {
-    if (pending || !environmentId || !coordinatorEnvironmentId.trim()) return null;
+    if (pending || !environmentId || !sender || invitation) return null;
+    const operation = beginMachineAction(key, "invite");
+    if (!operation) return null;
+    const version = generation.current;
     setPending("create");
     setProblem(null);
     setRevoked(false);
     try {
+      const previous =
+        !grants.snapshot || grants.failed || grants.loading
+          ? null
+          : grants.snapshot.grants.find((grant) => grant.coordinatorEnvironmentId === sender);
+      const from =
+        mainMachines.find((machine) => machine.environmentId === sender)?.label ??
+        previous?.machineLabel ??
+        sender;
+      const to = defaultName?.trim() || tx("this machine");
+      const confirmed = await requestConfirmDialog(...managementPrompt(from, to, previous, tx));
+      if (confirmed !== true || version !== generation.current) return null;
+      operation.watch();
       const made = await inviteStudioFleetMachine(environmentId, {
         label: name,
         coordinatorEnvironmentId: EnvironmentId.make(coordinatorEnvironmentId.trim()),
-        // Tailscale, SpecWithCode Connect, or both: whatever works here.
+        // Tailscale, Persi, or both: whatever works here.
         ...(connectAware ? { via: "auto" as const } : {}),
       });
+      if (version !== generation.current) return null;
       setInvitation(made);
       return made;
     } catch (failure) {
+      if (version !== generation.current) return null;
       setProblem(
         failure instanceof FleetInviteFailure
           ? { reason: failure.reason, message: failure.message }
@@ -166,28 +196,37 @@ export function useFleetInvite(
       );
       return null;
     } finally {
+      operation.finish();
       setPending(null);
     }
   }
   async function revoke() {
     if (pending || !invitation) return;
+    const operation = beginMachineAction(key, "revoke-invite");
+    if (!operation) return;
+    const version = generation.current;
+    operation.watch();
     setPending("revoke");
     setProblem(null);
     try {
       await revokeStudioFleetInvitation(invitation);
+      if (version !== generation.current) return;
       setInvitation(null);
       setRevoked(true);
     } catch {
+      if (version !== generation.current) return;
       setProblem({
         reason: "unknown",
         message:
           "Could not revoke the line. Revoke Fleet management (fleet invite) under Authorized clients in Settings > Machines.",
       });
     } finally {
+      operation.finish();
       setPending(null);
     }
   }
   function reset() {
+    generation.current++;
     setInvitation(null);
     setRevoked(false);
     setProblem(null);
@@ -200,7 +239,8 @@ export function useFleetInvite(
     setName,
     coordinatorEnvironmentId,
     setCoordinatorEnvironmentId,
-    pending,
+    pending: pending ?? (active ? "other" : null),
+    slow: active?.slow === true,
     invitation,
     revoked,
     problem,
@@ -370,6 +410,7 @@ export function FleetInvitePanel({
     | "invitation"
     | "revoked"
     | "problem"
+    | "slow"
     | "create"
     | "revoke"
   >;
@@ -379,7 +420,7 @@ export function FleetInvitePanel({
   readonly copied: boolean;
   readonly onCopy: (code: string) => void;
   readonly createLabel?: string;
-  /** Neither Tailscale nor SpecWithCode Connect is ready here, so making the line would fail. */
+  /** Neither Tailscale nor Persi is ready here, so making the line would fail. */
   readonly blocked?: boolean;
   /** Other machines this app knows, offered before asking for an ID. */
   readonly mainMachines?: ReadonlyArray<MainMachineOption>;
@@ -389,13 +430,10 @@ export function FleetInvitePanel({
   const tx = useTx();
   const locale = useLocale();
   const { name, setName, pending, invitation, revoked, problem } = controller;
-  // A line made here lets the chosen machine start work on this one. On a
-  // machine that already starts work on others, that is often the wrong way round.
+  // If this machine already sends work, the user may need to make the line on the other one.
   const managed = fleetMachineNameList(managedMachines, locale, (count) =>
     tx("{count} more", { count }),
   );
-  // A machine with no name gets its own sentence: "this machine" changes form
-  // by position in most languages, so it cannot be dropped into the named one.
   const here = defaultName?.trim() ?? "";
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -403,15 +441,10 @@ export function FleetInvitePanel({
         <Alert variant="warning" role="status" aria-label={tx("Adding a machine to this one?")}>
           <AlertTitle>{tx("Adding a machine to this one?")}</AlertTitle>
           <AlertDescription>
-            {here === ""
-              ? tx(
-                  "Agents here already start work on {machines}. A line made here lets the machine you pick start work on this one. To add a new machine to this one instead, open SpecWithCode on the new machine, choose Join one of your machines there and paste its line here under Add a machine.",
-                  { machines: managed },
-                )
-              : tx(
-                  "Agents on {here} already start work on {machines}. A line made here lets the machine you pick start work on {here}. To add a new machine to {here} instead, open SpecWithCode on the new machine, choose Join one of your machines there and paste its line here under Add a machine.",
-                  { here, machines: managed },
-                )}
+            {tx(
+              "Agents here can already start work on {machines}. To manage a new machine from here, make the line on that machine and paste it here.",
+              { machines: managed },
+            )}
           </AlertDescription>
         </Alert>
       ) : null}
@@ -424,6 +457,15 @@ export function FleetInvitePanel({
       ) : null}
       {invitation ? (
         <>
+          <p role="status" className="text-xs">
+            {tx("This line lets {from} manage {to} once added. Keep it private.", {
+              from:
+                mainMachines.find(
+                  (item) => item.environmentId === controller.coordinatorEnvironmentId.trim(),
+                )?.label ?? controller.coordinatorEnvironmentId.trim(),
+              to: here || tx("this machine"),
+            })}
+          </p>
           <div className="flex min-w-0 gap-2">
             <Input
               readOnly
@@ -499,13 +541,20 @@ export function FleetInvitePanel({
             >
               {pending === "create"
                 ? tx("Making the line…")
-                : canManage
-                  ? createLabel
-                  : tx("Manage access required")}
+                : pending === "other"
+                  ? tx("Saving…")
+                  : canManage
+                    ? createLabel
+                    : tx("Manage access required")}
             </Button>
           </div>
         </>
       )}
+      {controller.slow ? (
+        <p role="alert" className="text-xs text-warning-foreground">
+          {unconfirmed()}
+        </p>
+      ) : null}
       {problem ? (
         <Alert variant="error" role="alert">
           <AlertTitle>{fleetInviteProblemTitle(problem.reason)}</AlertTitle>
@@ -704,7 +753,7 @@ export function useTailscaleReadiness(
     status,
     failed,
     ready,
-    // A line can carry this machine's SpecWithCode Connect address instead.
+    // A line can carry this machine's Persi address instead.
     blocksInvite: !ready && !(failed && status === null) && !status?.connect?.linked,
     signingIn,
     loginUrl,
@@ -733,7 +782,7 @@ export function TailscaleReadinessNotice({
   if (view.kind !== "checking" && readiness.status?.connect?.linked)
     return (
       <p role="status" className="text-xs text-muted-foreground">
-        {tx("Tailscale is off here, so the line uses SpecWithCode Connect.")}
+        {tx("Tailscale is off here, so the line uses Persi.")}
       </p>
     );
   if (view.kind === "checking")
@@ -811,7 +860,7 @@ export function TailscaleReadinessNotice({
 }
 
 /**
- * SpecWithCode Connect comes first: the line carries this machine's Connect
+ * Persi comes first: the line carries this machine's Connect
  * address, which the main machine reaches from anywhere. Nothing once Connect
  * is linked, or while a Tailscale fallback someone set up already works. A
  * build without Connect keeps the Tailscale guidance, its only way.
@@ -842,16 +891,16 @@ export function ConnectReadinessNotice({
   if (status === null)
     return failed ? null : (
       <p role="status" className="text-xs text-muted-foreground">
-        {tx("Checking SpecWithCode Connect…")}
+        {tx("Checking Persi…")}
       </p>
     );
   return (
-    <Alert variant="warning" role="status" aria-label={tx("Link SpecWithCode Connect first")}>
-      <AlertTitle>{tx("Link SpecWithCode Connect first")}</AlertTitle>
+    <Alert variant="warning" role="status" aria-label={tx("Link Persi first")}>
+      <AlertTitle>{tx("Link Persi first")}</AlertTitle>
       <AlertDescription>
         <span className="block">
           {tx(
-            "The line carries this machine’s SpecWithCode Connect address, so your main machine can reach it from anywhere. This updates on its own once Connect is linked here. Your main machine does not need to be signed in.",
+            "The line carries this machine’s Persi address, so your main machine can reach it from anywhere. This updates on its own once Connect is linked here. Your main machine does not need to be signed in.",
           )}
         </span>
         <ConnectNextStep canManage={canManage} />
@@ -862,7 +911,7 @@ export function ConnectReadinessNotice({
 
 /**
  * Beside Join one of your machines, once this machine's server reports its own
- * SpecWithCode Connect link: the line can be made now, with no sign-in in
+ * Persi link: the line can be made now, with no sign-in in
  * this window. The link is the server's, so a window that never signed in
  * (a paired browser) still sees it.
  */
@@ -876,7 +925,7 @@ export function ConnectLinkedNote({
   return (
     <p role="status" className="text-xs text-muted-foreground">
       {tx(
-        "SpecWithCode Connect is linked on this machine, so you can make the line now. No sign-in is needed in this window.",
+        "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.",
       )}
     </p>
   );
@@ -892,7 +941,7 @@ function ConnectNextStep({ canManage }: { readonly canManage: boolean }) {
   return (
     <span className="mt-2 flex flex-wrap items-center gap-2">
       <Button size="xs" variant="outline" disabled={!canManage} onClick={openAuthPrompt}>
-        {canManage ? tx("Sign in to SpecWithCode Connect") : tx("Manage access required")}
+        {canManage ? tx("Sign in to Persi") : tx("Manage access required")}
       </Button>
     </span>
   );
@@ -925,7 +974,7 @@ function ConnectLinkHere({ canManage }: { readonly canManage: boolean }) {
           ? tx("Manage access required")
           : pending
             ? tx("Linking…")
-            : tx("Turn on SpecWithCode Connect")}
+            : tx("Turn on Persi remote access")}
       </Button>
       <span>{tx("Signed in here. This links the machine without leaving this window.")}</span>
     </span>
@@ -956,7 +1005,6 @@ export function FleetInviteDialog({
   readonly managedMachines?: ReadonlyArray<string>;
 }) {
   const tx = useTx();
-  const controller = useFleetInvite(environmentId, readiness.status?.connect !== undefined);
   const { copyToClipboard, isCopied } = useCopyToClipboard<void>({ target: "invitation line" });
   const { environments } = useEnvironments();
   const machineName = useMachineNicknames();
@@ -972,6 +1020,12 @@ export function FleetInviteDialog({
       ? { ...option, label: `${option.label} (${option.environmentId.slice(0, 8)})` }
       : option,
   );
+  const controller = useFleetInvite(
+    environmentId,
+    readiness.status?.connect !== undefined,
+    defaultName,
+    mainMachines,
+  );
   return (
     <Dialog
       open={open}
@@ -985,7 +1039,7 @@ export function FleetInviteDialog({
           <DialogTitle>{tx("Join one of your machines")}</DialogTitle>
           <DialogDescription>
             {tx(
-              "Your main machine can then start work here. The line carries this machine’s SpecWithCode Connect address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.",
+              "A join line lets the chosen machine manage this one. Allow agent work separately.",
             )}
           </DialogDescription>
         </DialogHeader>

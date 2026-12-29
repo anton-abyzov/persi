@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
+import { currentCliName } from "./cliName.ts";
 import {
   HostProcessArguments,
   HostProcessExecutablePath,
@@ -42,6 +43,8 @@ it("formats package runner commands from their cache entry paths", () => {
       "/home/dev/.bun/install/cache/specweave-studio@0.0.31/dist/bin.mjs",
       "bunx specweave-studio serve",
     ],
+    ["/home/dev/.bun/install/cache/persi@1.3.45/bin.mjs", "bunx persi serve"],
+    ["/home/dev/.npm/_npx/abc123/node_modules/persi/bin.mjs", "npx persi serve"],
     [
       "/tmp/bunx-1000-specweave-studio@latest/node_modules/specweave-studio/dist/bin.mjs",
       "bunx specweave-studio serve",
@@ -63,10 +66,20 @@ it("treats stable installs as direct invocations", () => {
     "",
   ]) {
     assert.equal(
-      formatCliCommand({ subcommand: "serve", entryPath, version: "0.0.31" }),
-      "specweave-studio serve",
+      formatCliCommand({ subcommand: "serve", entryPath, version: "0.0.31", cli: "persi" }),
+      "persi serve",
     );
   }
+});
+
+it("suggests the npx package that is running, else the command's own name", () => {
+  const npx = (entryPath: string) =>
+    formatCliCommand({ subcommand: "serve", entryPath, version: "1.3.45", cli: "persi" });
+  assert.equal(npx("/home/dev/.npm/_npx/abc/node_modules/.bin/persi"), "npx persi serve");
+  assert.equal(
+    npx("/home/dev/.npm/_npx/abc/node_modules/specwithcode/bin.mjs"),
+    "npx specwithcode serve",
+  );
 });
 
 it("re-suggests the prerelease channel only for prerelease builds", () => {
@@ -85,34 +98,6 @@ it("re-suggests the prerelease channel only for prerelease builds", () => {
       expected,
     );
   }
-});
-
-it("formats serve suggestions to match the launching command", () => {
-  assert.equal(
-    formatCliCommand({
-      subcommand: "serve",
-      entryPath: "/home/dev/.npm/_npx/abc/node_modules/specweave-studio/dist/bin.mjs",
-      version: "0.0.31-nightly.20260729",
-    }),
-    "npx specweave-studio@nightly serve",
-  );
-  assert.equal(
-    formatCliCommand({
-      subcommand: "serve",
-      entryPath:
-        "/tmp/bunx-1000-specweave-studio@latest/node_modules/specweave-studio/dist/bin.mjs",
-      version: "0.0.31",
-    }),
-    "bunx specweave-studio serve",
-  );
-  assert.equal(
-    formatCliCommand({
-      subcommand: "serve",
-      entryPath: "/usr/local/lib/node_modules/specweave-studio/dist/bin.mjs",
-      version: "0.0.31-nightly.20260729",
-    }),
-    "specweave-studio serve",
-  );
 });
 
 it.effect("keeps a user-installed Node reachable when the command runs under sudo", () =>
@@ -134,7 +119,7 @@ it.effect("keeps a user-installed Node reachable when the command runs under sud
         "/home/dev/.local/node/bin/node",
         "/home/dev/.local/lib/node_modules/specweave-studio/dist/bin.mjs",
       ),
-    ).toBe('sudo env "PATH=$PATH" specweave-studio browser setup');
+    ).toBe(`sudo env "PATH=$PATH" ${currentCliName()} browser setup`);
   }),
 );
 

@@ -28,6 +28,8 @@ import {
   type HeavyCheckRecord,
   processStartTime,
   readHolder,
+  releaseHeavyCheckLock,
+  tryAcquireHeavyCheckLock,
 } from "./heavyCheckLock.ts";
 import { VERIFICATION_INSTALL_COMMAND_ENV } from "./verificationCopy.ts";
 
@@ -37,6 +39,12 @@ const THREAD_ENV = "SPECWEAVE_STUDIO_THREAD_ID";
 const runCli = (root: string, args: ReadonlyArray<string>, env: Record<string, string> = {}) => {
   const set: Record<string, string> = {
     [HEAVY_CHECK_DIR_ENV]: NodePath.join(root, "locks"),
+    // Keep receipts in the test's own folder: a run from a clean checkout would
+    // otherwise record its fake command in the machine's real receipt for HEAD.
+    [CHECKS_RECEIPT_DIR_ENV]: NodePath.join(root, "receipts"),
+    // The home decides what counts as a verification copy: this checkout may be one
+    // of the machine's own. Not the fixture's home, so --base-dir still has to be read.
+    STUDIO_HOME: NodePath.join(root, "studio-home"),
     [THREAD_ENV]: "thread-under-test",
     ...env,
   };
@@ -191,6 +199,116 @@ describe("specweave-studio checks", () => {
           );
         }),
       ),
+  );
+
+  it.effect("run takes a lane of its own and refuses a lane name it cannot use", () =>
+    withRoot((root) =>
+      Effect.gen(function* () {
+        // The default lane is held; a render does not wait for it.
+        holdGate(root);
+        const marker = NodePath.join(root, "rendered");
+        const code = yield* runCli(root, [
+          "checks",
+          "run",
+          "--lane",
+          "render",
+          "--wait-timeout",
+          "5s",
+          "--",
+          process.execPath,
+          "-e",
+          `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "")`,
+        ]);
+        assert.strictEqual(code, 0);
+        assert.isTrue(NodeFS.existsSync(marker));
+        const bad = yield* runCli(root, [
+          "checks",
+          "run",
+          "--lane",
+          "Not A Lane",
+          "--",
+          process.execPath,
+          "-e",
+          "",
+        ]);
+        assert.strictEqual(bad, CHECKS_EXIT_USAGE);
+        assert.include(
+          (yield* TestConsole.errorLines).join("\n"),
+          "--lane takes a short lowercase",
+        );
+      }),
+    ),
+  );
+
+  it.effect("run refuses another lane inside the verification copy", () =>
+    withRoot((root) =>
+      Effect.gen(function* () {
+        const fixture = fixtureRepository(root);
+        assert.strictEqual(
+          yield* runCli(
+            root,
+            ["checks", "copy", fixture.source, "--base-dir", fixture.home],
+            fixture.env,
+          ),
+          0,
+        );
+        const copy = String((yield* TestConsole.logLines)[0]);
+        const marker = NodePath.join(root, "rendered");
+        const previous = process.cwd();
+        process.chdir(copy);
+        const code = yield* runCli(
+          root,
+          [
+            "checks",
+            "run",
+            "--lane",
+            "render",
+            "--base-dir",
+            fixture.home,
+            "--",
+            process.execPath,
+            "-e",
+            `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "")`,
+          ],
+          fixture.env,
+        ).pipe(Effect.ensuring(Effect.sync(() => process.chdir(previous))));
+        assert.strictEqual(code, CHECKS_EXIT_USAGE);
+        assert.isFalse(NodeFS.existsSync(marker));
+        assert.include(
+          (yield* TestConsole.errorLines).join("\n"),
+          "cannot run inside the verification copy",
+        );
+      }),
+    ),
+  );
+
+  it.effect("status lists a lane that is held", () =>
+    withRoot((root) =>
+      Effect.gen(function* () {
+        const render = heavyCheckPaths(NodePath.join(root, "locks"), "render");
+        const record = tryAcquireHeavyCheckLock({
+          paths: render,
+          label: "shot 12",
+          command: ["blender", "-b"],
+        });
+        assert.isNotNull(record);
+        assert.strictEqual(yield* runCli(root, ["checks", "status"]), 0);
+        assert.strictEqual(yield* runCli(root, ["checks", "status", "--json"]), 0);
+        const lines = (yield* TestConsole.logLines).map(String);
+        assert.include(lines[0], "The heavy-check gate is free");
+        assert.include(lines[0], 'Lane render: held by shot 12 ("blender -b")');
+        const json = JSON.parse(lines[1]!) as {
+          holder: HeavyCheckRecord | null;
+          lanes: ReadonlyArray<{ lane: string; holder: HeavyCheckRecord | null }>;
+        };
+        assert.isNull(json.holder);
+        assert.deepStrictEqual(
+          json.lanes.map((entry) => [entry.lane, entry.holder?.id]),
+          [["render", record!.id]],
+        );
+        releaseHeavyCheckLock(render, record!.id);
+      }),
+    ),
   );
 
   it.effect("run refuses a wait timeout it cannot read", () =>
@@ -436,6 +554,100 @@ describe("specweave-studio checks", () => {
             env,
           });
           assert.isNull(skipped);
+        }),
+      ),
+  );
+
+  it.effect("recordChecksRunReceipt never writes a secret from the command line", () =>
+    withRoot((root) =>
+      Effect.sync(() => {
+        const fixture = fixtureRepository(root);
+        const receiptDir = NodePath.join(root, "receipts");
+        const token = `ghp_${"a1B2c3D4e5".repeat(4)}`;
+        const receiptPath = recordChecksRunReceipt({
+          cwd: fixture.source,
+          command: ["env", `GITHUB_TOKEN=${token}`, "pnpm", "test", "--api-key", "plain-secret"],
+          exitCode: 0,
+          env: { [CHECKS_RECEIPT_DIR_ENV]: receiptDir },
+        });
+        assert.isNotNull(receiptPath);
+        const text = NodeFS.readFileSync(receiptPath!, "utf8");
+        assert.notInclude(text, token);
+        assert.notInclude(text, "plain-secret");
+        const parsed = JSON.parse(text) as {
+          commands: ReadonlyArray<{ command: string; argv: ReadonlyArray<string> }>;
+        };
+        assert.deepStrictEqual(parsed.commands[0]?.argv, [
+          "env",
+          "GITHUB_TOKEN=[redacted]",
+          "pnpm",
+          "test",
+          "--api-key",
+          "[redacted]",
+        ]);
+        assert.strictEqual(
+          parsed.commands[0]?.command,
+          "env GITHUB_TOKEN=[redacted] pnpm test --api-key [redacted]",
+        );
+      }),
+    ),
+  );
+
+  it.effect(
+    "recordChecksRunReceipt redacts an older receipt and replaces its entry for the command",
+    () =>
+      withRoot((root) =>
+        Effect.sync(() => {
+          const fixture = fixtureRepository(root);
+          const receiptDir = NodePath.join(root, "receipts");
+          const env = { [CHECKS_RECEIPT_DIR_ENV]: receiptDir };
+          const head = git(fixture.source, "rev-parse", "HEAD");
+          const resolvedRoot = snapshotGitStateForReceipt(fixture.source)!.resolvedRoot;
+          const secretArgv = ["env", "DB_PASSWORD=old;secret", "pnpm", "test"];
+          const otherArgv = ["gh", "--token", "older-secret", "run"];
+          // Written before redaction existed: raw argv, and a failing run of the same command.
+          NodeFS.mkdirSync(receiptDir, { recursive: true });
+          const entry = (argv: ReadonlyArray<string>, exitCode: number) => ({
+            command: argv.join(" "),
+            argv,
+            runCwd: ".",
+            ok: exitCode === 0,
+            exitCode,
+            finishedAt: "2026-12-01T00:00:00.000Z",
+          });
+          NodeFS.writeFileSync(
+            NodePath.join(receiptDir, `${head}.json`),
+            JSON.stringify({
+              sha: head,
+              cwd: resolvedRoot,
+              ok: false,
+              exitCode: 1,
+              commands: [entry(secretArgv, 1), entry(otherArgv, 0)],
+              updatedAt: "2026-12-01T00:00:00.000Z",
+            }),
+          );
+
+          const receiptPath = recordChecksRunReceipt({
+            cwd: fixture.source,
+            command: secretArgv,
+            exitCode: 0,
+            env,
+          });
+          assert.isNotNull(receiptPath);
+          const text = NodeFS.readFileSync(receiptPath!, "utf8");
+          assert.notInclude(text, "secret");
+          const parsed = JSON.parse(text) as {
+            ok: boolean;
+            commands: ReadonlyArray<{ command: string; argv: ReadonlyArray<string>; ok: boolean }>;
+          };
+          assert.strictEqual(parsed.ok, true);
+          assert.deepStrictEqual(
+            parsed.commands.map((c) => ({ command: c.command, ok: c.ok })),
+            [
+              { command: "gh --token [redacted] run", ok: true },
+              { command: "env DB_PASSWORD=[redacted] pnpm test", ok: true },
+            ],
+          );
         }),
       ),
   );

@@ -1,7 +1,7 @@
 import type { ChatAttachment } from "@specweave-studio/contracts";
 import {
   composerDraftHasUserContent,
-  useComposerDraftStore,
+  settledComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type ComposerThreadTarget,
@@ -13,7 +13,8 @@ export function recoverQueuedMessageEdit(input: {
   readonly threadTarget: ComposerThreadTarget;
   readonly originalText: string;
 }): "kept" | "discarded" | "clean" {
-  const store = useComposerDraftStore.getState();
+  // The run leaves the queue on the server's word, maybe while the edit is being typed.
+  const store = settledComposerDraftStore();
   const draft = store.getComposerDraft(input.editTarget);
   const dirty =
     draft !== null &&

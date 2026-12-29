@@ -1,10 +1,10 @@
 /**
  * `specweave-studio fleet` - add your other machines over Tailscale or
- * SpecWithCode Connect.
+ * Persi.
  *
  * `fleet invite` runs on the machine to add: it publishes the running server
  * on that machine's own Tailscale name (Serve, never Funnel) and/or names its
- * SpecWithCode Connect address, and prints one line for the primary. A
+ * Persi address, and prints one line for the primary. A
  * Tailscale-only line holds a management token; a line with a Connect address
  * holds a one-time credential the primary redeems for a token bound to its
  * own fleet key. `fleet add <line>` runs on the primary machine and writes it
@@ -39,6 +39,11 @@ import { readFile } from "node:fs/promises";
 import { fleetProbeFetch, probeFleetList, renderFleetTable } from "../fleet/fleetListTable.ts";
 import { makeFleetLink } from "../fleet/fleetTransport.ts";
 import {
+  addFleetWorkFallback,
+  FleetWorkFallbackError,
+  removeFleetWorkFallbackOf,
+} from "../fleet/fleetWorkFallback.ts";
+import {
   StudioFleetDiskRoomFullRead,
   StudioFleetUpdateVersion,
 } from "@specweave-studio/contracts/studioFleet";
@@ -63,7 +68,7 @@ import {
   removeFleetMachineEverywhere,
   revokeWorkerAccessByLabel,
 } from "../studioFleetJoin.ts";
-import { invokedCliName } from "./cliName.ts";
+import { crossMachineCliName, currentCliName } from "./cliName.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { type FleetInviteVia, fleetInviteLabel } from "../studioFleetInvite.ts";
 import {
@@ -75,9 +80,6 @@ import {
   LiveServiceUnsupportedError,
 } from "./liveService.ts";
 import { type DiscoveredPairTarget, discoverPairTarget, makePairServerConfig } from "./pair.ts";
-
-/** The name the user typed, so printed commands can be pasted as they are. */
-const cliName = () => invokedCliName({ env: process.env.STUDIO_CLI_NAME, argv1: process.argv[1] });
 
 export class FleetCommandError extends Schema.TaggedError<FleetCommandError>()(
   "FleetCommandError",
@@ -91,7 +93,9 @@ export class FleetCommandError extends Schema.TaggedError<FleetCommandError>()(
 const fleetFailure = (error: unknown) =>
   new FleetCommandError({
     detail:
-      error instanceof FleetJoinError || error instanceof FleetError
+      error instanceof FleetJoinError ||
+      error instanceof FleetError ||
+      error instanceof FleetWorkFallbackError
         ? error.message
         : "The private machine list could not be changed.",
   });
@@ -139,7 +143,7 @@ export const inviteThroughRunningService = Effect.fn("cli.fleet.invite")(functio
 }) {
   if (input.servePort !== DEFAULT_TAILSCALE_SERVE_PORT) {
     return yield* new LiveServiceUnsupportedError({
-      reason: `The running SpecWithCode publishes invitations on the Tailscale HTTPS port it was started with; --tailscale-serve-port ${input.servePort} cannot be chosen here. Start it with that port (serve --tailscale-serve-port), or leave the option out.`,
+      reason: `The running Persi publishes invitations on the Tailscale HTTPS port it was started with; --tailscale-serve-port ${input.servePort} cannot be chosen here. Start it with that port (serve --tailscale-serve-port), or leave the option out.`,
     });
   }
   // The service issues invitations in whole days; a TTL that is not one is refused, not rounded.
@@ -191,13 +195,13 @@ const inviteCommand = Command.make("invite", {
   ),
   via: Flag.Literals("via", ["auto", "tailscale", "connect"]).pipe(
     Flag.withDescription(
-      "Which address the line carries: `tailscale`, `connect` (SpecWithCode Connect), or `auto` (both when both work). Default auto.",
+      "Which address the line carries: `tailscale`, `connect` (Persi), or `auto` (both when both work). Default auto.",
     ),
     Flag.withDefault("auto" as const),
   ),
 }).pipe(
   Command.withDescription(
-    "On a machine to add: publish this server on its Tailscale name or SpecWithCode Connect address and print a line for `fleet add` on your primary machine.",
+    "On a machine to add: publish this server on its Tailscale name or Persi address and print a line for `fleet add` on your primary machine.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -224,19 +228,19 @@ const inviteCommand = Command.make("invite", {
       const { code, url } = invitation;
       const label = fleetInviteLabel(Option.getOrUndefined(flags.label), descriptor.label);
       const where = invitation.connectUrl
-        ? `${url} (private to your tailnet) and ${invitation.connectUrl} (SpecWithCode Connect)`
+        ? `${url} (private to your tailnet) and ${invitation.connectUrl} (Persi)`
         : invitation.sessionId
           ? `${url} (private to your tailnet)`
-          : `${url} (SpecWithCode Connect)`;
+          : `${url} (Persi)`;
       const revoke = invitation.sessionId
-        ? `Revoke it with \`${cliName()} auth session revoke ${invitation.sessionId}\`.`
-        : `Use it within an hour, by ${invitation.redeemBy ?? "then"}; it works once, and anyone who sees it first can use it from the internet. Revoke it unused with \`${cliName()} auth pairing revoke ${invitation.pairingId ?? "<id>"}\`.`;
+        ? `Revoke it with \`${currentCliName()} auth session revoke ${invitation.sessionId}\`.`
+        : `Use it within an hour, by ${invitation.redeemBy ?? "then"}; it works once, and anyone who sees it first can use it from the internet. Revoke it unused with \`${currentCliName()} auth pairing revoke ${invitation.pairingId ?? "<id>"}\`.`;
       // A v2 line (no session id) needs a main machine from this release on.
       const compatibility = invitation.sessionId
         ? []
         : [
             "",
-            `Note: a main machine on an older SpecWithCode does not accept this line. Update it, or run \`${cliName()} fleet invite --via tailscale\` for a Tailscale-only line.`,
+            `Note: a main machine on an older Persi does not accept this line. Update it, or run \`${currentCliName()} fleet invite --via tailscale\` for a Tailscale-only line.`,
           ];
       yield* Console.log(
         [
@@ -244,7 +248,8 @@ const inviteCommand = Command.make("invite", {
           "",
           "On your primary machine, run:",
           "",
-          `  ${cliName()} fleet add ${code}`,
+          // Run on the primary machine, which may predate the persi name.
+          `  ${crossMachineCliName(currentCliName())} fleet add ${code}`,
           "",
           "or paste the line below into Settings > Machines > Add a machine there.",
           "",
@@ -278,7 +283,7 @@ const addCommand = Command.make("add", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const baseDir = yield* resolveFleetBaseDir(flags.baseDir);
-      // A line with a SpecWithCode Connect address is redeemed for this machine's id.
+      // A line with a Persi address is redeemed for this machine's id.
       const localEnvironmentId = yield* discoverPairTarget(
         Option.getOrUndefined(flags.baseDir),
       ).pipe(
@@ -311,6 +316,76 @@ const addCommand = Command.make("add", {
             : "Browsers add the new address on their own. Workers already allowed there carry over the next time a coordinator uses them.",
           "",
         ].join("\n"),
+      );
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  ),
+);
+
+const addAddressCommand = Command.make("add-address", {
+  baseDir: baseDirFlag,
+  check: Flag.Boolean("check").pipe(
+    Flag.withDescription("Check that the address can be saved, and change nothing."),
+    Flag.withDefault(false),
+  ),
+  machine: Argument.String("machine").pipe(
+    Argument.withDescription("The machine's id or name, as `fleet list` shows it."),
+  ),
+  address: Argument.String("address").pipe(
+    Argument.withDescription("Its Tailscale address, such as https://studio-mac.example.ts.net."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "On the primary machine: save a Tailscale address that agents here fall back to when a machine added over Persi does not answer there. Browsers and phones do not use it, and no access changes.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const baseDir = yield* resolveFleetBaseDir(flags.baseDir);
+      const added = yield* Effect.tryPromise({
+        try: () =>
+          addFleetWorkFallback({
+            baseDir,
+            machine: flags.machine,
+            address: flags.address,
+            check: flags.check,
+            link: makeFleetLink({ fetch: globalThis.fetch, baseDir }),
+          }),
+        catch: fleetFailure,
+      });
+      yield* Console.log(
+        [
+          `${added.tailscaleUrl} answers as ${added.label} (${added.environmentId}).`,
+          added.change === "checked"
+            ? "It can be saved. Nothing was changed."
+            : added.change === "unchanged"
+              ? "It was already saved. Nothing was changed."
+              : `Saved. Agents here use it when ${added.label} does not answer over Persi. Remove it with \`${currentCliName()} fleet remove-address ${added.id}\`.`,
+          "",
+        ].join("\n"),
+      );
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  ),
+);
+
+const removeAddressCommand = Command.make("remove-address", {
+  baseDir: baseDirFlag,
+  machine: Argument.String("machine").pipe(
+    Argument.withDescription("The machine's id or name, as `fleet list` shows it."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "On the primary machine: forget the address `add-address` saved. The machine and its access stay.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const baseDir = yield* resolveFleetBaseDir(flags.baseDir);
+      const { label, removed } = yield* Effect.tryPromise({
+        try: () => removeFleetWorkFallbackOf(baseDir, flags.machine),
+        catch: fleetFailure,
+      });
+      yield* Console.log(
+        removed
+          ? `Removed the Tailscale address saved for ${label}.\n`
+          : `No Tailscale address was saved for ${label}. Nothing was changed.\n`,
       );
     }).pipe(Effect.provide(FetchHttpClient.layer)),
   ),
@@ -356,7 +431,7 @@ const listCommand = Command.make("list", { baseDir: baseDirFlag }).pipe(
           return;
         }
         yield* Console.log(
-          `No other machines are configured. Run \`${cliName()} fleet invite --coordinator '<main-machine-environment-id>'\` on one. Replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine. This explicitly approves that machine to manage access here. Then \`fleet add\` here.\n`,
+          `No other machines are configured. Run \`${crossMachineCliName(currentCliName())} fleet invite --coordinator '<main-machine-environment-id>'\` on one. Replace <main-machine-environment-id> with the environment ID from Settings > Machines on your main machine. This explicitly approves that machine to manage access here. Then \`fleet add\` here.\n`,
         );
         return;
       }
@@ -422,6 +497,7 @@ const removeDirectly = (input: {
         stateDir: input.stateDir,
         machine: input.machine,
         fetcher: link,
+        leavePersi: true,
         revokeWorkerAccess: (target) =>
           revokeWorkerAccessByLabel(link, target, input.hubEnvironmentId),
         unlinkPhones: (target) =>
@@ -483,7 +559,8 @@ const removeCommand = Command.make("remove", {
           hubEnvironmentId,
         });
       }
-      yield* Console.log(`${fleetRemoveSummary(removed, cliName())}\n`);
+      // Its one command runs on the removed machine, which may predate the persi name.
+      yield* Console.log(`${fleetRemoveSummary(removed, crossMachineCliName(currentCliName()))}\n`);
       const sent = yield* Effect.promise(() => secretsSentTo(baseDir, removed.environmentId));
       if (sent.length > 0)
         yield* Console.log(
@@ -552,7 +629,7 @@ export function fleetUpdateActionOf(flags: {
 
 /** A human line for one `fleet update` outcome. */
 export function describeFleetUpdate(label: string, outcome: Record<string, unknown>): string {
-  const via = outcome.transport === "connect" ? "over SpecWithCode Connect" : "over Tailscale";
+  const via = outcome.transport === "connect" ? "over Persi" : "over Tailscale";
   if (outcome.result === undefined)
     return `${label} runs ${String(outcome.version ?? outcome.serverVersion)} (${String(outcome.method ?? "no update path")}, ${String(outcome.phase)}${outcome.message ? `: ${String(outcome.message)}` : ""}), reached ${via}.`;
   const request = outcome.request as { installRequest?: { version?: string } | null } | undefined;
@@ -609,7 +686,7 @@ const updateCommand = Command.make("update", {
     Flag.optional,
   ),
   connectOnly: Flag.Boolean("connect-only").pipe(
-    Flag.withDescription("Use only the SpecWithCode Connect address for this operation."),
+    Flag.withDescription("Use only the Persi address for this operation."),
     Flag.withDefault(false),
   ),
   json: Flag.Boolean("json").pipe(
@@ -620,7 +697,7 @@ const updateCommand = Command.make("update", {
   ),
 }).pipe(
   Command.withDescription(
-    "On the primary machine: ask another machine to install a release, over SpecWithCode Connect or Tailscale, with the management token saved for it.",
+    "On the primary machine: ask another machine to install a release, over Persi or Tailscale, with the management token saved for it.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -652,7 +729,7 @@ const updateCommand = Command.make("update", {
       if (coordinatorEnvironmentId === "")
         return yield* fail(
           "unauthorized",
-          "This machine's environment ID could not be read; start its SpecWithCode service, or pass --base-dir.",
+          "This machine's environment ID could not be read; start its Persi service, or pass --base-dir.",
         );
       // The copies this machine's service runs; an older target restarts on a normal request.
       const heartbeat = yield* Effect.promise(() =>
@@ -707,7 +784,7 @@ export function fleetDiskRoomAskOf(flags: {
 
 /** A human line for one `fleet room` report. */
 export function describeFleetDiskRoom(label: string, report: Record<string, unknown>): string {
-  const via = report.transport === "connect" ? "over SpecWithCode Connect" : "over Tailscale";
+  const via = report.transport === "connect" ? "over Persi" : "over Tailscale";
   const gib = (value: unknown) =>
     typeof value === "number" ? `${(value / 1024 ** 3).toFixed(1)} GiB` : "unknown";
   return `${label} ${report.ok === true ? "has room" : "is short of disk"} for ${String(report.version)}: ${gib(report.freeBytes)} free, ${gib(report.needBytes)} needed on ${String(report.volume ?? "its volume")}, reached ${via}.`;
@@ -729,7 +806,7 @@ const roomCommand = Command.make("room", {
     Flag.withDefault("none"),
   ),
   connectOnly: Flag.Boolean("connect-only").pipe(
-    Flag.withDescription("Use only the SpecWithCode Connect address for this operation."),
+    Flag.withDescription("Use only the Persi address for this operation."),
     Flag.withDefault(false),
   ),
   json: Flag.Boolean("json").pipe(
@@ -774,7 +851,7 @@ const roomCommand = Command.make("room", {
       if (coordinatorEnvironmentId === "")
         return yield* fail(
           "unauthorized",
-          `${target.label}: this machine's environment ID could not be read; start its SpecWithCode service, or pass --base-dir.`,
+          `${target.label}: this machine's environment ID could not be read; start its Persi service, or pass --base-dir.`,
         );
       const outcome = yield* Effect.tryPromise({
         try: () =>
@@ -862,7 +939,7 @@ export function describeFleetSkill(outcome: Record<string, unknown>): string {
   const label = String(outcome.label ?? outcome.machine);
   if (typeof outcome.error === "string")
     return `${label}: ${String(outcome.reason)}: ${outcome.error}`;
-  const via = outcome.transport === "connect" ? "over SpecWithCode Connect" : "over Tailscale";
+  const via = outcome.transport === "connect" ? "over Persi" : "over Tailscale";
   const pinned =
     typeof outcome.pinnedVersion === "string"
       ? `, pinned at ${outcome.pinnedVersion}`
@@ -910,7 +987,7 @@ const skillsCommand = Command.make("skills", {
   ),
 }).pipe(
   Command.withDescription(
-    "On the primary machine: install one skill version on another machine, or all of them, over SpecWithCode Connect or Tailscale, and read the version back from its lock.",
+    "On the primary machine: install one skill version on another machine, or all of them, over Persi or Tailscale, and read the version back from its lock.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -937,7 +1014,7 @@ const skillsCommand = Command.make("skills", {
       if (coordinatorEnvironmentId === "")
         return yield* fail(
           "unauthorized",
-          "This machine's environment ID could not be read; start its SpecWithCode service, or pass --base-dir.",
+          "This machine's environment ID could not be read; start its Persi service, or pass --base-dir.",
         );
       const outcomes = yield* Effect.promise(() =>
         runFleetSkillInstalls({
@@ -965,11 +1042,13 @@ const skillsCommand = Command.make("skills", {
 
 export const fleetCommand = Command.make("fleet").pipe(
   Command.withDescription(
-    "Add your other machines over Tailscale or SpecWithCode Connect so coordinators here can start work on them.",
+    "Add your other machines over Tailscale or Persi so coordinators here can start work on them.",
   ),
   Command.withSubcommands([
     inviteCommand,
     addCommand,
+    addAddressCommand,
+    removeAddressCommand,
     listCommand,
     removeCommand,
     updateCommand,

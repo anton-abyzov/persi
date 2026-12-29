@@ -105,15 +105,8 @@ export function subagentExecutionStatus(input: {
   readonly unreachable?: ReadonlySet<string> | undefined;
 }): SubagentExecutionStatus {
   const record = input.record?.status ?? input.thread?.source?.nativeSubagentStatus ?? null;
-  const receiptAt = input.record?.completedAt ?? input.thread?.source?.nativeSubagentCompletedAt;
-  const ended = DateTime.isDateTime(receiptAt)
-    ? DateTime.toEpochMillis(receiptAt)
-    : Date.parse(String(receiptAt));
-  const started = Date.parse(
-    input.thread?.runtime?.activityStartedAt ?? input.thread?.latestRun?.startedAt ?? "",
-  );
-  const resumedAfterReceipt = Number.isFinite(ended) && Number.isFinite(started) && started > ended;
-  if (record !== null && TERMINAL_SUBAGENT_STATUSES.has(record) && !resumedAfterReceipt)
+  // Lists ask for every thread, and few carry a receipt: its dates are read only for those.
+  if (record !== null && TERMINAL_SUBAGENT_STATUSES.has(record) && !resumedAfterReceipt(input))
     return record;
   const thread = input.thread ?? null;
   if (thread === null) return record ?? "pending";
@@ -135,6 +128,20 @@ export function subagentExecutionStatus(input: {
   if (run !== undefined && terminalRunStatus(run)) return "completed";
   if (record === "running" || record === "waiting") return "interrupted";
   return record ?? "completed";
+}
+
+/** Whether the thread started again after its parent recorded it as over. */
+function resumedAfterReceipt(
+  input: Pick<Parameters<typeof subagentExecutionStatus>[0], "record" | "thread">,
+): boolean {
+  const receiptAt = input.record?.completedAt ?? input.thread?.source?.nativeSubagentCompletedAt;
+  const ended = DateTime.isDateTime(receiptAt)
+    ? DateTime.toEpochMillis(receiptAt)
+    : Date.parse(String(receiptAt));
+  const started = Date.parse(
+    input.thread?.runtime?.activityStartedAt ?? input.thread?.latestRun?.startedAt ?? "",
+  );
+  return Number.isFinite(ended) && Number.isFinite(started) && started > ended;
 }
 
 type SubagentThreadShell = Pick<
@@ -210,6 +217,10 @@ export interface EnvironmentThreadShell {
   readonly movedTo: OrchestrationV2ThreadProjectMoveLink | null;
   /** The thread this one restarted from, in another project. */
   readonly movedFrom: OrchestrationV2ThreadProjectMoveLink | null;
+  /** Where the person wants it listed; absent follows who started it. */
+  readonly listing?: OrchestrationV2ThreadShell["listing"];
+  /** The project a chat came out of; it returns in place only there. */
+  readonly leftProject?: OrchestrationV2ThreadShell["leftProject"];
   /**
    * Where it lives and runs, when it moved through handoff mode. Absent means
    * the serving machine (environmentId); read with resolveThreadExecution.
@@ -231,6 +242,8 @@ export interface EnvironmentThreadShell {
   /** What the thread's last report says stops the work; null when nothing does. */
   readonly reportedBlocker?: string | null;
   readonly reportedWait?: string | null;
+  /** Background work the latest run lost to a restart, with no run since; absent when none. */
+  readonly lostBackgroundWork?: ReadonlyArray<string>;
   /** Queued messages held until someone resumes or discards them; absent when none. */
   readonly heldQueuedCount?: number;
   /** Where the agent's newest todo list stands; null without one. */
@@ -265,6 +278,8 @@ export interface EnvironmentThreadShell {
   readonly settledOverride: "settled" | "active" | null;
   readonly settledAt: string | null;
   readonly unsettledAt: string | null;
+  /** Bounded shell summary of persisted lifecycleReceipt; evaluated against nowMs on the client. */
+  readonly lifecycleSummary?: OrchestrationV2ThreadShell["lifecycleSummary"];
   readonly snoozedUntil: string | null;
   readonly snoozedAt: string | null;
   readonly limitRecovery?:
@@ -425,6 +440,8 @@ export function presentThreadShell(
     forkedFrom: thread.forkedFrom,
     movedTo: thread.movedTo ?? null,
     movedFrom: thread.movedFrom ?? null,
+    ...(thread.listing == null ? {} : { listing: thread.listing }),
+    ...(thread.leftProject == null ? {} : { leftProject: thread.leftProject }),
     ...(thread.ownerMachineId === undefined ? {} : { ownerMachineId: thread.ownerMachineId }),
     ...(thread.executionMachineId === undefined
       ? {}
@@ -451,6 +468,7 @@ export function presentThreadShell(
     hasActionableProposedPlan: thread.hasActionableProposedPlan,
     reportedBlocker: thread.reportedBlocker ?? null,
     reportedWait: thread.reportedWait ?? null,
+    ...(thread.lostBackgroundWork?.length ? { lostBackgroundWork: thread.lostBackgroundWork } : {}),
     ...(thread.heldQueuedCount ? { heldQueuedCount: thread.heldQueuedCount } : {}),
     planProgress: thread.planProgress ?? null,
     pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [],
@@ -481,6 +499,7 @@ export function presentThreadShell(
     settledOverride: thread.settledOverride,
     settledAt: nullableIso(thread.settledAt),
     unsettledAt: nullableIso(thread.unsettledAt ?? null),
+    ...(thread.lifecycleSummary === undefined ? {} : { lifecycleSummary: thread.lifecycleSummary }),
     snoozedUntil: nullableIso(thread.snoozedUntil ?? null),
     snoozedAt: nullableIso(thread.snoozedAt ?? null),
     limitRecovery: thread.limitRecovery ?? null,

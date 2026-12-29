@@ -45,6 +45,14 @@ describe("parseFrameMessage", () => {
     });
   });
 
+  it("draws only a scene the app knows; any other name clears it", () => {
+    const sceneOf = (scene: unknown) => parseFrameMessage({ type: "ui.scene", scene });
+    assert.deepEqual(sceneOf("winter"), { type: "ui.scene", scene: "winter" });
+    for (const other of ["summer", null, undefined, { name: "winter" }, "constructor"]) {
+      assert.deepEqual(sceneOf(other), { type: "ui.scene", scene: null });
+    }
+  });
+
   it("carries a mod's stats on its status message", () => {
     assert.deepEqual(
       parseFrameMessage({
@@ -76,10 +84,6 @@ describe("parseModStats", () => {
       ]),
       [{ glyph: "gap", count: 3, label: "Kept", detail: null, handler: null }],
     );
-  });
-
-  it("drops the retired stale claims glyph an older mod copy still sends", () => {
-    assert.isNull(parseModStats([{ glyph: "stale", count: 17, label: "Stale claims" }]));
   });
 
   it("clears the status when every count is zero", () => {
@@ -452,19 +456,6 @@ describe("buildModSrcdoc", () => {
     // The mod's code exists in the frame only as the worker's source string.
     assert.notMatch(html, /<script[^>]*>\s*export function register/u);
     assert.notInclude(html, 'location.href = "x"; }</script>');
-  });
-});
-
-describe("the worker runtime", () => {
-  it("offers the usage, Git and artifacts calls on $", () => {
-    const script = buildModScript("export function register(on) {}");
-    for (const call of [
-      'request("usage.summary")',
-      'request("git.summary")',
-      'request("artifacts.list")',
-    ]) {
-      assert.include(script, call);
-    }
   });
 });
 

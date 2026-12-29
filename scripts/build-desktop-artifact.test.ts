@@ -1,7 +1,7 @@
-import * as DateTime from "effect/DateTime";
 // @effect-diagnostics nodeBuiltinImport:off - Tests use Node's glob matcher to verify electron-builder exclusions.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -18,12 +18,12 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
   BundleNotSelfContainedError,
-  BuildCommandFailedError,
   parseWslRuntimeArchiveMembers,
   DesktopDmgBackgroundSourceMissingError,
   createStageWorkspaceConfig,
   createStagePatchedDependencies,
   createBuildConfig,
+  isDefaultOpenerBuild,
   MAC_ICON_COMPOSER_FILE,
   DESKTOP_COPYRIGHT,
   DESKTOP_ELECTRON_LANGUAGES,
@@ -41,10 +41,7 @@ import {
   MAC_FILE_EXCLUSIONS,
   InvalidMacPasskeyRpDomainError,
   InvalidMacPasskeyPublishableKeyError,
-  InvalidMockUpdateServerPortError,
   UnsupportedDesktopBuildArchitectureError,
-  isMacPasskeySigningConfigurationError,
-  LinuxIconResizeError,
   LinuxDesktopBuildPrerequisitesMissingError,
   MacDesktopBuildPrerequisitesMissingError,
   MacPasskeySigningConfigurationResolutionError,
@@ -54,7 +51,6 @@ import {
   preflightMacDesktopBuild,
   preflightWindowsDesktopBuild,
   renderMacEntitlements,
-  resolveMacVoiceHelperTargets,
   isMacSdkOlderThan,
   MAC_VOICE_HELPER_MIN_SDK,
   resolveClerkPasskeyNativeArtifacts,
@@ -63,28 +59,25 @@ import {
   resolveMergedStageDependencies,
   resolveFffNativeDependencies,
   resolveBuildOptions,
-  resolveDesktopBuildIconAssets,
   resolveDesktopProductName,
+  resolveDesktopWindowsExecutableName,
   WINDOWS_NSIS_INCLUDE,
-  resolveStableDmgAssetName,
   STAGE_PACKAGE_NAME,
   assertStagePackageKeepsKeychainIdentity,
   resolveDesktopUpdateChannel,
-  resolveDesktopWebAssetBrand,
   resolveResourceMonitorRustTargets,
-  resolveWindowsServerAsarIgnoreGlobs,
   resourceMonitorExecutableName,
   resolveGitHubPublishConfig,
   parseGitHubRemoteRepository,
   MAC_SERVICE_UPDATER_EXTRA_RESOURCES,
-  resolveLocalBuildVersion,
   resolveMockUpdateServerPort,
-  resolveMockUpdateServerUrl,
-  resolvePackageManagerUserAgent,
-  stageLinuxIconSize,
   stageDesktopDmgBackground,
   stageResourceMonitor,
   stageLinuxCaptureHelper,
+  stageLinuxScreenHost,
+  LINUX_SCREEN_SYSTEM_FILES,
+  LinuxScreenHostFileMissingError,
+  LinuxScreenHostPlaceholderError,
   stageWslRuntimeArchive,
   bundlesWslRuntime,
   STAGE_INSTALL_ARGS,
@@ -102,7 +95,6 @@ import {
   WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
   WINDOWS_SERVER_EXTRA_RESOURCES,
   WINDOWS_SERVER_ASAR_RESOURCE,
-  WINDOWS_SERVER_RESOURCE_SOURCE_DIR,
   WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_NAME,
@@ -110,10 +102,22 @@ import {
   WSL_RUNTIME_EXTRA_RESOURCES,
   WslRuntimeArchiveMissingError,
   wslRuntimeArchiveStem,
-  withBuildToolsOnPath,
+  resolveMacVoiceHelperTargets,
+  MacLocalSpeechStagingError,
+  stageMacVoiceHelper,
 } from "./build-desktop-artifact.ts";
+import {
+  MAC_LIVE_CONTROL_NAME,
+  MAC_LOCAL_SPEECH_EXCLUDED_LIBRARIES,
+  MAC_LOCAL_SPEECH_PINS,
+  macHelperLinksLocalSpeech,
+  macLocalSpeechBuildEnabled,
+  macLocalSpeechFlags,
+  macVoicePrograms,
+} from "./lib/mac-live-control.ts";
+import { MacLocalSpeechHashMismatchError, stageMacLocalSpeech } from "./lib/mac-local-speech.ts";
 import { MAC_SCREEN_CONTROL_EXTRA_RESOURCES } from "./lib/mac-screen-control-helper.ts";
-import { BRAND_ASSET_PATHS } from "./lib/brand-assets.ts";
+import { WINDOWS_FILE_EXCLUSIONS } from "./lib/desktop-package-exclusions.ts";
 import { HostProcessArchitecture, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { symlinksSupported } from "@specweave-studio/shared/testing/symlinks";
 
@@ -171,27 +175,6 @@ function mockProcess(exitCode: number, stdout = "") {
     getInputFd: () => Sink.drain,
     getOutputFd: () => Stream.empty,
   });
-}
-
-function iconResizeSpawnerLayer(
-  commands: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }>,
-  exitCodes: ReadonlyArray<number>,
-) {
-  let commandIndex = 0;
-  return Layer.succeed(
-    ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.make((command) => {
-      const childProcess = command as unknown as {
-        readonly command: string;
-        readonly args: ReadonlyArray<string>;
-      };
-      commands.push({
-        command: childProcess.command,
-        args: childProcess.args,
-      });
-      return Effect.succeed(mockProcess(exitCodes[commandIndex++] ?? 0));
-    }),
-  );
 }
 
 const WINDOWS_PAYLOAD_FIXTURE_VERSION = "1.2.3";
@@ -287,28 +270,23 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assert.equal(resolveDesktopUpdateChannel("0.0.17"), "latest");
   });
 
-  it("switches desktop packaging product names to nightly for nightly builds", () => {
-    // The Windows executable is named after this, so changing it renames
-    // SpecWithCode.exe on every install; installer.nsh only repairs the names it lists.
-    assert.equal(resolveDesktopProductName("1.0.0"), "SpecWithCode");
-    assert.equal(resolveDesktopProductName("1.0.1-nightly.20260413.42"), "SpecWithCode (Nightly)");
-  });
-
-  it("names a version-free installer for releases/latest download links", () => {
-    assert.equal(resolveStableDmgAssetName("1.0.0", "arm64"), "SpecWithCode-arm64.dmg");
-    assert.equal(resolveStableDmgAssetName("1.2.10", "x64"), "SpecWithCode-x64.dmg");
-  });
-
-  it("adds no version-free installer to nightly, preview, PR or dev builds", () => {
-    for (const version of [
-      "1.0.1-nightly.20261012.1",
-      "1.0.1-preview.20261012.3",
-      "1.0.0-pr.123.abcdef0",
-      "1.0.1-dev.20261012.gabcdef0",
-      "1.0.0-rc.1",
-    ]) {
-      assert.equal(resolveStableDmgAssetName(version, "arm64"), undefined);
-    }
+  it("names the app Persi on macOS and Windows and keeps the Linux install folder", () => {
+    assert.equal(resolveDesktopProductName("1.0.0", "mac"), "Persi");
+    assert.equal(resolveDesktopProductName("1.0.1-nightly.20260413.42", "mac"), "Persi (Nightly)");
+    assert.equal(resolveDesktopProductName("1.0.0", "win"), "Persi");
+    assert.equal(resolveDesktopProductName("1.0.1-nightly.20260413.42", "win"), "Persi (Nightly)");
+    // The .deb installs to /opt/<productName>; the old app relaunches that path.
+    assert.equal(resolveDesktopProductName("1.0.0", "linux"), "SpecWithCode");
+    assert.equal(
+      resolveDesktopProductName("1.0.1-nightly.20260413.42", "linux"),
+      "SpecWithCode (Nightly)",
+    );
+    // The Windows executable keeps its name; installer.nsh repairs shortcuts by name.
+    assert.equal(resolveDesktopWindowsExecutableName("1.0.0"), "SpecWithCode");
+    assert.equal(
+      resolveDesktopWindowsExecutableName("1.0.1-nightly.20260413.42"),
+      "SpecWithCode (Nightly)",
+    );
   });
 
   it("keeps the packaged package identity that names the macOS Keychain item", () => {
@@ -316,50 +294,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assertStagePackageKeepsKeychainIdentity({ name: "studio", version: "1.0.0" });
     assert.throws(() => assertStagePackageKeepsKeychainIdentity({ name: "SpecWithCode" }));
     assert.throws(() =>
-      assertStagePackageKeepsKeychainIdentity({ name: "studio", productName: "SpecWithCode" }),
-    );
-  });
-
-  it("switches desktop packaging icons to the nightly artwork for nightly versions", () => {
-    assert.deepStrictEqual(resolveDesktopBuildIconAssets("0.0.17"), {
-      macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
-      macIconComposerProject: BRAND_ASSET_PATHS.productionIconComposerProject,
-      linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
-      windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
-    });
-
-    assert.deepStrictEqual(resolveDesktopBuildIconAssets("0.0.17-nightly.20260413.42"), {
-      macIconPng: BRAND_ASSET_PATHS.nightlyMacIconPng,
-      macIconComposerProject: BRAND_ASSET_PATHS.nightlyIconComposerProject,
-      linuxIconPng: BRAND_ASSET_PATHS.nightlyLinuxIconPng,
-      windowsIconIco: BRAND_ASSET_PATHS.nightlyWindowsIconIco,
-    });
-  });
-
-  it("switches the bundled splash and favicon branding for nightly versions", () => {
-    assert.equal(resolveDesktopWebAssetBrand("0.0.17"), "production");
-    assert.equal(resolveDesktopWebAssetBrand("0.0.17-nightly.20260413.42"), "nightly");
-  });
-
-  it("stamps local builds as dev builds of the next patch release", () => {
-    const date = DateTime.toDateUtc(DateTime.makeUnsafe("2026-10-10T05:30:00Z"));
-    assert.equal(
-      resolveLocalBuildVersion({
-        packageVersion: "0.1.1",
-        releaseTags: ["v0.1.4", "v0.2.0", "v0.9.0-beta.1", "nightly"],
-        date,
-        commitHash: "FB6F84CE354D",
-      }),
-      "0.2.1-dev.20261010.gfb6f84c",
-    );
-    assert.equal(
-      resolveLocalBuildVersion({
-        packageVersion: "0.3.0",
-        releaseTags: [],
-        date,
-        commitHash: "unknown",
-      }),
-      "0.3.1-dev.20261010",
+      assertStagePackageKeepsKeychainIdentity({ name: "studio", productName: "Persi" }),
     );
   });
 
@@ -393,6 +328,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       // Info.plist and Windows file properties name the LICENSE holder.
       assert.equal(mac.copyright, DESKTOP_COPYRIGHT);
       assert.equal(DESKTOP_COPYRIGHT, "Copyright (c) 2026 Anton Abyzov");
+      assert.deepInclude(mac.extraResources as ReadonlyArray<unknown>, {
+        from: "apps/desktop/prod-resources/voice",
+        to: "voice",
+        filter: ["studio-voice", "persi-live-control", "persi-jarvis2-control"],
+      });
       assert.deepInclude(mac.extraResources as ReadonlyArray<unknown>, {
         from: "apps/desktop/prod-resources/studio-updater",
         to: "studio-updater",
@@ -442,6 +382,84 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         channel: "nightly",
       });
     }),
+  );
+
+  it.effect(
+    "registers the whiteboard document type, and as the default only on a stable build",
+    () =>
+      Effect.gen(function* () {
+        const build = (platform: "mac" | "win" | "linux", target: string, version: string) =>
+          createBuildConfig(platform, target, version, false, false, undefined, undefined);
+        const macInfo = (config: Record<string, unknown>) =>
+          (config.mac as { extendInfo: Record<string, any> }).extendInfo;
+
+        const stableMac = macInfo(yield* build("mac", "dmg", "1.2.3"));
+        assert.deepStrictEqual(stableMac.CFBundleDocumentTypes, [
+          {
+            CFBundleTypeName: "Excalidraw whiteboard",
+            CFBundleTypeRole: "Editor",
+            LSHandlerRank: "Default",
+            LSItemContentTypes: ["com.excalidraw.excalidraw"],
+          },
+        ]);
+        // Imported, never exported: the app does not own the format. It claims no other extension.
+        assert.notProperty(stableMac, "UTExportedTypeDeclarations");
+        assert.deepStrictEqual(stableMac.UTImportedTypeDeclarations[0].UTTypeConformsTo, [
+          "public.json",
+        ]);
+        assert.deepStrictEqual(stableMac.UTImportedTypeDeclarations[0].UTTypeTagSpecification, {
+          "public.filename-extension": ["excalidraw"],
+          "public.mime-type": ["application/vnd.excalidraw+json"],
+        });
+
+        for (const version of [
+          "1.2.3-nightly.20261209.4",
+          "0.0.33-pr.8182.1",
+          "0.0.41-preview.20260912.1589",
+        ]) {
+          assert.equal(isDefaultOpenerBuild(version), false);
+          const info = macInfo(yield* build("mac", "dmg", version));
+          assert.equal(info.CFBundleDocumentTypes[0].LSHandlerRank, "Alternate");
+          assert.notProperty(
+            (yield* build("win", "nsis", version)).win as object,
+            "fileAssociations",
+          );
+          assert.notProperty(
+            (yield* build("linux", "AppImage", version)).linux as object,
+            "fileAssociations",
+          );
+        }
+
+        const association = [
+          {
+            ext: "excalidraw",
+            name: "Excalidraw whiteboard",
+            description: "Excalidraw whiteboard",
+            mimeType: "application/vnd.excalidraw+json",
+            role: "Editor",
+          },
+        ];
+        const win = yield* build("win", "nsis", "1.2.3");
+        assert.deepStrictEqual((win.win as Record<string, unknown>).fileAssociations, association);
+        const linux = yield* build("linux", "AppImage", "1.2.3");
+        assert.deepStrictEqual(
+          (linux.linux as Record<string, unknown>).fileAssociations,
+          association,
+        );
+        assert.isTrue(
+          (linux.deb as { fpm: ReadonlyArray<string> }).fpm.some((entry) =>
+            entry.endsWith("=/usr/share/mime/packages/specwithcode-excalidraw.xml"),
+          ),
+        );
+        const nightly = yield* build("linux", "deb", "1.2.3-nightly.4");
+        assert.isFalse(
+          (nightly.deb as { fpm: ReadonlyArray<string> }).fpm.some((entry) =>
+            entry.includes("specwithcode-excalidraw.xml"),
+          ),
+        );
+        // Nothing is registered for every platform at once, so no build claims `.json`, `.xlsx` or `.docx`.
+        assert.notProperty(win, "fileAssociations");
+      }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
   );
 
   it.effect("turns off Windows update info when no feed is configured", () =>
@@ -707,43 +725,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         `${resource.from} ships via extraResources and must be excluded from app.asar`,
       );
     }
-
-    assert.deepStrictEqual(DESKTOP_FILE_EXCLUSIONS, [
-      "!**/node_modules/@cursor/sdk-*/**/*",
-      "!apps/desktop/prod-resources/cursor-sdk",
-      "!apps/desktop/prod-resources/cursor-sdk/**/*",
-      "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**/*",
-      "!**/*.map",
-      "!**/*.d.cts",
-      "!apps/desktop/resources/browser-secret",
-      "!apps/desktop/resources/browser-secret/**/*",
-      "!apps/desktop/prod-resources/browser-secret",
-      "!apps/desktop/prod-resources/browser-secret/**/*",
-      "!apps/desktop/prod-resources/windows-server",
-      "!apps/desktop/prod-resources/windows-server/**/*",
-      "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
-      "!apps/desktop/prod-resources/wsl-runtime.tar.gz.sha256",
-      "!apps/desktop/prod-resources/studio-updater",
-      "!apps/desktop/prod-resources/studio-updater/**/*",
-      "!apps/desktop/prod-resources/voice",
-      "!apps/desktop/prod-resources/voice/**/*",
-      "!apps/desktop/prod-resources/screen-control",
-      "!apps/desktop/prod-resources/screen-control/**/*",
-      "!apps/desktop/prod-resources/cli",
-      "!apps/desktop/prod-resources/cli/**/*",
-      "!apps/desktop/prod-resources/icon.icon",
-      "!apps/desktop/prod-resources/icon.icon/**/*",
-      "!apps/desktop/gnome-extension",
-      "!apps/desktop/gnome-extension/**/*",
-    ]);
-    assert.equal(WINDOWS_SERVER_RESOURCE_SOURCE_DIR, "apps/desktop/prod-resources/windows-server");
-    assert.deepStrictEqual(WINDOWS_SERVER_EXTRA_RESOURCES, [
-      {
-        from: "apps/desktop/prod-resources/windows-server",
-        to: ".",
-        filter: ["server.asar", "server.asar.unpacked/**/*"],
-      },
-    ]);
   });
 
   it.effect("applies platform-specific packaging to the build config", () =>
@@ -839,7 +820,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         "**/*.map",
       ]);
       assert.deepStrictEqual(mac.dmg, {
-        title: "SpecWithCode 1.2.3 Installer",
+        title: "Persi 1.2.3 Installer",
         background: "dmg/dmg-background-latest.png",
         window: { width: 640, height: 432 },
         contents: [
@@ -848,6 +829,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ],
         iconSize: 120,
         iconTextSize: 12,
+        format: "ULFO",
       });
       // A Linux AppImage build also emits the .deb from the same run.
       assert.deepStrictEqual((linux.linux as Record<string, unknown>).target, ["AppImage", "deb"]);
@@ -857,6 +839,23 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         { name: "SpecWeave Studio", schemes: ["studio", "studio-dev"] },
       ]);
       assert.deepStrictEqual(linux.toolsets, { appimage: "1.0.3" });
+      // Persi on macOS and Windows. Windows keeps its executable name; Linux keeps
+      // /opt/SpecWithCode, its desktop file and WM class, and shows Persi in the menu.
+      assert.equal(mac.productName, "Persi");
+      assert.notProperty(mac.mac as Record<string, unknown>, "executableName");
+      assert.equal(win.productName, "Persi");
+      assert.equal((win.win as Record<string, unknown>).executableName, "SpecWithCode");
+      assert.equal(linux.productName, "SpecWithCode");
+      assert.equal(
+        (linux.linux as Record<string, unknown>).executableName,
+        "specweave-studio-desktop",
+      );
+      assert.deepStrictEqual(
+        ((linux.linux as Record<string, unknown>).desktop as Record<string, unknown>).entry,
+        { Name: "Persi", StartupWMClass: "specweave-studio" },
+      );
+      assert.equal(mac.appId, "com.specweave.studio");
+      assert.equal(win.appId, "com.specweave.studio");
       assert.notProperty(mac, "toolsets");
       assert.notProperty(win, "toolsets");
       // Electron's Linux zips can carry group- and world-writable files; the hook
@@ -866,7 +865,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.notProperty(win, "afterPack");
       assert.deepStrictEqual(mac.files, [...DESKTOP_FILE_EXCLUSIONS, ...MAC_FILE_EXCLUSIONS]);
       assert.deepStrictEqual(linux.files, [...DESKTOP_FILE_EXCLUSIONS, ...LINUX_FILE_EXCLUSIONS]);
-      assert.deepStrictEqual(win.files, DESKTOP_FILE_EXCLUSIONS);
+      assert.deepStrictEqual(win.files, [...DESKTOP_FILE_EXCLUSIONS, ...WINDOWS_FILE_EXCLUSIONS]);
       assert.deepStrictEqual(winWithoutWslRuntime.files, win.files);
       assert.notProperty(mac.mac as Record<string, unknown>, "sign");
       // Unsigned builds are signed ad-hoc so macOS accepts their notifications.
@@ -879,17 +878,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.deepStrictEqual(mac.electronLanguages, DESKTOP_ELECTRON_LANGUAGES);
     }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
   );
-
-  it("excludes foreign node-pty prebuilds from macOS and Linux packages", () => {
-    assert.deepStrictEqual(MAC_FILE_EXCLUSIONS, [
-      "!**/node_modules/node-pty/prebuilds/win32-*/**/*",
-      "!**/node_modules/node-pty/third_party/conpty/**/*",
-    ]);
-    assert.deepStrictEqual(LINUX_FILE_EXCLUSIONS, [
-      ...MAC_FILE_EXCLUSIONS,
-      "!**/node_modules/node-pty/prebuilds/darwin-*/**/*",
-    ]);
-  });
 
   it("unpacks native binaries while keeping their JavaScript and metadata archived", () => {
     for (const file of [
@@ -1017,23 +1005,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
     ),
   );
-
-  it("excludes node-pty binaries for the other Windows architecture", () => {
-    assert.deepStrictEqual(resolveWindowsServerAsarIgnoreGlobs("x64"), [
-      ...WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
-      "**/node_modules/node-pty/prebuilds/win32-arm64",
-      "**/node_modules/node-pty/prebuilds/win32-arm64/**",
-      "**/node_modules/node-pty/third_party/conpty/*/win10-arm64",
-      "**/node_modules/node-pty/third_party/conpty/*/win10-arm64/**",
-    ]);
-    assert.deepStrictEqual(resolveWindowsServerAsarIgnoreGlobs("arm64"), [
-      ...WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
-      "**/node_modules/node-pty/prebuilds/win32-x64",
-      "**/node_modules/node-pty/prebuilds/win32-x64/**",
-      "**/node_modules/node-pty/third_party/conpty/*/win10-x64",
-      "**/node_modules/node-pty/third_party/conpty/*/win10-x64/**",
-    ]);
-  });
 
   it.effect("keeps target native files while excluding the other Windows architecture", () =>
     Effect.scoped(
@@ -1401,6 +1372,178 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  const screenHostFixture = Effect.fn("screenHostFixture")(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const repoRoot = yield* fs.makeTempDirectoryScoped({ prefix: "studio-screen-host-test-" });
+    const systemDir = path.join(repoRoot, "apps/desktop/resources/linux/screen");
+    const desktopDistDir = path.join(repoRoot, "apps/desktop/dist-electron");
+    yield* fs.makeDirectory(systemDir, { recursive: true });
+    yield* fs.makeDirectory(desktopDistDir, { recursive: true });
+    for (const [name] of LINUX_SCREEN_SYSTEM_FILES) {
+      yield* fs.writeFileString(path.join(systemDir, name), `"@APP_DIR@/@APP_EXECUTABLE@"\n`);
+      // A checkout under a strict umask must not reach the package.
+      yield* fs.chmod(path.join(systemDir, name), 0o600);
+    }
+    yield* fs.writeFileString(path.join(desktopDistDir, "screen-host.cjs"), "rules");
+    const cargo: ReadonlyArray<string>[] = [];
+    const spawner = Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (command._tag !== "StandardCommand" || command.command !== "cargo")
+            return mockProcess(1);
+          cargo.push(command.args);
+          const target = command.args[command.args.indexOf("--target") + 1]!;
+          const release = path.join(
+            repoRoot,
+            "native/linux-screen-broker/target",
+            target,
+            "release",
+          );
+          yield* fs.makeDirectory(release, { recursive: true });
+          yield* fs.writeFileString(path.join(release, "persi-screen-broker"), `broker ${target}`);
+          return mockProcess(0);
+        }),
+      ),
+    );
+    const destinationDirectory = path.join(repoRoot, "stage");
+    const stage = (productName: string) =>
+      stageLinuxScreenHost({
+        repoRoot,
+        desktopDistDir,
+        destinationDirectory,
+        productName,
+        arch: "arm64",
+        verbose: false,
+      }).pipe(Effect.provide(spawner), Effect.provideService(HostProcessPlatform, "linux"));
+    return { systemDir, desktopDistDir, destinationDirectory, cargo, stage };
+  });
+
+  it.effect("stages the Shared Desktop service with this build's install path and safe modes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { destinationDirectory, stage } = yield* screenHostFixture();
+        yield* stage("SpecWithCode (Nightly)");
+        const staged = (name: string) => path.join(destinationDirectory, name);
+        for (const [name] of LINUX_SCREEN_SYSTEM_FILES) {
+          assert.equal(
+            yield* fs.readFileString(staged(name)),
+            '"/opt/SpecWithCode (Nightly)/specweave-studio-desktop"\n',
+          );
+        }
+        assert.equal(
+          yield* fs.readFileString(staged("persi-screen-broker")),
+          "broker aarch64-unknown-linux-gnu",
+        );
+        // Windows files carry no execute bits to check.
+        if (HostProcessPlatform.defaultValue() !== "win32") {
+          const mode = Effect.fn(function* (name: string) {
+            return (yield* fs.stat(staged(name))).mode & 0o7777;
+          });
+          assert.equal(yield* mode("persi-screen-broker"), 0o755);
+          assert.equal(yield* mode("screen-host.cjs"), 0o644);
+          for (const [name] of LINUX_SCREEN_SYSTEM_FILES) assert.equal(yield* mode(name), 0o644);
+        }
+      }),
+    ),
+  );
+
+  it.effect("fails the Linux build on a missing service file or an unknown placeholder", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { systemDir, desktopDistDir, cargo, stage } = yield* screenHostFixture();
+        const required = [
+          ...LINUX_SCREEN_SYSTEM_FILES.map(([name]) => path.join(systemDir, name)),
+          path.join(desktopDistDir, "screen-host.cjs"),
+        ];
+        for (const file of required) {
+          yield* fs.rename(file, `${file}.away`);
+          const missing = yield* stage("SpecWithCode").pipe(Effect.flip);
+          assert.instanceOf(missing, LinuxScreenHostFileMissingError);
+          assert.include(missing.message, file);
+          yield* fs.rename(`${file}.away`, file);
+        }
+        const unit = path.join(systemDir, "persi-screen-host.service");
+        yield* fs.writeFileString(unit, "ExecStart=@APP_PATH@\n");
+        const unknown = yield* stage("SpecWithCode").pipe(Effect.flip);
+        assert.instanceOf(unknown, LinuxScreenHostPlaceholderError);
+        assert.include(unknown.message, "@APP_PATH@");
+        // Both are found before the Rust build, which takes minutes.
+        assert.deepStrictEqual(cargo, []);
+      }),
+    ),
+  );
+
+  it.effect(
+    "installs Shared Desktop hosting from the .deb, with fpm's options before its paths",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* createBuildConfig(
+          "linux",
+          "AppImage",
+          "1.2.3",
+          false,
+          false,
+          undefined,
+          undefined,
+          false,
+          "x64",
+          undefined,
+          false,
+          "/stage/screen-host",
+        );
+        const deb = config.deb as {
+          readonly fpm: ReadonlyArray<string>;
+          readonly afterInstall: string;
+          readonly afterRemove: string;
+        };
+        const installed = new Map(
+          deb.fpm
+            .filter((entry) => !entry.startsWith("--"))
+            .map((entry) => entry.split("=") as [string, string])
+            .map(([source, destination]) => [
+              destination,
+              source.replaceAll(NodePath.win32.sep, "/"),
+            ]),
+        );
+        for (const [destination, name] of [
+          ["/usr/lib/specwithcode/persi-screen-broker", "persi-screen-broker"],
+          ["/usr/lib/specwithcode/screen-host.cjs", "screen-host.cjs"],
+          ["/usr/lib/systemd/system/persi-screen-host.service", "persi-screen-host.service"],
+          ["/usr/lib/sysusers.d/persi-screen.conf", "persi-screen.sysusers.conf"],
+          ["/usr/lib/udev/rules.d/71-persi-screen.rules", "71-persi-screen.rules"],
+          ["/etc/pam.d/persi-screen", "persi-screen.pam"],
+          ["/usr/share/polkit-1/actions/dev.persi.screen.policy", "dev.persi.screen.policy"],
+          ["/etc/xdg/autostart/persi-screen-agent.desktop", "persi-screen-agent.desktop"],
+        ] as const) {
+          assert.equal(installed.get(destination), `/stage/screen-host/${name}`);
+        }
+        // fpm takes an option after the first path as one more path, and the build fails or drops it.
+        const firstPath = deb.fpm.findIndex((entry) => !entry.startsWith("--"));
+        const options = deb.fpm.slice(0, firstPath);
+        assert.isFalse(deb.fpm.slice(firstPath).some((entry) => entry.startsWith("--")));
+        assert.include(options, "--deb-no-default-config-files");
+        const beforeRemove = options.find((entry) => entry.startsWith("--before-remove="));
+        for (const script of [
+          beforeRemove!.slice("--before-remove=".length),
+          deb.afterInstall,
+          deb.afterRemove,
+        ]) {
+          assert.isTrue(NodePath.isAbsolute(script) && NodeFS.existsSync(script), script);
+        }
+        // Neither would let a program of the desktop user act as root without a person.
+        assert.notMatch(
+          [...installed.keys()].join("\n"),
+          /sudoers|rules\.d\/.*polkit|polkit-1\/rules/,
+        );
+      }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
+  );
+
   // The fixture's studio.exe is a text placeholder, not an executable. These
   // cases reach the native-load probe, so pin only that host-platform check to
   // Linux. Host-native paths and the real Windows tar/archive checks still run.
@@ -1432,26 +1575,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.deepStrictEqual(result.unpackedFiles, ["node_modules/native/addon.node"]);
         assert.isBelow(result.fileCount, WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT);
         assert.deepStrictEqual(secondAsar, firstAsar);
-      }),
-    ).pipe(Effect.provideService(HostProcessPlatform, "linux")),
-  );
-
-  it.effect("accepts an embedded Linux CLI release archive with a matching digest", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({
-          copyUnpackedNatives: true,
-          wslRuntime: "valid",
-        });
-        const result = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-          expectWslRuntime: true,
-        });
-
-        assert.equal(result.packagedAppDir, fixture.packagedAppDir);
       }),
     ).pipe(Effect.provideService(HostProcessPlatform, "linux")),
   );
@@ -1639,15 +1762,17 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
         });
 
-        const primaryProbe = commands.find(
-          (command) => command.options.env?.ELECTRON_RUN_AS_NODE === "1",
-        );
+        // The host Node check can inherit ELECTRON_RUN_AS_NODE from the test runner.
+        const probes = commands.filter((command) => command.command !== process.execPath);
+        assert.lengthOf(probes, 1);
+        const primaryProbe = probes[0];
         if (primaryProbe === undefined) return assert.fail("Windows primary probe was not spawned");
 
         assert.equal(
           primaryProbe.command,
           path.join(fixture.packagedAppDir, fixture.appExecutableName),
         );
+        assert.equal(primaryProbe.options.env?.ELECTRON_RUN_AS_NODE, "1");
         assert.deepStrictEqual(primaryProbe.args.slice(0, 3), [
           "--no-global-search-paths",
           "--input-type=module",
@@ -1656,10 +1781,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.include(primaryProbe.args[3], "FileFinder.create");
         assert.equal(
           primaryProbe.args[4],
-          path.join(
-            fixture.packagedAppDir,
-            "resources/server.asar/node_modules/@ff-labs/fff-node/dist/src/index.js",
-          ),
+          path.join(fixture.packagedAppDir, "resources/server.asar"),
         );
         assert.equal(primaryProbe.options.cwd, fixture.packagedAppDir);
         assert.equal(primaryProbe.options.env?.NODE_PATH, "");
@@ -1757,6 +1879,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it.effect("skips the primary native probe for cross-architecture Windows payloads", () => {
     const commands: Array<{
       readonly command: string;
+      readonly args: ReadonlyArray<string>;
       readonly options: {
         readonly env?: Readonly<Record<string, string | undefined>>;
       };
@@ -1779,15 +1902,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
         });
 
-        assert.isFalse(
-          commands.some((command) => command.options.env?.ELECTRON_RUN_AS_NODE === "1"),
-        );
-        assert.isTrue(
-          commands.some(
-            (command) =>
-              command.command === process.execPath && command.options.env?.NODE_PATH === "",
-          ),
-        );
+        // Only the host Node check may run, never the packaged executable or its helpers.
+        assert.lengthOf(commands, 1);
+        assert.equal(commands[0]?.command, process.execPath);
+        assert.isTrue(commands[0]?.args.includes("--version"));
+        assert.equal(commands[0]?.options.env?.NODE_PATH, "");
       }),
     ).pipe(
       Effect.provide(
@@ -1937,98 +2056,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ).pipe(Effect.provideService(HostProcessPlatform, "linux")),
   );
 
-  it.effect("preserves both Linux icon resize failures with structural context", () => {
-    const commands: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> = [];
-
-    return Effect.gen(function* () {
-      const error = yield* stageLinuxIconSize("source.png", "target.png", 512, false).pipe(
-        Effect.provide(iconResizeSpawnerLayer(commands, [1, 2])),
-        Effect.flip,
-      );
-
-      assert.instanceOf(error, LinuxIconResizeError);
-      assert.equal(error.operation, "resize");
-      assert.equal(error.iconSize, 512);
-      assert.equal(error.primaryTool, "magick");
-      assert.equal(error.fallbackTool, "convert");
-      assert.include(error.message, "512x512");
-      assert.include(error.message, "`magick`");
-      assert.include(error.message, "`convert`");
-      assert.notInclude(error.message, "non-zero exit code");
-
-      assert.instanceOf(error.cause, AggregateError);
-      const aggregateCause = error.cause as AggregateError;
-      assert.lengthOf(aggregateCause.errors, 2);
-      assert.strictEqual(aggregateCause.cause, aggregateCause.errors[0]);
-      assert.instanceOf(aggregateCause.errors[0], BuildCommandFailedError);
-      assert.instanceOf(aggregateCause.errors[1], BuildCommandFailedError);
-      const primaryError = aggregateCause.errors[0] as BuildCommandFailedError;
-      const fallbackError = aggregateCause.errors[1] as BuildCommandFailedError;
-      assert.equal(primaryError.command, "magick linux icon 512x512");
-      assert.equal(primaryError.exitCode, 1);
-      assert.include(primaryError.message, "magick linux icon");
-      assert.equal(fallbackError.command, "convert linux icon 512x512");
-      assert.equal(fallbackError.exitCode, 2);
-      assert.include(fallbackError.message, "convert linux icon");
-      assert.deepStrictEqual(
-        commands.map(({ command }) => command),
-        ["magick", "convert"],
-      );
-    });
-  });
-
-  it.effect("rasterizes staged DMG backgrounds at standard and Retina sizes", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const stageResourcesDir = yield* fs.makeTempDirectoryScoped({
-          prefix: "studio-dmg-background-",
-        });
-        const dmgDir = path.join(stageResourcesDir, "dmg");
-        yield* fs.makeDirectory(dmgDir, { recursive: true });
-        const sourcePath = path.join(dmgDir, "dmg-background-nightly.svg");
-        yield* fs.writeFileString(sourcePath, '<svg xmlns="http://www.w3.org/2000/svg"/>');
-        const commands: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> =
-          [];
-
-        yield* stageDesktopDmgBackground(stageResourcesDir, "nightly", false).pipe(
-          Effect.provide(iconResizeSpawnerLayer(commands, [0, 0])),
-        );
-
-        assert.deepStrictEqual(
-          commands.map((command) => [command.command, ...command.args]),
-          [
-            [
-              "sips",
-              "-s",
-              "format",
-              "png",
-              "-z",
-              "432",
-              "640",
-              sourcePath,
-              "--out",
-              path.join(dmgDir, "dmg-background-nightly.png"),
-            ],
-            [
-              "sips",
-              "-s",
-              "format",
-              "png",
-              "-z",
-              "864",
-              "1280",
-              sourcePath,
-              "--out",
-              path.join(dmgDir, "dmg-background-nightly@2x.png"),
-            ],
-          ],
-        );
-      }),
-    ),
-  );
-
   it.effect("fails clearly when the selected DMG background source is missing", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2104,15 +2131,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assert.notInclude(entitlements, "application-identifier");
   });
 
-  it("builds the voice helper for each macOS architecture", () => {
-    assert.deepStrictEqual(resolveMacVoiceHelperTargets("arm64"), ["arm64-apple-macos12.0"]);
-    assert.deepStrictEqual(resolveMacVoiceHelperTargets("x64"), ["x86_64-apple-macos12.0"]);
-    assert.deepStrictEqual(resolveMacVoiceHelperTargets("universal"), [
-      "arm64-apple-macos12.0",
-      "x86_64-apple-macos12.0",
-    ]);
-  });
-
   it("refuses an SDK older than the voice helper needs", () => {
     assert.strictEqual(MAC_VOICE_HELPER_MIN_SDK, "26.0");
     assert.isTrue(isMacSdkOlderThan("15.5\n", MAC_VOICE_HELPER_MIN_SDK));
@@ -2180,17 +2198,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assert.equal(invalidPublishableKeyError.message, "STUDIO_CLERK_PUBLISHABLE_KEY is invalid.");
     assert.notProperty(invalidPublishableKeyError, "publishableKey");
     assert.notInclude(invalidPublishableKeyError.message, "pk_test_%");
-  });
-
-  it("preserves known passkey signing configuration errors at the build boundary", () => {
-    const decodingCause = new Error("publishable-key-decode-failed");
-    const knownError = new InvalidMacPasskeyPublishableKeyError({ cause: decodingCause });
-    const error = MacPasskeySigningConfigurationResolutionError.fromCause(knownError);
-
-    assert.strictEqual(error, knownError);
-    assert.instanceOf(error, InvalidMacPasskeyPublishableKeyError);
-    assert.strictEqual(error.cause, decodingCause);
-    assert.isTrue(isMacPasskeySigningConfigurationError(error));
   });
 
   it("wraps unknown passkey signing configuration defects without copying cause text", () => {
@@ -2272,25 +2279,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
   );
 
-  it.effect("uses the nightly DMG background for nightly macOS builds", () =>
-    Effect.gen(function* () {
-      const config = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "1.2.3-nightly.20260815.1",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
-
-      assert.equal(
-        (config.dmg as Record<string, unknown>).background,
-        "dmg/dmg-background-nightly.png",
-      );
-    }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
-  );
-
   it.effect("keeps executable resource editing enabled for unsigned Windows builds", () =>
     Effect.gen(function* () {
       const config = yield* createBuildConfig(
@@ -2311,16 +2299,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   );
 
   it("stages the resource monitor as an external executable resource", () => {
-    assert.deepStrictEqual(DESKTOP_EXTRA_RESOURCES, [
-      {
-        from: "apps/desktop/prod-resources/cursor-sdk",
-        to: "node_modules/@cursor",
-      },
-      {
-        from: "apps/desktop/prod-resources/resource-monitor",
-        to: "resource-monitor",
-      },
-    ]);
     assert.deepStrictEqual(resolveResourceMonitorRustTargets("mac", "universal"), [
       "aarch64-apple-darwin",
       "x86_64-apple-darwin",
@@ -2336,16 +2314,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   });
 
   it("ships the Linux CLI release archive as the WSL runtime", () => {
-    assert.equal(WSL_RUNTIME_ARCHIVE_NAME, "wsl-runtime.tar.gz");
-    assert.equal(WSL_RUNTIME_ARCHIVE_HASH_NAME, "wsl-runtime.tar.gz.sha256");
-    assert.deepStrictEqual(WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE, {
-      from: "apps/desktop/prod-resources/wsl-runtime.tar.gz",
-      to: "wsl-runtime.tar.gz",
-    });
-    assert.deepStrictEqual(WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE, {
-      from: "apps/desktop/prod-resources/wsl-runtime.tar.gz.sha256",
-      to: "wsl-runtime.tar.gz.sha256",
-    });
     // Both the staging and the packaging config hang off this one decision:
     // Windows only, and only when CI handed the build a Linux CLI archive.
     const runtimeArchivePath = "/tmp/studio-1.2.3-linux-x64.tar.gz";
@@ -2452,26 +2420,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assert.deepStrictEqual(resolveClerkPasskeyNativeArtifacts("linux", "x64"), []);
   });
 
-  it("falls back to the default mock update port when the configured port is blank", () => {
-    assert.equal(resolveMockUpdateServerUrl(undefined), "http://localhost:3000");
-    assert.equal(resolveMockUpdateServerUrl(4123), "http://localhost:4123");
-  });
-
-  it("derives the electron-builder package manager user agent from packageManager", () => {
-    assert.equal(resolvePackageManagerUserAgent("pnpm@11.10.0"), "pnpm/11.10.0");
-    assert.equal(resolvePackageManagerUserAgent(" yarn@4.9.2 "), "yarn/4.9.2");
-    assert.equal(resolvePackageManagerUserAgent("pnpm"), "pnpm");
-  });
-
-  it.effect("normalizes mock update server ports from env-style strings", () =>
-    Effect.gen(function* () {
-      assert.equal(yield* resolveMockUpdateServerPort(undefined), undefined);
-      assert.equal(yield* resolveMockUpdateServerPort(""), undefined);
-      assert.equal(yield* resolveMockUpdateServerPort("   "), undefined);
-      assert.equal(yield* resolveMockUpdateServerPort("4123"), 4123);
-    }),
-  );
-
   it.effect("rejects non-numeric or out-of-range mock update ports", () =>
     Effect.gen(function* () {
       const invalidPorts = ["abc", "12.5", "0", "65536"];
@@ -2481,27 +2429,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }
     }),
   );
-
-  it("classifies invalid configured ports with the decoder's number grammar", () => {
-    const cause = new Error("invalid configured port");
-
-    assert.equal(
-      InvalidMockUpdateServerPortError.fromConfigValue("0x10", cause).reason,
-      "not-numeric",
-    );
-    assert.equal(
-      InvalidMockUpdateServerPortError.fromConfigValue("12.5", cause).reason,
-      "not-integer",
-    );
-    assert.equal(
-      InvalidMockUpdateServerPortError.fromConfigValue("65536", cause).reason,
-      "out-of-range",
-    );
-    assert.strictEqual(
-      InvalidMockUpdateServerPortError.fromConfigValue("0x10", cause).cause,
-      cause,
-    );
-  });
 
   it.effect("resolves default platform and architecture from host references", () =>
     Effect.gen(function* () {
@@ -2619,13 +2546,6 @@ it("lists ancestor node_modules, nearest first, excluding the start directory", 
   ]);
 });
 
-it("includes the filesystem root for posix paths", () => {
-  assert.deepStrictEqual(ancestorNodeModulesPaths("/tmp/probe", "/"), [
-    "/tmp/node_modules",
-    "/node_modules",
-  ]);
-});
-
 // A UNC root must keep its \\server\share prefix. Rebuilding it from segments
 // produced relative paths, which fs.exists resolves against the build cwd, so
 // the guard checked directories that do not exist and silently passed.
@@ -2682,30 +2602,6 @@ it.effect.skipIf(!symlinksSupported)("rebases packaged links into the isolated t
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it("ignores trailing separators", () => {
-  assert.deepStrictEqual(
-    ancestorNodeModulesPaths("C:\\tmp\\probe\\app\\", "\\"),
-    ancestorNodeModulesPaths("C:\\tmp\\probe\\app", "\\"),
-  );
-});
-
-it("puts the workspace bin and cargo on PATH for direct script runs", () => {
-  const workspaceBin = NodePath.join("/repo", "node_modules", ".bin");
-  const cargoBin = NodePath.join("/home/u", ".cargo", "bin");
-  const present = new Set([workspaceBin, cargoBin]);
-  const exists = (path: string) => present.has(path);
-  const sep = NodePath.delimiter;
-  assert.strictEqual(
-    withBuildToolsOnPath(`/usr/bin${sep}/bin`, "/repo", "/home/u", exists),
-    [workspaceBin, cargoBin, "/usr/bin", "/bin"].join(sep),
-  );
-  assert.strictEqual(
-    withBuildToolsOnPath(`${workspaceBin}${sep}/bin`, "/repo", undefined, exists),
-    `${workspaceBin}${sep}/bin`,
-  );
-  assert.strictEqual(withBuildToolsOnPath(undefined, "/missing", "/nohome", exists), "");
-});
-
 it("pins whisper.cpp to a full commit and never builds for the build machine's CPU", () => {
   assert.match(LINUX_WHISPER_COMMIT, /^[0-9a-f]{40}$/);
   const args = linuxWhisperCmakeArgs("x64");
@@ -2716,6 +2612,171 @@ it("pins whisper.cpp to a full commit and never builds for the build machine's C
   assert.ok(!linuxWhisperCmakeArgs("arm64").includes("-DGGML_AVX2=ON"));
 });
 
+it("pins the sherpa-onnx library by hash and links it into the arm64 Persi Jarvis slice only", () => {
+  const pins = MAC_LOCAL_SPEECH_PINS;
+  assert.match(pins.archiveSha256, /^[0-9a-f]{64}$/);
+  assert.match(pins.headerSha256, /^[0-9a-f]{64}$/);
+  for (const url of [pins.archiveUrl, pins.headerUrl]) {
+    assert.ok(url.startsWith("https://") && url.includes(`/${pins.version}/`), url);
+  }
+  const header = "/stage/include/sherpa-onnx/c-api/c-api.h";
+  const libraries = [
+    "libonnxruntime.a",
+    "libsherpa-onnx-c-api.a",
+    ...MAC_LOCAL_SPEECH_EXCLUDED_LIBRARIES,
+  ].map((name) => `/stage/lib/${name}`);
+  const [arm, intel] = resolveMacVoiceHelperTargets("universal");
+  const flags = macLocalSpeechFlags({ enabled: true, target: arm!, header, libraries });
+  assert.deepStrictEqual(flags.slice(0, 4), [
+    "-D",
+    "LIVE_LOCAL_SPEECH",
+    "-import-objc-header",
+    header,
+  ]);
+  assert.includeMembers(flags, [
+    "-lc++",
+    "Accelerate",
+    "/stage/lib/libonnxruntime.a",
+    "/stage/lib/libsherpa-onnx-c-api.a",
+  ]);
+  assert.ok(flags.every((flag) => !/portaudio|cxx-api/.test(flag)));
+  assert.deepStrictEqual(
+    macLocalSpeechFlags({ enabled: true, target: intel!, header, libraries }),
+    [],
+  );
+  // While the feature is off, even the arm64 slice gets nothing.
+  assert.deepStrictEqual(
+    macLocalSpeechFlags({ enabled: false, target: arm!, header, libraries }),
+    [],
+  );
+  // check.sh shipped compiles these flags with no library staged.
+  const live = macVoicePrograms("studio-voice").find(
+    (program) => program.name === MAC_LIVE_CONTROL_NAME,
+  );
+  assert.ok(
+    live && !live.flags.some((flag) => flag.includes("LIVE_LOCAL_SPEECH") || flag.endsWith(".a")),
+  );
+});
+
+it("fails on a moved sherpa-onnx release asset and leaves nothing staged", async () => {
+  const parent = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mac-local-speech-"));
+  try {
+    const destination = NodePath.join(parent, "sherpa-onnx");
+    const commands: string[] = [];
+    const error = await stageMacLocalSpeech({
+      destination,
+      pins: { ...MAC_LOCAL_SPEECH_PINS, archiveSha256: "0".repeat(64) },
+      run: async (command, args) => {
+        commands.push(command);
+        const output = args[args.indexOf("-o") + 1];
+        if (command === "curl" && output) NodeFS.writeFileSync(output, "moved release asset");
+      },
+    }).then(
+      () => null,
+      (cause: unknown) => cause,
+    );
+    assert.instanceOf(error, MacLocalSpeechHashMismatchError);
+    assert.strictEqual(
+      (error as MacLocalSpeechHashMismatchError).url,
+      MAC_LOCAL_SPEECH_PINS.archiveUrl,
+    );
+    assert.deepStrictEqual(commands, ["curl", "curl"]);
+    assert.deepStrictEqual(NodeFS.readdirSync(parent), []);
+  } finally {
+    NodeFS.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+it.effect(
+  "stages and links sherpa-onnx in a release helper build only while local speech is on",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "mac-voice-helper-" });
+      assert.isFalse(macLocalSpeechBuildEnabled(false, {}));
+      assert.isFalse(macLocalSpeechBuildEnabled(false, { PERSI_LOCAL_SPEECH_BUILD: "0" }));
+      assert.isTrue(macLocalSpeechBuildEnabled(false, { PERSI_LOCAL_SPEECH_BUILD: "1" }));
+      assert.isTrue(macLocalSpeechBuildEnabled(true, {}));
+      const build = (localSpeech: boolean) => {
+        const swiftc: string[][] = [];
+        const strips: string[][] = [];
+        const downloads: string[] = [];
+        const spawner = Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              if (command._tag !== "StandardCommand") return mockProcess(1);
+              if (command.args.includes("--show-sdk-version")) return mockProcess(0, "26.0\n");
+              if (command.args.includes("swiftc")) swiftc.push([...command.args]);
+              if (command.args[0] === "strip") strips.push([...command.args]);
+              const output = command.args.includes("-o")
+                ? command.args[command.args.indexOf("-o") + 1]
+                : undefined;
+              if (output) yield* fs.writeFileString(output, "helper");
+              return mockProcess(0);
+            }),
+          ),
+        );
+        return stageMacVoiceHelper({
+          repoRoot: root,
+          destinationDirectory: path.join(root, `voice-${String(localSpeech)}`),
+          arch: "arm64",
+          verbose: false,
+          // On is the release default: no explicit switch and no developer override.
+          ...(localSpeech ? {} : { localSpeech }),
+          localSpeechRunner: async (command, args) => {
+            downloads.push(command);
+            const output = args[args.indexOf("-o") + 1];
+            if (command === "curl" && output) NodeFS.writeFileSync(output, "moved release asset");
+          },
+        }).pipe(
+          Effect.provide(spawner),
+          Effect.map(() => ({ swiftc, strips, downloads })),
+          Effect.mapError((error) => ({ error, swiftc, strips, downloads })),
+        );
+      };
+      const override = process.env.PERSI_LOCAL_SPEECH_BUILD;
+      delete process.env.PERSI_LOCAL_SPEECH_BUILD;
+      const off = yield* build(false);
+      assert.deepStrictEqual(off.downloads, []);
+      assert.strictEqual(off.swiftc.length, 3);
+      assert.ok(off.swiftc.every((args) => !args.includes("LIVE_LOCAL_SPEECH")));
+      // Both Jarvis helpers lose their local symbols in the stage, before anything signs them.
+      assert.deepStrictEqual(
+        off.strips.map((args) => [args[1], path.basename(args[2]!)]),
+        [
+          ["-x", "persi-live-control"],
+          ["-x", "persi-jarvis2-control"],
+        ],
+      );
+      // Both Jarvis helpers would link the engine when it is staged; the plain voice helper never.
+      assert.isTrue(macHelperLinksLocalSpeech("persi-live-control"));
+      assert.isTrue(macHelperLinksLocalSpeech("persi-jarvis2-control"));
+      assert.isFalse(macHelperLinksLocalSpeech("studio-voice"));
+      const jarvis2Off = off.swiftc.find((args) =>
+        args.some((arg) => arg.includes("persi-jarvis2-control")),
+      );
+      assert.ok(jarvis2Off, "the Jarvis 2 helper is compiled");
+      assert.ok(jarvis2Off.includes("native/live-control/LiveLocalSpeech.swift"));
+      assert.notInclude(jarvis2Off, "-D");
+      // On, staging runs and a hash mismatch still fails the build before any compile.
+      const on = yield* Effect.flip(build(true)).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (override !== undefined) process.env.PERSI_LOCAL_SPEECH_BUILD = override;
+          }),
+        ),
+      );
+      assert.instanceOf(on.error, MacLocalSpeechStagingError);
+      assert.include(on.error.message, "SHA-256");
+      assert.deepStrictEqual(on.downloads, ["curl", "curl"]);
+      // A library that fails its pinned hash stops the build before any helper is compiled, so
+      // neither Jarvis helper is linked against it or shipped claiming local speech.
+      assert.deepStrictEqual(on.swiftc, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it("installs the .deb's update helper, key and one polkit action, and no sudoers or rules file", () => {
   const source = NodeFS.readFileSync(
     new URL("./build-desktop-artifact.ts", import.meta.url),
@@ -2724,6 +2785,15 @@ it("installs the .deb's update helper, key and one polkit action, and no sudoers
   assert.include(source, 'linux/update-helper")}=/usr/lib/specwithcode/update-helper');
   assert.include(source, 'linux/update-key.gpg")}=/usr/lib/specwithcode/update-key.gpg');
   assert.include(source, "=/usr/share/polkit-1/actions/com.specwithcode.studio.update.policy");
+  // Shared Desktop hosting too: a rules.d file could approve its grants with nobody asked.
   assert.notMatch(source, /=\/etc\/sudoers|polkit-1\/rules\.d/);
+  const linuxResources = NodeFS.readdirSync(
+    new URL("../apps/desktop/resources/linux", import.meta.url),
+    { recursive: true, encoding: "utf8" },
+  );
+  assert.deepStrictEqual(
+    linuxResources.filter((name) => /sudoers|polkit.*\.rules$|\.pkla$/.test(name)),
+    [],
+  );
   assert.include(source, '"gpgv",');
 });

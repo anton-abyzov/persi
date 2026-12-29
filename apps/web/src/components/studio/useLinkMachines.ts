@@ -33,7 +33,7 @@ export interface LinkMachines {
 
 /** Readiness of every connected machine for linking and unlinking projects. */
 export function useLinkMachines(): LinkMachines {
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   const settings = useEnvironmentsWithScope(environments, AuthSettingsWriteScope);
   const operate = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
   const read = useEnvironmentsWithScope(environments, AuthOrchestrationReadScope);

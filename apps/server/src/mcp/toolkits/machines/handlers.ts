@@ -1,8 +1,10 @@
+import { currentVerificationFields } from "../../../auth/SessionStore.ts";
 import type { OrchestratorMcpMachineListResult, RuntimeMode } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 
 import * as RemoteWorkers from "../../../fleet/RemoteWorkers.ts";
 import { clampRuntimeMode } from "../../../fleet/remoteWorkerMatching.ts";
+import { assertAssistantMayReadId } from "../../../project/assistantAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller } from "../../threadAccess.ts";
@@ -41,10 +43,13 @@ export const layer = McpToolAccess.toLayer(MachinesToolkit, {
       // Which machines run work here is the owner's to see, and their own machines' work's.
       const showsIncoming =
         !machineCredential && (work === undefined || work.grant.owner === "self");
-      const { incoming, ...rest } = yield* remote.listMachines({
+      yield* assertAssistantMayReadId(context.caller?.projectId, input.projectId);
+      const { incoming, local, ...rows } = yield* remote.listMachines({
         projectId: input.projectId ?? context.caller?.projectId,
+        fresh: input.fresh,
         probe: context.caller !== undefined || (client !== undefined && !machineCredential),
       });
+      const rest = { ...rows, local: { ...local, ...(yield* currentVerificationFields) } };
       const listed = showsIncoming && incoming !== undefined ? { ...rest, incoming } : rest;
       return client === undefined || machineCredential
         ? listed

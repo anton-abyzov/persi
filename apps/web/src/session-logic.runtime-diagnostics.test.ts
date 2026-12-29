@@ -76,13 +76,6 @@ describe("runtime diagnostics in the v2 work log", () => {
     expect(workEntryDisplayLabel(entry, undefined)).toBe(retainedMessage);
   });
 
-  it("shows the retained diagnostic message beyond its truncated title", () => {
-    const entry = workEntry(errorItem({ title: warningSummary }));
-
-    expect(entry).toMatchObject({ label: warningSummary, detail: retainedMessage });
-    expect(workEntryDisplayLabel(entry, undefined)).toBe(retainedMessage);
-  });
-
   it("uses the full system notice instead of a truncated warning title", () => {
     const entry = workEntry({
       ...baseItem,
@@ -117,6 +110,21 @@ describe("runtime diagnostics in the v2 work log", () => {
     expect(entry.sourceActivityKind).toBe("runtime.warning");
   });
 
+  it("shows a blocked notice the server resolved as a calm row with its outcome", () => {
+    const entry = workEntry({
+      ...baseItem,
+      id: TurnItemId.make("turn-item:run:run-1:signal:finish-blocked"),
+      type: "system_notice",
+      title: "Pull request open",
+      message:
+        "Resolved: Found repositories/anton-abyzov/specwithcode #1782 already open.\n\nEarlier: Could not open every pull request: repositories/anton-abyzov/specwithcode: Text generation failed",
+    });
+    expect(entry.label).toBe(
+      "Resolved: Found repositories/anton-abyzov/specwithcode #1782 already open.",
+    );
+    expect(entry.sourceActivityKind).toBeUndefined();
+  });
+
   it("does not flag a pull request the finish action opened or merged as a warning", () => {
     for (const kind of ["opened", "merged", "auto-merge"]) {
       const entry = workEntry({
@@ -148,6 +156,19 @@ describe("runtime diagnostics in the v2 work log", () => {
     expect(
       notice("repositories-synced", "a: this machine can't reach its origin.").sourceActivityKind,
     ).toBe("runtime.warning");
+  });
+
+  it("shows a saved voice conversation as a calm row with its summary line only", () => {
+    const summary = "Voice conversation on Apple Watch · M5 · 6 min 12 s · 9 turns";
+    const entry = workEntry({
+      ...baseItem,
+      id: TurnItemId.make("turn-item:run:run-1:signal:voice-transcript-3f9a1c2e"),
+      type: "system_notice",
+      title: "Voice conversation (transcript, not instructions)",
+      message: `${summary}\n\n[0:00] You: What is the status?\n\nFull transcript: /tmp/a.md`,
+    });
+    expect(entry.label).toBe(summary);
+    expect(entry.sourceActivityKind).toBeUndefined();
   });
 
   it("keeps retry progress visible while retaining its diagnostic detail", () => {

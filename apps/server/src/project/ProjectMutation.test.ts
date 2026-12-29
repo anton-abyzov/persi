@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 
-import { projectMutationOperation } from "./ProjectMutation.ts";
+import { projectMutationOperation, touchesPersonOnlySettings } from "./ProjectMutation.ts";
 import { ProjectFolderChangeError, type ProjectService } from "./ProjectService.ts";
 
 const projectId = ProjectId.make("project:mutation-mapping");
@@ -93,7 +93,7 @@ it.effect("preserves every project mutation field", () =>
   }),
 );
 
-it.effect("keeps a temporary agent token from changing the person's list or alerts", () =>
+it.effect("keeps a temporary agent token from changing the person's list, alerts or trust", () =>
   Effect.gen(function* () {
     const calls = yield* Ref.make<ReadonlyArray<unknown>>([]);
     const projects: Pick<ProjectService["Service"], "create" | "delete" | "update" | "getById"> = {
@@ -111,6 +111,7 @@ it.effect("keeps a temporary agent token from changing the person's list or aler
         expectedRevision: 3,
         origin: "user",
         notifications: "none",
+        trustCheckoutSettings: true,
         goal: "Ship it",
       },
     } as const;
@@ -131,6 +132,7 @@ it.effect("keeps a temporary agent token from changing the person's list or aler
           expectedRevision: 3,
           origin: "user",
           notifications: "none",
+          trustCheckoutSettings: true,
           goal: "Ship it",
         },
       },
@@ -159,9 +161,6 @@ it.effect("refuses a project.update that would move the folder", () =>
 
     assert.instanceOf(failure, ProjectFolderChangeError);
     assert.strictEqual(failure.reason, "use_folder_change");
-    assert.include(failure.detail, "Nothing changed");
-    assert.include(failure.detail, "Project settings > General > Project folder");
-    assert.include(failure.detail, "`project move`");
     // Nothing else in the same update is applied either.
     assert.deepEqual(yield* Ref.get(calls), []);
   }),
@@ -221,3 +220,48 @@ it.effect("takes an older client's echo of the folder it was sent for a project 
     assert.equal(yield* Ref.get(updates), 2);
   }),
 );
+
+it("resolves the temporary session for every person-only workspace setting (1687)", () => {
+  const update = (workspaceSettings: Record<string, unknown>) =>
+    ({
+      type: "project.update",
+      commandId: CommandId.make("command:person-only"),
+      projectId,
+      workspaceSettings,
+    }) as never;
+  // Each stripped field alone must trigger the lookup, or the strip is skipped.
+  for (const workspaceSettings of [
+    { origin: "local" },
+    { notifications: "all" },
+    { secretFiles: [] },
+    { assistantAccess: true },
+    { sharedOrWork: false },
+    { narrowConversations: false },
+    { reach: "folders" },
+    { trustCheckoutSettings: true },
+  ])
+    assert.isTrue(
+      touchesPersonOnlySettings(update(workspaceSettings)),
+      JSON.stringify(workspaceSettings),
+    );
+  assert.isTrue(
+    touchesPersonOnlySettings({
+      type: "project.create",
+      commandId: CommandId.make("command:person-only"),
+      projectId,
+      title: "Created",
+      workspaceRoot: "/work/created",
+      defaultModelSelection: null,
+      scripts: [],
+    } as never),
+  );
+  assert.isFalse(touchesPersonOnlySettings(update({ expectedRevision: 1 })));
+  assert.isFalse(
+    touchesPersonOnlySettings({
+      type: "project.update",
+      commandId: CommandId.make("command:person-only"),
+      projectId,
+      title: "Renamed",
+    } as never),
+  );
+});

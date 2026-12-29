@@ -7,7 +7,7 @@
 #                     required: the script installs into, relaunches and restyles
 #                     it. "booted" is accepted only while exactly one simulator
 #                     is booted.
-#   derived-data-dir  installs SpecWithCode.app from this build first
+#   derived-data-dir  installs Persi.app from this build first
 #                     (default: $DERIVED_DATA or build/DerivedData, when it has the app;
 #                     "-" shoots the app already installed)
 #   out-dir           where the PNGs go (default: build/shots)
@@ -60,14 +60,14 @@ mkdir -p "$OUT"
 if [ "$DD" = "-" ]; then
   :
 elif [ -n "$DD" ]; then
-  APP="$DD/Build/Products/Debug-iphonesimulator/SpecWithCode.app"
+  APP="$DD/Build/Products/Debug-iphonesimulator/Persi.app"
   if [ ! -d "$APP" ]; then
     echo "No app at $APP. Build first." >&2
     exit 1
   fi
   xcrun simctl install "$U" "$APP"
 else
-  APP="${DERIVED_DATA:-build/DerivedData}/Build/Products/Debug-iphonesimulator/SpecWithCode.app"
+  APP="${DERIVED_DATA:-build/DerivedData}/Build/Products/Debug-iphonesimulator/Persi.app"
   [ -d "$APP" ] && xcrun simctl install "$U" "$APP"
 fi
 

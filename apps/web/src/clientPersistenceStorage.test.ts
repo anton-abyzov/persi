@@ -74,12 +74,13 @@ describe("clientPersistenceStorage", () => {
     const testWindow = getTestWindow();
     const settings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "12-hour" as const };
     testWindow.localStorage.setItem("studio:client-settings:v1", JSON.stringify(settings));
+    // Loaded first: loading reads which account this tab shows (2005).
+    const { readBrowserClientSettings } = await import("./clientPersistenceStorage");
     const write = vi.spyOn(testWindow.localStorage, "setItem");
     const failure = new Error("storage unavailable");
     vi.spyOn(testWindow.localStorage, "getItem").mockImplementationOnce(() => {
       throw failure;
     });
-    const { readBrowserClientSettings } = await import("./clientPersistenceStorage");
 
     expect(() => readBrowserClientSettings()).toThrow(
       expect.objectContaining({
@@ -140,5 +141,40 @@ describe("clientPersistenceStorage", () => {
 
     writeBrowserClientSettings({ ...DEFAULT_CLIENT_SETTINGS, diffLayout: "split" });
     expect(readBrowserClientSettings()?.diffLayout).toBe("split");
+  });
+
+  it("keeps one account's own settings apart and shares the look (2005, AC-08)", async () => {
+    const testWindow = getTestWindow();
+    const first = {
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-12-01T00:00:00.000Z",
+      projectCoordinatorMachines: { "project-1": "machine-1" },
+      timestampFormat: "24-hour" as const,
+    };
+    testWindow.localStorage.setItem("studio:client-settings:v1", JSON.stringify(first));
+    testWindow.localStorage.setItem(
+      "specwithcode.accounts.v1",
+      JSON.stringify({ active: "second", legacy: "first", accounts: [] }),
+    );
+    const { readBrowserClientSettings, writeBrowserClientSettings } =
+      await import("./clientPersistenceStorage");
+
+    // The second account starts with the shared look and none of the first one's data.
+    const second = readBrowserClientSettings()!;
+    expect(second.timestampFormat).toBe("24-hour");
+    expect(second.onboardingCompletedAt).toBe(DEFAULT_CLIENT_SETTINGS.onboardingCompletedAt);
+    expect(second.projectCoordinatorMachines).toEqual({});
+
+    writeBrowserClientSettings({
+      ...second,
+      onboardingCompletedAt: "2026-12-20T00:00:00.000Z",
+      timestampFormat: "12-hour",
+    });
+    expect(readBrowserClientSettings()?.onboardingCompletedAt).toBe("2026-12-20T00:00:00.000Z");
+    // The first account keeps its own data under today's name, with the new look.
+    const stored = JSON.parse(testWindow.localStorage.getItem("studio:client-settings:v1")!);
+    expect(stored.onboardingCompletedAt).toBe(first.onboardingCompletedAt);
+    expect(stored.projectCoordinatorMachines).toEqual(first.projectCoordinatorMachines);
+    expect(stored.timestampFormat).toBe("12-hour");
   });
 });

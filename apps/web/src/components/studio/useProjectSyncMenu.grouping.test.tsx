@@ -185,5 +185,8 @@ it("dates the comparison once the machine shown goes offline, while the other st
   await act(async () => menu.onMenuOpenChange(true));
   expect(menu.syncOf("b:p").sync?.text).toBe("Same as {shown}");
   await act(async () => root.render(<Offline shownOffline />));
-  expect(menu.syncOf("b:p").sync?.text).toBe("Same as {shown} · as of {time}");
+  expect(menu.syncOf("b:p").sync).toMatchObject({
+    text: "{fact} · as of {time}",
+    parts: { fact: { text: "Same as {shown}" } },
+  });
 });

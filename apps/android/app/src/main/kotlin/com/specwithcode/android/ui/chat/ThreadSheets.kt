@@ -56,7 +56,6 @@ import com.specwithcode.sync.HandoffOptions
 import com.specwithcode.sync.HandoffUncertain
 import com.specwithcode.sync.IncrementProgress
 import com.specwithcode.sync.IncrementRead
-import com.specwithcode.sync.ThreadActivity
 import com.specwithcode.sync.ThreadRef
 import com.specwithcode.sync.ThreadSummary
 import kotlinx.coroutines.CancellationException
@@ -442,7 +441,7 @@ fun ThreadInfoSheet(thread: ThreadRef, summary: ThreadSummary?, machine: String?
             if (summary != null) {
                 InfoRow("Provider", summary.identity.provider, brand = summary.identity.providerBrand, showsMark = true)
                 InfoRow("Model", summary.identity.model)
-                InfoRow("Status", if (summary.isResolved) "Resolved" else activityLabel(summary.activity))
+                InfoRow("Status", summary.state.label)
                 summary.planProgress?.let { InfoRow("Tasks", "${it.completed} of ${it.total} done") }
                 InfoRow("Updated", relativeTime(summary.updatedAt, now))
             }
@@ -484,13 +483,6 @@ private fun InfoRow(label: String, value: String, brand: String? = null, showsMa
         }
         Text(value, style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted, modifier = if (showsMark) Modifier else Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }
-}
-
-internal fun activityLabel(activity: ThreadActivity): String = when (activity) {
-    ThreadActivity.NeedsYou -> "Needs you"
-    ThreadActivity.Working -> "Working"
-    ThreadActivity.Failed -> "Failed"
-    ThreadActivity.Idle -> "Idle"
 }
 
 /** "just now", "5 minutes ago", "3 hours ago", "2 days ago". */

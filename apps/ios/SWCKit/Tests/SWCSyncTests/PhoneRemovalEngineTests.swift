@@ -28,6 +28,29 @@ import SWCWire
       get { state.withLock { $0.refusal } }
       set { state.withLock { $0.refusal = newValue } }
     }
+    /// What the status check says about the computer, and whether listing
+    /// computers hangs. Neither changes what a connection attempt gets.
+    private let listing = Mutex<(online: Bool, held: Bool)>((true, false))
+    var isOnline: Bool {
+      get { listing.withLock { $0.online } }
+      set { listing.withLock { $0.online = newValue } }
+    }
+    var holdsListing: Bool {
+      get { listing.withLock { $0.held } }
+      set { listing.withLock { $0.held = newValue } }
+    }
+    /// The computer itself does not answer.
+    /// The removal question goes unanswered until the test lets it through.
+    private let removalHeld = Mutex(false)
+    var holdsRemovalStatus: Bool {
+      get { removalHeld.withLock { $0 } }
+      set { removalHeld.withLock { $0 = newValue } }
+    }
+    private let down = Mutex(false)
+    var machineIsDown: Bool {
+      get { down.withLock { $0 } }
+      set { down.withLock { $0 = newValue } }
+    }
     var removeCurrent: Bool {
       get { state.withLock { $0.removeCurrent } }
       set { state.withLock { $0.removeCurrent = newValue } }
@@ -45,23 +68,25 @@ import SWCWire
     let registry: MachineRegistry
   }
 
-  func harness(signedIn: Bool = true, refusal: RelayRules.Refusal = .none, push: Bool = false, defaults: UserDefaults? = nil, directory: URL? = nil, removalStatus: RelayRules.RemovalStatus = .notRemoved) async throws -> Harness {
+  func harness(signedIn: Bool = true, refusal: RelayRules.Refusal = .none, push: Bool = false, defaults: UserDefaults? = nil, directory: URL? = nil, removalStatus: RelayRules.RemovalStatus = .notRemoved, holdsRemovalStatus: Bool = false, account: FakeAccount? = nil) async throws -> Harness {
     let directory = directory ?? FileManager.default.temporaryDirectory.appendingPathComponent("swcremoval-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let registry = MachineRegistry(fileURL: directory.appendingPathComponent("machines.json"))
     let store = InMemoryCredentialStore()
     let machine = FakeMachine()
     let base = machine.http()
+    let rules = RelayRules()
     let machineHTTP = FakeHTTP { request in
+      if rules.machineIsDown { throw URLError(.cannotConnectToHost) }
       if request.url?.path == "/oauth/token" {
         return (200, #"{"access_token":"machine-session","token_type":"DPoP","expires_in":3600,"scope":"orchestration:read orchestration:operate"}"#)
       }
       let (data, response) = try await base.send(request)
       return (response.statusCode, String(decoding: data, as: UTF8.self))
     }
-    let rules = RelayRules()
     rules.refusal = refusal
     rules.removalStatus = removalStatus
+    rules.holdsRemovalStatus = holdsRemovalStatus
     let relay = FakeHTTP { request in
       let refusal = rules.refusal
       if refusal == .sessionRejected, request.url?.path != "/v1/client/removal-status" { return (401, Self.expired) }
@@ -69,9 +94,10 @@ import SWCWire
       case "/v1/client/dpop-token":
         return refusal == .tokenExchange ? (401, Self.removed) : (200, #"{"access_token":"relay-at","token_type":"DPoP","expires_in":300}"#)
       case "/v1/environments":
+        while rules.holdsListing { try await Task.sleep(for: .milliseconds(2)) }
         return (200, #"{"environments":[{"environmentId":"env-1","label":"Anton's MacBook","endpoint":{"httpBaseUrl":"\#(Self.tunnel)","wsBaseUrl":"wss://env-1.tunnels.example.com"}}]}"#)
       case "/v1/environments/env-1/status":
-        return (200, #"{"environmentId":"env-1","status":"online","checkedAt":"2026-10-31T10:00:00.000Z"}"#)
+        return (200, #"{"environmentId":"env-1","status":"\#(rules.isOnline ? "online" : "offline")","checkedAt":"2026-10-31T10:00:00.000Z"}"#)
       case "/v1/environments/env-1/connect":
         return refusal == .connect
           ? (401, Self.removed)
@@ -83,6 +109,7 @@ import SWCWire
         // the engine still recognizes it by its device id.
         return (200, #"{"phones":[{"deviceId":"device-2","label":"Old iPhone","platform":"ios","model":"iPhone 13 mini","appVersion":"0.1.1","lastSeenAt":"2026-10-20T10:00:00.000Z","current":false},{"deviceId":"\#(Self.deviceId)","label":"Anton's iPhone","platform":"ios","model":"iPhone 16 Pro","appVersion":"0.2.0","lastSeenAt":"2026-10-31T10:00:00.000Z","current":false}]}"#)
       case "/v1/client/removal-status":
+        while rules.holdsRemovalStatus { try await Task.sleep(for: .milliseconds(2)) }
         switch rules.removalStatus {
         case .removed: return (200, #"{"removed":true}"#)
         case .notRemoved: return (200, #"{"removed":false}"#)
@@ -96,7 +123,7 @@ import SWCWire
         return (404, "{}")
       }
     }
-    let account = FakeAccount(signedIn: signedIn)
+    let account = account ?? FakeAccount(signedIn: signedIn)
     let http = MachineHTTP(transport: machineHTTP)
     let suite = try #require(defaults ?? UserDefaults(suiteName: "swcremoval-\(UUID().uuidString)"))
     suite.set(Self.deviceId, forKey: ConnectRuntime.deviceIdKey)
@@ -128,6 +155,15 @@ import SWCWire
     return Harness(engine: engine, model: model, account: account, relay: relay, rules: rules, defaults: suite, directory: directory, registry: registry)
   }
 
+  /// Connecting the socket can finish before the startup refresh has
+  /// collected its status response. A refresh requested then would join
+  /// that task instead of observing the change made by the test.
+  func waitForInitialRefresh(_ h: Harness) async throws {
+    try #require(await until {
+      h.model.machines.first?.status == .connected && h.engine.connect?.refreshTask == nil
+    })
+  }
+
   @Test func tokenExchangeCarriesThisPhonesDeviceId() async throws {
     let h = try await harness()
     #expect(await until { h.model.machines.first?.status == .connected })
@@ -140,7 +176,7 @@ import SWCWire
   /// rejects shows signed out on both, and stays signed out after relaunch.
   @Test func aRejectedSessionShowsSignedOutEverywhere() async throws {
     let h = try await harness()
-    #expect(await until { h.model.machines.first?.status == .connected })
+    try await waitForInitialRefresh(h)
     #expect(h.model.connect?.isSignedIn == true)
     h.rules.refusal = .sessionRejected
     h.account.serverSessionAlive = false
@@ -156,7 +192,7 @@ import SWCWire
   /// reads the same) never ends the session.
   @Test func aRefusalClerkDoesNotConfirmKeepsThePhoneSignedIn() async throws {
     let h = try await harness()
-    #expect(await until { h.model.machines.first?.status == .connected })
+    try await waitForInitialRefresh(h)
     h.rules.refusal = .sessionRejected
     await h.engine.connectRefresh()
     #expect(h.account.confirmCount == 1)
@@ -196,7 +232,7 @@ import SWCWire
   /// sign-out: no "ended elsewhere", no removal check, no retry after it.
   @Test func signingOutDuringARefusalCheckStaysAPlainSignOut() async throws {
     let h = try await harness()
-    #expect(await until { h.model.machines.first?.status == .connected })
+    try await waitForInitialRefresh(h)
     h.rules.refusal = .sessionRejected
     h.account.serverSessionAlive = false
     h.account.duringConfirm = { [engine = h.engine, account = h.account] in
@@ -273,6 +309,26 @@ import SWCWire
     try await h.engine.connectSignIn(with: .apple)
     #expect(h.model.connect?.wasRemoved == false)
     #expect(!defaults.bool(forKey: ConnectRuntime.removedKey))
+    #expect(await until { h.model.machines.first?.status == .connected })
+  }
+
+  /// Clerk could not end the removed session, and the app was opened again.
+  @Test func aRemovedPhoneRelaunchedWithItsOldSessionIsShownSignedOut() async throws {
+    let defaults = try #require(UserDefaults(suiteName: "swcremoval-\(UUID().uuidString)"))
+    defaults.set(true, forKey: ConnectRuntime.removedKey)
+    let h = try await harness(defaults: defaults)
+    #expect(await until { h.engine.connect?.restore.isFinished == true && !h.model.isLoading })
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(h.model.connect?.wasRemoved == true)
+    #expect(h.model.connect?.isSignedIn == false)
+    #expect(h.model.machines.isEmpty)
+    #expect(h.relay.requests.isEmpty)
+
+    // The old session is ended first: Clerk may refuse a sign-in over it.
+    h.account.refusesSignInOverSession = true
+    try await h.engine.connectSignIn(with: .apple)
+    #expect(h.account.signOutCount == 1)
+    #expect(h.model.connect?.wasRemoved == false)
     #expect(await until { h.model.machines.first?.status == .connected })
   }
 
@@ -360,6 +416,45 @@ import SWCWire
     #expect(h.defaults.bool(forKey: ConnectRuntime.signedInKey))
   }
 
+  /// The answer is about the session that ended, not the one that began meanwhile.
+  @Test(arguments: [RelayRules.RemovalStatus.removed, .unreachable])
+  func aSignInDuringTheRemovalQuestionStaysSignedIn(_ answer: RelayRules.RemovalStatus) async throws {
+    let first = try await harness()
+    #expect(await until { first.model.machines.first?.status == .connected })
+    let h = try await harness(signedIn: false, defaults: first.defaults, directory: first.directory, removalStatus: answer, holdsRemovalStatus: true)
+    #expect(await until { !h.relay.requests(path: "/v1/client/removal-status").isEmpty })
+    try await h.engine.connectSignIn(with: .github)
+    #expect(h.model.connect?.isSignedIn == true)
+    h.rules.holdsRemovalStatus = false
+    try await Task.sleep(for: .milliseconds(80))
+    #expect(h.account.signOutCount == 0)
+    #expect(h.account.currentUser != nil)
+    #expect(h.model.connect?.isSignedIn == true)
+    #expect(h.model.connect?.wasRemoved == false)
+    #expect(!h.defaults.bool(forKey: ConnectRuntime.removedKey))
+    #expect(h.engine.connect?.wasSignedIn == true)
+  }
+
+  /// Clerk could not end the removed session, so it is still cached: the
+  /// computers must not come back on the next refresh.
+  @Test func aRemovedPhoneWhoseSignOutFailedDoesNotGetItsComputersBack() async throws {
+    let h = try await harness()
+    try await waitForInitialRefresh(h)
+    h.account.signOutError = URLError(.timedOut)
+    await h.engine.connectHandleRemoval(Self.removedError)
+    #expect(h.model.connect?.wasRemoved == true)
+    #expect(h.account.currentUser != nil)
+    #expect(await until { h.model.machines.isEmpty })
+    let listed = h.relay.requests(path: "/v1/environments").count
+    h.engine.connect?.lastRefresh = nil
+    await h.engine.connectRefresh()
+    try await Task.sleep(for: .milliseconds(80))
+    #expect(h.model.machines.isEmpty)
+    #expect(h.model.connect?.isSignedIn == false)
+    #expect(h.relay.requests(path: "/v1/environments").count == listed)
+    #expect(await h.registry.machine("env-1") == nil)
+  }
+
   @Test func signingOutHereNeverAsks() async throws {
     let first = try await harness()
     #expect(await until { first.model.machines.first?.status == .connected })
@@ -374,7 +469,7 @@ import SWCWire
 
   @Test func sessionEndingWhileRunningAsksOnRefresh() async throws {
     let h = try await harness(removalStatus: .removed)
-    #expect(await until { h.model.machines.first?.status == .connected })
+    try await waitForInitialRefresh(h)
     h.account.sessionEnded = true
     await h.engine.connect?.relay.reset()
     await h.engine.connectRefresh()
@@ -389,7 +484,7 @@ import SWCWire
 
   @Test func clerkSigningOutWhileRunningAsksOnceWhenTheAppReturns() async throws {
     let h = try await harness(removalStatus: .removed)
-    #expect(await until { h.model.machines.first?.status == .connected })
+    try await waitForInitialRefresh(h)
     // Clerk dropped the session the removal ended; the cached user is gone too.
     h.account.currentUser = nil
     h.engine.setActive(true)
@@ -406,7 +501,7 @@ import SWCWire
 
   @Test func clerkSigningOutWhileRunningForAnotherReasonIsPlainlySignedOut() async throws {
     let h = try await harness(removalStatus: .notRemoved)
-    #expect(await until { h.model.machines.first?.status == .connected })
+    try await waitForInitialRefresh(h)
     h.account.currentUser = nil
     h.engine.setActive(true)
     #expect(await until { h.model.connect?.isSignedIn == false })
@@ -439,7 +534,7 @@ import SWCWire
 
   @Test func aRemovalRefusalAfterAPlainSessionEndStillCounts() async throws {
     let h = try await harness(removalStatus: .notRemoved)
-    #expect(await until { h.model.machines.first?.status == .connected })
+    try await waitForInitialRefresh(h)
     h.account.currentUser = nil
     h.engine.setActive(true)
     #expect(await until { !h.relay.requests(path: "/v1/client/removal-status").isEmpty })

@@ -1,3 +1,4 @@
+import * as Continuation from "./personalContinuation.ts";
 import { Rpc } from "effect/rpc";
 import * as Schema from "effect/Schema";
 import { EnvironmentId, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -5,11 +6,13 @@ import { PERSONAL_ASSISTANT_SHARED_MAX_MACHINES } from "./settings.ts";
 import { ProjectIconOverride } from "./project.ts";
 import { LogicalProject, LogicalProjectMember } from "./logicalProject.ts";
 
+export * from "./personalContinuation.ts";
+
 /**
  * Protocol version for linking a personal assistant across the owner's own
  * machines. Peers below this version are refused with `version_skew` so the
- * owner sees "Update <machine> to link Percy" rather than silently syncing
- * partial or incompatible shapes. Version 2 is one Percy per Connect account:
+ * owner sees "Update <machine> to link Persi" rather than silently syncing
+ * partial or incompatible shapes. Version 2 is one Persi per Connect account:
  * the per-machine switch and the account's link id (1448 D-11, D-12).
  */
 export const PERSONAL_LINK_PROTOCOL_VERSION = 2;
@@ -20,6 +23,9 @@ export const PERSONAL_LINK_RPC_METHODS = {
   personalLinkSetRoutineOwner: "personalLink.setRoutineOwner",
   personalLinkSetShared: "personalLink.setShared",
   personalLinkShareStatus: "personalLink.shareStatus",
+  personalLinkPreviewContinuation: "personalLink.previewContinuation",
+  personalLinkPrepareContinuation: "personalLink.prepareContinuation",
+  personalLinkSendContinuation: "personalLink.sendContinuation",
   personalLinkUndo: "personalLink.undo",
 } as const;
 
@@ -60,15 +66,6 @@ export type PersonalLinkPreviewInput = typeof PersonalLinkPreviewInput.Type;
  * personal assistants. Never carries `workspaceRoot`, git fingerprints, or
  * chat snippets.
  */
-/** One syncable memory file in a preview: its name and a content hash, never its content. */
-export const PersonalLinkPreviewMemoryFile = Schema.Struct({
-  name: Schema.String,
-  sha256: Schema.String,
-  updatedAt: Schema.String,
-  byteLength: Schema.Int,
-});
-export type PersonalLinkPreviewMemoryFile = typeof PersonalLinkPreviewMemoryFile.Type;
-
 export const PersonalLinkPreview = Schema.Struct({
   protocolVersion: Schema.Int,
   projectId: ProjectId,
@@ -77,14 +74,12 @@ export const PersonalLinkPreview = Schema.Struct({
   memoryFileCount: Schema.Int,
   machineLabel: Schema.String,
   memoryFileNames: Schema.Array(Schema.String),
+  /** Null, none and true for every seat (AC-04): kept only so an earlier window can read a preview. */
   logicalProjectId: Schema.NullOr(TrimmedNonEmptyString),
   members: Schema.Array(LogicalProjectMember),
   routineOwner: Schema.Boolean,
   /** This seat as a link member; absent from previews made before migration support. */
   self: Schema.optional(LogicalProjectMember),
-  createdAt: Schema.optional(Schema.String),
-  /** Syncable files with content hashes, for the clash review. */
-  memoryFiles: Schema.optional(Schema.Array(PersonalLinkPreviewMemoryFile)),
   /** The seat's settings revision and memory digest the owner approved. */
   settingsRevision: Schema.optional(Schema.Int),
   memoryDigest: Schema.optional(Schema.String),
@@ -173,7 +168,7 @@ export const PersonalLinkSetRoutineOwnerResult = Schema.Struct({
 export type PersonalLinkSetRoutineOwnerResult = typeof PersonalLinkSetRoutineOwnerResult.Type;
 
 /**
- * The owner's switch "Use my Percy on this machine" (1448 D-12). `machines`
+ * The owner's switch "Use my Persi on this machine" (1448 D-12). `machines`
  * replaces the machines confirmed on this machine; left out, they stay.
  * `start` marks this seat as the one the link starts from and `name` is the
  * link's name (D-15); left out, each keeps its value.
@@ -198,7 +193,7 @@ export const PersonalLinkUndoInput = Schema.Struct({
 export type PersonalLinkUndoInput = typeof PersonalLinkUndoInput.Type;
 
 /**
- * Where one other machine stands for the shared Percy, as this machine sees
+ * Where one other machine stands for the shared Persi, as this machine sees
  * it (1448 AC-17): `joined` is a member of the link, `waiting` is confirmed
  * here and not linked yet, and the rest say why it cannot join.
  */
@@ -224,7 +219,7 @@ export const PersonalShareMachine = Schema.Struct({
 });
 export type PersonalShareMachine = typeof PersonalShareMachine.Type;
 
-/** A copy of this machine's Percy that `personalLink.undo` can go back to (D-16). */
+/** A copy of this machine's Persi that `personalLink.undo` can go back to (D-16). */
 export const PersonalShareRestorePoint = Schema.Struct({
   id: Schema.String,
   savedAt: Schema.String,
@@ -238,7 +233,7 @@ export const PersonalShareRefusal = Schema.Literals(["not_connected", "assistant
 export type PersonalShareRefusal = typeof PersonalShareRefusal.Type;
 
 /**
- * This machine's part in the Connect account's one Percy, for Settings and
+ * This machine's part in the Connect account's one Persi, for Settings and
  * `percy status`. It holds only what this machine knows; nothing here is a
  * secret, a path or memory content.
  */
@@ -246,7 +241,7 @@ export const PersonalShareStatus = Schema.Struct({
   enabled: Schema.Boolean,
   environmentId: EnvironmentId,
   machineLabel: Schema.String,
-  /** Whether this machine is linked to SpecWithCode Connect. */
+  /** Whether this machine is linked to Persi Connect. */
   connectLinked: Schema.Boolean,
   /** The account's link id (D-11); null while this machine is not linked to Connect. */
   linkId: Schema.NullOr(Schema.String),
@@ -304,6 +299,21 @@ export const personalShareRpcs = [
   Rpc.make(PERSONAL_LINK_RPC_METHODS.personalLinkShareStatus, {
     payload: PersonalLinkShareStatusInput,
     success: PersonalShareStatus,
+    error: PersonalLinkError,
+  }),
+  Rpc.make(PERSONAL_LINK_RPC_METHODS.personalLinkPreviewContinuation, {
+    payload: Continuation.PersonalContinuationPreviewInput,
+    success: Continuation.PersonalContinuationPreview,
+    error: PersonalLinkError,
+  }),
+  Rpc.make(PERSONAL_LINK_RPC_METHODS.personalLinkPrepareContinuation, {
+    payload: Continuation.PersonalContinuationPrepareInput,
+    success: Continuation.PersonalContinuationPermission,
+    error: PersonalLinkError,
+  }),
+  Rpc.make(PERSONAL_LINK_RPC_METHODS.personalLinkSendContinuation, {
+    payload: Continuation.PersonalContinuationSendInput,
+    success: Continuation.PersonalContinuationResult,
     error: PersonalLinkError,
   }),
   Rpc.make(PERSONAL_LINK_RPC_METHODS.personalLinkUndo, {

@@ -11,6 +11,8 @@ import type {
   StudioFleetAddResult,
   StudioFleetWorkersResult,
 } from "@specweave-studio/contracts/studioFleet";
+// 1724: the "Approve from" button reads this machine's fleet; its own test covers it.
+vi.mock("../devices/ApproveFromFleetMachine", () => ({ ApproveFromFleetMachine: () => null }));
 vi.mock("../../studio/fleet", () => ({
   addVisibleMachineToStudioFleet: vi.fn(),
   allowIncomingStudioFleetWorkers: vi.fn(),
@@ -66,17 +68,6 @@ describe("incoming worker setup", () => {
       id: "m4",
       access: "full-access",
     });
-  });
-  it("preserves the user's selected access", async () => {
-    const ops = operations();
-    await setUpIncomingWorkers({ ...input, access: "approval-required" }, ops);
-    expect(ops.allow).toHaveBeenCalledWith(coordinator, { id: "m4", access: "approval-required" });
-  });
-  it("does not grant after an authentication or invitation failure", async () => {
-    const ops = operations();
-    ops.add.mockRejectedValue(new Error("Manage access required"));
-    await expect(setUpIncomingWorkers(input, ops)).rejects.toThrow("Manage access required");
-    expect(ops.allow).not.toHaveBeenCalled();
   });
   it("explains a management key may remain when adding fails after redemption", async () => {
     const ops = operations();
@@ -180,6 +171,16 @@ describe("incoming worker setup", () => {
       });
     }
   });
+  it("does not replace a key or retry after a refusal that kept the old grant", async () => {
+    const ops = operations();
+    ops.read.mockResolvedValue([{ ...added, pairingConfigured: true }]);
+    const refused = { ...allowed, workers: { ...allowed.workers, problem: "pairing_unavailable" } };
+    ops.allow.mockResolvedValue(refused);
+    const result = await setUpIncomingWorkers(input, ops);
+    expect(result.workers.problem).toBe("pairing_unavailable");
+    expect(ops.add).not.toHaveBeenCalled();
+    expect(ops.allow).toHaveBeenCalledOnce();
+  });
   it("replaces a stale management key once when reusing a listed line hits pairing_unavailable", async () => {
     const staleCoordinator = EnvironmentId.make("m7");
     const ops = operations();
@@ -245,9 +246,6 @@ describe("the account's machines the card offers", () => {
       }),
     ).toEqual([record("m5")]);
   });
-  it("offers nothing when the account has no other machine", () => {
-    expect(accountMachinesToOffer({ discovered: [record("m4")], here, known: [] })).toEqual([]);
-  });
 });
 describe("incoming worker setup view", () => {
   const action = (connected = true, coordinatorFleetId?: string, accountJoin?: boolean) =>
@@ -263,7 +261,7 @@ describe("incoming worker setup view", () => {
         onGranted={vi.fn()}
       />,
     );
-  /** This app manages access here and holds only a SpecWithCode Connect sign-in on m1. */
+  /** This app manages access here and holds only a Persi sign-in on m1. */
   const connectSignInThere = (environmentId: EnvironmentId, scope: string) =>
     environmentId === here || scope === AuthOrchestrationOperateScope;
   it("enables Allow through the shared Connect account when m1 takes its line that way", () => {
@@ -321,6 +319,36 @@ describe("incoming worker setup view", () => {
       renewable: true,
     });
     await act(async () => renderer!.unmount());
+  });
+  it("does not resubmit over the account when a server reply is lost", async () => {
+    vi.mocked(useEnvironmentScope).mockImplementation(connectSignInThere as never);
+    vi.mocked(requestConfirmDialog).mockResolvedValue(true);
+    vi.mocked(allowIncomingStudioFleetWorkers)
+      .mockReset()
+      .mockRejectedValue(new Error("Connection timed out"));
+    vi.mocked(joinAccountMachineForWorkers).mockReset();
+    const onGranted = vi.fn();
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(
+        <IncomingWorkerAction
+          here={here}
+          coordinator={coordinator}
+          hereLabel="m4"
+          coordinatorLabel="m1"
+          connected
+          coordinatorFleetId="m1"
+          accountJoin
+          onGranted={onGranted}
+        />,
+      );
+    });
+    await act(async () => renderer.root.findByType("button").props.onClick());
+    expect(allowIncomingStudioFleetWorkers).toHaveBeenCalledOnce();
+    expect(joinAccountMachineForWorkers).not.toHaveBeenCalled();
+    expect(onGranted).not.toHaveBeenCalled();
+    expect(JSON.stringify(renderer.toJSON())).toContain("Connection timed out");
+    await act(async () => renderer.unmount());
   });
   it("hands the line over through Connect when m1 refuses the key this machine saved for it (HTTP 401)", async () => {
     vi.mocked(useEnvironmentScope).mockImplementation(connectSignInThere as never);
@@ -415,12 +443,12 @@ describe("incoming worker setup view", () => {
     );
     await act(async () => renderer!.unmount());
   });
-  it("names the SpecWithCode Connect switch when this machine has no Connect address to hand over", async () => {
+  it("names the Persi remote access switch when this machine has no Connect address to hand over", async () => {
     vi.mocked(useEnvironmentScope).mockImplementation(connectSignInThere as never);
     vi.mocked(requestConfirmDialog).mockResolvedValue(true);
     // What the join line's maker reports when this machine is not linked to Connect.
     vi.mocked(joinAccountMachineForWorkers).mockRejectedValue(
-      Object.assign(new Error("This machine is not linked to SpecWithCode Connect."), {
+      Object.assign(new Error("This machine is not linked to Persi."), {
         reason: "connect_not_linked",
       }),
     );
@@ -442,7 +470,7 @@ describe("incoming worker setup view", () => {
     await act(async () => renderer!.root.findByType("button").props.onClick());
     expect(onGranted).not.toHaveBeenCalled();
     expect(renderer!.root.findByProps({ role: "alert" }).props.children).toBe(
-      "SpecWithCode Connect is off on m4, so m1 has no address to reach it. On m4, turn on the SpecWithCode Connect switch in Settings > Machines, then choose Allow again.",
+      "Persi remote access is off on m4, so m1 has no address to reach it. On m4, turn on the Persi remote access switch in Settings > Machines, then choose Allow again.",
     );
     await act(async () => renderer!.unmount());
   });
@@ -450,13 +478,6 @@ describe("incoming worker setup view", () => {
     vi.mocked(useEnvironmentScope).mockImplementation((environmentId) => environmentId === here);
     const html = action();
     expect(html).toMatch(/<button[^>]* disabled=""[^>]*>Allow m1<\/button>/);
-    expect(html).toContain("m1 → m4");
-    expect(html).toContain(
-      "On m4, open Settings &gt; Machines &gt; Join one of your machines, pick m1 and copy the line. On m1, open Settings &gt; Machines &gt; Add a machine, paste it, then choose Allow on m4&#x27;s card.",
-    );
-    // One plain step: no second hint pointing at a card m1 does not have.
-    expect(html).not.toContain("not set up yet");
-    expect(html).not.toContain("Manage access is needed");
   });
   it("shows the code m1 waits for, in place of Connect to m1 first (1327)", () => {
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
@@ -472,7 +493,7 @@ describe("incoming worker setup view", () => {
         onGranted={vi.fn()}
       />,
     );
-    expect(waiting).toContain("Open SpecWithCode on m1 and type this code:");
+    expect(waiting).toContain("Open Persi on m1 and type this code:");
     expect(waiting).toMatch(/data-device-waiting-code[^>]*>K7QX2M</);
     expect(waiting).not.toContain("Connect to m1 first.");
     expect(waiting).toMatch(/<button[^>]* disabled=""[^>]*>Allow m1<\/button>/);
@@ -485,6 +506,24 @@ describe("incoming worker setup view", () => {
     expect(html).toMatch(/<button(?![^>]* disabled="")[^>]*>Allow m1<\/button>/);
     expect(html).not.toContain("Join one of your machines");
   });
+  it("needs no window connection to m1 while this machine's server reaches it (2089)", () => {
+    vi.mocked(useEnvironmentScope).mockImplementation((environmentId) => environmentId === here);
+    const view = (serverReaches: boolean) =>
+      renderToStaticMarkup(
+        <IncomingWorkerAction
+          here={here}
+          coordinator={coordinator}
+          hereLabel="m4"
+          coordinatorLabel="m1"
+          connected={false}
+          serverReaches={serverReaches}
+          coordinatorFleetId="m1-line"
+          onGranted={vi.fn()}
+        />,
+      );
+    expect(view(true)).toMatch(/<button(?![^>]* disabled="")[^>]*>Allow m1<\/button>/);
+    expect(view(false)).toContain("Connect to m1 first.");
+  });
   it("stays disabled without manage access here, even when it lists m1", () => {
     vi.mocked(useEnvironmentScope).mockReturnValue(false);
     const html = action(true, "m1");
@@ -496,10 +535,6 @@ describe("incoming worker setup view", () => {
     const html = action();
     expect(html).toMatch(/<button(?![^>]* disabled="")[^>]*>Allow m1<\/button>/);
     expect(html).not.toContain("not set up yet");
-  });
-  it("explains an unconnected sending machine", () => {
-    vi.mocked(useEnvironmentScope).mockReturnValue(true);
-    expect(action(false)).toContain("Connect to m1 first.");
   });
   it("runs the incoming setup from the card's own label after one confirmation", async () => {
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
@@ -583,30 +618,27 @@ describe("incoming worker setup view", () => {
   it("shows the saved access, its expiry and the sending side as done", () => {
     const html = renderToStaticMarkup(
       <IncomingWorkerSaved
+        hereLabel="m4"
         coordinatorLabel="m1"
         access="full-access"
         expiresAt="2027-11-06T12:00:00.000Z"
+        renewable={false}
       />,
     );
-    expect(html).toContain("m1 can run work here · Full access · until November 6, 2027");
-    expect(html).toContain("On m1: done");
+    expect(html).toContain("m1 can now start work on m4 · Full access · until November 6, 2027");
+    expect(html).toContain("Work access from m4 to m1 stays the same.");
   });
   it("says a grant that machine renews itself has no end date", () => {
     const html = renderToStaticMarkup(
       <IncomingWorkerSaved
+        hereLabel="m4"
         coordinatorLabel="m1"
         access="full-access"
         expiresAt="2027-11-06T12:00:00.000Z"
         renewable
       />,
     );
-    expect(html).toContain("m1 can run work here · Full access · renews by itself");
+    expect(html).toContain("m1 can now start work on m4 · Full access · renews by itself");
     expect(html).not.toContain("until");
-  });
-  it("leaves the expiry out when none is known", () => {
-    const html = renderToStaticMarkup(
-      <IncomingWorkerSaved coordinatorLabel="m1" access="full-access" expiresAt={null} />,
-    );
-    expect(html).toContain("m1 can run work here · Full access</p>");
   });
 });

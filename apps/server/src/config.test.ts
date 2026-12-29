@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 
 import * as ServerConfig from "./config.ts";
 
@@ -29,14 +30,6 @@ it.layer(NodeServices.layer)("ensureServerDirectories", (it) => {
     }),
   );
 
-  it.effect("leaves the worktrees folder alone on other platforms", () =>
-    Effect.gen(function* () {
-      const { fs, derivedPaths, marker } = yield* ensureIn("linux");
-      assert.isTrue(yield* fs.exists(derivedPaths.worktreesDir));
-      assert.isFalse(yield* fs.exists(marker));
-    }),
-  );
-
   it.effect("never fails startup when the marker cannot be written", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -54,19 +47,44 @@ it.layer(NodeServices.layer)("ensureServerDirectories", (it) => {
     }),
   );
 
-  it.effect("keeps an existing marker's contents", () =>
+  it.effect("makes the base, state and log folders private, also when they already exist", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "studio-config-test-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "studio-config-test-" });
+      const baseDir = path.join(home, "base");
       const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
-      const marker = path.join(derivedPaths.worktreesDir, ServerConfig.SPOTLIGHT_NEVER_INDEX_FILE);
-      yield* fs.makeDirectory(derivedPaths.worktreesDir, { recursive: true });
-      yield* fs.writeFileString(marker, "kept");
+      const folders = [baseDir, derivedPaths.stateDir, derivedPaths.logsDir];
+      yield* fs.makeDirectory(derivedPaths.logsDir, { recursive: true });
+      for (const folder of folders) yield* fs.chmod(folder, 0o755);
       yield* ServerConfig.ensureServerDirectories(derivedPaths).pipe(
-        Effect.provideService(HostProcessPlatform, "darwin"),
+        Effect.provideService(HostProcessPlatform, "linux"),
       );
-      assert.equal(yield* fs.readFileString(marker), "kept");
+      for (const folder of folders)
+        assert.equal(((yield* fs.stat(folder)).mode & 0o777).toString(8), "700");
+    }),
+  );
+
+  it.effect("starts anyway when a folder cannot be chmodded, as on a vfat mount", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "studio-config-test-" });
+      const folder = path.join(home, "base");
+      const refusing: FileSystem.FileSystem = {
+        ...fs,
+        chmod: () =>
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "PermissionDenied",
+              module: "FileSystem",
+              method: "chmod",
+              cause: new Error("synthetic EPERM"),
+            }),
+          ),
+      };
+      yield* ServerConfig.makePrivateDirectories(refusing, "linux", [folder]);
+      assert.isTrue(yield* fs.exists(folder));
     }),
   );
 });

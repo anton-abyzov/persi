@@ -1,13 +1,34 @@
-# Mobile notifications
+# Notifications
 
-These steps apply to the SpecWithCode phone app; see [Install](./install.md#phone-app) for how to get it.
+Persi can alert you when an agent finishes, fails or needs your answer, on your computer and on your
+iPhone. You do not have to watch the app.
 
-Sign in to SpecWithCode Connect, link your environments, and enable **Device Notifications** in **Settings → Notifications** to receive alerts when an agent finishes, fails, needs approval, or asks for input. Tap a notification to open its thread. Your environment must have agent activity publishing enabled.
+## On your computer
 
-Enable **Ongoing Agent Activity** on Android or **Live Activity Updates** on iOS to follow work without opening the app. Finished results remain visible for up to 15 minutes. You can dismiss an Android activity card without disabling alerts; turn off ongoing activity in Settings to stop future cards.
+1. Open **Settings > App > General > Behavior**.
+2. Next to **Thread notifications**, choose **Connect notifications**. Persi sends a test alert.
+3. Threads that need your answer or approval now alert you. To hear about finished, failed and
+   stalled threads too, choose how under **Other thread alerts**.
 
-Ordinary alerts stay quiet while the mobile app is in the foreground. Ongoing activity continues to update. Viewing a thread on another device does not silence your phone's alerts.
+If one computer shows alerts for too many projects, change **Projects that alert this device** in the
+same place.
 
-Android notifications require Android 7.0 or newer and Google Play services. Android 16 and newer can promote ongoing activity to a Live Update, subject to system settings and device support. Other devices show a regular ongoing notification. Android 7's battery-saving modes can delay removal of expired cards.
+Alerts arrive while a Persi window is open or minimized. In a browser, the Persi page must stay open.
 
-Notification permission and Android notification channels are controlled in system Settings. Background delivery requires SpecWithCode Connect; a direct or Tailscale connection alone does not enable push notifications. The mobile app does not need to maintain a connection to your environment. Force-stopping the Android app in system Settings prevents push delivery until you open it again.
+## On your iPhone
+
+1. Get the Persi app. See [Persi on your phone](./phone.md).
+2. On the computer that runs your agents, sign in to Persi and open **Settings > Machines**. Under
+   **Advanced**, turn on **Activity for phone notifications**.
+3. On the iPhone, sign in to the same account and allow notifications when it asks. It asks once. You
+   can change your answer later in the iPhone's own Settings.
+
+Tap a notification to open its thread. Alerts stay quiet while the app is open. Reading a thread on
+another device does not silence them.
+
+## Limits
+
+- **The Android app does not send alerts.** Open it to see which threads need you.
+- **iPhone alerts need your Persi account** on both the computer and the iPhone. A direct or
+  Tailscale connection alone does not send them.
+- The computer must be on and online. The iPhone app does not need to be open.

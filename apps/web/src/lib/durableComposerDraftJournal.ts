@@ -7,8 +7,9 @@
 import type { ComposerDraftKey } from "@specweave-studio/contracts";
 
 import type { DurableDraftJournal, DurableDraftJournalEntry } from "./durableComposerDrafts";
+import { accountScopedName } from "../connection/accountNamespace";
 
-const DATABASE = "studio-composer-drafts";
+const DATABASE = accountScopedName("studio-composer-drafts");
 const STORE = "journal";
 
 function request<T>(run: (store: IDBObjectStore) => IDBRequest<T>, mode: IDBTransactionMode) {

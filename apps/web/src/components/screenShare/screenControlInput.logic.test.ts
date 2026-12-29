@@ -7,12 +7,11 @@ import {
   ControlInput,
   ControlSendPacer,
   drainControlInput,
-  EDGE_PUSH_MS,
-  EDGE_PUSH_Y,
   GESTURE_QUIET_MS,
   holdsPress,
   isControlKey,
   pinchScale,
+  pictureRect,
   pointerButton,
   pointerFraction,
   wheelKind,
@@ -26,6 +25,15 @@ describe("control input on the viewer (1519)", () => {
     expect(pointerFraction(500, 300, rect)).toEqual({ x: 0.5, y: 0.5 });
     expect(pointerFraction(0, 9_000, rect)).toEqual({ x: -0.05, y: 1.05 });
     expect(pointerFraction(1, 1, { left: 0, top: 0, width: 0, height: 10 })).toBeNull();
+  });
+
+  it("maps the painted frame independently of backing scale and the letterbox axis", () => {
+    const box = { left: 10.5, top: 15.25, width: 800, height: 600 };
+    const wide = pictureRect(box, 3200, 1800);
+    expect(wide).toEqual({ ...box, top: 90.25, height: 450 });
+    expect(pointerFraction(410.5, 540.25, wide)).toEqual({ x: 0.5, y: 1 });
+    expect(pictureRect(box, 900, 1200)).toEqual({ ...box, left: 185.5, width: 450 });
+    expect(pointerFraction(1, 1, pictureRect(box, 0, 0))).toBeNull();
   });
 
   it("names buttons and turns wheel lines and pages into pixels", () => {
@@ -531,6 +539,48 @@ describe("control input on the viewer (1519)", () => {
     ]);
   });
 
+  it("sends Command+` and Command+Shift+` as typed while keys come from the capture (1975)", () => {
+    const codes = (input: ControlInput) =>
+      input.take().map((event) => event.t === "key" && [event.code, event.down]);
+    for (const grave of ["Backquote", "IntlBackslash"]) {
+      const input = new ControlInput({ keys2: true, heldKeys: true });
+      input.setCaptured(true, true);
+      input.key({ code: "MetaLeft", down: true });
+      input.key({ code: grave, down: true });
+      input.key({ code: grave, down: false });
+      // A second press under the same Command moves on to the next window.
+      input.key({ code: grave, down: true });
+      input.key({ code: grave, down: false });
+      input.key({ code: "ShiftLeft", down: true });
+      input.key({ code: grave, down: true });
+      input.key({ code: grave, down: false });
+      input.key({ code: "ShiftLeft", down: false });
+      input.key({ code: "MetaLeft", down: false });
+      expect(codes(input)).toEqual([
+        ["MetaLeft", true],
+        [grave, true],
+        [grave, false],
+        [grave, true],
+        [grave, false],
+        ["ShiftLeft", true],
+        [grave, true],
+        [grave, false],
+        ["ShiftLeft", false],
+        ["MetaLeft", false],
+      ]);
+    }
+  });
+
+  it("keeps Option+` as typed without the capture: it is a dead key there, never a chord (1975)", () => {
+    const input = new ControlInput({ keys2: true });
+    input.key({ code: "AltLeft", down: true });
+    input.key({ code: "Backquote", down: true });
+    expect(input.take().map((event) => event.t === "key" && event.code)).toEqual([
+      "AltLeft",
+      "Backquote",
+    ]);
+  });
+
   it("keeps Option+Tab as typed when chords are off, or with Command already held", () => {
     const off = new ControlInput({ chords: false });
     off.key({ code: "AltRight", down: true });
@@ -561,12 +611,6 @@ describe("control input on the viewer (1519)", () => {
     input.key({ code: "AltLeft", down: true });
     input.key({ code: "Tab", down: true });
     expect(input.take().at(-2)).toEqual({ t: "key", code: "MetaLeft", down: true });
-  });
-
-  it("pushes below the last row, as older machines took the last row", () => {
-    expect(EDGE_PUSH_Y).toBeGreaterThan(1);
-    expect(EDGE_PUSH_Y).toBeLessThanOrEqual(1.05);
-    expect(EDGE_PUSH_MS).toBeGreaterThanOrEqual(150);
   });
 
   it("keeps an Option+Tab chord's Command while Option is held, and ends it when Option is up", () => {
@@ -994,5 +1038,80 @@ describe("control input on the viewer (1519)", () => {
       input.text("");
       expect(input.take()).toEqual([]);
     });
+  });
+});
+
+describe("keys for a Linux machine from a device with a Command key (2018 AC-09)", () => {
+  const linux = () => new ControlInput({ keys2: true, chords: false, commandAsControl: true });
+  const say = (input: ControlInput, code: string, down: boolean) => {
+    input.key({ code, down });
+    return input
+      .take()
+      .map((event) => (event.t === "key" ? `${event.down ? "+" : "-"}${event.code}` : event.t));
+  };
+
+  it("sends Command as Control and lets go of its keys first, though the browser says no key-up", () => {
+    for (const side of ["Left", "Right"]) {
+      const input = linux();
+      expect(say(input, `Meta${side}`, true)).toEqual([`+Control${side}`]);
+      expect(say(input, "KeyC", true)).toEqual(["+KeyC"]);
+      expect(say(input, `Meta${side}`, false)).toEqual(["-KeyC", `-Control${side}`]);
+      // A key-up that does come later says nothing twice.
+      expect(say(input, "KeyC", false)).toEqual([]);
+      expect(input.held).toBe(false);
+    }
+  });
+
+  it("keeps Control down there until both a Command and a Control held together are up", () => {
+    for (const [first, second] of [
+      ["MetaLeft", "ControlLeft"],
+      ["ControlLeft", "MetaLeft"],
+    ] as const) {
+      const input = linux();
+      expect(say(input, first, true)).toEqual(["+ControlLeft"]);
+      expect(say(input, second, true)).toEqual([]);
+      expect(say(input, first, false)).toEqual([]);
+      expect(say(input, "KeyA", true)).toEqual(["+KeyA"]);
+      expect(say(input, "KeyA", false)).toEqual(["-KeyA"]);
+      expect(say(input, second, false)).toEqual(["-ControlLeft"]);
+      expect(input.held).toBe(false);
+    }
+  });
+
+  it("never leaves Control held: lost key-ups and leaving the view let go of it once", () => {
+    const flags = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false };
+    const lost = linux();
+    say(lost, "MetaLeft", true);
+    lost.reconcile(flags);
+    expect(lost.take()).toEqual([{ t: "key", code: "ControlLeft", down: false }]);
+    const left = linux();
+    say(left, "MetaLeft", true);
+    say(left, "ControlLeft", true);
+    left.releaseAll();
+    expect(left.take()).toEqual([{ t: "key", code: "ControlLeft", down: false }]);
+    expect(left.held).toBe(false);
+  });
+
+  it("leaves a physical Control and Option+Tab as typed, and Super as Super without a Command key", () => {
+    const input = linux();
+    expect(say(input, "ControlLeft", true)).toEqual(["+ControlLeft"]);
+    expect(say(input, "KeyC", true)).toEqual(["+KeyC"]);
+    // Control's key-up lets go of nothing else: the browser tells that key itself.
+    expect(say(input, "ControlLeft", false)).toEqual(["-ControlLeft"]);
+    expect(say(input, "KeyC", false)).toEqual(["-KeyC"]);
+    expect(say(input, "AltLeft", true)).toEqual(["+AltLeft"]);
+    expect(say(input, "Tab", true)).toEqual(["+Tab"]);
+    expect(say(input, "AltLeft", false)).toEqual(["-AltLeft"]);
+    const pc = new ControlInput({ keys2: true, chords: false, commandAsControl: false });
+    expect(say(pc, "MetaLeft", true)).toEqual(["+MetaLeft"]);
+  });
+
+  it("keeps each press's own time when a second Control is not sent", () => {
+    const input = linux();
+    input.key({ code: "ControlLeft", down: true }, 1);
+    input.key({ code: "MetaLeft", down: true }, 2);
+    expect(input.takeRecord().pressedAt).toBe(1);
+    input.key({ code: "KeyC", down: true }, 3);
+    expect(input.takeRecord().pressedAt).toBe(3);
   });
 });

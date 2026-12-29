@@ -193,6 +193,7 @@ describe("native connection configuration discovery", () => {
       ]);
       for (const entry of folder)
         expect(Object.keys(entry).toSorted()).toEqual([
+          ...(entry.transport === "http" ? ["endpointId"] : []),
           "id",
           "name",
           "project",
@@ -257,14 +258,6 @@ describe("native connection configuration discovery", () => {
       expect(result.truncated).toBe(true);
       expect(JSON.stringify(result)).not.toMatch(/sk-privatecredential|<script>/);
       expect(result.connections[0]?.name).toMatch(/^Connection /);
-    }),
-  );
-  it.effect("refreshes evidence after changes without retaining removed connections", () =>
-    Effect.gen(function* () {
-      yield* put("custom-claude/.claude.json", { mcpServers: { old: { command: "echo" } } });
-      expect((yield* scan()).connections).toHaveLength(1);
-      yield* put("custom-claude/.claude.json", { mcpServers: {} });
-      expect((yield* scan()).connections).toEqual([]);
     }),
   );
   it.effect("does not turn invalid JSON root values into a successful empty scan", () =>
@@ -537,6 +530,7 @@ describe("plugin and other-tool discovery", () => {
             {
               id: expect.stringMatching(/^antigravity:[0-9a-f]{24}$/),
               name: "higgsfield",
+              endpointId: expect.stringMatching(/^[a-f0-9]{64}$/),
               transport: "http",
               state: "configured",
               portable: true,
@@ -566,7 +560,7 @@ describe("plugin and other-tool discovery", () => {
       )?.path,
     ).toBe("/x/opencode/opencode.json");
     expect(files.find((f) => f.tool === "antigravity")?.path).toBe(
-      "/h/.gemini/antigravity/mcp_config.json",
+      "/h/.gemini/config/mcp_config.json",
     );
   });
 });

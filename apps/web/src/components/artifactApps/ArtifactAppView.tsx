@@ -29,9 +29,8 @@ import {
   useThreadProjection,
   useThreadShell,
   useThreadStatus,
+  useEnvironmentShellLoaded,
 } from "~/state/entities";
-import { useEnvironmentQuery } from "~/state/query";
-import { environmentShell } from "~/state/shell";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -41,6 +40,7 @@ import { Badge } from "../ui/badge";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { ArtifactAppPermissions } from "./ArtifactAppPermissions";
 import { ArtifactAppUninstallMenu } from "./ArtifactAppUninstall";
+import { ProjectFileAppWindow } from "./ProjectFileAppWindow";
 import {
   artifactAppPowerNotification,
   callArtifactAppPermissions,
@@ -86,6 +86,14 @@ export function ArtifactAppView({ routeInstallId }: { readonly routeInstallId: s
     };
   }, []);
   const known = install !== undefined && install !== null && install.installId === routeInstallId;
+  if (known && install.source !== undefined) {
+    const fileApp = { ...install, source: install.source };
+    return (
+      <ArtifactAppFrame name={install.name} installId={install.installId}>
+        <ProjectFileAppWindow app={fileApp} />
+      </ArtifactAppFrame>
+    );
+  }
   return known ? (
     <InstalledPageWindow app={install} />
   ) : (
@@ -104,7 +112,7 @@ function InstalledPageWindow({ app }: { readonly app: DesktopArtifactApp }) {
     [app.environmentId, app.threadId],
   );
   // Same signals as a thread route: the machine's thread list, then the thread.
-  const shell = useEnvironmentQuery(environmentShell.stateAtom(threadRef.environmentId));
+  const threadListLoaded = useEnvironmentShellLoaded(threadRef.environmentId);
   const threadShell = useThreadShell(threadRef);
   // Mounting the projection subscribes the thread, so a republished page arrives live.
   const thread = useThreadProjection(threadRef);
@@ -165,7 +173,7 @@ function InstalledPageWindow({ app }: { readonly app: DesktopArtifactApp }) {
     routeInstallId: app.installId,
     // History that could not be read to its start is not proof the page is gone.
     environmentUnreachable: unreachable || historyIncomplete,
-    threadListLoaded: shell.data?.snapshot._tag === "Some",
+    threadListLoaded,
     threadListed: threadShell !== null,
     threadDeleted: threadShell?.deletedAt != null,
     threadStatus,
@@ -447,7 +455,7 @@ function ArtifactAppMessage({ state }: { readonly state: ArtifactAppViewState })
         ? {
             title: tx("This page's thread is not available"),
             description: tx(
-              "Its machine may be offline, or the thread was deleted. Open SpecWithCode to check.",
+              "Its machine may be offline, or the thread was deleted. Open Persi to check.",
             ),
           }
         : state === "page-missing"

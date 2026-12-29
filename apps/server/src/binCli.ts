@@ -13,6 +13,7 @@ import { appCommand } from "./cli/app.ts";
 import { browserCommand } from "./cli/browser.ts";
 import { checksCommand } from "./cli/checks.ts";
 import { clonesCommand } from "./cli/clones.ts";
+import { storageCommand } from "./cli/storageIdle.ts";
 import { connectCommand } from "./cli/connect.ts";
 import { dbCommand } from "./cli/db.ts";
 import { rulesCommand } from "./cli/rules.ts";
@@ -21,8 +22,8 @@ import { fleetCommand } from "./cli/fleet.ts";
 import { pairCommand } from "./cli/pair.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import { sharedServerCommandFlags } from "./cli/config.ts";
-import { invokedCliName, type StudioCliName } from "./cli/cliName.ts";
-import { percyCommand } from "./cli/percy.ts";
+import { currentCliName, type StudioCliName } from "./cli/cliName.ts";
+import { persiCommand } from "./cli/percy.ts";
 import { projectCommand } from "./cli/project.ts";
 import { provisionCommand } from "./cli/provision.ts";
 import { skillsCommand } from "./cli/skills.ts";
@@ -54,7 +55,7 @@ const layerCliRuntime = Layer.mergeAll(
 );
 
 const connectPublicConfigMissingMessage =
-  "SpecWithCode Connect commands are unavailable: this build is missing SpecWithCode Connect public configuration.";
+  "Persi commands are unavailable: this build is missing Persi public configuration.";
 
 class ConnectPublicConfigMissingError extends CliError.UserError {
   override get message() {
@@ -62,22 +63,25 @@ class ConnectPublicConfigMissingError extends CliError.UserError {
   }
 }
 
-const connectUnavailableCommand = Command.make("connect", {
-  command: Argument.String("command").pipe(Argument.variadic),
-}).pipe(
-  Command.withDescription(
-    "SpecWithCode Connect is unavailable in builds without public configuration.",
-  ),
-  Command.unlisted,
-  Command.withHandler(() =>
-    Effect.fail(
-      new CliError.ShowHelp({
-        commandPath: ["specweave-studio", "connect"],
-        errors: [new ConnectPublicConfigMissingError({ cause: connectPublicConfigMissingMessage })],
-      }),
+const connectUnavailableCommand = (cli: string) =>
+  Command.make("connect", {
+    command: Argument.String("command").pipe(Argument.variadic),
+  }).pipe(
+    Command.withDescription(
+      "Persi remote access is unavailable in builds without public configuration.",
     ),
-  ),
-);
+    Command.unlisted,
+    Command.withHandler(() =>
+      Effect.fail(
+        new CliError.ShowHelp({
+          commandPath: [cli, "connect"],
+          errors: [
+            new ConnectPublicConfigMissingError({ cause: connectPublicConfigMissingMessage }),
+          ],
+        }),
+      ),
+    ),
+  );
 
 // Generic over the name so `makeCli()` keeps the literal "specweave-studio" command type.
 export const makeCli = <const Name extends StudioCliName = "specweave-studio">({
@@ -86,7 +90,7 @@ export const makeCli = <const Name extends StudioCliName = "specweave-studio">({
 }: { readonly cloudEnabled?: boolean; readonly name?: Name } = {}) =>
   Command.make(name, { ...sharedServerCommandFlags }).pipe(
     Command.withDescription(
-      "Run the SpecWithCode server. For bounded Anthropic API workflows, see specweave-studio managed-agents --help (beta).",
+      `Run the Persi server. For bounded Anthropic API workflows, see ${name} managed-agents --help (beta).`,
     ),
     Command.withHandler(runDefaultServerCommand),
     Command.withSubcommands([
@@ -113,7 +117,7 @@ export const makeCli = <const Name extends StudioCliName = "specweave-studio">({
       applyCommand,
       exportCommand,
       makeAgentContextCommand({ cli: name, version: packageJson.version }),
-      percyCommand,
+      persiCommand,
       skillsCommand,
       serviceCommand,
       updateCommand,
@@ -134,15 +138,16 @@ export const makeCli = <const Name extends StudioCliName = "specweave-studio">({
       scratchCommand,
       checksCommand,
       clonesCommand,
+      storageCommand,
       provisionCommand,
-      cloudEnabled ? connectCommand : connectUnavailableCommand,
+      cloudEnabled ? connectCommand : connectUnavailableCommand(name),
     ]),
   );
 
 export const cli = makeCli();
 
 export function runCli() {
-  const name = invokedCliName({ env: process.env.STUDIO_CLI_NAME, argv1: process.argv[1] });
+  const name = currentCliName();
   // Same command tree; only the root name (shown by --version and help) differs.
   Command.run(makeCli({ name }), { version: packageJson.version }).pipe(
     Effect.scoped,

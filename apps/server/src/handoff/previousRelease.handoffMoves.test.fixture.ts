@@ -63,14 +63,16 @@ import { createBundle, negotiationCandidates, repositoryPathFor } from "./bundle
 import { keepFencedChanges } from "./checkpointGit.ts";
 import { HandoffMode } from "./HandoffMode.ts";
 import {
-  carryQueuedMessages,
   preflightError,
-  type QueuedMessage,
-  queuedCarryText,
-  queuedMessagesFrom,
   replicateRetryDelay,
   WORKTREE_SET_HANDOFF_MESSAGE,
 } from "./HandoffMoves.ts";
+import {
+  carryQueuedMessages,
+  type QueuedMessage,
+  queuedCarryText,
+  queuedMessagesFrom,
+} from "./handoffQueueCarry.ts";
 import { HandoffPeerError, HandoffPeers } from "./handoffPeers.ts";
 import * as Resume from "./handoffResume.ts";
 import { HandoffReceiver, type HandoffRefusal, type ReceiverCaller } from "./HandoffReceiver.ts";
@@ -680,7 +682,12 @@ export const make = Effect.gen(function* () {
         Effect.tapError(() => releaseHold(input.threadId, null)),
       );
       let checkpoint = first.checkpoint;
-      const resume = Resume.resumeInterruptedTurn(orchestrator, heldShell);
+      const resume =
+        heldShell.activeRunId === null
+          ? Effect.void
+          : Resume.resumeInterruptedTurn(orchestrator, heldShell.id, heldShell.activeRunId).pipe(
+              Effect.asVoid,
+            );
       if (heldShell.activeRunId !== null) {
         yield* updateRecord(input.threadId, (record) => ({
           ...record,

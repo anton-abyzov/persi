@@ -1,11 +1,10 @@
-import { AuthAccessWriteScope, type EnvironmentId } from "@specweave-studio/contracts";
-import type { StudioFleetSnapshot } from "@specweave-studio/contracts/studioFleet";
+import { AuthAccessWriteScope } from "@specweave-studio/contracts";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
 import { useClientSettings } from "../hooks/useSettings";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentScope } from "../state/session";
-import { useStudioFleet } from "./fleet";
+import { usePrimaryFleetPending, usePrimaryFleetSnapshot } from "./fleet";
 import {
   fleetMachinesToAutoConnect,
   readSkippedFleetEnvironments,
@@ -77,18 +76,17 @@ export function machineStillChecking(input: MachineCheckInput): boolean {
   return input.fleetPending || input.autoConnectWillTry;
 }
 
-// The fleet atom needs an id; one that matches no environment reads as no fleet.
-const NO_ENVIRONMENT = "" as EnvironmentId;
 const NO_MACHINES: ReadonlySet<string> = new Set();
 
 /** {@link machineStillChecking} for any machine, from this browser's live state. */
 export function useMachineStillChecking(): (environmentId: string) => boolean {
+  // Kept out of the compiler, which would drop `settled` from the memo keys.
+  "use no memo";
   const { isReady, environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const autoConnect = useClientSettings((settings) => settings.autoConnectPrivateMachines);
-  const fleet = useStudioFleet(primaryEnvironmentId ?? NO_ENVIRONMENT);
-  const snapshot: StudioFleetSnapshot | null =
-    primaryEnvironmentId === null ? null : fleet.snapshot;
+  const snapshot = usePrimaryFleetSnapshot(primaryEnvironmentId);
+  const listPending = usePrimaryFleetPending(primaryEnvironmentId);
   const canPair = useEnvironmentScope(
     primaryEnvironmentId,
     snapshot?.connectPermission ?? AuthAccessWriteScope,
@@ -129,8 +127,7 @@ export function useMachineStillChecking(): (environmentId: string) => boolean {
       ),
     [environments],
   );
-  const fleetPending =
-    primaryEnvironmentId !== null && canPair && snapshot === null && fleet.loading;
+  const fleetPending = canPair && listPending;
   return useCallback(
     (environmentId: string) => {
       const savingOverConnect = accountStates.get(environmentId)?.phase === "connecting";

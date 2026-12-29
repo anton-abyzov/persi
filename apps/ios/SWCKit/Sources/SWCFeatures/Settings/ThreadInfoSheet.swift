@@ -33,7 +33,7 @@ struct ThreadInfoSheet: View {
           if let summary {
             WeaveRow("Provider", trailingText: summary.identity.provider)
             WeaveRow("Model", trailingText: summary.identity.model)
-            WeaveRow("Status", trailingText: summary.isResolved ? "Resolved" : summary.activity.label)
+            WeaveRow("Status", trailingText: summary.state.label)
             if let plan = summary.planProgress {
               WeaveRow("Tasks", trailingText: "\(plan.completed) of \(plan.total) done")
             }

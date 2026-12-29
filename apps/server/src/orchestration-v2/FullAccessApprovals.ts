@@ -56,6 +56,7 @@ import * as Stream from "effect/Stream";
 import { systemAnswerProvenance } from "../auth/answerProvenance.ts";
 import { forkParked } from "../serverActivation.ts";
 import { isConfirmOnlyElicitation } from "./CardAnswerGate.ts";
+import { isCodexUnturnedPrompt } from "./CodexToolApprovalQuestion.ts";
 import { type FullAccessWindow, fullAccessMayAccept } from "./FullAccessRaise.ts";
 import { randomUuidV4 } from "./RandomUuid.ts";
 import { SWEEP_SHELL_SNAPSHOT_MAX_AGE_MS } from "./ShellSnapshotCache.ts";
@@ -73,12 +74,15 @@ const FULL_ACCESS_PROMPT_KINDS: ReadonlySet<OrchestrationV2RuntimeRequest["kind"
 
 /** A pending prompt that Full access may answer without the person. */
 export function isFullAccessPrompt(
-  request: Pick<OrchestrationV2RuntimeRequest, "kind" | "status" | "responseCapability">,
+  request: Pick<OrchestrationV2RuntimeRequest, "kind" | "status" | "responseCapability"> &
+    Partial<Pick<OrchestrationV2RuntimeRequest, "nativeRequestRef">>,
 ): boolean {
   return (
     request.status === "pending" &&
     request.responseCapability.type === "live" &&
-    FULL_ACCESS_PROMPT_KINDS.has(request.kind)
+    FULL_ACCESS_PROMPT_KINDS.has(request.kind) &&
+    // A Codex prompt without a turn id may predate the raise; it stays with the person.
+    !isCodexUnturnedPrompt(request)
   );
 }
 

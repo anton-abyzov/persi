@@ -5,6 +5,7 @@ import {
   type ProjectId,
   ScheduledTaskId,
   type ScheduledTask,
+  type ScheduledTaskModelTrack,
   type ScheduledTaskUpsertSchedule,
   type ModelSelection,
   type RuntimeMode,
@@ -18,6 +19,7 @@ import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
 } from "@specweave-studio/shared/projectSettings";
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { modelLine, reviewOnlyModel } from "@specweave-studio/shared/regularTrack";
 import { familyOfModelId } from "@specweave-studio/shared/reviewPolicy";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -40,7 +42,7 @@ export function matchesScheduledTaskScope(
   return true;
 }
 
-/** Opens the editor with a ready-made routine, such as the one Settings > Google account links to. */
+/** Opens the editor with a ready-made routine, such as the one Settings > Persi > Google account links to. */
 export const MORNING_BRIEFING_TEMPLATE = "morning-briefing" as const;
 /** Opens a blank editor with the linked project chosen, from a project's Routines tab. */
 export const NEW_ROUTINE_TEMPLATE = "new" as const;
@@ -102,7 +104,7 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>) {
 
 export const MORNING_BRIEFING_PROMPT = `Prepare my morning briefing.
 
-Use SpecWithCode's Google tools for this project:
+Use Persi's Google tools for this project:
 - studio_google_calendar_events for today and tomorrow.
 - studio_google_gmail_search with "newer_than:1d -category:promotions -category:social", then read the messages that look like they need me.
 - studio_google_drive_search with modifiedAfter set to 24 hours ago.
@@ -122,7 +124,9 @@ export function morningBriefingDraft(
     readonly coordinatorModelSelection: ModelSelection | null;
   },
 ): DraftState {
-  const model = project.coordinatorModelSelection;
+  const model =
+    project.coordinatorModelSelection &&
+    withoutLongRunningEffort(project.coordinatorModelSelection);
   return {
     ...base,
     title: "Morning briefing",
@@ -153,7 +157,7 @@ You are a second reviewer from a different model family than the one that most l
 Look for real defects: wrong behaviour, missed edge cases, security problems, data loss, broken error handling and missing tests for risky paths. Skip style and naming unless they hide a bug. Cite each finding as path:line with one sentence on the failure and one on the fix.
 
 Then post exactly one comment with \`gh pr comment {{body.pull_request.number}} --repo {{body.repository.full_name}} --body-file <file>\`: a one-line verdict, the findings most severe first (or "No blocking findings." when there are none), and this last line, which I may delete:
-_Cross-model review via [SpecWithCode](https://github.com/anton-abyzov/specwithcode)_`;
+_Cross-model review via [Persi](https://github.com/anton-abyzov/persi)_`;
 
 /**
  * A webhook routine that reviews the person's own pull requests: GitHub's
@@ -281,9 +285,10 @@ export interface DraftState {
   readonly modelKey: string;
   /**
    * "Use a specific model": runs keep `modelKey` even when its provider is
-   * full. Off, runs follow the model their thread's next turn would use.
+   * full. The saved track applies again once the pin is off.
    */
   readonly modelPinned: boolean;
+  readonly modelTrack: ScheduledTaskModelTrack;
   /** Not editable in the dialog, but preserved so editing an agent-created task keeps its modes. */
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
@@ -383,7 +388,7 @@ export function githubGuardProblem(draft: DraftState): string | null {
         ),
     )
   ) {
-    return "Write allowed repositories as owner/name, such as anton-abyzov/specwithcode.";
+    return "Write allowed repositories as owner/name, such as anton-abyzov/persi.";
   }
   if (splitGuardEntries(draft.githubAuthors ?? "").length === 0) {
     return "Add at least one allowed GitHub login.";
@@ -495,6 +500,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
         : "",
     modelKey: `${task.modelSelection.instanceId}:${task.modelSelection.model}`,
     modelPinned: task.modelPinned === true,
+    modelTrack: task.modelTrack ?? "project",
     runtimeMode: task.runtimeMode,
     interactionMode: task.interactionMode,
     baseModelSelection: task.modelSelection,
@@ -552,7 +558,7 @@ export function scheduledTaskDefaultModel(
           entry.models.find((model) => model.slug === selection.model)?.isLegacy !== true,
       )
     )
-      return selection;
+      return withoutLongRunningEffort(selection);
   }
   // A guessed default is regular work: never a Review-only model, even when a
   // provider marks one its default (Muse lists Wonder Full as its default).

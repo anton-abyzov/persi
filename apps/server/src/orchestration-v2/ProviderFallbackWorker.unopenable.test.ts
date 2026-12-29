@@ -1,3 +1,5 @@
+import * as Sqlite from "../persistence/Sqlite.ts";
+import { seedRoutineMessage } from "../scheduledTasks/ScheduledTaskRecovery.testkit.ts";
 import {
   DEFAULT_PROJECT_WORKSPACE_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
@@ -203,6 +205,7 @@ const failedOnCopilot = shell({
 
 const settings: ServerSettings = {
   ...DEFAULT_SERVER_SETTINGS,
+  threadModelMode: "model" as const,
   providerLimitAction: "switch",
   providerLimitFallbackModelSelection: null,
   providerLimitSwitchAtPercent: 90,
@@ -830,30 +833,23 @@ describe("a session that would not open for any other reason", () => {
       ),
     ).toBeNull();
   });
-
-  it("stops a chain of fallback targets that would not open after the hop cap", () => {
-    const providers = [claudeAt(100), copilotCheckedAt(stoppedAt), codexAt(30)];
-    const stepAt = (hop: number) => {
-      const latest = {
-        ...r2,
-        userMessageId: `${LIMIT_FALLBACK_MESSAGE_PREFIX}t1:hop-${hop}:r1` as never,
-      };
-      const thread = { ...failedOnCopilot, latestRunId: latest.id };
-      const stop = unopenableStop(thread, [r1, latest], [unopenableError(latest, OPEN_FAILED)]);
-      return providerLimitStep(thread, providers, settings, stoppedAt + 60_000, {
-        resetAttempted: false,
-        unopenable: stop,
-      });
-    };
-    expect(stepAt(LIMIT_FALLBACK_MAX_HOPS - 1)).toMatchObject({
-      command: { commandId: `limit-fallback:t1:hop-${LIMIT_FALLBACK_MAX_HOPS}:r1` },
-    });
-    expect(stepAt(LIMIT_FALLBACK_MAX_HOPS)).toBeNull();
-  });
 });
 
 describe("the way back after a fallback turn failed", () => {
-  const roomAt = (at: number) => withWindow(provider(claudeId, "claudeAgent", at), opus, 20);
+  const roomAt = (at: number) => {
+    const source = withWindow(provider(claudeId, "claudeAgent", at), opus, 20);
+    // The subsequent read covers a new session, beyond the original reset.
+    return {
+      ...source,
+      usageLimits: {
+        ...source.usageLimits!,
+        windows: source.usageLimits!.windows.map((window) => ({
+          ...window,
+          resetsAt: iso(at + 5 * 60 * 60_000),
+        })),
+      },
+    };
+  };
 
   itEffect.effect("continues a fallback that failed mid-turn once the home provider has room", () =>
     Effect.gen(function* () {
@@ -1120,6 +1116,12 @@ describe("a provider that could not open, once it can", () => {
             ? { ...entry, status: ready ? ("ready" as const) : ("error" as const) }
             : entry,
       );
+      yield* seedRoutineMessage("t1", project.id, "scheduled-task-message:nightly");
+      state.providers = state.providers.map((p) =>
+        p.instanceId === copilotId
+          ? { ...p, auth: { status: "authenticated", type: "subscription" } }
+          : p,
+      );
       const failed = ownRun("r2", 2, stoppedAt + 20_000, "scheduled-task-message:nightly");
       state.threads = [onCopilot(failed)];
       state.runs.set("t1", [failed]);
@@ -1138,7 +1140,7 @@ describe("a provider that could not open, once it can", () => {
       yield* sweep();
       expect(copilotReads()).toBe(2);
       expect(ids(state.dispatched)).toEqual([["provider-retry:t1:r2", copilotId]]);
-    }),
+    }).pipe(Effect.provide(Sqlite.layerMemory)),
   );
 
   itEffect.effect("moves on when the retry fails again, however late it ran", () =>

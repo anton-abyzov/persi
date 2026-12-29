@@ -293,7 +293,7 @@ describe("AppImage runtime environment", () => {
   const appImageBase = () => ({
     APPIMAGE: "/home/a/SpecWithCode.AppImage",
     APPDIR: "/tmp/.mount_Spec1/",
-    ARGV0: "SpecWithCode",
+    ARGV0: "Persi",
     OWD: "/home/a",
     PATH: "/tmp/.mount_Spec1/usr/bin:/usr/local/bin:/usr/bin",
     LD_LIBRARY_PATH: "/tmp/.mount_Spec1/usr/lib:/usr/lib",
@@ -376,6 +376,7 @@ describe("thread credentials in the server environment", () => {
     STUDIO_ACP_MCP_AUTHORIZATION: "Bearer other-thread",
     studio_acp_mcp_endpoint: "http://127.0.0.1:1/mcp",
     SPECWEAVE_STUDIO_THREAD_ID: "thread-other",
+    SPECWEAVE_AGENT_SCOPE: "scope-other",
   };
 
   it("agent environments never inherit another thread's MCP credentials or identity", () => {
@@ -384,6 +385,7 @@ describe("thread credentials in the server environment", () => {
       expect(merged.STUDIO_ACP_MCP_AUTHORIZATION).toBeUndefined();
       expect(merged.studio_acp_mcp_endpoint).toBeUndefined();
       expect(merged.SPECWEAVE_STUDIO_THREAD_ID).toBeUndefined();
+      expect(merged.SPECWEAVE_AGENT_SCOPE).toBeUndefined();
       expect(merged.HOME).toBe("/home/a");
     }
   });
@@ -427,7 +429,7 @@ describe("open-model preset launches", () => {
       const environment = buildOpenModelEnvironment({
         preset: each,
         key: "sk-test-preset-key",
-        model: "test-model",
+        models: ["test-model"],
       });
       const env = launch(environment);
       expect(env.ANTHROPIC_BASE_URL).toBe(each.baseUrl);
@@ -632,7 +634,7 @@ describe("local preset model slots at launch", () => {
   it("keeps a model the local instance's rows name", () => {
     if (!ollama) throw new Error("no ollama preset");
     const env = mergeNativeSubscriptionEnvironment(
-      buildOpenModelEnvironment({ preset: ollama, model: "llama4" }),
+      buildOpenModelEnvironment({ preset: ollama, models: ["llama4"] }),
       host,
       "claudeAgent",
       "linux",

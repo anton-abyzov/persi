@@ -15,7 +15,7 @@ export function useFilesystemReadAccess(environmentId: EnvironmentId | null) {
   const session = useEnvironmentQuery(
     environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
   );
-  const environment = useEnvironmentPresentation(environmentId);
+  const environment = useEnvironmentPresentation(environmentId, { providers: false });
   return resolveFilesystemReadAccess({
     isCatalogReady: environment.isReady,
     connection: environment.presentation?.connection ?? null,

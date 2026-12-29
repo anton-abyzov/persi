@@ -3,6 +3,7 @@ import { useTx } from "../../i18n";
 import type {
   GoogleAccountStatus,
   GoogleConnectedAccount,
+  GoogleScopeSet,
   GoogleService,
   ProjectId,
 } from "@specweave-studio/contracts";
@@ -14,6 +15,7 @@ import {
   GOOGLE_CLIENT_SECRET_PATTERN,
   GOOGLE_READ_SERVICES,
   GOOGLE_SERVICES,
+  projectDisplayTitle,
 } from "@specweave-studio/contracts";
 import {
   isAtomCommandInterrupted,
@@ -27,7 +29,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { useAideEnabled, usePrimarySettings } from "../../hooks/useSettings";
 import { findMachineAssistant } from "../../studio/personalAssistant";
-import { usePrimaryEnvironmentId } from "../../state/environments";
+import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -41,11 +43,12 @@ import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { ArchivedDisclosure } from "./ArchivedDisclosure";
 import {
-  GOOGLE_CAPABILITIES,
+  capabilityOf,
   describeEffectiveAccess,
   disabledGoogleToggleReason,
   formatCapabilityList,
   pendingGoogleGrants,
+  servicesOfScopeSet,
   servicesToGrantFor,
   toggleServiceWithDependencies,
   wantedServicesWithDependencies,
@@ -57,6 +60,7 @@ import {
   enableAllChanges,
   googleBriefingAction,
   partitionGoogleProjects,
+  readGoogleClientJson,
 } from "./googleAccountSettings.logic";
 import { MORNING_BRIEFING_TEMPLATE } from "./scheduledTasksSettings.logic";
 import { PersonalDataAccessSection } from "./PersonalDataAccessSection";
@@ -64,7 +68,8 @@ import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { TeamRulesInert, TeamRulesLockNote } from "./TeamRulesLock";
 
-const listServices = (services: ReadonlyArray<GoogleService>) => formatCapabilityList(services);
+const listServices = (services: ReadonlyArray<GoogleService>, scopeSet: GoogleScopeSet) =>
+  formatCapabilityList(services, false, scopeSet);
 
 /** The saved accounts; a server from before several accounts reports one at the top level. */
 const accountsOf = (status: GoogleAccountStatus | null): ReadonlyArray<GoogleConnectedAccount> => {
@@ -122,6 +127,10 @@ export function GoogleAccountSettingsPanel() {
     reportFailure: false,
   });
   const remove = useAtomCommand(serverEnvironment.removeGoogleAccount, { reportFailure: false });
+  const openDrivePicker = useAtomCommand(serverEnvironment.openGoogleDrivePicker, {
+    reportFailure: false,
+  });
+  const httpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
   const setLabel = useAtomCommand(serverEnvironment.setGoogleAccountLabel, {
     reportFailure: false,
   });
@@ -137,6 +146,13 @@ export function GoogleAccountSettingsPanel() {
     null;
   const scopedServices = selected?.connected ? selected.services : [];
   const scopedProjects = selected?.projects ?? [];
+  // The shared client asks for narrower scopes (no mail reading, chosen Drive files, send
+  // only); a person's own client gets the full set. Older servers report neither: full.
+  const signInScopeSet: GoogleScopeSet =
+    status?.clientSource === "studio" && status.clientConfigured ? "shared" : "full";
+  const accountScopeSet: GoogleScopeSet = selected?.connected
+    ? (selected.scopeSet ?? "full")
+    : signInScopeSet;
   const accountInput = multiAccount && selected !== null ? { account: selected.id } : {};
   const [labels, setLabels] = useState<ReadonlyMap<string, string>>(() => new Map());
   /** The account a project uses when its agents name none: its chosen one, else the first it may read. */
@@ -215,7 +231,7 @@ export function GoogleAccountSettingsPanel() {
   }
   const granted = status?.connected ? status.services : [];
   const wantedFrom = (base: ReadonlyArray<GoogleService>) =>
-    wantedServicesWithDependencies(choices, base);
+    wantedServicesWithDependencies(choices, base, signInScopeSet);
   const wanted = wantedFrom(scopedServices.length > 0 ? scopedServices : granted);
   const pendingGrants =
     status?.connected === true ? pendingGoogleGrants(scopedServices, wanted) : [];
@@ -274,18 +290,55 @@ export function GoogleAccountSettingsPanel() {
   const clientSource = status?.clientSource ?? (status?.clientConfigured ? "own" : null);
   const usesOwnClient = clientSource === "own";
 
-  const saveClient = () => {
+  const saveClientPair = (pair: { readonly clientId: string; readonly clientSecret: string }) => {
     if (environmentId === null) return;
     void run("Could not save the OAuth client", () =>
-      configureClient({
-        environmentId,
-        input: { clientId: trimmedId, clientSecret: trimmedSecret },
-      }),
+      configureClient({ environmentId, input: pair }),
     ).then((result) => {
       if (result === null) return;
       setClientId("");
       setClientSecret("");
       setReplacingClient(false);
+    });
+  };
+  const saveClient = () => saveClientPair({ clientId: trimmedId, clientSecret: trimmedSecret });
+  const [clientFileError, setClientFileError] = useState<string | null>(null);
+  /** Reads the downloaded client file in the browser and saves its pair; the file never leaves this page. */
+  const uploadClientFile = (file: File | undefined) => {
+    setClientFileError(null);
+    if (file === undefined) return;
+    if (file.size > 64_000) {
+      setClientFileError(tx("That file is too large to be a Google client file."));
+      return;
+    }
+    void file.text().then((text) => {
+      const read = readGoogleClientJson(text);
+      if ("error" in read) {
+        setClientFileError(tx(read.error));
+        return;
+      }
+      if (
+        !GOOGLE_CLIENT_ID_PATTERN.test(read.clientId) ||
+        !GOOGLE_CLIENT_SECRET_PATTERN.test(read.clientSecret)
+      ) {
+        setClientFileError(tx("That file has no Desktop app client ID and secret."));
+        return;
+      }
+      saveClientPair(read);
+    });
+  };
+
+  /** Opens Google Picker for one account, so its agents can read the files the person picks. */
+  const chooseDriveFiles = (accountId: string) => {
+    if (environmentId === null) return;
+    const tab = window.open("about:blank", "_blank");
+    void run("Could not open Google Picker", () =>
+      openDrivePicker({ environmentId, input: { account: accountId } }),
+    ).then((result) => {
+      const path = result?._tag === "Success" ? result.value.path : undefined;
+      if (path && tab)
+        tab.location.href = new URL(path, httpBaseUrl ?? window.location.origin).href;
+      else tab?.close();
     });
   };
 
@@ -332,7 +385,7 @@ export function GoogleAccountSettingsPanel() {
   const toggleService = (projectId: ProjectId, service: GoogleService, on: boolean) => {
     if (environmentId === null || status === null) return;
     const current = scopedProjects.find((entry) => entry.projectId === projectId)?.services ?? [];
-    const services = toggleServiceWithDependencies(current, service, on);
+    const services = toggleServiceWithDependencies(current, service, on, accountScopeSet);
     void run("Could not change project access", () =>
       setProjectAccess({ environmentId, input: { projectId, services, ...accountInput } }),
     );
@@ -406,7 +459,7 @@ export function GoogleAccountSettingsPanel() {
       : [...activeIds, ...[...automatedProjects, ...archivedProjects].map((project) => project.id)];
     void applyChanges(
       on ? "Could not enable access" : "Could not disable access",
-      bulkServiceChanges(scopedProjects, ids, service, on),
+      bulkServiceChanges(scopedProjects, ids, service, on, accountScopeSet),
     );
   };
   // One click grants reading only; Gmail drafts writes, so it stays a per-project choice.
@@ -416,8 +469,9 @@ export function GoogleAccountSettingsPanel() {
 
   const renderProjectRow = (project: (typeof projects)[number], assistant = false) => {
     if (status === null) return null;
+    const title = projectDisplayTitle(project, project.title);
     const enabled = scopedProjects.find((entry) => entry.projectId === project.id)?.services ?? [];
-    const effective = describeEffectiveAccess(scopedServices, enabled);
+    const effective = describeEffectiveAccess(scopedServices, enabled, accountScopeSet);
     const isDefault = selected !== null && defaultAccountOf(project.id) === selected.id;
     const briefing = googleBriefingAction(enabled, {
       assistant,
@@ -434,7 +488,7 @@ export function GoogleAccountSettingsPanel() {
         className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4"
       >
         <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="truncate font-medium text-sm">{project.title}</span>
+          <span className="truncate font-medium text-sm">{title}</span>
           <span className="text-muted-foreground text-xs" data-effective-access>
             {tx(effective.text)}
           </span>
@@ -446,8 +500,8 @@ export function GoogleAccountSettingsPanel() {
         </span>
         <TeamRulesInert lock={teamRulesLock}>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            {GOOGLE_SERVICES.map((service) => {
-              const capability = GOOGLE_CAPABILITIES[service];
+            {servicesOfScopeSet(accountScopeSet).map((service) => {
+              const capability = capabilityOf(service, accountScopeSet);
               const isGranted = scopedServices.includes(service);
               const disabledInfo = disabledGoogleToggleReason({
                 isGranted,
@@ -467,7 +521,7 @@ export function GoogleAccountSettingsPanel() {
                       disabled={!canWrite || busy || !isGranted}
                       aria-label={tx("{service} for {title}", {
                         service: tx(capability.label),
-                        title: project.title,
+                        title,
                       })}
                       onCheckedChange={(on) => toggleService(project.id, service, on)}
                     />
@@ -487,7 +541,10 @@ export function GoogleAccountSettingsPanel() {
                       type="button"
                       className="text-2xs font-medium text-foreground underline underline-offset-2 outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
                       onClick={() =>
-                        beginSignIn(selected?.id, servicesToGrantFor(scopedServices, service))
+                        beginSignIn(
+                          selected?.id,
+                          servicesToGrantFor(scopedServices, service, accountScopeSet),
+                        )
                       }
                     >
                       {tx(disabledInfo.actionLabel)}
@@ -506,7 +563,7 @@ export function GoogleAccountSettingsPanel() {
                   disabled={!canWrite || busy}
                   aria-label={tx("Make {account} the default for {title}", {
                     account: selected === null ? tx("this account") : accountTitle(selected),
-                    title: project.title,
+                    title,
                   })}
                   onClick={() => makeDefault(project.id)}
                 >
@@ -569,7 +626,7 @@ export function GoogleAccountSettingsPanel() {
         <div className="flex flex-col gap-1 px-3 py-3 text-muted-foreground text-sm sm:px-4">
           <p>
             {tx(
-              "Choose which Google capabilities this machine may ask for, then decide whether Percy, your projects, or other machines may use them.",
+              "Choose which Google capabilities this machine may ask for, then decide whether Persi, your projects, or other machines may use them.",
             )}
           </p>
           {teamRulesLock ? <TeamRulesLockNote lock={teamRulesLock} /> : null}
@@ -578,13 +635,14 @@ export function GoogleAccountSettingsPanel() {
         <GoogleAccountCapabilitiesOverview
           connected={status?.connected === true}
           grantedServices={scopedServices}
+          scopeSet={accountScopeSet}
         />
 
         {config !== undefined && !supported ? (
           <p className="px-3 py-3 text-muted-foreground text-sm sm:px-4">
             {renderRich(
               tx(
-                "The SpecWithCode service this app is connected to (version {serverVersion}) is older than Google account support. Update that service to use it.",
+                "The Persi service this app is connected to (version {serverVersion}) is older than Google account support. Update that service to use it.",
               ),
               { serverVersion: config.environment.serverVersion },
             )}
@@ -599,20 +657,67 @@ export function GoogleAccountSettingsPanel() {
             <div className="flex flex-col gap-1">
               <span className="font-medium text-sm">{tx("Your own OAuth client")}</span>
               <span className="text-muted-foreground text-xs">
-                {renderRich(
-                  tx(
-                    "{value}In Google Cloud Console, enable the Gmail, Google Calendar and Google Drive APIs, set up the consent screen, then create credentials of type {span} and application type {span2}. Paste its ID and secret here.",
-                  ),
-                  {
-                    value: status.clientConfigured
-                      ? "Optional. Use a client from your own Google Cloud project instead of SpecWithCode's, for example when your organisation only allows its own apps. "
-                      : "This SpecWithCode build has no Google client of its own, so connecting needs one from your Google Cloud project. ",
-                    span: <span className="font-medium">{tx("OAuth client ID")}</span>,
-                    span2: <span className="font-medium">{tx("Desktop app")}</span>,
-                  },
-                )}
+                {status.clientConfigured
+                  ? tx(
+                      "Persi's shared client can read your calendar, read Drive files you choose and send mail you approve. To let agents read your mail and search all of Drive, set up your own client. It takes about ten minutes and is free.",
+                    )
+                  : tx(
+                      "This Persi build has no Google client of its own, so connecting needs one from your Google account.",
+                    )}
               </span>
             </div>
+            <ol className="flex list-decimal flex-col gap-1 pl-5 text-xs">
+              <li>
+                {renderRich(tx("Open {a} and create a project in Personal mode."), {
+                  a: (
+                    <a
+                      className="underline"
+                      href="https://console.cloud.google.com/auth/overview/personal"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {tx("Google Cloud Personal mode")}
+                    </a>
+                  ),
+                })}
+              </li>
+              <li>
+                {tx("Enable the Gmail API, the Google Calendar API and the Google Drive API.")}
+              </li>
+              <li>
+                {renderRich(
+                  tx(
+                    "Create an OAuth client of type {span}, tick {span2}, and download its JSON file.",
+                  ),
+                  {
+                    span: <span className="font-medium">{tx("Desktop app")}</span>,
+                    span2: (
+                      <span className="font-medium">
+                        {tx("Use this client for an AI-powered agent")}
+                      </span>
+                    ),
+                  },
+                )}
+              </li>
+              <li>{tx("Upload that file here, or paste the client ID and secret below.")}</li>
+            </ol>
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="font-medium">{tx("Client JSON file")}</span>
+              <input
+                type="file"
+                accept="application/json,.json"
+                aria-label={tx("Upload the Google client JSON file")}
+                disabled={!canWrite || busy}
+                className="text-xs file:mr-2 file:rounded-md file:border file:bg-transparent file:px-2 file:py-1 file:text-xs"
+                onChange={(event) => {
+                  uploadClientFile(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+              />
+            </label>
+            {clientFileError !== null ? (
+              <span className="text-destructive-foreground text-xs">{clientFileError}</span>
+            ) : null}
             <Input
               size="sm"
               autoComplete="off"
@@ -695,7 +800,9 @@ export function GoogleAccountSettingsPanel() {
                             ·{" "}
                             {account.connected
                               ? tx("granted: {value}", {
-                                  value: listServices(account.services) || tx("none"),
+                                  value:
+                                    listServices(account.services, account.scopeSet ?? "full") ||
+                                    tx("none"),
                                 })
                               : tx("not connected")}
                           </span>
@@ -725,7 +832,10 @@ export function GoogleAccountSettingsPanel() {
                                 >
                                   {accountPending.length > 0
                                     ? tx("Grant {value}", {
-                                        value: listServices(accountPending),
+                                        value: listServices(
+                                          accountPending,
+                                          account.scopeSet ?? "full",
+                                        ),
                                       })
                                     : account.connected
                                       ? tx("Reconnect")
@@ -808,7 +918,7 @@ export function GoogleAccountSettingsPanel() {
                 <span>
                   {renderRich(tx("Signed in as {span}. Granted in Google: {value}."), {
                     span: <span className="font-medium">{status.email ?? tx("your account")}</span>,
-                    value: listServices(status.services) || tx("none"),
+                    value: listServices(status.services, accountScopeSet) || tx("none"),
                   })}
                 </span>
                 {status.lastError ? (
@@ -865,8 +975,8 @@ export function GoogleAccountSettingsPanel() {
                     </div>
                   ) : null}
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-                    {GOOGLE_SERVICES.map((service) => {
-                      const capability = GOOGLE_CAPABILITIES[service];
+                    {servicesOfScopeSet(signInScopeSet).map((service) => {
+                      const capability = capabilityOf(service, signInScopeSet);
                       const isPendingGrant =
                         status.connected &&
                         wanted.has(service) &&
@@ -890,7 +1000,9 @@ export function GoogleAccountSettingsPanel() {
                                 } else {
                                   for (const candidate of GOOGLE_SERVICES) {
                                     if (
-                                      GOOGLE_CAPABILITIES[candidate].requires?.includes(service)
+                                      capabilityOf(candidate, signInScopeSet).requires?.includes(
+                                        service,
+                                      )
                                     ) {
                                       next.set(candidate, false);
                                     }
@@ -916,15 +1028,15 @@ export function GoogleAccountSettingsPanel() {
                       className="rounded-lg border border-warning/35 bg-warning/8 px-3 py-2 text-xs text-foreground"
                     >
                       {tx(
-                        "Not granted in Google yet: {value}. Approve it in Google below before turning it on for Percy or projects.",
-                        { value: listServices(pendingGrants) },
+                        "Not granted in Google yet: {value}. Approve it in Google below before turning it on for Persi or projects.",
+                        { value: listServices(pendingGrants, accountScopeSet) },
                       )}
                     </div>
                   ) : null}
                   {untickedGranted ? (
                     <span className="text-muted-foreground text-xs">
                       {tx(
-                        "Unticking a permission asks for fewer permissions next time you reconnect. To revoke a permission you already granted at Google, disconnect this account or remove SpecWithCode in your Google Account settings.",
+                        "Unticking a permission asks for fewer permissions next time you reconnect. To revoke a permission you already granted at Google, disconnect this account or remove Persi in your Google Account settings.",
                       )}
                     </span>
                   ) : null}
@@ -944,7 +1056,9 @@ export function GoogleAccountSettingsPanel() {
                     {!status.connected
                       ? tx("Connect Google")
                       : pendingGrants.length > 0
-                        ? tx("Grant {value} in Google", { value: listServices(pendingGrants) })
+                        ? tx("Grant {value} in Google", {
+                            value: listServices(pendingGrants, accountScopeSet),
+                          })
                         : tx("Reconnect")}
                   </Button>
                 </TeamRulesInert>
@@ -981,7 +1095,7 @@ export function GoogleAccountSettingsPanel() {
             {clientSource === "studio" && !status.connected ? (
               <span className="text-muted-foreground text-xs">
                 {tx(
-                  "If Google says it has not verified SpecWithCode yet, choose Advanced, then Go to SpecWithCode.",
+                  "If Google says it has not verified Persi yet, choose Advanced, then Go to Persi.",
                 )}
               </span>
             ) : null}
@@ -1008,7 +1122,7 @@ export function GoogleAccountSettingsPanel() {
                 <span className="text-muted-foreground text-xs">
                   {renderRich(
                     tx(
-                      "Google returns to {redirectUri}. If SpecWithCode runs on another machine, that page will not load: copy the address from the browser and paste it here.",
+                      "Google returns to {redirectUri}. If Persi runs on another machine, that page will not load: copy the address from the browser and paste it here.",
                     ),
                     { redirectUri: status.signIn.redirectUri },
                   )}
@@ -1103,7 +1217,7 @@ export function GoogleAccountSettingsPanel() {
                     ),
                     {
                       length: projects.length,
-                      value2: listServices(grantedReads),
+                      value2: listServices(grantedReads, accountScopeSet),
                     },
                   )}
                 </span>
@@ -1129,7 +1243,7 @@ export function GoogleAccountSettingsPanel() {
             archivedProjects.length === 0 ? (
               <p className="px-3 pb-4 text-muted-foreground text-sm sm:px-4">
                 {assistants.length > 0
-                  ? tx("No projects yet. Percy above can already use this account.")
+                  ? tx("No projects yet. Persi above can already use this account.")
                   : tx("No projects yet. Add one to let its agents read this account.")}
               </p>
             ) : (
@@ -1138,7 +1252,7 @@ export function GoogleAccountSettingsPanel() {
                   <div className="flex flex-col gap-1 border-b px-3 pb-2 sm:px-4">
                     {GOOGLE_SERVICES.filter((service) => scopedServices.includes(service)).map(
                       (service) => {
-                        const label = tx(GOOGLE_CAPABILITIES[service].shortLabel);
+                        const label = tx(capabilityOf(service, accountScopeSet).shortLabel);
                         const onCount = projects.filter((project) =>
                           scopedProjects
                             .find((entry) => entry.projectId === project.id)
@@ -1152,6 +1266,7 @@ export function GoogleAccountSettingsPanel() {
                             ),
                             service,
                             false,
+                            accountScopeSet,
                           ).length > 0;
                         return (
                           <div
@@ -1222,6 +1337,29 @@ export function GoogleAccountSettingsPanel() {
                 </ArchivedDisclosure>
               </>
             )}
+          </div>
+        ) : null}
+
+        {status?.drivePicker === true &&
+        selected?.connected === true &&
+        selected.scopeSet === "shared" &&
+        selected.services.includes("drive") &&
+        teamRulesLock === null ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-3 sm:px-4">
+            <span className="text-muted-foreground text-xs">
+              {tx(
+                "Agents can read only the Drive files you choose for {account}. Searching all of Drive needs your own OAuth client.",
+                { account: accountTitle(selected) },
+              )}
+            </span>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={!canWrite || busy}
+              onClick={() => chooseDriveFiles(selected.id)}
+            >
+              {tx("Choose Drive files")}
+            </Button>
           </div>
         ) : null}
 

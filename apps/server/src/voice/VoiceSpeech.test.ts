@@ -29,6 +29,23 @@ it.effect("speaks with the key and voice saved in server settings", () =>
   }).pipe(Effect.provide(ServerSettings.layerTest(elevenLabs))),
 );
 
+// The iPhone's and Android's "Default" choice saves an empty voice ID.
+it.effect("speaks with the default voice when no voice is chosen", () =>
+  Effect.gen(function* () {
+    let asked = "";
+    const result = yield* synthesizeVoiceReply("Hello.", (async (url) => {
+      asked = String(url);
+      return new Response(new Uint8Array([7, 8]), { headers: { "content-type": "audio/mpeg" } });
+    }) as typeof fetch);
+    NodeAssert.match(asked, /\/text-to-speech\/OZ0L6eISlOejga3XjDFt\?/);
+    NodeAssert.equal(result.audio, Buffer.from([7, 8]).toString("base64"));
+  }).pipe(
+    Effect.provide(
+      ServerSettings.layerTest({ voice: { ...elevenLabs.voice, elevenLabsVoiceId: "" } }),
+    ),
+  ),
+);
+
 it.effect("refuses without a cloud request when ElevenLabs is not set up", () =>
   Effect.gen(function* () {
     const never = (async () => {
@@ -82,7 +99,9 @@ it("records an ElevenLabs reply's span without its words or audio", () => {
     text: "Merged.",
     language: undefined,
     engineMs: 5,
-    result: Result.fail(new VoiceSpeechError({ detail: "ElevenLabs is not selected in Voice settings." })),
+    result: Result.fail(
+      new VoiceSpeechError({ detail: "ElevenLabs is not selected in Voice settings." }),
+    ),
   });
   NodeAssert.equal(failed["voice.outcome"], "error");
   NodeAssert.equal(failed["voice.error"], "ElevenLabs is not selected in Voice settings.");

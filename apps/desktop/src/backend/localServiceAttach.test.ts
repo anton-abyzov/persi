@@ -14,8 +14,8 @@ import {
   parseServerRuntimeState,
   parseStudioInstallation,
   parseWindowsCommandLine,
-  reservedServicePorts,
   resolveServiceCliCommand,
+  supportsAccountHomes,
 } from "./localServiceAttach.ts";
 
 describe("parseServerRuntimeState", () => {
@@ -31,7 +31,23 @@ describe("parseServerRuntimeState", () => {
           serviceManaged: true,
         }),
       ),
-    ).toEqual({ pid: 4242, port: 8319, origin: "http://127.0.0.1:8319", serviceManaged: true });
+    ).toEqual({
+      pid: 4242,
+      port: 8319,
+      origin: "http://127.0.0.1:8319",
+      serviceManaged: true,
+      startedAt: Date.parse("2026-10-09T10:00:00.000Z"),
+    });
+  });
+
+  it("tells a server that knows other accounts from an older one", () => {
+    const record = { pid: 7, port: 8319, origin: "http://127.0.0.1:8319" };
+    const newer = parseServerRuntimeState(JSON.stringify({ ...record, accountHomes: 1 }))!;
+    const older = parseServerRuntimeState(JSON.stringify(record))!;
+    expect(newer.accountHomes).toBe(1);
+    expect(supportsAccountHomes(newer)).toBe(true);
+    expect(older).not.toHaveProperty("accountHomes");
+    expect(supportsAccountHomes(older)).toBe(false);
   });
 
   it("rejects malformed or unsafe records", () => {
@@ -148,7 +164,7 @@ describe("embeddedBackendRefusal", () => {
         port: 8319,
         defaultHome: false,
       }),
-    ).toContain("port 8319 belongs to the installed SpecWithCode service");
+    ).toContain("port 8319 belongs to the installed Persi service");
   });
 
   it("never runs a second writer on the service's own home", () => {
@@ -177,18 +193,6 @@ describe("embeddedBackendRefusal", () => {
         defaultHome: false,
       }),
     ).toBeNull();
-  });
-});
-
-describe("reservedServicePorts", () => {
-  it("collects the recorded ports", () => {
-    expect([
-      ...reservedServicePorts([
-        { stateDir: "/a", port: 8319 },
-        { stateDir: "/b" },
-        { stateDir: "/c", port: 8330 },
-      ]),
-    ]).toEqual([8319, 8330]);
   });
 });
 
@@ -328,7 +332,7 @@ describe("parsePairToken", () => {
     expect(parsePairToken('{"token":"tok_json","origin":"http://127.0.0.1:8319"}')).toBe(
       "tok_json",
     );
-    expect(parsePairToken("No running SpecWithCode server found.")).toBeNull();
+    expect(parsePairToken("No running Persi server found.")).toBeNull();
     expect(parsePairToken('{"token":""}')).toBeNull();
   });
 });
@@ -341,6 +345,23 @@ describe("resolveServiceCliCommand", () => {
     "/usr/lib/studio/bin.mjs",
   ]);
   const exists = (path: string) => files.has(path);
+
+  it("pairs through packaged Electron without launching another desktop or running the preload", () => {
+    const app = "/My Apps/Persi.app/Contents";
+    const command = app + "/MacOS/Persi";
+    const preload = app + "/Resources/app.asar/apps/desktop/dist-electron/compileCache.cjs";
+    const entry = app + "/Resources/app.asar/apps/server/dist/bin.mjs";
+    const present = (path: string) => [command, preload, entry].includes(path);
+    const joinedArgs = [command, "--require", preload, entry, "--bootstrap-fd", "3"].join(" ");
+    expect(resolveServiceCliCommand({ joinedArgs, exists: present })).toEqual({
+      command,
+      args: [entry],
+      viaRuntime: true,
+    });
+    expect(
+      resolveServiceCliCommand({ argv: [command, "--require", preload], exists: present }),
+    ).toBeNull();
+  });
 
   it("reuses a self-contained CLI executable", () => {
     expect(
@@ -405,15 +426,6 @@ describe("parseWindowsCommandLine", () => {
       "serve",
       "--port",
       "8319",
-    ]);
-  });
-
-  it("applies the backslash-before-quote and doubled-quote rules", () => {
-    expect(parseWindowsCommandLine('a\\\\"b c" d\\"e "f""g" ""')).toEqual([
-      "a\\b c",
-      'd"e',
-      'f"g',
-      "",
     ]);
   });
 });

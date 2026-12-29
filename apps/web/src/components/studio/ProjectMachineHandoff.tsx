@@ -36,6 +36,7 @@ import { acceptsRetention, retentionOf, RETENTION_UPDATE_MESSAGE } from "./hando
 import {
   machineHandoffStorageKey,
   parsePendingMachineHandoff,
+  storePendingMachineHandoff,
 } from "../../studio/machineHandoffPending";
 import { projectWorkspaceSearch } from "../../studio/projectPaneThreads";
 import { randomUUID } from "../../lib/utils";
@@ -63,6 +64,7 @@ import { addToMachineRoute } from "../../studio/addToMachine";
 import { addableMachineIds, projectFoldersElsewhere } from "../../studio/addableMachines";
 import { useTx } from "../../i18n";
 import { moveRefusal } from "./ProjectMoveOptions";
+import { closeCopyReviewToast } from "./folderCopyToasts";
 import {
   copyActivityKey,
   registerCopyOpener,
@@ -101,6 +103,12 @@ import { refusedBusyOf } from "./handoffCopySteps";
 import { sameStaleReason } from "../../studio/staleCopyText";
 import { readPendingCopy, type PendingCopy } from "./handoffFolderCopyPending";
 import { AddHeldByCopy } from "./AddHeldByCopy";
+import {
+  projectCopiesDiscoveryKey,
+  useProjectCopiesDiscoveries,
+} from "../../studio/projectCopiesState";
+import { ProjectAddMachineOverlay } from "./ProjectAddMachineOverlay";
+import { invalidateProjectCopyCaches } from "../../studio/projectCopiesState";
 
 function previewInput(projectId: ProjectId, bundle: MachineHandoffBundle) {
   return {
@@ -163,6 +171,7 @@ export function ProjectMachineHandoff({
   readonly showTrigger?: boolean;
 }) {
   const tx = useTx();
+  const discoveryOf = useProjectCopiesDiscoveries();
   const { environments, isReady: catalogReady } = useNamedEnvironments();
   const projects = useProjects();
   // Copies land in folders: a project with no folder is never a copy or a destination.
@@ -195,6 +204,8 @@ export function ProjectMachineHandoff({
   const release = useAtomCommand(machineHandoff.copyRelease, { reportFailure: false });
   const storageKey = machineHandoffStorageKey(project.environmentId, project.id);
   const [open, setOpen] = useState(false);
+  const [addDialogMachine, setAddDialogMachine] = useState<EnvironmentId | null>(null);
+  const [addMachinePickerOpen, setAddMachinePickerOpen] = useState(false);
   useEffect(() => () => onOpenChange?.(false), [onOpenChange]);
   // The page stays on this checkout while the dialog is open, even once the coordinator runs
   // on the other machine: a page switched away hides this dialog's page and freezes it.
@@ -409,7 +420,7 @@ export function ProjectMachineHandoff({
       try {
         const pending = parsePendingMachineHandoff(localStorage.getItem(storageKey));
         if (pending && pending.operationId === unpublished.current) {
-          localStorage.removeItem(storageKey);
+          storePendingMachineHandoff(storageKey, null);
           markUnpublished(null);
         }
       } catch {
@@ -424,7 +435,7 @@ export function ProjectMachineHandoff({
     )
       return "failed";
     try {
-      localStorage.removeItem(storageKey);
+      storePendingMachineHandoff(storageKey, null);
       markUnpublished(null);
     } catch (cause) {
       // A retained pointer would silently reuse this operation; keep the review visible.
@@ -443,16 +454,19 @@ export function ProjectMachineHandoff({
   useLayoutEffect(() => {
     latestDiscard.current = discardPreview;
   });
-  const changeOpen = (value: boolean) => {
+  /** `keepWatch`: the dialog opens without the copy flow (Add held by a copy), which goes on being watched. */
+  const changeOpen = (value: boolean, keepWatch = false) => {
     // Closing cancels an unpublished review, so the next opening starts from the choices.
     if (!value && phase !== "complete" && discardPreview() === "none") setError(null);
     // The folder copy keeps running on the machines; say when it is ready.
     // The app-wide watcher follows it, whichever project is open next.
     const activityKey = copyActivityKey(project.environmentId, project.id);
-    // Closed at its review, a copy stays offered: the sidebar, banner and Needs you show
-    // Review again. The watcher only observes it: nothing is approved and no toast repeats.
+    // Closed at its review, a copy stays offered: the sidebar, banner, Needs you and one toast
+    // show Review again. The watcher only observes it: nothing is approved.
     const atReview = !copyRunning.current && copyAtReview.current && copyAwaitsReview(project);
-    if (!value && open && (copyRunning.current || atReview))
+    // Add held by an unfinished copy never showed that copy: its own watch carries on.
+    const heldOnly = addOnly && heldCopy !== null;
+    if (!value && open && !heldOnly && (copyRunning.current || atReview))
       watchCopy({
         ...(atReview ? { reviewOnly: true } : {}),
         environmentId: project.environmentId,
@@ -464,7 +478,10 @@ export function ProjectMachineHandoff({
         projectName: logicalProjectTitle(project),
       });
     // An open dialog follows the copy itself.
-    if (value) unwatchCopy(activityKey);
+    if (value && !keepWatch) {
+      unwatchCopy(activityKey);
+      closeCopyReviewToast(activityKey);
+    }
     setOpen(value);
     holdPage?.(value);
     onOpenChange?.(value);
@@ -475,6 +492,10 @@ export function ProjectMachineHandoff({
   useEffect(
     () =>
       registerCopyOpener(copyActivityKey(project.environmentId, project.id), () => {
+        // Details and Review open the running copy itself, however the dialog was last
+        // opened: Add's fresh setup would hide it (1332 AC-04, AC-09).
+        setAddOnly(false);
+        setHeldCopy(null);
         latestChangeOpen.current(true);
       }),
     [project.environmentId, project.id],
@@ -515,7 +536,7 @@ export function ProjectMachineHandoff({
     );
   const forgetCompleted = () => {
     try {
-      localStorage.removeItem(storageKey);
+      storePendingMachineHandoff(storageKey, null);
     } catch {
       /* A retained retry pointer safely resolves to the completed server receipt. */
     }
@@ -547,6 +568,11 @@ export function ProjectMachineHandoff({
       if (acknowledged._tag === "Failure") throw squashAtomCommandFailure(acknowledged);
     }
     rememberMachine(target.environmentId);
+    invalidateProjectCopyCaches({
+      sourceEnvironmentId: project.environmentId,
+      sourceProjectId: project.id,
+      destinationEnvironmentId: target.environmentId,
+    });
     markUnpublished(null);
     setReceipt(completed);
     setPhase("complete");
@@ -578,14 +604,11 @@ export function ProjectMachineHandoff({
         );
       const operationId = pending?.targetKey === selected ? pending.operationId : randomUUID();
       // Persist before either RPC: an ambiguous response retries the same operation.
-      localStorage.setItem(
-        storageKey,
-        JSON.stringify({
-          operationId,
-          targetKey: selected,
-          ...(pending?.targetKey === selected && pending.publishing ? { publishing: true } : {}),
-        }),
-      );
+      storePendingMachineHandoff(storageKey, {
+        operationId,
+        targetKey: selected,
+        ...(pending?.targetKey === selected && pending.publishing ? { publishing: true } : {}),
+      });
       let prepared = await prepare({
         environmentId: project.environmentId,
         input: {
@@ -713,7 +736,7 @@ export function ProjectMachineHandoff({
       if (released._tag === "Failure") throw squashAtomCommandFailure(released);
       // Forget only this operation's pointer; another window may have stored a newer one.
       const stored = localStorage.getItem(storageKey);
-      if (stored?.includes(operationId)) localStorage.removeItem(storageKey);
+      if (stored?.includes(operationId)) storePendingMachineHandoff(storageKey, null);
       if (!released.value.released) {
         setSnapshot(null);
         setStaleCopy(null);
@@ -774,10 +797,11 @@ export function ProjectMachineHandoff({
       if (!fresh && staleCopy) setStaleCopy(null);
       // Recorded before publishing so a reload never offers to drop this operation; a failed
       // write publishes nothing, so the review stays editable.
-      localStorage.setItem(
-        storageKey,
-        JSON.stringify({ operationId, targetKey: selected, publishing: true }),
-      );
+      storePendingMachineHandoff(storageKey, {
+        operationId,
+        targetKey: selected,
+        publishing: true,
+      });
       markUnpublished(null);
       at = project.environmentId;
       const published = await prepare({
@@ -1018,8 +1042,36 @@ export function ProjectMachineHandoff({
     const unfinished = adding
       ? readPendingCopy(folderCopyStorageKey(project.environmentId, project.id))
       : null;
-    setHeldCopy(unfinished && unfinished.doneSeen !== true ? unfinished : null);
-    changeOpen(true);
+    const held = unfinished && unfinished.doneSeen !== true ? unfinished : null;
+    const cloneableAdd =
+      adding &&
+      !kept &&
+      !held &&
+      requestedMethod !== "copy" &&
+      addToMachineRoute(project) === "clone";
+    const directAddMachine = cloneableAdd
+      ? (requestedMachineId ?? (addable.length === 1 ? addable[0]!.id : null))
+      : null;
+    if (
+      directAddMachine &&
+      configs.get(directAddMachine)?.environment.capabilities?.projectCopiesDiscovery === true
+    ) {
+      setAddDialogMachine(directAddMachine);
+      return;
+    }
+    if (
+      cloneableAdd &&
+      !requestedMachineId &&
+      addable.length >= 2 &&
+      addable.some(
+        (item) => configs.get(item.id)?.environment.capabilities?.projectCopiesDiscovery === true,
+      )
+    ) {
+      setAddMachinePickerOpen(true);
+      return;
+    }
+    setHeldCopy(held);
+    changeOpen(true, held !== null);
     setMoveAsked(false);
     setSyncKey(syncCandidate ? syncTarget! : null);
     if (syncCandidate) setCopyMachine(null);
@@ -1071,9 +1123,12 @@ export function ProjectMachineHandoff({
         setPickerMachine(machine);
       }
     } else if (mode === "add" && !kept && !gitPending) {
-      // With no Git remote nothing can be downloaded: the whole folder is copied.
       if (adding && addToMachineRoute(project) === "copy") setMethod("copy");
       else if (requestedMethod) setMethod(requestedMethod);
+      if (requestedMethod === "copy" && machine) {
+        setSelected("");
+        setPickerMachine(machine);
+      }
     }
   };
   const latestOpenDialog = useRef(openDialog);
@@ -1123,7 +1178,7 @@ export function ProjectMachineHandoff({
       ) : null}
       <MachineHandoffDialog
         open={open}
-        onOpenChange={changeOpen}
+        onOpenChange={(value: boolean) => changeOpen(value)}
         machinesLoading={machinesLoading}
         machinesExtra={
           open ? <HandoffAccountMachines sourceEnvironmentId={project.environmentId} /> : null
@@ -1195,6 +1250,30 @@ export function ProjectMachineHandoff({
             <HandoffFolderCopy
               key={copyFlowRun}
               addOnly={addOnly}
+              uncheckedCopiesNotice={(() => {
+                if (!addOnly || wholeFolderOnly) return null;
+                const activeId = copyMachine ?? requestedMachine ?? gitMachine ?? suggestedMachine;
+                const entry = activeId ? machines.find((item) => item.id === activeId) : null;
+                if (!entry || entry.unavailable) return null;
+                if (
+                  configs.get(entry.id)?.environment.capabilities?.projectCopiesDiscovery !== true
+                ) {
+                  return tx(
+                    "Could not check {machine} for existing copies. Update Persi on {machine} to check before cloning.",
+                    { machine: entry.label },
+                  );
+                }
+                if (
+                  !discoveryOf(
+                    projectCopiesDiscoveryKey(project.environmentId, project.id, entry.id),
+                  )
+                ) {
+                  return tx("Existing copies on {machine} have not been checked yet.", {
+                    machine: entry.label,
+                  });
+                }
+                return null;
+              })()}
               project={project}
               coordinatorId={coordinatorId}
               workspaceContext={workspaceContext}
@@ -1238,7 +1317,14 @@ export function ProjectMachineHandoff({
                 setCopyDone(done);
                 setCopyDoneAt(doneAt ?? null);
                 setCopyDoneProject(done ? (projectId ?? null) : null);
-                if (done && machine) rememberMachine(machine);
+                if (done && machine) {
+                  rememberMachine(machine);
+                  invalidateProjectCopyCaches({
+                    sourceEnvironmentId: project.environmentId,
+                    sourceProjectId: project.id,
+                    destinationEnvironmentId: machine,
+                  });
+                }
               }}
               savedProject={(environmentId, folder) =>
                 folderProjects.find(
@@ -1355,7 +1441,7 @@ export function ProjectMachineHandoff({
           canRestart
             ? () => {
                 try {
-                  localStorage.removeItem(storageKey);
+                  storePendingMachineHandoff(storageKey, null);
                   markUnpublished(null);
                   setSnapshot(null);
                   setConsent(false);
@@ -1368,6 +1454,25 @@ export function ProjectMachineHandoff({
               }
             : undefined
         }
+      />
+      <ProjectAddMachineOverlay
+        project={project}
+        folderProjects={folderProjects}
+        addable={addable}
+        pickerOpen={addMachinePickerOpen}
+        dialogMachine={addDialogMachine}
+        onPickerOpenChange={setAddMachinePickerOpen}
+        onDialogMachineChange={setAddDialogMachine}
+        onCopyWholeFolder={(machine) => openDialog("add", machine, undefined, "copy", true)}
+        onCompareFiles={({ environmentId, projectId }) =>
+          openDialog("sync", environmentId, `${environmentId}:${projectId}`, "copy", true)
+        }
+        onRememberMachine={rememberMachine}
+        onNavigate={({ projectKey, search }) => {
+          void navigate({ to: "/projects/$projectKey", params: { projectKey }, search }).catch(
+            showError,
+          );
+        }}
       />
     </>
   );

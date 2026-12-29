@@ -37,9 +37,15 @@ import {
   type ProjectBoardResult,
 } from "@specweave-studio/contracts";
 import {
+  boardWorkKind,
   classifyBoardCardKind,
+  classifyBoardWaitState,
   incrementShelf,
+  isIncrementExecutionAuthorized,
+  isIncrementReadyToPost,
   isParkedIncrementStatus,
+  normalizePublishState,
+  specHasPlaceholders,
 } from "@specweave-studio/shared/specweaveIncrement";
 
 import {
@@ -48,13 +54,21 @@ import {
   type SpecweaveTaskHolder,
 } from "../mods/SpecweaveProgress.ts";
 import { nodePath as NodePath } from "../nodePath.ts";
-import { ledgerAuthorFamily, readIncrementReviews } from "../review/incrementReview.ts";
+import { shippedReview } from "../review/reviewRounds.ts";
+import { boardReviewHeads } from "../review/reviewBranch.ts";
+import {
+  ledgerAuthorFamily,
+  readIncrementReviews,
+  readIncrementReviewPolicy,
+} from "../review/incrementReview.ts";
 import {
   boardStatus,
   chooseCopy,
   copyIds,
+  copyMetaOf,
   copyRoot,
   inBatches,
+  lookAgain,
   openBoardCopies,
   prepareRemoteCopies,
   readCopyMeta,
@@ -89,6 +103,7 @@ interface Detail {
   readonly blockers: ReadonlyArray<ProjectBoardBlocker>;
   readonly pullRequests: ReadonlyArray<string>;
   readonly hasSpec: boolean;
+  readonly hasPlaceholders: boolean;
   /**
    * The ledger's last event, which is newer than metadata.json while work
    * runs. Not the file's time: a checkout stamps every file as new.
@@ -248,6 +263,7 @@ async function readDetail(root: string, folder: string, now: number): Promise<De
     }),
     pullRequests: ledgerText === null ? [] : ledgerPullRequests(ledgerText),
     hasSpec: specText !== null,
+    hasPlaceholders: specHasPlaceholders(specText),
     ledgerAt: ledgerText === null ? null : ledgerLastAt(ledgerText),
     hasTaskEvents: ledgerText === null ? true : ledgerHasTaskEvents(ledgerText),
     authorFamily: ledgerAuthorFamily(ledgerText),
@@ -311,6 +327,7 @@ const NO_DETAIL: Detail = {
   blockers: [],
   pullRequests: [],
   hasSpec: false,
+  hasPlaceholders: false,
   ledgerAt: null,
   hasTaskEvents: true,
   authorFamily: null,
@@ -344,6 +361,7 @@ async function buildCard(
   id: string,
   chosen: IncrementCopy,
   now: number,
+  queuedReasons?: ReadonlyMap<string, string>,
 ): Promise<BuiltCard> {
   const detailOf = (root: string | null) =>
     root === null
@@ -374,25 +392,95 @@ async function buildCard(
     { finished: detail.finished, blocked: detail.blockedTasks, active: detail.active },
   );
   const blockedTasks = closed ? 0 : detail.blockedTasks;
-  const shelf = closed
-    ? null
-    : incrementShelf(meta.status, { pauseKind: meta.pauseKind, pausedReason: meta.pausedReason });
   const updatedAt =
     !closed && detail.ledgerAt !== null && detail.ledgerAt > (meta.updatedAt ?? "")
       ? detail.ledgerAt
       : meta.updatedAt;
-  const kind = classifyBoardCardKind({
+  const classification = {
     kind: meta.kind,
     category: meta.category,
     type: meta.type,
     tags: meta.tags,
     incrementId: id,
     title: meta.title,
-  });
+  };
+  const workKind = boardWorkKind(classification);
+  const publishState = normalizePublishState(meta.publishState);
+  const allTasksDone = detail.total > 0 && detail.done === detail.total;
+  const readyToPost =
+    !closed &&
+    isIncrementReadyToPost({
+      status: meta.status,
+      workKind,
+      publishState,
+      allTasksDone,
+    });
+  const shelf =
+    closed || readyToPost
+      ? null
+      : incrementShelf(meta.status, {
+          pauseKind: meta.pauseKind,
+          pausedReason: meta.pausedReason,
+          scheduledFor: meta.scheduledFor,
+          nowMs: now,
+        });
+  const authorized = isIncrementExecutionAuthorized(meta);
+  const queuedReason = queuedReasons?.get(id) ?? null;
+  const shouldClassifyWait =
+    !closed &&
+    !readyToPost &&
+    ((column === "planned" && (shelf === null || shelf === "scheduled")) ||
+      meta.stopped === true ||
+      meta.planOnly ||
+      meta.proposal ||
+      meta.approvalRequired ||
+      meta.status === "stopped" ||
+      meta.status === "awaiting-approval");
+  const wait = shouldClassifyWait
+    ? classifyBoardWaitState({
+        status: meta.status,
+        metadata: meta,
+        hasSpec: detail.hasSpec,
+        tasksTotal: detail.total,
+        hasPlaceholders: detail.hasPlaceholders,
+        blocked: blockedTasks > 0,
+        blockedTasks,
+        firstBlockerNote: detail.blockers[0]?.note ?? null,
+        queuedForCapacity: queuedReason !== null,
+        capacityReason: queuedReason,
+        nowMs: now,
+      })
+    : null;
+  const staleActive =
+    !closed &&
+    column === "active" &&
+    detail.active === 0 &&
+    detail.done === 0 &&
+    !detail.hasTaskEvents &&
+    blockedTasks === 0;
+  // Only cards about to close need Git. History alone cannot prove the
+  // latest changes have been reviewed. Remote snapshots have no checkout.
+  let reviewComplete = false;
+  if (
+    column === "review" &&
+    detail.hasSpec &&
+    reviews.some((r) => r.verdict === "ship") &&
+    root &&
+    folder &&
+    copy.kind !== "remote"
+  ) {
+    const specPath = NodePath.join(folder, "spec.md");
+    const [heads, policy] = await Promise.all([
+      boardReviewHeads(specPath, root, projectFolder ? [projectFolder] : []).catch(() => null),
+      readIncrementReviewPolicy(specPath),
+    ]);
+    reviewComplete = shippedReview(heads, detail.authorFamily, policy) !== null;
+  }
   const card: ProjectBoardCard = {
     incrementId: id,
     title: meta.title,
-    kind,
+    kind: classifyBoardCardKind(classification),
+    workKind,
     status: meta.status,
     column,
     tasks: {
@@ -408,12 +496,19 @@ async function buildCard(
     blockedTasks,
     blockers: closed ? [] : [...detail.blockers],
     ...(shelf === null ? {} : { shelf }),
+    ...(wait === null ? {} : { waitState: wait.state, waitReason: wait.reason }),
+    ...(meta.scheduledFor === null ? {} : { scheduledFor: meta.scheduledFor }),
+    ...(readyToPost ? { readyToPost: true } : {}),
+    ...(publishState === null ? {} : { publishState }),
+    ...(authorized ? { authorized: true } : {}),
+    ...(staleActive ? { staleActive: true } : {}),
     columnReason: reason,
     updatedAt,
     ledgerAt: detail.ledgerAt,
     hasTaskEvents: detail.hasTaskEvents,
     pullRequests: [...detail.pullRequests],
     specPath: detail.hasSpec && folder !== null ? NodePath.join(folder, "spec.md") : null,
+    ...(reviewComplete ? { reviewComplete } : {}),
     ...(reviews.length === 0 ? {} : { reviews: [...reviews] }),
     ...(copy.kind === "project" || copy.name === null
       ? {}
@@ -446,18 +541,91 @@ export async function readBoardCard(
   copies: BoardCopies,
   incrementId: string,
   now: number,
+  queuedReasons?: ReadonlyMap<string, string>,
 ): Promise<BuiltCard | null> {
   // Only what the board lists: an increment folder name (never "", ".." or a
   // path). Each checkout lists real folders only, not a link that may lead
   // out of its root.
   if (!INCREMENT_FOLDER.test(incrementId)) return null;
   const copy = await chooseCopy(copies, incrementId);
-  return copy === null ? null : buildCard(copies, incrementId, copy, now);
+  return copy === null ? null : buildCard(copies, incrementId, copy, now, queuedReasons);
 }
 
 const newestFirst = (left: ProjectBoardCard, right: ProjectBoardCard) =>
   (right.updatedAt ?? "").localeCompare(left.updatedAt ?? "") ||
   compareNumbered(right.incrementId, left.incrementId);
+
+/** Every increment's chosen copy, before any card is built. */
+interface BoardPass {
+  readonly copies: BoardCopies;
+  readonly ids: ReadonlyArray<string>;
+  readonly chosen: ReadonlyArray<IncrementCopy | null>;
+}
+
+/** How late the Board may list a change in a worktree copy nobody touched lately. */
+const BOARD_QUIET_MS = 60_000;
+
+/**
+ * The pass running now for each planning root, by quiet age and copy cache.
+ * The Board, its refreshes and a second window ask for the same project at
+ * the same time, and a reader that went away does not stop its file reads, so
+ * readers join the running pass. A reader joins a pass whose answers are as
+ * fresh as it asks or fresher: the auto-start sweep, which takes answers up to
+ * five minutes old, joins a running Board pass, but the Board never joins the
+ * sweep's. Nothing is kept once a pass ends.
+ */
+const boardPasses = new Map<string, Map<string, Promise<BoardPass>>>();
+
+async function readBoardPass(root: string, options: BoardCopyOptions): Promise<BoardPass> {
+  const copies = await openBoardCopies(root, options);
+  const projectIds = [...copies.projectIds];
+  const projectMetas = new Map<string, CopyMeta>();
+  const realRoot = (await NodeFSP.realpath(root).catch(() => null)) ?? undefined;
+  (
+    await inBatches(projectIds, (id) =>
+      readCopyMeta(root, NodePath.join(root, INCREMENTS_DIR, id), realRoot),
+    )
+  ).forEach((meta, index) => projectMetas.set(projectIds[index]!, meta));
+  const ids = copyIds(copies);
+  const chosen = await inBatches(ids, (id) => chooseCopy(copies, id, projectMetas.get(id)));
+  return { copies, ids, chosen };
+}
+
+/** A running pass with the same copy cache whose answers are at most `quietForMs` old. */
+function fresherPass(
+  running: ReadonlyMap<string, Promise<BoardPass>>,
+  quietForMs: number,
+  cacheDir: string,
+): Promise<BoardPass> | undefined {
+  for (const [key, pass] of running) {
+    const split = key.indexOf(":");
+    if (key.slice(split + 1) === cacheDir && Number(key.slice(0, split)) <= quietForMs) return pass;
+  }
+  return undefined;
+}
+
+function sharedBoardPass(root: string, options: BoardCopyOptions): Promise<BoardPass> {
+  // A replaced Git answers for its own caller only.
+  if (options.git !== undefined) return readBoardPass(root, options);
+  // One folder, whichever way its path is spelled.
+  const folder = canonicalRootPath(root);
+  const running = boardPasses.get(folder) ?? new Map<string, Promise<BoardPass>>();
+  const quietForMs = options.quietForMs ?? 0;
+  const cacheDir = options.cacheDir ?? "";
+  const key = `${quietForMs}:${cacheDir}`;
+  const joined = running.get(key) ?? fresherPass(running, quietForMs, cacheDir);
+  if (joined !== undefined) return joined;
+  // Waits for a pass of another age: side by side, the two would read every file twice.
+  const pass = Promise.allSettled(running.values())
+    .then(() => readBoardPass(root, options))
+    .finally(() => {
+      if (running.get(key) === pass) running.delete(key);
+      if (running.size === 0 && boardPasses.get(folder) === running) boardPasses.delete(folder);
+    });
+  running.set(key, pass);
+  boardPasses.set(folder, running);
+  return pass;
+}
 
 export async function readProjectBoard(
   workspaceRoot: string,
@@ -465,17 +633,19 @@ export async function readProjectBoard(
     readonly query?: string;
     readonly doneLimit?: number;
     readonly now: number;
+    readonly queuedReasons?: ReadonlyMap<string, string>;
+    /** Only these increments get a card and are counted, as with `query`. */
+    readonly only?: (copy: IncrementCopy) => boolean;
   } & BoardCopyOptions,
 ): Promise<Omit<ProjectBoardResult, "projectId">> {
-  const copies = await boardCopiesFor(workspaceRoot, input);
-  const root = copies.root;
-  const projectIds = [...copies.projectIds];
-  const projectMetas = new Map<string, CopyMeta>();
-  (
-    await inBatches(projectIds, (id) => readCopyMeta(root, NodePath.join(root, INCREMENTS_DIR, id)))
-  ).forEach((meta, index) => projectMetas.set(projectIds[index]!, meta));
-  const ids = copyIds(copies);
-  const chosen = await inBatches(ids, (id) => chooseCopy(copies, id, projectMetas.get(id)));
+  const { copies, ids, chosen } = await sharedBoardPass(
+    await incrementRootFor(workspaceRoot, null),
+    {
+      cacheDir: input.cacheDir,
+      git: input.git,
+      quietForMs: input.quietForMs ?? BOARD_QUIET_MS,
+    },
+  );
   const words = (input.query ?? "").toLowerCase().split(/\s+/u).filter(Boolean);
   const open: Array<{ id: string; copy: IncrementCopy }> = [];
   const closed: Array<{ id: string; copy: IncrementCopy }> = [];
@@ -488,6 +658,7 @@ export async function readProjectBoard(
     if (meaning !== "completed") notDone += 1;
     const haystack = `${id} ${copy.meta.title ?? ""}`.toLowerCase();
     if (!words.every((word) => haystack.includes(word))) return;
+    if (input.only !== undefined && !input.only(copy)) return;
     (meaning === "completed" ? closed : open).push({ id, copy });
   });
   const doneLimit = Math.min(
@@ -508,13 +679,25 @@ export async function readProjectBoard(
     shown.filter(({ copy }) => copy.kind === "remote").map(({ id }) => id),
   );
   const cards = (
-    await inBatches(shown, ({ id, copy }) => buildCard(copies, id, copy, input.now))
+    await inBatches(shown, ({ id, copy }) =>
+      buildCard(copies, id, copy, input.now, input.queuedReasons),
+    )
   ).map((built) => built.card);
-  const counts = { planned: 0, active: 0, review: 0, done: closed.length, parked: 0, needsFix: 0 };
+  const counts = {
+    planned: 0,
+    active: 0,
+    review: 0,
+    done: closed.length,
+    parked: 0,
+    needsFix: 0,
+    scheduled: 0,
+    readyToPost: 0,
+  };
   for (const card of cards) {
     if (card.column === "done") continue;
     counts[card.column] += 1;
     if (card.shelf !== undefined) counts[card.shelf] += 1;
+    if (card.readyToPost === true) counts.readyToPost += 1;
   }
   return {
     cards: cards.toSorted(newestFirst),
@@ -786,6 +969,30 @@ export async function moveProjectBoardCard(
     } else {
       // target === "done": only ready-to-close increments may invoke `specweave complete`.
       // `--skip-sync` keeps board closure strictly local under AuthFilesystemWriteScope.
+      const parsedMeta = copyMetaOf(meta);
+      const draftWorkKind = boardWorkKind({
+        kind: parsedMeta.kind,
+        category: parsedMeta.category,
+        type: parsedMeta.type,
+        tags: parsedMeta.tags,
+        incrementId: input.incrementId,
+        title: parsedMeta.title,
+      });
+      if (
+        isIncrementReadyToPost({
+          status: currentStatus,
+          workKind: draftWorkKind,
+          publishState: parsedMeta.publishState,
+          allTasksDone: detail.total > 0 && detail.done === detail.total,
+        })
+      ) {
+        return {
+          ok: false,
+          code: "invalid",
+          detail:
+            "This draft is Ready to post and awaiting owner publish approval. Approve or publish it before closing to Done.",
+        };
+      }
       if (currentPlacement.column !== "review" || meaning === "paused") {
         return {
           ok: false,
@@ -805,6 +1012,12 @@ export async function moveProjectBoardCard(
 
     const runCli = input.runSpecweaveCli ?? defaultRunSpecweaveCli;
     const cliResult = await runCli(cliArgs, root);
+    // A command that failed or timed out may have written the files first.
+    detailCache.delete(folder);
+    lookAgain(input.incrementId);
+    // A pass that began before the move must not answer a read that starts after it. Every
+    // project's: another checkout of this repository is a project too, and lists this copy.
+    boardPasses.clear();
     if (cliResult.exitCode !== 0) {
       return {
         ok: false,
@@ -813,7 +1026,6 @@ export async function moveProjectBoardCard(
       };
     }
 
-    detailCache.delete(folder);
     const updatedRawMeta = await readBounded(root, metaPath, METADATA_BYTES);
     let nextStatus = currentStatus;
     if (updatedRawMeta !== null) {

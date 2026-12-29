@@ -38,9 +38,7 @@ export const CONTROL_SEND_MS = 33;
  */
 export const CONTROL_RECORDS_PER_SECOND = Math.floor(SCREEN_SHARE_INPUT_PER_SECOND * 0.8);
 const EDGE = 0.05;
-/** 1519: a push past the bottom edge goes at most this often (the machine posts each as three moves, 50 ms apart). */
-export const EDGE_PUSH_MS = 250;
-/** Below the last row: the machine reads it as a push (`actions`); older machines took it as the last row. */
+/** Only a desktop mouse hover may encode a push. Other moves stop at the last row. */
 export const EDGE_PUSH_Y = 1 + EDGE;
 const SCROLL_MAX = 10_000;
 
@@ -49,6 +47,20 @@ export interface PictureRect {
   readonly top: number;
   readonly width: number;
   readonly height: number;
+}
+
+/** The centered object-contain picture in CSS pixels, even with bars inside the canvas. */
+export function pictureRect(box: PictureRect, width: number, height: number): PictureRect {
+  if (!(width > 0 && height > 0)) return { ...box, width: 0, height: 0 };
+  const scale = Math.min(box.width / width, box.height / height);
+  const w = width * scale;
+  const h = height * scale;
+  return {
+    left: box.left + (box.width - w) / 2,
+    top: box.top + (box.height - h) / 2,
+    width: w,
+    height: h,
+  };
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
@@ -133,6 +145,13 @@ const FLAG_CODES: ReadonlyArray<
   ["altKey", ["AltLeft", "AltRight"]],
   ["metaKey", ["MetaLeft", "MetaRight"]],
 ];
+/** With `commandAsControl`: the keys of a pair both press the same Control on the machine. */
+const CONTROL_TWINS: ReadonlyMap<string, string> = new Map([
+  ["MetaLeft", "ControlLeft"],
+  ["MetaRight", "ControlRight"],
+  ["ControlLeft", "MetaLeft"],
+  ["ControlRight", "MetaRight"],
+]);
 const BUTTON_BITS = { left: 1, right: 2, middle: 4 } as const;
 
 /** A key or button pressed, or text typed: each is timed to the picture and never folded (1519). */
@@ -277,6 +296,12 @@ export class ControlInput {
        * which reads this Mac's keyboard, a key still down when Command goes up stays held there.
        */
       readonly heldKeys?: boolean;
+      /**
+       * 2018: Command goes as Control, for a Linux machine. Only what is sent changes: the rules
+       * here still know which key is down on this device's keyboard, so a Control held beside
+       * Command stays held when either is let go. Default off.
+       */
+      readonly commandAsControl?: boolean;
     } = {},
   ) {}
 
@@ -585,6 +610,18 @@ export class ControlInput {
       else {
         this.keys.delete(event.code);
         this.underCommand.delete(event.code);
+      }
+      const twin =
+        this.options.commandAsControl === true ? CONTROL_TWINS.get(event.code) : undefined;
+      if (twin !== undefined) {
+        // The other key of the pair holds that Control there: it is already down, or stays down.
+        if (this.keys.has(twin)) return;
+        if (event.code.startsWith("Meta")) {
+          const { keepPressed: _keep, ...rest } = event;
+          if (event.down) this.pressTimes.push(at ?? Number.NaN);
+          this.queue.push({ ...rest, code: twin });
+          return;
+        }
       }
       if (event.down) this.pressTimes.push(at ?? Number.NaN);
     } else {

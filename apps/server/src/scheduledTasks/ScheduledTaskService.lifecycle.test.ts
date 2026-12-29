@@ -219,7 +219,7 @@ it.effect("refuses manual and due routines for paused, archived or deleted proje
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
 
-it.effect("stops a personal assistant's routines while Percy is off on this machine", () =>
+it.effect("stops a personal assistant's routines while Persi is off on this machine", () =>
   Effect.gen(function* () {
     const { state, runWithAide, sql } = yield* harness;
     state.kind = "personal";
@@ -237,7 +237,7 @@ it.effect("stops a personal assistant's routines while Percy is off on this mach
           enabled: number;
         }>`SELECT run_count,enabled FROM scheduled_tasks`;
         assert.equal(row?.run_count, 0);
-        // Still on: it runs again once Percy is turned back on.
+        // Still on: it runs again once Persi is turned back on.
         assert.equal(row?.enabled, 1);
       }),
     );
@@ -499,7 +499,7 @@ it.effect("wakes the thread only when a command routine's check passes", () =>
           "-c",
           "test $(df -g / | awk 'NR==2{print $4}') -lt 25",
         ]);
-        assert.equal(state.checks[0]?.cwd, "/synthetic-project");
+        assert.equal(state.checks[0]?.cwd, routineProject(task.projectId).workspaceRoot);
         // The check passes: the thread wakes with the prompt and the output.
         state.checkExit = 0;
         yield* service.runNow({ id: task.id, commandId: CommandId.make("low-disk") });

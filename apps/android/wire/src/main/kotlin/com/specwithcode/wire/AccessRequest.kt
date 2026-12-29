@@ -34,7 +34,10 @@ object LenientAccessScope : LenientSerializer<AccessRequestScope>(AccessRequestS
 @Serializable
 data class AccessRequestSubject(
     val kind: AccessRequestSubjectKind,
-    /** The grant this subject is recorded under, e.g. `app:activity monitor`. */
+    /**
+     * The grant this subject is recorded under, e.g. `app-bundle:com.apple.activitymonitor`
+     * for an app (keyed by its bundle id) or `device:local/<udid>`.
+     */
     val key: String,
     /** Its name, e.g. "Activity Monitor" or "iPhone 17 Pro". */
     val label: String,
@@ -103,10 +106,17 @@ object AccessRequestCopy {
         return "${names.dropLast(1).joinToString(", ")} and ${names.last()}"
     }
 
-    /** "Claude wants to use SpecWithCode", "Codex wants to control iPhone 17 Pro". */
+    /**
+     * A sign-in the person does themselves in a machine's Chrome (1488). Allow opens its live
+     * view in the window that pressed it, and this app has none, so it offers only Not now.
+     */
+    fun isSignIn(subjects: List<SubjectName>): Boolean = subjects.any { it.kind == "sign-in" }
+
+    /** "Claude wants to use Persi", "Codex wants to control iPhone 17 Pro". */
     fun headline(agentLabel: String?, subjects: List<SubjectName>): String {
         val trimmed = agentLabel?.trim().orEmpty()
         val agent = trimmed.ifEmpty { "The agent" }
+        if (isSignIn(subjects)) return "$agent needs you to sign in to ${joinNames(subjects.map { it.label })}"
         val used = subjects.filter { it.kind != "device" }.map { it.label }
         val controlled = subjects.filter { it.kind == "device" }.map { it.label }
         val parts = buildList {
@@ -118,14 +128,14 @@ object AccessRequestCopy {
     }
 
     /** The scope tag on each subject chip: what the agent may do with it. */
-    @Suppress("UNUSED_PARAMETER")
-    fun subjectTag(subject: SubjectName): String = "All"
+    fun subjectTag(subject: SubjectName): String = if (subject.kind == "sign-in") "You only" else "All"
 
     /** The one plain line under the chips, saying what Allow lets the agent do. */
     fun note(subjects: List<SubjectName>): String {
         val apps = subjects.any { it.kind == "app" }
         val devices = subjects.any { it.kind == "device" }
         return when {
+            isSignIn(subjects) -> "You type the password yourself, in a view this phone cannot show. Open this thread in Persi on a computer to sign in."
             apps && devices -> "The agent can see your screen, click and type in these apps, and drive the device."
             devices -> "The agent can see the device's screen, tap, type and install apps on it."
             subjects.any { it.kind == "folder" } -> "The agent can read and change files in this folder."

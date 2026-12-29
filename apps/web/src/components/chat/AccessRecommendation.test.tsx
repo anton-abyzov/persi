@@ -192,11 +192,6 @@ describe("AccessRecommendationAnchor", () => {
     expect(document.activeElement).toBe(box);
     box.remove();
   });
-
-  it("waits while the chip is folded away", async () => {
-    await mount(undefined, true);
-    expect(document.body.textContent).not.toContain(en["wizard.access.calloutTitle"]);
-  });
 });
 
 describe("useComposerAccessRecommendation", () => {

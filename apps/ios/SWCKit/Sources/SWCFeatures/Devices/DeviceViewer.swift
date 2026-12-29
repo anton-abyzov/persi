@@ -269,7 +269,7 @@ struct DeviceViewerScreen: View {
       // A refused ticket gets a fresh one; a machine that keeps refusing won't change its mind.
       refusals += 1
       if refusals > 3 {
-        fail("This computer refused the device stream. Pair the phone again if this keeps happening.")
+        fail("This computer refused the device stream. Connect the \(DeviceKind.current.generic) again if this keeps happening.")
       } else {
         attempt += 1
       }

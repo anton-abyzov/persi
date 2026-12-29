@@ -25,7 +25,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 export const STORAGE_CLEANUP_ROWS_SHOWN = 20;
 
 /**
- * Settings > Storage, machine scope: what the storage cleanup would remove and
+ * Settings > Machines > Storage, machine scope: what the storage cleanup would remove and
  * what it keeps, with the reason for each folder, and "Clean up now". Only
  * machines whose server answers the plan get a row, so an older server never
  * sees a request it cannot answer.
@@ -44,6 +44,7 @@ export function StorageCleanupPlanSection() {
           key={environment.environmentId}
           environmentId={environment.environmentId}
           label={machines.length > 1 ? environment.label : null}
+          measurementCheckedAt={environment.serverConfig?.storage?.homeUsage?.checkedAt ?? null}
         />
       ))}
     </SettingsSection>
@@ -53,13 +54,16 @@ export function StorageCleanupPlanSection() {
 function StorageCleanupPlanMachine({
   environmentId,
   label,
+  measurementCheckedAt,
 }: {
   environmentId: EnvironmentId;
   /** The machine's name when several are selected; null names nothing. */
   label: string | null;
+  /** When the app folder measurement shown now was taken, so a run's freed total replaces it. */
+  measurementCheckedAt: string | null;
 }) {
   const tx = useTx();
-  const { state, check, cleanUp } = useStorageCleanupPlan(environmentId);
+  const { state, check, cleanUp } = useStorageCleanupPlan(environmentId, measurementCheckedAt);
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const plan = "plan" in state ? state.plan : null;
   const groups = plan === null ? null : groupStorageCleanupPlan(plan);
@@ -132,9 +136,7 @@ function StorageCleanupPlanMachine({
                   {tx(
                     "Dependency folders are left out: their files are shared with the package store.",
                   )}
-                  {plan.complete ? null : (
-                    <> {tx("Some folders could not be fully checked.")}</>
-                  )}
+                  {plan.complete ? null : <> {tx("Some folders could not be fully checked.")}</>}
                 </p>
               )}
             </div>

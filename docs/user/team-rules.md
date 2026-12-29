@@ -1,6 +1,6 @@
 # Team rules
 
-Team rules let a company set limits for everyone using SpecWithCode on a machine. An administrator
+Team rules let a company set limits for everyone using Persi on a machine. An administrator
 places one JSON file on the machine. Rules only tighten: they never raise anything and never rewrite
 your settings, so your own choices come back if the file is removed.
 
@@ -30,29 +30,35 @@ variable names that look like credentials are an error.
   },
   "agents": { "ceiling": "auto-accept-edits", "routines": "approval-required" },
   "reach": { "phones": false, "connect": false, "machines": "same-rules", "webhooks": false },
-  "tools": { "chrome": false, "computerUse": false, "google": false, "telegram": false },
+  "tools": {
+    "chrome": false,
+    "computerUse": false,
+    "google": false,
+    "telegram": false,
+    "slack": false
+  },
   "telemetry": { "export": false }
 }
 ```
 
-| Key                 | What it does                                                                |
-| ------------------- | --------------------------------------------------------------------------- |
-| `owner`, `contact`  | Named on every lock and refusal                                             |
-| `agents.ceiling`    | The broadest permission mode for people and agents                          |
-| `agents.routines`   | The broadest mode for routines; the tighter of this and the ceiling applies |
-| `ai.providers`      | Providers that may start. Others stay listed as disabled                    |
-| `ai.models`         | Allowed model names; `*` matches any text                                   |
-| `ai.pin`            | Environment, launch arguments and binary path for a provider                |
-| `reach.phones`      | `false` refuses phone pairing and phones already paired                     |
-| `reach.connect`     | `false` refuses SpecWithCode Connect and stops a running tunnel             |
-| `reach.machines`    | `any`, `same-rules` or `none`: which machines this one works with           |
-| `reach.webhooks`    | `false` refuses webhooks and webhook routines                               |
-| `tools.*`           | `false` turns off `chrome`, `computerUse`, `google` or `telegram`           |
-| `telemetry.export`  | `false` turns off OTLP export                                               |
-| `connections.allow` | Connection names agents may use; `*` matches any text                       |
-| `updates.automatic` | `true` or `false` locks automatic updates on or off                         |
-| `updates.feed`      | Where your team delivers updates; turns off the app's public feed           |
-| `zones`             | Further limits for repositories matched by Git remote; see below            |
+| Key                 | What it does                                                                  |
+| ------------------- | ----------------------------------------------------------------------------- |
+| `owner`, `contact`  | Named on every lock and refusal                                               |
+| `agents.ceiling`    | The broadest permission mode for people and agents                            |
+| `agents.routines`   | The broadest mode for routines; the tighter of this and the ceiling applies   |
+| `ai.providers`      | Providers that may start. Others stay listed as disabled                      |
+| `ai.models`         | Allowed model names; `*` matches any text                                     |
+| `ai.pin`            | Environment, launch arguments and binary path for a provider                  |
+| `reach.phones`      | `false` refuses phone pairing and phones already paired                       |
+| `reach.connect`     | `false` refuses remote access through Persi and stops a running tunnel        |
+| `reach.machines`    | `any`, `same-rules` or `none`: which machines this one works with             |
+| `reach.webhooks`    | `false` refuses webhooks and webhook routines                                 |
+| `tools.*`           | `false` turns off `chrome`, `computerUse`, `google`, `telegram` or `slack`    |
+| `telemetry.export`  | `false` turns off OTLP export, automatic crash reports and product usage data |
+| `connections.allow` | Connection names agents may use; `*` matches any text                         |
+| `updates.automatic` | `true` or `false` locks automatic updates on or off                           |
+| `updates.feed`      | Where your team delivers updates; turns off the app's public feed             |
+| `zones`             | Further limits for repositories matched by Git remote; see below              |
 
 Unknown keys are errors.
 
@@ -133,7 +139,7 @@ server self-update. The app never downloads from that address: deliver updates w
 
 ## Companion files
 
-`specweave-studio rules companion` prints provider settings that match the rules. Install them
+`persi rules companion` prints provider settings that match the rules. Install them
 yourself so a provider CLI run outside the app follows the same limits.
 
 | Provider | File                    | macOS                                      | Linux               | Windows                        |
@@ -147,7 +153,7 @@ convenience, not a security control.
 
 ## Records
 
-`specweave-studio rules records` prints one JSON object per line: this machine's events and settings
+`persi rules records` prints one JSON object per line: this machine's events and settings
 changes, with the person and device behind them. `--since` and `--until` limit the dates, and
 `--output <new file>` writes a private file. Person and device are recorded only while a machine file
 exists. Records stay on this machine, nothing uploads them, and message text and setting values are never
@@ -156,17 +162,17 @@ exported; settings changes name only the paths that changed.
 ## Commands
 
 ```bash
-specweave-studio rules check             # exit 0 for valid or absent, non-zero for invalid
-specweave-studio rules check --file x.json
-specweave-studio rules show              # rules, fingerprint, path and what they cannot do
-specweave-studio rules show --json
-specweave-studio rules explain --mode full-access
-specweave-studio rules explain --provider codex --model gpt-5
-specweave-studio rules check --repository .          # the committed repository rules
-specweave-studio rules check --repository-file x.json
-specweave-studio rules show --repository .           # adds this folder's zones and repository rules
-specweave-studio rules companion
-specweave-studio rules records --output records.jsonl
+persi rules check                       # exit 0 for valid or absent, non-zero for invalid
+persi rules check --file x.json
+persi rules show                        # rules, fingerprint, path and what they cannot do
+persi rules show --json
+persi rules explain --mode full-access
+persi rules explain --provider codex --model gpt-5
+persi rules check --repository .        # the committed repository rules
+persi rules check --repository-file x.json
+persi rules show --repository .         # adds this folder's zones and repository rules
+persi rules companion
+persi rules records --output records.jsonl
 ```
 
 `--file` validates a candidate and has no effect on enforcement.
@@ -176,8 +182,8 @@ specweave-studio rules records --output records.jsonl
 - **Chat permission menu**: modes above the limit are disabled and read "Above your team's limit".
 - **A chat already above the limit**: a notice offers one click to switch down. Until then, its next
   message is refused rather than run at a lower mode without telling anyone.
-- **Settings**: controls the rules decide say "Set by Acme Engineering", and General settings gains a
-  Team rules section.
+- **Settings**: controls the rules decide say "Set by Acme Engineering", and
+  **Settings > Projects > Threads** gains a Team rules section.
 - **Models**: unapproved models do not appear in pickers. Fallback at a usage limit stays inside the
   list and stops with a reason when nothing is left.
 - **Routines**: a routine above the limit is refused at save and fails at run with a recorded reason.
@@ -186,8 +192,8 @@ specweave-studio rules records --output records.jsonl
 - **Machines**: each reachable machine shows its rule fingerprint, and a machine with different rules,
   no rules or a broken file is flagged.
 - **Phones, Connect, webhooks and tools**: the rows the rules turn off say "Set by Acme Engineering", and
-  older clients get a refusal naming the owner. Disconnecting a Google account or unpairing Telegram
-  stays available.
+  older clients get a refusal naming the owner. Disconnecting a Google account or Slack, or unpairing
+  Telegram, stays available.
 
 - **Projects**: Project settings and the chat notice name the zone or repository that set a limit.
 - **Connections and updates**: a connection off the list says who refused it, and locked update switches
@@ -267,7 +273,7 @@ session management stop in the same cases, and ACP endpoint changes are refused 
 - A restart during a hold restores a stored Connect tunnel. The rules stop it again once the file is fixed.
 - Older builds ignore the file. Device application control handles that.
 - Windows reads the default `C:\ProgramData` location, even when ProgramData has moved.
-- Repository rules are a team agreement, not a security boundary. They bind only people using SpecWithCode on that repository, anyone who can push to the default branch can change them, and they reach a machine only after a fetch.
+- Repository rules are a team agreement, not a security boundary. They bind only people using Persi on that repository, anyone who can push to the default branch can change them, and they reach a machine only after a fetch.
 - Repository rules cannot loosen anything, set a provider's launch, turn off reach or tools, change telemetry or updates, or affect another repository.
 - A zone trusts the folder's Git remotes, which the person controls. It catches honest use, not someone renaming a remote.
 - Anyone who can run a shell in the repository, agents included, can move the remote-tracking ref or change remotes, so repository rules and zones bind cooperative use.

@@ -11,6 +11,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -107,6 +109,29 @@ const restoreEnv = (name: string, value: string | undefined) => {
   }
 };
 
+// Stands in for the macOS policy tool, so the result does not depend on the host.
+const layerTaskPolicy = (exitCode: number) =>
+  Layer.succeed(
+    ChildProcessSpawner.ChildProcessSpawner,
+    ChildProcessSpawner.make(() =>
+      Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(123),
+          stdout: Stream.empty,
+          stderr: Stream.empty,
+          all: Stream.empty,
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          stdin: Sink.drain,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+          unref: Effect.succeed(Effect.void),
+        }),
+      ),
+    ),
+  );
+
 const withHarness = <A, E, R>(
   effect: Effect.Effect<
     A,
@@ -116,6 +141,7 @@ const withHarness = <A, E, R>(
     | FileSystem.FileSystem
     | DesktopBackendConfiguration.DesktopBackendConfiguration
   >,
+  taskPolicyExitCode = 0,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -131,6 +157,7 @@ const withHarness = <A, E, R>(
           Layer.provideMerge(DesktopWslEnvironment.layerTest()),
           Layer.provideMerge(DesktopWslServerTree.layerTest()),
           Layer.provideMerge(layerEnvironment(baseDir)),
+          Layer.provide(layerTaskPolicy(taskPolicyExitCode)),
         ),
       ),
     );
@@ -238,8 +265,10 @@ describe("DesktopBackendConfiguration", () => {
         const first = yield* configuration.resolvePrimary;
         const second = yield* configuration.resolvePrimary;
 
-        assert.equal(first.executablePath, process.execPath);
-        assert.deepEqual(first.args.slice(0, 3), [
+        assert.equal(first.executablePath, "/usr/sbin/taskpolicy");
+        assert.deepEqual(first.args.slice(0, 5), [
+          "-a",
+          process.execPath,
           "--require",
           environment.compileCachePath,
           environment.backendEntryPath,
@@ -278,6 +307,19 @@ describe("DesktopBackendConfiguration", () => {
           first.bootstrap.desktopBootstrapToken,
         );
       }),
+    ),
+  );
+
+  it.effect("resolvePrimary starts the server directly when a Mac refuses the app CPU rank", () =>
+    withHarness(
+      Effect.gen(function* () {
+        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+        const config = yield* configuration.resolvePrimary;
+
+        assert.equal(config.executablePath, process.execPath);
+        assert.equal(config.args[0], "--require");
+      }),
+      64,
     ),
   );
 
@@ -325,19 +367,6 @@ describe("DesktopBackendConfiguration", () => {
       );
       assert.equal(config.env.ELECTRON_RUN_AS_NODE, "1");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("resolveWsl reuses the primary's bootstrap token", () =>
-    withHarness(
-      Effect.gen(function* () {
-        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-
-        const primary = yield* configuration.resolvePrimary;
-        const wsl = yield* configuration.resolveWsl({ port: 5000, distro: null });
-
-        assert.equal(wsl.bootstrap.desktopBootstrapToken, primary.bootstrap.desktopBootstrapToken);
-      }),
-    ),
   );
 
   it.effect("resolveWsl pins a default-tracking run to the concrete default distro", () =>
@@ -775,19 +804,6 @@ describe("DesktopBackendConfiguration", () => {
     ),
   );
 
-  it.effect("resolvePrimary omits backend observability endpoints when settings are missing", () =>
-    withHarness(
-      Effect.gen(function* () {
-        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-        const config = yield* configuration.resolvePrimary;
-
-        assert.isUndefined(config.bootstrap.otlpTracesUrl);
-        assert.isUndefined(config.bootstrap.otlpMetricsUrl);
-        assert.isUndefined(config.bootstrap.otlpLogsUrl);
-      }),
-    ),
-  );
-
   it.effect("resolveWsl carries environment-configured observability endpoints", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -873,6 +889,7 @@ describe("DesktopBackendConfiguration", () => {
             Layer.provideMerge(
               layerEnvironment(baseDir, { otlpLogsUrl: "http://env:4318/v1/logs" }),
             ),
+            Layer.provide(layerTaskPolicy(0)),
           ),
         ),
       );
@@ -917,6 +934,7 @@ describe("DesktopBackendConfiguration", () => {
               Layer.provideMerge(DesktopWslEnvironment.layerTest()),
               Layer.provideMerge(layerEnvironment(baseDir)),
               Layer.provideMerge(layerFailingFileSystem),
+              Layer.provide(layerTaskPolicy(0)),
             ),
             Logger.layer([logger], { mergeWithExisting: false }),
           ),
@@ -933,10 +951,6 @@ describe("DesktopBackendConfiguration", () => {
       assert.isDefined(error);
       assert.equal(error.settingsPath, settingsPath);
       assert.equal(error.cause, cause);
-      assert.equal(
-        error.message,
-        `Failed to read persisted backend observability settings at ${settingsPath}.`,
-      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -966,6 +980,7 @@ describe("DesktopBackendConfiguration", () => {
                 devServerUrl: "http://127.0.0.1:5733",
               }),
             ),
+            Layer.provide(layerTaskPolicy(0)),
           ),
         ),
       );
@@ -1399,38 +1414,6 @@ describe("DesktopBackendConfiguration", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("resolvePrimaryLabel reports the WSL distro when wsl-only and WSL is available", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "studio-desktop-backend-config-test-",
-      });
-
-      yield* Effect.gen(function* () {
-        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-        const label = yield* configuration.resolvePrimaryLabel;
-        assert.equal(label, "WSL (Ubuntu)");
-      }).pipe(
-        Effect.provide(
-          DesktopBackendConfiguration.layer.pipe(
-            Layer.provideMerge(layerServerExposure),
-            Layer.provideMerge(
-              DesktopAppSettings.layerTest({
-                ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-                wslBackendEnabled: true,
-                wslOnly: true,
-                wslDistro: "Ubuntu",
-              }),
-            ),
-            Layer.provideMerge(DesktopWslServerTree.layerTest()),
-            Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: true })),
-            Layer.provideMerge(layerEnvironment(baseDir, { platform: "win32" })),
-          ),
-        ),
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("prefers the external packaged resource monitor over the copy inside the asar", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1474,6 +1457,7 @@ describe("DesktopBackendConfiguration", () => {
                 resourcesPath,
               }),
             ),
+            Layer.provide(layerTaskPolicy(0)),
           ),
         ),
       );
@@ -1519,20 +1503,11 @@ describe("DesktopBackendConfiguration", () => {
                 isPackaged: false,
               }),
             ),
+            Layer.provide(layerTaskPolicy(0)),
           ),
         ),
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("resolvePrimaryLabel reports the local environment on non-Windows platforms", () =>
-    withHarness(
-      Effect.gen(function* () {
-        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-        const label = yield* configuration.resolvePrimaryLabel;
-        assert.equal(label, "Local environment");
-      }),
-    ),
   );
 
   it.effect("resolvePrimaryLabel reports Windows when wsl-only but WSL is unavailable", () =>

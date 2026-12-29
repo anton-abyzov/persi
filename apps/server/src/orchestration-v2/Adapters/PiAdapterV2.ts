@@ -45,7 +45,6 @@ import {
   type OrchestrationV2UserInputQuestion,
   type ProviderApprovalDecision,
   type ProviderInstanceId,
-  type ResponseStyle,
   type OrchestrationV2ProviderTurnTokenUsage,
 } from "@specweave-studio/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- one random name per process, kept in memory.
@@ -55,6 +54,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { CurrentProviderProcessOwner } from "../../process/ProviderProcessSupervisor.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -64,8 +64,10 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { attachmentPathLine } from "../AttachmentPrompt.ts";
 import * as ServerConfig from "../../config.ts";
 import { mcpToolPresentation } from "../../provider/McpToolPresentation.ts";
+import { fullAccessAskRefusal } from "../../mcp/fullAccessAskGuard.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import {
   expandPiSkillReference,
@@ -74,7 +76,10 @@ import {
   type PiCompactCommand,
 } from "../../provider/PiCommands.ts";
 import { mergeProviderInstanceEnvironment } from "../../provider/ProviderInstanceEnvironment.ts";
-import { withSpecweaveAgentEnvironment } from "../../provider/RuntimeInstructions.ts";
+import {
+  takesRecommendedOptions,
+  withSpecweaveAgentEnvironment,
+} from "../../provider/RuntimeInstructions.ts";
 import { withManualWorktreeGuard } from "../../provider/ManualWorktreeGuard.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import * as ProviderAdapter from "../ProviderAdapter.ts";
@@ -99,7 +104,10 @@ import {
   materializePiStudioMcpExtension,
   resolvePiLaunchArgs,
 } from "./piStudioMcpInjection.ts";
-import { PI_FILE_CHANGE_TOOLS } from "./piStudioMcpExtensionSource.ts";
+import {
+  PI_FILE_CHANGE_TOOLS,
+  PI_FULL_ACCESS_DECISIONS_ARGUMENT,
+} from "./piStudioMcpExtensionSource.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 const PI_DRIVER_KIND = PI_PROVIDER;
@@ -118,7 +126,7 @@ const PI_REQUEST_TIMEOUT_MS = 15_000;
 const PI_SESSION_TIMEOUT_MS = 60_000;
 const PI_SKILL_DISCOVERY_TIMEOUT_MS = 4_000;
 const PI_UNSOLICITED_ACTIVITY_ERROR =
-  "Pi started agent work outside an active SpecWithCode turn. The session was stopped to prevent invisible tool execution.";
+  "Pi started agent work outside an active Persi turn. The session was stopped to prevent invisible tool execution.";
 const SETTLE_PROBE_MAX_ATTEMPTS = 3;
 const SETTLE_PROBE_RETRY_DELAY = Duration.millis(100);
 
@@ -354,6 +362,12 @@ interface PendingPiPrompt {
   readonly turnItem: OrchestrationV2TurnItem;
 }
 
+/** The reply style and asking rule a policy asks for, as the extension command takes them. */
+function piPromptRules(policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy): string {
+  const style = policy.responseStyle ?? "concise";
+  return takesRecommendedOptions(policy) ? `${style} ${PI_FULL_ACCESS_DECISIONS_ARGUMENT}` : style;
+}
+
 /**
  * The Studio bridge confirms tool calls as `Allow <tool>?`. Edits surface as
  * file-change approvals so clients render them like other providers' edits;
@@ -425,16 +439,21 @@ export function makePiAdapterV2(
       const launch = buildPiRpcLaunch({
         launchArgs: resolvedLaunchArgs.args,
         environment: withManualWorktreeGuard(
-          withSpecweaveAgentEnvironment(options.environment, {
-            threadId: input.threadId,
-            tool: "pi",
-          }),
+          withSpecweaveAgentEnvironment(
+            options.environment,
+            {
+              threadId: input.threadId,
+              tool: "pi",
+            },
+            input.runtimePolicy.repositoryGitHub?.token,
+          ),
           input.runtimePolicy.manualWorktreesBlocked,
         ),
         mcpSession,
         extensionPath,
         runtimeMode: input.runtimePolicy.runtimeMode,
         responseStyle: input.runtimePolicy.responseStyle,
+        fullAccessDecisions: takesRecommendedOptions(input.runtimePolicy),
         responseStyleCommand,
         advisorGuidance: input.runtimePolicy.advisorGuidance,
         isCoordinator: input.runtimePolicy.isCoordinator,
@@ -445,6 +464,10 @@ export function makePiAdapterV2(
         cwd,
         env: launch.env,
       }).pipe(
+        Effect.provideService(CurrentProviderProcessOwner, {
+          threadId: input.threadId,
+          providerInstanceId: options.instanceId,
+        }),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, options.spawner),
         Effect.mapError(
           (cause) =>
@@ -523,9 +546,8 @@ export function makePiAdapterV2(
       // explicitly.
       let baselineModel: { provider: string; modelId: string } | null = null;
       let baselineThinking: string | null = null;
-      /** The style Pi's process runs with; null while a change is unconfirmed. */
-      let appliedResponseStyle: ResponseStyle | null =
-        input.runtimePolicy.responseStyle ?? "concise";
+      /** The style and asking rule Pi's process runs with; null while a change is unconfirmed. */
+      let appliedPromptRules: string | null = piPromptRules(input.runtimePolicy);
       /** Context window of the model Pi currently runs, from get_state and set_model. */
       let contextWindow: number | null = null;
       const modelContextWindows = new Map<string, number>();
@@ -1247,6 +1269,24 @@ export function makePiAdapterV2(
         }
         const state = threadState;
         const turn = state?.activeTurn ?? null;
+        const title = recordString(event, "title") ?? method;
+        const question =
+          method === "confirm" ? null : piQuestion(nativeRequestId, method, title, event);
+        if (question !== null && turn !== null) {
+          const refusal = fullAccessAskRefusal({
+            runtimeMode: turn.turnInput.runtimePolicy.runtimeMode,
+            interactionMode: turn.turnInput.runtimePolicy.interactionMode,
+            questions: [question],
+          });
+          if (refusal !== null) {
+            yield* connection.send({
+              type: "extension_ui_response",
+              id: nativeRequestId,
+              value: refusal.message,
+            });
+            return;
+          }
+        }
         const createdAt = yield* DateTime.now;
         const requestId = yield* idAllocator.allocate.runtimeRequest({
           driver: PI_PROVIDER,
@@ -1254,7 +1294,6 @@ export function makePiAdapterV2(
           nativeRequestId,
         });
         const nodeId = idAllocator.derive.approvalNode({ requestId });
-        const title = recordString(event, "title") ?? method;
         const threadId =
           turn?.turnInput.threadId ?? state?.providerThread.appThreadId ?? input.threadId;
         const providerThreadId = state?.providerThread.id ?? null;
@@ -1318,7 +1357,7 @@ export function makePiAdapterV2(
                 ...itemBase,
                 type: "user_input_request",
                 requestId,
-                questions: [piQuestion(nativeRequestId, method, title, event)],
+                questions: [question ?? piQuestion(nativeRequestId, method, title, event)],
               };
         pendingPrompts.set(String(requestId), {
           nativeRequestId,
@@ -2021,8 +2060,11 @@ export function makePiAdapterV2(
        * Pi acknowledges an extension command once it has run. Unknown commands
        * would reach the model as text, so a Pi without this one refuses the turn.
        */
-      const applyResponseStyle = Effect.fnUntraced(function* (style: ResponseStyle) {
-        if (style === appliedResponseStyle) return;
+      const applyPromptRules = Effect.fnUntraced(function* (
+        policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+      ) {
+        const rules = piPromptRules(policy);
+        if (rules === appliedPromptRules) return;
         const available = recordField(yield* request({ type: "get_commands" }), "commands");
         if (
           !Array.isArray(available) ||
@@ -2034,12 +2076,12 @@ export function makePiAdapterV2(
         ) {
           return yield* protocolError("Pi cannot change its reply style: extension not loaded");
         }
-        appliedResponseStyle = null;
+        appliedPromptRules = null;
         yield* request({
           type: "prompt",
-          message: `/${responseStyleCommand} ${style}`,
+          message: `/${responseStyleCommand} ${rules}`,
         });
-        appliedResponseStyle = style;
+        appliedPromptRules = rules;
       });
 
       const registerThread = Effect.fnUntraced(function* (
@@ -2252,7 +2294,7 @@ export function makePiAdapterV2(
               mimeType: attachment.mimeType,
             });
           } else {
-            extraLines.push(`[Attachment saved at ${path}]`);
+            extraLines.push(attachmentPathLine(attachment, path));
           }
         }
         const message =
@@ -2335,7 +2377,7 @@ export function makePiAdapterV2(
             // Future session updates must retain that authoritative identity.
             state.providerThread = turnInput.providerThread;
             yield* applySelection(turnInput.modelSelection);
-            yield* applyResponseStyle(turnInput.runtimePolicy.responseStyle ?? "concise");
+            yield* applyPromptRules(turnInput.runtimePolicy);
             // Mirror the thread title into pi's session name so the session
             // stays identifiable in pi's own /resume listing. Best-effort:
             // naming must never block a turn.
@@ -2816,7 +2858,12 @@ export function makePiAdapterV2(
                   args: [...forkLaunch.args, "--fork", sourceFile],
                   cwd,
                   env: forkLaunch.env,
-                });
+                }).pipe(
+                  Effect.provideService(CurrentProviderProcessOwner, {
+                    threadId: forkInput.targetThreadId,
+                    providerInstanceId: options.instanceId,
+                  }),
+                );
                 yield* Stream.fromQueue(forkConnection.events).pipe(
                   Stream.runDrain,
                   Effect.ignore,

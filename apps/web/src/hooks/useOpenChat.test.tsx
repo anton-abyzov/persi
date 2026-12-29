@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => state.navigate }));
 vi.mock("../components/settings/useSettingsProjectGroups", () => ({
-  useSettingsProjectGroups: () => [
+  readSettingsProjectGroups: () => [
     {
       projectKey: "atlas",
       memberProjects: [

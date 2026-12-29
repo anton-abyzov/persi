@@ -3,6 +3,7 @@ import {
   COORDINATOR_MESSAGE_CAPABILITY,
   type CoordinatorMessageBody,
   EnvironmentId,
+  type ModelSelection,
   type Project,
   ProjectId,
   ThreadId,
@@ -24,12 +25,14 @@ import type { EffectiveWorkGrant } from "../fleet/workGrantPolicy.ts";
 import type { CoordinatorMessageDeliverRequest } from "../handoff/coordinatorMessageWire.ts";
 import type { HandoffRefusal, ReceiverCaller } from "../handoff/HandoffReceiver.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { START_ONLY_WOULD_QUEUE } from "../orchestration-v2/startOnlyDispatch.ts";
 import * as CoordinatorMessageReceiver from "./CoordinatorMessageReceiver.ts";
 import * as CoordinatorMessageStore from "./CoordinatorMessageStore.ts";
 import { membershipOf } from "./CoordinatorMessageFrame.ts";
 import * as TeamRules from "../teamRules/TeamRules.ts";
+import * as ProjectCoordinatorService from "./ProjectCoordinatorService.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 // M5 receives; linux-mini and build-host are the other members; studio-host is outside the project.
@@ -224,10 +227,13 @@ export interface Harness {
   readonly sends: Array<ThreadManagementService.ThreadManagementSendInput>;
   /** Every thread-management call the receiver made, by name. */
   readonly threadCalls: Array<string>;
+  limitReset: string | undefined;
   /** Every work-grant call the receiver made, by name. */
   readonly grantCalls: Array<string>;
   /** Whether M5's coordinator is in a turn. */
   busy: boolean;
+  /** What the coordinator's next turn runs on, asked per thread; unset names none (1997). */
+  nextTurnModel: ((threadId: ThreadId | null) => ModelSelection | undefined) | undefined;
 }
 
 export type StartOutcome = "taken" | "starting" | "not-started";
@@ -285,8 +291,10 @@ export const setup = (initial: CoordinatorMessageStore.CoordinatorMessageRecord[
     deviceChecks: [],
     sends: [],
     threadCalls: [],
+    limitReset: undefined,
     grantCalls: [],
     busy: false,
+    nextTurnModel: undefined,
   };
   const threads = recording<ThreadManagementService.ThreadManagementService["Service"]>(
     {
@@ -298,7 +306,11 @@ export const setup = (initial: CoordinatorMessageStore.CoordinatorMessageRecord[
             : { id: threadId, projectId, deletedAt: null, archivedAt: null },
         );
       }) as never,
-      getThreadProjection: ((threadId: ThreadId) =>
+      getThreadRecords: ((
+        threadId: ThreadId,
+        fields: readonly string[],
+        filter?: ProjectionRecordFilter,
+      ) =>
         Effect.gen(function* () {
           if (harness.duringLookup !== undefined && threadId === COORDINATOR) {
             const during = harness.duringLookup;
@@ -315,7 +327,7 @@ export const setup = (initial: CoordinatorMessageStore.CoordinatorMessageRecord[
                 ? []
                 : [
                     ...(harness.busy ? [{ id: "run-busy", status: "running" }] : []),
-                    ...[...harness.runs].map(([id, status]) => ({ id, status })),
+                    ...[...harness.runs].map(([id, status]) => ({ id, status, rootNodeId: id })),
                     ...[...harness.started].map(([id, outcome]) => ({
                       id,
                       status: startedStatus[outcome],
@@ -323,6 +335,21 @@ export const setup = (initial: CoordinatorMessageStore.CoordinatorMessageRecord[
                       startMessageId: harness.sends[Number(id.slice(4)) - 1]?.messageId,
                     })),
                   ],
+            turnItems:
+              fields.includes("turnItems") &&
+              harness.limitReset &&
+              (filter?.turnItemTypes ?? ["error"]).includes("error") &&
+              (filter?.turnItemStatuses ?? ["failed"]).includes("failed")
+                ? [
+                    {
+                      type: "error",
+                      status: "failed",
+                      runId: "limited",
+                      nodeId: "limited",
+                      failure: { class: "usage_limit", resetAt: harness.limitReset },
+                    },
+                  ]
+                : [],
             attempts: [],
             // A provider turn is recorded once the provider took the prompt.
             providerTurns:
@@ -429,6 +456,10 @@ export const setup = (initial: CoordinatorMessageStore.CoordinatorMessageRecord[
         Layer.succeed(RemoteWorkers.RemoteWorkers, {
           machineLabels: Effect.succeed(labels),
         } as unknown as RemoteWorkers.RemoteWorkersShape),
+        Layer.mock(ProjectCoordinatorService.ProjectCoordinatorService)({
+          nextTurnModel: (_projectId, threadId) =>
+            Effect.sync(() => harness.nextTurnModel?.(threadId)),
+        }),
       ),
     ),
   );

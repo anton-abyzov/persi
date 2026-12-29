@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
@@ -48,9 +49,10 @@ export function BackgroundWorkIcon({
   const Icon = KIND_ICONS[kind];
   return (
     <Icon
+      ref={running ? observeVisibleAnimation : undefined}
       aria-hidden="true"
       data-background-work-kind={kind}
-      className={cn("text-foreground", running && "animate-status-pulse", className)}
+      className={cn("text-foreground", running && "visible-animate-status-pulse", className)}
     />
   );
 }

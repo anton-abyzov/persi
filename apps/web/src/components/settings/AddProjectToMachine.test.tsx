@@ -1,9 +1,8 @@
 import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/shell";
-import { EnvironmentId } from "@specweave-studio/contracts";
+import { EnvironmentId, ProjectId } from "@specweave-studio/contracts";
 import type { ReactElement, ReactNode } from "react";
 import { act } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const here = EnvironmentId.make("env-here");
@@ -12,6 +11,7 @@ const runtime = vi.hoisted(() => ({
   here: null as string | null,
   projects: [] as unknown[],
   live: new Set<string>(),
+  navigate: vi.fn(),
   dialog: null as null | {
     source: { id: string };
     destinationEnvironmentId: string;
@@ -20,6 +20,9 @@ const runtime = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => runtime.navigate,
+}));
 vi.mock("../chat/AddToMachineDialog", () => ({
   AddToMachineDialog: (props: NonNullable<typeof runtime.dialog>) => {
     runtime.dialog = props;
@@ -28,6 +31,10 @@ vi.mock("../chat/AddToMachineDialog", () => ({
 }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => runtime.projects,
+  readProject: (ref: { readonly environmentId: string; readonly projectId: string }) =>
+    (runtime.projects as EnvironmentProject[]).find(
+      (item) => item.environmentId === ref.environmentId && item.id === ref.projectId,
+    ) ?? null,
   useServerConfigs: () => new Map(),
   useEnvironmentShellLive: (environmentId: string | null) =>
     environmentId !== null && runtime.live.has(environmentId),
@@ -48,19 +55,27 @@ vi.mock("../ui/menu", () => ({
   ),
 }));
 
-import {
-  AddProjectToMachine,
-  AddProjectToMachineDialog,
-  AddProjectToMachineView,
-} from "./AddProjectToMachine";
+import { AddProjectToMachine, AddProjectToMachineDialog } from "./AddProjectToMachine";
 
-const project = (title: string) =>
+const project = (title: string, env: EnvironmentId = here, logicalId?: string) =>
   ({
-    environmentId: here,
-    id: `p-${title}`,
+    environmentId: env,
+    id: `p-${title}` as ProjectId,
     title,
     workspaceRoot: `/Users/a/${title}`,
-    workspaceSettings: { kind: "code" },
+    workspaceSettings: {
+      kind: "code",
+      ...(logicalId
+        ? {
+            logicalProject: {
+              id: logicalId,
+              title,
+              coordinatorId: "coord",
+              members: [],
+            },
+          }
+        : {}),
+    },
   }) as unknown as EnvironmentProject;
 
 let view: ReactTestRenderer | null = null;
@@ -80,6 +95,7 @@ afterEach(async () => {
   runtime.projects = [];
   runtime.live = new Set();
   runtime.dialog = null;
+  runtime.navigate.mockReset();
 });
 
 describe("Add a project to a joined machine", () => {
@@ -97,11 +113,14 @@ describe("Add a project to a joined machine", () => {
     });
   });
 
-  it("opens the add dialog for the page's target and closes it when added or dismissed", async () => {
+  it("opens the add dialog for the page's target, closes it, and opens the added machine copy", async () => {
     const onClose = vi.fn();
     await mount(<AddProjectToMachineDialog target={null} onClose={onClose} />);
     expect(dialogs()).toHaveLength(0);
-    const target = { environmentId: there, source: project("specweave") };
+    const sourceProj = project("specweave", here, "logical-1");
+    const destProj = project("specweave", there, "logical-1");
+    runtime.projects = [sourceProj, destProj];
+    const target = { environmentId: there, source: sourceProj };
     await act(async () =>
       view!.update(<AddProjectToMachineDialog target={target} onClose={onClose} />),
     );
@@ -114,8 +133,16 @@ describe("Add a project to a joined machine", () => {
     expect(onClose).not.toHaveBeenCalled();
     await act(async () => runtime.dialog!.onOpenChange(false));
     expect(onClose).toHaveBeenCalledTimes(1);
-    await act(async () => runtime.dialog!.onAdded({}));
+    await act(async () =>
+      runtime.dialog!.onAdded({ environmentId: there, projectId: destProj.id }),
+    );
     expect(onClose).toHaveBeenCalledTimes(2);
+    expect(runtime.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: "/projects/$projectKey",
+        params: { projectKey: "logical-project:logical-1" },
+      }),
+    );
   });
 
   it("says nothing until both machines' project lists are in", async () => {
@@ -148,41 +175,5 @@ describe("Add a project to a joined machine", () => {
       view!.update(<AddProjectToMachine environmentId={there} name="M5" onChoose={vi.fn()} />),
     );
     expect(view!.toJSON()).toBeNull();
-  });
-
-  it("names the one project on the button when there is only one", async () => {
-    const onChoose = vi.fn();
-    const only = project("specweave");
-    await mount(<AddProjectToMachineView name="M5" choices={[only]} onChoose={onChoose} />);
-    const button = view!.root.findByType("button");
-    expect(renderToStaticMarkup(<>{button.props.children}</>)).toContain("Add specweave to M5");
-    await act(async () => button.props.onClick());
-    expect(onChoose).toHaveBeenCalledExactlyOnceWith(only);
-    expect(JSON.stringify(view!.toJSON())).toContain(
-      "M5 can only run a project it has a copy of. Add one, then choose M5 under Run on in a chat",
-    );
-  });
-
-  it("offers a list when there are several", async () => {
-    const onChoose = vi.fn();
-    const choices = [project("alpha"), project("zeta")];
-    await mount(<AddProjectToMachineView name="M5" choices={choices} onChoose={onChoose} />);
-    expect(
-      renderToStaticMarkup(
-        <AddProjectToMachineView name="M5" choices={choices} onChoose={onChoose} />,
-      ),
-    ).toContain("Add a project to M5");
-    const items = view!.root.findAllByProps({ "data-item": true });
-    expect(items).toHaveLength(2);
-    await act(async () => items[1]!.props.onClick());
-    expect(onChoose).toHaveBeenCalledExactlyOnceWith(choices[1]);
-  });
-
-  it("says what to do first when this machine has no project to add", () => {
-    const html = renderToStaticMarkup(
-      <AddProjectToMachineView name="M5" choices={[]} onChoose={vi.fn()} />,
-    );
-    expect(html).toContain("Open a project on this machine first, then add it to M5 here.");
-    expect(html).not.toContain("<button");
   });
 });

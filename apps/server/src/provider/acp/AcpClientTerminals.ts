@@ -11,6 +11,8 @@ import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/s
 import * as EffectAcpErrors from "@specweave-studio/effect-acp/errors";
 import type * as EffectAcpSchema from "@specweave-studio/effect-acp/compat";
 import * as NodeBuffer from "node:buffer";
+import { withOwnAccountHome } from "../../accountHome.ts";
+import { ProviderProcessSupervisor } from "../../process/ProviderProcessSupervisor.ts";
 import { headlessChildProcessEnvironment } from "../RuntimeInstructions.ts";
 import {
   hasGitHubSpawnToken,
@@ -181,7 +183,11 @@ function acpTerminalCommand(input: {
  */
 const isThreadScopedVariable = (name: string): boolean => {
   const upper = name.toUpperCase();
-  return upper.startsWith("STUDIO_ACP_MCP_") || upper === "SPECWEAVE_STUDIO_THREAD_ID";
+  return (
+    upper.startsWith("STUDIO_ACP_MCP_") ||
+    upper === "SPECWEAVE_STUDIO_THREAD_ID" ||
+    upper === "SPECWEAVE_AGENT_SCOPE"
+  );
 };
 
 /**
@@ -283,19 +289,28 @@ export const makeAcpClientTerminals = (
                 ([name]) => !isThreadScopedVariable(name),
               ),
             );
-            const layered = layerEnvironments(platform, [
-              inheritedEnvironment,
-              sessionEnvironment,
-              requestEnvironment,
-            ]);
+            // The agent's own variables never move the command to another account's home (2005).
+            const layered = withOwnAccountHome(
+              layerEnvironments(platform, [
+                inheritedEnvironment,
+                sessionEnvironment,
+                requestEnvironment,
+              ]),
+              options.environment ?? hostEnvironment,
+              platform,
+            );
             // With a saved or copied GitHub token, the command gets it as it is now, over
             // the full environment so git's own GIT_CONFIG_* entries stay numbered right.
-            const environment = hasGitHubSpawnToken()
-              ? withGitHubSpawnEnvironment(layered)
-              : layered;
+            const environment =
+              !sessionEnvironment?.GH_TOKEN && hasGitHubSpawnToken()
+                ? withGitHubSpawnEnvironment(layered)
+                : layered;
             // Each terminal owns a scope so the spawned process is reliably reaped:
             // closing the scope kills a still-running command and frees the handle.
             const terminalScope = yield* Scope.make();
+            const superviseTerminalProcess = yield* (yield* ProviderProcessSupervisor).reserve.pipe(
+              Effect.provideService(Scope.Scope, terminalScope),
+            );
             const child = yield* restore(
               options.spawner
                 .spawn(
@@ -323,6 +338,11 @@ export const makeAcpClientTerminals = (
               Effect.onExit((exit) =>
                 Exit.isFailure(exit) ? Scope.close(terminalScope, Exit.void) : Effect.void,
               ),
+            );
+            const terminalThreadId = sessionEnvironment?.SPECWEAVE_STUDIO_THREAD_ID;
+            yield* superviseTerminalProcess(
+              Number(child.pid),
+              terminalThreadId ? { threadId: terminalThreadId } : undefined,
             );
 
             const terminalId = `studio-term-${nextTerminalNumber}`;

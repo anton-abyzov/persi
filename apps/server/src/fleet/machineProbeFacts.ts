@@ -30,6 +30,7 @@ import { thisMachinePlatform } from "./thisMachinePlatform.ts";
 export type GrantProjectScope = "all" | "linked" | "listed";
 
 export interface MachineProbeFacts {
+  readonly independentVerification?: "off" | "blocked" | "active" | undefined;
   /** Which projects the grant there covers; absent from machines older than this field. */
   readonly projectScope?: GrantProjectScope | undefined;
   /** Its operating system and iOS Simulator support; absent from machines older than this field. */
@@ -71,6 +72,13 @@ export const readMachineLoadSample = (
     : undefined;
 
 export const readMachineProbeFacts = (capabilities: unknown): MachineProbeFacts => ({
+  independentVerification:
+    isRecord(capabilities) &&
+    (capabilities.independentVerification === "off" ||
+      capabilities.independentVerification === "blocked" ||
+      capabilities.independentVerification === "active")
+      ? capabilities.independentVerification
+      : undefined,
   projectScope: readProjectScope(capabilities),
   platform: readMachinePlatform(capabilities),
   hardware: readMachineHardware(capabilities),

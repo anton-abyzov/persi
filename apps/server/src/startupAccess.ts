@@ -4,6 +4,7 @@ import { QrCode } from "@specweave-studio/shared/qrCode";
 import * as Effect from "effect/Effect";
 import { HttpServer } from "effect/http";
 
+import { currentCliName } from "./cli/cliName.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 
@@ -47,7 +48,7 @@ export const resolveHeadlessConnectionHost = (
   interfaces: NetworkInterfacesMap = NodeOS.networkInterfaces(),
 ): string => {
   if (!host) {
-    return "localhost";
+    return "127.0.0.1";
   }
 
   if (!isWildcardHost(host)) {
@@ -65,7 +66,7 @@ export const resolveHeadlessConnectionHost = (
   const externalIpv6 = interfaceEntries.find(
     (entry) => !entry.internal && isIpv6Family(entry.family),
   );
-  return externalIpv6 ? normalizeHost(externalIpv6.address) : "localhost";
+  return externalIpv6 ? normalizeHost(externalIpv6.address) : "127.0.0.1";
 };
 
 export const resolveHeadlessConnectionString = (
@@ -128,7 +129,7 @@ const isPlainHttpOffMachine = (connectionString: string): boolean => {
 
 export const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string =>
   [
-    "SpecWithCode server is ready.",
+    "Persi server is ready.",
     `Connection string: ${accessInfo.connectionString}`,
     `Token: ${accessInfo.token}`,
     `Pairing URL: ${accessInfo.pairingUrl}`,
@@ -144,6 +145,30 @@ export const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): 
     renderTerminalQrCode(accessInfo.pairingUrl),
     "",
   ].join("\n");
+
+/**
+ * What `serve` prints under the service launcher (1736 AC-10). That output is
+ * the service log, a file, so it holds no token and no pairing URL; the owner
+ * asks the running server for a one-time link with `pair --owner` instead.
+ */
+export const formatServiceServeOutput = (connectionString: string): string =>
+  [
+    "Persi server is ready.",
+    `Connection string: ${connectionString}`,
+    "No pairing link is printed here, because this output goes to the service log.",
+    `To approve this machine's first device, run \`${currentCliName()} pair --owner\` as this OS user.`,
+    "",
+  ].join("\n");
+
+/** The address `serve` reports, with no credential issued. */
+export const resolveServeConnectionString = Effect.gen(function* () {
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const httpServer = yield* HttpServer.HttpServer;
+  return resolveHeadlessConnectionString(
+    serverConfig.host,
+    resolveListeningPort(httpServer.address, serverConfig.port),
+  );
+});
 
 export const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;

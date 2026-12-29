@@ -5,6 +5,7 @@ import type {
   ProvisionItemStatus,
 } from "@specweave-studio/contracts";
 
+import { currentCliName } from "../cli/cliName.ts";
 import { ChecksumMismatchError } from "./host.ts";
 import {
   CLAUDE_VERSION,
@@ -36,7 +37,9 @@ export const SOURCES: Record<ProvisionItemId, string> = {
   tailscale:
     "Tailscale's signed package repository (pinned key file SHA-256); on macOS its Developer ID package",
   server: "this release's GitHub assets, checked against SHA256SUMS (never npm)",
-  service: "specwithcode service install",
+  get service() {
+    return `${currentCliName()} service install`;
+  },
   "service-path": "the PATH the service's server reads at start",
   linger: "loginctl enable-linger",
   "legacy-names": "the specweave-studio command and service names",
@@ -50,7 +53,7 @@ export const LABELS: Record<ProvisionItemId, string> = {
   claude: "Claude Code",
   codex: "Codex",
   tailscale: "Tailscale (optional)",
-  server: "SpecWithCode server",
+  server: "Persi server",
   service: "Background service",
   "service-path": "Agent commands on the service PATH",
   linger: "Service keeps running after logout",
@@ -98,7 +101,7 @@ export function versioned(
         : `The ${id} command was not installed by provisioning, so it is left alone.`,
       path && /\/(homebrew|Cellar|linuxbrew)\//u.test(path)
         ? `brew upgrade ${id}`
-        : `Update ${id} to ${wanted} or later where it was installed${path ? ` (${path})` : ""}, or remove it and run specwithcode provision again.`,
+        : `Update ${id} to ${wanted} or later where it was installed${path ? ` (${path})` : ""}, or remove it and run ${currentCliName()} provision again.`,
     );
   return item(
     id,
@@ -110,12 +113,12 @@ export function versioned(
 }
 
 export const TAILSCALE_NOT_NEEDED =
-  "Not needed: this machine is reached through SpecWithCode Connect. Install Tailscale only if you also want a direct tailnet route.";
+  "Not needed: this machine is reached through Persi. Install Tailscale only if you also want a direct tailnet route.";
 
 /**
  * Tailscale is optional: an installed one is only checked, and a missing one
  * is installed only when nothing else reaches this machine (no managed
- * SpecWithCode Connect link) or --with-tailscale asks for it.
+ * Persi link) or --with-tailscale asks for it.
  */
 export function tailscaleItem(ctx: Ctx, p: Probes): ProvisionItem {
   const linux = isLinux(ctx.target);
@@ -253,7 +256,7 @@ export function planItems(ctx: Ctx, p: Probes): ProvisionItem[] {
           NODE_VERSION,
           p.node.found,
           "planned",
-          `Installs a private Node.js ${NODE_VERSION} under the SpecWithCode home; your shell's node is left alone.`,
+          `Installs a private Node.js ${NODE_VERSION} under the Persi home; your shell's node is left alone.`,
         ),
   );
   items.push(versioned("gh", GH_VERSION, p.gh.found, p.gh.ours, null, p.gh.path));
@@ -290,7 +293,7 @@ export function planItems(ctx: Ctx, p: Probes): ProvisionItem[] {
             manager.version,
             "user-action",
             `${runs} Provisioning never replaces it.`,
-            "Update from SpecWithCode > Settings > About.",
+            "Update from Persi > Settings > Machines > Updates.",
           ),
     );
     items.push(item("service", ctx.wantedServer, manager.version, "ok", runs));
@@ -306,7 +309,7 @@ export function planItems(ctx: Ctx, p: Probes): ProvisionItem[] {
         p.server.found,
         "user-action",
         "Remote provisioning never replaces the running server.",
-        "specwithcode update",
+        `${currentCliName()} update`,
       ),
     );
   else if (p.server.found !== null && (p.service.active || p.service.managerError !== undefined))
@@ -317,7 +320,7 @@ export function planItems(ctx: Ctx, p: Probes): ProvisionItem[] {
         p.server.found,
         "user-action",
         "The running service is older; update it from the app so running threads are not interrupted.",
-        "specwithcode update",
+        `${currentCliName()} update`,
       ),
     );
   else
@@ -327,7 +330,7 @@ export function planItems(ctx: Ctx, p: Probes): ProvisionItem[] {
         ctx.wantedServer,
         p.server.found,
         "planned",
-        `Installs SpecWithCode ${ctx.wantedServer} with this release's install.sh.`,
+        `Installs Persi ${ctx.wantedServer} with this release's install.sh.`,
       ),
     );
 
@@ -356,7 +359,7 @@ export function planItems(ctx: Ctx, p: Probes): ProvisionItem[] {
         p.service.version,
         "user-action",
         "This server runs without its background service.",
-        "specwithcode service install",
+        `${currentCliName()} service install`,
       ),
     );
   else
@@ -405,7 +408,9 @@ export function planItems(ctx: Ctx, p: Probes): ProvisionItem[] {
         manager
           ? "The server reads your login shell's PATH at start; add their folders there."
           : "The launch agent's PATH is written when the service is installed.",
-        manager ? "Add the missing folders to PATH in ~/.zprofile" : "specwithcode service install",
+        manager
+          ? "Add the missing folders to PATH in ~/.zprofile"
+          : `${currentCliName()} service install`,
       ),
     );
   else
@@ -506,7 +511,7 @@ export function failItem(before: ProvisionItem, error: unknown): ProvisionItem {
     ...before,
     status: "failed",
     detail: error instanceof ChecksumMismatchError ? message : message.slice(0, 1900),
-    command: "specwithcode provision --resume",
+    command: `${currentCliName()} provision --resume`,
   };
 }
 

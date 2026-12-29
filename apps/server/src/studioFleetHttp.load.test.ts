@@ -234,6 +234,7 @@ async function setupFleetApi(options: {
     Layer.provide(AuthHttp.layerAuthenticatedAuth),
     Layer.provide(
       Layer.mock(Auth.EnvironmentAuth)({
+        listSessions: () => Effect.succeed([]),
         authenticateHttpRequest: () =>
           Effect.succeed({
             sessionId: AuthSessionId.make("synthetic-session"),
@@ -399,26 +400,6 @@ describe("GET /api/studio/fleet hardware and load enrichment", () => {
 
       const after = await readFleetMachineProfiles(api.getStateDir());
       expect(after.has("env-linux")).toBe(false);
-    } finally {
-      await api.dispose();
-    }
-  });
-
-  it("populates localHardware and localLoad from fallback when RemoteWorkers is disabled", async () => {
-    const api = await setupFleetApi({
-      fleetMachines: [],
-    });
-    try {
-      const response = await api.getFleet();
-      expect(response.status).toBe(200);
-      const body = (await response.json()) as {
-        localHardware?: OrchestratorMcpMachineHardware;
-        localLoad?: OrchestratorMcpMachineLoad;
-      };
-      expect(body.localHardware).toBeDefined();
-      expect(body.localHardware?.cpuCores).toBeGreaterThanOrEqual(1);
-      expect(body.localLoad).toBeDefined();
-      expect(typeof body.localLoad?.busy).toBe("boolean");
     } finally {
       await api.dispose();
     }

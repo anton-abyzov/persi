@@ -118,6 +118,16 @@ export type HoldOwner =
   | { readonly kind: "thread"; readonly name: string }
   | { readonly kind: "unknown"; readonly names: ReadonlyArray<string> };
 
+/**
+ * Whether `holder` is the caller's agent id, or the caller's id without its
+ * per-thread `#<scope>` (a hold written before threads had a scope, which
+ * SpecWeave releases under the holder's own name). Either needs holdOwner's proof.
+ */
+export const isCallersAgentHold = (holder: string | undefined, agent: string): boolean =>
+  holder !== undefined &&
+  (holder === agent ||
+    (agent.includes("#") && !holder.includes("#") && agent.split("#")[0] === holder));
+
 /** The decision table. `owner` matters only for a task held under the caller's agent id. */
 export function planLedgerCall(input: {
   readonly action: LedgerAction;
@@ -140,7 +150,7 @@ export function planLedgerCall(input: {
   ) {
     return { kind: "unchanged" };
   }
-  const mine = task.by === agent;
+  const mine = isCallersAgentHold(task.by, agent);
   // A stale claim of someone else's is takeable (the CLI's rule), but not releasable.
   const heldByOther =
     !mine && (HELD.has(task.status) || (action === "release" && task.status === "stale"));
@@ -155,14 +165,23 @@ export function planLedgerCall(input: {
     return {
       kind: "refuse",
       code: "capability_denied",
-      message: `${task.id} is held by another thread, ${input.owner.name}, which writes as the same agent (${agent}): ${describeHold(task)}. Pick another task, or ask that thread to release it.`,
+      message: `${task.id} is held by another thread, ${input.owner.name}, which writes as the same agent (${task.by ?? agent}): ${describeHold(task)}. Pick another task, or ask that thread to release it.`,
     };
   }
   if (mine && HELD.has(task.status) && input.owner.kind === "unknown") {
     return {
       kind: "refuse",
       code: "capability_denied",
-      message: `${task.id} is ${describeHold(task)}, this thread's agent id, but other threads work in this checkout under the same id (${input.owner.names.join(", ")}) and SpecWithCode cannot tell which of them took it. If it is this thread's, run \`specweave task ${input.action} ${task.id}\` in your shell; otherwise pick another task.`,
+      message: `${task.id} is ${describeHold(task)}, this thread's agent id, but other threads work in this checkout under the same id (${input.owner.names.join(", ")}) and Persi cannot tell which of them took it. If it is this thread's, run \`specweave task ${input.action} ${task.id}\` in your shell; otherwise pick another task.`,
+    };
+  }
+  // SpecWeave lets a scoped agent only release a hold under its unscoped name;
+  // a claim or block on it would be refused there, so say what works instead.
+  if (mine && task.by !== agent && HELD.has(task.status) && action !== "release") {
+    return {
+      kind: "refuse",
+      code: "capability_denied",
+      message: `${task.id} is ${describeHold(task)}, this machine's agent id without a thread part. Release it first (\`specweave task release ${task.id}\`), then ${action} it.`,
     };
   }
   if (action === "claim" && mine && task.status === "claimed") return { kind: "unchanged" };
@@ -316,7 +335,7 @@ const callerContext = Effect.gen(function* () {
   if (scope.thread === undefined) {
     return yield* failure(
       "capability_denied",
-      "SpecWeave write tools change a SpecWithCode thread's own increment; this caller is not a thread.",
+      "SpecWeave write tools change a Persi thread's own increment; this caller is not a thread.",
     );
   }
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -344,7 +363,7 @@ const callerContext = Effect.gen(function* () {
     return yield* failure(
       "capability_denied",
       mode === null
-        ? "SpecWithCode cannot tell which mode this thread's running turn was started in, so SpecWeave write tools will not run. Try again on the next turn, or use `specweave task claim|release|block` in your shell."
+        ? "Persi cannot tell which mode this thread's running turn was started in, so SpecWeave write tools will not run. Try again on the next turn, or use `specweave task claim|release|block` in your shell."
         : `SpecWeave write tools run only for threads in full-access mode, and this thread's turn runs in ${mode} mode. Use \`specweave task claim|release|block\` in your shell instead, under this thread's own permissions.`,
     );
   }
@@ -361,7 +380,7 @@ const callerContext = Effect.gen(function* () {
   if (tool === null) {
     return yield* failure(
       "capability_denied",
-      `SpecWithCode does not know which SpecWeave agent this thread's provider (${scope.thread.providerInstanceId}) writes as, so it will not write for it. Use \`specweave task claim|release|block\` in your shell instead.`,
+      `Persi does not know which SpecWeave agent this thread's provider (${scope.thread.providerInstanceId}) writes as, so it will not write for it. Use \`specweave task claim|release|block\` in your shell instead.`,
     );
   }
   return {
@@ -394,7 +413,7 @@ const siblingThreadsOf = (input: {
         Effect.mapError(() =>
           failure(
             "capability_denied",
-            "SpecWithCode could not list the other threads in this checkout, so it cannot tell whose hold is whose. Try again, or use `specweave task claim|release|block` in your shell.",
+            "Persi could not list the other threads in this checkout, so it cannot tell whose hold is whose. Try again, or use `specweave task claim|release|block` in your shell.",
           ),
         ),
       );
@@ -501,7 +520,7 @@ export const runLedgerCall = Effect.fn("specweaveTools.ledger")(function* (input
         );
       }
       const owner: HoldOwner =
-        task.by === before.agent && HELD.has(task.status)
+        isCallersAgentHold(task.by, before.agent) && HELD.has(task.status)
           ? yield* Effect.promise(() =>
               holdOwner({ target, task, callerThreadId: caller.threadId, siblings }),
             )

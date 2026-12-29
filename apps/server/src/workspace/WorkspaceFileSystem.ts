@@ -21,7 +21,13 @@ import {
 import { isFormPath } from "@specweave-studio/shared/officeForm";
 import { WHITEBOARD_LIMITS, isWhiteboardPath } from "@specweave-studio/shared/officeWhiteboard";
 import { writeSheetFileCompareAndSet } from "../project/OfficeArtifacts.ts";
+import {
+  isOfficeArtifactPath,
+  OfficeWriteRefusedError,
+  OfficeWriteRoots,
+} from "./OfficeWriteRoots.ts";
 import * as NodePath from "node:path";
+import * as Option from "effect/Option";
 
 import type {
   ProjectReadFileInput,
@@ -40,7 +46,28 @@ import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import * as WorkspaceSensitivePaths from "./WorkspaceSensitivePaths.ts";
 
+type SnapshotReadMode = "snapshot-html" | "snapshot-image";
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
+
+/** Why a save into a workspace whose folder is not there is refused. */
+export class MissingWorkspaceFolderError extends Error {
+  constructor(cwd: string) {
+    super(
+      `The project folder ${cwd} is missing, so nothing was saved. Reconnect or relink the project folder, then save again.`,
+    );
+    this.name = "MissingWorkspaceFolderError";
+  }
+}
+
+/** The refusal's own words when a save failed because the project folder is missing. */
+export const missingWorkspaceFolderRefusalOf = (error: unknown): string | null => {
+  for (let current = error, depth = 0; depth < 4; depth += 1) {
+    if (current instanceof MissingWorkspaceFolderError) return current.message;
+    if (typeof current !== "object" || current === null || !("cause" in current)) return null;
+    current = (current as { readonly cause: unknown }).cause;
+  }
+  return null;
+};
 
 export class WorkspaceFileSystemOperationError extends Schema.TaggedError<WorkspaceFileSystemOperationError>()(
   "WorkspaceFileSystemOperationError",
@@ -65,6 +92,7 @@ export class WorkspaceFileSystemOperationError extends Schema.TaggedError<Worksp
   },
 ) {
   override get message(): string {
+    if (this.cause instanceof MissingWorkspaceFolderError) return this.cause.message;
     return `Workspace file operation '${this.operation}' failed at '${this.operationPath}' for resolved path '${this.resolvedPath}' (requested as '${this.relativePath}' in '${this.workspaceRoot}').`;
   }
 }
@@ -127,6 +155,7 @@ export class WorkspaceFileSystem extends Context.Service<
      */
     readonly readFile: (
       input: ProjectReadFileInput,
+      snapshotMode?: SnapshotReadMode,
     ) => Effect.Effect<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
@@ -152,6 +181,10 @@ const isMissingPathError = (error: unknown) => {
   const code = (error as NodeJS.ErrnoException | null)?.code;
   return code === "ENOENT" || code === "ENOTDIR";
 };
+
+/** A folder that cannot be read is not missing: the write then names the real cause. */
+const workspaceFolderIsMissing = (cwd: string): Promise<boolean> =>
+  NodeFSP.stat(cwd).then((stats) => !stats.isDirectory(), isMissingPathError);
 
 /**
  * Where a write to `target` would really land: follows a symlinked file (dangling
@@ -401,6 +434,8 @@ export const make = Effect.gen(function* () {
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
   const sensitivePaths = yield* WorkspaceSensitivePaths.sensitivePathGuard;
+  // Absent in a tool or a test that writes with no project list: no rule to apply there.
+  const officeWriteRoots = yield* Effect.serviceOption(OfficeWriteRoots);
 
   /**
    * Refuses a credential file as an access failure, the same answer a missing or
@@ -549,6 +584,7 @@ export const make = Effect.gen(function* () {
 
   const readCheckedFile = Effect.fn("WorkspaceFileSystem.readCheckedFile")(function* (
     input: ProjectReadFileInput,
+    snapshotMode?: SnapshotReadMode,
   ) {
     const target = yield* resolveReadTarget(input);
     const realTargetPath = target.realTargetPath;
@@ -593,11 +629,17 @@ export const make = Effect.gen(function* () {
           // a hard link to a secret, a folder for a symlink): the open file must not
           // be a protected file, and must be the one the check saw. An ordinary
           // replacement, such as an editor's atomic save, is checked again.
-          if (yield* Effect.promise(() => sensitivePaths.isProtectedFileIdentity(stat))) {
+          const checked = target.checkedStat;
+          const sameCheckedInode =
+            checked !== null && checked.dev === stat.dev && checked.ino === stat.ino;
+          if (
+            yield* Effect.promise(() =>
+              sensitivePaths.isProtectedFileIdentity(stat, { verifiedSafePath: sameCheckedInode }),
+            )
+          ) {
             return yield* sensitivePathError(input, target.requestedPath, "open");
           }
-          const checked = target.checkedStat;
-          if (checked === null || checked.dev !== stat.dev || checked.ino !== stat.ino) {
+          if (!sameCheckedInode) {
             return FILE_CHANGED;
           }
           if (!stat.isFile()) {
@@ -611,11 +653,16 @@ export const make = Effect.gen(function* () {
           const size = Number(stat.size);
           // Whiteboards carry their images inline, so they may be larger than other text.
           // A sheet may be saved up to its own limit, so it is read up to it too.
-          const cap = isWhiteboardPath(input.relativePath)
-            ? WHITEBOARD_LIMITS.bytes
-            : input.relativePath.toLowerCase().endsWith(SHEET_ARTIFACT_SUFFIX)
-              ? Math.max(SHEET_LIMITS.bytes, PROJECT_READ_FILE_MAX_BYTES)
-              : PROJECT_READ_FILE_MAX_BYTES;
+          const cap =
+            snapshotMode === "snapshot-image"
+              ? 10 * 1024 * 1024
+              : snapshotMode === "snapshot-html"
+                ? 25 * 1024 * 1024
+                : isWhiteboardPath(input.relativePath)
+                  ? WHITEBOARD_LIMITS.bytes
+                  : input.relativePath.toLowerCase().endsWith(SHEET_ARTIFACT_SUFFIX)
+                    ? Math.max(SHEET_LIMITS.bytes, PROJECT_READ_FILE_MAX_BYTES)
+                    : PROJECT_READ_FILE_MAX_BYTES;
           const limit = Math.min(input.maxBytes ?? Infinity, cap);
           const bytesToRead = Math.min(size, limit);
           const buffer = Buffer.alloc(bytesToRead);
@@ -646,7 +693,10 @@ export const make = Effect.gen(function* () {
           const truncated = size > limit || bytesRead < bytesToRead;
           // A file that is not UTF-8 text is refused, since a save of its lossy
           // decode would corrupt it. A character the limit split is dropped.
-          const contents = decodeEditableText(fileBytes, truncated);
+          const contents =
+            snapshotMode === "snapshot-image"
+              ? fileBytes.toString("base64")
+              : decodeEditableText(fileBytes, truncated);
           if (contents === null) {
             return yield* new WorkspaceBinaryFileError({
               workspaceRoot: input.cwd,
@@ -680,9 +730,9 @@ export const make = Effect.gen(function* () {
 
   const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
     "WorkspaceFileSystem.readFile",
-  )(function* (input) {
+  )(function* (input, snapshotMode) {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const result = yield* readCheckedFile(input);
+      const result = yield* readCheckedFile(input, snapshotMode);
       if (!("changed" in result)) return result;
     }
     // Replaced again while it was checked: a plain, retryable failure.
@@ -728,6 +778,18 @@ export const make = Effect.gen(function* () {
       ))
     ) {
       return yield* sensitivePathError(input, target.absolutePath, "write-file");
+    }
+    // Saving makes missing folders on the way, and never the project folder itself: an
+    // empty one there would hide a returning drive or shadow the repository.
+    if (yield* Effect.promise(() => workspaceFolderIsMissing(input.cwd))) {
+      return yield* new WorkspaceFileSystemOperationError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: target.absolutePath,
+        operationPath: input.cwd,
+        operation: "make-directory",
+        cause: new MissingWorkspaceFolderError(input.cwd),
+      });
     }
     // The caller holds one file open (a live session): a link on the way that was pointed at
     // another file since is caught here, on the destination this write goes to.
@@ -800,14 +862,7 @@ export const make = Effect.gen(function* () {
 
     // Sheets, whiteboards and forms are saved by the locked compare-and-set writer, so an
     // editor's autosave never overwrites a change made on disk since it read the file.
-    if (
-      target.relativePath.toLowerCase().endsWith(SHEET_ARTIFACT_SUFFIX) ||
-      destination.toLowerCase().endsWith(SHEET_ARTIFACT_SUFFIX) ||
-      isWhiteboardPath(target.relativePath) ||
-      isWhiteboardPath(destination) ||
-      isFormPath(target.relativePath) ||
-      isFormPath(destination)
-    ) {
+    if (isOfficeArtifactPath(target.relativePath) || isOfficeArtifactPath(destination)) {
       yield* Effect.tryPromise({
         try: async () => {
           const pinned =
@@ -828,6 +883,14 @@ export const make = Effect.gen(function* () {
           ) {
             throw new Error(`${target.relativePath} leads outside the project.`);
           }
+          // And that folder is a project's (1728). Asked of the real folder, so a link to
+          // it, or another spelling of it, gets the same answer.
+          if (
+            Option.isSome(officeWriteRoots) &&
+            !(await officeWriteRoots.value.isProjectFolder(realRoot))
+          ) {
+            throw new OfficeWriteRefusedError(input.cwd);
+          }
           // A new whiteboard or form may be the first file in its folder.
           if (existing.kind === "missing") {
             await NodeFSP.mkdir(NodePath.dirname(destination), { recursive: true });
@@ -844,6 +907,7 @@ export const make = Effect.gen(function* () {
             destination,
             pinned,
           );
+          if (Option.isSome(officeWriteRoots)) officeWriteRoots.value.written();
         },
         catch: (cause) =>
           new WorkspaceFileSystemOperationError({

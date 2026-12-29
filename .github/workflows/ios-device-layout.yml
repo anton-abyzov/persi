@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - apps/ios/**
+      - packages/shared/src/threadList.cases.json
+      - packages/shared/src/threadStatusCases/**
+      - packages/shared/src/threadStatusGroups.json
       - .github/workflows/ios-device-layout.yml
   workflow_dispatch:
 
@@ -75,16 +78,22 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || { grep -E "error:|BUILD FAILED" build.log | tail -40; exit 1; }
 
-      - name: Width class tests
+      - name: Layout, thread, Markdown and transcript tests
         working-directory: apps/ios/SWCKit
-        run: swift test --filter "LayoutClassTests|ChatKindTests|ConnectTests|ConnectEngineTests|PhoneRemoval"
+        run: swift test --filter "LayoutClassTests|ChatKindTests|ConnectTests|ConnectEngineTests|PhoneRemoval|NotificationReconcileTests|DeliveredNotificationsTests|ThreadListCasesTests|ThreadStatusCasesTests|CanonicalStatusTests|NeedsYouCountTests|ResolvedAndCountsTests|ShellSummariesTests|SidebarSelectionTests|ComposerFocusPolicyTests|OverviewSpeechTests|FleetRowTests|WatchBridgeTests|ActivityTests|LogicTests|ModelChoicesTests|ThreadIdentityTests|WatchWireTests|WatchPowerTests|WatchPCMTests|WatchSpeakerTests|ComposerDraftTests|LastOpenedTests|PersiSeatReturnTests|MarkdownMediaTests|PictureExportTests|TranscriptWindowTests|PromptSuggestionSyncTests|chatSessionPromptSuggestion|SignInRecoveryTests|SendRecoveryTests|ConnectionRecoveryTests|IPadLayoutRulesTests|DeviceKindCopyTests|DeviceKindVoiceCopyTests|ConnectPhonesTests|MachineHTTPTests|MachineConnectionTests|RpcSocketTests"
+
+      # These press real keys in a window and spin the main run loop while they
+      # wait, which would starve every other main-actor test in the same run.
+      - name: Keyboard shortcut tests
+        working-directory: apps/ios/SWCKit
+        run: swift test --filter "ComposerShortcutTests|ColumnShortcutTests"
 
       - name: Layout tests at every phone width
         id: layout
         continue-on-error: true
         working-directory: apps/ios
         run: |
-          runtime=$(xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; r.sort(key=lambda x:[int(p) for p in x["version"].split(".")]); print(r[-1]["identifier"])')
+          runtime=$(xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; import re; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; r=[x for x in r if re.search(r"iOS-[0-9]+(-[0-9]+)*$",x["identifier"])] or r; r.sort(key=lambda x:[int(p) for p in x["version"].split(".")]); print(r[-1]["identifier"])')
           udid=$(xcrun simctl create "layout iPhone 16" com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime")
           xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b >/dev/null
           set -o pipefail
@@ -97,9 +106,33 @@ jobs:
             | tee test.log | grep -E "layout |probe |error:|Test Case|failed|passed" | tail -120
           mkdir -p build/device-matrix && cp -R "$HOME/layout-shots" build/device-matrix/ || true
 
-      # Evidence, not a gate: the layout tests above decide the result. Left
-      # unbounded it ran past the job's 60 minutes and cancelled every run.
+      # The app is Universal: the same layout tests on a real iPad scene, reusing the build above.
+      - name: Layout tests on an iPad
+        id: ipad
+        continue-on-error: true
+        timeout-minutes: 30
+        working-directory: apps/ios
+        # AideThreadHangTests is left out: it times main-thread stalls against the
+        # clock, and a hosted runner draws an iPad scene too slowly for its limits.
+        run: |
+          runtime=$(xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; import re; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="iOS" and x.get("isAvailable")]; r=[x for x in r if re.search(r"iOS-[0-9]+(-[0-9]+)*$",x["identifier"])] or r; r.sort(key=lambda x:[int(p) for p in x["version"].split(".")]); print(r[-1]["identifier"])')
+          type=$(xcrun simctl list devicetypes -j | python3 -I -c 'import json,sys; t=[x for x in json.load(sys.stdin)["devicetypes"] if x["name"].startswith("iPad")]; pro=[x for x in t if x["name"].startswith("iPad Pro 11-inch")]; print((pro or t)[-1]["identifier"])')
+          echo "iPad simulator: $type on $runtime"
+          udid=$(xcrun simctl create "layout iPad" "$type" "$runtime")
+          xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b >/dev/null
+          set -o pipefail
+          xcodebuild -project SpecWithCode.xcodeproj -scheme SpecWithCode \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO -only-testing:SpecWithCodeTests/AdaptiveSplitTests -only-testing:SpecWithCodeTests/RotationSettleTests \
+            -only-testing:SpecWithCodeTests/IPadLayoutTests \
+            -only-testing:SpecWithCodeTests/PhoneWidthLayoutTests/testCoordinatorReceiptsAtPhoneWidth test 2>&1 \
+            | tee test-ipad.log | grep -E "layout |error:|Test Case|failed|passed" | tail -120
+
+      # Evidence, not a gate: the layout tests above decide the result. It ran into its
+      # 15-minute limit on every pull request, so the check took 40 minutes for screenshots
+      # that were cut short. It now runs on a manual run or with the `ios-screenshots` label.
       - name: Screenshot every width class
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ios-screenshots')
         working-directory: apps/ios
         timeout-minutes: 15
         continue-on-error: true
@@ -114,9 +147,10 @@ jobs:
             apps/ios/build/device-matrix/
             apps/ios/build.log
             apps/ios/test.log
+            apps/ios/test-ipad.log
           if-no-files-found: warn
           retention-days: 14
 
       - name: Fail when a layout test failed
-        if: steps.layout.outcome == 'failure'
+        if: steps.layout.outcome == 'failure' || steps.ipad.outcome == 'failure'
         run: exit 1

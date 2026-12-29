@@ -69,7 +69,7 @@ private struct LinkedProjectMachinesCardContent: View {
   @ViewBuilder private func switchedOffRow(_ copies: [LinkedProjectResolver.Copy]) -> some View {
     let off = LinkedProjectResolver.switchedOffMachines(copies)
     if !off.isEmpty {
-      WeaveRow(off.count == 1 ? "\(off[0].machineLabel) is switched off on this phone" : "\(off.count) linked machines are switched off",
+      WeaveRow(off.count == 1 ? "\(off[0].machineLabel) is switched off on this \(DeviceKind.current.generic)" : "\(off.count) linked machines are switched off",
                symbol: "power", symbolTint: Color.weave.muted, trailingText: turningOn ? "Turning on" : "Turn all on") {
         guard !turningOn else { return }
         turningOn = true
@@ -171,7 +171,7 @@ struct LinkedMachinesPrompt: ViewModifier {
   /// The prompt the open project needs now, or nil. Read in `body`, so it is
   /// worked out again when the machines or their projects change.
   private var pendingAsk: Ask? {
-    // Percy's seats answer for themselves; its list says which machine is away.
+    // Persi's seats answer for themselves; its list says which machine is away.
     guard let ref = openedProject, model.project(ref)?.kind != .personal, let engine = model.engine as? LinkedProjectEngine else { return nil }
     let copies = engine.linkedCopies(of: ref, in: model)
     let key = LinkedMachinesPromptMemory.projectKey(copies, fallback: ref)

@@ -24,7 +24,15 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import type { TextGenerationPolicy } from "./TextGenerationPolicy.ts";
 
-export interface CommitMessageGenerationInput {
+/**
+ * Set when the person does not trust the checkout at `cwd`, so a provider
+ * that runs there loads none of the checkout's own agent settings.
+ */
+export interface CheckoutTrustInput {
+  readonly untrustedCheckout?: boolean | undefined;
+}
+
+export interface CommitMessageGenerationInput extends CheckoutTrustInput {
   cwd: string;
   branch: string | null;
   stagedSummary: string;
@@ -43,7 +51,7 @@ export interface CommitMessageGenerationResult {
   branch?: string | undefined;
 }
 
-export interface PrContentGenerationInput {
+export interface PrContentGenerationInput extends CheckoutTrustInput {
   cwd: string;
   baseBranch: string;
   headBranch: string;
@@ -61,7 +69,7 @@ export interface PrContentGenerationResult {
   body: string;
 }
 
-export interface BranchNameGenerationInput {
+export interface BranchNameGenerationInput extends CheckoutTrustInput {
   naming?: BranchNamingOptions | undefined;
   cwd: string;
   message: string;
@@ -74,7 +82,7 @@ export interface BranchNameGenerationResult {
   branch: string;
 }
 
-export interface ThreadTitleGenerationInput {
+export interface ThreadTitleGenerationInput extends CheckoutTrustInput {
   linkedContext?: string | undefined;
   cwd: string;
   message: string;
@@ -90,7 +98,7 @@ export interface ThreadTitleGenerationResult {
   needsRefinement?: boolean | undefined;
 }
 
-export interface HandoffNoteGenerationInput {
+export interface HandoffNoteGenerationInput extends CheckoutTrustInput {
   cwd: string;
   /** The latest turns, oldest first. */
   transcript: string;
@@ -98,7 +106,7 @@ export interface HandoffNoteGenerationInput {
   modelSelection: ModelSelection;
 }
 
-export interface PromptSuggestionGenerationInput {
+export interface PromptSuggestionGenerationInput extends CheckoutTrustInput {
   cwd: string;
   /** The person's latest message and the agent's reply. */
   transcript: string;
@@ -108,6 +116,27 @@ export interface PromptSuggestionGenerationInput {
 export interface PromptSuggestionGenerationResult {
   /** Empty when the model sees no clear next step. */
   suggestion: string;
+}
+
+export interface EvalCasesGenerationInput extends CheckoutTrustInput {
+  cwd: string;
+  /** The drafting brief: the skill's description and seed cases, never the skill body. */
+  prompt: string;
+  /** How many cases to draft. */
+  count: number;
+  modelSelection: ModelSelection;
+}
+
+export interface GeneratedEvalCase {
+  prompt: string;
+  expected: string;
+  tags: ReadonlyArray<string>;
+  /** The seed label this case varies, when it is a variant of a seed. */
+  group?: string | undefined;
+}
+
+export interface EvalCasesGenerationResult {
+  cases: ReadonlyArray<GeneratedEvalCase>;
 }
 
 export interface HandoffNoteGenerationResult {
@@ -123,14 +152,19 @@ export class TextGeneration extends Context.Service<
   TextGeneration,
   {
     /** Generate editable standalone skill content on the explicitly selected provider. */
-    readonly generateSkill?: (input: {
-      cwd: string;
-      prompt: string;
-      modelSelection: ModelSelection;
-    }) => Effect.Effect<
+    readonly generateSkill?: (
+      input: CheckoutTrustInput & { cwd: string; prompt: string; modelSelection: ModelSelection },
+    ) => Effect.Effect<
       { name: string; description: string; instructions: string },
       TextGenerationError
     >;
+    /**
+     * Draft skill eval cases (prompt and one exact expected answer each).
+     * Optional: a provider without it cannot draft cases.
+     */
+    readonly generateEvalCases?: (
+      input: EvalCasesGenerationInput,
+    ) => Effect.Effect<EvalCasesGenerationResult, TextGenerationError>;
     /**
      * Generate a commit message from staged change context.
      */
@@ -172,17 +206,44 @@ export class TextGeneration extends Context.Service<
     readonly generatePromptSuggestion?: (
       input: PromptSuggestionGenerationInput,
     ) => Effect.Effect<PromptSuggestionGenerationResult, TextGenerationError>;
+
+    /**
+     * Draft rules for a repository instruction file from a prompt that holds
+     * the sampled files as data. Optional: a provider without it cannot draft.
+     */
+    readonly generateInstructionRules?: (
+      input: InstructionRulesGenerationInput,
+    ) => Effect.Effect<InstructionRulesGenerationResult, TextGenerationError>;
   }
 >()("specweave-studio/textGeneration/TextGeneration") {}
 
+export interface InstructionRulesGenerationInput {
+  /** An empty folder: the call needs nothing from the project's checkout. */
+  readonly cwd: string;
+  /** The project folder the sample came from: team rules and capacity are checked for it. */
+  readonly projectRoot: string;
+  readonly prompt: string;
+  readonly modelSelection: ModelSelection;
+}
+
+export interface InstructionRulesGenerationResult {
+  readonly rules: ReadonlyArray<{
+    readonly quote: string;
+    readonly source: string;
+    readonly text: string;
+  }>;
+}
+
 type TextGenerationOp =
   | "generateSkill"
+  | "generateEvalCases"
   | "generateCommitMessage"
   | "generatePrContent"
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateHandoffNote"
-  | "generatePromptSuggestion";
+  | "generatePromptSuggestion"
+  | "generateInstructionRules";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -275,6 +336,19 @@ export const make = Effect.gen(function* () {
           });
         return yield* service.generateSkill(input);
       }),
+    generateEvalCases: (input) =>
+      admittedInstance("generateEvalCases", input).pipe(
+        Effect.flatMap((textGeneration) =>
+          textGeneration.generateEvalCases === undefined
+            ? Effect.fail(
+                new TextGenerationError({
+                  operation: "generateEvalCases",
+                  detail: "This provider cannot draft eval cases.",
+                }),
+              )
+            : textGeneration.generateEvalCases(input),
+        ),
+      ),
     generateCommitMessage: (input) =>
       admittedInstance("generateCommitMessage", input).pipe(
         Effect.flatMap((textGeneration) => textGeneration.generateCommitMessage(input)),
@@ -327,6 +401,22 @@ export const make = Effect.gen(function* () {
                 }),
               )
             : textGeneration.generatePromptSuggestion(input),
+        ),
+      ),
+    generateInstructionRules: (input) =>
+      admittedInstance("generateInstructionRules", {
+        modelSelection: input.modelSelection,
+        cwd: input.projectRoot,
+      }).pipe(
+        Effect.flatMap((textGeneration) =>
+          textGeneration.generateInstructionRules === undefined
+            ? Effect.fail(
+                new TextGenerationError({
+                  operation: "generateInstructionRules",
+                  detail: "This provider cannot draft instruction files.",
+                }),
+              )
+            : textGeneration.generateInstructionRules(input),
         ),
       ),
   });

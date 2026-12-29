@@ -3,7 +3,7 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { TooltipProvider } from "../ui/tooltip";
-import { AccountHeader, shortDuration } from "./AccountHeader";
+import { AccountHeader } from "./AccountHeader";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -25,45 +25,51 @@ describe("AccountHeader", () => {
     const node = render(
       <AccountHeader
         driver="claudeAgent"
+        openModelPreset={null}
         label="Claude"
         plan="Claude Ultra"
         email="dev@example.com"
       />,
     );
     expect(node.textContent).toContain("Claude Ultra");
-    expect(node.textContent).toContain("d••••v@example.com");
+    expect(node.textContent).toContain("d••••v@ex••••le.com");
     const link = node.querySelector("a[data-usage-link]");
     expect(link?.getAttribute("href")).toBe("https://claude.ai/settings/usage");
     expect(link?.getAttribute("aria-label")).toBe("Open Claude usage");
   });
 
-  it("prints nothing for an unknown account and no link without a page", () => {
-    const node = render(<AccountHeader driver="grok" label="Grok" />);
-    expect(node.textContent).toBe("Grok");
-    expect(node.querySelector("a")).toBeNull();
+  it("draws an open model on Claude Code as its vendor, with no Claude usage page", () => {
+    const node = render(
+      <AccountHeader
+        driver="claudeAgent"
+        openModelPreset="deepseek"
+        label="DeepSeek"
+        plan="Pay as you go"
+        subscription
+      />,
+    );
+    expect(node.querySelector("[data-provider-brand]")?.getAttribute("data-provider-brand")).toBe(
+      "deepseek",
+    );
+    expect(node.querySelector("a[data-usage-link]")).toBeNull();
   });
 
-  it("shows the fallback place and machine as marks", () => {
+  it("stacks name, plan and address on a card so none is cut", () => {
     const node = render(
       <AccountHeader
         driver="codex"
+        openModelPreset={null}
         label="Codex"
-        rank={{ position: 2, label: "Codex · GPT-6.1 Sol" }}
-        machine={{ name: "M4", tip: "Read on M4 2m ago" }}
+        plan="ChatGPT Pro 500 Subscription"
+        email="robin@example.test"
+        layout="stack"
       />,
     );
-    expect(node.querySelector(".sws-account-rank")?.getAttribute("aria-label")).toBe(
-      "Fallback 2: Codex · GPT-6.1 Sol",
+    const header = node.querySelector("[data-account-header]");
+    expect(header?.getAttribute("data-layout")).toBe("stack");
+    // The whole plan is shown; the stacked card wraps it instead of shortening it.
+    expect(node.querySelector(".sws-account-plan")?.textContent).toBe(
+      "ChatGPT Pro 500 Subscription",
     );
-    expect(node.querySelector(".sws-account-machine")?.textContent).toBe("M4: Read on M4 2m ago");
-  });
-});
-
-describe("shortDuration", () => {
-  it("keeps the largest unit", () => {
-    expect(shortDuration(48 * 3_600_000)).toBe("2d");
-    expect(shortDuration(5 * 3_600_000 + 59 * 60_000)).toBe("5h");
-    expect(shortDuration(12 * 60_000)).toBe("12m");
-    expect(shortDuration(-1)).toBe("0m");
   });
 });

@@ -203,6 +203,17 @@ describe("archivedShellStreamItemFromThreadShell", () => {
     ).toEqual({ kind: "thread.removed", sequence: 4, threadId: "thread-a" });
   });
 
+  it("emits an update when an unarchived thread stays as an active bridge", () => {
+    const shell = shellFixture({ archivedAt: null });
+    expect(
+      archivedShellStreamItemFromThreadShell({
+        stored: storedThreadEvent(4, "thread-a", { type: "thread.unarchived" }),
+        shell,
+        keepActiveBridge: true,
+      }),
+    ).toEqual({ kind: "thread.updated", sequence: 4, thread: shell });
+  });
+
   it("emits a removal when an archived thread is deleted", () => {
     expect(
       archivedShellStreamItemFromThreadShell({
@@ -435,6 +446,34 @@ describe("dedupeShellEnrichment", () => {
       }),
   );
 
+  it.effect("drops a refresh once every root in it was sent, however the roots are grouped", () =>
+    Effect.gen(function* () {
+      const other = { ...project, id: ProjectId.make("project-b"), workspaceRoot: "/workspace/b" };
+      const renamed = { ...other, title: "Renamed" };
+      const refresh = (...projects: ReadonlyArray<typeof project>) => ({
+        kind: "snapshot" as const,
+        snapshot: { ...emptyShellSnapshot, projects },
+        resolvedRepositoryIdentityRoots: projects.map((entry) => entry.workspaceRoot),
+      });
+      const items = yield* Stream.make(
+        refresh(project),
+        refresh(other),
+        refresh(project, other),
+        refresh(other),
+        refresh(project, renamed),
+        refresh(project),
+        refresh(renamed, project),
+        refresh(other),
+      ).pipe(dedupeShellEnrichment, Stream.runCollect);
+      expect(items).toEqual([
+        refresh(project),
+        refresh(other),
+        refresh(project, renamed),
+        refresh(other),
+      ]);
+    }),
+  );
+
   it.effect("keeps authoritative snapshots and invalidates metadata after project deltas", () =>
     Effect.gen(function* () {
       const removed = { kind: "project.removed" as const, projectId: project.id, sequence: 2 };
@@ -583,6 +622,24 @@ describe("skipUnchangedThreadShells", () => {
         updated(3, shell("a")),
       ]);
       expect(sent).toEqual([1, 2, 3]);
+    }),
+  );
+
+  it.effect("never drops a thread update carrying restored ancestors", () =>
+    Effect.gen(function* () {
+      const child = shell("child");
+      const parent = shell("parent");
+      const sent = yield* run([
+        updated(1, child),
+        {
+          kind: "thread.updated",
+          sequence: 2,
+          location: "active",
+          thread: { ...child, updatedAt: at(100) },
+          ancestors: [parent],
+        },
+      ]);
+      expect(sent).toEqual([1, 2]);
     }),
   );
 });

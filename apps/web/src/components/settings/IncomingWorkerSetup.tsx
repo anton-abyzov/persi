@@ -1,12 +1,17 @@
 import { renderRich } from "../../i18n/rich";
 import { useLocale, useTx } from "../../i18n";
+import { workersAllowed } from "./machineDirections.logic";
+import { actionError, beginMachineAction, useMachineAction, workKey } from "./machineAction";
 import { useState } from "react";
 import {
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   type EnvironmentId,
 } from "@specweave-studio/contracts";
-import type { StudioFleetWorkerAccess } from "@specweave-studio/contracts/studioFleet";
+import type {
+  StudioFleetWorkerAccess,
+  StudioWorkGrant,
+} from "@specweave-studio/contracts/studioFleet";
 import { isElectron } from "../../env";
 import { useEnvironmentScope } from "../../state/session";
 import {
@@ -18,11 +23,20 @@ import {
 } from "../../studio/fleet";
 import {
   DEFAULT_FLEET_WORKER_ACCESS,
+  fleetWorkersAllowFailure,
   FLEET_WORKER_ACCESS_CHOICES,
 } from "../../studio/fleetWorkers";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { InlineDeviceApprovalCode } from "../devices/inlineApprovalCode";
 import { Button } from "../ui/button";
+import {
+  managementAccess,
+  pairingWarnings,
+  reverseUnchanged,
+  secretAccess,
+  workAccessResult,
+  type WorkAccessResult,
+} from "./machineAccessCopy";
 
 // Lines this page just gave a fresh key. The coordinator keeps the old failure
 // note until a grant succeeds, so without this a quick second retry would
@@ -40,6 +54,7 @@ export async function setUpIncomingWorkers(
     coordinator: EnvironmentId;
     hereLabel: string;
     access: StudioFleetWorkerAccess;
+    slow?: () => boolean;
   },
   operations = {
     add: addVisibleMachineToStudioFleet,
@@ -48,9 +63,9 @@ export async function setUpIncomingWorkers(
   },
 ) {
   if (input.here === input.coordinator) throw new Error("Choose another machine.");
-  const listed = await operations.read(input.coordinator).catch(() => {
+  const listed = await operations.read(input.coordinator).catch((failure: unknown) => {
     throw new Error(
-      `Could not check whether ${input.hereLabel} is already listed, so nothing was changed. Refresh and retry.`,
+      `Could not check whether ${input.hereLabel} is already listed, so nothing was changed. Refresh and retry. ${failure instanceof Error ? failure.message : String(failure)}`,
     );
   });
   const existing = listed.find((machine) => machine.environmentId === input.here);
@@ -100,7 +115,12 @@ export async function setUpIncomingWorkers(
   let result = await attemptAllow(target.id);
   // If we reused an existing line whose key was revoked on this machine before
   // the sending machine noticed, replace that key once and retry the grant.
-  if (reusable && result.workers.problem === "pairing_unavailable") {
+  if (
+    reusable &&
+    !input.slow?.() &&
+    !workersAllowed(result.workers) &&
+    result.workers.problem === "pairing_unavailable"
+  ) {
     freshKeys.delete(lineKey);
     target = await addLine();
     result = await attemptAllow(target.id);
@@ -129,7 +149,7 @@ export function accountMachinesToOffer<
   return input.discovered.filter((record) => !skip.has(record.environmentId));
 }
 
-/** The join line could not be made because this machine is not linked to SpecWithCode Connect. */
+/** The join line could not be made because this machine is not linked to Persi. */
 function isConnectOffHere(failure: unknown): boolean {
   return (
     typeof failure === "object" &&
@@ -139,7 +159,7 @@ function isConnectOffHere(failure: unknown): boolean {
 }
 
 function connectOffHereMessage(hereLabel: string, coordinatorLabel: string): string {
-  return `SpecWithCode Connect is off on ${hereLabel}, so ${coordinatorLabel} has no address to reach it. On ${hereLabel}, turn on the SpecWithCode Connect switch in Settings > Machines, then choose Allow again.`;
+  return `Persi remote access is off on ${hereLabel}, so ${coordinatorLabel} has no address to reach it. On ${hereLabel}, turn on the Persi remote access switch in Settings > Machines, then choose Allow again.`;
 }
 
 /** `failure`, or the switch that fixes it when this machine has no Connect address to hand over. */
@@ -155,49 +175,17 @@ export function connectOffHereFailure(
 
 export function IncomingWorkerSaved({
   coordinatorLabel,
-  access,
-  expiresAt,
-  renewable = false,
-}: {
-  coordinatorLabel: string;
-  access: StudioFleetWorkerAccess;
-  expiresAt: string | null;
-  /** That machine renews the grant itself, so no end date is shown. */
-  renewable?: boolean;
-}) {
+  hereLabel,
+  ...grant
+}: WorkAccessResult & { coordinatorLabel: string; hereLabel: string }) {
   const tx = useTx();
-  const locale = useLocale();
-  const accessLabel =
-    FLEET_WORKER_ACCESS_CHOICES.find((choice) => choice.value === access)?.label ?? access;
-  const date = expiresAt
-    ? new Date(expiresAt).toLocaleDateString(locale, {
-        month: "long",
-        day: "numeric",
-        year: "numeric",
-      })
-    : null;
+  const result = workAccessResult(coordinatorLabel, hereLabel, grant, useLocale(), tx);
   return (
     <div role="status" className="space-y-1 text-xs">
       <p className="font-medium">
-        {renewable
-          ? tx("{coordinatorLabel} can run work here · {access} · renews by itself", {
-              coordinatorLabel,
-              access: accessLabel,
-            })
-          : date
-            ? tx("{coordinatorLabel} can run work here · {access} · until {date}", {
-                coordinatorLabel,
-                access: accessLabel,
-                date,
-              })
-            : tx("{coordinatorLabel} can run work here · {access}", {
-                coordinatorLabel,
-                access: accessLabel,
-              })}
+        {result.title} · {result.description}
       </p>
-      <p className="text-muted-foreground">
-        {tx("On {coordinatorLabel}: done", { coordinatorLabel })}
-      </p>
+      <p className="text-muted-foreground">{reverseUnchanged(coordinatorLabel, hereLabel, tx)}</p>
     </div>
   );
 }
@@ -220,13 +208,17 @@ export interface IncomingWorkerAllowInput {
    * with Manage access is needed there.
    */
   coordinatorFleetId?: string | undefined;
+  /** This machine's server reaches the coordinator now, so this window need not be connected. */
+  serverReaches?: boolean | undefined;
   /**
    * The coordinator takes this machine's line from a sign-in through its own
-   * SpecWithCode Connect account (`fleetAccountJoinWorkers`). With neither a
+   * Persi account (`fleetAccountJoinWorkers`). With neither a
    * sign-in that manages access there nor a fleet line, this app hands the
    * line over through its Connect sign-in.
    */
   accountJoin?: boolean | undefined;
+  /** Rejoining must not silently switch a previous work level to the default. */
+  previous?: StudioWorkGrant | undefined;
   /** The cap, when the caller keeps it across choices; kept here otherwise. */
   access?: StudioFleetWorkerAccess | undefined;
   onAccessChange?: ((access: StudioFleetWorkerAccess) => void) | undefined;
@@ -237,11 +229,7 @@ export interface IncomingWorkerAllowInput {
   confirm?: boolean | undefined;
   /** Told while Allow runs, so the caller can hold its own controls still. */
   onPendingChange?: ((pending: boolean) => void) | undefined;
-  onGranted: (grant: {
-    access: StudioFleetWorkerAccess;
-    expiresAt: string | null;
-    renewable: boolean;
-  }) => void;
+  onGranted: (grant: WorkAccessResult) => void;
   /** Told the same message the step shows under its button, for a caller that also says it elsewhere. */
   onFailed?: ((message: string) => void) | undefined;
 }
@@ -258,8 +246,10 @@ export function useIncomingWorkerAllow({
   connected,
   approvalCode,
   coordinatorFleetId,
+  serverReaches = false,
   accountJoin,
   confirm,
+  previous,
   access: controlledAccess,
   onAccessChange,
   onPendingChange,
@@ -270,28 +260,33 @@ export function useIncomingWorkerAllow({
   const manageHere = useEnvironmentScope(here, AuthAccessWriteScope);
   const manageThere = useEnvironmentScope(coordinator, AuthAccessWriteScope);
   const operateThere = useEnvironmentScope(coordinator, AuthOrchestrationOperateScope);
-  const [ownAccess, setOwnAccess] = useState<StudioFleetWorkerAccess>(DEFAULT_FLEET_WORKER_ACCESS);
-  const access = controlledAccess ?? ownAccess;
+  const [ownAccess, setOwnAccess] = useState<StudioFleetWorkerAccess | null>(null);
+  const access =
+    controlledAccess ??
+    ownAccess ??
+    (previous ? (previous.runtimeCap ?? "approval-required") : DEFAULT_FLEET_WORKER_ACCESS);
   const setAccess = (next: StudioFleetWorkerAccess) => {
     setOwnAccess(next);
     onAccessChange?.(next);
   };
-  const [pending, setOwnPending] = useState(false);
+  const key = workKey(coordinator, here);
+  const current = useMachineAction(key);
+  const pending = current !== undefined;
   const setPending = (next: boolean) => {
-    setOwnPending(next);
     onPendingChange?.(next);
   };
   const [error, setError] = useState<string | null>(null);
   // Without a sign-in there, this machine's server asks the coordinator itself.
-  const fromHere = !manageThere && coordinatorFleetId !== undefined;
-  // With neither, the two machines' shared SpecWithCode Connect account carries the line.
-  const accountRoute = accountJoin === true && operateThere;
+  const viaServer = !connected && serverReaches && coordinatorFleetId !== undefined;
+  const fromHere = viaServer || (!manageThere && coordinatorFleetId !== undefined);
+  // With neither, the two machines' shared Persi account carries the line.
+  const accountRoute = connected && accountJoin === true && operateThere;
   const throughAccount = !manageThere && coordinatorFleetId === undefined && accountRoute;
   const unavailable = !isElectron
     ? tx("Open the installed desktop app to set this up.")
-    : !connected && approvalCode !== undefined
-      ? tx("Open SpecWithCode on {machine} and type this code:", { machine: coordinatorLabel })
-      : !connected
+    : !connected && !viaServer && approvalCode !== undefined
+      ? tx("Open Persi on {machine} and type this code:", { machine: coordinatorLabel })
+      : !connected && !viaServer
         ? tx("Connect to {coordinatorLabel} first.", { coordinatorLabel })
         : !manageHere
           ? tx("Manage access is needed on {hereLabel}.", { hereLabel })
@@ -327,27 +322,61 @@ export function useIncomingWorkerAllow({
   }
   async function allow() {
     if (pending || unavailable) return;
+    const operation = beginMachineAction(key, "allow");
+    if (!operation) return;
     setPending(true);
     setError(null);
     try {
-      if (confirm !== false) {
+      // A management pairing normalizes the destination policy to every project
+      // and sign-in with no end date. Even first run needs an explicit choice here.
+      const limits = pairingWarnings(previous, coordinatorLabel, hereLabel, tx);
+      if (confirm !== false || limits.length) {
         const cap =
           FLEET_WORKER_ACCESS_CHOICES.find((choice) => choice.value === access)?.label ?? access;
         const confirmed = await requestConfirmDialog(
-          `${tx("Allow {coordinatorLabel} to run work on {hereLabel}?", { coordinatorLabel, hereLabel })}\n${tx(
-            "{coordinatorLabel} receives a key to {hereLabel} for a year: terminals, files, settings and sign-ins, plus access, updates and skills. Its work is capped at {cap}. Project limits stay in force. Each secret transfer asks first, on {coordinatorLabel}.",
-            { coordinatorLabel, hereLabel, cap },
-          )}`,
+          [
+            tx("Allow {coordinatorLabel} to run work on {hereLabel}?", {
+              coordinatorLabel,
+              hereLabel,
+            }),
+            tx("Agents on {from} can start threads on {to} with up to {level}.", {
+              from: coordinatorLabel,
+              to: hereLabel,
+              level: tx(cap),
+            }),
+            reverseUnchanged(coordinatorLabel, hereLabel, tx),
+            managementAccess(coordinatorLabel, hereLabel, tx),
+            ...limits,
+            tx("This allows every project and sign-in on {to} and clears previous limits.", {
+              to: hereLabel,
+            }),
+            secretAccess(tx),
+          ].join("\n"),
+          limits.length
+            ? { variant: "destructive", confirmLabel: tx("Remove limits and allow") }
+            : undefined,
         );
         if (confirmed !== true) return;
       }
+      operation.watch((message) => {
+        setError(message);
+        onFailed?.(message);
+      });
       const result = throughAccount
         ? await allowThroughAccount()
         : fromHere && coordinatorFleetId !== undefined
           ? await allowIncomingFromHere(coordinatorFleetId).catch((failure: unknown) => {
               // The key saved there may be gone or refused (HTTP 401): the
               // account's Connect sign-in carries the line without it.
-              if (!accountRoute) throw failure;
+              // A lost response is ambiguous. Only a missing or explicitly
+              // rejected key permits the existing fallback, never a timeout.
+              if (
+                !accountRoute ||
+                operation.slow ||
+                !(failure instanceof Error) ||
+                !/HTTP 401\b|^No management token is saved here for /.test(failure.message)
+              )
+                throw failure;
               return allowThroughAccount().catch((second: unknown) => {
                 const said = [failure, second].map((each) =>
                   each instanceof Error ? each.message : String(each),
@@ -355,25 +384,34 @@ export function useIncomingWorkerAllow({
                 throw new Error([...new Set(said)].join(" "), { cause: second });
               });
             })
-          : await setUpIncomingWorkers({ here, coordinator, hereLabel, access });
+          : await setUpIncomingWorkers({
+              here,
+              coordinator,
+              hereLabel,
+              access,
+              slow: () => operation.slow,
+            });
+      // A refused mint can return the previous, still active grant alongside a problem.
+      // Check after routing so reporting a refusal never retries through another route.
+      const failure = fleetWorkersAllowFailure(result.workers, hereLabel, tx);
+      if (failure) throw new Error(failure);
+      setError(null);
       onGranted({
-        access,
+        access: result.workers.access,
         expiresAt: result.workers.expiresAt,
         renewable: result.workers.renewable,
       });
     } catch (failure) {
-      const message =
-        failure instanceof Error
-          ? failure.message
-          : "Could not allow this machine. Refresh and retry.";
+      const message = actionError(failure);
       setError(message);
       onFailed?.(message);
     } finally {
+      operation.finish();
       setPending(false);
     }
   }
   // While the coordinator waits for its code, the code is the whole message.
-  const waitingCode = !connected && isElectron ? approvalCode : undefined;
+  const waitingCode = !connected && !viaServer && isElectron ? approvalCode : undefined;
   return { access, setAccess, pending, error, unavailable, waitingCode, throughAccount, allow };
 }
 

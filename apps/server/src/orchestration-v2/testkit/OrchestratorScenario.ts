@@ -89,6 +89,7 @@ export type OrchestratorV2ScenarioStep =
       readonly threadId: ThreadId;
       readonly runId: OrchestrationV2Run["id"];
       readonly itemType: OrchestrationV2TurnItem["type"];
+      readonly minCount?: number;
     }
   | {
       readonly type: "release_replay_gate_after_waiting";
@@ -160,6 +161,7 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
+    case "thread.move-to-chats":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
     case "thread.pull-request-link.sync":
@@ -462,6 +464,7 @@ export function runOrchestratorV2Scenario(
         threadId: ThreadId,
         runId: OrchestrationV2Run["id"],
         itemType: OrchestrationV2TurnItem["type"],
+        minCount = 1,
         attemptsRemaining = SCENARIO_WAIT_ATTEMPTS,
         deadlineAt = scenarioWaitDeadline(),
       ): Effect.Effect<
@@ -471,16 +474,16 @@ export function runOrchestratorV2Scenario(
       > =>
         Effect.gen(function* () {
           const projection = yield* orchestrator.getThreadProjection(threadId);
-          const hasTurnItem = projection.turnItems.some(
+          const matchingCount = projection.turnItems.filter(
             (item) => item.runId === runId && item.type === itemType,
-          );
-          if (hasTurnItem) {
+          ).length;
+          if (matchingCount >= minCount) {
             return;
           }
           if (scenarioWaitExhausted(attemptsRemaining, deadlineAt)) {
             return yield* new OrchestratorV2ScenarioStepError({
               scenario: scenario.name,
-              step: `await_run_turn_item:${runId}:${itemType}`,
+              step: `await_run_turn_item:${runId}:${itemType}:${matchingCount}/${minCount}`,
             });
           }
           yield* yieldToRuntime;
@@ -488,6 +491,7 @@ export function runOrchestratorV2Scenario(
             threadId,
             runId,
             itemType,
+            minCount,
             attemptsRemaining - 1,
             deadlineAt,
           );
@@ -681,7 +685,7 @@ export function runOrchestratorV2Scenario(
             yield* finishHeldRun(step);
             break;
           case "await_run_turn_item":
-            yield* waitForRunTurnItem(step.threadId, step.runId, step.itemType);
+            yield* waitForRunTurnItem(step.threadId, step.runId, step.itemType, step.minCount);
             break;
           case "release_replay_gate_after_waiting":
             yield* releaseReplayGateAfterWaiting(step.label, step.threadId, step.runId);

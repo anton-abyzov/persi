@@ -4,6 +4,7 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
+  type ServerSettings as ServerSettingsValue,
 } from "@specweave-studio/contracts";
 import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAssistant";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
@@ -19,6 +20,7 @@ import * as ServerConfig from "../config.ts";
 import { acquireDraftLease, hasProtectedDraft } from "../composerDrafts/draftFiles.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import { requestCardRunEnded } from "./DeferredThreadResolution.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
@@ -224,7 +226,10 @@ const make = Effect.gen(function* () {
       }
       return false;
     });
-  const check = (command: ArchiveCommand) =>
+  const check = (
+    command: ArchiveCommand,
+    { current, drafted }: { readonly current: ServerSettingsValue; readonly drafted: boolean },
+  ) =>
     Effect.gen(function* () {
       const thread = yield* projections.getThreadShell(command.threadId);
       if (
@@ -252,11 +257,7 @@ const make = Effect.gen(function* () {
         )
       )
         return yield* refuse("Project is protected");
-      const preferences = resolveProjectSettings(
-        yield* settings.getSettings,
-        thread.projectId,
-        project.value,
-      ).settings;
+      const preferences = resolveProjectSettings(current, thread.projectId, project.value).settings;
       const now = yield* Clock.currentTimeMillis;
       const overflow = command.inactive.reason === "overflow";
       if (
@@ -299,7 +300,7 @@ const make = Effect.gen(function* () {
       );
       const latest = records.runs.find((run) => run.id === thread.latestRunId);
       if (
-        records.turnItems.length > 0 ||
+        records.turnItems.some((item) => !requestCardRunEnded(item, records.runs)) ||
         (overflow && isFinishedRunlessSubagent(thread)
           ? records.runs.length > 0
           : latest?.status !== "completed") ||
@@ -334,19 +335,27 @@ const make = Effect.gen(function* () {
         controls.turnItems.some(
           (item) =>
             (item.type === "run_interrupt_request" && item.runId === thread.latestRunId) ||
-            (item.type === "secret_request" && item.secretStatus === "pending") ||
-            (item.type === "access_request" && item.accessStatus === "pending") ||
+            (item.type === "secret_request" &&
+              item.secretStatus === "pending" &&
+              !requestCardRunEnded(item, records.runs)) ||
+            (item.type === "access_request" &&
+              item.accessStatus === "pending" &&
+              !requestCardRunEnded(item, records.runs)) ||
             (item.type === "user_input_request" &&
               !["completed", "cancelled"].includes(item.status)),
         )
       )
         return yield* refuse("A Stop or unanswered request is protected");
-      if (
-        yield* Effect.tryPromise(() =>
-          hasProtectedDraft(config.composerDraftsDir, `thread:${thread.id}`),
-        )
-      )
-        return yield* refuse("Saved draft is protected");
+      if (drafted) return yield* refuse("Saved draft is protected");
+    });
+  // Files are read before the transaction: it holds the lock every read and write in the app
+  // needs. The draft lease keeps the draft as it was read until the archive ends.
+  const readFiles = (command: ArchiveCommand) =>
+    Effect.all({
+      current: settings.getSettings,
+      drafted: Effect.tryPromise(() =>
+        hasProtectedDraft(config.composerDraftsDir, `thread:${command.threadId}`),
+      ),
     });
   return InactiveThreadArchiveGuard.of({
     protect: (command, effect) =>
@@ -357,7 +366,10 @@ const make = Effect.gen(function* () {
             Effect.tryPromise(() =>
               acquireDraftLease(config.composerDraftsDir, `thread:${command.threadId}`),
             ),
-            () => sql.withTransaction(check(command).pipe(Effect.andThen(effect))),
+            () =>
+              Effect.flatMap(readFiles(command), (files) =>
+                sql.withTransaction(check(command, files).pipe(Effect.andThen(effect))),
+              ),
             (release) => Effect.sync(release),
           ),
         )

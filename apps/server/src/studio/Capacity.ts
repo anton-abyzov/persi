@@ -12,21 +12,29 @@ import type {
   StudioCapacitySelectInput,
   StudioCapacitySnapshot,
 } from "@specweave-studio/contracts/studio";
+import { maskedAccountText } from "@specweave-studio/shared/accountIdentity";
 import { HostProcessEnvironment } from "@specweave-studio/shared/hostProcess";
 import { isLiveWindow, windowModelScope } from "@specweave-studio/shared/usageWindows";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as Settings from "../serverSettings.ts";
+import { CodexNativeRouteCheckError } from "../provider/CodexProvider.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
 import { hasExplicitProviderApiEnvironment } from "../provider/ProviderInstanceEnvironment.ts";
 import { CLAUDE_STATUS_CHECK_FAILED } from "../provider/providerSnapshot.ts";
-import { nativeDenialResetPassed, scopedDenial } from "../provider/providerUsageLimits.ts";
+import {
+  nativeDenialResetPassed,
+  sameReset,
+  scopedDenial,
+} from "../provider/providerUsageLimits.ts";
 import * as NativeRoute from "./NativeRoute.ts";
 import * as SwitchClient from "./SwitchClient.ts";
 import * as SwitchSeen from "./SwitchSeen.ts";
@@ -134,7 +142,7 @@ function claudeDenialLimit(
             windowModelScope(window) !== null &&
             window.usedPercent >= 100 &&
             isLiveWindow(window, now) &&
-            Date.parse(window.resetsAt ?? "") === reportedAt,
+            sameReset(Date.parse(window.resetsAt ?? ""), reportedAt),
         )
       : [];
   const blocking = [...accountWide, ...(scoped ? [scoped] : []), ...rejectedScoped];
@@ -170,8 +178,14 @@ function claudeDenialLimit(
   };
 }
 
-function claudeDenialMessage(limit: ClaudeDenialLimit): string {
-  return `Claude's ${limit.name} is used up${limit.resetAt ? `; it resets at ${limit.resetAt}` : ""}.`;
+/**
+ * "Claude's weekly Fable limit is used up on an••••ov@gmail.com; it resets at ...": the
+ * account named masked (1713), so a thread notice, Persi and voice say which one it is
+ * and no log line carries the full address.
+ */
+function claudeDenialMessage(limit: ClaudeDenialLimit, email?: string | null): string {
+  const account = maskedAccountText(email);
+  return `Claude's ${limit.name} is used up${account ? ` on ${account}` : ""}${limit.resetAt ? `; it resets at ${limit.resetAt}` : ""}.`;
 }
 
 /**
@@ -338,6 +352,15 @@ const companionRequest = (
     }),
   );
 
+/**
+ * The route as the Codex process that will run the turn reads it, for a session
+ * that is already open. It reads the same config a fresh process would, without
+ * starting one.
+ */
+export type NativeRouteRead = (cwd: string) => Effect.Effect<boolean, CodexNativeRouteCheckError>;
+
+const LIVE_ROUTE_READ_TIMEOUT = "10 seconds";
+
 export interface NativeCreditStartOptions {
   readonly allowCredits: true;
   readonly expectedQuotaPoolId: string;
@@ -378,12 +401,17 @@ export class Capacity extends Context.Service<
     /**
      * Admission check only. Never changes an existing session or chooses its
      * account. `model` lets a spent model weekly refuse only that model.
+     * `statusTimeout` is for a caller with its own way on when the status or
+     * route check hangs: it waits this long instead, a cached sign-out or
+     * spent plan still refuses, and the status check goes on behind it.
      */
     readonly assertNativeStart: (
       id: ProviderInstanceId,
       cwd: string | null,
       options?: NativeCreditStartOptions,
       model?: string | null,
+      statusTimeout?: Duration.Input,
+      liveRoute?: NativeRouteRead,
     ) => Effect.Effect<void, ProviderSetupError>;
   }
 >()("specweave-studio/studio/Capacity") {}
@@ -486,11 +514,35 @@ const make = Effect.gen(function* () {
     }
     return outcome;
   });
+  // One status read per instance for starts with their own limit. It outlives
+  // the start that gave up on it, and the next one waits for the same read.
+  const statusReads = new Map<
+    ProviderInstanceId,
+    Fiber.Fiber<Option.Option<ReadonlyArray<ServerProvider>>>
+  >();
+  const sharedStatusRead = (
+    id: ProviderInstanceId,
+    read: Effect.Effect<ReadonlyArray<ServerProvider>>,
+  ) =>
+    Effect.gen(function* () {
+      let running = statusReads.get(id);
+      if (running === undefined) {
+        running = yield* read.pipe(
+          Effect.timeoutOption(NATIVE_STATUS_CHECK_TIMEOUT),
+          Effect.ensuring(Effect.sync(() => statusReads.delete(id))),
+          Effect.forkDetach,
+        );
+        statusReads.set(id, running);
+      }
+      return yield* Fiber.join(running);
+    });
   const assertNativeStart = (
     id: ProviderInstanceId,
     cwd: string | null,
     options?: NativeCreditStartOptions,
     model?: string | null,
+    statusTimeout?: Duration.Input,
+    liveRoute?: NativeRouteRead,
   ) =>
     Effect.gen(function* () {
       const deny = (detail: string, usageLimit?: { readonly resetAt?: string }) =>
@@ -586,11 +638,29 @@ const make = Effect.gen(function* () {
         // A cached denial is re-read past the probe cache, else the re-read
         // returns the same denial it was meant to check.
         const fresh = forced || (recheckDenied && claimDeniedFreshRead(id, now));
-        const observed = yield* (
-          fresh ? providers.refreshInstance(id, { fresh: true }) : providers.refreshInstance(id)
-        ).pipe(Effect.timeoutOption(NATIVE_STATUS_CHECK_TIMEOUT));
+        const read = fresh
+          ? providers.refreshInstance(id, { fresh: true })
+          : providers.refreshInstance(id);
+        const observed = yield* statusTimeout === undefined
+          ? read.pipe(Effect.timeoutOption(NATIVE_STATUS_CHECK_TIMEOUT))
+          : sharedStatusRead(id, read).pipe(
+              Effect.timeoutOption(statusTimeout),
+              Effect.map(Option.flatten),
+            );
         if (Option.isNone(observed)) {
-          if (!admitCached)
+          // A caller that goes on without the status must hear what is known: a
+          // sign-out, an API key or a spent plan refuses below in its own words.
+          const refusedAlready =
+            statusTimeout !== undefined &&
+            (recheckDenied ||
+              native?.auth.status === "unauthenticated" ||
+              (native?.status === "ready" &&
+                native.auth.status === "authenticated" &&
+                !nativeSnapshotAuthorized(
+                  { ...native, checkedAt: DateTime.formatIso(DateTime.makeUnsafe(now)) },
+                  now,
+                )));
+          if (!admitCached && !refusedAlready)
             return yield* deny(
               "The native provider status check timed out. Refresh Providers on this machine and try again.",
             );
@@ -623,19 +693,40 @@ const make = Effect.gen(function* () {
           "Native subscription authorization is unverified. Sign in with the official native CLI on this machine and refresh provider status.",
         );
       }
+      const freshRoute = Effect.suspend(() => nativeRoute.verify(entry, cwd, baseEnv));
+      // An open session answers for itself; only an answer of "native" admits. A
+      // read it cannot give is asked of a fresh process, so a failure never admits.
+      const route =
+        liveRoute === undefined
+          ? freshRoute
+          : Effect.suspend(() => liveRoute(cwd ?? process.cwd())).pipe(
+              // A busy process answers in milliseconds; a hung one must leave the fresh read its time.
+              Effect.timeoutOrElse({
+                duration: LIVE_ROUTE_READ_TIMEOUT,
+                orElse: () => Effect.fail(new CodexNativeRouteCheckError({ reason: "timeout" })),
+              }),
+              Effect.catch(() => freshRoute),
+            );
       if (
         entry.driver === "codex" &&
-        !(yield* nativeRoute
-          .verify(entry, cwd, baseEnv)
-          .pipe(
-            Effect.catch((error) =>
-              deny(
-                error.reason === "timeout"
-                  ? "The native Codex route check timed out for this workspace. Refresh Providers on this machine and try again."
-                  : "The native Codex route check failed for this workspace. Refresh Providers on this machine and try again.",
-              ),
+        !(yield* (
+          statusTimeout === undefined
+            ? route
+            : route.pipe(
+                Effect.timeoutOrElse({
+                  duration: statusTimeout,
+                  orElse: () => Effect.fail(new CodexNativeRouteCheckError({ reason: "timeout" })),
+                }),
+              )
+        ).pipe(
+          Effect.catch((error) =>
+            deny(
+              error.reason === "timeout"
+                ? "The native Codex route check timed out for this workspace. Refresh Providers on this machine and try again."
+                : "The native Codex route check failed for this workspace. Refresh Providers on this machine and try again.",
             ),
-          ))
+          ),
+        ))
       )
         return yield* deny(
           "The effective Codex route for this workspace is not verified as a native subscription. Configure custom endpoints as an explicit API instance.",
@@ -683,7 +774,7 @@ const make = Effect.gen(function* () {
         if (entry.driver === "claudeAgent" && limits) {
           const limit = claudeDenialLimit(limits, now, model);
           return yield* deny(
-            claudeDenialMessage(limit),
+            claudeDenialMessage(limit, native?.auth.email),
             limit.resetAt ? { resetAt: limit.resetAt } : {},
           );
         }

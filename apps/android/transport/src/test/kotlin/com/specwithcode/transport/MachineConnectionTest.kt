@@ -20,31 +20,37 @@ import kotlin.test.assertTrue
 class RetryPolicyTest {
     private val policy = RetryPolicy()
 
+    // The iPhone's ladder (MachineConnectionTests.backoffDelaysStayInRange and
+    // prolongedOutagesProbeAtMostEveryFourToFiveMinutes, same vectors). This replaces the old
+    // supervisor ladder (1 s base, upper-half jitter), which the iPhone does not use. The
+    // iPhone's `afterFailures: n` is `failureCount = n - 1` here.
     @Test
-    fun delaysFollowTheSupervisorLadder() {
-        // ceiling = min(300 s, 1 s * 2^(failures + 1)); delay in [ceiling / 2, ceiling].
-        assertEquals(1_000, policy.delayMillis(0, 0.0))
-        assertEquals(2_000, policy.delayMillis(0, 1.0))
-        assertEquals(2_000, policy.delayMillis(1, 0.0))
-        assertEquals(3_000, policy.delayMillis(1, 0.5))
-        assertEquals(16_000, policy.delayMillis(3, 0.999_999_9))
-        assertEquals(150_000, policy.delayMillis(8, 0.0))
-        assertEquals(300_000, policy.delayMillis(8, 1.0))
+    fun backoffDelaysStayInRange() {
+        val backoff = RetryPolicy(maxDelayMillis = 30_000)
+        assertEquals(500, backoff.delayMillis(0, 0.5))
+        assertEquals(500, backoff.delayMillis(0, 0.0))
+        assertEquals(1_000, backoff.delayMillis(1, 0.5))
+        assertEquals(2_000, backoff.delayMillis(2, 0.5))
+        assertEquals(30_000, backoff.delayMillis(19, 0.99))
+        assertEquals(24_000, backoff.delayMillis(19, 0.0))
+        val jittered = backoff.delayMillis(3, 0.9)
+        assertTrue(jittered > 4_000 && jittered <= 4_800, "$jittered")
+    }
+
+    @Test
+    fun prolongedOutagesProbeAtMostEveryFourToFiveMinutes() {
+        assertEquals(500, policy.delayMillis(0, 0.5))
+        assertEquals(240_000, policy.delayMillis(19, 0.0))
+        assertEquals(300_000, policy.delayMillis(19, 1.0))
         assertEquals(300_000, policy.delayMillis(1_000, 1.0))
-        for (failures in 0..40) {
-            repeat(20) {
-                val random = Math.random()
-                val ceiling = minOf(300_000.0, 1_000.0 * Math.pow(2.0, (failures + 1).coerceAtMost(30).toDouble()))
-                val delay = policy.delayMillis(failures, random)
-                assertTrue(delay >= ceiling / 2 - 1 && delay <= ceiling + 1, "failures=$failures delay=$delay")
-            }
-        }
+        assertEquals(10_000, policy.resetAfterMillis)
+        assertEquals(4_000, MachineConnection.Configuration().approvalRetryMillis)
     }
 
     @Test
     fun retryAfterIsTheFloor() {
         assertEquals(42_000, policy.delayMillis(0, 0.5, retryAfterMillis = 42_000))
-        assertEquals(1_500, policy.delayMillis(0, 0.5, retryAfterMillis = 100))
+        assertEquals(500, policy.delayMillis(0, 0.5, retryAfterMillis = 100))
     }
 }
 
@@ -211,8 +217,8 @@ class MachineConnectionTest {
         connection.setActive(true)
         withTimeout(10_000) { while (sleeps.size < 3) kotlinx.coroutines.delay(10) }
         connection.close()
-        // random = 0.5: 1.5 s, 3 s, 6 s.
-        assertEquals(listOf(1_500L, 3_000L, 6_000L), sleeps.take(3))
+        // random = 0.5: 0.5 s, 1 s, 2 s, as on the iPhone.
+        assertEquals(listOf(500L, 1_000L, 2_000L), sleeps.take(3))
     }
 
     @Test
@@ -249,11 +255,11 @@ class MachineConnectionTest {
         // Dropped at once: counts as a failure.
         peers.last().awaitOpen().socket.close(1000, null)
         withTimeout(10_000) { while (sleeps.isEmpty()) kotlinx.coroutines.delay(10) }
-        assertEquals(1_500L, sleeps.single())
+        assertEquals(500L, sleeps.single())
         withTimeout(10_000) { while (peers.size < 2) kotlinx.coroutines.delay(10) }
         connection.await(MachineConnection.State.CONNECTED)
-        // Lasted 31 s: the ladder resets and it reconnects without waiting.
-        clock.set(clock.get().plusSeconds(31))
+        // Lasted 11 s (the iPhone's stable connection is 10 s): the ladder resets and it reconnects without waiting.
+        clock.set(clock.get().plusSeconds(11))
         peers.last().awaitOpen().socket.close(1000, null)
         withTimeout(10_000) { while (peers.size < 3) kotlinx.coroutines.delay(10) }
         connection.await(MachineConnection.State.CONNECTED)

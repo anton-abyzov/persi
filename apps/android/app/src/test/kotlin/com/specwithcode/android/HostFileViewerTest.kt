@@ -95,7 +95,7 @@ class HostFileViewerTest {
             areas: [Mermaid, "Reports"]
             owners:
               - Ada
-              - 'Percy'
+              - 'Persi'
             verdict: ship once the PR Gate runs for real (undraft); no code fix required
             ---
 
@@ -109,7 +109,7 @@ class HostFileViewerTest {
         assertEquals("Review of PR 877, Suggestion clipboard fix", document.title)
         assertEquals(listOf("Thread title", "Saved at", "Head", "Areas", "Owners", "Verdict"), document.properties.map { it.label })
         assertEquals(Chips(listOf("Mermaid", "Reports")), document.properties[3].value)
-        assertEquals(Chips(listOf("Ada", "Percy")), document.properties[4].value)
+        assertEquals(Chips(listOf("Ada", "Persi")), document.properties[4].value)
         assertTrue(document.body.startsWith("# PR 877 review at `afa86003`"))
     }
 
@@ -535,10 +535,17 @@ class HostFileViewerTest {
         assertEquals("$meta<p>", HostPageRules.withPolicy("\uFEFF<p>", "a 'b'"))
     }
 
+    @Test fun jsonReadsAsOnThePhoneWithSortedKeysAndSlashesKept() {
+        val shown = readable("{\"b\":{\"z\":1,\"y\":[{\"d\":2,\"c\":3}]},\"a\":\"x/y\"}", "/x/data.json")
+        assertEquals("{\n  \"a\": \"x/y\",\n  \"b\": {\n    \"y\": [\n      {\n        \"c\": 3,\n        \"d\": 2\n      }\n    ],\n    \"z\": 1\n  }\n}", shown)
+        // A top-level scalar is a fragment the phone reads too.
+        assertEquals("\"x/y\"", readable("\"x/y\"", "/x/data.json"))
+    }
+
     @Test fun headerAndTextHelpers() {
         assertEquals("/Users/me/reports", folderOf("/Users/me/reports/a.md"))
         assertEquals("/a.md", folderOf("/a.md"))
-        assertEquals("{\n    \"a\": 1\n}", readable("{\"a\":1}", "/x/data.json"))
+        assertEquals("{\n  \"a\": 1\n}", readable("{\"a\":1}", "/x/data.json"))
         assertEquals("{not json", readable("{not json", "/x/data.json"))
         assertEquals("{\"a\":1}", readable("{\"a\":1}", "/x/data.txt"))
     }

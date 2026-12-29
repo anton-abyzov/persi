@@ -4,6 +4,7 @@ import { useAuth } from "@clerk/react";
 import type { ReactNode } from "react";
 
 import { ManagedRelayAuthProvider } from "../../cloud/managedAuth";
+import { AccountSignInFlows } from "./AccountSignInFlows";
 import { desktopClerkAppearance } from "./clerkAppearance";
 import { useConnectSignInNotice } from "./useConnectSignInNotice";
 
@@ -28,6 +29,7 @@ export default function ElectronManagedAuthShell({
     >
       <ConnectSignInNotice />
       <ManagedRelayAuthProvider>{children}</ManagedRelayAuthProvider>
+      <AccountSignInFlows />
     </ClerkProvider>
   );
 }

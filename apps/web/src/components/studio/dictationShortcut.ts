@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 import type { ResolvedKeybindingsConfig } from "@specweave-studio/contracts";
+import { matchesKeybindingShortcut } from "@specweave-studio/shared/keybindings";
 
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -168,6 +169,16 @@ export function useDictationShortcut({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
+      // The toggle can only resolve for a key one of its bindings has, so typed
+      // keys skip the ancestor and path walks below.
+      if (
+        !latest.current.keybindings.some(
+          (binding) =>
+            binding.command === "composer.dictation.toggle" &&
+            matchesKeybindingShortcut(event, binding.shortcut, navigator.platform),
+        )
+      )
+        return;
       if (event.target instanceof HTMLElement && event.target.closest("[data-keybinding-capture]"))
         return;
       // The palette, the model picker, a sheet or an embedded app owns the keys

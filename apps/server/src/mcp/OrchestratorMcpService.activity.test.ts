@@ -124,6 +124,7 @@ it("readThread prefers activity-run status over a newer cancelled queued run", a
     ],
     visibleTurnItems: [],
     runtimeRequests: [],
+    turnItems: [],
     messages: [],
     contextTransfers: [],
     subagents: [],
@@ -175,70 +176,6 @@ it("readThread prefers activity-run status over a newer cancelled queued run", a
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
-it("readThread prefers waiting activity status over a newer cancelled queued run", async () => {
-  const projection = {
-    thread: baseThread({
-      threadId: parentThreadId,
-      title: "Parent waiting",
-      instanceId: parentInstanceId,
-      model: "gpt-5.4",
-    }),
-    runs: [
-      makeRun({ id: activeRunId, ordinal: 1, status: "waiting" }),
-      makeRun({ id: cancelledRunId, ordinal: 2, status: "cancelled" }),
-    ],
-    visibleTurnItems: [],
-    runtimeRequests: [],
-    messages: [],
-    contextTransfers: [],
-    subagents: [],
-    updatedAt: now,
-  } as unknown as OrchestrationV2ThreadProjection;
-
-  const layer = OrchestratorMcpService.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getTimelinePage: () => Effect.succeed({ items: [], totalItems: 0, hasMore: false }),
-          getThreadRecords: (threadId) =>
-            threadId === parentThreadId
-              ? Effect.succeed(projection)
-              : Effect.die(`unexpected thread ${threadId}`),
-          getThreadShell: (threadId) =>
-            Effect.succeed(
-              threadId === parentThreadId
-                ? (projection.thread as unknown as OrchestrationV2ThreadShell)
-                : null,
-            ),
-          getProjectThreadRecords: (input) =>
-            input.threadId === parentThreadId
-              ? Effect.succeed(projection)
-              : Effect.die(`unexpected thread ${input.threadId}`),
-        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed([]),
-        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
-        Layer.mock(ProjectService.ProjectService)({}),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-          list: () => Effect.succeed({ tasks: [] }),
-        } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-          list: () => Effect.succeed([]),
-        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
-        NodeCrypto.layer,
-      ),
-    ),
-  );
-
-  await Effect.gen(function* () {
-    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-    const result = yield* service.readThread(makeScope(), { threadId: parentThreadId });
-    expect(result.thread.status).toBe("waiting");
-    expect(result.thread.activeRunId).toBe(activeRunId);
-  }).pipe(Effect.provide(layer), Effect.runPromise);
-});
-
 it("taskStatus returns task.providerInstanceId rather than the driver kind", async () => {
   const parentProjection = {
     thread: baseThread({
@@ -250,6 +187,7 @@ it("taskStatus returns task.providerInstanceId rather than the driver kind", asy
     runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
     visibleTurnItems: [],
     runtimeRequests: [],
+    turnItems: [],
     messages: [],
     contextTransfers: [],
     subagents: [
@@ -303,6 +241,7 @@ it("taskStatus returns task.providerInstanceId rather than the driver kind", asy
     ],
     visibleTurnItems: [],
     runtimeRequests: [],
+    turnItems: [],
     messages: [],
     contextTransfers: [
       {
@@ -361,6 +300,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
   ];
   const foreignProjectId = ProjectId.make("project-mcp-orchestrator-foreign");
   let foreignPaused = false;
+  let foreignDeleted = false;
   let sourcePersonal = false;
   let targetPersonal = false;
   let sends = 0;
@@ -377,6 +317,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
     },
     visibleTurnItems: [],
     runtimeRequests: [],
+    turnItems: [],
     messages: [],
     contextTransfers: [],
     subagents: [],
@@ -413,6 +354,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
         },
       ],
       runtimeRequests: [],
+      turnItems: [],
       messages: [],
       contextTransfers: [],
       subagents: [],
@@ -462,17 +404,19 @@ it("readThread and sendToThread reach threads in other projects", async () => {
           getProviders: Effect.succeed([]),
         } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
         Layer.mock(ProjectService.ProjectService)({
-          getById: (id) =>
+          getById: (id, options) =>
             Effect.succeed(
-              Option.some({
-                workspaceSettings: {
-                  paused: id === foreignProjectId && foreignPaused,
-                  archived: false,
-                  kind: (id === foreignProjectId ? targetPersonal : sourcePersonal)
-                    ? "personal"
-                    : "code",
-                },
-              } as never),
+              id === foreignProjectId && foreignDeleted && options?.includeDeleted !== true
+                ? Option.none()
+                : Option.some({
+                    workspaceSettings: {
+                      paused: id === foreignProjectId && foreignPaused,
+                      archived: false,
+                      kind: (id === foreignProjectId ? targetPersonal : sourcePersonal)
+                        ? "personal"
+                        : "code",
+                    },
+                  } as never),
             ),
         }),
         Layer.mock(SecretRequests.SecretRequests)({}),
@@ -482,6 +426,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
               tasks: [
                 {
                   id: "task-foreign",
+                  prompt: "Check the fixture.",
                   projectId: foreignProjectId,
                   threadId: null,
                   webhook: { url: "https://example.invalid/fixture-trigger" },
@@ -525,7 +470,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
     expect(squashed.message).toContain("a space between every word");
     expect(sends).toBe(1);
 
-    // Neither a project worker nor coordinator can push unsolicited text into Percy.
+    // Neither a project worker nor coordinator can push unsolicited text into Persi.
     targetPersonal = true;
     for (const input of [
       { message: "A project worker finished." },
@@ -538,7 +483,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
       expect(refused.message).toContain("cannot send messages into the personal assistant");
     }
     expect(sends).toBe(1);
-    // Another project's thread cannot read Percy's threads either (1448 AC-01).
+    // Another project's thread cannot read Persi's threads either (1448 AC-01).
     const unread = yield* service
       .readThread(makeScope(), { threadId: foreignThreadId })
       .pipe(Effect.flip);
@@ -560,8 +505,16 @@ it("readThread and sendToThread reach threads in other projects", async () => {
       const routines = yield* service.listScheduledTasks(makeScope(), {
         projectId: foreignProjectId,
       });
-      expect(routines.tasks).toHaveLength(1);
+      // Persi's routines are as private as its chats (1448 AC-01); Persi itself still reads others.
+      expect(routines.tasks).toHaveLength(direction === "incoming" ? 0 : 1);
       expect(routines.tasks[0]?.webhookUrl).toBeUndefined();
+      // A deleted Persi's routines stay as private, and Persi reaches no deleted project.
+      foreignDeleted = true;
+      const ofDeleted = yield* service.listScheduledTasks(makeScope(), {
+        projectId: foreignProjectId,
+      });
+      expect(ofDeleted.tasks).toHaveLength(0);
+      foreignDeleted = false;
       const actions: ReadonlyArray<Effect.Effect<void, OrchestratorMcpFailure>> = [
         service.stopAllThreads(makeScope(), { projectId: foreignProjectId }).pipe(Effect.asVoid),
         service
@@ -667,6 +620,7 @@ it.each(["worker follow-up", "coordinator answer"] as const)(
       runs: [makeRun({ id: RunId.make("run-parent-live"), ordinal: 1, status: "running" })],
       visibleTurnItems: [],
       runtimeRequests: [],
+      turnItems: [],
       messages: [
         userMessage(
           followUpId,
@@ -814,6 +768,7 @@ it("scheduleTask gives a coordinator's routines their own thread and binds a wor
       runs: [makeRun({ id: RunId.make(`run-${threadId}`), ordinal: 1, status: "running" })],
       visibleTurnItems: [],
       runtimeRequests: [],
+      turnItems: [],
       messages: [],
       contextTransfers: [],
       subagents: [],

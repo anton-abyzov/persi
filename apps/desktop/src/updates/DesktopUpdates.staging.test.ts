@@ -235,6 +235,43 @@ describe("DesktopUpdates Squirrel staging", () => {
     }),
   );
 
+  // Every download, the restage included, first checks the differential base (macDifferentialBase.ts).
+  it.effect.each([
+    { label: "keeps the base with differential downloads on", setting: undefined },
+    { label: "drops the base with macDifferentialUpdates off", setting: false },
+  ] as const)("a restage $label", ({ setting }) =>
+    Effect.gen(function* () {
+      const service = serviceOn("1.2.3");
+      const harness = makeHarness({
+        squirrel: true,
+        ...(setting === false ? { desktopSettings: { macDifferentialUpdates: false } } : {}),
+        checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+        downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" })),
+      });
+      harness.files.set(
+        "/missing/resources/app-update.yml",
+        "provider: github\nowner: anton-abyzov\nrepo: specwithcode-dev\nupdaterCacheDirName: studio-updater\n",
+      );
+      const cache = `${harness.homeDirectory}/Library/Caches/studio-updater`;
+      // The base of the running release, without a download pending.
+      harness.files.set(`${cache}/update.zip`, "zip");
+      harness.files.set(`${cache}/update-base.json`, JSON.stringify({ version: "1.2.3" }));
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* downloadWhileGateClosed(harness, service);
+          service.set("1.2.4");
+          yield* updates.refreshActivation;
+          yield* settle;
+          const result = yield* updates.installPrepared("1.2.4");
+          assert.isTrue(result.accepted);
+          assert.equal(harness.quits(), 1);
+          assert.equal(harness.disableDifferentialDownload(), setting === false);
+          assert.equal(harness.files.has(`${cache}/update.zip`), setting !== false);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+  );
+
   it.effect("an install with manual install preferences stages before quitting", () =>
     Effect.gen(function* () {
       const harness = makeHarness({
@@ -464,7 +501,7 @@ describe("DesktopUpdates Squirrel staging", () => {
           assert.isTrue(result.accepted);
           assert.isTrue(result.failed);
           assert.equal(result.state.errorContext, "install");
-          assert.equal(result.state.message, "SpecWithCode did not restart to install the update.");
+          assert.equal(result.state.message, "Persi did not restart to install the update.");
           assert.isFalse(yield* Ref.get(desktopState.quitting));
           assert.isFalse(yield* updates.isActionActive);
           yield* settle;

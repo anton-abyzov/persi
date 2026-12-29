@@ -168,35 +168,30 @@ describe("UsageScopeBar", () => {
     expect(host.textContent).toContain("Clear filters");
   });
 
-  it("names each registry agent with its logo, marks Off and hides unused Not installed", () => {
+  it("clears a machine-only selection without resetting the range", () => {
+    const clear = vi.fn();
+    const reset = vi.fn();
     act(() =>
       root.render(
         <UsageScopeBar
-          metric="machines"
+          metric="delivered"
           filters={NO_USAGE_FILTERS}
-          setFilters={() => {}}
-          driverOptions={OWNER_OPTIONS}
+          setFilters={reset}
+          onClearMachines={clear}
+          driverOptions={[]}
           projectOptions={[]}
           periodLabel={null}
           notes={[]}
         />,
       ),
     );
-    const rows = [...host.querySelectorAll("label")].map((label) => ({
-      text: label.textContent,
-      brand: label.querySelector("[data-provider-brand]")?.getAttribute("data-provider-brand"),
-    }));
-    expect(rows.slice(1)).toEqual([
-      { text: "Codex", brand: "openai" },
-      { text: "Claude Code", brand: "claude" },
-      { text: "Grok Build (Cursor account)Off", brand: "grok" },
-      { text: "Gemini CLI", brand: "gemini" },
-      { text: "GitHub Copilot", brand: "copilot" },
-      // No bundled brand and no registry icon: the neutral initials mark.
-      { text: "ZHZed Helper", brand: undefined },
-    ]);
-    expect(host.textContent).not.toContain("ACP Registry");
-    expect(host.textContent).not.toContain("Pi");
+    const button = [...host.querySelectorAll("button")].find(
+      (el) => el.textContent === "Clear filters",
+    );
+    expect(button).toBeDefined();
+    act(() => button!.click());
+    expect(clear).toHaveBeenCalledOnce();
+    expect(reset).toHaveBeenCalledWith(NO_USAGE_FILTERS);
   });
 
   it("offers the Project menu on Delivered", () => {

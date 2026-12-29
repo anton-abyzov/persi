@@ -45,6 +45,7 @@ import * as HeadlessChrome from "./headlessChrome.ts";
 import { inlineArtifactLibraries, SPECWITHCODE_ARTIFACT_LIBRARIES } from "./localArtifactLibs.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
+import * as ProcessOwners from "../resourceTelemetry/ProcessOwners.ts";
 
 const MIB = 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * MIB;
@@ -85,8 +86,8 @@ export class HtmlRenderLibraryError extends Schema.TaggedError<HtmlRenderLibrary
   override get message(): string {
     const known = SPECWITHCODE_ARTIFACT_LIBRARIES.map((name) => `specwithcode:${name}`).join(", ");
     return this.unknown.length > 0
-      ? `${this.unknown.map((name) => `specwithcode:${name}`).join(", ")} is not a SpecWithCode library. The libraries are ${known}.`
-      : `This SpecWithCode build does not carry ${this.unavailable.map((name) => `specwithcode:${name}`).join(", ")}; update SpecWithCode or load the library another way.`;
+      ? `${this.unknown.map((name) => `specwithcode:${name}`).join(", ")} is not a Persi library. The libraries are ${known}.`
+      : `This Persi build does not carry ${this.unavailable.map((name) => `specwithcode:${name}`).join(", ")}; update Persi or load the library another way.`;
   }
 }
 
@@ -136,7 +137,10 @@ export class HtmlRender extends Context.Service<
      */
     readonly readPageFile: (path: string) => Effect.Effect<string, HtmlRenderPageFileError>;
     /** The self-contained page that gets stored: local images inlined, theme bootstrap injected. */
-    readonly prepare: (html: string) => Effect.Effect<string, HtmlRenderPrepareError>;
+    readonly prepare: (
+      html: string,
+      projectImage?: ProjectImageReader,
+    ) => Effect.Effect<string, HtmlRenderPrepareError>;
     /**
      * Stores a prepared page as a thread attachment for clients to show inline,
      * measuring its height at each client width when the preview browser is
@@ -321,30 +325,42 @@ const afterDoctype = (text: string, from: number) => {
   return -1;
 };
 
+// Snapshot pages supply a confined reader for both the size probe and the bytes.
+// A refused project read must never fall back to the general host reader.
+export type ProjectImageReader = (
+  path: string,
+  probe: boolean,
+) => Effect.Effect<{ readonly size: number; readonly bytes: Uint8Array } | undefined>;
+
 /** Replaces every local image reference with a data URI; unreadable paths stay as written. */
 const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
   html: string,
   agentPathGuard: AgentPathGuard,
+  projectImage?: ProjectImageReader,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const references = findLocalImages(html);
   const files = yield* Effect.forEach(
     [...new Set(references.map((reference) => reference.path))],
     (path) =>
-      // A credential store never reaches the page, also through a link named *.png.
-      agentPathGuard.isProtected(filePathFor(path)).pipe(
-        Effect.flatMap((isProtected) =>
-          isProtected
-            ? Effect.succeed({ path, size: undefined })
-            : fileSystem.stat(filePathFor(path)).pipe(
-                Effect.map((info) => ({
-                  path,
-                  size: info.type === "File" ? Number(info.size) : undefined,
-                })),
-                Effect.orElseSucceed(() => ({ path, size: undefined })),
-              ),
-        ),
-      ),
+      projectImage
+        ? projectImage(filePathFor(path), true).pipe(
+            Effect.map((file) => ({ path, size: file?.size })),
+          )
+        : // A credential store never reaches the page, also through a link named *.png.
+          agentPathGuard.isProtected(filePathFor(path)).pipe(
+            Effect.flatMap((isProtected) =>
+              isProtected
+                ? Effect.succeed({ path, size: undefined })
+                : fileSystem.stat(filePathFor(path)).pipe(
+                    Effect.map((info) => ({
+                      path,
+                      size: info.type === "File" ? Number(info.size) : undefined,
+                    })),
+                    Effect.orElseSucceed(() => ({ path, size: undefined })),
+                  ),
+            ),
+          ),
     { concurrency: 8 },
   );
   const oversized = files.find((file) => file.size !== undefined && file.size > MAX_IMAGE_BYTES);
@@ -374,9 +390,13 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
     files.filter((file) => file.size !== undefined),
     (file) =>
       Effect.gen(function* () {
-        const read = yield* fileSystem
-          .stream(filePathFor(file.path), { bytesToRead: MAX_IMAGE_BYTES + 1 })
-          .pipe(Stream.mkUint8Array, Effect.option);
+        const read = yield* projectImage
+          ? projectImage(filePathFor(file.path), false).pipe(
+              Effect.map((image) => Option.fromNullishOr(image?.bytes)),
+            )
+          : fileSystem
+              .stream(filePathFor(file.path), { bytesToRead: MAX_IMAGE_BYTES + 1 })
+              .pipe(Stream.mkUint8Array, Effect.option);
         if (Option.isNone(read) || !isImageBytes(read.value)) return [];
         const bytes = read.value;
         if (bytes.byteLength > MAX_IMAGE_BYTES) {
@@ -480,8 +500,9 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  // Never installs the browser: html_render must not depend on it.
-  const measure = (html: string) =>
+  // Never installs the browser: html_render must not depend on it. `owner` is the thread the
+  // measuring browser counts toward on the machine resource leaderboard.
+  const measure = (html: string, owner: ProcessOwners.RegisteredProcessOwner) =>
     Effect.gen(function* () {
       const executable = yield* previewBrowser.installed;
       if (Option.isNone(executable)) return undefined;
@@ -492,7 +513,10 @@ const make = Effect.gen(function* () {
           html,
           widths: HTML_RENDER_MEASURE_WIDTHS,
           urlFragment: MEASURE_FRAGMENT,
-        }).pipe(Effect.provideContext(services)),
+        }).pipe(
+          Effect.provideService(ProcessOwners.CurrentProcessOwner, owner),
+          Effect.provideContext(services),
+        ),
       ).pipe(
         Effect.timeoutOrElse({
           duration: MEASURE_TIMEOUT,
@@ -515,8 +539,8 @@ const make = Effect.gen(function* () {
     );
 
   // The bootstrap goes in first so its head scan never runs over inlined image or library data.
-  const inline = (html: string) =>
-    inlineLocalImages(injectHtmlRenderBootstrap(html), agentPathGuard).pipe(
+  const inline = (html: string, projectImage?: ProjectImageReader) =>
+    inlineLocalImages(injectHtmlRenderBootstrap(html), agentPathGuard, projectImage).pipe(
       Effect.flatMap(
         (result: {
           readonly html: string;
@@ -586,7 +610,7 @@ const make = Effect.gen(function* () {
       if (!/\.html?$/i.test(real)) return yield* refuse("only .html and .htm files can be shown.");
       // A credential store never reaches the page, also through a link named *.html.
       if ((yield* agentPathGuard.isProtected(path)) || (yield* agentPathGuard.isProtected(real))) {
-        return yield* refuse("SpecWithCode keeps this path away from agents.");
+        return yield* refuse("Persi keeps this path away from agents.");
       }
       const checked = yield* Effect.tryPromise({
         try: () => NodeFS.promises.stat(real, { bigint: true }),
@@ -619,8 +643,11 @@ const make = Effect.gen(function* () {
     (effect) => Effect.scoped(effect),
   );
 
-  const prepare = Effect.fn("HtmlRender.prepare")(function* (html: string) {
-    const inlined = yield* inline(html);
+  const prepare = Effect.fn("HtmlRender.prepare")(function* (
+    html: string,
+    projectImage?: ProjectImageReader,
+  ) {
+    const inlined = yield* inline(html, projectImage);
     if (inlined.missing.length > 0) {
       return yield* new HtmlRenderImagesNotFoundError({ paths: inlined.missing });
     }
@@ -652,7 +679,16 @@ const make = Effect.gen(function* () {
     }
     const heights = yield* fileSystem.writeFileString(filePath, html).pipe(
       Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
-      Effect.andThen(stage ? Effect.succeed(undefined) : measure(html)),
+      Effect.andThen(
+        stage
+          ? Effect.succeed(undefined)
+          : measure(html, {
+              kind: "thread",
+              threadId: input.threadId,
+              role: "helper",
+              detail: "HTML render",
+            }),
+      ),
       // Only the returned reference lets thread deletion find the page, so a
       // publish that fails or is interrupted before returning removes it.
       Effect.onError(() => fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore)),

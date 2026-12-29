@@ -44,6 +44,11 @@ import {
  * byte-identical across an update. Written only when something changes.
  */
 const FILE_NAME = "work-grants.json";
+/**
+ * Empty file beside it, kept once the grants were saved or read here. With it, a
+ * missing grants file means lost limits, never a first start.
+ */
+const INITIALIZED_FILE_NAME = "work-grants.initialized";
 const ORIGIN_KEEP = Duration.days(90);
 const MAX_ORIGINS = 5_000;
 
@@ -70,6 +75,12 @@ export const WorkGrantPolicyRecord = Schema.Struct({
    * choice: they count while it stays `own`. The owner's own choice clears it.
    */
   routinesAutoGranted: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The owner let its agents message and stop threads this machine started
+   * itself. Absent in files written before it existed: off. Only ever set by
+   * the owner's own choice, and only counts for the owner's own machine.
+   */
+  messageThreads: Schema.optionalKey(Schema.Boolean),
   runtimeCap: Schema.NullOr(StudioFleetWorkerAccess),
   createdAt: Schema.String,
   updatedAt: Schema.String,
@@ -93,6 +104,7 @@ export const WorkGrantPolicyRecord = Schema.Struct({
 export type WorkGrantPolicyRecord = typeof WorkGrantPolicyRecord.Type;
 
 export const WorkOriginRecord = Schema.Struct({
+  singleHop: Schema.optionalKey(Schema.Literal(true)),
   threadId: Schema.String,
   coordinatorEnvironmentId: Schema.String,
   path: Schema.Array(Schema.String),
@@ -118,7 +130,7 @@ export class WorkGrantsError extends Schema.TaggedError<WorkGrantsError>()("Work
 }) {
   override get message(): string {
     return this.reason === "reapproval_required"
-      ? "Approve this device again in SpecWithCode."
+      ? "Approve this device again in Persi."
       : this.reason === "ended"
         ? "This machine's time limit here ended. Allow it again with a new time limit."
         : this.reason === "unknown_grant"
@@ -240,6 +252,14 @@ export const routinesAllowed = (
   kind: "own" | "team",
 ): boolean => record.routines === true && (record.routinesAutoGranted !== true || kind === "own");
 
+/**
+ * Whether a grant lets its coordinator message and stop this machine's own
+ * threads: only by the owner's choice, and never for another person's machine.
+ */
+export const messageThreadsAllowed = (
+  record: Pick<WorkGrantPolicyRecord, "legacy" | "messageThreads" | "owner">,
+): boolean => !record.legacy && record.owner === "self" && record.messageThreads === true;
+
 /** Whether the owner's time limit on `record` has passed at `now`. */
 export const grantEnded = (record: Pick<WorkGrantPolicyRecord, "endsAt">, now: number): boolean =>
   record.endsAt !== undefined && record.endsAt !== null && Date.parse(record.endsAt) <= now;
@@ -261,6 +281,7 @@ export const effectiveGrant = (
     return {
       ...unscopedGrant(EnvironmentId.make(record.coordinatorEnvironmentId)),
       legacy: true,
+      messageThreads: false,
       revoked,
       kind: grantKindOf({ ...record, owner: "self" }, managers),
     };
@@ -273,6 +294,7 @@ export const effectiveGrant = (
     hopLimit: workGrantHopLimit(record.owner),
     revoked,
     routines: routinesAllowed(record, kind),
+    messageThreads: messageThreadsAllowed(record),
     kind,
   };
 };
@@ -301,9 +323,10 @@ export const withOwnRoutines = (
     : record;
 
 /**
- * A coordinator that holds this machine's management pairing is a machine of
- * the same owner, even if an older join or a corrected policy left it marked
- * as "other". Normalize it to the owner's full, renewable grant.
+ * A coordinator that holds this machine's management pairing gets the owner's
+ * full, renewable grant, unless the owner marked it as someone else's. Only the
+ * owner's own choice writes "other", and a join line gives any machine that
+ * pairing, so holding it never overrules the mark or its limits (1296).
  */
 export const withOwnIdentity = (
   record: WorkGrantPolicyRecord,
@@ -311,17 +334,16 @@ export const withOwnIdentity = (
   now: string,
 ): WorkGrantPolicyRecord =>
   !record.legacy &&
+  record.owner === "self" &&
   managers.has(record.coordinatorEnvironmentId) &&
-  (record.owner !== "self" ||
-    record.projects.kind !== "all" ||
+  (record.projects.kind !== "all" ||
     record.accounts.kind !== "all" ||
     record.revokedAt !== null ||
-    record.endsAt !== undefined && record.endsAt !== null ||
+    (record.endsAt !== undefined && record.endsAt !== null) ||
     record.interruptAt !== null ||
     record.interruptedAt !== null)
     ? {
         ...record,
-        owner: "self",
         projects: { kind: "all" },
         accounts: { kind: "all" },
         revokedAt: null,
@@ -342,6 +364,7 @@ export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const filePath = path.join(config.stateDir, FILE_NAME);
+  const initializedPath = path.join(config.stateDir, INITIALIZED_FILE_NAME);
   const lock = yield* Semaphore.make(1);
   const storageError = (cause: unknown) => new WorkGrantsError({ reason: "storage", cause });
 
@@ -385,14 +408,51 @@ export const make = Effect.gen(function* () {
       yield* fileSystem.rename(temporary, filePath);
     }).pipe(Effect.mapError(storageError));
 
+  /** Grants were kept here since this start: a missing file is refused from now on. */
+  let initialized = false;
+  /** The same, noted on disk for the next start. */
+  let noted = false;
+  let warned = false;
+  /** Remembers that grants are kept here; a failed note is retried at the next read. */
+  const rememberInitialized = Effect.suspend(() => {
+    initialized = true;
+    if (noted) return Effect.void;
+    return fileSystem.exists(initializedPath).pipe(
+      Effect.flatMap((exists) =>
+        exists ? Effect.void : fileSystem.writeFileString(initializedPath, "", { mode: 0o600 }),
+      ),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          noted = true;
+        }),
+      ),
+      Effect.catch((error) => {
+        if (warned) return Effect.void;
+        warned = true;
+        return Effect.logWarning("Could not note that who may run work here is saved.", { error });
+      }),
+    );
+  });
+
+  /** Fails when grants were kept here before, so their file should be there. */
+  const refuseMissing = Effect.gen(function* () {
+    if (initialized || (yield* fileSystem.exists(initializedPath)))
+      return yield* storageError(new Error(`${filePath} is missing; its limits are unknown.`));
+  });
+
   /**
    * The first read after an update finds no file: every coordinator already
    * allowed here keeps working as before (legacy, unscoped). Grants made
-   * after that start scoped.
+   * after that start scoped. Once grants were kept here, a missing file is
+   * refused like a damaged one: rebuilding it would lift every limit in it.
    */
   const read: Effect.Effect<StoreFile, WorkGrantsError> = Effect.gen(function* () {
-    if (yield* fileSystem.exists(filePath))
-      return yield* decodeStoreFile(yield* fileSystem.readFileString(filePath));
+    if (yield* fileSystem.exists(filePath)) {
+      const saved = yield* decodeStoreFile(yield* fileSystem.readFileString(filePath));
+      yield* rememberInitialized;
+      return saved;
+    }
+    yield* refuseMissing;
     const now = isoOf(yield* Clock.currentTimeMillis);
     const existing = yield* liveCoordinators;
     const file: StoreFile = {
@@ -414,6 +474,7 @@ export const make = Effect.gen(function* () {
       origins: [],
     };
     yield* write(file);
+    yield* rememberInitialized;
     return file;
   }).pipe(Effect.mapError((cause) => (isWorkGrantsError(cause) ? cause : storageError(cause))));
 
@@ -590,6 +651,7 @@ export const make = Effect.gen(function* () {
               coordinatorEnvironmentId: EnvironmentId.make(found.coordinatorEnvironmentId),
               path: found.path.map((entry) => EnvironmentId.make(entry)),
               hops: found.hops,
+              ...(found.singleHop ? { singleHop: true } : {}),
             } satisfies WorkOrigin;
         }
         return undefined;
@@ -608,6 +670,7 @@ export const make = Effect.gen(function* () {
           coordinatorEnvironmentId: origin.coordinatorEnvironmentId,
           path: [...origin.path],
           hops: origin.hops,
+          ...(origin.singleHop ? { singleHop: true as const } : {}),
           recordedAt: isoOf(now),
         },
       ].slice(-MAX_ORIGINS);
@@ -635,14 +698,22 @@ export const make = Effect.gen(function* () {
         return upsertPolicy(file, input.coordinatorEnvironmentId, now, (record) => {
           // A legacy record holds the unscoped values, so editing it starts from them.
           const owner = input.owner ?? record.owner;
-          // Marking it another person's withdraws the sign-ins unless chosen in the same edit.
+          // Marking it another person's withdraws what came with being the owner's (all projects,
+          // sign-ins, routines), unless chosen in the same edit. Chosen projects stay chosen.
+          const givenAway = owner === "other" && record.owner !== "other";
           const accounts =
-            input.accounts ??
-            (owner === "other" && record.owner !== "other"
-              ? ({ kind: "none" } as const)
-              : record.accounts);
+            input.accounts ?? (givenAway ? ({ kind: "none" } as const) : record.accounts);
+          const projects =
+            input.projects ??
+            (givenAway && record.projects.kind === "all"
+              ? ({ kind: "linked" } as const)
+              : record.projects);
           // A legacy grant allowed routines, so leaving legacy keeps them unless turned off.
-          const routines = input.routines ?? (record.legacy || record.routines === true);
+          const routines =
+            input.routines ?? (!givenAway && (record.legacy || record.routines === true));
+          // Marking it another person's turns this off for good, not only while it is theirs.
+          const messageThreads =
+            owner === "self" && (input.messageThreads ?? record.messageThreads === true);
           // The owner's own choice replaces the one-time upgrade.
           const { routinesAutoGranted, ...kept } = record;
           // A duration starts a fresh period from now, and allows a stopped or ended grant again.
@@ -667,10 +738,11 @@ export const make = Effect.gen(function* () {
             ...(input.routines === undefined || record.routinesSettledAt !== undefined
               ? {}
               : { routinesSettledAt: isoOf(now) }),
-            projects: input.projects ?? record.projects,
+            projects,
             accounts,
             owner,
             routines,
+            messageThreads,
             legacy: false,
             ...period,
             updatedAt: isoOf(now),
@@ -851,7 +923,10 @@ export const make = Effect.gen(function* () {
       lock.withPermit(
         Effect.gen(function* () {
           // No file yet: nothing is kept, and the first-read migration is not this read's to run.
-          if (!(yield* fileSystem.exists(filePath))) return undefined;
+          if (!(yield* fileSystem.exists(filePath))) {
+            yield* refuseMissing;
+            return undefined;
+          }
           const file = yield* decodeStoreFile(yield* fileSystem.readFileString(filePath));
           return file.policies.find(
             (policy) => policy.coordinatorEnvironmentId === coordinatorEnvironmentId,

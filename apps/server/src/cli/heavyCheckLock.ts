@@ -13,6 +13,10 @@
  * `heavy-checks.queue`; only the oldest live ticket tries to take the lock,
  * so a late caller never jumps ahead.
  *
+ * A named lane (`--lane render`) is a second gate with its own lock and
+ * queue, `heavy-checks.<lane>.lock`. Renders and engine builds queue there,
+ * one at a time, without making a test suite wait behind a 40-minute render.
+ *
  * A holder is dead when neither its own process nor the command it started
  * is running. A PID alone is not proof: it may have been reused, so the
  * process start time recorded with it must still match. A dead holder's lock
@@ -30,6 +34,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { redactArgv, redactCommandText } from "./redactArgv.ts";
+
 /** Set for the command a gate runs, so a nested `checks run` runs directly. */
 export const HEAVY_CHECK_LOCK_ID_ENV = "STUDIO_HEAVY_CHECKS_LOCK_ID";
 /** Overrides the folder that holds the lock and the queue. */
@@ -41,36 +47,76 @@ const THREAD_ID_ENV = "SPECWEAVE_STUDIO_THREAD_ID";
 export const HEAVY_CHECK_EXIT_WAIT_TIMEOUT = 75;
 /** The command could not be started. */
 export const HEAVY_CHECK_EXIT_NOT_STARTED = 127;
+/** The checkout did not match the expected commit. The command did not run. */
+export const HEAVY_CHECK_EXIT_REF_MISMATCH = 3;
 
 export const HEAVY_CHECK_POLL_MS = 250;
 export const HEAVY_CHECK_PROGRESS_MS = 30_000;
 /** A takeover mutex older than this was left by a crash and is removed. */
 const TAKEOVER_MUTEX_STALE_MS = 10_000;
 
+/** The lane of lint, typecheck and test suites, and of the verification copy. */
+export const HEAVY_CHECK_DEFAULT_LANE = "checks";
+/** One line per gated run, for measuring waits; see docs/operations/heavy-checks.md. */
+export const HEAVY_CHECK_RUN_LOG = "heavy-checks.runs.ndjson";
+const RUN_LOG_MAX_BYTES = 5 * 1024 * 1024;
+const LANE_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+
 export interface HeavyCheckPaths {
   readonly dir: string;
+  readonly lane: string;
   readonly lockFile: string;
   readonly queueDir: string;
 }
 
-export function heavyCheckPaths(dir: string): HeavyCheckPaths {
+/** A lane name is part of two file names, so it stays lowercase letters, digits and dashes. */
+export function isHeavyCheckLane(lane: string): boolean {
+  return LANE_PATTERN.test(lane);
+}
+
+/**
+ * Each lane has its own lock and queue: one command at a time per lane, and a
+ * lane never waits for another. The default lane keeps the file names that
+ * older builds on the same machine use.
+ */
+export function heavyCheckPaths(dir: string, lane = HEAVY_CHECK_DEFAULT_LANE): HeavyCheckPaths {
+  if (!isHeavyCheckLane(lane)) throw new Error(`not a heavy-check lane name: ${lane}`);
+  const stem = lane === HEAVY_CHECK_DEFAULT_LANE ? "heavy-checks" : `heavy-checks.${lane}`;
   return {
     dir,
-    lockFile: NodePath.join(dir, "heavy-checks.lock"),
-    queueDir: NodePath.join(dir, "heavy-checks.queue"),
+    lane,
+    lockFile: NodePath.join(dir, `${stem}.lock`),
+    queueDir: NodePath.join(dir, `${stem}.queue`),
   };
+}
+
+/** Lanes with a lock or a queue folder in `dir`, the default lane first. */
+export function listHeavyCheckLanes(dir: string): ReadonlyArray<string> {
+  let names: Array<string>;
+  try {
+    names = NodeFS.readdirSync(dir);
+  } catch {
+    names = [];
+  }
+  const lanes = new Set<string>();
+  for (const name of names) {
+    const lane = /^heavy-checks\.([a-z][a-z0-9-]{0,31})\.(?:lock|queue)$/.exec(name)?.[1];
+    if (lane !== undefined && lane !== HEAVY_CHECK_DEFAULT_LANE) lanes.add(lane);
+  }
+  return [HEAVY_CHECK_DEFAULT_LANE, ...[...lanes].sort()];
 }
 
 export interface HeavyCheckRecord {
   /** Unique per acquisition; also what a nested call compares. */
   readonly id: string;
   readonly pid: number;
-  /** `ps -o lstart=` of `pid`, or null where it cannot be read. */
+  /** OS process start time, or null where it cannot be read. */
   readonly startedAt: string | null;
   /** The command the holder started, once it runs. */
   readonly childPid?: number;
   readonly childStartedAt?: string | null;
   readonly host: string;
+  readonly machineIdentity?: string;
   readonly label: string | null;
   readonly command: ReadonlyArray<string>;
   readonly cwd: string;
@@ -84,6 +130,7 @@ export interface HeavyCheckTicket {
   readonly pid: number;
   readonly startedAt: string | null;
   readonly host: string;
+  readonly machineIdentity?: string;
   readonly label: string | null;
   readonly cwd: string;
   readonly threadId: string | null;
@@ -94,13 +141,32 @@ export interface HeavyCheckTicket {
 export interface ProcessProbe {
   readonly isRunning: (pid: number) => boolean;
   readonly startTimeOf: (pid: number) => string | null;
+  readonly machineIdentity?: () => string | undefined;
 }
 
-/** When `pid` started, as `ps` prints it; null when unknown (no such process, no `ps`, Windows). */
+/** When `pid` started, compared with another observation from the same OS. */
 export function processStartTime(pid: number): string | null {
-  // oxlint-disable-next-line studio/no-global-process-runtime -- plain Node shared with child processes; no Effect runtime.
-  if (process.platform === "win32" || !Number.isInteger(pid) || pid <= 0) return null;
+  if (!Number.isInteger(pid) || pid <= 0) return null;
   try {
+    // oxlint-disable-next-line studio/no-global-process-runtime -- plain Node shared with child processes; no Effect runtime.
+    if (process.platform === "win32") {
+      const ticks = NodeChildProcess.execFileSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`,
+        ],
+        {
+          encoding: "utf8",
+          timeout: 3_000,
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      ).trim();
+      return /^\d+$/.test(ticks) ? ticks : null;
+    }
     const out = NodeChildProcess.execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
       encoding: "utf8",
       env: { ...process.env, LC_ALL: "C", LANG: "C" },
@@ -111,6 +177,53 @@ export function processStartTime(pid: number): string | null {
   } catch {
     return null;
   }
+}
+
+let cachedMachineIdentity: string | null | undefined;
+
+/** A lock records only a hash. Legacy locks still use the hostname. */
+function machineIdentity(): string | undefined {
+  if (cachedMachineIdentity !== undefined) return cachedMachineIdentity ?? undefined;
+  cachedMachineIdentity = null;
+  const commandOptions: NodeChildProcess.ExecFileSyncOptionsWithStringEncoding = {
+    encoding: "utf8",
+    timeout: 3_000,
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "ignore"],
+  };
+  let raw: string | undefined;
+  try {
+    // oxlint-disable-next-line studio/no-global-process-runtime -- plain Node shared with child processes; no Effect runtime.
+    switch (process.platform) {
+      case "darwin":
+        raw = NodeChildProcess.execFileSync(
+          "/usr/sbin/ioreg",
+          ["-rd1", "-c", "IOPlatformExpertDevice"],
+          commandOptions,
+        ).match(/"IOPlatformUUID"\s*=\s*"([a-f0-9-]+)"/i)?.[1];
+        break;
+      case "linux":
+        // Container images can share an ID across machines.
+        if (!NodeFS.existsSync("/.dockerenv") && !NodeFS.existsSync("/run/.containerenv"))
+          raw = NodeFS.readFileSync("/etc/machine-id", "utf8").trim();
+        break;
+      case "win32":
+        raw = NodeChildProcess.execFileSync(
+          "reg.exe",
+          ["query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid", "/reg:64"],
+          commandOptions,
+        ).match(/MachineGuid\s+REG_SZ\s+([a-f0-9-]+)/i)?.[1];
+        break;
+    }
+  } catch {
+    return undefined;
+  }
+  const normalized = raw?.replaceAll("-", "").toLowerCase();
+  if (normalized !== undefined && /^[a-f0-9]{32}$/.test(normalized))
+    cachedMachineIdentity = NodeCrypto.createHash("sha256")
+      .update(`specwithcode heavy check gate\n${normalized}`)
+      .digest("hex");
+  return cachedMachineIdentity ?? undefined;
 }
 
 function pidRunning(pid: number): boolean {
@@ -127,6 +240,7 @@ function pidRunning(pid: number): boolean {
 export const systemProcessProbe: ProcessProbe = {
   isRunning: pidRunning,
   startTimeOf: processStartTime,
+  machineIdentity,
 };
 
 /** `pid` runs and is still the process that started at `startedAt`. Unknown times count as the same. */
@@ -140,11 +254,15 @@ function sameProcessRuns(pid: number, startedAt: string | null, probe: ProcessPr
 /** Whether the process a record or ticket names, or the command it started, still runs. */
 export function holderAlive(
   record: Pick<HeavyCheckRecord, "pid" | "startedAt" | "host"> &
-    Partial<Pick<HeavyCheckRecord, "childPid" | "childStartedAt">>,
+    Partial<Pick<HeavyCheckRecord, "childPid" | "childStartedAt" | "machineIdentity">>,
   probe: ProcessProbe = systemProcessProbe,
 ): boolean {
-  // Another machine sharing this folder: its PIDs mean nothing here, so never take over.
-  if (record.host !== NodeOS.hostname()) return true;
+  // A foreign lock can live in a shared folder. Only interpret PIDs from this machine.
+  const sameMachine =
+    record.machineIdentity === undefined
+      ? record.host === NodeOS.hostname()
+      : record.machineIdentity === (probe.machineIdentity ?? machineIdentity)();
+  if (!sameMachine) return true;
   if (sameProcessRuns(record.pid, record.startedAt, probe)) return true;
   return (
     record.childPid !== undefined &&
@@ -160,14 +278,23 @@ function readText(path: string): string | null {
   }
 }
 
+/**
+ * A record read back, its command redacted again: one written before
+ * redaction existed (or by an older build) never reaches `checks status`.
+ */
 function parseRecord(raw: string): HeavyCheckRecord | null {
   try {
     const value = JSON.parse(raw) as Partial<HeavyCheckRecord>;
-    return typeof value.id === "string" &&
-      typeof value.pid === "number" &&
-      typeof value.host === "string"
-      ? (value as HeavyCheckRecord)
-      : null;
+    if (
+      typeof value.id !== "string" ||
+      typeof value.pid !== "number" ||
+      typeof value.host !== "string"
+    )
+      return null;
+    const command = Array.isArray(value.command)
+      ? value.command.filter((arg): arg is string => typeof arg === "string")
+      : [];
+    return { ...(value as HeavyCheckRecord), command: redactArgv(command) };
   } catch {
     return null;
   }
@@ -292,8 +419,12 @@ export interface AcquireOptions {
 }
 
 export type AcquireResult =
-  | { readonly status: "acquired"; readonly record: HeavyCheckRecord }
-  | { readonly status: "timeout"; readonly holder: HeavyCheckRecord | null };
+  | { readonly status: "acquired"; readonly record: HeavyCheckRecord; readonly waitedMs: number }
+  | {
+      readonly status: "timeout";
+      readonly holder: HeavyCheckRecord | null;
+      readonly waitedMs: number;
+    };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -302,7 +433,8 @@ export async function acquireHeavyCheckLock(options: AcquireOptions): Promise<Ac
   const { paths } = options;
   const probe = options.probe ?? systemProcessProbe;
   const env = options.env ?? process.env;
-  const pollMs = options.pollMs ?? HEAVY_CHECK_POLL_MS;
+  // oxlint-disable-next-line studio/no-global-process-runtime -- plain Node shared with child processes; no Effect runtime.
+  const pollMs = options.pollMs ?? (process.platform === "win32" ? 1_000 : HEAVY_CHECK_POLL_MS);
   const progressMs = options.progressMs ?? HEAVY_CHECK_PROGRESS_MS;
   NodeFS.mkdirSync(paths.queueDir, { recursive: true });
 
@@ -311,6 +443,7 @@ export async function acquireHeavyCheckLock(options: AcquireOptions): Promise<Ac
   const label = options.label ?? null;
   const threadId = env[THREAD_ID_ENV]?.trim() || null;
   const host = NodeOS.hostname();
+  const identity = machineIdentity();
   const began = Date.now();
 
   // Sorts by arrival time, then PID; the random tail keeps names unique.
@@ -322,6 +455,7 @@ export async function acquireHeavyCheckLock(options: AcquireOptions): Promise<Ac
       pid: process.pid,
       startedAt,
       host,
+      machineIdentity: identity,
       label,
       cwd,
       threadId,
@@ -340,14 +474,15 @@ export async function acquireHeavyCheckLock(options: AcquireOptions): Promise<Ac
           pid: process.pid,
           startedAt,
           host,
+          ...(identity === undefined ? {} : { machineIdentity: identity }),
           label,
-          command: options.command,
+          command: redactArgv(options.command),
           cwd,
           threadId,
           acquiredAt: new Date().toISOString(),
         };
         if (createExclusive(paths.lockFile, JSON.stringify(record)))
-          return { status: "acquired", record };
+          return { status: "acquired", record, waitedMs: Date.now() - began };
         const seen = readText(paths.lockFile);
         if (seen !== null) {
           const held = parseRecord(seen);
@@ -361,7 +496,7 @@ export async function acquireHeavyCheckLock(options: AcquireOptions): Promise<Ac
       const now = Date.now();
       const waitedMs = now - began;
       if (options.waitTimeoutMs !== undefined && waitedMs >= options.waitTimeoutMs)
-        return { status: "timeout", holder: readHolder(paths) };
+        return { status: "timeout", holder: readHolder(paths), waitedMs };
       if (lastReport === null || now - lastReport >= progressMs) {
         options.onWait?.({
           holder: readHolder(paths),
@@ -397,13 +532,15 @@ export function tryAcquireHeavyCheckLock(
   const { paths } = options;
   NodeFS.mkdirSync(paths.queueDir, { recursive: true });
   if (!options.skipQueuePrune && readQueue(paths, options.probe).length > 0) return null;
+  const identity = machineIdentity();
   const record: HeavyCheckRecord = {
     id: NodeCrypto.randomUUID(),
     pid: process.pid,
     startedAt: processStartTime(process.pid),
     host: NodeOS.hostname(),
+    ...(identity === undefined ? {} : { machineIdentity: identity }),
     label: options.label ?? null,
-    command: options.command,
+    command: redactArgv(options.command),
     cwd: options.cwd ?? process.cwd(),
     threadId: (options.env ?? process.env)[THREAD_ID_ENV]?.trim() || null,
     acquiredAt: new Date().toISOString(),
@@ -420,11 +557,94 @@ export function insideHeavyCheckGate(
   return outer !== undefined && outer.length > 0 && readHolder(paths)?.id === outer;
 }
 
+/**
+ * The caller runs inside a command that holds some lane. It then runs
+ * directly whatever lane it asks for: waiting for a second lane while holding
+ * the first is how two callers would block each other for good.
+ */
+export function insideAnyHeavyCheckLane(
+  dir: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const outer = env[HEAVY_CHECK_LOCK_ID_ENV];
+  if (outer === undefined || outer.length === 0) return false;
+  return listHeavyCheckLanes(dir).some(
+    (lane) => readHolder(heavyCheckPaths(dir, lane))?.id === outer,
+  );
+}
+
+export interface HeavyCheckRunLine {
+  readonly lane: string;
+  readonly label: string | null;
+  readonly command: string;
+  readonly cwd: string;
+  readonly threadId: string | null;
+  /** ISO time the caller asked for the gate. */
+  readonly queuedAt: string;
+  readonly waitMs: number;
+  /** Null when the command did not run (the wait timed out). */
+  readonly runMs: number | null;
+  readonly exitCode: number;
+  readonly timedOut: boolean;
+}
+
+const logSize = (file: string): number => {
+  try {
+    return NodeFS.statSync(file).size;
+  } catch {
+    return 0;
+  }
+};
+
+/**
+ * Moves a full log to `.1`. Lanes finish at the same time, so the size is
+ * read again under a `mkdir` mutex: a second caller would otherwise move the
+ * new one-line log over the history the first just kept.
+ */
+function rotateRunLog(file: string): void {
+  if (logSize(file) <= RUN_LOG_MAX_BYTES) return;
+  const mutex = `${file}.rotate`;
+  try {
+    NodeFS.mkdirSync(mutex);
+  } catch {
+    try {
+      if (Date.now() - NodeFS.statSync(mutex).mtimeMs > TAKEOVER_MUTEX_STALE_MS)
+        NodeFS.rmdirSync(mutex);
+    } catch {
+      // Gone already: the next run rotates.
+    }
+    return;
+  }
+  try {
+    if (logSize(file) > RUN_LOG_MAX_BYTES) NodeFS.renameSync(file, `${file}.1`);
+  } catch {
+    // The old log cannot be replaced (held open on Windows): keep appending to this one.
+  } finally {
+    try {
+      NodeFS.rmdirSync(mutex);
+    } catch {
+      // Removed as stale by another caller.
+    }
+  }
+}
+
+/** Appends one run to the timing log. Never throws: the log must not change a run's outcome. */
+export function appendHeavyCheckRunLine(dir: string, line: HeavyCheckRunLine): void {
+  try {
+    const file = NodePath.join(dir, HEAVY_CHECK_RUN_LOG);
+    rotateRunLog(file);
+    NodeFS.appendFileSync(file, `${JSON.stringify(line)}\n`);
+  } catch {
+    // A full disk or a read-only folder: the run itself already finished.
+  }
+}
+
 const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
 
 /** `label (command) in cwd, thread X, PID n, since <time>` for one holder. */
 export function describeHolder(record: HeavyCheckRecord, now = Date.now()): string {
-  const command = record.command.join(" ");
+  // Redacted again: a record written before redaction existed may still hold a secret.
+  const command = redactArgv(record.command).join(" ");
   const shown = command.length > 120 ? `${command.slice(0, 117)}...` : command;
   const held = now - Date.parse(record.acquiredAt);
   return [
@@ -433,6 +653,7 @@ export function describeHolder(record: HeavyCheckRecord, now = Date.now()): stri
     ...(record.threadId === null ? [] : [`thread ${record.threadId}`]),
     `PID ${record.pid}`,
     `since ${record.acquiredAt}${Number.isFinite(held) ? ` (${seconds(held)} ago)` : ""}`,
+    ...(record.startedAt === null ? ["process start time unavailable"] : []),
   ].join(", ");
 }
 
@@ -449,6 +670,7 @@ export interface RunOptions extends Omit<AcquireOptions, "onWait"> {
   /** Where waiting and failure lines go. */
   readonly log?: (line: string) => void;
   readonly stdio?: NodeChildProcess.StdioOptions;
+  readonly expectedRef?: string;
   /** Runs right before spawning the command, once the gate is held. */
   readonly beforeSpawn?: () => void;
   /** Runs right after the command exits, while the gate is still held. */
@@ -461,16 +683,34 @@ export interface RunResult {
   /** Ran directly because the caller was already inside the gate. */
   readonly nested: boolean;
   readonly timedOut: boolean;
+  /** Time spent waiting for the lane; 0 for a nested call. */
+  readonly waitedMs: number;
 }
 
 const FORWARDED_SIGNALS: ReadonlyArray<NodeJS.Signals> = ["SIGINT", "SIGTERM", "SIGHUP"];
 
-function spawnAndWait(
+async function spawnAndWait(
   options: RunOptions,
   env: NodeJS.ProcessEnv,
   onSpawn: (child: NodeChildProcess.ChildProcess) => void,
 ): Promise<Pick<RunResult, "exitCode" | "signal">> {
-  return new Promise((resolve) => {
+  if (options.expectedRef !== undefined) {
+    const head = NodeChildProcess.spawnSync("git", ["rev-parse", "--verify", "HEAD"], {
+      cwd: options.cwd ?? process.cwd(),
+      env,
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    const actual = head.status === 0 ? head.stdout.trim() : undefined;
+    if (actual !== options.expectedRef) {
+      options.log?.(
+        `checks: expected commit ${options.expectedRef}, found ${actual ?? "no readable HEAD"}. The command did not run.`,
+      );
+      return { exitCode: HEAVY_CHECK_EXIT_REF_MISMATCH, signal: null };
+    }
+  }
+  options.beforeSpawn?.();
+  const result = await new Promise<Pick<RunResult, "exitCode" | "signal">>((resolve) => {
     const [file, ...args] = options.command;
     const child = NodeChildProcess.spawn(file!, args, {
       cwd: options.cwd ?? process.cwd(),
@@ -487,7 +727,10 @@ function spawnAndWait(
     };
     child.once("spawn", () => onSpawn(child));
     child.once("error", (cause) => {
-      options.log?.(`checks: cannot start ${file}: ${cause.message}`);
+      // The program name and Node's message both repeat the raw argv[0].
+      const shown = redactArgv([file!])[0]!;
+      const message = redactCommandText(cause.message.split(file!).join(shown));
+      options.log?.(`checks: cannot start ${shown}: ${message}`);
       done({ exitCode: HEAVY_CHECK_EXIT_NOT_STARTED, signal: null });
     });
     child.once("exit", (code, signal) => {
@@ -497,6 +740,8 @@ function spawnAndWait(
       });
     });
   });
+  options.afterExit?.(result);
+  return result;
 }
 
 /**
@@ -510,13 +755,31 @@ export async function runUnderHeavyCheckGate(options: RunOptions): Promise<RunRe
   const { paths } = options;
   if (options.command.length === 0) throw new Error("checks run needs a command after --");
 
-  if (insideHeavyCheckGate(paths, env)) {
-    options.beforeSpawn?.();
+  if (insideAnyHeavyCheckLane(paths.dir, env)) {
     const result = await spawnAndWait(options, env, () => {});
-    options.afterExit?.(result);
-    return { ...result, nested: true, timedOut: false };
+    return { ...result, nested: true, timedOut: false, waitedMs: 0 };
   }
 
+  const queuedAt = Date.now();
+  const logRun = (waitMs: number, runMs: number | null, exitCode: number, timedOut: boolean) => {
+    const command = redactArgv(options.command).join(" ");
+    appendHeavyCheckRunLine(paths.dir, {
+      lane: paths.lane,
+      // A label is free text and may quote a command, so it is redacted like one.
+      label:
+        options.label === null || options.label === undefined
+          ? null
+          : redactCommandText(options.label),
+      command: command.length > 200 ? `${command.slice(0, 197)}...` : command,
+      cwd: options.cwd ?? process.cwd(),
+      threadId: env[THREAD_ID_ENV]?.trim() || null,
+      queuedAt: new Date(queuedAt).toISOString(),
+      waitMs,
+      runMs,
+      exitCode,
+      timedOut,
+    });
+  };
   const acquired = await acquireHeavyCheckLock({
     ...options,
     onWait: (report) => options.log?.(waitLine(report)),
@@ -527,11 +790,13 @@ export async function runUnderHeavyCheckGate(options: RunOptions): Promise<RunRe
         acquired.holder === null ? "another caller" : describeHolder(acquired.holder)
       }. The command did not run.`,
     );
+    logRun(acquired.waitedMs, null, HEAVY_CHECK_EXIT_WAIT_TIMEOUT, true);
     return {
       exitCode: HEAVY_CHECK_EXIT_WAIT_TIMEOUT,
       signal: null,
       nested: false,
       timedOut: true,
+      waitedMs: acquired.waitedMs,
     };
   }
 
@@ -542,8 +807,8 @@ export async function runUnderHeavyCheckGate(options: RunOptions): Promise<RunRe
     if (!childRunning) releaseHeavyCheckLock(paths, record.id);
   };
   process.on("exit", onExit);
+  const ranFrom = Date.now();
   try {
-    options.beforeSpawn?.();
     const result = await spawnAndWait(
       options,
       { ...env, [HEAVY_CHECK_LOCK_ID_ENV]: record.id },
@@ -560,8 +825,8 @@ export async function runUnderHeavyCheckGate(options: RunOptions): Promise<RunRe
         });
       },
     );
-    options.afterExit?.(result);
-    return { ...result, nested: false, timedOut: false };
+    logRun(acquired.waitedMs, Date.now() - ranFrom, result.exitCode, false);
+    return { ...result, nested: false, timedOut: false, waitedMs: acquired.waitedMs };
   } finally {
     childRunning = false;
     releaseHeavyCheckLock(paths, record.id);

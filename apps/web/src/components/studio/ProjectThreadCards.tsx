@@ -3,10 +3,12 @@
  * and a card under the message that started one. Both open the thread in the
  * project's right panel; a card also offers the next step its state calls for.
  */
+import { threadRuntimeIsActive } from "@specweave-studio/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 
+import { loadPressedThread } from "../../state/pressedThread";
 import {
   threadCardActions,
   threadCardPullRequest,
@@ -106,7 +108,7 @@ export function ProjectThreadCard({
     git,
     pullRequest,
     canChange,
-    working: status.tone === "working",
+    working: status.tone === "working" || threadRuntimeIsActive(thread.runtime),
     resolveRequestedFor,
   });
   const title = thread.title.trim() || "Untitled thread";
@@ -132,6 +134,7 @@ export function ProjectThreadCard({
         type="button"
         className="sws-thread-card-head"
         aria-label={`Open thread ${title}, ${status.label}`}
+        onPointerDown={(event) => loadPressedThread(event, thread.environmentId, thread.id)}
         onClick={onOpen}
       >
         <span className="sws-dot" data-tone={status.tone} aria-hidden />

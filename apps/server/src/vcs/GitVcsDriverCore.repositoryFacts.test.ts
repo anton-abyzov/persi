@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -82,6 +82,91 @@ it.layer(layerTest)("GitVcsDriver repository facts", (it) => {
           again.calls.filter((call) => /(^| )remote$|symbolic-ref refs\/remotes\//.test(call)),
           [],
         );
+      }),
+  );
+
+  it.effect.skipIf(!canCountGitProcesses)(
+    "keeps a repository's settings for all its worktrees until a config file changes",
+    () =>
+      Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const { cwd, remote } = yield* initRepoWithOrigin;
+        const worktree = `${yield* makeTmpDir("git-vcs-driver-facts-worktree-")}/linked`;
+        yield* git(cwd, ["worktree", "add", "-b", "feature/linked", worktree]);
+        // The files have real timestamps, and one from the last seconds is not trusted.
+        yield* TestClock.setTime(Date.parse("2100-01-01T00:00:00.000Z"));
+        assert.strictEqual(yield* driver.readConfigValue(cwd, "remote.origin.url"), remote);
+
+        const again = yield* countingGitProcesses(
+          Effect.all([
+            driver.readConfigValue(cwd, "branch.main.merge"),
+            driver.readConfigValue(worktree, "remote.origin.url"),
+            driver.readConfigValue(worktree, "Branch.main.Remote"),
+          ]),
+        );
+        assert.deepStrictEqual(again, { value: ["refs/heads/main", remote, "origin"], calls: [] });
+
+        // Git refuses a worktree without a readable HEAD, so its repository's settings do not count.
+        const gitDir = `${cwd}/.git/worktrees/linked`;
+        const fileSystem = yield* FileSystem.FileSystem;
+        for (const [file, broken] of [
+          [`${gitDir}/HEAD`, ""],
+          [`${gitDir}/HEAD`, "broken\n"],
+          [`${gitDir}/HEAD`, "ref:\vrefs/heads/main\n"],
+          [`${gitDir}/commondir`, "../.. \n"],
+          [`${worktree}/.git`, `gitdir: ${gitDir} \n`],
+        ] as const) {
+          const intact = yield* fileSystem.readFileString(file);
+          yield* fileSystem.writeFileString(file, broken);
+          assert.strictEqual(yield* driver.readConfigValue(worktree, "remote.origin.url"), null);
+          yield* fileSystem.writeFileString(file, intact);
+        }
+        const elsewhere = `${yield* makeTmpDir()}/HEAD`;
+        yield* fileSystem.rename(`${gitDir}/HEAD`, elsewhere);
+        yield* fileSystem.symlink(elsewhere, `${gitDir}/HEAD`);
+        assert.strictEqual(yield* driver.readConfigValue(worktree, "remote.origin.url"), null);
+        yield* fileSystem.remove(`${gitDir}/HEAD`);
+        yield* fileSystem.rename(elsewhere, `${gitDir}/HEAD`);
+
+        // Whose folders git trusts is its own call, path by path, so it is asked every time.
+        const user = process.geteuid!();
+        const asOther = vi.spyOn(process, "geteuid").mockReturnValue(user + 1);
+        const foreign = yield* countingGitProcesses(
+          driver.readConfigValue(worktree, "remote.origin.url"),
+        ).pipe(Effect.ensuring(Effect.sync(() => asOther.mockRestore())));
+        assert.strictEqual(foreign.value, remote);
+        assert.strictEqual(foreign.calls.length, 1);
+
+        // Changed outside the app, as a turn's own shell commands do.
+        yield* git(cwd, ["config", "branch.main.merge", "refs/heads/trunk"]);
+        assert.strictEqual(
+          yield* driver.readConfigValue(worktree, "branch.main.merge"),
+          "refs/heads/trunk",
+        );
+
+        yield* git(cwd, ["config", "extensions.worktreeConfig", "true"]);
+        yield* git(worktree, ["config", "--worktree", "branch.main.merge", "refs/heads/own"]);
+        assert.strictEqual(
+          yield* driver.readConfigValue(cwd, "branch.main.merge"),
+          "refs/heads/trunk",
+        );
+        assert.strictEqual(
+          yield* driver.readConfigValue(worktree, "branch.main.merge"),
+          "refs/heads/own",
+        );
+
+        const included = `${yield* makeTmpDir()}/included`;
+        yield* git(cwd, ["config", "include.path", included]);
+        for (const pushRemote of ["one", "two"]) {
+          yield* fileSystem.writeFileString(
+            included,
+            `[branch "main"]\n\tpushRemote = ${pushRemote}\n`,
+          );
+          assert.strictEqual(
+            yield* driver.readConfigValue(cwd, "branch.main.pushRemote"),
+            pushRemote,
+          );
+        }
       }),
   );
 

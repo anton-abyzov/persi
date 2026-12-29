@@ -1,3 +1,4 @@
+import { Tip } from "../studio/shell/Tip";
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import {
@@ -14,6 +15,7 @@ import {
   laneEntryLabel,
   laneEntryUnavailable,
   LANE_LABELS,
+  unlistedModelReason,
 } from "@specweave-studio/shared/modelLanes";
 import { ArrowDownIcon, ArrowUpIcon, SparklesIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useMemo } from "react";
@@ -96,7 +98,7 @@ function LaneList(props: {
           provider === undefined
             ? "not on this machine"
             : !provider.models.some((m) => m.slug === entry.model)
-              ? "not offered by this account"
+              ? unlistedModelReason(provider)
               : null;
         // Workers start on the newest release of the family the provider lists.
         const newer =
@@ -115,15 +117,17 @@ function LaneList(props: {
             <span className="w-4 text-right text-xs text-muted-foreground tabular-nums">
               {index + 1}
             </span>
-            <span className="min-w-0 flex-1 truncate" title={label}>
-              {label}
-              {unavailable ? (
-                <span className="ml-2 text-xs text-muted-foreground">({unavailable})</span>
-              ) : null}
-              {newerName ? (
-                <span className="ml-2 text-xs text-muted-foreground">(uses {newerName})</span>
-              ) : null}
-            </span>
+            <Tip label={label}>
+              <span className="min-w-0 flex-1 truncate">
+                {label}
+                {unavailable ? (
+                  <span className="ml-2 text-xs text-muted-foreground">({unavailable})</span>
+                ) : null}
+                {newerName ? (
+                  <span className="ml-2 text-xs text-muted-foreground">(uses {newerName})</span>
+                ) : null}
+              </span>
+            </Tip>
             <Button
               size="icon-xs"
               variant="ghost"
@@ -266,7 +270,6 @@ export function ModelLanesSettings({ part }: { readonly part?: "quota" | "learne
                   <Button
                     size="xs"
                     variant="outline"
-                    className="gap-1.5"
                     onClick={() => seedFavoritesIntoLane("routine")}
                   >
                     <SparklesIcon className="size-3" />
@@ -309,10 +312,10 @@ export function ModelLanesSettings({ part }: { readonly part?: "quota" | "learne
             description={
               isProjectScope
                 ? tx(
-                    "Your best models for architecture, design, deep debugging and open-ended work in this project, best first. Hard tasks and the coordinator start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work.",
+                    "Your best models for architecture, design, deep debugging and open-ended work in this project, best first. Hard tasks start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work.",
                   )
                 : tx(
-                    "Your best models for architecture, design, deep debugging and open-ended work, best first. Hard tasks and the coordinator start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work. Projects can override it.",
+                    "Your best models for architecture, design, deep debugging and open-ended work, best first. Hard tasks start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work. Projects can override it.",
                   )
             }
             resetAction={
@@ -329,7 +332,6 @@ export function ModelLanesSettings({ part }: { readonly part?: "quota" | "learne
                   <Button
                     size="xs"
                     variant="outline"
-                    className="gap-1.5"
                     onClick={() => seedFavoritesIntoLane("complex")}
                   >
                     <SparklesIcon className="size-3" />

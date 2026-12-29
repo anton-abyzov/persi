@@ -55,7 +55,10 @@ import {
 } from "../../provider/Drivers/CursorSkills.ts";
 import { mergeProviderInstanceEnvironment } from "../../provider/ProviderInstanceEnvironment.ts";
 import { studioOrchestrationPromptForFirstRun } from "../../provider/StudioOrchestrationInstructions.ts";
-import { buildRuntimeInstructions } from "../../provider/RuntimeInstructions.ts";
+import {
+  buildRuntimeInstructions,
+  takesRecommendedOptions,
+} from "../../provider/RuntimeInstructions.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import { makeProviderFailure } from "../ProviderFailure.ts";
 import { turnScopedSelectionTransition } from "../ProviderSelectionTransition.ts";
@@ -75,6 +78,7 @@ import {
   subagentThreadTitle,
 } from "../SubagentProjection.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import { refuseUntrustedCheckoutSandbox } from "./cursorCheckoutSandbox.ts";
 import {
   cursorRunErrorFailure,
   cursorThrownFailure,
@@ -220,13 +224,17 @@ export function cursorRuntimeInstructions(input: {
     harness: "Cursor",
     model: input.model,
     responseStyle: input.runtimePolicy.responseStyle,
+    fullAccessDecisions: takesRecommendedOptions(input.runtimePolicy),
     agentInstructions: input.runtimePolicy.agentInstructions,
     advisorGuidance: input.hasStudioMcp ? input.runtimePolicy.advisorGuidance : undefined,
   });
 }
 
-export function cursorMcpServers(threadId: ThreadId): Record<string, McpServerConfig> | undefined {
-  const session = McpProviderSession.readMcpProviderSession(threadId);
+export function cursorMcpServers(
+  threadId: ThreadId,
+  instanceId?: ProviderInstanceId,
+): Record<string, McpServerConfig> | undefined {
+  const session = McpProviderSession.readMcpProviderSession(threadId, instanceId);
   if (session === undefined) {
     return undefined;
   }
@@ -311,11 +319,14 @@ function nativeThreadId(providerThread: OrchestrationV2ProviderThread): string {
 
 /**
  * Every Cursor settings layer the Cursor CLI loads: project and user rules,
- * skills, hooks, and MCP servers, team and MDM admin policy, and account
- * plugins. The SDK loads none of them when `settingSources` is omitted.
- * Sandbox policy files are read either way, and hooks can only deny or ask
- * (which local SDK runs reject), so these layers do not loosen the sandbox or
- * approval mode Studio sets.
+ * skills, hooks, and MCP servers, team and MDM admin policy, and plugins. The
+ * "plugins" layer covers the account's plugins, `~/.cursor/plugins` and the
+ * plugins a checkout names in `.cursor/settings.json`, which the SDK can fetch
+ * from any git URL and whose MCP servers it starts without approval. The SDK
+ * loads none of them when `settingSources` is omitted. Sandbox policy files are
+ * read either way, and hooks can only deny or ask (which local SDK runs
+ * reject), so these layers do not loosen the sandbox or approval mode Studio
+ * sets.
  */
 const CURSOR_AGENT_SETTING_SOURCES = [
   "project",
@@ -332,16 +343,23 @@ export function makeCursorAgentOptions(input: {
   readonly threadId: ThreadId;
 }): AgentOptions {
   const policy = cursorRuntimeAgentPolicy(input.runtimePolicy);
-  const mcpServers = cursorMcpServers(input.threadId);
+  const mcpServers = cursorMcpServers(input.threadId, input.modelSelection.instanceId);
   return {
     model: cursorSdkModelSelection(input.modelSelection),
-    name: `SpecWithCode ${input.threadId}`,
+    name: `Persi ${input.threadId}`,
     mode: input.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
     ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
     local: {
       ...(input.runtimePolicy.cwd === null ? {} : { cwd: input.runtimePolicy.cwd }),
       autoReview: policy.autoReview,
-      settingSources: [...CURSOR_AGENT_SETTING_SOURCES],
+      // An untrusted checkout's rules, hooks, MCP servers and plugins stay
+      // unloaded. The SDK has no switch that keeps the person's own plugins
+      // and skips the checkout's, so those stay unloaded there too.
+      settingSources: CURSOR_AGENT_SETTING_SOURCES.filter(
+        (source) =>
+          input.runtimePolicy.projectSettingsUntrusted !== true ||
+          (source !== "project" && source !== "plugins"),
+      ),
       sandboxOptions: {
         enabled: policy.sandboxEnabled,
       },
@@ -943,6 +961,7 @@ interface ActiveCursorTurn {
 }
 
 interface CursorLiveAgent {
+  readonly mcpCredentialId: string | undefined;
   readonly nativeThreadId: string;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
 }
@@ -2178,10 +2197,20 @@ export function makeCursorAdapterV2(
           readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
           readonly agentId?: string;
         }) {
+          const { runtimePolicy } = openInput;
+          yield* refuseUntrustedCheckoutSandbox({ fileSystem, path, runtimePolicy });
+          // The SDK replaces its workspace lease (including user and project
+          // servers) on a send-time MCP override. Reopen only when the thread's
+          // credential changes, e.g. after a change in tool permissions.
+          const mcpCredentialId = McpProviderSession.readMcpProviderSession(
+            openInput.threadId,
+            adapterOptions.instanceId,
+          )?.providerSessionId;
           const existing = yield* Ref.get(liveAgent);
           if (
             existing !== null &&
             openInput.operation === "resume" &&
+            existing.mcpCredentialId === mcpCredentialId &&
             existing.nativeThreadId === openInput.agentId
           ) {
             return existing;
@@ -2203,6 +2232,7 @@ export function makeCursorAdapterV2(
             providerSessionId: input.providerSessionId,
           });
           const next = {
+            mcpCredentialId,
             nativeThreadId: sdkSession.agentId,
             session: sdkSession,
           } satisfies CursorLiveAgent;
@@ -2232,7 +2262,8 @@ export function makeCursorAdapterV2(
                 .map((skill) => skill.name),
             );
           }
-          const hasStudioMcp = cursorMcpServers(turnInput.threadId) !== undefined;
+          const hasStudioMcp =
+            cursorMcpServers(turnInput.threadId, adapterOptions.instanceId) !== undefined;
           const userText = studioOrchestrationPromptForFirstRun({
             prompt: providerMessageTextWithAttachmentPaths({
               text:
@@ -2315,7 +2346,6 @@ export function makeCursorAdapterV2(
               runtimePolicy: turnInput.runtimePolicy,
             });
             const message = yield* resolveUserMessage(turnInput);
-            const mcpServers = cursorMcpServers(turnInput.threadId);
             const pendingUpdates: Array<InteractionUpdate> = [];
             let context: ActiveCursorTurn | null = null;
             const sdkRun = yield* agent.session.send({
@@ -2323,7 +2353,6 @@ export function makeCursorAdapterV2(
               options: {
                 model: cursorSdkModelSelection(turnInput.modelSelection),
                 mode: turnInput.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
-                ...(mcpServers === undefined ? {} : { mcpServers }),
               },
               onDelta: (update) => {
                 if (context === null) {

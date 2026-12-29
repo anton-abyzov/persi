@@ -170,6 +170,28 @@ class RpcSocketTest {
     }
 
     @Test
+    fun validTrafficSkipsOneHeartbeatThenIdleProbesResume() = runBlocking {
+        val socket = open()
+        assertTrue(socket.shouldProbe(RpcSocket.nowMillis()))
+        val call = async { socket.call("server.probe") }
+        val request = peer.nextNonPing()
+        peer.send("""{"_tag":"Exit","requestId":${request.int("id")},"exit":{"_tag":"Success","value":null}}""")
+        call.await()
+        // Sample the decision directly rather than racing a timer.
+        val now = RpcSocket.nowMillis()
+        assertTrue(!socket.shouldProbe(now))
+        assertTrue(socket.shouldProbe(now + 5_000))
+        socket.close()
+    }
+
+    @Test
+    fun defaultHeartbeatBoundsSilentPeerDetectionInsideLiveGrace() {
+        val config = RpcSocket.Configuration()
+        // The live relay drops a silent phone after 20 s.
+        assertEquals(19_000, config.busyWindowMillis + config.pingIntervalMillis + config.pongWaitMillis * config.maxMissedPongs)
+    }
+
+    @Test
     fun pongsKeepTheSocketOpen() = runBlocking {
         val socket = open(RpcSocket.Configuration(pingIntervalMillis = 100, maxMissedPongs = 2))
         repeat(6) {

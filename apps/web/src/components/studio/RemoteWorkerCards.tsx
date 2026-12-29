@@ -3,13 +3,20 @@
  * threads on this host, so each card names its machine and opens the thread
  * there when this browser is connected to that machine.
  */
-import type { EnvironmentId, ProjectId, ThreadId } from "@specweave-studio/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@specweave-studio/contracts";
 import type { StudioFleetRemoteWorker } from "@specweave-studio/contracts/studioFleet";
 import { ExternalLinkIcon, LaptopIcon } from "lucide-react";
+import { useState } from "react";
 
 import { useOpenThread } from "../../hooks/useOpenThread";
 import { useAllEnvironmentShellsBootstrapped, useThreadShells } from "../../state/entities";
-import { useProjectRemoteWorkers } from "../../studio/fleet";
+import { useEnvironmentScope } from "../../state/session";
+import { dismissStudioRemoteWorker, useProjectRemoteWorkers } from "../../studio/fleet";
 import { useMachineStillChecking } from "../../studio/machineChecking";
 import { useMachineNicknames } from "../../studio/machineNickname";
 import {
@@ -32,22 +39,40 @@ export function RemoteWorkerCards({
   machineFilter?: string | null;
 }) {
   const { workers } = useProjectRemoteWorkers(environmentId, projectId);
+  const canDismiss = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const visible = visibleRemoteWorkers(workers, representedThreads, machineFilter);
-  return <RemoteWorkerCardList workers={visible} placement="pane" />;
+  const handleDismiss = canDismiss
+    ? (workerId: string) =>
+        dismissStudioRemoteWorker(environmentId, projectId, workerId).then(() => undefined)
+    : undefined;
+  return <RemoteWorkerCardList workers={visible} placement="pane" onDismiss={handleDismiss} />;
 }
 
-/** These workers' cards, each opening its thread when this browser reaches that machine. */
-export function RemoteWorkerCardList({
-  workers,
-  onOpenThread,
-  placement = "conversation",
-}: {
+interface RemoteWorkerCardListProps {
   workers: ReadonlyArray<StudioFleetRemoteWorker>;
   /** In the Threads pane every card spans the list as one row; in a conversation it fits its words. */
   placement?: "pane" | "conversation";
   /** Opens the thread beside the coordinator; without one it opens full page. */
   onOpenThread?: (threadId: ThreadId, environmentId: EnvironmentId) => void;
-}) {
+  /** Stops following a paused_auth remote worker; omitted when the session lacks operate scope. */
+  onDismiss?: ((workerId: string) => Promise<void> | void) | undefined;
+}
+
+/**
+ * These workers' cards, each opening its thread when this browser reaches that machine.
+ * A conversation has one list under every message, nearly all of them empty: an empty
+ * one must not follow every machine's threads.
+ */
+export function RemoteWorkerCardList(props: RemoteWorkerCardListProps) {
+  return props.workers.length === 0 ? null : <RemoteWorkerCardItems {...props} />;
+}
+
+function RemoteWorkerCardItems({
+  workers,
+  onOpenThread,
+  onDismiss,
+  placement = "conversation",
+}: RemoteWorkerCardListProps) {
   const threads = useThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const { openThread } = useOpenThread();
@@ -57,7 +82,6 @@ export function RemoteWorkerCardList({
     const machineLabel = nickname(worker.environmentId, worker.machineLabel);
     return machineLabel === worker.machineLabel ? worker : { ...worker, machineLabel };
   });
-  if (named.length === 0) return null;
   return (
     <ul
       className="sws-thread-cards"
@@ -82,6 +106,9 @@ export function RemoteWorkerCardList({
                             threadId: worker.remoteThreadId!,
                           })
                   : null
+              }
+              onDismiss={
+                onDismiss && worker.state === "paused_auth" ? () => onDismiss(worker.id) : null
               }
             />
           </li>
@@ -109,17 +136,45 @@ export function remoteWorkerCardMessage(
 export function RemoteWorkerCard({
   worker,
   onOpen,
+  onDismiss = null,
   checking = false,
 }: {
   worker: StudioFleetRemoteWorker;
   /** Null when this browser has no connection to that machine's thread. */
   onOpen: (() => void) | null;
+  /** Stops following a paused_auth worker; null when unavailable or not allowed. */
+  onDismiss?: (() => Promise<void> | void) | null;
   /** The app is still finding out whether it reaches that machine. */
   checking?: boolean;
 }) {
+  const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
+  const [dismissing, setDismissing] = useState(false);
+  const [dismissError, setDismissError] = useState<string | null>(null);
   const status = remoteWorkerCardStatus(worker);
   const message = remoteWorkerCardMessage(worker, onOpen !== null, checking);
   const title = worker.title.trim() || "Untitled thread";
+  const showDismiss = worker.state === "paused_auth" && onDismiss !== null;
+  const dismissKey = worker.id + ":" + worker.updatedAt;
+  const isConfirming = showDismiss && confirmingKey === dismissKey;
+
+  const handleConfirmDismiss = () => {
+    if (!onDismiss || dismissing) return;
+    setDismissing(true);
+    setDismissError(null);
+    void Promise.resolve(onDismiss())
+      .then(() => {
+        setConfirmingKey(null);
+      })
+      .catch((error: unknown) => {
+        setDismissError(
+          error instanceof Error ? error.message : "Could not stop following this worker.",
+        );
+      })
+      .finally(() => {
+        setDismissing(false);
+      });
+  };
+
   return (
     <div
       className="sws-thread-card"
@@ -143,19 +198,70 @@ export function RemoteWorkerCard({
           </span>
         </Tip>
       </span>
-      {onOpen ? (
+      {onOpen || showDismiss ? (
         <span className="sws-thread-card-actions">
-          <Tip label={`Open this thread on ${worker.machineLabel}`}>
-            <button
-              type="button"
-              className="sws-thread-card-action"
-              aria-label={`Open ${title} on ${worker.machineLabel}`}
-              onClick={onOpen}
-            >
-              <ExternalLinkIcon aria-hidden />
-              <span className="min-w-0 truncate">Open on {worker.machineLabel}</span>
-            </button>
-          </Tip>
+          {showDismiss ? (
+            isConfirming ? (
+              <>
+                <span className="sws-thread-card-confirm-note">Won&apos;t notify coordinator</span>
+                <button
+                  type="button"
+                  className="sws-thread-card-action"
+                  data-action="confirm-dismiss-remote-worker"
+                  aria-label={`Confirm stop following ${title} on ${worker.machineLabel}`}
+                  disabled={dismissing}
+                  onClick={handleConfirmDismiss}
+                >
+                  {dismissing ? "Stopping…" : "Stop"}
+                </button>
+                <button
+                  type="button"
+                  className="sws-thread-card-action"
+                  data-action="cancel-dismiss-remote-worker"
+                  disabled={dismissing}
+                  onClick={() => {
+                    setConfirmingKey(null);
+                    setDismissError(null);
+                  }}
+                >
+                  Cancel
+                </button>
+                {dismissError ? (
+                  <span className="sws-thread-card-confirm-note" data-tone="error" role="alert">
+                    {dismissError}
+                  </span>
+                ) : null}
+              </>
+            ) : (
+              <Tip label="Stop following this worker without waiting for it to report back">
+                <button
+                  type="button"
+                  className="sws-thread-card-action"
+                  data-action="dismiss-remote-worker"
+                  aria-label={`Stop following ${title} on ${worker.machineLabel}`}
+                  onClick={() => {
+                    setDismissError(null);
+                    setConfirmingKey(dismissKey);
+                  }}
+                >
+                  Stop following
+                </button>
+              </Tip>
+            )
+          ) : null}
+          {onOpen ? (
+            <Tip label={`Open this thread on ${worker.machineLabel}`}>
+              <button
+                type="button"
+                className="sws-thread-card-action"
+                aria-label={`Open ${title} on ${worker.machineLabel}`}
+                onClick={onOpen}
+              >
+                <ExternalLinkIcon aria-hidden />
+                <span className="min-w-0 truncate">Open on {worker.machineLabel}</span>
+              </button>
+            </Tip>
+          ) : null}
         </span>
       ) : null}
     </div>

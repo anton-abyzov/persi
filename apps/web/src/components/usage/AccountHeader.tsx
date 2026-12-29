@@ -4,7 +4,7 @@
  * own usage page. Where it was read and its fallback place are small marks with
  * the sentence in their tooltip. Nothing is printed for what is not known.
  */
-import { maskEmail } from "@specweave-studio/shared/maskEmail";
+import { maskedAccountText } from "@specweave-studio/shared/accountIdentity";
 import type { ProviderDriverKind } from "@specweave-studio/contracts";
 import {
   providerUsageLink,
@@ -20,10 +20,16 @@ import "./account-header.css";
 
 interface AccountHeaderProps {
   readonly driver: ProviderDriverKind | string;
+  /**
+   * The open-model preset a Claude Code instance was made from: the row draws its
+   * vendor and has no Claude usage page. `null` for every other provider.
+   */
+  readonly openModelPreset: string | null | undefined;
   readonly label: string;
   readonly iconUrl?: string | undefined;
   readonly agentId?: string | undefined;
   readonly plan?: string | null | undefined;
+  readonly maskNumber?: number | undefined;
   readonly email?: string | null | undefined;
   /** Where the reading comes from: `M4`, with the sentence for its tooltip. */
   readonly machine?: { readonly name: string; readonly tip: string } | null | undefined;
@@ -34,6 +40,11 @@ interface AccountHeaderProps {
   /** A role beside the name, such as `Coordinator`. */
   readonly tag?: string | null | undefined;
   readonly size?: "sm" | "md";
+  /**
+   * `stack` gives a card the room it has: name, plan and address each on their
+   * own line, wrapped and never cut. `row` (default) keeps one line for lists.
+   */
+  readonly layout?: "row" | "stack";
 }
 
 /**
@@ -54,32 +65,37 @@ function openOutside(event: MouseEvent<HTMLAnchorElement>, url: string) {
 }
 
 export function AccountHeader(props: AccountHeaderProps) {
-  const link = providerUsageLink({
-    driver: props.driver,
-    agentId: props.agentId,
-    label: props.label,
-    ...(props.subscription === undefined ? {} : { subscription: props.subscription }),
-  });
+  // An open model bills its own key; Claude's usage page says nothing about it.
+  const link = props.openModelPreset
+    ? null
+    : providerUsageLink({
+        driver: props.driver,
+        agentId: props.agentId,
+        label: props.label,
+        ...(props.subscription === undefined ? {} : { subscription: props.subscription }),
+      });
   const icon = props.size === "md" ? "size-4" : "size-3.5";
+  const shown = maskedAccountText(props.email, props.maskNumber);
   return (
-    <div className="sws-account-header" data-account-header="">
+    <div className="sws-account-header" data-account-header="" data-layout={props.layout ?? "row"}>
       <ProviderInstanceIcon
         driverKind={props.driver as ProviderDriverKind}
         displayName={props.label}
         acpRegistryAgentId={props.agentId}
         acpRegistryIconUrl={props.iconUrl}
+        openModelPreset={props.openModelPreset ?? null}
         showBadge={false}
         className={`${icon} sws-account-logo`}
         iconClassName={`${icon} text-foreground/80`}
       />
       <span className="sws-account-main">
-        <span className="sws-account-name">{props.label}</span>
+        <span className="sws-account-name">{maskedAccountText(props.label)}</span>
         {props.tag ? <span className="sws-account-plan sws-hl-tag">{props.tag}</span> : null}
         {props.plan ? <span className="sws-account-plan">{props.plan}</span> : null}
-        {props.email ? (
-          <Tip label={props.email} side="top">
+        {shown ? (
+          <Tip label={shown} side="top">
             <span className="sws-account-email" tabIndex={0}>
-              {maskEmail(props.email) ?? props.email}
+              {shown}
             </span>
           </Tip>
         ) : null}

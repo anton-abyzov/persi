@@ -349,11 +349,15 @@ export interface RetryingFetchOptions {
   readonly sleep?: (ms: number) => Promise<void>;
 }
 
+/** The longest wait a server may ask for. */
+const MAX_RETRY_AFTER_MS = 60_000;
+
 /**
  * Fetches a URL whose answer the build cannot do without, trying again on a
- * network failure or a server error. A release machine on a slow or lossy
- * link otherwise fails the whole build on one dropped connection. A 4xx
- * answer is final and returned as it is.
+ * network failure, a server error or a rate limit (429), which a shared build
+ * machine meets through no fault of its own. A release machine on a slow or
+ * lossy link otherwise fails the whole build on one dropped connection. Any
+ * other 4xx answer is final and returned as it is.
  */
 export async function fetchWithRetry(
   url: string,
@@ -368,7 +372,10 @@ export async function fetchWithRetry(
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
       const response = await doFetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-      if (response.status < 500 || attempt === attempts) return response;
+      const passes = response.status >= 500 || response.status === 429;
+      if (!passes || attempt === attempts) return response;
+      const asked = Number(response.headers.get("retry-after")) * 1_000;
+      if (asked > wait) wait = Math.min(asked, MAX_RETRY_AFTER_MS);
       lastError = new Error(`HTTP ${String(response.status)}`);
     } catch (error) {
       lastError = error;

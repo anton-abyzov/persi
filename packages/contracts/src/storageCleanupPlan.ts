@@ -1,8 +1,10 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 /**
  * What the storage cleanup would do with one folder right now, and why.
- * Settings > Storage shows this list before anything is removed; the sweep
+ * Settings > Machines > Storage shows this list before anything is removed; the sweep
  * itself decides with the same code, so the two never disagree.
  */
 export const StorageCleanupItemKind = Schema.Literals([
@@ -79,6 +81,14 @@ export const StorageCleanupPlanItem = Schema.Struct({
    * files with its store, so removing them returns far less than their size.
    */
   bytes: Schema.NullOr(Schema.Number),
+  /**
+   * For a kept chat worktree: the bytes on disk of dependency installs
+   * (`node_modules`) an apply sweep would prune from it now. Files a package
+   * store also hard-links are left out; a copy-on-write clone counts in full,
+   * though its blocks may be shared. Absent when there are none or the size is
+   * unknown; older servers never send it.
+   */
+  dependencyBytes: Schema.optional(Schema.Number),
   /** The chat that owns the folder, when one does. */
   threadId: Schema.NullOr(Schema.String),
   threadTitle: Schema.NullOr(Schema.String),
@@ -102,6 +112,61 @@ export const StorageCleanupPlan = Schema.Struct({
 });
 export type StorageCleanupPlan = typeof StorageCleanupPlan.Type;
 
+/** How many days `StorageCleanupFreed` looks back. */
+export const STORAGE_CLEANUP_FREED_DAYS = 30;
+
+/**
+ * Apparent bytes are what a disk usage walk counts, measured before removal:
+ * copies that share disk space (APFS clones, hard links into a package store)
+ * count in full, so the disk gained less. `unmeasured` items add nothing.
+ */
+export const StorageCleanupFreedRule = Schema.Struct({
+  /** The rule that removed the items, such as "idle-dependencies". */
+  rule: Schema.String,
+  apparentBytes: Schema.Number,
+  /** Items removed. */
+  removed: Schema.Number,
+  /** Of those, items whose size could not be measured. */
+  unmeasured: Schema.Number,
+});
+export type StorageCleanupFreedRule = typeof StorageCleanupFreedRule.Type;
+
+/** What every cleanup pass on this machine removed over the last `days` days. */
+export const StorageCleanupFreed = Schema.Struct({
+  days: Schema.Number,
+  apparentBytes: Schema.Number,
+  removed: Schema.Number,
+  unmeasured: Schema.Number,
+  /** The same totals per rule, largest first. */
+  rules: Schema.Array(StorageCleanupFreedRule),
+});
+export type StorageCleanupFreed = typeof StorageCleanupFreed.Type;
+
+/** A freed total this build cannot read drops itself, never what carries it. */
+export const BestEffortStorageCleanupFreed = StorageCleanupFreed.pipe(
+  Schema.catchDecoding(() => Effect.succeedNone),
+  Schema.catchEncoding(() => Effect.succeedNone),
+);
+
+const isStorageCleanupFreed = Schema.is(StorageCleanupFreed);
+
+/**
+ * A freed total as clients receive it inside the app folder measurement: one
+ * this build cannot read decodes as null and never fails. A catch on the field
+ * itself does not hold there, because the measurement and the storage status
+ * around it catch encoding too, and a failure here would then drop the whole
+ * disk status (the low disk warning with it). Encoding passes the value through.
+ */
+export const ReceivedStorageCleanupFreed = Schema.Unknown.pipe(
+  Schema.decodeTo(
+    Schema.NullOr(Schema.toType(StorageCleanupFreed)),
+    SchemaTransformation.transform<StorageCleanupFreed | null, unknown>({
+      decode: (value) => (isStorageCleanupFreed(value) ? value : null),
+      encode: (value) => value,
+    }),
+  ),
+);
+
 /** What one "Clean up now" run did. */
 export const StorageCleanupRunResult = Schema.Struct({
   /** Folders and leftover files removed, absolute paths. */
@@ -110,5 +175,7 @@ export const StorageCleanupRunResult = Schema.Struct({
   removedBytes: Schema.Number,
   /** The plan as it stands after the run. */
   plan: StorageCleanupPlan,
+  /** The 30-day freed total after this run was recorded; older servers never send it. */
+  freed: Schema.optionalKey(BestEffortStorageCleanupFreed),
 });
 export type StorageCleanupRunResult = typeof StorageCleanupRunResult.Type;

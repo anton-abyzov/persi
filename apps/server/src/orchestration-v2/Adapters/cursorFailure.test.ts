@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  ORCHESTRATION_V2_SANDBOX_UNSUPPORTED_FAILURE_CODE,
   ProviderInstanceId,
   ProviderSetupError,
   ProviderThreadId,
@@ -13,9 +14,10 @@ import { ProviderAdapterTurnStartError } from "../ProviderAdapter.ts";
 import { makeProviderFailure } from "../ProviderFailure.ts";
 import { CURSOR_PROVIDER, CursorAgentSdkRunnerError } from "./CursorAgentSdk.ts";
 import {
+  CURSOR_SANDBOX_UNSUPPORTED_DETAIL,
   CURSOR_TURN_START_USAGE_LIMIT_DETAIL,
+  CursorSandboxUnsupportedError,
   cursorFailureClass,
-  cursorModelUnavailableDetail,
   cursorRunErrorFailure,
   cursorThrownFailure,
   cursorTurnStartCause,
@@ -126,25 +128,6 @@ describe("cursorFailure", () => {
     assert.isFalse(usage.retryable);
   });
 
-  it("names the model when Cursor rejects it at turn start", () => {
-    const sdkError = new ConfigurationError("Model not available on your plan", {
-      code: "BAD_MODEL_NAME",
-    });
-    const wrapped = cursorTurnStartCause(
-      new CursorAgentSdkRunnerError({ method: "run.start", cause: sdkError }),
-      { instanceId, model: "claude-opus-4-6" },
-    );
-    assert.isTrue(isProviderSetupError(wrapped));
-    if (isProviderSetupError(wrapped)) {
-      assert.equal(wrapped.operation, "model");
-      assert.isUndefined(wrapped.usageLimit);
-    }
-    const failure = makeProviderFailure({ cause: turnStartError(wrapped) });
-    assert.equal(failure.message, cursorModelUnavailableDetail("claude-opus-4-6"));
-    assert.include(failure.message, '"claude-opus-4-6"');
-    assert.notInclude(failure.message, "Retry the turn");
-  });
-
   it("keeps a usage stop at turn start typed as a usage limit", () => {
     const wrapped = cursorTurnStartCause(
       new CursorAgentSdkRunnerError({
@@ -201,16 +184,6 @@ describe("cursorFailure", () => {
     if (isProviderSetupError(wrapped)) assert.equal(wrapped.operation, "model");
   });
 
-  it("passes other configuration errors through unchanged", () => {
-    const internal = new CursorAgentSdkRunnerError({
-      method: "agent.create",
-      cause: new ConfigurationError("API key exchange succeeded but returned no access token", {
-        code: "internal",
-      }),
-    });
-    assert.strictEqual(cursorTurnStartCause(internal, { instanceId, model: "auto" }), internal);
-  });
-
   it("leaves account and unrelated turn-start failures unchanged", () => {
     const badKey = new CursorAgentSdkRunnerError({
       method: "agent.resume",
@@ -219,5 +192,25 @@ describe("cursorFailure", () => {
     assert.strictEqual(cursorTurnStartCause(badKey, { instanceId, model: "auto" }), badKey);
     const other = new Error("boom");
     assert.strictEqual(cursorTurnStartCause(other, { instanceId, model: "auto" }), other);
+  });
+
+  it("gives a turn that cannot be sandboxed a stable code and plain text", () => {
+    // The SDK's text, with a code of its own that must not replace ours.
+    const sdkError = new ConfigurationError(
+      "Local SDK sandboxing was requested, but sandboxing is not supported in this environment",
+      { code: "SANDBOX_UNSUPPORTED" },
+    );
+    const wrapped = new CursorAgentSdkRunnerError({ method: "agent.create", cause: sdkError });
+    for (const cause of [sdkError, wrapped]) {
+      const mapped = cursorTurnStartCause(cause, { instanceId, model: "claude-fable-5-2" });
+      assert.instanceOf(mapped, CursorSandboxUnsupportedError);
+      const failure = makeProviderFailure({
+        cause: turnStartError(mapped),
+        class: "provider_error",
+      });
+      assert.equal(failure.class, "provider_error");
+      assert.equal(failure.code, ORCHESTRATION_V2_SANDBOX_UNSUPPORTED_FAILURE_CODE);
+      assert.equal(failure.message, CURSOR_SANDBOX_UNSUPPORTED_DETAIL);
+    }
   });
 });

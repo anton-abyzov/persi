@@ -112,15 +112,49 @@ describe("permission pickers", () => {
       undefined,
       "Set by Acme IT",
     ]);
-    expect(choices[3]?.description).toBe("Set by Acme IT. Above your team's limit.");
+    expect(choices[3]?.description).toBe("Set by Acme IT.");
     expect(choices[0]?.description).toBe(RUNTIME_MODE_CHOICES[0]?.description);
+  });
+
+  it("offers a personal worker mode change without changing its saved turn ceiling", () => {
+    const thread = {
+      origin: {
+        kind: "fleet_machine",
+        environmentId: "a",
+        carried: {
+          from: "a",
+          ceiling: "approval-required",
+          owner: "Persi",
+          workerPolicyCeiling: null,
+        },
+      },
+    };
+    expect(threadRuntimeModeLock({}, thread)).toBeUndefined();
+    expect(threadCarriedCeiling(thread)?.ceiling).toBe("approval-required");
+    const settings = { runtimeMode: "full-access", modelSelection: selection } as const;
+    const stale = { ...thread, runtimeMode: "approval-required" };
+    expect(queuedTurnTeamRulesRefusal(configWith(), stale, settings)).toBeNull();
+    expect(
+      queuedTurnTeamRulesRefusal(configWith(active({ ceiling: "auto" })), stale, settings),
+    ).toContain("Acme IT");
+    const child = { ...stale, lineage: { parentThreadId: "parent" } };
+    expect(threadRuntimeModeLock({}, child)?.("full-access")).toContain("Supervised");
+    expect(queuedTurnTeamRulesRefusal(configWith(), child, settings)).toContain("Supervised");
+    const governed = {
+      ...stale,
+      origin: {
+        ...thread.origin,
+        carried: { ...thread.origin.carried, workerPolicyCeiling: "auto" },
+      },
+    };
+    expect(queuedTurnTeamRulesRefusal(configWith(), governed, settings)).toContain("Auto");
   });
 
   it("respects a carried ceiling on a machine with no rules", () => {
     expect(threadCarriedCeiling(carriedThread)?.owner).toBe("Globex");
     const lock = threadRuntimeModeLock({}, carriedThread);
     expect(lock?.("auto-accept-edits")).toBeNull();
-    expect(lock?.("auto")).toBe("Set by Globex");
+    expect(lock?.("auto")).toBe("Limited to Auto-accept edits by Globex on the sending machine");
   });
 
   it("uses the stricter of the machine's ceiling and the carried one", () => {
@@ -151,34 +185,20 @@ describe("permission pickers", () => {
 });
 
 describe("Team rules section", () => {
-  it("shows only what the rules set", () => {
-    expect(teamRulesRows(active())).toEqual([]);
-  });
-
-  it("lists reach and tools", () => {
-    const rows = teamRulesRows(
-      active({
-        ceiling: "auto",
-        reach: { phones: false, machines: "same-rules", webhooks: false },
-        tools: { chrome: false, telegram: false },
-      }),
-    );
-    expect(rows.map((row) => row.title)).toEqual([
-      "Broadest permission",
-      "Routines",
-      "Phones",
-      "Other machines",
-      "Webhooks",
-      "Agent use of Chrome",
-      "Telegram",
-    ]);
-    expect(rows[3]?.value).toBe("Only machines with the same rules");
-  });
-
   it("notes Chrome without locking preview", () => {
     expect(chromeOffNote([{ teamRules: active({ tools: { chrome: false } }) }])).toBe(
       "Agent use of Chrome is off. Set by Acme IT.",
     );
+  });
+
+  it("shows each tool the rules turn off, Slack included", () => {
+    expect(
+      teamRulesRows(active({ tools: { google: false, telegram: false, slack: false } })),
+    ).toEqual([
+      { title: "Google accounts", value: "Off" },
+      { title: "Telegram", value: "Off" },
+      { title: "Slack", value: "Off" },
+    ]);
   });
 });
 

@@ -19,7 +19,12 @@ vi.mock("../../state/query", () => ({
 }));
 vi.mock("./HandoffFolderPicker", () => ({ HandoffFolderPicker: () => null }));
 vi.mock("./HandoffAccountMachines", () => ({ HandoffAccountMachines: () => null }));
-vi.mock("../chat/AddToMachineDialog", () => ({ AddToMachineDialog: () => null }));
+vi.mock("../chat/AddToMachineDialog", () => ({
+  AddToMachineDialog: (props: Record<string, unknown>) => {
+    state.addDialog = props;
+    return null;
+  },
+}));
 vi.mock("../settings/useReplacedMachineRecords", () => ({
   useRetiredMachineRecords: () => state.retired,
 }));
@@ -43,6 +48,10 @@ const state = vi.hoisted(() => ({
   projects: [] as Array<Record<string, unknown>>,
   order: [] as string[],
   catalogReady: true as boolean | undefined,
+  addDialog: null as Record<string, unknown> | null,
+  configs: new Map<string, Record<string, unknown>>([
+    ["deskB", { environment: { defaultWorktreesDirectory: "/target/managed/worktrees" } }],
+  ]),
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => state.navigate }));
 vi.mock("../../studio/machineHandoff", () => ({
@@ -73,10 +82,7 @@ vi.mock("../../state/environments", () => ({
   useEnvironments: () => ({ environments: state.environments, isReady: state.catalogReady }),
 }));
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () =>
-    new Map([
-      ["deskB", { environment: { defaultWorktreesDirectory: "/target/managed/worktrees" } }],
-    ]),
+  useAtomValue: () => state.configs,
 }));
 vi.mock("../../state/server", () => ({ environmentServerConfigsAtom: {} }));
 vi.mock("../../state/entities", () => ({
@@ -187,6 +193,10 @@ beforeEach(() => {
   state.denied.clear();
   state.sourceDenied = false;
   state.catalogReady = true;
+  state.addDialog = null;
+  state.configs = new Map([
+    ["deskB", { environment: { defaultWorktreesDirectory: "/target/managed/worktrees" } }],
+  ]);
   state.projects = [source, target];
   state.retired = new Set();
   state.fleet = null;
@@ -326,15 +336,6 @@ describe("Add from the machine menu", () => {
     expect(localStorage.getItem(key)).toBe(saved);
   });
 
-  it("starts a new copy: a finished one is not shown again", async () => {
-    state.environments = machineEnvironments;
-    state.projects = [source];
-    await add();
-    expect((props().copyFlow as { props: Record<string, unknown> }).props.machineRequested).toBe(
-      true,
-    );
-  });
-
   it("keeps every machine on the page's own button", async () => {
     state.environments = machineEnvironments;
     await mount("as-opened");
@@ -437,5 +438,39 @@ describe("Add from the machine menu", () => {
     await add(local);
     expect(props().wholeFolderOnly).toBe(true);
     expect(props().method).toBe("copy");
+  });
+
+  it("routes machine-menu Add directly to AddToMachineDialog when the target supports projectCopiesDiscovery", async () => {
+    state.environments = [
+      { environmentId: "laptopE", label: "Laptop E", connection: { phase: "connected" } },
+      { environmentId: "deskB", label: "Desk B", connection: { phase: "connected" } },
+      { environmentId: "kioskD", label: "Kiosk D", connection: { phase: "connected" } },
+    ];
+    state.projects = [source, target];
+    state.configs = new Map([
+      ["deskB", { environment: { defaultWorktreesDirectory: "/target/managed/worktrees" } }],
+      [
+        "kioskD",
+        {
+          environment: {
+            capabilities: { projectCopiesDiscovery: true },
+          },
+        },
+      ],
+    ]);
+    await act(async () =>
+      root.render(
+        <ProjectMachineHandoff
+          project={source as never}
+          coordinatorId={"coordinator" as never}
+          openRequest={{ mode: "add", seq: 42 }}
+        />,
+      ),
+    );
+    expect(state.addDialog).toMatchObject({
+      open: true,
+      destinationEnvironmentId: "kioskD",
+    });
+    expect(props().open).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import { isAdvisorGatewayFailure } from "./AdvisorGateway.ts";
 import type {
   MessageId,
   ModelSelection,
@@ -75,6 +76,8 @@ export function makeSubagentChildThread(input: {
     lifecycleRevision: _lifecycleRevision,
     advisorMode: _advisorMode,
     reviewMode: _reviewMode,
+    machineNeeds: _machineNeeds,
+    reviewOf: _reviewOf,
     purpose: _purpose,
     ...parentThread
   } = input.parentThread;
@@ -116,6 +119,8 @@ export function makeSubagentChildThread(input: {
     pinOrderKey: null,
     activeOrderKey: null,
     autoSettleDisabledAt: null,
+    // Where the parent is listed is about the parent; a child follows it.
+    listing: null,
     // The child picks its own model, so no preswitch origin carries over.
     limitPreswitchFrom: null,
     lastVisitedAt: null,
@@ -237,7 +242,10 @@ export function subagentResultForRun(
   // A run can fail after its last assistant message, for example on a
   // connection or limit error once the report is written; keep that report.
   const reportBeforeFailure =
-    failure !== undefined && turnItem !== null && turnItem.ordinal < failure.ordinal
+    failure?.type === "error" &&
+    !isAdvisorGatewayFailure(failure.failure) &&
+    turnItem !== null &&
+    turnItem.ordinal < failure.ordinal
       ? (message?.text ?? turnItem.text)
       : undefined;
   const text =

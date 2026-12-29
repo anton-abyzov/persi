@@ -2,6 +2,7 @@ import {
   AuthSettingsWriteScope,
   formatStorageFreeSpace,
   type EnvironmentId,
+  type StorageCleanupFreed,
   type StorageCleanupKeepReason,
   type StorageCleanupPlan,
   type StorageCleanupPlanItem,
@@ -9,7 +10,7 @@ import {
   type StorageCleanupRunResult,
 } from "@specweave-studio/contracts";
 import * as Cause from "effect/Cause";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { englishPhrase, useTx, type TranslatePhrase } from "../i18n";
 import { serverEnvironment } from "../state/server";
@@ -145,6 +146,107 @@ export function describeStorageCleanupRun(
   });
 }
 
+/** Shown with every freed total that has a size: the figure is what a disk usage walk counts. */
+export const STORAGE_CLEANUP_FREED_APPARENT_NOTE =
+  "This is the apparent size: copies that share disk space count in full, so the disk gained less.";
+
+/**
+ * What cleanup removed over the last 30 days, or null when the server sent
+ * nothing (an older server, or no measurement yet). A total with unmeasured
+ * items is a lower bound, and a total of only unmeasured items has no size.
+ */
+export function describeStorageCleanupFreed(
+  freed: StorageCleanupFreed | null | undefined,
+  tx: TranslatePhrase = englishPhrase,
+): string | null {
+  // Null is a total this build could not read: claim nothing.
+  if (freed === undefined || freed === null) return null;
+  const count = freed.removed;
+  if (count <= 0) return tx("Cleanup removed nothing in the last 30 days.");
+  const size = formatStorageFreeSpace(freed.apparentBytes);
+  if (freed.unmeasured >= count || (freed.unmeasured > 0 && freed.apparentBytes <= 0)) {
+    return count === 1
+      ? tx("Cleanup removed 1 item in the last 30 days. Its size could not be measured.")
+      : tx(
+          "Cleanup removed {count} items in the last 30 days. Their sizes could not be measured.",
+          {
+            count,
+          },
+        );
+  }
+  const total =
+    freed.unmeasured > 0
+      ? tx(
+          "Cleanup removed at least {size} in the last 30 days, {count} items. Some sizes could not be measured.",
+          { size, count },
+        )
+      : count === 1
+        ? tx("Cleanup removed {size} in the last 30 days, 1 item.", { size })
+        : tx("Cleanup removed {size} in the last 30 days, {count} items.", { size, count });
+  return `${total} ${tx(STORAGE_CLEANUP_FREED_APPARENT_NOTE)}`;
+}
+
+/**
+ * The 30-day total a "Clean up now" returned, with the app folder measurement
+ * shown when it finished. The measurement carries its own total but is
+ * published only with the next folder walk, hours later.
+ */
+export interface StorageCleanupRunFreed {
+  readonly freed: StorageCleanupFreed;
+  /** `checkedAt` of the app folder measurement shown when the run finished; null for none. */
+  readonly measurementCheckedAt: string | null;
+}
+
+/**
+ * The total to show: the last run's while the measurement is still the one
+ * shown when it finished, else the measurement's own. Comparing the
+ * measurement, never two clocks, keeps a machine whose clock differs correct.
+ */
+export function pickStorageCleanupFreed(
+  usage: {
+    readonly checkedAt: string;
+    readonly cleanupFreed?: StorageCleanupFreed | null | undefined;
+  },
+  run: StorageCleanupRunFreed | undefined,
+): StorageCleanupFreed | null | undefined {
+  return run !== undefined && run.measurementCheckedAt === usage.checkedAt
+    ? run.freed
+    : usage.cleanupFreed;
+}
+
+const runFreedByEnvironment = new Map<EnvironmentId, StorageCleanupRunFreed>();
+const runFreedListeners = new Set<() => void>();
+
+/** Notes the total a run returned; a server that sent none leaves the last note. */
+export function noteStorageCleanupRunFreed(
+  environmentId: EnvironmentId,
+  result: StorageCleanupRunResult,
+  measurementCheckedAt: string | null,
+): void {
+  if (result.freed === undefined) return;
+  runFreedByEnvironment.set(environmentId, { freed: result.freed, measurementCheckedAt });
+  for (const listener of runFreedListeners) listener();
+}
+
+/** The total the last "Clean up now" on this machine returned, in this window. */
+export const readStorageCleanupRunFreed = (
+  environmentId: EnvironmentId,
+): StorageCleanupRunFreed | undefined => runFreedByEnvironment.get(environmentId);
+
+const subscribeRunFreed = (listener: () => void) => {
+  runFreedListeners.add(listener);
+  return () => {
+    runFreedListeners.delete(listener);
+  };
+};
+
+/** The total the last "Clean up now" on this machine returned, in this window. */
+export function useStorageCleanupRunFreed(
+  environmentId: EnvironmentId,
+): StorageCleanupRunFreed | undefined {
+  return useSyncExternalStore(subscribeRunFreed, () => readStorageCleanupRunFreed(environmentId));
+}
+
 export type StorageCleanupPlanState =
   | { readonly status: "idle" }
   | { readonly status: "checking" }
@@ -169,7 +271,11 @@ const NO_SCOPE_MESSAGE = "This connection cannot change this machine's storage."
  * lookup per finished folder, so it runs only when the person presses Check.
  * The client commands are single flight per machine, like old app versions.
  */
-export function useStorageCleanupPlan(environmentId: EnvironmentId) {
+export function useStorageCleanupPlan(
+  environmentId: EnvironmentId,
+  /** `checkedAt` of the app folder measurement shown now; null for none. */
+  measurementCheckedAt: string | null = null,
+) {
   const tx = useTx();
   const getPlan = useAtomCommand(serverEnvironment.getStorageCleanupPlan, {
     reportFailure: false,
@@ -200,6 +306,8 @@ export function useStorageCleanupPlan(environmentId: EnvironmentId) {
     }
     setState({ status: "cleaning", plan: shownPlan });
     const result = await runCleanup({ environmentId, input: {} });
+    if (result._tag !== "Failure")
+      noteStorageCleanupRunFreed(environmentId, result.value, measurementCheckedAt);
     setState(
       result._tag === "Failure"
         ? { status: "error", message: String(Cause.squash(result.cause)), plan: shownPlan }

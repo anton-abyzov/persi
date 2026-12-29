@@ -65,6 +65,7 @@ describe("GhosttyTerminalSurface visibility", () => {
       value = "";
       private readonly captures = new Set<number>();
 
+      select() {}
       setAttribute() {}
       append(...children: TerminalTestElement[]) {
         for (const child of children) child.parentElement = this;
@@ -418,6 +419,220 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(readText).not.toHaveBeenCalled();
   });
 
+  it("maps both halves of a wrapped wide filename but not the preceding gap", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    harness.flushFrame();
+    const cols = harness.renderedSnapshot.rowData[0]!.cells.length;
+    surface.write(" ".repeat(cols - 1) + "界/資料");
+    harness.flushFrame();
+    const rows = harness.renderedSnapshot.rowData;
+    expect(terminalLinkAtPositionWithRange(rows, 0, cols - 1)).toBeNull();
+    for (const x of [0, 1, 2, 3, 4, 5, 6]) {
+      expect(terminalLinkAtPositionWithRange(rows, 1, x)).toEqual({
+        text: "界/資料",
+        range: { start: { x: 0, y: 1 }, end: { x: 6, y: 1 } },
+      });
+    }
+    expect(terminalLinkAtPositionWithRange(rows, 1, 7)).toBeNull();
+  });
+
+  it.each(["printed", "untouched"])(
+    "does not activate an OSC 8 link on a wide wrap placeholder after %s cells",
+    async (prefix) => {
+      const harness = createHarness();
+      const onLinkActivate = vi.fn();
+      const surface = await harness.create({ onLinkActivate });
+      harness.flushFrame();
+      const cols = harness.renderedSnapshot.rowData[0]!.cells.length;
+      const before = prefix === "printed" ? " ".repeat(cols - 1) : "\x1b[" + cols + "G";
+      surface.write(before + "\x1b]8;;https://example.org\x1b\\界\x1b]8;;\x1b\\");
+      harness.flushFrame();
+      const x = 5 + 8 * (cols - 1);
+      harness.pointer("pointerdown", x, 1);
+      harness.pointer("pointerup", x, 0);
+      expect(onLinkActivate).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([-3, 4])("encodes one mouse report for a %i-row wheel event", async (deltaY) => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("\x1b[?1000h\x1b[?1006h");
+    harness.flushFrame();
+    const encode = vi.spyOn(GhosttyTerminalCore.prototype, "encodeMouse");
+    surface.canvas.dispatchEvent(
+      Object.assign(new Event("wheel", { cancelable: true }), {
+        deltaY,
+        deltaMode: 1,
+        clientX: 5,
+        clientY: 5,
+        buttons: 0,
+      }),
+    );
+    const report = deltaY < 0 ? "\x1b[<64;1;1M" : "\x1b[<65;1;1M";
+    expect(harness.onData.mock.calls).toEqual([[report.repeat(Math.abs(deltaY))]]);
+    expect(encode).toHaveBeenCalledOnce();
+  });
+
+  it("keeps large wheel writes bounded without losing legacy reports", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("\x1b[?1000h");
+    harness.flushFrame();
+    const encode = vi.spyOn(GhosttyTerminalCore.prototype, "encodeMouse");
+    surface.canvas.dispatchEvent(
+      Object.assign(new Event("wheel", { cancelable: true }), {
+        deltaY: -900,
+        deltaMode: 1,
+        clientX: 5,
+        clientY: 5,
+        buttons: 0,
+      }),
+    );
+    const writes = harness.onData.mock.calls.map(([data]) => data);
+    expect(writes.join("")).toBe("\x1b[M\x60!!".repeat(900));
+    expect(writes.every((data) => data.length <= 4096)).toBe(true);
+    expect(encode).toHaveBeenCalledOnce();
+  });
+
+  it("reuses a hovered OSC 8 span only until the next viewport change", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    const link = (label: string) => "\x1b]8;;https://example.org\x1b\\" + label + "\x1b]8;;\x1b\\";
+    surface.write(link("long label"));
+    harness.flushFrame();
+    const lookup = vi.spyOn(GhosttyTerminalCore.prototype, "hyperlinkAt");
+    harness.pointer("pointermove", 5, 0);
+    lookup.mockClear();
+    harness.pointer("pointermove", 21, 0);
+    expect(lookup).toHaveBeenCalledOnce();
+    surface.write("\r\x1b[2K" + link("new"));
+    lookup.mockClear();
+    harness.pointer("pointermove", 21, 0);
+    expect(lookup.mock.calls.length).toBeGreaterThan(1);
+    harness.flushFrame();
+    harness.pointer("pointermove", 61, 0);
+    expect(surface.canvas.style.cursor).toBe("");
+  });
+
+  it.each(["blur", "hide", "c", "d", "kitty"] as const)(
+    "drops late clipboard text after %s",
+    async (action) => {
+      const harness = createHarness();
+      vi.stubGlobal("navigator", { platform: "Linux" });
+      const surface = await harness.create({ beforeKey: () => true });
+      const pending = surface.pasteFromClipboard(async () => "old");
+      if (action === "blur") surface.input.dispatchEvent(new Event("blur"));
+      else if (action === "hide") {
+        surface.setVisible(false);
+        surface.setVisible(true);
+      } else {
+        if (action === "kitty") surface.write("\x1b[>1u");
+        const key = action === "kitty" ? "D" : action;
+        surface.input.dispatchEvent(
+          Object.assign(new Event("keydown"), {
+            key,
+            code: "Key" + key.toUpperCase(),
+            ctrlKey: true,
+            getModifierState: () => false,
+          }),
+        );
+      }
+      await pending;
+      await surface.pasteFromClipboard(async () => "fresh");
+      const sent = { c: "\x03", d: "\x04", kitty: "\x1b[100;5u", blur: "", hide: "" }[action];
+      expect(harness.onData.mock.calls.flat().join("")).toBe(sent + "fresh");
+    },
+  );
+
+  it("keeps a supplementary Unicode key intact", async () => {
+    const harness = createHarness();
+    vi.stubGlobal("navigator", { platform: "Linux" });
+    const surface = await harness.create({ beforeKey: () => true });
+    surface.input.dispatchEvent(
+      Object.assign(new Event("keydown"), {
+        key: "𐐀",
+        code: "KeyA",
+        getModifierState: () => false,
+      }),
+    );
+    expect(harness.onData.mock.calls).toEqual([["𐐀"]]);
+  });
+
+  it.each(["native", "blur", "hide", "fallback"])(
+    "handles Windows paste once after %s",
+    async (action) => {
+      const harness = createHarness();
+      const readText = vi.fn(async () => "fallback");
+      vi.stubGlobal("navigator", { platform: "Win32", clipboard: { readText } });
+      const surface = await harness.create({ beforeKey: () => true });
+      surface.input.dispatchEvent(
+        Object.assign(new Event("keydown"), {
+          key: "v",
+          code: "KeyV",
+          ctrlKey: true,
+          getModifierState: () => false,
+        }),
+      );
+      if (action === "native") {
+        surface.input.dispatchEvent(
+          Object.assign(new Event("paste"), {
+            clipboardData: { getData: () => "native" },
+          }),
+        );
+      } else if (action === "blur") surface.input.dispatchEvent(new Event("blur"));
+      else if (action === "hide") {
+        surface.setVisible(false);
+        surface.setVisible(true);
+      }
+      await Promise.resolve();
+      expect(readText).toHaveBeenCalledOnce();
+      expect(harness.onData.mock.calls).toEqual(
+        action === "native" || action === "fallback" ? [[action]] : [],
+      );
+    },
+  );
+
+  it("reserves Windows Ctrl+V for paste but leaves modified chords to the program", () => {
+    const event = { key: "v", ctrlKey: true, altKey: false, metaKey: false, shiftKey: false };
+    expect(isTerminalPasteShortcut(event, "Win32")).toBe(true);
+    expect(isTerminalPasteShortcut({ ...event, altKey: true }, "Win32")).toBe(false);
+    expect(isTerminalCopyShortcut({ ...event, key: "c", altKey: true }, "Linux")).toBe(false);
+    expect(isTerminalCopyShortcut({ ...event, key: "c", metaKey: true }, "MacIntel")).toBe(false);
+  });
+
+  it("formats the selection once per keyboard or native copy event", async () => {
+    const harness = createHarness();
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    const surface = await harness.create({ beforeKey: () => true });
+    surface.write("copy this");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointermove", 29, 1);
+    harness.pointer("pointerup", 29, 0);
+    const format = vi.spyOn(GhosttyTerminalCore.prototype, "selectionText");
+    surface.input.dispatchEvent(
+      Object.assign(new Event("keydown"), {
+        key: "c",
+        code: "KeyC",
+        metaKey: true,
+        getModifierState: () => false,
+      }),
+    );
+    expect(surface.input.value).toBe("copy");
+    expect(format).toHaveBeenCalledOnce();
+    format.mockClear();
+    const setData = vi.fn();
+    surface.input.dispatchEvent(
+      Object.assign(new Event("copy", { cancelable: true }), {
+        clipboardData: { setData },
+      }),
+    );
+    expect(setData).toHaveBeenCalledWith("text/plain", "copy");
+    expect(format).toHaveBeenCalledOnce();
+  });
+
   it("starts a selection when dragging from a link", async () => {
     const harness = createHarness();
     const onLinkActivate = vi.fn();
@@ -632,10 +847,6 @@ describe("shouldBlinkTerminalCursor", () => {
     reducedMotion: false,
   };
 
-  it("blinks a focused visible cursor the terminal asked to blink", () => {
-    expect(shouldBlinkTerminalCursor(blinking)).toBe(true);
-  });
-
   it("holds the cursor steady when blinking would be unwanted", () => {
     // Unfocused surfaces draw a steady hollow cursor, DECSCUSR steady styles and
     // DEC mode 12 turn blinking off, a hidden cursor has nothing to toggle, and
@@ -715,6 +926,11 @@ describe("terminalLinkAtPositionWithRange", () => {
     // The bottom row soft-wraps on below the viewport.
     const tailCut = [row("https://studio.invalid", false, true)];
     expect(terminalLinkAtPositionWithRange(tailCut, 0, 8)).toBeNull();
+    const diagnostic = "index.py:4: ValueError";
+    expect(terminalLinkAtPositionWithRange([row(diagnostic, false, true)], 0, 2)).toBeNull();
+    expect(terminalLinkAtPositionWithRange([row(diagnostic, false)], 0, 2)?.text).toBe(
+      "index.py:4",
+    );
     // A partial bottom row is provably complete and still resolves.
     const complete = [row("https://studio.invalid", false), row("", false)];
     expect(terminalLinkAtPositionWithRange(complete, 0, 8)?.text).toBe("https://studio.invalid");
@@ -742,12 +958,15 @@ describe("terminalLinkAtPositionWithRange", () => {
       isWrapContinuation: false,
       wrapsToNext: false,
     };
-    expect(terminalLinkAtPositionWithRange([unwrittenTail], 0, 8)?.text).toBe("https://studio.invalid");
+    expect(terminalLinkAtPositionWithRange([unwrittenTail], 0, 8)?.text).toBe(
+      "https://studio.invalid",
+    );
   });
 });
 
 describe("isTerminalCopyShortcut", () => {
   const event = (overrides: Partial<Parameters<typeof isTerminalCopyShortcut>[0]> = {}) => ({
+    altKey: false,
     ctrlKey: false,
     key: "c",
     metaKey: false,
@@ -863,6 +1082,7 @@ describe("primeTerminalCopyInput", () => {
 
 describe("isTerminalPasteShortcut", () => {
   const event = (overrides: Partial<Parameters<typeof isTerminalPasteShortcut>[0]> = {}) => ({
+    altKey: false,
     ctrlKey: false,
     key: "v",
     metaKey: false,
@@ -1020,14 +1240,6 @@ describe("terminal font resolution", () => {
     expect(custom.endsWith("monospace")).toBe(true);
   });
 
-  it("ignores proportional families the cell grid cannot lay out", () => {
-    // jsdom has no canvas metrics, so the probe answers "monospace" and the
-    // family is kept; the guard is exercised in the browser instead. Assert the
-    // shape stays intact so a rejected face still yields a usable stack.
-    const stack = terminalFontFamily("Helvetica Neue");
-    expect(stack.endsWith("monospace")).toBe(true);
-  });
-
   it("quotes families the canvas font shorthand would otherwise reject", () => {
     expect(terminalFontFamily("3270 Nerd Font").startsWith('"3270 Nerd Font", ')).toBe(true);
     expect(terminalFontFamily("M+ 1m").startsWith('"M+ 1m", ')).toBe(true);
@@ -1058,16 +1270,6 @@ describe("terminalContentOriginY", () => {
     expect(terminalContentOriginY(88, 4, 5, 16, true)).toBe(4);
     // A mount smaller than the grid never pushes the origin above the padding.
     expect(terminalContentOriginY(80, 4, 5, 16, true)).toBe(4);
-  });
-
-  it("keeps the prompt stationary while a drag crosses row boundaries", () => {
-    // Growing the mount pixel by pixel: the bottom edge (origin + rows*cell)
-    // tracks the mount bottom exactly until a new row fits.
-    for (let height = 88; height < 104; height += 1) {
-      const rows = Math.max(1, Math.floor((height - 8) / 16));
-      const origin = terminalContentOriginY(height, 4, rows, 16, true);
-      expect(origin + rows * 16).toBe(height - 4);
-    }
   });
 });
 

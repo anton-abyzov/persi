@@ -3,6 +3,7 @@ import type {
   EnvironmentId,
   AuthBrowserSessionResult,
   AuthClientMetadata,
+  AuthClientSessionRevokeResult,
   AuthEnvironmentScope,
   AuthGrantScope,
   AuthPairingCredentialResult,
@@ -85,7 +86,7 @@ export class PrimaryEnvironmentPairingCredentialRejectedError extends Schema.Tag
   },
 ) {
   override get message(): string {
-    return "This pairing link is expired, already used or unknown. A link works once and only for a few minutes: create a new one on the machine you are pairing with.";
+    return "This connection link is expired, already used or unknown. A link works once and only for a few minutes: create a new one on the computer you are connecting to.";
   }
 }
 
@@ -374,7 +375,7 @@ async function bootstrapServerAuth(urlCredential: string | null): Promise<Server
       status: "requires-auth",
       auth: currentSession.auth,
       ...(currentSession.reapprovalRequired
-        ? { errorMessage: currentSession.message ?? "Approve this device again in SpecWithCode." }
+        ? { errorMessage: currentSession.message ?? "Approve this device again in Persi." }
         : {}),
     };
   }
@@ -456,9 +457,12 @@ export async function revokeServerPairingLink(id: string): Promise<void> {
   }
 }
 
-export async function revokeServerClientSession(sessionId: AuthSessionId): Promise<void> {
+/** Revokes a sign-in; for a Connect phone the result says how far its removal reached. */
+export async function revokeServerClientSession(
+  sessionId: AuthSessionId,
+): Promise<AuthClientSessionRevokeResult> {
   try {
-    await runPrimaryHttp(
+    return await runPrimaryHttp(
       PrimaryEnvironmentHttpClient.pipe(
         Effect.flatMap((client) =>
           client.auth.revokeClient({ headers: {}, payload: { sessionId } }),

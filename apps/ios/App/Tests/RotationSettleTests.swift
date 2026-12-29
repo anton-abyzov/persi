@@ -10,6 +10,31 @@ import SWCSync
 /// resizes it, then left idle; the app must go quiet.
 nonisolated final class RotationSettleTests: XCTestCase {
   @MainActor func testRotationAndFoldSettleToIdle() throws {
+    let portrait = CGSize(width: 669, height: 951)
+    let landscape = CGSize(width: 951, height: 669)
+    let folded = CGSize(width: 466, height: 678)
+    try settles(from: folded, through: [
+      (portrait, .regular),
+      (landscape, .regular),
+      (portrait, .regular),
+      (landscape, .regular),
+      (folded, .compact),
+    ])
+  }
+
+  /// An iPad turned both ways, then its window dragged from full screen down
+  /// past the sidebar's width and back.
+  @MainActor func testIPadRotationAndWindowResizeSettleToIdle() throws {
+    try settles(from: CGSize(width: 820, height: 1180), through: [
+      (CGSize(width: 1180, height: 820), .regular),
+      (CGSize(width: 820, height: 1180), .regular),
+      (CGSize(width: 1376, height: 1032), .regular),
+      (CGSize(width: 507, height: 1032), .compact),
+      (CGSize(width: 1376, height: 1032), .regular),
+    ])
+  }
+
+  @MainActor private func settles(from start: CGSize, through stops: [(CGSize, UIUserInterfaceSizeClass)]) throws {
     let engine = FixtureEngine(scenario: .long)
     engine.latency = .zero
     engine.streamDelay = .zero
@@ -25,19 +50,10 @@ nonisolated final class RotationSettleTests: XCTestCase {
       previous?.makeKey()
     }
 
-    let portrait = CGSize(width: 669, height: 951)
-    let landscape = CGSize(width: 951, height: 669)
-    let folded = CGSize(width: 466, height: 678)
-    let sweeps: [(CGSize, CGSize, UIUserInterfaceSizeClass)] = [
-      (folded, portrait, .regular),
-      (portrait, landscape, .regular),
-      (landscape, portrait, .regular),
-      (portrait, landscape, .regular),
-      (landscape, folded, .compact),
-    ]
-    resize(host, to: folded, sizeClass: .compact)
+    var from = start
+    resize(host, to: start, sizeClass: start.width < 600 ? .compact : .regular)
     idle(2)
-    for (from, to, sizeClass) in sweeps {
+    for (to, sizeClass) in stops {
       host.traitOverrides.horizontalSizeClass = sizeClass
       for step in 1...12 {
         let t = CGFloat(step) / 12
@@ -47,6 +63,7 @@ nonisolated final class RotationSettleTests: XCTestCase {
       idle(1)
       let busy = cpuSeconds(during: 2)
       XCTAssertLessThan(busy, 0.5, "Still busy \(busy)s of 2s after moving to \(Int(to.width))x\(Int(to.height)): the layout is not settling")
+      from = to
     }
   }
 

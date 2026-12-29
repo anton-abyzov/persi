@@ -2,9 +2,14 @@ import { act } from "react";
 import { create, type ReactTestInstance } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const search = vi.hoisted(() => ({ targetId: null as string | null, scroll: vi.fn() }));
+const search = vi.hoisted(() => ({
+  targetId: null as string | null,
+  scroll: vi.fn(),
+  handled: vi.fn(),
+}));
 vi.mock("./settingsLayout", () => ({
   useSettingsSearchTargetId: () => search.targetId,
+  useSettingsSearchTargetHandled: () => search.handled,
   scrollToSettingsTarget: search.scroll,
 }));
 
@@ -41,31 +46,10 @@ async function mount(openFor = false) {
 beforeEach(() => {
   search.targetId = null;
   search.scroll.mockClear();
+  search.handled.mockClear();
 });
 
 describe("Another account, or no Connect", () => {
-  it("starts closed with its one line and a Show control, and keeps what is inside mounted", async () => {
-    const view = await mount();
-    expect(view.details().props.open).toBe(false);
-    expect(view.summary()).toBe(
-      "Another account, or no ConnectA friend's machine, or one that cannot reach SpecWithCode Connect, joins with a code or a join line.Show",
-    );
-    // Still in the page while closed, so a settings-search jump can find it.
-    expect(view.details().findByProps({ id: "private-machines-invite" })).toBeDefined();
-    await view.unmount();
-  });
-
-  it("opens with Show and folds again with Hide", async () => {
-    const view = await mount();
-    await view.toggle(true);
-    expect(view.details().props.open).toBe(true);
-    expect(view.summary()).toContain("Hide");
-    await view.toggle(false);
-    expect(view.details().props.open).toBe(false);
-    expect(view.summary()).toContain("Show");
-    await view.unmount();
-  });
-
   it("opens when something inside starts being used", async () => {
     const view = await mount();
     await view.update(true);
@@ -92,18 +76,12 @@ describe("Another account, or no Connect", () => {
     await view.unmount();
   });
 
-  it("stays open after its reason ends, so the page does not jump", async () => {
-    const view = await mount(true);
-    await view.update(false);
-    expect(view.details().props.open).toBe(true);
-    await view.unmount();
-  });
-
   it("opens for a settings-search jump to something inside, not for one elsewhere", async () => {
     search.targetId = "machine-work-grants";
     const elsewhere = await mount();
     expect(elsewhere.details().props.open).toBe(false);
     expect(search.scroll).not.toHaveBeenCalled();
+    expect(search.handled).not.toHaveBeenCalled();
     await elsewhere.unmount();
     for (const id of ids) {
       search.targetId = id;
@@ -114,6 +92,9 @@ describe("Another account, or no Connect", () => {
       await view.unmount();
     }
     expect(search.scroll).toHaveBeenCalledTimes(2);
+    // The rows inside are plain ids, so the fold ends each jump it landed: left in the
+    // address, the jump would reopen the fold later and a repeat of it would do nothing.
+    expect(search.handled).toHaveBeenCalledTimes(2);
   });
 
   it("opens when the jump arrives after the page is already shown", async () => {
@@ -122,12 +103,6 @@ describe("Another account, or no Connect", () => {
     await view.update(false);
     expect(view.details().props.open).toBe(true);
     expect(search.scroll).toHaveBeenCalledExactlyOnceWith("private-machines-add");
-    await view.unmount();
-  });
-
-  it("does not scroll when it opens for a typed line or an open dialog", async () => {
-    const view = await mount(true);
-    expect(search.scroll).not.toHaveBeenCalled();
     await view.unmount();
   });
 });

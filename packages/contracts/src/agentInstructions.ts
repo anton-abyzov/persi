@@ -11,8 +11,8 @@ export const AgentInstructions = Schema.String.check(
 );
 
 /**
- * Settings > Agents starts empty: it holds only what the user writes. The
- * rules SpecWithCode needs live in the server's runtime instructions and in
+ * Settings > Instructions starts empty: it holds only what the user writes. The
+ * rules Persi needs live in the server's runtime instructions and in
  * code, so editing or clearing this text cannot remove them.
  */
 export const DEFAULT_AGENT_INSTRUCTIONS = "";
@@ -40,14 +40,15 @@ export function userAgentInstructions(value: string | undefined): string {
  * Added to every agent's instructions, after whatever the user wrote: the
  * service's database is live, and a direct open, even read-only, can crash
  * the service or lose its newest writes (M4, October 15 and 16 2026).
+ * `cli` is the command name installed on the machine the agent runs on.
  */
-export const LIVE_DATABASE_INSTRUCTIONS = `<live_database>
-Never open, copy, move or delete SpecWithCode's \`userdata/statev2.sqlite*\` files (under \`~/.specwithcode/\` or \`~/.specweave-studio/\`) with any tool, even read-only: it can crash the service. Read with \`specweave-studio db query "SELECT ..."\` or copy with \`specweave-studio db snapshot <file>\`.
+export const liveDatabaseInstructions = (cli: string): string => `<live_database>
+Never open, copy, move or delete Persi's \`userdata/statev2.sqlite*\` files (under \`~/.specwithcode/\` or \`~/.specweave-studio/\`) with any tool, even read-only: it can crash the service. Read with \`${cli} db query "SELECT ..."\` or copy with \`${cli} db snapshot <file>\`.
 </live_database>`;
 
-/** The user's instructions followed by the rules SpecWithCode always adds. */
-export function withServiceInstructions(instructions: string): string {
-  return [instructions.trim(), LIVE_DATABASE_INSTRUCTIONS].filter(Boolean).join("\n\n");
+/** The user's instructions followed by the rules Persi always adds. */
+export function withServiceInstructions(instructions: string, cli: string): string {
+  return [instructions.trim(), liveDatabaseInstructions(cli)].filter(Boolean).join("\n\n");
 }
 
 /** Project instructions supplement environment instructions; an empty project cannot erase them. */

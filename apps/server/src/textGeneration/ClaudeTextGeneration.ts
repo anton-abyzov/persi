@@ -112,6 +112,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     prompt,
     outputSchema: outputSchemaJson,
     modelSelection,
+    untrustedCheckout,
   }: TextGenerationOperations.Request<S>): Effect.fn.Return<
     S["Type"],
     TextGenerationError,
@@ -156,14 +157,16 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       thinkingDescriptor?.type === "boolean"
         ? getModelSelectionBooleanOptionValue(resolvedModelSelection, "thinking")
         : undefined;
+    // Always said, so a person's own `fastMode` setting never bills credits from here.
     const fastMode =
-      fastModeDescriptor?.type === "boolean" ? fastModeDescriptor.currentValue : undefined;
+      fastModeDescriptor?.type === "boolean" &&
+      getModelSelectionBooleanOptionValue(resolvedModelSelection, "fastMode") === true;
     // A preset route pins its address over a user settings.json env block (1513).
     const openModelEnv = openModelSettingsEnvironment(claudeEnvironment);
     const settings = {
       disableAllHooks: true,
       ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
-      ...(fastMode ? { fastMode: true } : {}),
+      fastMode,
       ...(openModelEnv === undefined ? {} : { env: openModelEnv }),
     };
     const settingsJson = yield* encodeJsonForOperation(
@@ -202,6 +205,9 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           "",
           "--disable-slash-commands",
           "--strict-mcp-config",
+          // A checkout the person does not trust: its .claude settings (an
+          // apiKeyHelper, env, hooks) and local settings stay unloaded.
+          ...(untrustedCheckout === true ? ["--setting-sources", "user"] : []),
           "--permission-mode",
           "dontAsk",
         ],
@@ -298,5 +304,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     );
   });
 
-  return TextGenerationOperations.fromRunner("ClaudeTextGeneration", runClaudeJson);
+  // Claude runs in the checkout with only user settings (`--setting-sources user`).
+  return TextGenerationOperations.fromRunner("ClaudeTextGeneration", runClaudeJson, {
+    honoursCheckoutTrust: true,
+  });
 });

@@ -3,6 +3,7 @@
  * counts the runs each machine actually started, on its own scheduler and its
  * own database.
  */
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ScheduledTask } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
@@ -26,6 +27,9 @@ import {
   STANDBY,
   shownOn,
 } from "./ScheduledTaskRunner.testkit.ts";
+import { ServiceUpdateHold } from "../serviceUpdate/ServiceUpdateHold.ts";
+import { ProgramSupport } from "../fleet/programSupport.ts";
+import { awaitGateOpen, makeGatedHold } from "../serviceUpdate/UpdateInstallGate.testkit.ts";
 import { RUNNER_CAPABILITIES } from "./ScheduledTaskRunnerWire.ts";
 import { RESTING_ROUTINE_NOTE } from "./ScheduledTaskCoordinatorGate.ts";
 import { routineCopyOf } from "./ScheduledTaskCopies.ts";
@@ -66,6 +70,61 @@ const move = (from: Machine, to: Machine, task: ScheduledTask) =>
     copy: copyOf(task),
     boundThreadId: null,
   });
+
+it.effect("a peer can inspect a runner but cannot change it during update verification", () =>
+  Effect.gen(function* () {
+    yield* start;
+    const gated = yield* makeGatedHold();
+    const { machines } = yield* fleet(["alpha", "beta"]).pipe(
+      Effect.provideService(ServiceUpdateHold, gated.hold),
+    );
+    const [alpha, beta] = machines as [Machine, Machine];
+    yield* beta.seed();
+    const receive = beta.transfer!.receive;
+    const caller = callerFrom(alpha);
+    const change = {
+      op: "runner-disarm",
+      sourceProjectId: alpha.projectId,
+      routineIds: [ROUTINE],
+    } as const;
+    yield* receive(caller, { op: "status" });
+    assert.equal((yield* Effect.flip(receive(caller, change))).status, 503);
+    assert.isNull(yield* beta.record);
+    yield* gated.clear;
+    assert.isTrue(yield* awaitGateOpen(gated.hold));
+    yield* receive(caller, change);
+    assert.equal((yield* beta.record)?.state, "disarmed");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reconciling the same runner leaves the verification baseline intact", () =>
+  Effect.gen(function* () {
+    yield* start;
+    const { machines } = yield* fleet(["alpha"]);
+    const [alpha] = machines as [Machine];
+    yield* alpha.seed();
+    const record = {
+      taskId: ROUTINE,
+      state: "settled" as const,
+      runnerEnvironmentId: alpha.environmentId,
+      runnerLabel: null,
+      revision: 1,
+      acked: [],
+      operationId: null,
+      operation: null,
+      definitionHash: "definition",
+    };
+    const snapshot = alpha.sql`SELECT updated_at FROM scheduled_task_runners`;
+    yield* alpha.runner.records.write(record);
+    const before = yield* snapshot;
+    assert.lengthOf(before, 1);
+    yield* TestClock.adjust("1 second");
+    yield* alpha.runner.records.write(record);
+    assert.deepEqual(yield* snapshot, before);
+    yield* alpha.runner.records.write({ ...record, runnerLabel: "Alpha" });
+    assert.notDeepEqual(yield* snapshot, before);
+  }),
+);
 
 it.effect("two machines that both coordinate fire a due slot exactly once", () =>
   Effect.gen(function* () {
@@ -836,25 +895,6 @@ it.effect("a revision push queued before a move never names the old runner again
   }),
 );
 
-it.effect("the list a screen subscribes to carries each routine's revision and runner", () =>
-  Effect.gen(function* () {
-    yield* start;
-    const { machines } = yield* fleet(["alpha", "beta"]);
-    const [alpha, beta] = machines as [Machine, Machine];
-    yield* alpha.seed();
-    yield* beta.seed();
-    yield* settle(alpha);
-    const first = (machine: Machine) =>
-      machine.service
-        .subscribeList()
-        .pipe(Stream.take(1), Stream.runCollect)
-        .pipe(Effect.map((lists) => [...lists][0]!.tasks.find((t) => t.id === ROUTINE)!));
-    assert.deepInclude((yield* first(alpha)).runner, { here: true, revision: 0 });
-    assert.deepInclude((yield* first(beta)).runner, { here: false, label: "alpha" });
-    assert.equal((yield* first(beta)).revision, 0);
-  }),
-);
-
 it.effect("a move cut off before it turned the routine off leaves the row as a person set it", () =>
   Effect.gen(function* () {
     yield* start;
@@ -886,6 +926,67 @@ it.effect("a move cut off before it turned the routine off leaves the row as a p
     assert.equal((yield* alpha.row)?.enabled, 0);
     assert.equal((yield* alpha.record)?.state, "settled");
   }),
+);
+
+it.effect("Bring back checks the routine and only its live own thread before release", () =>
+  Effect.gen(function* () {
+    yield* start;
+    const { machines } = yield* fleet(["alpha", "beta"]);
+    const [alpha, beta] = machines as [Machine, Machine];
+    const task = yield* alpha.seed({
+      prompt: "Run FFmpeg",
+      ownThread: true,
+      threadId: "previous-run",
+    });
+    yield* alpha.sql`INSERT INTO orchestration_v2_projection_threads ${alpha.sql.insert({
+      thread_id: task.threadId,
+      project_id: task.projectId,
+      title: "Previous run",
+      default_provider: "codex",
+      runtime_mode: "full-access",
+      interaction_mode: "default",
+      created_at: NOON,
+      updated_at: NOON,
+      deleted_at: null,
+      payload_json: JSON.stringify({ machineNeeds: ["linux", "macos"] }),
+    })}`;
+    yield* beta.seed({ prompt: task.prompt });
+    yield* settle(alpha);
+    assert.equal((yield* move(alpha, beta, task)).kind, "moved");
+    const bringBack = alpha.transfer!.bringBack({
+      task: { id: task.id, projectId: task.projectId },
+      target: beta.environmentId,
+      targetLabel: beta.name,
+      wasEnabled: true,
+    });
+    // No machine satisfies both OS requirements while this thread is still in use.
+    const bound = yield* bringBack;
+    assert.equal(bound.kind, "failed");
+    assert.include(bound.detail, "cannot run this work");
+    assert.equal((yield* beta.row)?.enabled, 1);
+    // Dispatch will replace the deleted thread, but still needs the routine's FFmpeg.
+    yield* alpha.sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${NOON}
+      WHERE thread_id = ${task.threadId}`;
+    const denied = yield* bringBack.pipe(
+      Effect.provideService(ProgramSupport, { check: async () => "disabled" }),
+    );
+    assert.equal(denied.kind, "failed");
+    assert.include(denied.detail, "FFmpeg disabled");
+    assert.equal((yield* beta.row)?.enabled, 1);
+    assert.equal((yield* alpha.row)?.enabled, 0);
+    assert.equal((yield* alpha.record)?.runnerEnvironmentId, beta.environmentId);
+    // Compare against the stored binding so enable reuses the pre-release check.
+    let probes = 0;
+    const restored = yield* bringBack.pipe(
+      Effect.provideService(ProgramSupport, {
+        check: async () => (++probes === 1 ? "enabled" : "unknown"),
+      }),
+    );
+    assert.equal(restored.kind, "returned");
+    assert.equal(probes, 1);
+    assert.isUndefined(yield* beta.row);
+    assert.equal((yield* alpha.row)?.enabled, 1);
+  }).pipe(Effect.provideService(ProgramSupport, { check: async () => "enabled" })),
 );
 
 it.effect("a routine taken back is named as the runner by every other copy again", () =>

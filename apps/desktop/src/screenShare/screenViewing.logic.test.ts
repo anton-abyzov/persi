@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ScreenViewingRegistry } from "./screenViewing.logic.ts";
+import { SCREEN_VIEW_GONE_MS, ScreenViewingRegistry } from "./screenViewing.logic.ts";
 
 const A = "token-aaaaaaaa";
 const B = "token-bbbbbbbb";
@@ -134,5 +134,115 @@ describe("ScreenViewingRegistry", () => {
     expect(registry.begin(2, B, "mac-a", { frames: 0 }).kind).toBe("elsewhere");
     registry.release(2);
     expect(kept).toEqual([]);
+  });
+
+  it("closes every view and window, and answers once none is counted (2034)", async () => {
+    const registry = new ScreenViewingRegistry();
+    expect(await registry.closeAll(10)).toBe(true);
+    registry.begin(1, A, "mac-a");
+    registry.holdWindow(2, "mac-b");
+    const asked: unknown[] = [];
+    registry.closeWith((owners) => {
+      asked.push(...owners);
+      queueMicrotask(() => {
+        registry.end(1, A);
+        registry.release(2);
+      });
+    });
+    expect(await registry.closeAll(1_000)).toBe(true);
+    expect(asked).toEqual([
+      { owner: 1, tokens: [A] },
+      { owner: 2, tokens: [] },
+    ]);
+    expect(registry.active()).toBe(false);
+  });
+
+  it("answers false when a view is still counted at the deadline (2034)", async () => {
+    const registry = new ScreenViewingRegistry();
+    registry.begin(1, A, "mac-a");
+    let fire = () => {};
+    const waiting = registry.closeAll(1_500, {
+      now: () => 0,
+      after: (ms, run) => {
+        expect(ms).toBe(1_500);
+        fire = run;
+        return () => {};
+      },
+    });
+    fire();
+    expect(await waiting).toBe(false);
+    expect(registry.active()).toBe(true);
+  });
+
+  it("keeps closing until the last picture is off the screen, and answers late as false (2034)", async () => {
+    const registry = new ScreenViewingRegistry();
+    let now = 0;
+    const timers: Array<{ ms: number; run: () => void }> = [];
+    const clock = {
+      now: () => now,
+      after: (ms: number, run: () => void) => {
+        timers.push({ ms, run });
+        return () => {};
+      },
+    };
+    registry.begin(1, A, "mac-a");
+    const answers: boolean[] = [];
+    const first = registry.closeAll(1_500, clock).then((closed) => answers.push(closed));
+    // A page that reloads says its view ended while its picture is still there.
+    registry.dropViews(1);
+    await Promise.resolve();
+    expect(answers).toEqual([]);
+    expect(registry.closing).toBe(true);
+    expect(timers.at(-1)?.ms).toBe(SCREEN_VIEW_GONE_MS);
+    timers.at(-1)?.run();
+    await first;
+    expect(answers).toEqual([true]);
+    expect(registry.closing).toBe(false);
+
+    registry.begin(1, A, "mac-a");
+    const late = registry.closeAll(1_500, clock);
+    now = 1_510;
+    registry.end(1, A);
+    expect(await late).toBe(false);
+  });
+
+  it("counts a closing view as on screen, for a second start too, and says what is left of the wait (2034)", async () => {
+    const registry = new ScreenViewingRegistry();
+    let now = 0;
+    const timers: Array<() => void> = [];
+    const clock = {
+      now: () => now,
+      after: (_ms: number, run: () => void) => {
+        timers.push(run);
+        return () => {};
+      },
+    };
+    registry.begin(1, A, "mac-a");
+    const left: number[] = [];
+    registry.closeWith((_asked, remaining) => {
+      now += 200;
+      left.push(remaining());
+      registry.end(1, A);
+    });
+    const first = registry.closeAll(1_500, clock);
+    expect(left).toEqual([1_300]);
+    // The view said it ended; its picture may still be there, so no computer action runs yet.
+    expect(registry.active()).toBe(false);
+    expect(registry.onScreen).toBe(true);
+    let second: boolean | undefined;
+    const again = registry.closeAll(1_500, clock).then((closed) => (second = closed));
+    await Promise.resolve();
+    expect(second).toBeUndefined();
+    for (const run of timers) run();
+    expect(await first).toBe(true);
+    expect(await again).toBe(true);
+    expect(registry.onScreen).toBe(false);
+  });
+
+  it("waits for a viewer window that is still being made (2034)", async () => {
+    const registry = new ScreenViewingRegistry();
+    const opened = registry.beginOpening();
+    registry.closeWith(() => queueMicrotask(opened));
+    expect(await registry.closeAll(1_000)).toBe(true);
   });
 });

@@ -5,9 +5,12 @@ import androidx.core.content.edit
 import com.specwithcode.sync.AppEngine
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.AppearancePreference
+import com.specwithcode.sync.EngineHolds
 import com.specwithcode.sync.FixtureEngine
 import com.specwithcode.sync.FixtureLinkedState
 import com.specwithcode.sync.FixtureScenario
+import com.specwithcode.sync.MemoryPhonePreferences
+import com.specwithcode.sync.PhonePreferences
 import com.specwithcode.sync.TimelineDetail
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -121,6 +124,13 @@ sealed interface EngineMode {
 /** The model screens read, and how it is filled. */
 class AppSession(val model: AppModel, val mode: EngineMode, internal val scope: CoroutineScope) {
     val isSample: Boolean get() = mode is EngineMode.Sample
+
+    /**
+     * Sample data's phone choices (coordinator defaults, Persi's machine), kept in memory for as
+     * long as the session: the app's view model holds the session, so they outlive a rotation,
+     * and leaving sample data forgets them.
+     */
+    val samplePreferences: PhonePreferences by lazy { MemoryPhonePreferences() }
 }
 
 /**
@@ -160,14 +170,17 @@ class AppSessionHolder(
         return AppSession(model, mode, scope)
     }
 
-    /** Whether the app is in the foreground; the engine in use follows it. */
-    private var foreground = false
+    /**
+     * What keeps the engine connected: the foreground, or a hold such as a running voice turn. The
+     * engine in use follows it, and so does the next one after [switchTo].
+     */
+    val holds: EngineHolds = EngineHolds { current.model.engine.setActive(it) }
 
-    /** Foreground (true) or background (false): passed to the engine in use, and to the next one after [switchTo]. */
-    fun setActive(active: Boolean) {
-        foreground = active
-        current.model.engine.setActive(active)
-    }
+    /**
+     * Foreground (true) or background (false). Going to the background closes the sockets only
+     * when nothing holds the engine; a voice turn keeps them until it ends.
+     */
+    fun setActive(active: Boolean) = holds.scene(active)
 
     /** Switches engines. [persist] is false for a one-off launch (e.g. a screenshot run). */
     fun switchTo(mode: EngineMode, persist: Boolean = true) {
@@ -179,6 +192,6 @@ class AppSessionHolder(
         old.scope.cancel()
         val next = build(mode)
         mutableSession.value = next
-        if (foreground) next.model.engine.setActive(true)
+        if (holds.isActive) next.model.engine.setActive(true)
     }
 }

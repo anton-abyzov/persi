@@ -1,7 +1,7 @@
 import Foundation
 import SWCTransport
 
-/// A way to sign in to SpecWithCode Connect. A store build always offers Sign in
+/// A way to sign in to Persi. A store build always offers Sign in
 /// with Apple beside any other (App Store guideline 4.8): it carries the entitlement.
 public enum ConnectSignInMethod: String, Sendable, Hashable, CaseIterable, Identifiable {
   case apple, google, github
@@ -37,13 +37,16 @@ public struct ConnectUser: Sendable, Hashable {
   }
 }
 
-/// The account behind SpecWithCode Connect. The app implements it with the
+/// The account behind Persi. The app implements it with the
 /// Clerk SDK; tests use a fake.
 @MainActor
 public protocol ConnectAccount: AnyObject, Sendable {
   var config: ConnectConfig { get }
   /// Waits until a saved session, if any, is restored.
   func load() async
+  /// The saved session is back, or it is certain that there is none. False
+  /// when `load()` gave up waiting: no session then says nothing yet.
+  var isRestored: Bool { get }
   /// The signed-in person, nil when signed out.
   var currentUser: ConnectUser? { get }
   func signIn(with method: ConnectSignInMethod) async throws
@@ -55,7 +58,7 @@ public protocol ConnectAccount: AnyObject, Sendable {
   func confirmSessionEnded() async -> Bool
 }
 
-/// What the app shows about SpecWithCode Connect. Nil on `AppModel` when the
+/// What the app shows about Persi. Nil on `AppModel` when the
 /// build has no Connect configuration.
 public struct ConnectState: Sendable, Hashable {
   public var methods: [ConnectSignInMethod]
@@ -82,7 +85,7 @@ public struct ConnectState: Sendable, Hashable {
   public var isSignedIn: Bool { user != nil }
 
   /// Shown while the relay refuses a sign-in Clerk still holds.
-  public static let relayRefusedMessage = "SpecWithCode Connect couldn't check your sign-in. Retrying."
+  public static let relayRefusedMessage = "Persi couldn't check your sign-in. Retrying."
 
   /// The Connect row on a machine's screen. Someone signed in is not told to sign in.
   public var machineRowSubtitle: String {
@@ -92,7 +95,7 @@ public struct ConnectState: Sendable, Hashable {
   }
 
   /// Shown while signed out after this phone was removed from the account.
-  public static let removedMessage = ConnectError.deviceRemovedMessage
+  public static var removedMessage: String { ConnectError.deviceRemovedMessage }
 }
 
 /// A phone on the signed-in account, for "Your phones".

@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off - one disposable folder for a handoff record.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import {
   EnvironmentId,
   ProjectId,
@@ -10,6 +14,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { expect, it } from "@effect/vitest";
+import * as ServerConfig from "../../../config.ts";
+import * as WorkGrants from "../../../fleet/WorkGrants.ts";
+import { unscopedGrant } from "../../../fleet/workGrantPolicy.ts";
+import { openContinuation } from "../../../handoff/HandoffContextStore.ts";
+import { HandoffMode } from "../../../handoff/HandoffMode.ts";
+import { EMPTY_HANDOFF_DOCUMENT, emptyThreadRecord } from "../../../handoff/handoffState.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as Threads from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
@@ -22,14 +32,14 @@ import { ThreadToolkit } from "./tools.ts";
 
 const cases = [
   {
-    name: "code caller cannot merge a personal fork into Percy",
+    name: "code caller cannot merge a personal fork into Persi",
     caller: "code",
     parent: "aide",
     source: "aide",
     denied: true,
   },
   {
-    name: "Percy cannot merge a code fork into its project",
+    name: "Persi cannot merge a code fork into its project",
     caller: "aide",
     parent: "code",
     source: "code",
@@ -43,7 +53,7 @@ const cases = [
     denied: true,
   },
   {
-    name: "Percy cannot import a code source into Percy",
+    name: "Persi cannot import a code source into Persi",
     caller: "aide",
     parent: "aide",
     source: "code",
@@ -174,6 +184,14 @@ it.effect(
     const baseServices = Layer.mergeAll(
       NodeCrypto.layer,
       Layer.mock(ProjectService.ProjectService)({
+        snapshot: Effect.succeed({
+          projects: ["aide", "code"].map((id) => ({
+            id: ProjectId.make(id),
+            deletedAt: null,
+            workspaceSettings: { kind: id === "aide" ? "personal" : "code" },
+          })),
+          updatedAt: "2026-11-23T00:00:00.000Z",
+        } as never),
         getById: (id) =>
           Effect.succeed(
             Option.some({
@@ -183,6 +201,8 @@ it.effect(
       }),
       Layer.mock(Threads.ThreadManagementService)({
         getThreadShell: (id) => Effect.succeed(byId.get(id) ?? null),
+        getProjectThreadRecords: ((asked: { threadId: ThreadId }) =>
+          Effect.succeed({ thread: byId.get(asked.threadId) })) as never,
       }),
       Layer.mock(ThreadSearch.ThreadSearch)({
         search: () =>
@@ -227,7 +247,28 @@ it.effect(
         const pending = yield* toolkit
           .handle("studio_pending_request_list", { threadId: personalThreadId })
           .pipe(Stream.unwrap, Stream.runCollect);
+        const record = yield* toolkit
+          .handle("studio_handoff_context", { threadId: personalThreadId })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        const ungranted = yield* toolkit
+          .handle("studio_handoff_context", { threadId: codeThreadId })
+          .pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            // A grant from another machine that covers no project here.
+            Effect.provideService(WorkGrants.WorkGrants, {
+              ...(WorkGrants.WorkGrants.defaultValue() as WorkGrants.WorkGrantsShape),
+              enabled: true,
+              forClient: () =>
+                Effect.succeed({
+                  ...unscopedGrant(EnvironmentId.make("peer")),
+                  projects: { kind: "listed" as const, projectIds: [] },
+                }),
+            }),
+          );
         return {
+          record: record.at(-1)?.result,
+          ungranted: ungranted.at(-1)?.result,
           search: search.at(-1)?.result,
           cfg: cfg.at(-1)?.result,
           queue: queue.at(-1)?.result,
@@ -258,6 +299,7 @@ it.effect(
       expect(asCode.cfg).toMatchObject({ code: "capability_denied" });
       expect(asCode.queue).toMatchObject({ code: "capability_denied" });
       expect(asCode.pending).toMatchObject({ code: "capability_denied" });
+      expect(asCode.record).toMatchObject({ code: "capability_denied" });
 
       const asRemoteCoordinator = yield* runWith({
         environmentId: EnvironmentId.make("test"),
@@ -276,6 +318,108 @@ it.effect(
       expect(asRemoteCoordinator.cfg).toMatchObject({ code: "outside_grant_scope" });
       expect(asRemoteCoordinator.queue).toMatchObject({ code: "outside_grant_scope" });
       expect(asRemoteCoordinator.pending).toMatchObject({ code: "outside_grant_scope" });
+      expect(asRemoteCoordinator.record).toMatchObject({ code: "outside_grant_scope" });
+      expect(asRemoteCoordinator.ungranted).toMatchObject({ code: "outside_grant_scope" });
     });
   },
 );
+
+it.effect("gives a thread its own handoff record in pages, and no other thread's", () => {
+  const mine = ThreadId.make("continued");
+  const other = ThreadId.make("other");
+  const projectId = ProjectId.make("code");
+  const stateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "swc-handoff-record-"));
+  const text = "Every step of the report. ".repeat(400);
+  const scope = {
+    environmentId: EnvironmentId.make("test"),
+    requestNamespace: "test",
+    issuedAt: 1,
+    capabilities: new Set(["orchestration" as const]),
+    client: undefined,
+    thread: {
+      threadId: mine,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerSessionId: "test",
+    },
+  };
+  return Effect.gen(function* () {
+    const opening = yield* Effect.promise(() =>
+      openContinuation(stateDir, EMPTY_HANDOFF_DOCUMENT, {
+        threadId: mine,
+        resume: true,
+        request: { reason: "handoff", epoch: 2 },
+        detail: { transcript: [] },
+        replica: {
+          sourceEnvironmentId: EnvironmentId.make("env-a"),
+          sourceLabel: "Laptop",
+          sourceThreadId: ThreadId.make("source"),
+          checkpoint: {
+            sequence: 4,
+            createdAt: "2026-11-19T14:00:00.000Z",
+            branch: "main",
+            commit: "a".repeat(40),
+            runEnding: "handoff",
+            skipped: [],
+            sideEffects: [],
+            note: { done: text, next: "", openQuestions: "", createdAt: "" },
+          },
+        } as never,
+      }),
+    );
+    const read = (thread: ThreadId, input: Record<string, unknown>) =>
+      Effect.gen(function* () {
+        const toolkit = yield* ThreadToolkit.pipe(
+          Effect.provide(McpToolAccess.HandlersLayer.layer(handlers)),
+        );
+        const output = yield* toolkit
+          .handle("studio_handoff_context", input)
+          .pipe(Stream.unwrap, Stream.runCollect);
+        return output.at(-1)?.result;
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeCrypto.layer,
+            Layer.mock(ProjectService.ProjectService)({
+              getById: () =>
+                Effect.succeed(Option.some({ workspaceSettings: { kind: "code" } } as never)),
+            }),
+            Layer.mock(Threads.ThreadManagementService)({
+              getThreadShell: (id) => Effect.succeed({ ...liveThreadShell(id), projectId }),
+              getProjectThreadRecords: ((asked: { threadId: ThreadId }) =>
+                Effect.succeed({
+                  thread: { ...liveThreadShell(asked.threadId), projectId },
+                })) as never,
+            }),
+            Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
+            Layer.succeed(ServerConfig.ServerConfig, { stateDir } as never),
+            Layer.succeed(HandoffMode, {
+              document: Effect.succeed({
+                ...EMPTY_HANDOFF_DOCUMENT,
+                threads: { [mine]: { ...emptyThreadRecord(projectId), ...opening.saved } },
+              }),
+            } as never),
+            Layer.succeed(McpInvocationContext.McpInvocationContext, {
+              ...scope,
+              thread: { ...scope.thread, threadId: thread },
+            }),
+          ),
+        ),
+      );
+    const first = yield* read(mine, { maxChars: 500 });
+    expect(first).toMatchObject({
+      threadId: mine,
+      source: { machineLabel: "Laptop", threadId: "source", checkpoint: 4, epoch: 2 },
+      offset: 0,
+      nextOffset: 500,
+    });
+    const rest = yield* read(mine, { threadId: mine, offset: 500, maxChars: 20_000 });
+    expect(rest).toMatchObject({ offset: 500, nextOffset: null });
+    const joined = [first, rest].map((page) => (page as { text: string }).text).join("");
+    expect(joined).toContain(text);
+    // Another thread neither reads it by name nor has one of its own.
+    expect(yield* read(other, { threadId: mine })).toMatchObject({ code: "capability_denied" });
+    expect(yield* read(other, {})).toMatchObject({ code: "invalid_request" });
+  }).pipe(
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(stateDir, { recursive: true, force: true }))),
+  );
+});

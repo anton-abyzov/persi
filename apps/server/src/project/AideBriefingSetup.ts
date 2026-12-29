@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 /**
  * The assistant is proactive by default: once this machine's assistant may
  * read the person's Gmail or Calendar, it gets the daily briefing routine
@@ -98,7 +99,7 @@ export function briefingSetupStep(input: BriefingSetupInput): BriefingSetupStep 
   if (!input.aideEnabled || input.google.email === null) return null;
   const assistant = machineAssistantOf(input.projects);
   if (assistant === undefined || assistant.workspaceSettings?.archived === true) return null;
-  // When Percy is linked across machines, only the active runner seat creates a briefing
+  // When Persi is linked across machines, only the active runner seat creates a briefing
   // so linked machines do not fire duplicate 08:00 briefings against the same mailbox.
   if (personalRunnerSeat(assistant.workspaceSettings as never) === "rests") return null;
   const projectId = assistant.projectId;
@@ -114,7 +115,11 @@ export function briefingSetupStep(input: BriefingSetupInput): BriefingSetupStep 
   }
   // Without a model there is nothing to run it on yet; try again later.
   if (assistant.defaultModelSelection === null) return null;
-  return { kind: "create", projectId, model: assistant.defaultModelSelection };
+  return {
+    kind: "create",
+    projectId,
+    model: withoutLongRunningEffort(assistant.defaultModelSelection),
+  };
 }
 
 export function briefingRoutine(
@@ -205,6 +210,7 @@ export function earlyBriefingReplacement(
       interactionMode: task.interactionMode,
       createdBy: task.createdBy,
       creationSource: task.creationSource,
+      ...(task.modelTrack === undefined ? {} : { modelTrack: task.modelTrack }),
       ...(task.modelPinned === undefined ? {} : { modelPinned: task.modelPinned }),
       ...(task.check === undefined ? {} : { check: task.check }),
       ...(task.brief === undefined ? {} : { brief: task.brief }),
@@ -337,6 +343,7 @@ export function fullAccessBriefingDowngrade(
     interactionMode: task.interactionMode,
     createdBy: task.createdBy,
     creationSource: task.creationSource,
+    ...(task.modelTrack === undefined ? {} : { modelTrack: task.modelTrack }),
     ...(task.modelPinned === undefined ? {} : { modelPinned: task.modelPinned }),
     ...(task.check === undefined ? {} : { check: task.check }),
     ...(task.brief === undefined ? {} : { brief: task.brief }),

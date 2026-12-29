@@ -29,6 +29,10 @@ const PART_LABELS: Readonly<Record<string, string>> = {
   release: "release builds",
   "app-versions": "old app versions",
   logs: "logs",
+  transfers: "file transfers",
+  attachments: "attachments",
+  "browser-artifacts": "browser recordings",
+  providers: "provider data",
   other: "other",
 };
 
@@ -81,7 +85,7 @@ export function forgetRecoveredDismissals(
 /**
  * One notice per machine whose disk is actually running low, the primary
  * environment first. The app folder's size alone never raises a notice; it
- * stays in Settings > Storage. When a disk is low, its notice names the
+ * stays in Settings > Machines > Storage. When a disk is low, its notice names the
  * folder's largest parts and offers Review storage, so each machine gets one
  * card, not two.
  *

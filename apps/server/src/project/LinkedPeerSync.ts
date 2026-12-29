@@ -113,6 +113,7 @@ import {
   personalPairRoles,
   personalPassHolds,
 } from "./personalPairDrivers.ts";
+import * as RemovalNotes from "./personalRemovalNotes.ts";
 import { PersonalShareEngine } from "./PersonalShareEngine.ts";
 import { PersonalShareReconciler } from "./PersonalShareReconciler.ts";
 
@@ -167,6 +168,8 @@ export interface LinkedPeerSyncDeps {
     project: Project,
     peer: LogicalProjectMember,
     message: string,
+    /** When that peer removed this seat, as it says; undefined when it names no time. */
+    removedAt?: string,
   ) => Effect.Effect<"unlinked" | "dropped" | null, unknown>;
   /** Personal seats: whether this machine lets that one sync with it (an own grant here). */
   readonly personalPeerAllowed?: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
@@ -177,6 +180,8 @@ export interface LinkedPeerSyncDeps {
    * is off, this machine's personal seats pair with no one, even when still linked.
    */
   readonly personalSwitchOn?: Effect.Effect<boolean>;
+  /** The machines the owner removed here whose removal is not finished (1448 AC-07). */
+  readonly personalRemoving?: RemovalNotes.PersonalRemovalNotes["pending"];
   readonly memory: Pick<LinkedMemorySync["Service"], "memoryExport" | "memoryMerge">;
   readonly plans: Pick<ProjectPlanService["Service"], "exportLinked" | "mergeLinked">;
   readonly peers: Pick<
@@ -884,7 +889,7 @@ export const makeLinkedPeerSync = (deps: LinkedPeerSyncDeps) =>
         ) {
           // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- the personal hooks fail with whatever ProjectService fails with; each is logged and never rethrown.
           const reaction = yield* deps
-            .personalPeerFenced(project, member, theirs.failure.message)
+            .personalPeerFenced(project, member, theirs.failure.message, theirs.failure.removedAt)
             .pipe(Effect.orElseSucceed(() => null));
           if (reaction !== null) {
             changedThisPass.add(project.id);
@@ -1316,6 +1321,7 @@ export const make = Effect.gen(function* () {
   const hold = yield* ServiceUpdateHold.optional;
   const guard = yield* Effect.serviceOption(CoordinatorReleaseGuard);
   const share = yield* PersonalShareEngine;
+  const removals = yield* RemovalNotes.personalRemovalNotes;
   // Member sync needs the peer route, which ProjectLink itself does not hold.
   yield* link.registerMembersSync({
     refresh: refreshMembersFrom({
@@ -1374,8 +1380,14 @@ export const make = Effect.gen(function* () {
       }).pipe(Effect.andThen(link.supersede(input))),
     adoptMembers: link.adoptMembers,
     addPredecessorMembers: link.addPredecessorMembers,
-    ...personalPeerSyncDeps(projects, environment, yield* WorkGrants.WorkGrants),
-    personalReach: share.reach,
+    ...personalPeerSyncDeps(
+      projects,
+      environment,
+      yield* WorkGrants.WorkGrants,
+      share.switchedOnAt,
+    ),
+    personalReach: RemovalNotes.reachUnlessRemoved(removals, share.reach),
+    personalRemoving: removals.pending,
     personalSwitchOn: share.switchOn,
     memory,
     plans,
@@ -1449,7 +1461,7 @@ export const start = Effect.gen(function* () {
   const outbox = yield* CoordinatorMessageOutbox;
   const sync = yield* LinkedPeerSync;
   const state = yield* LinkedPeerSyncState;
-  // The one Percy links itself on the same tick (1448 T-14), before its pairs sync.
+  // The one Persi links itself on the same tick (1448 T-14), before its pairs sync.
   const percy = yield* PersonalShareReconciler;
   const loop = Effect.gen(function* () {
     let seen = yield* sync.signature;

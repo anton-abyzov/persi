@@ -22,8 +22,7 @@ final class MobileReadabilityUITests: SWCUITestCase {
   func testReplyThreadLinkOpensKnownThreadAndItsRealPlanSurface() throws {
     launch(fixture: "readability")
     waitForHome()
-    let link = app.links.matching(identifier: "studio://thread/t-release").firstMatch
-    revealOlder(link)
+    let link = revealReleaseLink()
     attachScreenshot("Sample Markdown table lists code and internal thread link")
     tap(link)
     waitFor(button(startingWith: "Release 3.1 checklist"))
@@ -46,8 +45,7 @@ final class MobileReadabilityUITests: SWCUITestCase {
     let attach = app.buttons["Attach"].firstMatch
     waitFor(attach)
     attachScreenshot("Coordinator composer offers Attach")
-    let link = app.links.matching(identifier: "studio://thread/t-release").firstMatch
-    revealOlder(link)
+    let link = revealReleaseLink()
     tap(link)
     waitFor(button("Thread actions"))
     waitFor(app.buttons["Attach"].firstMatch)
@@ -72,12 +70,13 @@ final class MobileReadabilityUITests: SWCUITestCase {
     attachScreenshot("Provider checklist remains conversation content")
     XCTAssertFalse(app.buttons["chat.increment"].exists, "A chat without a bound increment shows no increment pill")
     XCTAssertFalse(element(containing: "0970-phone-fleet-failover").exists)
-    attachScreenshot("Percy shows no SpecWeave increment pill without a binding")
+    attachScreenshot("Persi shows no SpecWeave increment pill without a binding")
   }
 
   func testThreadsButtonExposesProjectConversations() throws {
     launch(fixture: "readability")
     waitForHome()
+    try requireModalDrawer("it already holds the project's threads, so the chat has no Threads button")
     openProject("SpecWeave")
     tap(app.buttons["chat.threads"])
     waitFor(text(startingWith: "Threads"))
@@ -91,6 +90,7 @@ final class MobileReadabilityUITests: SWCUITestCase {
   func testSuccessfulToolDetailsCollapseButFailureStaysVisible() throws {
     launch(fixture: "readability")
     waitForHome()
+    expandWork()
     let success = button("Read conversation, Done")
     revealOlder(success)
     XCTAssertFalse(success.label.contains("mcp__"), "Successful activity should start with readable text")
@@ -103,6 +103,22 @@ final class MobileReadabilityUITests: SWCUITestCase {
     let expanded = button(startingWith: "Read conversation, Tool: studio_thread_read")
     waitFor(expanded)
     attachScreenshot("Technical tool identity remains available on disclosure")
+  }
+
+  // Folded steps groups the intermediate reply and its tool calls.
+  // A swipe cannot expose a link until that group is open.
+  private func expandWork() {
+    let work = button(startingWith: "Worked · 2 tool calls")
+    waitFor(work)
+    tap(work)
+    settle()
+  }
+
+  private func revealReleaseLink() -> XCUIElement {
+    expandWork()
+    let link = app.links.matching(identifier: "studio://thread/t-release").firstMatch
+    revealOlder(link)
+    return link
   }
 
   private func revealOlder(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {

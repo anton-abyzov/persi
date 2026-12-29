@@ -1,9 +1,10 @@
 import { formatDuration } from "@specweave-studio/shared/usageLimits";
 import { useState } from "react";
 
-import { getDriverOption } from "../../settings/providerDriverMeta";
+import { providerDisplayLabel } from "./providerGroups";
 import { Button } from "../../ui/button";
 import { AccountHeader } from "../AccountHeader";
+import { WindowLabel } from "../WindowLabel";
 import type { SubscriptionRow as Row, SubscriptionWindow } from "./subscriptionRows";
 
 const dayFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -21,7 +22,8 @@ export const formatAmounts = (amounts: NonNullable<SubscriptionWindow["amounts"]
 /** The reset as a local date and time: "Nov 21, 2:00 PM". */
 export const formatDateTime = (at: number) => dateTimeFormat.format(new Date(at));
 
-function WindowLine({
+/** One limit window: what is left, as a bar and in words, and when it resets. */
+export function WindowLine({
   window,
   color,
   now,
@@ -40,7 +42,7 @@ function WindowLine({
       data-subscription-window={window.id}
       data-expiring={window.expiring ? "" : undefined}
     >
-      <span className="truncate text-muted-foreground">{window.title}</span>
+      <WindowLabel title={window.title} />
       <div
         role="img"
         aria-label={`${window.title}: ${window.leftPercent}% left`}
@@ -132,13 +134,18 @@ function RenewalDay({
         ? `Renews ${formatDay(renewal.at)} (set by you)`
         : `Renews ${formatDay(renewal.at)} (reported by ${renewal.vendor ?? "the provider"})`;
   return (
-    <span className="flex flex-wrap items-center gap-x-1.5" data-renewal={renewal?.source ?? "none"}>
+    <span
+      className="flex flex-wrap items-center gap-x-1.5"
+      data-renewal={renewal?.source ?? "none"}
+    >
       {text}
       <button
         type="button"
         className="rounded-sm text-foreground underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={() => {
-          setValue(renewal?.source === "set" ? String(renewal.day ?? new Date(renewal.at).getDate()) : "");
+          setValue(
+            renewal?.source === "set" ? String(renewal.day ?? new Date(renewal.at).getDate()) : "",
+          );
           setEditing(true);
         }}
       >
@@ -163,7 +170,9 @@ export function SubscriptionRow({
   readonly now: number;
   readonly onSetDay: (renewalKey: string, day: number) => void;
 }) {
-  const label = row.displayName ?? getDriverOption(row.driver)?.label ?? String(row.driver);
+  const label =
+    row.displayName ??
+    providerDisplayLabel({ driver: row.driver, openModelPreset: row.openModelPreset ?? null });
   const loss = row.lastLoss;
   return (
     <div
@@ -171,7 +180,14 @@ export function SubscriptionRow({
       data-subscription-row={row.key}
     >
       <div className="flex min-w-0 flex-col gap-1">
-        <AccountHeader driver={row.driver} label={label} plan={row.plan} email={row.email} />
+        <AccountHeader
+          driver={row.driver}
+          openModelPreset={row.openModelPreset ?? null}
+          label={label}
+          plan={row.plan}
+          maskNumber={row.maskNumber}
+          email={row.email}
+        />
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           {row.machines.map((machine) => (
             <span key={machine} className="rounded-full border border-border px-1.5">

@@ -203,14 +203,6 @@ export function appendThreadExecutionHistory(
   return [...closed, next].slice(-THREAD_EXECUTION_HISTORY_MAX);
 }
 
-/**
- * The idempotency key of one turn. A continuation inherits the key of the run
- * it resumes, so side effects the source already recorded are found again.
- */
-export function threadTurnKey(threadId: string, runId: string): string {
-  return `${threadId}/${runId}`;
-}
-
 export const ThreadSideEffectKind = Schema.Literals([
   "git-push",
   "pr-create",
@@ -224,6 +216,7 @@ export type ThreadSideEffectKind = typeof ThreadSideEffectKind.Type;
 
 /** A side effect a turn performed, journaled under its turn key and replicated with checkpoints. */
 export const ThreadSideEffect = Schema.Struct({
+  /** Longer keys are digested before they get here; machines on earlier releases keep this bound. */
   turnKey: bounded(300),
   kind: ThreadSideEffectKind,
   /** What it acted on: "owner/repo#branch", a PR URL, a tool name and its target. */

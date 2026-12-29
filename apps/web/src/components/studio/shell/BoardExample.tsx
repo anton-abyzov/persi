@@ -5,7 +5,7 @@
  * and carries the word "Example" on the board itself.
  *
  * It plays once, the first time it is seen in this app session: one card
- * moves from Planned to Active, to In review, to Done. It never loops, waits
+ * moves from Planned to Active, to Ready to close, to Done. It never loops, waits
  * while the tab is hidden, and is a still last frame under reduced motion and
  * whenever the board is stacked.
  */
@@ -117,8 +117,10 @@ export function BoardExample(props: {
   const groups = useMemo(() => boardGroups(sample.cards), [sample]);
   // The example shows the four columns; its sample holds nothing shelved.
   const order = columns
-    ? BOARD_GROUPS_WIDE
-    : BOARD_GROUPS.filter((group) => !boardGroupIsShelf(group));
+    ? BOARD_GROUPS_WIDE.filter((group) => group !== "readyToPost")
+    : BOARD_GROUPS.filter(
+        (group) => !boardGroupIsShelf(group) && group !== "needsYou" && group !== "readyToPost",
+      );
   const viewId = useId();
   return (
     <div

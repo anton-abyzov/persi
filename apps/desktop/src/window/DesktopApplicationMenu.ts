@@ -19,6 +19,20 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { HANDOFF_MACHINE_ACTION } from "../app/DesktopHandoffSleep.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+import { openLiveControl } from "./LiveControl.ts";
+import { DesktopLiveSelection } from "../app/DesktopLiveSelection.ts";
+import { DesktopLiveAgent } from "../liveAgent/liveAgentIpc.ts";
+import {
+  DesktopJarvis2,
+  JARVIS2_MENU_ITEM_IDS,
+  JARVIS2_TYPE_REQUEST_ACTION,
+} from "../jarvis2/Jarvis2DesktopService.ts";
+import { LIVE_AGENT_MENU_LABEL } from "@specweave-studio/shared/liveAgent/names";
+import {
+  LIVE_AGENT_WINDOWS,
+  liveAgentAvailableOn,
+} from "@specweave-studio/shared/liveAgent/platform";
+import * as QuickEntry from "../quickEntry/QuickEntryWindow.ts";
 
 export class DesktopApplicationMenuActionError extends Schema.TaggedError<DesktopApplicationMenuActionError>()(
   "DesktopApplicationMenuActionError",
@@ -74,7 +88,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
     yield* electronDialog.showMessageBox({
       type: "info",
       title: "You're up to date!",
-      message: `SpecWithCode ${updateState.currentVersion} is currently the newest version available.`,
+      message: `Persi ${updateState.currentVersion} is currently the newest version available.`,
       buttons: ["OK"],
     });
   } else if (updateState.status === "error") {
@@ -111,9 +125,35 @@ const handleCheckForUpdatesMenuClick = Effect.gen(function* () {
   yield* checkForUpdatesFromMenu;
 }).pipe(Effect.withSpan("desktop.menu.handleCheckForUpdatesClick"));
 
+/**
+ * Whether the File menu opens Persi Jarvis: on macOS, and on Windows only with the build switch
+ * (`windows`, `LIVE_AGENT_WINDOWS` by default). Elsewhere the item asks Persi about the project.
+ */
+export function liveAgentMenuItemShown(
+  platform: string,
+  windows: boolean = LIVE_AGENT_WINDOWS,
+): boolean {
+  return liveAgentAvailableOn(platform, windows);
+}
+
+/**
+ * The Windows build switch the menu reads. It is `LIVE_AGENT_WINDOWS` everywhere; tests set it on
+ * to build a PC menu without changing the constant.
+ */
+export class DesktopMenuLiveAgentWindows extends Context.Reference<boolean>(
+  "@specweave-studio/desktop/window/DesktopMenuLiveAgentWindows",
+  { defaultValue: () => LIVE_AGENT_WINDOWS },
+) {}
+
 /** @public Service construction is part of the canonical Effect module API. */
 export const make = Effect.gen(function* () {
   const electronMenu = yield* ElectronMenu.ElectronMenu;
+  const liveAgentWindows = yield* DesktopMenuLiveAgentWindows;
+  const connectedSelection = Option.getOrUndefined(
+    yield* Effect.serviceOption(DesktopLiveSelection),
+  );
+  const liveAgent = Option.getOrUndefined(yield* Effect.serviceOption(DesktopLiveAgent));
+  const jarvis2 = Option.getOrUndefined(yield* Effect.serviceOption(DesktopJarvis2));
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   // Off macOS Electron's app name stays on the pre-rename identity (see
   // DesktopEnvironment), so the menu names the product from the display name.
@@ -144,9 +184,79 @@ export const make = Effect.gen(function* () {
     const feedbackClick = (action: string) => () => {
       runMenuEffect(action, dispatchMenuAction(action));
     };
+    // The way to the pop-up on a desktop with no global shortcut. Absent in tests that
+    // build the menu without it.
+    const quickAskClick = () => {
+      runMenuEffect(
+        "quick-ask",
+        Effect.serviceOption(QuickEntry.QuickEntry).pipe(
+          Effect.flatMap((quickEntry) =>
+            Option.isSome(quickEntry) ? quickEntry.value.show : Effect.void,
+          ),
+        ),
+      );
+    };
+    const askProjectClick = feedbackClick("ask-project-persi");
+    const openLiveAgentClick =
+      liveAgentMenuItemShown(environment.platform, liveAgentWindows) && liveAgent
+        ? () =>
+            void liveAgent.open(() => {
+              runMenuEffect(
+                "open-live-agent-settings",
+                dispatchMenuAction("open-live-agent-settings"),
+              );
+            })
+        : undefined;
+    const liveControlClick = () => {
+      void openLiveControl(
+        environment,
+        (message) =>
+          runMenuEffect(
+            "live-control",
+            Effect.gen(function* () {
+              const dialog = yield* ElectronDialog.ElectronDialog;
+              yield* dialog.showMessageBox({
+                type: "info",
+                title: "Live Control",
+                message,
+                buttons: ["OK"],
+              });
+            }),
+          ),
+        connectedSelection?.ask,
+        openLiveAgentClick ?? askProjectClick,
+      );
+    };
     const settingsClick = () => {
       runMenuEffect("open-settings", dispatchMenuAction("open-settings"));
     };
+    // Jarvis 2 (macOS, shown only while it is on): the talk toggle and a typed request. No
+    // accelerator: its talk shortcut is global, and a menu chord would keep the registry from it.
+    const jarvis2Items: Electron.MenuItemConstructorOptions[] =
+      environment.platform === "darwin" && jarvis2
+        ? [
+            {
+              id: JARVIS2_MENU_ITEM_IDS.talk,
+              label: "Talk to Persi Jarvis",
+              visible: jarvis2.entry.menuVisible(),
+              click: () => void jarvis2.entry.talk(),
+            },
+            {
+              id: JARVIS2_MENU_ITEM_IDS.typeRequest,
+              label: "Type a request to Persi Jarvis…",
+              visible: jarvis2.entry.menuVisible(),
+              click: () => {
+                runMenuEffect(
+                  JARVIS2_TYPE_REQUEST_ACTION,
+                  dispatchMenuAction(JARVIS2_TYPE_REQUEST_ACTION),
+                );
+              },
+            },
+          ]
+        : [];
+    jarvis2?.entry.setOpenSettings(() => {
+      runMenuEffect("open-jarvis-preferences", dispatchMenuAction("open-jarvis-preferences"));
+    });
     const handOffMachineClick = () => {
       runMenuEffect(HANDOFF_MACHINE_ACTION, dispatchMenuAction(HANDOFF_MACHINE_ACTION));
     };
@@ -224,6 +334,29 @@ export const make = Effect.gen(function* () {
                 },
                 { type: "separator" as const },
               ]),
+          { label: "Quick Ask", click: quickAskClick },
+          ...(openLiveAgentClick ? [] : [{ label: LIVE_AGENT_MENU_LABEL, click: askProjectClick }]),
+          ...(environment.platform === "darwin"
+            ? [
+                {
+                  label: "Live Control…",
+                  accelerator: "Control+Command+L",
+                  click: liveControlClick,
+                },
+              ]
+            : []),
+          // No accelerator: its shortcut is global, from its settings, and a menu chord would keep
+          // the registry from taking it. On macOS it follows Live Control, as before.
+          ...(openLiveAgentClick
+            ? [
+                {
+                  label: LIVE_AGENT_MENU_LABEL,
+                  click: openLiveAgentClick,
+                },
+              ]
+            : []),
+          ...jarvis2Items,
+          { type: "separator" as const },
           { label: "Move Running Threads...", click: handOffMachineClick },
           { label: "Leave This Machine...", click: awayClick(DESKTOP_AWAY_START_ACTION) },
           { label: "Bring Work Back", click: awayClick(DESKTOP_AWAY_BACK_ACTION) },

@@ -39,11 +39,11 @@ export function CoordinatorMachineTag(props: {
           ) : (
             <LaptopIcon aria-hidden />
           )}
-          {tx(words.tag.text, words.tag.values)}
+          <span className="sws-project-machine-name">{tx(words.tag.text, words.tag.values)}</span>
         </span>
       </Tip>
       <span
-        className="shrink-0 whitespace-nowrap text-2xs text-muted-foreground"
+        className="sws-window-machine-note shrink-0 whitespace-nowrap text-2xs text-muted-foreground"
         data-window-machine=""
       >
         {tx(words.window.text, words.window.values)}

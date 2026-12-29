@@ -240,13 +240,18 @@ export const FolderCopyOffer = Schema.Struct({
   sourceEnvironmentId: EnvironmentId,
   sourceProjectId: ProjectId,
   sourceUrl: bounded(2048),
-  /** The source's SpecWithCode Connect address, tried when `sourceUrl` does not answer. */
+  /** The source's Persi address, tried when `sourceUrl` does not answer. */
   sourceConnectUrl: Schema.optional(bounded(2048)),
   sourceMachine: bounded(200),
   token: bounded(4096),
   title: bounded(1000),
   mode: FolderCopyMode,
   status: FolderCopySourceStatus,
+  /**
+   * The source project does not trust its checkout's agent settings, so the copy
+   * registers untrusted too. Sent only when true; older sources never send it.
+   */
+  untrustedCheckout: Schema.optional(Schema.Boolean),
 });
 export type FolderCopyOffer = typeof FolderCopyOffer.Type;
 
@@ -382,6 +387,8 @@ export const FolderCopyStartInput = Schema.Struct({
    * Older destinations ignore it.
    */
   purpose: Schema.optional(Schema.Literals(["add-to-machine", "review"])),
+  /** The offer's mark: a new project for the copy starts untrusted. Older destinations ignore it. */
+  untrustedCheckout: Schema.optional(Schema.Boolean),
 });
 export type FolderCopyStartInput = typeof FolderCopyStartInput.Type;
 
@@ -541,7 +548,7 @@ export const FolderCopyStatus = Schema.Struct({
     ),
   ),
   /**
-   * Which route the file bytes took: the local network, SpecWithCode Connect, or both
+   * Which route the file bytes took: the local network, Persi, or both
    * after a switch. Byte counts only; no address ever reaches a window.
    */
   transport: Schema.optional(
@@ -605,10 +612,10 @@ export class FolderCopyError extends Schema.TaggedError<FolderCopyError>()("Fold
       busy: "Finish active work in this project before moving it.",
       invalid: "The copy request is invalid.",
       no_private_url:
-        "This machine has no private tailnet address or SpecWithCode Connect address yet. Turn on remote access for it in Settings > Machines, then try again.",
+        "This machine has no private tailnet address or Persi address yet. Turn on remote access for it in Settings > Machines, then try again.",
       unreachable: "The source machine stopped answering. Check that both machines are online.",
       outdated_source:
-        "The source machine runs an older SpecWithCode without folder copy. Update it first.",
+        "The source machine runs an older Persi without folder copy. Update it first.",
       unauthorized: "The source no longer accepts this copy. Start it again.",
       wrong_machine: "The source address answered for a different machine.",
       refused: "The copy was refused.",

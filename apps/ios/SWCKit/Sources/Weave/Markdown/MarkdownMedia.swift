@@ -21,6 +21,21 @@ public nonisolated enum MarkdownMedia {
   /// Formats the image view can draw. SVG opens in the file viewer instead.
   private static let drawable: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "avif", "heic"]
 
+  private static let audio: Set<String> = ["aac", "aiff", "flac", "m4a", "mp3", "oga", "ogg", "opus", "wav"]
+
+  // A signed audio URL can end in a query or a time fragment. Check only
+  // its path and keep the original query intact for the link.
+  private static func audioLink(_ written: String) -> String? {
+    let target = written.hasPrefix("<") && written.hasSuffix(">") ? String(written.dropFirst().dropLast()) : written
+    let address = target.hasPrefix("//") ? "https:" + target : target
+    guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
+          scheme == "https" || scheme == "http", url.host?.isEmpty == false,
+          !url.hasDirectoryPath, audio.contains(url.pathExtension.lowercased()) else { return nil }
+    // A bare closing parenthesis ends an inline Markdown destination.
+    let link = url.absoluteString
+    return link.contains("(") || link.contains(")") ? "<\(link)>" : link
+  }
+
   private static let imagePattern = try! NSRegularExpression(pattern: #"!\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\s*\)"#)
   private static let codePattern = try! NSRegularExpression(pattern: #"(`+)[^\n]*?[^`\n]\1(?!`)"#)
   private static let linkPattern = try! NSRegularExpression(pattern: #"\[(?:[^\]\\\n]|\\.)*\]\(\s*(<[^>\n]+>|[^)\s]+)[^)\n]*\)"#)
@@ -39,6 +54,15 @@ public nonisolated enum MarkdownMedia {
     return hostImagePath(target, decode: true).map(MarkdownImageSource.host)
   }
 
+  /// Whether Photos can hold this picture. A web address with no extension may still be one.
+  static func savesToPhotos(_ source: MarkdownImageSource) -> Bool {
+    let ext: String = switch source {
+    case let .web(url): url.pathExtension.lowercased()
+    case let .host(path): (path as NSString).pathExtension.lowercased()
+    }
+    return ext != "svg"
+  }
+
   /// An absolute path on the machine to a picture the image view can draw.
   static func hostImagePath(_ written: String, decode: Bool) -> String? {
     guard let path = HostFileLink.hostPath(written, decode: decode), HostFileLink.kind(of: path) == .image,
@@ -55,16 +79,20 @@ public nonisolated enum MarkdownMedia {
     let code = codePattern.matches(in: paragraph, range: whole).map(\.range)
     var pieces: [Piece] = []
     var cursor = 0
+    var pending = ""
 
     func appendText(upTo end: Int) {
-      let chunk = text.substring(with: NSRange(location: cursor, length: max(0, end - cursor))).trimmingCharacters(in: .whitespacesAndNewlines)
+      pending += text.substring(with: NSRange(location: cursor, length: max(0, end - cursor)))
+      let chunk = pending.trimmingCharacters(in: .whitespacesAndNewlines)
+      pending = ""
       if !chunk.isEmpty { pieces.append(.text(chunk)) }
     }
 
     for match in imagePattern.matches(in: paragraph, range: whole) {
       guard match.range.location >= cursor,
-            !code.contains(where: { NSIntersectionRange($0, match.range).length > 0 }),
-            let source = source(text.substring(with: match.range(at: 2))) else { continue }
+            !code.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) else { continue }
+      let target = text.substring(with: match.range(at: 2))
+      let alt = text.substring(with: match.range(at: 1))
       var range = match.range
       // `[![alt](image)](link)`: the picture shows; its wrapper is not text.
       if range.location > 0, text.character(at: range.location - 1) == 0x5B /* [ */ {
@@ -73,8 +101,17 @@ public nonisolated enum MarkdownMedia {
           range = NSRange(location: range.location - 1, length: NSMaxRange(close.range) - range.location + 1)
         }
       }
+      if let url = audioLink(target) {
+        pending += text.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+        let label = alt.isEmpty ? "Audio" : alt
+        // Preserve the outer destination of an already linked embed.
+        pending += range == match.range ? "[\(label)](\(url))" : label
+        cursor = NSMaxRange(match.range)
+        continue
+      }
+      guard let source = source(target) else { continue }
       appendText(upTo: range.location)
-      pieces.append(.image(alt: text.substring(with: match.range(at: 1)), source: source))
+      pieces.append(.image(alt: alt, source: source))
       cursor = NSMaxRange(range)
     }
     appendText(upTo: text.length)
@@ -143,7 +180,7 @@ public nonisolated enum MarkdownMedia {
       case let .list(items): texts.append(contentsOf: items.map(\.text))
       case let .quote(inner): if !collect(inner, into: &texts) { return false }
       case let .table(header, rows): texts.append(contentsOf: header + rows.flatMap { $0 })
-      case .code, .rule, .diagram, .properties: continue
+      case .code, .rule, .diagram, .chart, .properties: continue
       }
     }
     return true
@@ -160,11 +197,31 @@ public nonisolated struct MarkdownImageLoader: Sendable {
   public let open: @MainActor @Sendable (_ path: String) -> Void
   /// Changes with the connection, so a picture that failed loads after a reconnect.
   public let connection: String
+  /// Saves the picture to Photos, full size. Nil where a picture cannot be saved.
+  public let save: (@MainActor @Sendable (MarkdownImageSource) -> Void)?
+  /// Hands the picture itself to the share sheet.
+  public let share: (@MainActor @Sendable (MarkdownImageSource) -> Void)?
 
-  public init(connection: String, url: @escaping @MainActor @Sendable (String, Bool) async -> URL?, open: @escaping @MainActor @Sendable (String) -> Void) {
+  public init(
+    connection: String,
+    url: @escaping @MainActor @Sendable (String, Bool) async -> URL?,
+    open: @escaping @MainActor @Sendable (String) -> Void,
+    save: (@MainActor @Sendable (MarkdownImageSource) -> Void)? = nil,
+    share: (@MainActor @Sendable (MarkdownImageSource) -> Void)? = nil
+  ) {
     self.connection = connection
     self.url = url
     self.open = open
+    self.save = save
+    self.share = share
+  }
+
+  /// The same loader with another screen's Save and Share, for a viewer shown over the chat.
+  public func with(
+    save: @escaping @MainActor @Sendable (MarkdownImageSource) -> Void,
+    share: @escaping @MainActor @Sendable (MarkdownImageSource) -> Void
+  ) -> MarkdownImageLoader {
+    MarkdownImageLoader(connection: connection, url: url, open: open, save: save, share: share)
   }
 }
 
@@ -206,6 +263,7 @@ struct MarkdownImageView: View {
           .accessibilityLabel(alt.isEmpty ? "Image" : "Image, \(alt)")
           .accessibilityHint(failed ? "" : "Opens the image")
           .accessibilityIdentifier(isFallback ? "markdown.mediaFallback" : "markdown.image")
+          .contextMenu { if !failed, url != nil { actions } }
         if !alt.isEmpty, !isFallback {
           Text(alt)
             .weaveFont(.caption)
@@ -239,6 +297,16 @@ struct MarkdownImageView: View {
       .frame(maxWidth: 520, maxHeight: maxHeight, alignment: .leading)
     } else {
       placeholder.overlay { ProgressView() }
+    }
+  }
+
+  /// Touch and hold: the picture itself, full size, to Photos or to another app.
+  @ViewBuilder private var actions: some View {
+    if let save = loader?.save, MarkdownMedia.savesToPhotos(source) {
+      Button("Save to Photos", systemImage: "square.and.arrow.down") { save(source) }
+    }
+    if let share = loader?.share {
+      Button("Share…", systemImage: "square.and.arrow.up") { share(source) }
     }
   }
 

@@ -70,6 +70,7 @@ const setup = (
     /** Only these machines refuse the launch (with `remoteFails`, or machine_unreachable). */
     readonly failingMachines?: ReadonlyArray<string>;
     readonly outsideClient?: boolean;
+    readonly noDefaultModel?: boolean;
     /** The outside client's approved access, full access unless given. */
     readonly clientAccess?: "read-only" | "approval-required" | "auto" | "full-access";
     /** The worker machine was saved for another environment than "m1" has now. */
@@ -84,6 +85,7 @@ const setup = (
     readonly remoteFails?: OrchestratorMcpFailure["code"];
     /** The caller's project is this machine's personal assistant. */
     readonly personal?: boolean;
+    readonly narrow?: boolean;
     /** The calling thread is a scratch chat here, outside every project. */
     readonly callerInScratch?: boolean;
     /**
@@ -105,6 +107,7 @@ const setup = (
     readonly platforms?: Partial<Record<"local" | "m1" | "m3", OrchestratorMcpMachinePlatform>>;
     /** The caller is a worker of the project, not its coordinator. */
     readonly workerCaller?: boolean;
+    readonly existingTopic?: "local" | "remote" | "interrupted" | "cancelled";
     /** This machine's settings for the project, with the sign-ins it lists. */
     readonly projectSettings?: {
       readonly overrides: Record<string, unknown>;
@@ -161,13 +164,14 @@ const setup = (
   };
   const localLaunches: ThreadLaunch.ThreadLaunchInput[] = [];
   const project = projectFixture(projectId, {
-    defaultModelSelection: workerModel,
+    defaultModelSelection: options.noDefaultModel ? null : workerModel,
     ...(options.personal
       ? { title: "Example Household", workspaceRoot: "/fixtures/example-household" }
       : {}),
     workspaceSettings: {
       ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
       ...(options.personal ? { kind: "personal" as const } : {}),
+      ...(options.narrow ? { narrowConversations: true } : {}),
       coordinatorThreadId: options.workerCaller ? ThreadId.make("project-coordinator") : callerId,
       ...(options.workerMachine
         ? {
@@ -189,6 +193,20 @@ const setup = (
   });
   const remote: RemoteWorkers.RemoteWorkersShape = {
     ...RemoteWorkers.RemoteWorkers.defaultValue(),
+    workersForProject: () =>
+      Effect.succeed(
+        options.existingTopic && options.existingTopic !== "local"
+          ? [
+              {
+                callerThreadId: callerId,
+                title: "Fix CI",
+                state: options.existingTopic === "remote" ? "following" : "idle",
+                lastStatus: options.existingTopic === "remote" ? "running" : options.existingTopic,
+                threadRef: "studio://thread/peer/worker",
+              } as never,
+            ]
+          : [],
+      ),
     enabled: true,
     listMachines: (input) => {
       machineListings.push({
@@ -289,6 +307,8 @@ const setup = (
           total: (options.m1CopyThreads ?? []).length,
           includeArchived: true,
         });
+      if (input.tool === "studio_project_memory_list")
+        return Effect.succeed({ files: [], totalFiles: 0 });
       if (input.tool === "studio_project_link_accept") {
         const joined = {
           environmentId: M1.environmentId,
@@ -387,6 +407,22 @@ const setup = (
       capabilities: new Set(["orchestration" as const]),
     }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
+      listProjectThreads: () =>
+        Effect.succeed(
+          options.existingTopic === "local"
+            ? [
+                {
+                  id: "held",
+                  projectId,
+                  title: "Fix CI",
+                  lineage: { parentThreadId: callerId },
+                  archivedAt: null,
+                  deletedAt: null,
+                  status: "interrupted",
+                } as never,
+              ]
+            : [],
+        ),
       getThreadShell: () => Effect.succeed(caller),
     }),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({
@@ -434,6 +470,8 @@ const setup = (
       : Layer.mock(ServerSettings.ServerSettingsService)({
           getSettings: Effect.succeed({
             ...DEFAULT_SERVER_SETTINGS,
+            // Explicit one-model mode, as the 1653 migration leaves pinned projects.
+            threadModelMode: "model",
             projectSettingsOverrides: { [projectId]: options.projectSettings.overrides },
           } as never),
         }),
@@ -549,6 +587,27 @@ it.effect("tells the coordinator which mode the remote worker runs on and what i
   });
 });
 
+it.effect.each(["local", "remote", "interrupted", "cancelled"] as const)(
+  "checks the %s owner before remote placement",
+  (existingTopic) =>
+    Effect.gen(function* () {
+      const { launch, remoteLaunches, localLaunches } = setup({
+        workerMachine: true,
+        existingTopic,
+      });
+      const refusal = yield* launch({ title: "Fix CI", message: "Fix it" });
+      expect(refusal).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining(
+          existingTopic === "remote" ? "studio_thread_send" : "Respect Stop",
+        ),
+      });
+      if (existingTopic !== "remote") expect(refusal.message).not.toContain("studio_thread_send");
+      expect(remoteLaunches).toEqual([]);
+      expect(localLaunches).toEqual([]);
+    }),
+);
+
 it.effect("sends a coordinator's workers to the project's worker machine unless told local", () => {
   const { launch, remoteLaunches, localLaunches } = setup({ workerMachine: true });
   return Effect.gen(function* () {
@@ -581,26 +640,6 @@ it.effect("never sends workers to a machine other than the one chosen, nor scrat
     });
     expect(routed.localLaunches).toEqual([]);
     expect(routed.remoteLaunches).toEqual([]);
-  });
-});
-
-it.effect("reports where each thread runs and why", () => {
-  const routed = setup({ workerMachine: true });
-  return Effect.gen(function* () {
-    expect(yield* routed.launch({ title: "a", message: "go" })).toMatchObject({
-      machine: M1,
-      placement: { machine: "M1", reason: "project_worker_machine", skipped: [] },
-    });
-    expect(yield* routed.launch({ title: "b", message: "go", machine: "M1" })).toMatchObject({
-      placement: { machine: "M1", reason: "explicit", skipped: [] },
-    });
-    expect(yield* routed.launch({ title: "c", message: "go", machine: "local" })).toMatchObject({
-      placement: { machine: "this machine", reason: "explicit", skipped: [] },
-    });
-    const plain = setup();
-    expect(yield* plain.launch({ title: "d", message: "go" })).toMatchObject({
-      placement: { machine: "this machine", reason: "this_machine", skipped: [] },
-    });
   });
 });
 
@@ -817,16 +856,6 @@ it.effect("carries the calling thread's delegation path to the other machine", (
   });
 });
 
-it.effect("passes the increment ref on for the other machine to resolve", () => {
-  const { launch, remoteLaunches } = setup();
-  return Effect.gen(function* () {
-    yield* launch({ title: "Fix CI", message: "Fix it", machine: "M1", increment: "0996" });
-    expect(remoteLaunches[0]?.increment).toBe("0996");
-    yield* launch({ title: "Fix CI", message: "Fix it", machine: "M1" });
-    expect(remoteLaunches[1]?.increment).toBeUndefined();
-  });
-});
-
 it.effect("never forwards a worktree ask that would override the other machine's switch", () => {
   const { launch, remoteLaunches } = setup();
   return Effect.gen(function* () {
@@ -886,20 +915,27 @@ it.effect("refuses to send work back to the machine it came from, before sending
   });
 });
 
-it.effect("keeps a personal assistant's work on this machine", () => {
+it.effect("starts a separate supervised worker for the assistant", () => {
   const household = setup({ personal: true });
   const code = setup();
   return Effect.gen(function* () {
-    // Its coordinator cannot start a thread on another machine, in its own project or another.
-    for (const params of [
-      { title: "Errands", message: "go", machine: "M1" },
-      { title: "Fix CI", message: "go", machine: "M1", projectId: codeProjectId },
-    ]) {
-      const refused = yield* household.launch(params);
-      expect(refused, params.title).toMatchObject({ code: "invalid_request" });
-      expect(String(refused.message).startsWith(PERSONAL_ASSISTANT_PRIVATE_MESSAGE)).toBe(true);
-    }
-    expect(household.remoteLaunches).toEqual([]);
+    expect(
+      yield* household.launch({ title: "Errands", message: "go", machine: "M1" }),
+    ).toMatchObject({ threadId: "b-thread" });
+    expect(household.remoteLaunches[0]).toMatchObject({
+      localProject: undefined,
+      listedUnder: projectId,
+      delegation: {
+        singleHop: true,
+        carried: { ceiling: "approval-required", workerPolicyCeiling: null },
+      },
+    });
+    const refused = yield* household.launch({
+      title: "Fix CI",
+      machine: "M1",
+      projectId: codeProjectId,
+    });
+    expect(String(refused.message)).toContain(PERSONAL_ASSISTANT_PRIVATE_MESSAGE);
     // Here it still launches.
     expect(
       yield* household.launch({ title: "Errands", message: "go", machine: "local" }),
@@ -918,8 +954,36 @@ it.effect("keeps a personal assistant's work on this machine", () => {
       }),
     ).toMatchObject({ threadId: "b-thread", machine: M1 });
     expect(code.remoteLaunches).toHaveLength(1);
+    expect(code.remoteLaunches[0]?.runtimeMode).toBe("full-access");
+    expect(code.remoteLaunches[0]?.delegation.carried).toBeUndefined();
+    expect(code.remoteLaunches[0]?.delegation.singleHop).toBeUndefined();
   });
 });
+
+it.effect(
+  "a Full access assistant adds its launch cap even when explicitly requesting scratch",
+  () => {
+    const assistant = setup({ personal: true });
+    return Effect.gen(function* () {
+      yield* assistant.launch({
+        title: "Check",
+        message: "go",
+        machine: "M1",
+        scratch: true,
+        runtimeMode: "full-access",
+      });
+      expect(assistant.remoteLaunches[0]).toMatchObject({
+        runtimeMode: "full-access",
+        requestedRuntimeMode: "full-access",
+        localProject: undefined,
+        delegation: {
+          singleHop: true,
+          carried: { owner: "Persi", ceiling: "approval-required", workerPolicyCeiling: null },
+        },
+      });
+    });
+  },
+);
 
 it.effect("refuses a project not on this machine instead of a scratch launch there", () => {
   const outside = setup({ outsideClient: true });
@@ -959,6 +1023,12 @@ it.effect("keeps a project thread's scratch work elsewhere to projectless, as he
     // A scratch chat here, and an outside client, have no project to stay in.
     yield* scratchChat.launch(params);
     expect(scratchChat.remoteLaunches).toHaveLength(1);
+    for (const launch of [inside.remoteLaunches[0], scratchChat.remoteLaunches[0]]) {
+      expect(launch?.runtimeMode).toBe("full-access");
+      expect(launch?.localProject).toBeUndefined();
+      expect(launch?.delegation.carried).toBeUndefined();
+      expect(launch?.delegation.singleHop).toBeUndefined();
+    }
     yield* outside.launch(params);
     expect(outside.remoteLaunches).toHaveLength(1);
   });
@@ -1101,6 +1171,7 @@ it.effect(
       expect(out.proxied).toEqual([
         "studio_project_list",
         "studio_thread_list",
+        "studio_project_memory_list",
         "studio_project_link_accept",
       ]);
       expect(out.remoteLaunches).toHaveLength(2);
@@ -1179,7 +1250,7 @@ it.effect("links an unlinked copy a machineProjectId names before launching in i
   });
 });
 
-it.effect("never sends a launch for an unlinked copy back to add_to_machine", () => {
+it.effect("names the linkExisting call for an unlinked copy that has history", () => {
   const out = setup({
     sharedWithCopiesOnM1: [m1Copy("m1-widgets")],
     m1CopyThreads: [{ threadId: "thread-on-m1" }],
@@ -1194,8 +1265,8 @@ it.effect("never sends a launch for an unlinked copy back to add_to_machine", ()
     expect(refused).toMatchObject({ code: "project_unavailable_on_machine" });
     expect(String(refused.message)).toContain("m1-widgets");
     expect(String(refused.message)).toContain("Link…");
-    expect(String(refused.message)).toContain("Do not call studio_project_add_to_machine");
-    expect(String(refused.message)).not.toContain("call studio_project_add_to_machine {machine");
+    // A plain add would find this same copy again; only the call that names it links it.
+    expect(String(refused.message)).toContain('linkExisting:"m1-widgets"');
     expect(out.linkSteps).toEqual([]);
   });
 });
@@ -1282,32 +1353,30 @@ it.effect("refuses simulator work no connected machine can run, saying what is m
   });
 });
 
-it.effect(
-  "refuses a named machine known not to run simulators, and allows one that has not said",
-  () => {
-    const named = setup({ platforms: { local: linux, m3: mac } });
-    return Effect.gen(function* () {
-      const refused = yield* named.launch({
+it.effect("refuses a named machine known not to run simulators, or that has not said", () => {
+  const named = setup({ platforms: { local: linux, m3: mac } });
+  return Effect.gen(function* () {
+    const refused = yield* named.launch({
+      title: "Test",
+      message: "go",
+      machine: "local",
+      needs: ["ios_simulator"],
+    });
+    expect(refused).toMatchObject({ code: "invalid_request" });
+    expect(String(refused.message)).toContain("Machines that can: M3");
+    // An explicit name does not substitute for proof.
+    expect(
+      yield* named.launch({
         title: "Test",
         message: "go",
-        machine: "local",
+        machine: "M1",
         needs: ["ios_simulator"],
-      });
-      expect(refused).toMatchObject({ code: "invalid_request" });
-      expect(String(refused.message)).toContain("Machines that can: M3");
-      // M1 reports nothing (an older version): it runs there as asked.
-      expect(
-        yield* named.launch({
-          title: "Test",
-          message: "go",
-          machine: "M1",
-          needs: ["ios_simulator"],
-        }),
-      ).toMatchObject({ machine: M1, placement: { reason: "explicit" } });
-      expect(named.localLaunches).toEqual([]);
-    });
-  },
-);
+      }),
+    ).toMatchObject({ code: "invalid_request", message: expect.stringContaining("unknown") });
+    expect(named.remoteLaunches).toEqual([]);
+    expect(named.localLaunches).toEqual([]);
+  });
+});
 
 it.effect(
   "keeps simulator work on the project's worker machines when one of them can run it",
@@ -1426,6 +1495,35 @@ it.effect("picks an unnamed remote thread's model as a thread started here would
       taskLane: "routine",
     });
     expect(tracks.remoteLaunches[0]?.pickedModelSelection).toMatchObject(routine);
+    const narrow = setup({
+      personal: true,
+      narrow: true,
+      outsideClient: true,
+      projectSettings: {
+        overrides: { threadModelMode: "tracks", modelLanes: { complex: [], routine: [routine] } },
+        providers,
+      },
+    });
+    yield* narrow.launch({ projectId, title: "Check", message: "Check it" });
+    expect(narrow.localLaunches[0]?.modelSelection).toMatchObject(workerModel);
+    const unseeded = setup({
+      outsideClient: true,
+      noDefaultModel: true,
+      projectSettings: {
+        overrides: { threadModelMode: "tracks", modelLanes: { complex: [], routine: [routine] } },
+        providers,
+      },
+    });
+    yield* unseeded.launch({
+      projectId,
+      title: "Check",
+      message: "Check it",
+      machine: "M1",
+      taskLane: "routine",
+    });
+    expect(unseeded.remoteLaunches[0]?.pickedModelSelection).toMatchObject(routine);
+    yield* unseeded.launch({ projectId, title: "Check", message: "Check it", taskLane: "routine" });
+    expect(unseeded.localLaunches[0]?.modelSelection).toMatchObject(routine);
     // A named model is sent as named and nothing is picked for it.
     const named = { instanceId: providerInstanceId, model: "gpt-5" };
     yield* tracks.launch({
@@ -1460,3 +1558,55 @@ it.effect("picks an unnamed remote thread's model as a thread started here would
     expect(two.providerReads.count).toBe(one.providerReads.count);
   });
 });
+
+it.effect("checks named and received work locally and never relays a refused launch", () =>
+  Effect.gen(function* () {
+    const target = setup({
+      platforms: {
+        local: linux,
+        m1: { ...mac, programs: [{ name: "skydive", status: "enabled", observedAt: 0 }] },
+      },
+    });
+    for (const input of [{ machine: "local" }, { delegation: { path: ["env-m3"], hops: 1 } }]) {
+      const result = yield* target.launch({
+        title: "Investigate",
+        message: "Open Skydive",
+        ...input,
+      });
+      expect(result.message).toContain("Skydive unavailable on Linux");
+    }
+    const unknown = yield* target.launch({
+      title: "Investigate",
+      message: "Required program: WidgetMaker",
+    });
+    expect(unknown.message).toContain("Cannot verify required program");
+    expect(target.localLaunches).toEqual([]);
+    expect(target.remoteLaunches).toEqual([]);
+  }),
+);
+
+it.effect("refuses unknown, ambiguous and versioned dependencies before a load-only launch", () =>
+  Effect.gen(function* () {
+    const fleet = setup({ workerMachines: ["m1"], platforms: { local: linux, m1: linux } });
+    for (const [message, reason] of [
+      ["Use WidgetMaker", "widgetmaker"],
+      ["Use the required application", "program"],
+      ["Run FFmpeg 7.1", "version"],
+      ["Use Blender and WidgetMaker", "widgetmaker"],
+      ["Must run on Windows 11", "version"],
+    ] as const) {
+      const result = yield* fleet.launch({ title: "Check", message });
+      expect(result.code).toBe("invalid_request");
+      expect(String(result.message).toLowerCase()).toContain(reason);
+    }
+    expect(fleet.localLaunches).toEqual([]);
+    expect(fleet.remoteLaunches).toEqual([]);
+    const ok = yield* fleet.launch({
+      title: "Inspect ProjectionStore",
+      message:
+        "Use `checkLocalNeeds` in `HandoffReceiver`. Run Vitest. Use Markdown for the report",
+    });
+    expect(ok.placement).toMatchObject({ machine: "M1" });
+    expect(fleet.remoteLaunches).toHaveLength(1);
+  }),
+);

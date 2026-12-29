@@ -13,11 +13,14 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeOS from "node:os";
 import type * as NodeStream from "node:stream";
 
 import { browserLastError } from "../preview/PreviewBrowserHost.ts";
 import { publicProxy } from "./publicProxy.ts";
+import { PROVIDER_NICE } from "../process/ProviderProcessSupervisor.ts";
 import { windowsSystem32Path } from "../process/windowsSystemTools.ts";
+import * as ProcessOwners from "../resourceTelemetry/ProcessOwners.ts";
 
 export class HtmlRenderBrowserError extends Schema.TaggedError<HtmlRenderBrowserError>()(
   "HtmlRenderBrowserError",
@@ -279,7 +282,19 @@ const spawnBrowser = Effect.fnUntraced(function* (executable: string, args: Read
           ),
         ),
       );
-      child.once("spawn", () => resume(Effect.succeed(child)));
+      child.once("spawn", () => {
+        // The same nice value as the agents' own processes; the helpers it starts inherit
+        // it. Linux then gives a render less CPU than the server when cores run out. macOS
+        // gives a nice value little weight.
+        if (platform !== "win32" && child.pid !== undefined) {
+          try {
+            NodeOS.setPriority(child.pid, PROVIDER_NICE);
+          } catch {
+            // Exited already: the render reports that on its own.
+          }
+        }
+        resume(Effect.succeed(child));
+      });
     }),
     (child) =>
       Effect.gen(function* () {
@@ -310,6 +325,19 @@ const spawnBrowser = Effect.fnUntraced(function* (executable: string, args: Read
         yield* awaitBrowserExit(child).pipe(Effect.timeout("1 second"), Effect.ignore);
       }),
   );
+  if (child.pid !== undefined) {
+    // Machine resource leaderboard: the thread that asked for the render when the caller
+    // provides it, otherwise Persi.
+    yield* ProcessOwners.registerRootScoped({
+      key: `html-render:${child.pid}`,
+      pid: child.pid,
+      owner: (yield* ProcessOwners.CurrentProcessOwner) ?? {
+        kind: "persi",
+        role: "helper",
+        detail: "HTML render",
+      },
+    });
+  }
   const [, , stderr, commands, replies] = child.stdio as [
     null,
     null,

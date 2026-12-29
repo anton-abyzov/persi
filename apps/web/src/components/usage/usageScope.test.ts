@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  driverLabel,
   driversWithoutCost,
+  unmeasuredDrivers,
   keepsDriver,
   keepsProject,
   notAppliedNotes,
-  sortDrivers,
   usageKindOfDriver,
   usageKindsOfDrivers,
 } from "./usageScope";
@@ -26,22 +25,30 @@ describe("drivers", () => {
       [...usageKindsOfDrivers(new Set(["claudeAgent", "copilot", "codex"]))].toSorted(),
     ).toEqual(["claude", "codex"]);
   });
-  it("labels drivers Cost knows with Cost's names", () => {
-    expect(driverLabel("claudeAgent")).toBe("Claude Code");
-    expect(driverLabel("someAcpAgent")).toBe("someAcpAgent");
-  });
-  it("sorts Cost's providers first", () => {
-    expect(sortDrivers(["zed", "claudeAgent", "codex", "claudeAgent"])).toEqual([
-      "codex",
-      "claudeAgent",
-      "zed",
-    ]);
-  });
   it("keeps everything with an empty selection", () => {
     expect(keepsDriver(new Set(), "x")).toBe(true);
     expect(keepsDriver(new Set(["codex"]), "x")).toBe(false);
     expect(keepsProject(new Set(), null)).toBe(true);
     expect(keepsProject(new Set(["specweave"]), null)).toBe(false);
+  });
+  it("distinguishes unpriced usage from no tokens and keeps recorded sources separate", () => {
+    const selected = new Set(["acpRegistry:gemini", "acpRegistry:copilot"]);
+    const keys = new Map([
+      ["a", "acpRegistry:gemini"],
+      ["b", "acpRegistry:copilot"],
+    ]);
+    const environments = [
+      {
+        summary: {
+          buckets: [
+            { provider: "other" as const, sourcePath: "a", records: 2, unpricedRecords: 2 },
+            { provider: "other" as const, sourcePath: "b", records: 2, unpricedRecords: 1 },
+          ],
+        },
+      },
+    ];
+    expect(unmeasuredDrivers(selected, "cost", environments, keys)).toEqual(["acpRegistry:gemini"]);
+    expect(unmeasuredDrivers(selected, "tokens", environments, keys)).toEqual([]);
   });
   it("names selected providers with no measured cost", () => {
     expect(driversWithoutCost(new Set(["copilot", "claudeAgent"]), ["claude"])).toEqual([
@@ -68,13 +75,5 @@ describe("notAppliedNotes", () => {
         machinesNarrowed: true,
       }),
     ).toEqual([]);
-  });
-  it("names model search on Limits and Machines", () => {
-    expect(notAppliedNotes("limits", { ...none, modelQuery: "opus" })).toEqual([
-      "Model search is not applied on Limits: limits are per account, not per model.",
-    ]);
-    expect(notAppliedNotes("machines", { ...none, modelQuery: "opus" })[0]).toMatch(
-      /^Model search is not applied on Machines/u,
-    );
   });
 });

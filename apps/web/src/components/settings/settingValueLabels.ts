@@ -1,6 +1,7 @@
 import {
   DEFAULT_ADVISOR_SETTINGS,
   type ServerSettings,
+  type ThreadModelMode,
   type WorktreeSubmodules,
 } from "@specweave-studio/contracts";
 
@@ -18,6 +19,11 @@ const WORKTREE_LOCATION_LABELS: Record<string, string> = {
   managed: "App-managed",
   project: "Inside project",
   custom: "Custom folder",
+};
+
+const THREAD_MODEL_MODE_LABELS: Readonly<Record<ThreadModelMode, string>> = {
+  tracks: "Tracks",
+  model: "One model",
 };
 
 /** Enum values shared by several keys (runtime modes, limit actions, streaming). */
@@ -46,6 +52,7 @@ const VALUE_LABELS: Readonly<Record<string, string>> = {
 const ADVISOR_FIELDS = [
   "enabled",
   "model",
+  "longWaitFallback",
   "claudeBuiltIn",
   "builtInContextLimit",
   "maxConsultsPerRun",
@@ -65,6 +72,8 @@ function advisorFieldLabel(field: (typeof ADVISOR_FIELDS)[number], value: unknow
         : typeof value === "object" && "model" in value && typeof value.model === "string"
           ? `Advisor ${value.model}`
           : null;
+    case "longWaitFallback":
+      return typeof value === "boolean" ? `Long wait fallback ${value ? "on" : "off"}` : null;
     case "claudeBuiltIn":
       return typeof value === "boolean" ? `Claude's own advisor ${value ? "on" : "off"}` : null;
     case "builtInContextLimit":
@@ -161,6 +170,9 @@ export function formatSettingValueFor(
       return WORKTREE_SUBMODULES_LABELS[value as WorktreeSubmodules];
     }
     if (key === "worktreeLocationMode") return WORKTREE_LOCATION_LABELS[value] ?? value;
+    if (key === "threadModelMode" && value in THREAD_MODEL_MODE_LABELS) {
+      return THREAD_MODEL_MODE_LABELS[value as ThreadModelMode];
+    }
     if (key === "threadFinishAction" && value in THREAD_FINISH_ACTION_LABELS) {
       return THREAD_FINISH_ACTION_LABELS[value as keyof typeof THREAD_FINISH_ACTION_LABELS];
     }

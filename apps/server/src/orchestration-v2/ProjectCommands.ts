@@ -104,11 +104,65 @@ export interface ProjectCreateCommand {
   readonly temporarySessionId?: string;
   /** Set for a project a check or agent makes for itself; see projectOrigin. */
   readonly origin?: ProjectOrigin;
+  /** Internal: Persi cloned the folder from a URL; never from a client payload. */
+  readonly untrustedCheckout?: boolean;
+  /** Internal: an agent, token or the CLI registered a folder that was no clone. */
+  readonly checkoutTrustUndecided?: boolean;
   /** Internal: the sample this project is made as (1398); never from a client payload. */
   readonly sample?: string;
   /** Internal: the sample's guide facts at creation (1398). */
   readonly firstFeatureGuide?: FirstFeatureGuide;
 }
+
+/**
+ * A folder move's effect on "Trust this checkout's agent settings" (AC-04):
+ * a judged caller's move of an untrusted project, or into a clone or an
+ * untrusted owner, turns the switch off ("untrusted"); any other judged move
+ * leaves the project undecided and drops an earlier "on", which the person
+ * gave the old checkout ("undecided"); the person's own move settles an
+ * undecided project ("person"). A switch value in the same patch wins.
+ */
+export type CheckoutTrustMove = "untrusted" | "undecided" | "person";
+
+/** A checkout trust field a folder move can write or remove. */
+type CheckoutTrustField = "trustCheckoutSettings" | "checkoutTrustUndecided";
+
+/**
+ * The checkout trust fields a folder move writes over `previous` and the ones
+ * it removes; undefined when it changes nothing.
+ */
+const checkoutTrustAfterMove = (
+  move: CheckoutTrustMove | undefined,
+  previous: {
+    readonly trustCheckoutSettings?: boolean | undefined;
+    readonly checkoutTrustUndecided?: boolean | undefined;
+  },
+):
+  | {
+      readonly set: {
+        readonly trustCheckoutSettings?: false;
+        readonly checkoutTrustUndecided?: true;
+      };
+      readonly remove: CheckoutTrustField;
+    }
+  | undefined => {
+  const off = previous.trustCheckoutSettings === false;
+  const undecided = previous.checkoutTrustUndecided === true;
+  switch (move) {
+    case "untrusted":
+      return off && !undecided
+        ? undefined
+        : { set: { trustCheckoutSettings: false }, remove: "checkoutTrustUndecided" };
+    case "undecided":
+      return off || (undecided && previous.trustCheckoutSettings === undefined)
+        ? undefined
+        : { set: { checkoutTrustUndecided: true }, remove: "trustCheckoutSettings" };
+    case "person":
+      return undecided ? { set: {}, remove: "checkoutTrustUndecided" } : undefined;
+    case undefined:
+      return undefined;
+  }
+};
 
 export interface ProjectMetaUpdateCommand {
   /** Server-only ownership transition, never read from an ordinary settings patch. */
@@ -134,6 +188,14 @@ export interface ProjectMetaUpdateCommand {
     readonly mark: ProjectFirstFeatureGuideMark;
     readonly at: string;
   };
+  /**
+   * Internal (1687 AC-07): the person answered the all-projects confirmation
+   * card. "accepted" turns reach to "all" (with narrow conversations on);
+   * "declined" only records the answer. Never read from a settings patch.
+   */
+  readonly assistantReach?: "accepted" | "declined";
+  /** Internal: who moved the folder, and what it does to checkout trust; see CheckoutTrustMove. */
+  readonly checkoutTrustMove?: CheckoutTrustMove;
   readonly type: "project.meta.update";
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
@@ -495,13 +557,17 @@ export function ownershipRejection(
         )
       )
         return "Only the active coordinator can remove members, and its binding stays as it is.";
+      const ownEntries = identity!.members.filter((member) => member.projectId === projectId);
+      // A personal seat's `userdata` can be copied to another machine, which then has the same
+      // project id: that copy can be removed too, as long as one entry stays (1448 AC-07).
+      const keepsThisProject =
+        previous.kind === "personal"
+          ? ownEntries.length === 0 || selfEntries.length > 0
+          : includesAll(incoming.members, ownEntries);
       if (
         !includesAll(identity!.members, incoming.members) ||
         incoming.members.length >= identity!.members.length ||
-        !includesAll(
-          incoming.members,
-          identity!.members.filter((member) => member.projectId === projectId),
-        )
+        !keepsThisProject
       )
         return "Unlinking removes other members and keeps this project.";
       return undefined;
@@ -784,6 +850,9 @@ export function planProjectCommand(input: {
           workspaceSettings: {
             ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
             kind: command.kind ?? "code",
+            // A new personal assistant starts narrow (1687 AC-05); an existing
+            // one stays as it was until the person turns the mode on.
+            ...(command.kind === "personal" ? { narrowConversations: true } : {}),
             ...(command.initialLogicalProject
               ? { logicalProject: command.initialLogicalProject }
               : {}),
@@ -794,6 +863,12 @@ export function planProjectCommand(input: {
               ? { temporarySessionId: command.temporarySessionId }
               : {}),
             ...(command.origin ? { origin: command.origin } : {}),
+            // A clone from a URL loads none of its own agent settings until the person trusts it.
+            ...(command.untrustedCheckout === true ? { trustCheckoutSettings: false } : {}),
+            // Nobody chose: turns untrusted if the folder becomes a clone.
+            ...(command.untrustedCheckout !== true && command.checkoutTrustUndecided === true
+              ? { checkoutTrustUndecided: true }
+              : {}),
             ...(command.sample ? { sample: command.sample } : {}),
             ...(command.firstFeatureGuide ? { firstFeatureGuide: command.firstFeatureGuide } : {}),
           },
@@ -898,15 +973,21 @@ export function planProjectCommand(input: {
         sample: _sample,
         firstFeatureGuide: _guide,
         sharedSettingsUpdatedAt: _sharedStamp,
+        reachCardAnswered: _reachAnswered,
+        checkoutTrustUndecided: _undecided,
         ...settingsPatch
       } = (command.workspaceSettings ?? {}) as ProjectWorkspacePatch & {
+        checkoutTrustUndecided?: unknown;
         sharedSettingsUpdatedAt?: unknown;
         logicalProject?: unknown;
         coordinatorBinding?: unknown;
         iconSeedTitle?: unknown;
         sample?: unknown;
         firstFeatureGuide?: unknown;
+        reachCardAnswered?: unknown;
       };
+      // A patch only narrows the reach; "all" comes from the card alone (1687 AC-06).
+      if ((settingsPatch.reach as string | undefined) === "all") delete settingsPatch.reach;
       const renamedIdentity =
         command.title !== undefined &&
         previousSettings.logicalProject &&
@@ -926,10 +1007,16 @@ export function planProjectCommand(input: {
           "These shared settings are not newer than this machine's; nothing was changed.",
         );
       const sharedStamp = shared.stamp;
+      const moveTrust = checkoutTrustAfterMove(
+        settingsPatch.trustCheckoutSettings === undefined ? command.checkoutTrustMove : undefined,
+        previousSettings,
+      );
       const workspaceSettings =
         sharedStamp !== undefined ||
         command.workspaceSettings ||
         command.coordinatorThreadId ||
+        command.assistantReach ||
+        moveTrust !== undefined ||
         command.ownership ||
         guideChanged ||
         renamedIdentity ||
@@ -942,6 +1029,13 @@ export function planProjectCommand(input: {
               ...(command.coordinatorThreadId
                 ? { coordinatorThreadId: command.coordinatorThreadId }
                 : {}),
+              // The card's answer, applied by the server itself (1687 AC-07).
+              ...(command.assistantReach === "accepted"
+                ? { reach: "all" as const, narrowConversations: true, reachCardAnswered: true }
+                : command.assistantReach === "declined"
+                  ? { reachCardAnswered: true }
+                  : {}),
+              ...moveTrust?.set,
               ...(renamedIdentity ? { logicalProject: renamedIdentity } : {}),
               ...(iconSeedTitle === undefined ? {} : { iconSeedTitle }),
               ...(guideChanged ? { firstFeatureGuide: nextGuide } : {}),
@@ -955,6 +1049,23 @@ export function planProjectCommand(input: {
               revision: previousSettings.revision + 1,
             }
           : undefined;
+      // Marking a project shared or work turns the assistant off there until the
+      // person turns it on again (1687): an earlier "on" does not survive the mark.
+      if (
+        workspaceSettings !== undefined &&
+        settingsPatch.sharedOrWork === true &&
+        previousSettings.sharedOrWork !== true &&
+        settingsPatch.assistantAccess === undefined
+      )
+        delete (workspaceSettings as { assistantAccess?: boolean }).assistantAccess;
+      // A folder move's checkout trust: the field it replaces goes.
+      if (workspaceSettings !== undefined && moveTrust !== undefined)
+        delete (workspaceSettings as Partial<Record<CheckoutTrustField, boolean>>)[
+          moveTrust.remove
+        ];
+      // The person set the checkout trust switch, so it is decided now.
+      if (workspaceSettings !== undefined && settingsPatch.trustCheckoutSettings !== undefined)
+        delete (workspaceSettings as { checkoutTrustUndecided?: boolean }).checkoutTrustUndecided;
       if (command.scripts !== undefined) {
         // Persisted IDs predate shortcut validation. Let users edit or remove them
         // without allowing another invalid ID to enter the project.

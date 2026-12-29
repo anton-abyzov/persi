@@ -73,6 +73,8 @@ export async function inspectGitHubToken(
 export interface CopySourceDeps {
   /** github.com is on in this machine's Settings; when off, nothing is read or sent. */
   readonly hostEnabled: boolean;
+  /** False when the destination is marked as someone else's here, or that cannot be told (1296). */
+  readonly targetMayReceive: boolean;
   readonly savedToken: () => Promise<string | null>;
   /** `gh auth token --hostname github.com`, or null when gh has none. */
   readonly ghToken: () => Promise<string | null>;
@@ -131,8 +133,11 @@ const UNAVAILABLE = {
   "no-link": (source: string) =>
     `${source} has no management link to that machine, so it cannot copy its sign-in there. Use a code instead.`,
   "connect-only": (source: string) =>
-    `${source} reaches that machine only through SpecWithCode Connect, and a GitHub sign-in is copied over the tailnet only. Use a code instead.`,
+    `${source} reaches that machine only through Persi, and a GitHub sign-in is copied over the tailnet only. Use a code instead.`,
 } as const;
+
+const notYours = (source: string) =>
+  `That machine is not known to be yours, so ${source}'s sign-in is not copied to it. Check it on ${source} under Settings > Machines > Who can run work here.`;
 
 export async function previewCopy(
   deps: CopySourceDeps,
@@ -153,6 +158,9 @@ export async function previewCopy(
     message: UNAVAILABLE[reason](deps.sourceLabel),
   });
   if (!deps.hostEnabled) return unavailable("host-off");
+  // An older window knows no reason of its own for this; the message says why.
+  if (!deps.targetMayReceive)
+    return { ...unavailable("no-link"), message: notYours(deps.sourceLabel) };
   const target = await findTarget(deps, targetEnvironmentId);
   if (typeof target === "string") return unavailable(target);
   const found = await sourceToken(deps);
@@ -179,6 +187,7 @@ export async function copyCredential(
 ): Promise<GitHubCredentialCopyResult> {
   if (!deps.hostEnabled)
     throw new GitHubCredentialCopyFailure(UNAVAILABLE["host-off"](deps.sourceLabel));
+  if (!deps.targetMayReceive) throw new GitHubCredentialCopyFailure(notYours(deps.sourceLabel));
   const target = await findTarget(deps, targetEnvironmentId);
   if (typeof target === "string")
     throw new GitHubCredentialCopyFailure(UNAVAILABLE[target](deps.sourceLabel));
@@ -206,7 +215,7 @@ export async function copyCredential(
     );
   if (reply.status === 404)
     throw new GitHubCredentialCopyFailure(
-      `${target.label} runs an older SpecWithCode that cannot receive a sign-in. Update it, or use a code instead.`,
+      `${target.label} runs an older Persi that cannot receive a sign-in. Update it, or use a code instead.`,
     );
   if (reply.status < 200 || reply.status >= 300 || reply.copiedAt === null)
     throw new GitHubCredentialCopyFailure(`${target.label} could not store the sign-in.`);

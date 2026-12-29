@@ -1,9 +1,14 @@
+import { handsSettingsLocation } from "./settings/settingsScopeNavigation";
+import { usePrimaryEnvironment } from "../state/environments";
 import { useTx } from "../i18n";
 import { useAtomValue } from "@effect/atom-react";
 import { DESKTOP_FEEDBACK_ACTIONS } from "@specweave-studio/contracts";
 import { useSettingsOriginTracker } from "./settings/useSettingsOriginTracker";
 import * as Schema from "effect/Schema";
 import {
+  lazy,
+  Suspense,
+  useCallback,
   useEffect,
   useState,
   useSyncExternalStore,
@@ -11,6 +16,7 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
+import { matchesKeybindingShortcut } from "@specweave-studio/shared/keybindings";
 
 import { isElectron } from "../env";
 import { getLocalStorageItem, removeLocalStorageItem } from "../hooks/useLocalStorage";
@@ -27,6 +33,11 @@ import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { cn, isMacPlatform } from "../lib/utils";
+import { LIVE_AGENT_NAME } from "@specweave-studio/shared/liveAgent/names";
+import { parseJarvis2NavigateMenuAction } from "@specweave-studio/shared/jarvis2/persiKnowledge";
+import { stackedThreadToast, toastManager } from "./ui/toast";
+import { HANDS_WELCOME, liveAgentErrorText, showHandsWelcome } from "./settings/liveAgentBridge";
+
 import { primaryServerKeybindingsAtom } from "../state/server";
 import {
   useEnvironmentIdentificationMode,
@@ -38,15 +49,19 @@ import {
   usePanelAnimationSettings,
   usePanelNavigationSuppression,
 } from "../panelAnimations";
-import LegacyThreadSidebar from "./LegacySidebar";
 import { useThreadVisitedMigration } from "../hooks/useThreadVisitedMigration";
-import ThreadSidebar from "./Sidebar";
+const LegacyThreadSidebar = lazy(() => import("./LegacySidebar"));
+const ThreadSidebar = lazy(() => import("./Sidebar"));
 import { DeferredViewerOverlayHost } from "./DeferredViewerOverlayHost";
+import { SavedVideoEdits } from "./media/SavedVideoEdits";
 import { ViewerOverlayRouteGuard } from "./ViewerOverlayRouteGuard";
 import { LowDiskSpaceBanner } from "./LowDiskSpaceBanner";
+import { ScreenShareReminder } from "./screenShare/ScreenShareReminder";
+import { NextNeedsYouShortcut } from "./NextNeedsYouShortcut";
 import StudioSidebar from "./studio/shell/StudioSidebar";
 import { UnreachableHostsProvider } from "../studio/unreachableHosts";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
+import { MachineAccessNotice } from "./MachineAccessNotice";
 import { MainAppLocationTracker } from "./sidebar/mainAppLocation";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import { useProjects } from "../state/entities";
@@ -71,6 +86,12 @@ import {
   useSidebarVisibility,
 } from "./ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { parseQuickAskOpenAction } from "./quickAsk/quickAsk.logic";
+import {
+  JARVIS2_TYPE_REQUEST_ACTION,
+  Jarvis2TypedRequestHost,
+} from "./settings/Jarvis2TypedRequestDialog";
+const HandsWelcome = lazy(() => import("./settings/HandsWelcome"));
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 
@@ -110,8 +131,17 @@ function SidebarControl() {
   });
 
   useEffect(() => {
+    // The toggle can only resolve for a key one of its own bindings has, so
+    // typed keys are turned away before the ancestor walk below.
+    const toggleBindings = keybindings.filter((binding) => binding.command === "sidebar.toggle");
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
+      if (
+        !toggleBindings.some((binding) =>
+          matchesKeybindingShortcut(event, binding.shortcut, navigator.platform),
+        )
+      )
+        return;
       if (
         event.target instanceof HTMLElement &&
         event.target.closest("[data-keybinding-capture]")
@@ -185,8 +215,20 @@ function NavigationHistoryShortcuts() {
   });
 
   useEffect(() => {
+    // Back and forward can only resolve for a key one of their bindings has,
+    // so typed keys skip the focus and store reads below.
+    const historyBindings = keybindings.filter(
+      (binding) =>
+        binding.command === "navigation.back" || binding.command === "navigation.forward",
+    );
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
+      if (
+        !historyBindings.some((binding) =>
+          matchesKeybindingShortcut(event, binding.shortcut, navigator.platform),
+        )
+      )
+        return;
       if (
         event.target instanceof HTMLElement &&
         event.target.closest("[data-keybinding-capture]")
@@ -297,18 +339,111 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
     return unsubscribe;
   }, [isMacosDesktop]);
 
+  const [handsOpen, setHandsOpen] = useState(false);
+  const [jarvis2TypedOpen, setJarvis2TypedOpen] = useState(false);
+  useEffect(() => {
+    // A session's own words stay until closed: what they report (a missing key) lasts. The same
+    // words again replace the ones on screen.
+    const notes = new Map<string, string>();
+    return window.desktopBridge?.liveAgent?.onNotice?.(
+      (error) => {
+        const id = toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: LIVE_AGENT_NAME,
+            description: liveAgentErrorText(error, tx),
+            ...(error === "shortcut_taken"
+              ? {
+                  actionProps: {
+                    children: tx("Change"),
+                    onClick: () => {
+                      toastManager.close(id);
+                      showHandsWelcome();
+                    },
+                  },
+                }
+              : {}),
+          }),
+        );
+      },
+      (message, confirmation) => {
+        if (confirmation) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "success",
+              title: LIVE_AGENT_NAME,
+              description: message,
+              timeout: 8000,
+            }),
+          );
+          return;
+        }
+        const shown = notes.get(message);
+        if (shown !== undefined) toastManager.close(shown);
+        notes.set(
+          message,
+          toastManager.add(
+            stackedThreadToast({
+              type: "warning",
+              title: LIVE_AGENT_NAME,
+              description: message,
+              timeout: 0,
+            }),
+          ),
+        );
+      },
+    );
+  }, [tx]);
+  useEffect(() => {
+    const welcome = () => setHandsOpen(true);
+    window.addEventListener(HANDS_WELCOME, welcome);
+    return () => window.removeEventListener(HANDS_WELCOME, welcome);
+  }, []);
+  const openScreenShareSettings = useCallback(() => {
+    void navigate({ to: "/settings/machines", hash: "screen-sharing" });
+  }, [navigate]);
+  const openMachinesSettings = useCallback(() => {
+    void navigate({ to: "/settings/machines" });
+  }, [navigate]);
+  const thisMac = usePrimaryEnvironment()?.environmentId ?? null;
   const openFeedback = useOpenFeedback();
   useEffect(() => {
     const unsubscribe = onDesktopMenuAction(window.desktopBridge, (action) => {
+      if (action === "open-jarvis-preferences") {
+        const where = handsSettingsLocation(thisMac);
+        void navigate({ ...where, search: where.search as never });
+      }
+      if (action === "open-appearance-settings") {
+        void navigate({ to: "/settings/appearance" });
+      }
       if (action === "open-settings") {
         const isSettingsRoute = /^\/settings(\/|$)/.test(pathname);
         if (!isSettingsRoute) {
           void navigate({ to: "/settings" });
         }
       }
+      // Only the talk shortcut and the File menu send this, when a start was refused for
+      // something setup fixes: the window opens on that step.
+      if (action === "open-live-agent-settings") {
+        showHandsWelcome(undefined, { resume: true });
+      }
+      // "Type a request to Persi Jarvis" (Jarvis 2): a small panel over the app.
+      if (action === JARVIS2_TYPE_REQUEST_ACTION) {
+        setJarvis2TypedOpen(true);
+      }
       // A setup notice from screen sharing (1519): its section, on this machine's page.
       if (action === "open-screen-share-settings") {
-        void navigate({ to: "/settings/machines", hash: "screen-sharing" });
+        openScreenShareSettings();
+      }
+      // Persi Jarvis 2 opens a page by allowlisted id only; any other id is ignored.
+      const jarvis2Destination = parseJarvis2NavigateMenuAction(action);
+      if (jarvis2Destination) {
+        void navigate({ to: jarvis2Destination.path as never });
+      }
+      // "Open in Persi" from the quick pop-up (1678): its conversation, here.
+      const quickAsk = parseQuickAskOpenAction(action);
+      if (quickAsk) {
+        void navigate({ to: "/$environmentId/$threadId", params: quickAsk });
       }
       const feedbackKind = (Object.keys(DESKTOP_FEEDBACK_ACTIONS) as FeedbackKind[]).find(
         (kind) => DESKTOP_FEEDBACK_ACTIONS[kind] === action,
@@ -319,7 +454,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
     return () => {
       unsubscribe?.();
     };
-  }, [navigate, openFeedback, pathname]);
+  }, [navigate, openFeedback, openScreenShareSettings, pathname, thisMac]);
 
   return (
     <UnreachableHostsProvider>
@@ -330,6 +465,15 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
           defaultOpen
           style={sidebarProviderStyle}
         >
+          {handsOpen && (
+            <Suspense fallback={null}>
+              <HandsWelcome onClose={() => setHandsOpen(false)} />
+            </Suspense>
+          )}
+          <Jarvis2TypedRequestHost
+            open={jarvis2TypedOpen}
+            onClose={() => setJarvis2TypedOpen(false)}
+          />
           <SidebarBrandWidthProbe onWidthChange={setBrandWidth} />
           <ProjectProjectionRetention />
           <Sidebar
@@ -350,9 +494,13 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
           >
             {/* Settings opens as a sheet over the app, so the app sidebar stays. */}
             {legacySidebarEnabled ? (
-              <LegacyThreadSidebar />
+              <Suspense fallback={null}>
+                <LegacyThreadSidebar />
+              </Suspense>
             ) : inboxSidebarEnabled ? (
-              <ThreadSidebar />
+              <Suspense fallback={null}>
+                <ThreadSidebar />
+              </Suspense>
             ) : (
               <StudioSidebar />
             )}
@@ -360,11 +508,23 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
           </Sidebar>
           {children}
           <SidebarControl />
-          <LowDiskSpaceBanner />
+          {/* One lane for the shell's notices: the disk notice pins itself to this same place, so
+              here it joins the flow and never lies over the reminder. */}
+          <div className="pointer-events-none fixed inset-x-0 top-[calc(var(--workspace-controls-top,0px)+var(--workspace-topbar-height,2.5rem)+0.5rem)] z-40 mx-auto flex w-[min(30rem,calc(100%-2rem))] flex-col gap-2 [&>[data-low-disk-space-banner]]:static [&>[data-low-disk-space-banner]]:w-full">
+            <ScreenShareReminder
+              // Settings and Usage open as a sheet over the shell, and so does the welcome.
+              covered={handsOpen || /^\/(settings|usage)(\/|$)/.test(pathname)}
+              onOpenSettings={openScreenShareSettings}
+            />
+            <MachineAccessNotice onOpenMachines={openMachinesSettings} />
+            <LowDiskSpaceBanner />
+          </div>
           <FolderCopyWatchers />
           <DeferredViewerOverlayHost />
+          <SavedVideoEdits />
           <ViewerOverlayRouteGuard />
           <NavigationHistoryShortcuts />
+          <NextNeedsYouShortcut />
           <MainAppLocationTracker />
         </SidebarProvider>
       </PanelAnimationSuppressionProvider>

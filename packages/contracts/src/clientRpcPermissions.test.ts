@@ -2,7 +2,9 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   AuthFilesystemReadScope,
+  AuthSettingsWriteScope,
   AuthFilesystemWriteScope,
+  AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
@@ -14,10 +16,13 @@ import {
   planProjectSync,
   planProjectSyncRepository,
   PROJECT_SYNC_RPC_METHODS,
-  ProjectSyncAction,
   type ProjectSyncRepositoryFacts,
   projectSyncRpcs,
 } from "./projectSync.ts";
+import { requiredScopesForServerSettingsPatch } from "./settings.ts";
+import { SHARE_BUNDLES_RPC_METHODS, shareBundlesRpcs } from "./shareBundlesRpc.ts";
+import { PROJECT_COPIES_RPC_METHODS, projectCopiesRpcs } from "./projectCopies.ts";
+import { SLACK_RPC_METHODS, slackRpcs } from "./slack.ts";
 
 const facts = (change: Partial<ProjectSyncRepositoryFacts> = {}): ProjectSyncRepositoryFacts => ({
   path: ".",
@@ -99,11 +104,36 @@ describe("hand off batch scopes (1390 AC-33)", () => {
   });
 });
 
-describe("the sync plan (1390 AC-11)", () => {
-  it("has exactly four actions", () => {
-    expect(ProjectSyncAction.literals).toEqual(["none", "fetch", "fast-forward", "clone"]);
+describe("Slack scopes (1769 AC-06)", () => {
+  const expected = {
+    [SLACK_RPC_METHODS.slackConfigureClient]: AuthSettingsWriteScope,
+    [SLACK_RPC_METHODS.slackStartSignIn]: AuthSettingsWriteScope,
+    [SLACK_RPC_METHODS.slackCompleteSignIn]: AuthSettingsWriteScope,
+    [SLACK_RPC_METHODS.slackSetProjectAccess]: AuthSettingsWriteScope,
+    [SLACK_RPC_METHODS.slackDisconnect]: AuthSettingsWriteScope,
+    [SLACK_RPC_METHODS.slackRemove]: AuthSettingsWriteScope,
+  };
+
+  it("needs settings access in the window for every change", () => {
+    for (const [method, scope] of Object.entries(expected)) {
+      expect(clientRpcRequiredScopes(method, undefined), method).toEqual([scope]);
+      expect(CLIENT_GUARDED_RPC_SCOPES[method as keyof typeof expected]).toBe(scope);
+    }
   });
 
+  it("guards every call the contract defines except the status read", () => {
+    expect(
+      slackRpcs
+        .map((rpc) => rpc._tag)
+        .filter((method) => method !== SLACK_RPC_METHODS.slackStatus)
+        .toSorted(),
+    ).toEqual(Object.keys(expected).toSorted());
+    const guarded = Object.keys(CLIENT_GUARDED_RPC_SCOPES);
+    expect(guarded.filter((method) => method.startsWith("slack."))).toHaveLength(6);
+  });
+});
+
+describe("the sync plan (1390 AC-11)", () => {
   it("gives each state its one action", () => {
     const plan = (
       change: Partial<ProjectSyncRepositoryFacts>,
@@ -195,5 +225,56 @@ describe("live document session scopes (1480)", () => {
     expect(CLIENT_GUARDED_RPC_SCOPES[DOCUMENT_SESSION_RPC_METHODS.documentSessionPresence]).toBe(
       AuthFilesystemReadScope,
     );
+  });
+});
+
+describe("share bundle scopes (1930 AC-18)", () => {
+  it("requires settings write access for both Web links setting values", () => {
+    expect(requiredScopesForServerSettingsPatch({ shareWebLinks: true })).toEqual([
+      AuthSettingsWriteScope,
+    ]);
+    expect(requiredScopesForServerSettingsPatch({ shareWebLinks: false })).toEqual([
+      AuthSettingsWriteScope,
+    ]);
+  });
+  const expected = {
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesPreview]: AuthFilesystemReadScope,
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesList]: AuthFilesystemReadScope,
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesGrant]: AuthSettingsWriteScope,
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesRevoke]: AuthSettingsWriteScope,
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesMoveGrant]: AuthSettingsWriteScope,
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesGrants]: AuthFilesystemReadScope,
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesEvents]: AuthFilesystemReadScope,
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesGet]: AuthFilesystemReadScope,
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesOpen]: AuthFilesystemReadScope,
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesFreeze]: AuthFilesystemWriteScope,
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesExportZip]: AuthFilesystemWriteScope,
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesImportZip]: AuthFilesystemWriteScope,
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesReceiveLink]: AuthFilesystemWriteScope,
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesAddToProject]: AuthFilesystemWriteScope,
+    [SHARE_BUNDLES_RPC_METHODS.shareBundlesDelete]: AuthFilesystemWriteScope,
+  };
+
+  it("gives every call the contract defines exactly one scope", () => {
+    expect(shareBundlesRpcs.map((rpc) => rpc._tag).toSorted()).toEqual(
+      Object.keys(expected).toSorted(),
+    );
+    for (const [method, scope] of Object.entries(expected)) {
+      expect(clientRpcRequiredScopes(method, undefined), method).toEqual([scope]);
+    }
+  });
+});
+
+describe("project copies scopes (1543)", () => {
+  it("requires read scopes for discovery and operate+read+settings scopes for adoption", () => {
+    expect(projectCopiesRpcs.map((rpc) => rpc._tag).toSorted()).toEqual(
+      Object.values(PROJECT_COPIES_RPC_METHODS).toSorted(),
+    );
+    expect(
+      clientRpcRequiredScopes(PROJECT_COPIES_RPC_METHODS.projectCopiesDiscover, undefined),
+    ).toEqual([AuthFilesystemReadScope, AuthOrchestrationReadScope]);
+    expect(
+      clientRpcRequiredScopes(PROJECT_COPIES_RPC_METHODS.projectCopiesAdopt, undefined),
+    ).toEqual([AuthOrchestrationOperateScope, AuthFilesystemReadScope, AuthSettingsWriteScope]);
   });
 });

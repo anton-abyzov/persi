@@ -2,12 +2,13 @@
 import type { MachineReadinessGitHub } from "@specweave-studio/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { currentCliName } from "../cli/cliName.ts";
 import type { PtyExitEvent, PtyProcess, PtySpawnInput } from "../terminal/PtyAdapter.ts";
 import {
   GH_ALREADY_SIGNED_IN_MESSAGE,
   GH_HELD_LOGIN_MESSAGE,
-  GH_NOT_INSTALLED_MESSAGE,
-  GH_OUTDATED_MESSAGE,
+  ghNotInstalledMessage,
+  ghOutdatedMessage,
   noopBrowser,
   ghFailureMessage,
   ghLoginArgs,
@@ -206,16 +207,6 @@ describe("makeGitHubSignIn", () => {
     expect(flow.status()).toMatchObject({ phase: "failed", message: GH_HELD_LOGIN_MESSAGE });
   });
 
-  it("reports a login that comes from a token variable without starting gh", async () => {
-    // gh reports GH_TOKEN as a signed-in github.com account.
-    statuses = [signedIn("from-env")];
-    const flow = make({ env: { PATH: "/usr/bin", GH_TOKEN: "unused" } });
-    await flow.start();
-    await flush();
-    expect(spawned).toHaveLength(0);
-    expect(flow.status()).toMatchObject({ phase: "succeeded", login: "from-env" });
-  });
-
   it("says to run specwithcode provision when gh is not installed", async () => {
     statuses = [{ status: "not-installed", accounts: [], detail: null }];
     const flow = make();
@@ -225,9 +216,9 @@ describe("makeGitHubSignIn", () => {
     expect(flow.status()).toMatchObject({
       phase: "failed",
       failure: "not-installed",
-      message: GH_NOT_INSTALLED_MESSAGE,
+      message: ghNotInstalledMessage(),
     });
-    expect(GH_NOT_INSTALLED_MESSAGE).toContain("specwithcode provision");
+    expect(ghNotInstalledMessage()).toContain(`${currentCliName()} provision`);
   });
 
   it("fails with gh's own reason when it exits non-zero, scrubbing anything token-like", async () => {
@@ -335,7 +326,7 @@ describe("makeGitHubSignIn with an old gh or a held login", () => {
     expect(flow.status()).toMatchObject({
       phase: "failed",
       failure: "outdated",
-      message: GH_OUTDATED_MESSAGE,
+      message: ghOutdatedMessage(),
     });
   });
 

@@ -28,6 +28,8 @@ import {
   SCREEN_SHARE_FEATURES,
   SCREEN_SHARE_NO_PICTURE_MS,
   SCREEN_SHARE_RECORD,
+  SCREEN_SHARE_UNLOCK_EVERY_MS,
+  SCREEN_SHARE_WINDOW_ACTION_NAMES,
   ScreenShareActionResult,
   ScreenShareApps,
   ScreenShareControlState,
@@ -45,11 +47,29 @@ import {
   type ScreenShareTimes,
   type ScreenShareTypingBlock,
   type ScreenShareFrameHeader,
+  type ScreenShareHostPlatform,
   type ScreenSharePicture,
   screenShareControlListName,
+  screenShareHostPlatformOf,
 } from "@specweave-studio/contracts";
 import { screenShareCodeMatches } from "@specweave-studio/shared/screenShareChannel";
 import * as Schema from "effect/Schema";
+import {
+  screenViewerCanUnlock,
+  screenViewerRefusalHint,
+  screenViewerLockInput,
+  screenViewerLockOf,
+  screenViewerLockOptIn,
+  screenViewerOffersLeaveUnlocked,
+  screenViewerRelockOf,
+  type ScreenViewerLockScreen,
+} from "./screenViewerLock.logic";
+import {
+  screenViewerAtLogin,
+  screenViewerBlockWords,
+  screenViewerControlBlockLinuxWords,
+  screenViewerEndWordsOn,
+} from "./screenViewerPlatform.logic";
 
 /** How often the last "frame received" is repeated while nothing new arrives. */
 export const SCREEN_VIEWER_HEARTBEAT_MS = 20_000;
@@ -65,9 +85,23 @@ export const SCREEN_VIEWER_CLOSE_SIGNED_OUT = 4401;
 
 /** Why a view is over, when the machine did not say so in its own words. */
 export type ScreenViewerEnd =
-  | { readonly kind: "reason"; readonly reason: ScreenShareEndReason }
+  | {
+      readonly kind: "reason";
+      readonly reason: ScreenShareEndReason;
+      readonly why?: "locked_no_grant";
+      /** 2018: what the machine lacks (`ScreenShareHostBlock`), which explains `reason`. */
+      readonly block?: string;
+      /** 2090: why the slot was busy (`ScreenShareBusyDetail`: `viewing`, `asking`, `approving`, `preempted`). */
+      readonly busy?: string;
+      /** 2090: one-use token allowing this device to take over a live view. */
+      readonly takeOver?: string;
+      /** 2090: whether this viewer was already live when preempted (false when still waiting for approval). */
+      readonly wasLive?: boolean;
+    }
   /** The machine answered with another key than the one saved on this device. */
   | { readonly kind: "machine_key_changed" }
+  /** The server named a different machine than the one whose card was pressed. */
+  | { readonly kind: "wrong_machine" }
   /** The secure session could not be set up, or the other end broke its rules. */
   | { readonly kind: "handshake" }
   /** The codes typed here did not match this device's own, three times. */
@@ -96,11 +130,21 @@ export type ScreenViewerPhase =
     }
   | {
       readonly kind: "live";
+      readonly lockScreenWhy?: Extract<ScreenShareSessionState, { phase: "live" }>["lockScreenWhy"];
+      readonly viewEndsAt?: number;
+      readonly controlEndsAt?: number;
+      readonly unlockEndsAt?: number;
       readonly displays: ReadonlyArray<ScreenShareDisplay>;
       readonly displayId: string;
-      /** Epoch milliseconds at which the machine ends the session. */
+      /**
+       * When the view ends. On this device's clock from a machine that says how long is left
+       * (2101); from an older one, its 2-hour limit on that machine's clock.
+       */
       readonly endsAt: number;
+      /** A plain placard on a hard lock or an older pairing. */
       readonly locked: boolean;
+      readonly lockScreen: ScreenViewerLockScreen | null;
+      readonly relock: "armed" | "failed" | null;
       /** Live for a while with nothing to show: the display may be asleep. */
       readonly noPicture: boolean;
       /** What the machine said it supports beyond slice 1; empty for a slice-1 machine. */
@@ -109,11 +153,24 @@ export type ScreenViewerPhase =
       readonly controlBlocked: string | null;
       /** `control_status`: what the machine's macOS calls the list that gives the app control; null when it has not said. */
       readonly controlList: string | null;
+      /** 2018: the picture is the machine's login screen. Input works as on the desktop. */
+      readonly loginScreen?: true;
+      /** 2018, with `locked`: nothing is shown for another reason than a lock (`ScreenShareHostBlock`). */
+      readonly block?: string;
+      /** 2018: a Linux desktop came back from a lock or a sign-in, and no picture of it came yet. */
+      readonly awaitsBanner?: true;
     }
   | { readonly kind: "ended"; readonly end: ScreenViewerEnd };
 
 export interface ScreenViewerModel {
   readonly phase: ScreenViewerPhase;
+  /** 2018: the machine's system, from its sealed live state; kept once the view is over. */
+  readonly platform?: ScreenShareHostPlatform | null;
+  /** Only a successful machine announcement in this view establishes the link. */
+  readonly installedApp: boolean;
+  readonly lockOptIn: boolean;
+  readonly unlockSentAt?: number;
+  readonly unlockPending: boolean;
   /** This device's own first-use code, from the handshake. Never shown. */
   readonly code: string | null;
   /** The key the machine signed this session with. */
@@ -202,7 +259,7 @@ export interface ScreenViewerControl {
   readonly requested: boolean;
   /**
    * While controlling: why the machine is not taking input now. Under D-17 that is its lock (keys
-   * and clicks both stop); the other reasons come only from a machine on an older SpecWithCode.
+   * and clicks both stop); the other reasons come only from a machine on an older Persi.
    */
   readonly blocked?: ScreenShareTypingBlock;
   /** With `secure_input`: the app on the machine that turned it on, when it was named. */
@@ -213,6 +270,7 @@ export interface ScreenViewerControl {
   readonly text?: true;
   /** Back to viewing: why. */
   readonly reason?: ScreenShareControlReason;
+  readonly why?: Extract<ScreenShareControlState, { mode: "viewing" }>["why"];
 }
 
 export interface ScreenViewerViewport {
@@ -264,7 +322,10 @@ export type ScreenViewerEvent =
     }
   /** 1519 `actions`: a named action for the machine (Dock, Spotlight, an app to bring forward). */
   | { readonly t: "action"; readonly action: ScreenShareAction }
-  | { readonly t: "end_here" }
+  /** No field contents enter the reducer or the model. */
+  | { readonly t: "submit_unlock"; readonly now: number }
+  | { readonly t: "send_failed" }
+  | { readonly t: "end_here"; readonly leaveUnlocked?: true }
   | {
       readonly t: "closed";
       readonly code: number;
@@ -274,6 +335,7 @@ export type ScreenViewerEvent =
   | { readonly t: "tick"; readonly now: number };
 
 export type ScreenViewerEffect =
+  | { readonly t: "send_unlock" }
   /** A sealed record for the machine. */
   | { readonly t: "send"; readonly type: number; readonly body: Record<string, unknown> }
   | {
@@ -292,8 +354,11 @@ export interface ScreenViewerStep {
   readonly effects: ReadonlyArray<ScreenViewerEffect>;
 }
 
-export const initialScreenViewer = (now: number): ScreenViewerModel => ({
+export const initialScreenViewer = (now: number, installedApp = false): ScreenViewerModel => ({
   phase: { kind: "connecting" },
+  installedApp,
+  lockOptIn: false,
+  unlockPending: false,
   code: null,
   machineKey: null,
   pinned: false,
@@ -341,25 +406,38 @@ export const screenViewerControlBlockWords = (model: ScreenViewerModel): string 
     case null:
       return null;
     case "accessibility":
-      return "On {machine}: turn on SpecWithCode in System Settings > Privacy & Security > {permission}. If it already reads as on, turn it off and on again. If control is still refused, macOS is keeping that switch for an older copy: select SpecWithCode there, remove it with the minus button, then add it again with the plus button. Request control comes on by itself once it is allowed.";
+      return "On {machine}: turn on Persi in System Settings > Privacy & Security > {permission}. If it already reads as on, turn it off and on again. If control is still refused, macOS is keeping that switch for an older copy: select Persi there, remove it with the minus button, then add it again with the plus button. Request control comes on by itself once it is allowed.";
     case "helper_missing":
-      return "On {machine}: update SpecWithCode. This version cannot be controlled from another device.";
+      return "On {machine}: update Persi. This version cannot be controlled from another device.";
     default:
-      return "{machine} cannot be controlled right now.";
+      return (
+        screenViewerControlBlockLinuxWords(model.phase.controlBlocked) ??
+        "{machine} cannot be controlled right now."
+      );
   }
 };
 
-/** The viewport record to send now, if the machine reads it and it is not the one already sent. */
-const viewportToSend = (
+/** The opt-in travels on the viewport, even when only the offered features changed. */
+const withViewport = (
   model: ScreenViewerModel,
   features: ReadonlyArray<string>,
-): ScreenViewerEffect | null => {
-  if (model.viewport === null || !features.includes(SCREEN_SHARE_FEATURES.viewport)) return null;
-  if (model.viewportSent === viewportKey(model.viewport)) return null;
+  repeat = false,
+): ScreenViewerStep => {
+  const view = model.viewport;
+  if (view === null || !features.includes(SCREEN_SHARE_FEATURES.viewport))
+    return stay({ ...model, lockOptIn: false, viewportSent: null });
+  const lockOptIn = screenViewerLockOptIn(model, features);
+  const key = viewportKey(view);
+  if (!repeat && model.viewportSent === key && lockOptIn === model.lockOptIn) return stay(model);
   return {
-    t: "send",
-    type: SCREEN_SHARE_RECORD.viewport,
-    body: { ...model.viewport },
+    model: { ...model, lockOptIn, viewportSent: key },
+    effects: [
+      {
+        t: "send",
+        type: SCREEN_SHARE_RECORD.viewport,
+        body: { ...view, ...(lockOptIn && { lockScreen: true }) },
+      },
+    ],
   };
 };
 
@@ -377,6 +455,8 @@ const decodeTyped = Schema.decodeUnknownSync(ScreenShareTyped);
 export const screenViewerTextReady = (model: ScreenViewerModel): boolean =>
   model.phase.kind === "live" &&
   !model.phase.locked &&
+  model.phase.lockScreen === null &&
+  !screenViewerAtLogin(model) &&
   model.phase.features.includes(SCREEN_SHARE_FEATURES.text) &&
   model.control.mode === "controlling" &&
   model.control.text === true;
@@ -385,8 +465,24 @@ export const screenViewerTextReady = (model: ScreenViewerModel): boolean =>
 export const screenViewerCanAct = (model: ScreenViewerModel): boolean =>
   model.phase.kind === "live" &&
   !model.phase.locked &&
+  model.phase.lockScreen === null &&
+  !screenViewerAtLogin(model) &&
   model.control.mode === "controlling" &&
   model.phase.features.includes(SCREEN_SHARE_FEATURES.actions);
+
+/** The same capability check drives the bar, the menu and the final send. */
+export const screenViewerCanSendAction = (model: ScreenViewerModel, name: string): boolean => {
+  if (!screenViewerCanAct(model) || model.phase.kind !== "live") return false;
+  if (name === "space_left" || name === "space_right")
+    return (
+      model.control.blocked !== "locked" &&
+      model.phase.features.includes(SCREEN_SHARE_FEATURES.spaceKeys)
+    );
+  return (
+    !SCREEN_SHARE_WINDOW_ACTION_NAMES.includes(name) ||
+    model.phase.features.includes(SCREEN_SHARE_FEATURES.windowKeys)
+  );
+};
 
 const actionSend = (action: ScreenShareAction): ScreenViewerEffect => ({
   t: "send",
@@ -403,6 +499,17 @@ const withoutActions = (model: ScreenViewerModel): ScreenViewerModel => {
   const { actions: _gone, ...rest } = model;
   return rest;
 };
+
+/** The lock picture requires live control. A late frame cannot restore it. */
+const hideLockPicture = (model: ScreenViewerModel): ScreenViewerStep =>
+  model.phase.kind === "live" && model.phase.lockScreen !== null && model.hasPicture
+    ? { model: { ...model, hasPicture: false }, effects: [{ t: "clear_picture" }] }
+    : stay(model);
+
+// An exit cancels local progress. Keep the last send time for the retry delay and
+// honor any "unlocking" state the machine still reports when control resumes.
+const leaveControl = (model: ScreenViewerModel): ScreenViewerStep =>
+  hideLockPicture(withoutActions({ ...model, unlockPending: false }));
 
 /** Whether the open apps can be asked for: this view can act and the helper reads unlocked too. */
 const canAskApps = (model: ScreenViewerModel): boolean =>
@@ -443,7 +550,15 @@ function onState(
   const { phase } = model;
   switch (state.phase) {
     case "ended":
-      return ended(model, { kind: "reason", reason: state.reason });
+      return ended(model, {
+        kind: "reason",
+        reason: state.reason,
+        ...(state.why ? { why: state.why } : {}),
+        ...(state.block === undefined ? {} : { block: state.block }),
+        ...(state.busy === undefined ? {} : { busy: state.busy }),
+        ...(state.takeOver === undefined ? {} : { takeOver: state.takeOver }),
+        ...(state.busy === "preempted" ? { wasLive: phase.kind === "live" } : {}),
+      });
     case "waiting_for_approval":
       return phase.kind === "connecting"
         ? stay({ ...model, phase: { kind: "waiting_for_approval" } })
@@ -468,17 +583,30 @@ function onState(
         },
       });
     }
-    case "locked":
-      return phase.kind === "live"
-        ? {
-            model: {
-              ...model,
-              hasPicture: false,
-              phase: { ...phase, locked: true, noPicture: false },
-            },
-            effects: [{ t: "clear_picture" }],
-          }
-        : ended(model, { kind: "handshake" });
+    case "locked": {
+      if (phase.kind !== "live") return ended(model, { kind: "handshake" });
+      // A view can start on the placard before the first viewport is processed.
+      // Re-send once per transition, never in response to repeated placards.
+      const { loginScreen: _login, awaitsBanner: _awaits, block: _block, ...shown } = phase;
+      const next = withViewport(
+        {
+          ...model,
+          hasPicture: false,
+          unlockPending: false,
+          phase: {
+            ...shown,
+            locked: true,
+            lockScreen: null,
+            relock: null,
+            noPicture: false,
+            ...(state.block === undefined ? {} : { block: state.block }),
+          },
+        },
+        phase.features,
+        !phase.locked && model.lockOptIn,
+      );
+      return { model: next.model, effects: [{ t: "clear_picture" }, ...next.effects] };
+    }
     case "live": {
       // Believed only from a machine this device can tell from a stand-in.
       if (!model.pinned && !model.codeMatched) return ended(model, { kind: "handshake" });
@@ -488,15 +616,38 @@ function onState(
         !state.displays.some((display) => display.id === state.displayId)
       )
         return ended(model, { kind: "handshake" });
-      const sameDisplay =
-        phase.kind === "live" && phase.displayId === state.displayId && !phase.locked;
-      const save =
-        model.codeMatched && !model.pinned && !model.pinSaved && model.machineKey !== null;
       const features = state.features ?? [];
-      const viewport = viewportToSend(model, features);
+      // Only an earlier opt-in counts. A feature first seen in this record
+      // does not authorize displaying lock-screen frames yet.
+      const { lockScreen, placard } = screenViewerLockOf(model, state, features);
+      const platform = screenShareHostPlatformOf(state.platform);
+      const loginScreen =
+        platform !== "darwin" && state.loginScreen === true && lockScreen === null && !placard;
+      const awaitsBanner =
+        platform === "linux" &&
+        !loginScreen &&
+        lockScreen === null &&
+        !placard &&
+        phase.kind === "live" &&
+        (phase.locked ||
+          phase.lockScreen !== null ||
+          phase.loginScreen === true ||
+          phase.awaitsBanner === true);
       const controlBlocked = features.includes(SCREEN_SHARE_FEATURES.controlStatus)
         ? (state.controlBlocked ?? null)
         : null;
+      const sameDisplay =
+        phase.kind === "live" &&
+        phase.displayId === state.displayId &&
+        !phase.locked &&
+        !placard &&
+        (phase.loginScreen === true) === loginScreen &&
+        phase.lockScreen?.picture === lockScreen?.picture &&
+        (!lockScreen?.picture ||
+          (controlBlocked === null && features.includes(SCREEN_SHARE_FEATURES.control)));
+      const save =
+        model.codeMatched && !model.pinned && !model.pinSaved && model.machineKey !== null;
+      const viewport = withViewport(model, features);
       // A "turn on Accessibility" from an earlier try is old news once the machine can be controlled.
       const control =
         controlBlocked === null &&
@@ -507,12 +658,17 @@ function onState(
           : model.control;
       return {
         model: {
-          ...model,
+          ...viewport.model,
+          platform,
           control,
-          viewportSent:
-            viewport === null || model.viewport === null
-              ? model.viewportSent
-              : viewportKey(model.viewport),
+          // While a retry is in flight a picture update can still describe
+          // the previous rejection. Only a change of state answers the retry.
+          unlockPending:
+            model.unlockPending &&
+            (lockScreen?.state === "locked" ||
+              (lockScreen?.state === "still_locked" &&
+                phase.kind === "live" &&
+                phase.lockScreen?.state === "still_locked")),
           pinSaved: model.pinSaved || save,
           hasPicture: sameDisplay && model.hasPicture,
           waitingSince: sameDisplay ? model.waitingSince : now,
@@ -521,8 +677,14 @@ function onState(
             kind: "live",
             displays: state.displays,
             displayId: state.displayId,
-            endsAt: state.endsAt,
-            locked: false,
+            endsAt: state.endsInMs === undefined ? state.endsAt : now + state.endsInMs,
+            ...(state.lockScreenWhy === undefined ? {} : { lockScreenWhy: state.lockScreenWhy }),
+            ...(state.viewEndsAt === undefined ? {} : { viewEndsAt: state.viewEndsAt }),
+            ...(state.controlEndsAt === undefined ? {} : { controlEndsAt: state.controlEndsAt }),
+            ...(state.unlockEndsAt === undefined ? {} : { unlockEndsAt: state.unlockEndsAt }),
+            locked: placard,
+            lockScreen,
+            relock: screenViewerRelockOf(model, state, features),
             noPicture: sameDisplay && phase.noPicture,
             features,
             controlBlocked,
@@ -531,12 +693,14 @@ function onState(
               state.controlList !== undefined
                 ? state.controlList
                 : null,
+            ...(loginScreen ? { loginScreen: true as const } : {}),
+            ...(awaitsBanner ? { awaitsBanner: true as const } : {}),
           },
         },
         effects: [
           ...(save ? [{ t: "save_machine_key", machineKey: model.machineKey! } as const] : []),
           ...(sameDisplay ? [] : [{ t: "clear_picture" } as const]),
-          ...(viewport === null ? [] : [viewport]),
+          ...viewport.effects,
         ],
       };
     }
@@ -598,13 +762,12 @@ function onRecord(
           : {
               mode: "viewing",
               requested: true,
+              ...(state.why === undefined ? {} : { why: state.why }),
               ...(state.reason === undefined ? {} : { reason: state.reason }),
             };
     const next: ScreenViewerModel = { ...model, control };
-    if (control.mode !== "controlling") {
-      const { actions: _gone, ...rest } = next;
-      return stay(rest);
-    }
+    if (control.mode !== "controlling") return leaveControl(next);
+    if (control.blocked === "locked") return hideLockPicture(next);
     return askApps(next);
   }
   if (type === SCREEN_SHARE_RECORD.typed) {
@@ -630,7 +793,8 @@ function onRecord(
       const body: unknown = JSON.parse(decoder.decode(data));
       if (type === SCREEN_SHARE_RECORD.actionResult) {
         const last = decodeActionResult(body);
-        if (last.name !== "apps" || last.ok) return stay({ ...model, actions: { ...actions, last } });
+        if (last.name !== "apps" || last.ok)
+          return stay({ ...model, actions: { ...actions, last } });
         // The open apps were refused (locked as control began, or the ask waited too long in the
         // helper): asked again once it can act, and by the ticks a few times with a wait.
         const refusals = (actions.refusals ?? 0) + 1;
@@ -673,7 +837,7 @@ function onRecord(
   }
   if (type === SCREEN_SHARE_RECORD.frame) {
     const { phase } = model;
-    // No picture before live, none while locked, and none of a display not chosen.
+    // A plain placard still means the host must send no frame at all.
     if (phase.kind !== "live" || phase.locked) return ended(model, { kind: "handshake" });
     let frame: ReturnType<typeof decodeScreenShareFrame>;
     try {
@@ -686,18 +850,28 @@ function onRecord(
       return ended(model, { kind: "handshake" });
     // A frame of the display just left, or one a newer frame already replaced: confirmed so the
     // machine moves on, not drawn.
-    if (header.displayId !== phase.displayId || stale)
+    if (
+      header.displayId !== phase.displayId ||
+      stale ||
+      (phase.lockScreen !== null &&
+        (!phase.lockScreen.picture ||
+          model.control.mode !== "controlling" ||
+          model.control.blocked !== undefined ||
+          phase.controlBlocked !== null ||
+          !phase.features.includes(SCREEN_SHARE_FEATURES.control)))
+    )
       return {
         model: { ...model, lastSeq: header.seq, lastSaidAt: now },
         effects: [frameSeen(header.seq)],
       };
+    const { awaitsBanner: _shown, ...shown } = phase;
     return {
       model: {
         ...model,
         lastSeq: header.seq,
         hasPicture: true,
         lastSaidAt: now,
-        phase: { ...phase, noPicture: false },
+        phase: { ...shown, noPicture: false },
       },
       // Drawn first, confirmed after: the machine sends the next one only then.
       effects: [{ t: "draw", header, jpeg }, frameSeen(header.seq)],
@@ -743,7 +917,9 @@ export function reduceScreenViewer(
         model,
         event.failure === "machine_key_changed"
           ? { kind: "machine_key_changed" }
-          : { kind: "handshake" },
+          : event.failure === "wrong_machine"
+            ? { kind: "wrong_machine" }
+            : { kind: "handshake" },
       );
     case "no_device_key":
       return ended(model, { kind: "no_device_key" });
@@ -786,10 +962,7 @@ export function reduceScreenViewer(
         : stay(model);
     case "viewport": {
       const next = { ...model, viewport: event.viewport };
-      const send = phase.kind === "live" ? viewportToSend(next, phase.features) : null;
-      return send === null
-        ? stay(next)
-        : { model: { ...next, viewportSent: viewportKey(event.viewport) }, effects: [send] };
+      return phase.kind === "live" ? withViewport(next, phase.features) : stay(next);
     }
     case "request_control":
       return screenViewerCanRequestControl(model)
@@ -798,18 +971,41 @@ export function reduceScreenViewer(
             effects: [{ t: "send", type: SCREEN_SHARE_RECORD.controlRequest, body: {} }],
           }
         : stay(model);
-    case "stop_control":
-      return phase.kind === "live" && model.control.mode !== "viewing"
+    case "stop_control": {
+      if (phase.kind !== "live" || model.control.mode === "viewing") return stay(model);
+      const next = leaveControl({
+        ...model,
+        control: { mode: "viewing", requested: true },
+      });
+      return {
+        model: next.model,
+        effects: [...next.effects, { t: "send", type: SCREEN_SHARE_RECORD.controlEnd, body: {} }],
+      };
+    }
+    case "submit_unlock":
+      return screenViewerCanUnlock(model, event.now)
         ? {
-            model: { ...withoutActions(model), control: { mode: "viewing", requested: true } },
-            effects: [{ t: "send", type: SCREEN_SHARE_RECORD.controlEnd, body: {} }],
+            model: { ...model, unlockPending: true, unlockSentAt: event.now },
+            effects: [{ t: "send_unlock" }],
           }
         : stay(model);
     case "input": {
       // 1519 `text`: text goes only while the machine's running helper posts it; an older
       // machine ends the session on it. A record that held only text is not sent at all.
       const text = screenViewerTextReady(model);
-      const events = text ? event.events : event.events.filter((each) => each.t !== "text");
+      // Ordinary layout characters are keys. The numbered Type text command
+      // below, including the rest of a run that started earlier, stays off.
+      const characters =
+        text ||
+        (phase.kind === "live" &&
+          phase.lockScreen !== null &&
+          phase.features.includes(SCREEN_SHARE_FEATURES.text) &&
+          model.control.text === true);
+      const events = screenViewerLockInput(
+        model,
+        characters ? event.events : event.events.filter((each) => each.t !== "text"),
+      );
+      if (events === null) return stay(model);
       if (events.length === 0 && event.events.length > 0) return stay(model);
       // "Type text…" goes whole or not at all: never once the helper says the Mac is locked.
       const typing = event.typing;
@@ -830,7 +1026,12 @@ export function reduceScreenViewer(
                 body: {
                   displayId: event.displayId,
                   events,
-                  ...(event.n === undefined ? {} : { n: event.n }),
+                  // Nothing typed at a lock or login screen is numbered or timed.
+                  ...(event.n === undefined ||
+                  phase.lockScreen !== null ||
+                  phase.loginScreen === true
+                    ? {}
+                    : { n: event.n }),
                   ...(typing === undefined ? {} : { typing }),
                 },
               },
@@ -839,7 +1040,7 @@ export function reduceScreenViewer(
         : stay(model);
     }
     case "action":
-      return screenViewerCanAct(model)
+      return screenViewerCanSendAction(model, event.action.name)
         ? {
             model: { ...model, actions: model.actions ?? { apps: [], icons: {}, asked: false } },
             effects: [actionSend(event.action)],
@@ -851,8 +1052,20 @@ export function reduceScreenViewer(
         { kind: "ended_here" },
         model.machineKey === null
           ? [{ t: "close" }]
-          : [{ t: "send", type: SCREEN_SHARE_RECORD.end, body: {} }, { t: "close" }],
+          : [
+              {
+                t: "send",
+                type: SCREEN_SHARE_RECORD.end,
+                body:
+                  event.leaveUnlocked && screenViewerOffersLeaveUnlocked(model)
+                    ? { leaveUnlocked: true }
+                    : {},
+              },
+              { t: "close" },
+            ],
       );
+    case "send_failed":
+      return ended(model, { kind: "connection_lost" });
     case "closed":
       return ended(model, screenViewerEndOfClose(event.code, event.reason, event.opened), []);
     case "tick": {
@@ -873,13 +1086,20 @@ export function reduceScreenViewer(
       }
       const noPicture =
         !phase.locked &&
+        phase.lockScreen === null &&
         !model.hasPicture &&
         event.now - model.waitingSince >= SCREEN_SHARE_NO_PICTURE_MS;
       const say = event.now - model.lastSaidAt >= SCREEN_VIEWER_HEARTBEAT_MS;
-      if (!say && noPicture === phase.noPicture) return stay(model);
+      const unlockPending =
+        model.unlockPending &&
+        model.unlockSentAt !== undefined &&
+        event.now - model.unlockSentAt < SCREEN_SHARE_UNLOCK_EVERY_MS;
+      if (!say && noPicture === phase.noPicture && model.unlockPending === unlockPending)
+        return stay(model);
       return {
         model: {
           ...model,
+          unlockPending,
           lastSaidAt: say ? event.now : model.lastSaidAt,
           phase: { ...phase, noPicture },
         },
@@ -911,19 +1131,19 @@ export const screenViewerTimeLeft = (endsAt: number, now: number): string => {
 };
 
 const REASON_WORDS: Readonly<Record<ScreenShareEndReason, string>> = {
-  off: "Screen sharing is off on {machine}. It can only be turned on at that machine, in SpecWithCode under Settings > Machines.",
-  busy: "{machine} is already being viewed, or someone there is being asked. Try again in a moment.",
+  off: "Screen sharing is off on {machine}. It can only be turned on at that machine, in Persi under Settings > Machines.",
+  busy: "{machine} is busy right now. Try again in a moment.",
   cooldown: "{machine} was asked too often from this device. Wait 10 minutes, then try again.",
   unsupported:
-    "{machine} cannot show its screen yet. Screen sharing needs the SpecWithCode app on a Mac.",
+    "{machine} cannot show its screen yet. Screen sharing needs the Persi app on a Mac or a Linux computer.",
   no_host:
-    "The SpecWithCode app is not open on {machine}. Its screen can be viewed only while the app runs there.",
+    "The Persi app is not open on {machine}. Its screen can be viewed only while the app runs there.",
   no_permission:
-    "SpecWithCode is not allowed to record the screen on {machine}. Allow it at that machine in System Settings > Privacy & Security > Screen & System Audio Recording.",
+    "Persi is not allowed to record the screen on {machine}. Allow it at that machine in System Settings > Privacy & Security > Screen & System Audio Recording.",
   denied: "The request was denied at {machine}.",
   prompt_timeout: "Nobody answered at {machine}. The request ran out after a minute.",
   stopped_at_machine: "Someone at {machine} pressed Stop.",
-  viewer_ended: "You ended the view.",
+  viewer_ended: "{machine} is no longer shown on this device.",
   viewer_silent: "{machine} stopped hearing from this device and ended the view.",
   time_limit: "The view reached its 2 hour limit. You can start another.",
   device_removed: "This device was removed from the devices that can use {machine}.",
@@ -931,7 +1151,7 @@ const REASON_WORDS: Readonly<Record<ScreenShareEndReason, string>> = {
   protocol_error: "Something unexpected arrived, so the view was ended to be safe.",
   banner_lost:
     "{machine} could not keep its notice that the screen is being viewed on screen, so it stopped showing it.",
-  app_quit: "The SpecWithCode app on {machine} was closed.",
+  app_quit: "The Persi app on {machine} was closed.",
   turned_off: "Screen sharing was turned off at {machine}.",
   wrong_code:
     "The code did not match three times. Start again and read the code from the screen of {machine}.",
@@ -940,26 +1160,88 @@ const REASON_WORDS: Readonly<Record<ScreenShareEndReason, string>> = {
     "Another program holds the screen sharing link of {machine}. Check at that machine.",
   host_replaced:
     "Another program took over the screen sharing link of {machine}. Check at that machine.",
+  refusals_lost:
+    "{machine} cannot read which devices it has to refuse, so nobody can view it. A person there has to turn screen sharing off and on again.",
+};
+
+/** Honest busy-slot wording keyed by sealed `ScreenShareBusyDetail` (2090). */
+const busyEndWords = (
+  busy: string,
+  canTakeOver: boolean,
+  wasLive: boolean | undefined,
+): { readonly title: string; readonly detail: string } | null => {
+  switch (busy) {
+    case "preempted":
+      if (wasLive === false) {
+        return {
+          title: "Request ended",
+          detail: "Another device started viewing {machine}.",
+        };
+      }
+      return {
+        title: "The view has ended",
+        detail: "Another device took over viewing {machine}.",
+      };
+    case "viewing":
+      return {
+        title: "{machine} is already being viewed",
+        detail: canTakeOver
+          ? "Another window or device is viewing {machine}. You can take over to view it here instead."
+          : "Another window or device is currently viewing {machine}. Try again in a moment.",
+      };
+    case "asking":
+      return {
+        title: "Someone else is waiting to view {machine}",
+        detail: "Another device is waiting for approval at {machine}. Try again in a moment.",
+      };
+    case "approving":
+      return {
+        title: "Approval in progress at {machine}",
+        detail:
+          "Someone at {machine} is currently approving another device. Try again in a moment.",
+      };
+    default:
+      return null;
+  }
 };
 
 /** Why the view is over, in words. `{machine}` stands for the machine's name. */
 export const screenViewerEndWords = (
   end: ScreenViewerEnd,
+  /** 2018: the machine's system; a Mac when it is not told. */
+  platform: ScreenShareHostPlatform | null = "darwin",
 ): { readonly title: string; readonly detail: string } => {
   switch (end.kind) {
     case "reason":
+      if (end.reason === "busy" && end.busy !== undefined) {
+        const specific = busyEndWords(end.busy, end.takeOver !== undefined, end.wasLive);
+        if (specific !== null) return specific;
+      }
       return {
         title:
-          end.reason === "viewer_ended" || end.reason === "stopped_at_machine"
-            ? "The view has ended"
-            : "The screen is not being shown",
-        detail: REASON_WORDS[end.reason],
+          end.reason === "viewer_ended"
+            ? "You ended the view"
+            : end.reason === "stopped_at_machine" || end.reason === "time_limit"
+              ? "The view has ended"
+              : "The screen is not being shown",
+        detail:
+          end.why === "locked_no_grant"
+            ? "Someone at {machine} must unlock it and allow this device to view the screen."
+            : (screenViewerBlockWords(end.block) ??
+              screenViewerEndWordsOn(platform, end.reason) ??
+              REASON_WORDS[end.reason]),
       };
     case "machine_key_changed":
       return {
         title: "This is not the key {machine} used before",
         detail:
           "{machine} answered with a different screen sharing key than the one this device saved. Nothing was shown. If screen sharing was set up again on that machine, forget the saved key and view again: you will be asked for the code on its screen. If it was not, something between this device and that machine may be answering in its place.",
+      };
+    case "wrong_machine":
+      return {
+        title: "Another machine answered",
+        detail:
+          "The server named a different machine than {machine}. Nothing was signed or shown. Check the machine you are connected to before trying again.",
       };
     case "code_mismatch":
       return {
@@ -976,32 +1258,39 @@ export const screenViewerEndWords = (
     case "signed_out":
       return {
         title: "You are signed out",
-        detail: "Your sign-in on this device ended. Sign in again, then view the screen.",
+        detail: "Sign in again on this device, then view the screen.",
       };
     case "not_let_in":
       return {
         title: "The screen could not be opened",
         detail:
-          "{machine} did not let this device in, or cannot be reached. A device can view a screen when it is signed in to SpecWithCode Connect and is on that machine's list of devices that can use it.",
+          "{machine} did not let this device in, or cannot be reached. A device can view a screen when it is signed in to Persi and is on that machine's list of devices that can use it.",
       };
     case "connection_lost":
       return {
         title: "The connection dropped",
-        detail: "The connection to {machine} was lost. View again to continue.",
+        detail: "View again to reconnect to {machine}.",
       };
     case "no_device_key":
       return {
         title: "This device is not set up for it",
         detail:
-          "This device has no device key. Sign in to SpecWithCode Connect here and approve this device on {machine} first.",
+          "This device has no device key. Sign in to Persi here and approve this device on {machine} first.",
       };
     case "ended_here":
-      return { title: "The view has ended", detail: "You ended the view." };
+      return {
+        title: "You ended the view",
+        detail: "{machine} is no longer shown on this device.",
+      };
   }
 };
 
 /** One line under the picture area for every phase that is not over. */
-export const screenViewerPhaseWords = (phase: ScreenViewerPhase): string => {
+export const screenViewerPhaseWords = (
+  phase: ScreenViewerPhase,
+  /** 2018: the machine's system; a Mac when it is not told. */
+  platform: ScreenShareHostPlatform | null = "darwin",
+): string => {
   switch (phase.kind) {
     case "connecting":
       return "Connecting to {machine}…";
@@ -1012,11 +1301,17 @@ export const screenViewerPhaseWords = (phase: ScreenViewerPhase): string => {
         ? "Checking the code with {machine}…"
         : "Allowed at {machine}. Type the 6-digit code its screen shows.";
     case "live":
-      return phase.locked
-        ? "{machine} is locked. Its screen is shown again once someone unlocks it there."
-        : phase.noPicture
-          ? "No picture yet. The display of {machine} may be asleep."
-          : "";
+      if (phase.locked)
+        return phase.block === undefined
+          ? "{machine} is locked. Its screen is shown again once someone unlocks it there."
+          : (screenViewerBlockWords(phase.block) ??
+              "{machine} cannot show its screen right now. Check it at that machine.");
+      if (phase.awaitsBanner) return "Waiting for the banner on {machine}…";
+      return !phase.noPicture
+        ? ""
+        : platform === "linux"
+          ? "No picture yet. The display of {machine} may be turned off or not connected."
+          : "No picture yet. The display of {machine} may be asleep.";
     case "ended":
       return "";
   }
@@ -1027,6 +1322,7 @@ export const screenViewerCanRetry = (end: ScreenViewerEnd): boolean =>
   end.kind !== "no_device_key" &&
   end.kind !== "signed_out" &&
   end.kind !== "machine_key_changed" &&
+  end.kind !== "wrong_machine" &&
   !(end.kind === "reason" && (end.reason === "unsupported" || end.reason === "device_removed"));
 
 /** What the viewer counts about the frames it drew (1519). */
@@ -1077,7 +1373,11 @@ export const screenViewerStatsLine = (
 };
 
 /** What the viewer says about control, in words; null when there is nothing to say. */
-export const screenViewerControlWords = (control: ScreenViewerControl): string | null => {
+export const screenViewerControlWords = (
+  control: ScreenViewerControl,
+  /** 2018: the machine's system; a Mac when it is not told. */
+  platform: ScreenShareHostPlatform | null = "darwin",
+): string | null => {
   if (control.mode === "requesting" || control.mode === "asking")
     return "Waiting for a person at {machine} to allow control…";
   if (control.mode === "controlling")
@@ -1086,11 +1386,11 @@ export const screenViewerControlWords = (control: ScreenViewerControl): string |
       // then every key and click reaches the machine (1490 D-04 removed). Updating ends them.
       // Secure input is on for a password field or Secure Keyboard Entry; the holder is a hint.
       case "secure_input":
-        return "Typing is off: macOS secure input is on at {machine}, and its older SpecWithCode stops typing then. Update SpecWithCode on {machine} to type anywhere.";
+        return "Typing is off: macOS secure input is on at {machine}, and its older Persi stops typing then. Update Persi on {machine} to type anywhere.";
       case "system_prompt":
-        return "Typing and clicks are off: a system prompt is open on {machine}, and its older SpecWithCode stops input there. Update SpecWithCode on {machine} to answer it from here.";
+        return "Typing and clicks are off: a system prompt is open on {machine}, and its older Persi stops input there. Update Persi on {machine} to answer it from here.";
       case "browser":
-        return "Typing is off while a browser is in front on {machine}: its older SpecWithCode stops it. Update SpecWithCode on {machine} to type anywhere.";
+        return "Typing is off while a browser is in front on {machine}: its older Persi stops it. Update Persi on {machine} to type anywhere.";
       case "locked":
         return "{machine} is locked. Unlock it at the machine.";
       default:
@@ -1102,9 +1402,13 @@ export const screenViewerControlWords = (control: ScreenViewerControl): string |
     case "prompt_timeout":
       return "Nobody answered at {machine}, so control was not allowed.";
     case "no_permission":
-      return "{machine} cannot be controlled yet: turn on SpecWithCode there, in System Settings > Privacy & Security > {permission}.";
+      return platform === "darwin"
+        ? "{machine} cannot be controlled yet: turn on Persi there, in System Settings > Privacy & Security > {permission}."
+        : "Control is not available on {machine} right now.";
     case "unavailable":
-      return "Control is not available on {machine} right now.";
+      return (
+        screenViewerRefusalHint(control.why) ?? "Control is not available on {machine} right now."
+      );
     case "asked_too_often":
       return "Control was asked for too often. Try again later.";
     default:
@@ -1119,10 +1423,16 @@ export const SCREEN_VIEWER_KEY_BUTTONS = [
   { name: "app_grid", label: "Apps" },
   { name: "spotlight", label: "Spotlight" },
   { name: "show_desktop", label: "Desktop" },
+  { name: "next_window", label: "Next window" },
 ] as const;
 
 export const SCREEN_VIEWER_KEY_MENU = [
   { name: "previous_app", label: "Switch app (Command+Tab)" },
+  { name: "next_window", label: "Next window (Command+`)" },
+  { name: "previous_window", label: "Previous window (Command+Shift+`)" },
+  { name: "app_windows", label: "App windows (Control+Down Arrow)" },
+  { name: "space_left", label: "Space to the left (Control+Left Arrow)" },
+  { name: "space_right", label: "Space to the right (Control+Right Arrow)" },
   { name: "force_quit", label: "Force Quit (Command+Option+Escape)" },
   { name: "screenshot", label: "Screenshot (Command+Shift+5)" },
   { name: "menu_bar", label: "Menu bar (Control+F2)" },
@@ -1130,6 +1440,20 @@ export const SCREEN_VIEWER_KEY_MENU = [
   { name: "lock", label: "Lock screen (Control+Command+Q)" },
   { name: "release_keys", label: "Let go of all keys" },
 ] as const;
+
+/** 1975: the Keys bar buttons and Keys menu items this machine can run, in order. */
+export const screenViewerKeyItems = (
+  model: ScreenViewerModel,
+): {
+  readonly buttons: ReadonlyArray<(typeof SCREEN_VIEWER_KEY_BUTTONS)[number]>;
+  readonly menu: ReadonlyArray<(typeof SCREEN_VIEWER_KEY_MENU)[number]>;
+} => {
+  const offered = (item: { readonly name: string }) => screenViewerCanSendAction(model, item.name);
+  return {
+    buttons: SCREEN_VIEWER_KEY_BUTTONS.filter(offered),
+    menu: SCREEN_VIEWER_KEY_MENU.filter(offered),
+  };
+};
 
 /**
  * What the last action came to, when it did not work: the machine was locked, or an app did

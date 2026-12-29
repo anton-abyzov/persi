@@ -8,6 +8,7 @@ import {
   persistClientSettingsPatch,
   useClientSettings,
 } from "./hooks/useSettings";
+import { matchesKeybindingShortcut } from "@specweave-studio/shared/keybindings";
 import { resolveShortcutCommand } from "./keybindings";
 import { isTerminalFocused } from "./lib/terminalFocus";
 import { primaryServerKeybindingsAtom } from "./state/server";
@@ -28,7 +29,7 @@ export const TIMELINE_DETAIL_LABELS: Record<TimelineDetail, string> = {
 };
 
 export const TIMELINE_DETAIL_DESCRIPTIONS: Record<TimelineDetail, string> = {
-  concise: "Hide thinking, tool runs and in-between messages; one line per turn, opened on click",
+  concise: "Show conversation and decisions. Choose Everything for activity.",
   normal: "Fold finished turns and tool groups",
   verbose: "Open every turn, tool call and thought",
 };
@@ -209,8 +210,18 @@ export function useTimelineDetailShortcut() {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const cycle = useCycleTimelineDetail();
   useEffect(() => {
+    // The command can only resolve for a key one of its bindings has.
+    const cycleBindings = keybindings.filter(
+      (binding) => binding.command === "timeline.cycleDetail",
+    );
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
+      if (
+        !cycleBindings.some((binding) =>
+          matchesKeybindingShortcut(event, binding.shortcut, navigator.platform),
+        )
+      )
+        return;
       const command = resolveShortcutCommand(event, keybindings, {
         context: { terminalFocus: isTerminalFocused() },
       });

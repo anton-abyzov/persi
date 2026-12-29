@@ -1,6 +1,6 @@
 // @effect-diagnostics anyUnknownInErrorContext:off -- the seat kit stubs services with loosely typed fakes.
 /**
- * A personal memory pass already under way when the owner turns Percy off
+ * A personal memory pass already under way when the owner turns Persi off
  * (1448 D-12): no memory read or saved after that leaves this machine, and
  * nothing more is sent. The pass checks the link it began on and the switch
  * after reading each outbound page and right before each send.
@@ -41,6 +41,8 @@ type ExportCall = Omit<LinkedMemoryExportInput, "forProjectId"> & {
 };
 
 interface Hooks {
+  /** The machines the owner removed from this one whose removal is not finished. */
+  readonly removing?: () => ReadonlySet<EnvironmentId>;
   /** Runs before the peer answers a memory export, as the owner acting meanwhile. */
   readonly beforeExport?: (request: ExportCall) => Effect.Effect<void, unknown>;
 }
@@ -136,6 +138,7 @@ const tick = (seat: ShareSeat, all: ReadonlyArray<ShareSeat>, hooks: Hooks = {})
       ...personalPeerSyncDeps(seat.projects, seat.environment),
       personalReach: seat.engine.reach,
       personalSwitchOn: seat.engine.switchOn,
+      personalRemoving: Effect.sync(() => hooks.removing?.() ?? new Set<EnvironmentId>()),
       memory: seat.memory,
       plans: {
         exportLinked: ({ projectId }) =>
@@ -171,8 +174,8 @@ const linked = Effect.gen(function* () {
 const filesSent = (merges: ReadonlyArray<{ request: LinkedMemoryMergeInput }>) =>
   merges.flatMap((merge) => merge.request.export.files.map((file) => file.name));
 
-describe("LinkedPeerSync: a personal pass under way when Percy is turned off", () => {
-  it.effect("the owner turns Percy off and saves a note while the peer's digest is read", () =>
+describe("LinkedPeerSync: a personal pass under way when Persi is turned off", () => {
+  it.effect("the owner turns Persi off and saves a note while the peer's digest is read", () =>
     Effect.gen(function* () {
       const { desktop, laptop, all } = yield* linked;
       let fired = false;
@@ -184,7 +187,7 @@ describe("LinkedPeerSync: a personal pass under way when Percy is turned off", (
                 // As `PersonalShare.setShared(false)`: the switch first, then the seat leaves.
                 desktop.switchOff();
                 yield* desktop.unlink;
-                yield* desktop.write("private.md", "Written after Percy was turned off.\n");
+                yield* desktop.write("private.md", "Written after Persi was turned off.\n");
               })
             : Effect.void,
       });
@@ -214,6 +217,25 @@ describe("LinkedPeerSync: a personal pass under way when Percy is turned off", (
       assert.strictEqual(desktop.identity()?.id, LINK);
       assert.lengthOf(merges, 0);
       assert.notInclude(Object.keys(yield* laptop.contents), "shared.md");
+    }),
+  );
+
+  it.effect("the owner removes the peer after the pages were read: none of them is sent", () =>
+    Effect.gen(function* () {
+      const { desktop, laptop, all } = yield* linked;
+      const removing = new Set<EnvironmentId>();
+      const merges = yield* tick(desktop, all, {
+        removing: () => removing,
+        beforeExport: (request) =>
+          request.digestOnly !== true
+            ? Effect.sync(() => removing.add(laptop.environmentId))
+            : Effect.void,
+      });
+      assert.strictEqual(removing.size, 1);
+      // The removal is not finished: the link still lists the peer.
+      assert.include(desktop.members(), laptop.environmentId);
+      assert.lengthOf(merges, 0);
+      assert.notInclude(Object.keys(yield* desktop.contents), "laptop.md");
     }),
   );
 

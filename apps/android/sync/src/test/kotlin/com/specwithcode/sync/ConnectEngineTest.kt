@@ -1,6 +1,8 @@
 package com.specwithcode.sync
 
 import com.specwithcode.transport.ConnectConfig
+import com.specwithcode.transport.HttpResponse
+import com.specwithcode.transport.HttpTransport
 import com.specwithcode.transport.InMemoryCredentialStore
 import com.specwithcode.transport.InMemoryDpopKeyStore
 import com.specwithcode.transport.MachineConnection
@@ -8,6 +10,7 @@ import com.specwithcode.transport.MachineCredential
 import com.specwithcode.transport.MachineHttp
 import com.specwithcode.transport.MachineRegistry
 import com.specwithcode.transport.MachineRoute
+import com.specwithcode.transport.OkHttpTransport
 import com.specwithcode.transport.RetryPolicy
 import com.specwithcode.wire.WireJson
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +59,8 @@ class ConnectEngineTest {
     @Volatile private var ticket: () -> MockResponse = { json("""{"ticket":"tk.sig","expiresAt":"2099-01-01T00:00:00.000Z"}""") }
     @Volatile private var phones = """{"phones":[]}"""
     @Volatile private var removal = """{"removed":true,"current":false}"""
+    /** How long the relay holds its answer to a phone removal. */
+    @Volatile private var removalDelayMillis = 0L
     private val deletionFailures = AtomicInteger(0)
     @Volatile private var deletionStatus = 200
     @Volatile private var devicesList = """{"health":"ok","canApprove":true,"pending":[{"id":"r1","label":"iPad","shortId":"7KQ2"}]}"""
@@ -63,6 +68,23 @@ class ConnectEngineTest {
     @Volatile private var registerStatus = 200
     private val subjects = InMemoryConnectSubjectStore()
     private val signedOutCalls = AtomicInteger(0)
+    @Volatile private var removalStatus: () -> MockResponse = { json("""{"removed":false}""") }
+    /**
+     * The relay's answer to a removal check is lost on the way back: the relay saw the request,
+     * the phone gets an I/O error. Done in the relay's transport rather than by dropping the
+     * socket, so no connection the relay client keeps for its next call is left half closed.
+     */
+    @Volatile private var loseRemovalAnswer = false
+
+    private inner class RelayTransport(private val inner: HttpTransport = OkHttpTransport()) : HttpTransport {
+        override suspend fun send(request: okhttp3.Request, timeoutMillis: Long): HttpResponse {
+            val response = inner.send(request, timeoutMillis)
+            if (loseRemovalAnswer && request.url.encodedPath == "/v1/client/removal-status") throw java.io.IOException("answer lost")
+            return response
+        }
+    }
+    @Volatile private var environmentStatus = """{"environmentId":"env-9","status":"offline","checkedAt":"2026-01-01T00:00:00.000Z"}"""
+    private val flags = InMemoryConnectFlagStore()
     @Volatile private var approve = """{"status":"approved","device":{"label":"iPad","shortId":"7KQ2"}}"""
 
     private fun json(body: String, status: Int = 200) =
@@ -88,10 +110,12 @@ class ConnectEngineTest {
                     path == "/ws" -> MockResponse().withWebSocketUpgrade(MachineSocket())
                     path == "/v1/client/dpop-token" -> json("""{"access_token":"relay-tok","token_type":"DPoP","expires_in":300}""")
                     path == "/v1/environments" -> environments()
+                    path.startsWith("/v1/environments/") && path.endsWith("/status") -> json(environmentStatus)
+                    path == "/v1/client/removal-status" -> removalStatus()
                     path == "/v1/mobile/devices" -> json("{}", registerStatus)
                     path.startsWith("/v1/mobile/devices/") -> json("{}")
                     path == "/v1/client/phones" -> json(phones)
-                    path.startsWith("/v1/client/phones/") -> json(removal)
+                    path.startsWith("/v1/client/phones/") -> json(removal).setBodyDelay(removalDelayMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
                     path == "/v1/client/account" -> if (deletionFailures.getAndDecrement() > 0) {
                         json("""{"code":"internal","reason":"upstream_unavailable"}""", 500)
                     } else if (deletionStatus != 200) {
@@ -163,6 +187,16 @@ class ConnectEngineTest {
 
         override suspend fun sessionToken(refresh: Boolean): String? = if (session) jwt(subject) else null
 
+        /** What the account service answers when the relay refused the session. */
+        @Volatile var confirmEnded = false
+        val confirmations = AtomicInteger(0)
+
+        override suspend fun confirmSessionEnded(): Boolean {
+            confirmations.incrementAndGet()
+            if (confirmEnded) session = false
+            return confirmEnded
+        }
+
         companion object {
             private fun part(text: String) = Base64.getUrlEncoder().withoutPadding().encodeToString(text.toByteArray())
             fun jwt(sub: String) = part("""{"alg":"RS256"}""") + "." + part("""{"sub":"$sub","aud":"studio-code-relay"}""") + ".sig"
@@ -182,6 +216,7 @@ class ConnectEngineTest {
         val http = MachineHttp()
         val connect = ConnectRuntime(
             ConnectConfig("pk_test_x", base.trimEnd('/')), account, InMemoryDpopKeyStore(), credentials, http, "device-1", "Pixel 9",
+            transport = RelayTransport(),
             device = ConnectDevice(
                 label = "Pixel 9",
                 androidApiLevel = 35,
@@ -192,6 +227,7 @@ class ConnectEngineTest {
             ),
             subjects = subjects,
             onSignedOut = { signedOutCalls.incrementAndGet() },
+            flags = flags,
         )
         val configuration = MachineConnection.Configuration(retry = RetryPolicy(baseDelayMillis = 20, maxDelayMillis = 100), approvalRetryMillis = 50)
         val live = LiveEngine(registry, credentials, "Pixel 9", http = http, configuration = configuration, connect = connect)
@@ -379,6 +415,8 @@ class ConnectEngineTest {
     @Test
     fun removingThisPhoneFinishesSigningOutEvenIfTheScreenGoesAway() = runBlocking {
         removal = """{"removed":true,"current":true}"""
+        // The screen goes away while the relay's answer is still on its way.
+        removalDelayMillis = 500
         val (live, _) = start()
         eventually { registrations().firstOrNull() }
         // The card's scope is cancelled while the local sign-out runs.
@@ -432,6 +470,66 @@ class ConnectEngineTest {
         assertTrue(model.value.machines.none { it.id == "env-9" })
     }
 
+    /** The iPhone's adoptConnectEnvironments: a computer the account stops listing loses its Connect route. */
+    @Test
+    fun aComputerTheAccountNoLongerListsLosesItsConnectRoute() = runBlocking {
+        val (live, model) = start()
+        eventually { registrations().firstOrNull() }
+        environments = {
+            json(
+                """{"environments":[""" +
+                    """{"environmentId":"env-9","label":"Mini","endpoint":{"httpBaseUrl":"https://env-9.relay.invalid","wsBaseUrl":"wss://env-9.relay.invalid"}},""" +
+                    """{"environmentId":"env-1","label":"M4","endpoint":{"httpBaseUrl":"https://env-1.relay.invalid","wsBaseUrl":"wss://env-1.relay.invalid"}}]}""",
+            )
+        }
+        live.refreshConnect()
+        assertNotNull(registry.machine("env-9")?.connectRoute)
+        assertNotNull(registry.machine("env-1")?.connectRoute)
+        eventually { model.value.machines.firstOrNull { it.id == "env-9" } }
+        // The account drops both: the Connect-only computer goes, the paired one keeps its own route.
+        environments = { json("""{"environments":[]}""") }
+        live.refreshConnect()
+        assertNull(registry.machine("env-9"))
+        val paired = assertNotNull(registry.machine("env-1"))
+        assertNull(paired.connectRoute)
+        assertEquals(listOf(base), paired.routes.map { it.httpBase })
+        eventually { model.value.takeIf { state -> state.machines.none { it.id == "env-9" } && state.machines.any { it.id == "env-1" } } }
+        Unit
+    }
+
+    /**
+     * A machine list the relay did not give is asked for again at the next return to the front,
+     * as on the iPhone, where `lastRefresh` is set only once `environments()` answered.
+     */
+    @Test
+    fun aFailedMachineListIsAskedForAgainOnTheNextReturn() = runBlocking {
+        environments = { json("""{"code":"internal"}""", 500) }
+        val (live, _) = start()
+        fun lists() = requests.count { it.first == "GET /v1/environments" }
+        eventually { lists().takeIf { it >= 1 } }
+        for (wanted in 2..3) withTimeout(10_000) {
+            while (lists() < wanted) {
+                live.setActive(false)
+                live.setActive(true)
+                delay(100)
+            }
+        }
+        Unit
+    }
+
+    /** A session that ended while the app was away is noticed as soon as it is back in front, not five minutes later. */
+    @Test
+    fun aDroppedSessionIsNoticedWhenTheAppComesBack() = runBlocking {
+        val (live, _) = start()
+        eventually { registrations().firstOrNull() }
+        live.setActive(false)
+        account.session = false
+        live.setActive(true)
+        eventually { account.events.takeIf { "signOut" in it } }
+        eventually { signedOutCalls.get().takeIf { it == 1 } }
+        Unit
+    }
+
     @Test
     fun aSessionEndedElsewhereFinishesSigningOutHere() = runBlocking {
         val (live, _) = start()
@@ -443,6 +541,42 @@ class ConnectEngineTest {
         assertNull(subjects.read())
         assertEquals(1, signedOutCalls.get())
         // Signed out for good: later refreshes do nothing more.
+        live.refreshConnect()
+        assertEquals(1, signedOutCalls.get())
+    }
+
+    /** A screen that asked for the refresh goes away while a removed phone's sign-out waits its turn. */
+    @Test
+    fun aRemovalFoundByARefreshFinishesSigningOutEvenIfTheCallerGoesAway() = runBlocking {
+        val (live, _) = start()
+        eventually { registrations().firstOrNull() }
+        removalStatus = { json("""{"removed":true}""") }
+        account.session = false
+        val push = live.connect!!.push
+        // A registration still holds the lock, so the sign-out has to wait for it.
+        push.lock.lock()
+        val refresh = launch(Dispatchers.IO) { live.refreshConnect() }
+        eventually { push.signingOut.takeIf { it } }
+        refresh.cancel()
+        push.lock.unlock()
+        refresh.join()
+        eventually(3_000) { signedOutCalls.get().takeIf { it == 1 } }
+        assertEquals(listOf("signOut"), account.events)
+        assertFalse(push.signingOut)
+    }
+
+    /** Signed in while the relay was unreachable, so no registration saved whose session it was. */
+    @Test
+    fun aSessionEndedBeforeAnyRegistrationStillSignsOutHere() = runBlocking {
+        environments = { json("""{"code":"internal"}""", 500) }
+        val (live, _) = start()
+        eventually { requests.firstOrNull { it.first == "GET /v1/environments" } }
+        assertTrue(flags.wasSignedIn)
+        assertNull(subjects.read())
+        account.session = false
+        live.refreshConnect()
+        assertEquals(listOf("signOut"), account.events)
+        assertEquals(1, signedOutCalls.get())
         live.refreshConnect()
         assertEquals(1, signedOutCalls.get())
     }
@@ -539,5 +673,120 @@ class ConnectEngineTest {
         devicesList = """{"health":"ok","canApprove":false,"pending":[]}"""
         assertEquals(AllowDeviceListing.Unavailable, live.allowDeviceListing("env-1"))
         assertEquals(AllowDeviceListing.Unavailable, live.allowDeviceListing("nope"))
+    }
+
+    // Removal and refused sessions: ports of the iPhone's PhoneRemovalEngineTests and the
+    // relay-refused cases of ConnectEngineTests.
+
+    private fun removalChecks() = requests.count { it.first == "POST /v1/client/removal-status" }
+
+    @Test
+    fun aRemovedPhoneSaysSoAcrossARestartUntilItSignsInAgain() = runBlocking {
+        val (live, _) = start()
+        eventually { registrations().firstOrNull() }
+        environments = { json("""{"code":"auth_invalid","reason":"device_removed"}""", 401) }
+        live.refreshConnect()
+        assertEquals(listOf("signOut"), account.events)
+        assertTrue(live.connect!!.session.wasRemoved.value)
+        // The flag lives in the store, so the next launch still says why.
+        assertTrue(ConnectSessionState(flags).wasRemoved.value)
+        environments = { json("""{"environments":[]}""") }
+        live.connectSignIn()
+        assertFalse(live.connect!!.session.wasRemoved.value)
+        assertFalse(flags.wasRemoved)
+    }
+
+    @Test
+    fun aSessionEndedElsewhereAsksTheRelayOnceWhetherThisPhoneWasRemoved() = runBlocking {
+        val (live, _) = start()
+        eventually { registrations().firstOrNull() }
+        assertTrue(flags.wasSignedIn)
+        removalStatus = { json("""{"removed":true}""") }
+        account.session = false
+        live.refreshConnect()
+        assertEquals(1, removalChecks())
+        assertTrue(live.connect!!.session.wasRemoved.value)
+        assertEquals(listOf("signOut"), account.events)
+        live.refreshConnect()
+        assertEquals(1, removalChecks())
+    }
+
+    @Test
+    fun aRemovalCheckThatGotNoAnswerIsAskedAgain() = runBlocking {
+        val (live, _) = start()
+        eventually { registrations().firstOrNull() }
+        loseRemovalAnswer = true
+        account.session = false
+        live.refreshConnect()
+        assertEquals(1, removalChecks())
+        // Not finished: the key stays so the next check can still ask.
+        assertTrue(account.events.isEmpty())
+        assertTrue(flags.wasSignedIn)
+        loseRemovalAnswer = false
+        removalStatus = { json("""{"removed":false}""") }
+        live.refreshConnect()
+        assertEquals(2, removalChecks())
+        assertEquals(listOf("signOut"), account.events)
+        assertFalse(live.connect!!.session.wasRemoved.value)
+    }
+
+    @Test
+    fun aRefreshOverlappingAnUnansweredRemovalCheckAsksAgainInsteadOfSigningOut() = runBlocking {
+        val (live, _) = start()
+        eventually { registrations().firstOrNull() }
+        loseRemovalAnswer = true
+        account.session = false
+        // The first reaches the relay before the second starts: nothing suspends before it asks.
+        val first = async { live.refreshConnect() }
+        val second = async { live.refreshConnect() }
+        first.await()
+        second.await()
+        // Neither got an answer, so neither signed out and the next refresh can still ask.
+        assertEquals(2, removalChecks())
+        assertTrue(account.events.isEmpty())
+        assertTrue(flags.wasSignedIn)
+    }
+
+    @Test
+    fun aRefusedSessionTheAccountStillHoldsStaysSignedInSaysSoAndRetriesOnSchedule() = runBlocking {
+        val (live, _) = start()
+        eventually { registrations().firstOrNull() }
+        live.connect!!.session.rejectionRetryMillis = 60_000
+        environments = { json("""{"code":"auth_invalid"}""", 401) }
+        live.refreshConnect()
+        assertTrue(account.isSignedIn())
+        assertTrue(account.events.isEmpty())
+        assertEquals(CONNECT_RELAY_REFUSED_MESSAGE, live.connect!!.session.lastError.value)
+        assertEquals(1, account.confirmations.get())
+        // Inside the window the account is not asked again.
+        live.refreshConnect()
+        assertEquals(1, account.confirmations.get())
+        environments = { json("""{"environments":[]}""") }
+        live.refreshConnect()
+        assertNull(live.connect!!.session.lastError.value)
+    }
+
+    @Test
+    fun aRefusedSessionTheAccountEndedSignsOutAndAsksAboutRemoval() = runBlocking {
+        val (live, _) = start()
+        eventually { registrations().firstOrNull() }
+        account.confirmEnded = true
+        environments = { json("""{"code":"auth_invalid"}""", 401) }
+        live.refreshConnect()
+        assertEquals(listOf("signOut"), account.events)
+        assertEquals(1, removalChecks())
+        assertNull(live.connect!!.session.lastError.value)
+    }
+
+    @Test
+    fun anOfflineComputerSaysWhenTheRelayLastCheckedIt() = runBlocking {
+        val (live, model) = start(paired = false)
+        environments = {
+            json("""{"environments":[{"environmentId":"env-9","label":"Mini","endpoint":{"httpBaseUrl":"https://env-9.relay.invalid","wsBaseUrl":"wss://env-9.relay.invalid"}}]}""")
+        }
+        live.refreshConnect()
+        val machine = eventually { model.value.machines.firstOrNull { it.id == "env-9" && it.checkedAt != null } }
+        assertEquals(Instant.parse("2026-01-01T00:00:00Z"), machine.checkedAt)
+        assertTrue(requests.any { it.first == "POST /v1/environments/env-9/status" })
     }
 }

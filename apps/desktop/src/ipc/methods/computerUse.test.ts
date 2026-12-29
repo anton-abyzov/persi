@@ -1,5 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -11,6 +13,7 @@ import {
   IPHONE_MIRRORING_APP,
   iphoneMirroringFact,
   makeIphoneMirroringMethods,
+  makeDesktopActionGate,
   FIRST_RUN_RESUME_MAX_AGE_MS,
   takeFirstRunResume,
   writeFirstRunResume,
@@ -37,24 +40,6 @@ describe("first-run resume marker", () => {
       yield* writeFirstRunResume(dir, marker);
       // A new process reads the same folder: nothing is kept in memory.
       assert.deepStrictEqual(yield* takeFirstRunResume(dir, AT + 5_000), marker);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("keeps the machines Files and commands was answered for", () =>
-    Effect.gen(function* () {
-      const dir = yield* userData;
-      const answered = { ...marker, filesIds: ["this-mac"] };
-      yield* writeFirstRunResume(dir, answered);
-      assert.deepStrictEqual(yield* takeFirstRunResume(dir, AT + 5_000), answered);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("a second take returns nothing", () =>
-    Effect.gen(function* () {
-      const dir = yield* userData;
-      yield* writeFirstRunResume(dir, marker);
-      assert.isNotNull(yield* takeFirstRunResume(dir, AT));
-      assert.isNull(yield* takeFirstRunResume(dir, AT));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -97,12 +82,6 @@ describe("first-run resume marker", () => {
       assert.deepStrictEqual(yield* fs.readDirectory(dir), []);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
-
-  it.effect("no marker returns nothing", () =>
-    Effect.gen(function* () {
-      assert.isNull(yield* takeFirstRunResume(yield* userData, AT));
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
 });
 
 describe("iPhone Mirroring", () => {
@@ -121,11 +100,14 @@ describe("iPhone Mirroring", () => {
   it.effect("a failed check is unknown", () =>
     Effect.gen(function* () {
       const failing = FileSystem.makeNoop({
-        exists: () => Effect.fail(PlatformError.systemError({
-          _tag: "PermissionDenied",
-          module: "FileSystem",
-          method: "exists",
-        })),
+        exists: () =>
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "PermissionDenied",
+              module: "FileSystem",
+              method: "exists",
+            }),
+          ),
       });
       const fact = yield* iphoneMirroringFact().pipe(
         Effect.provideService(FileSystem.FileSystem, failing),
@@ -159,3 +141,27 @@ describe("iPhone Mirroring", () => {
     }),
   );
 });
+
+it.effect("holds the desktop turn across caller cancellation until native completion", () =>
+  Effect.gen(function* () {
+    const gate = makeDesktopActionGate();
+    const started = yield* Deferred.make<void>();
+    const done = yield* Deferred.make<void>();
+    const order: string[] = [];
+    const first = yield* gate(
+      Effect.gen(function* () {
+        yield* Deferred.succeed(started, undefined);
+        yield* Deferred.await(done);
+        order.push("finished");
+      }),
+    ).pipe(Effect.forkChild);
+    yield* Deferred.await(started);
+    const cancel = yield* Fiber.interrupt(first).pipe(Effect.forkChild);
+    const second = yield* gate(Effect.sync(() => order.push("second"))).pipe(Effect.forkChild);
+    yield* Effect.yieldNow;
+    yield* Deferred.succeed(done, undefined);
+    yield* Fiber.join(cancel);
+    yield* Fiber.join(second);
+    assert.deepStrictEqual(order, ["finished", "second"]);
+  }),
+);

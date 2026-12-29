@@ -1,0 +1,11 @@
+@import "../../src/index.css";
+@source "../../src";
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+}
+/* The chat lane's side padding on a phone; a desktop pane is sized by verify.mjs. */
+#root {
+  padding: 12px;
+}

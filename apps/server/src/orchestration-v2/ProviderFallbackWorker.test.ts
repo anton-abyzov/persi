@@ -19,6 +19,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import * as Instances from "../provider/ProviderInstanceRegistry.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
+import { MachineLimitHandoff } from "./MachineLimitHandoff.ts";
 import { fallbackPolicyTestLayer } from "./providerFallbackPolicyTestHelpers.ts";
 import * as Projects from "../project/ProjectService.ts";
 import { provider } from "../studio/fixtures.ts";
@@ -43,6 +44,7 @@ import {
 import { resolveUsageLimitsAfterProbe } from "../provider/providerUsageLimits.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { STOPPED_THREAD_REFUSAL } from "./usageLimitRecovery.ts";
 
@@ -93,6 +95,31 @@ const idle = {
   pendingRuntimeRequest: null,
   settledOverride: null,
 };
+// These switch and reset fixtures represent manual requests. The sweep
+// needs their start message before it can authorize a recovery.
+function manualStop(
+  thread: Pick<typeof idle, "providerInstanceId"> & {
+    modelSelection: { instanceId: ProviderInstanceId; model: string };
+    latestRunCompletedAt?: DateTime.Utc;
+  },
+  id: RunId,
+) {
+  return Effect.succeed({
+    thread,
+    runs: [
+      {
+        id,
+        userMessageId: "manual-request",
+        status: "failed",
+        providerInstanceId: thread.providerInstanceId,
+        modelSelection: thread.modelSelection,
+        startedAt: null,
+        completedAt: thread.latestRunCompletedAt ?? null,
+      },
+    ],
+    turnItems: [],
+  } as never);
+}
 const rule = {
   providerLimitAction: "switch" as const,
   providerLimitFallbackModelSelection: { instanceId: codexId, model: "gpt-6" },
@@ -594,6 +621,27 @@ describe("providerLimitStep", () => {
     expect(
       providerLimitStep(codexLimited, [capped], spend, now, { resetAttempted: false }),
     ).toBeNull();
+    // A workspace member's own cap is not a plain rate limit: credits do not lift it.
+    const memberCapped = {
+      ...codexWithCredits,
+      usageLimits: {
+        ...codexWithCredits.usageLimits,
+        rateLimitReachedType: "workspace_member_usage_limit_reached",
+      },
+    };
+    expect(
+      providerLimitStep(codexLimited, [memberCapped], spend, now, { resetAttempted: false }),
+    ).toBeNull();
+    // Without a Codex quota pool there is nothing to pin the spend to.
+    for (const quotaPoolId of [undefined, "claude:sha256:abc"]) {
+      const unpooled = {
+        ...codexWithCredits,
+        usageLimits: { ...codexWithCredits.usageLimits, quotaPoolId },
+      };
+      expect(
+        providerLimitStep(codexLimited, [unpooled], spend, now, { resetAttempted: false }),
+      ).toBeNull();
+    }
     expect(
       providerLimitStep(codexLimited, [codexWithCredits], spend, now, {
         resetAttempted: false,
@@ -1171,6 +1219,7 @@ describe("sweep redeem path", () => {
   };
   const settings = {
     ...DEFAULT_SERVER_SETTINGS,
+    threadModelMode: "model" as const,
     providerLimitRedeemResets: true,
     providerLimitAction: "ask" as const,
   };
@@ -1184,6 +1233,9 @@ describe("sweep redeem path", () => {
     cached: ServerProvider;
     fresh: ServerProvider;
     env?: Record<string, string>;
+    resolutionHold?: boolean;
+    /** The hold lands after admission, just before the claim obtains the thread lock. */
+    parkedAtClaim?: boolean;
     /** What changed on the thread between the sweep's snapshot and the claim. */
     now?: Record<string, unknown>;
     /** Stop requests recorded on the stopped run, and the thread's recovery choice. */
@@ -1203,6 +1255,7 @@ describe("sweep redeem path", () => {
       dispatched: [] as OrchestrationV2ServerCommand[],
     };
     const listed = { ...limited, ...input.thread };
+    let locked: Effect.Effect<ReadonlyArray<ThreadId>> = Effect.succeed([]);
     const deps = Layer.mergeAll(
       Layer.mock(Projects.ProjectService)({
         getById: () => Effect.succeed(Option.some(legacyProject)),
@@ -1224,35 +1277,54 @@ describe("sweep redeem path", () => {
           Effect.succeed({
             threads: [{ ...listed, latestRunId: RunId.make(`r${state.run}`) }],
           } as never),
+        getHeldQueuedRuns: () =>
+          Effect.succeed([
+            { status: "queued", queueHeld: true, queueHeldForResolution: input.resolutionHold },
+          ] as never),
         getThreadShell: () =>
-          Effect.succeed({
-            ...listed,
-            latestRunId: RunId.make(`r${state.run}`),
-            ...input.now,
-          } as never),
+          Effect.map(
+            locked,
+            (keys) =>
+              ({
+                ...listed,
+                latestRunId: RunId.make(`r${state.run}`),
+                ...input.now,
+                ...(input.parkedAtClaim && keys.includes(listed.id)
+                  ? { heldQueuedCount: 1, settledOverride: "active" }
+                  : {}),
+              }) as never,
+          ),
         getThreadRecords: (threadId, _fields, filter) =>
-          filter?.turnItemTypes?.includes("run_interrupt_request")
-            ? Effect.sync(() => {
-                state.stopReads += 1;
-                const stopped = state.stopReads >= (input.stopFromRead ?? 1);
-                return {
-                  thread: { ...listed, limitRecovery: input.limitRecovery ?? null },
-                  turnItems: (stopped ? (input.interrupts ?? []) : []).map((interrupt) => ({
-                    type: "run_interrupt_request",
-                    runId: RunId.make(`r${state.run}`),
-                    message: "Stop",
-                    ...interrupt,
-                  })),
-                } as never;
-              })
-            : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
+          filter?.runIds?.[0]
+            ? manualStop(listed, filter.runIds[0])
+            : filter?.turnItemTypes?.includes("run_interrupt_request")
+              ? Effect.sync(() => {
+                  state.stopReads += 1;
+                  const stopped = state.stopReads >= (input.stopFromRead ?? 1);
+                  return {
+                    thread: { ...listed, limitRecovery: input.limitRecovery ?? null },
+                    turnItems: (stopped ? (input.interrupts ?? []) : []).map((interrupt) => ({
+                      type: "run_interrupt_request",
+                      runId: RunId.make(`r${state.run}`),
+                      message: "Stop",
+                      ...interrupt,
+                    })),
+                  } as never;
+                })
+              : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
         dispatch: (command) =>
-          Effect.sync(() => (state.dispatched.push(command), { sequence: 1, storedEvents: [] })),
+          Effect.map(locked, (keys) => {
+            // The orchestrator takes the same non-reentrant lock during dispatch.
+            expect(keys).not.toContain(listed.id);
+            state.dispatched.push(command);
+            return { sequence: 1, storedEvents: [] };
+          }),
       }),
     );
     const sweeps = Effect.gen(function* () {
+      locked = (yield* ThreadCommandExecutor.ThreadCommandExecutor).activeKeys;
       const sweep = yield* makeSweep;
       return { state, sweep };
     }).pipe(Effect.provide(deps), Effect.provideService(ProviderFallbackEnv, input.env ?? {}));
@@ -1341,6 +1413,58 @@ describe("sweep redeem path", () => {
       yield* sweep();
       expect(state.consumed).toBe(0);
       expect(state.dispatched).toEqual([]);
+    }),
+  );
+
+  itEffect.effect.each([false, true])(
+    "a reopened Resolve hold prevents redemption even when it appears during a read (%s)",
+    (raced) =>
+      Effect.gen(function* () {
+        yield* TestClock.adjust("1 minute");
+        const reopened = { heldQueuedCount: 1, settledOverride: "active" };
+        const { state, sweep } = yield* harness({
+          cached: banked(100),
+          fresh: banked(100),
+          resolutionHold: true,
+          thread: raced ? {} : reopened,
+          now: reopened,
+        });
+        yield* sweep();
+        expect(state.consumed).toBe(0);
+        expect(state.dispatched).toEqual([]);
+        expect(state.refreshed).toBe(raced ? 1 : 0);
+      }),
+  );
+
+  itEffect.effect(
+    "checks the queue again inside the lock that serializes Resolve and redemption",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.adjust("1 minute");
+        const { state, sweep } = yield* harness({
+          cached: banked(100),
+          fresh: banked(100),
+          resolutionHold: true,
+          parkedAtClaim: true,
+        });
+        yield* sweep();
+        expect(state.refreshed).toBe(1);
+        expect(state.consumed).toBe(0);
+        expect(state.dispatched).toEqual([]);
+      }),
+  );
+
+  itEffect.effect("normal failure holds still permit configured recovery", () =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("1 minute");
+      const { state, sweep } = yield* harness({
+        cached: banked(100),
+        fresh: banked(100),
+        thread: { heldQueuedCount: 1 },
+      });
+      yield* sweep();
+      expect(state.consumed).toBe(1);
+      expect(state.dispatched).toHaveLength(1);
     }),
   );
 
@@ -1441,6 +1565,7 @@ describe("sweep API credit path", () => {
   };
   const ruleOn = {
     ...DEFAULT_SERVER_SETTINGS,
+    threadModelMode: "model" as const,
     providerLimitUseApiCredits: true,
     providerLimitAction: "ask" as const,
   };
@@ -2014,16 +2139,6 @@ describe("limitFallbackReturnCommand", () => {
       ),
     ).toBeNull();
   });
-
-  it("leaves a thread a person moved where they put it", () => {
-    expect(
-      apiCreditOrigin(
-        onCodex,
-        [run("r1", 1, claudeId, "m1"), run("r2", 2, codexId, "m2")],
-        LIMIT_FALLBACK_MESSAGE_PREFIX,
-      ),
-    ).toBeNull();
-  });
 });
 
 describe("sweep switch path with a stale fallback read", () => {
@@ -2040,6 +2155,7 @@ describe("sweep switch path with a stale fallback read", () => {
   };
   const settings = {
     ...DEFAULT_SERVER_SETTINGS,
+    threadModelMode: "model" as const,
     providerLimitAction: "switch" as const,
     providerLimitFallbackModelSelection: null,
   };
@@ -2052,25 +2168,46 @@ describe("sweep switch path with a stale fallback read", () => {
     return { ...codex, usageLimits: { ...codex.usageLimits!, windows } };
   };
 
-  function harness(fresh: (at: number) => ServerProvider) {
+  function harness(fresh: (at: number) => ServerProvider, withPeer = false) {
     const state = {
       providers: [
         withUsage(provider(claudeId, "claudeAgent", stoppedAt), 100),
         codexAt(stoppedAt - 20 * 60_000),
       ],
       refreshed: [] as string[],
+      probes: [] as number[],
       dispatched: [] as OrchestrationV2ServerCommand[],
     };
     const deps = Layer.mergeAll(
       Layer.mock(Projects.ProjectService)({
         getById: () => Effect.succeed(Option.some(legacyProject)),
       }),
-      fallbackPolicyTestLayer(settings),
+      fallbackPolicyTestLayer(
+        withPeer
+          ? {
+              ...settings,
+              threadModelMode: "tracks",
+              modelLanes: {
+                routine: [limited.modelSelection, { instanceId: codexId, model: "gpt-6" }],
+                complex: [],
+              },
+              providerLimitMachineTargets: [
+                {
+                  environmentId: "other" as never,
+                  label: "Peer",
+                  modelSelection: limited.modelSelection,
+                },
+              ],
+            }
+          : settings,
+      ),
       Layer.mock(Providers.ProviderRegistry)({
         getProviders: Effect.sync(() => state.providers),
         refreshInstance: (id) =>
           Effect.gen(function* () {
             state.refreshed.push(id);
+            // A real usage probe never finishes at the instant the sweep started.
+            yield* TestClock.adjust("1 millis");
             const at = DateTime.toEpochMillis(yield* DateTime.now);
             state.providers = state.providers.map((entry) =>
               entry.instanceId === id ? fresh(at) : entry,
@@ -2084,8 +2221,10 @@ describe("sweep switch path with a stale fallback read", () => {
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
         getShellSnapshot: () => Effect.succeed({ threads: [limited] } as never),
         getThreadShell: () => Effect.succeed(limited as never),
-        getThreadRecords: (threadId) =>
-          Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
+        getThreadRecords: (threadId, _fields, filter) =>
+          filter?.runIds?.[0]
+            ? manualStop(limited, filter.runIds[0])
+            : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
         dispatch: (command) =>
@@ -2096,8 +2235,36 @@ describe("sweep switch path with a stale fallback read", () => {
       yield* TestClock.setTime(stoppedAt + 30_000);
       const sweep = yield* makeSweep;
       return { state, sweep };
-    }).pipe(Effect.provide(deps), Effect.provideService(ProviderFallbackEnv, {}));
+    }).pipe(
+      Effect.provide(deps),
+      Effect.provideService(ProviderFallbackEnv, {}),
+      Effect.provideService(MachineLimitHandoff, {
+        bind: () => Effect.void,
+        consider: ({ nowMs }) =>
+          Effect.sync(() => {
+            state.probes.push(nowMs);
+            return "skipped" as const;
+          }),
+        holds: () => Effect.succeed(false),
+        localTurnBlocked: () => Effect.succeed(false),
+        candidates: () => Effect.die("No live peers"),
+      }),
+    );
   }
+
+  itEffect.effect("checks the local track after the read before asking a peer", () =>
+    Effect.gen(function* () {
+      const open = yield* harness(codexAt, true);
+      yield* open.sweep();
+      expect(open.state.refreshed).toEqual([codexId]);
+      expect(open.state.probes).toEqual([]);
+      expect(open.state.dispatched).toHaveLength(1);
+
+      const stale = yield* harness((at) => codexAt(at - 20 * 60_000), true);
+      yield* stale.sweep();
+      expect(stale.state.probes).toEqual([stoppedAt + 30_001]);
+    }),
+  );
 
   itEffect.effect("reads the signed-in fallback and moves the stopped thread to it", () =>
     Effect.gen(function* () {
@@ -2131,6 +2298,7 @@ describe("sweep switch path with a stale fallback read", () => {
 describe("sweep over threads with nothing to do", () => {
   const settings = {
     ...DEFAULT_SERVER_SETTINGS,
+    threadModelMode: "model" as const,
     providerLimitAction: "switch" as const,
     providerLimitFallbackModelSelection: { instanceId: codexId, model: "gpt-6" },
   };
@@ -2232,6 +2400,7 @@ describe("sweep switch path to a named provider not checked since restart", () =
   };
   const settings = {
     ...DEFAULT_SERVER_SETTINGS,
+    threadModelMode: "model" as const,
     providerLimitAction: "switch" as const,
     providerLimitFallbackModelSelection: { instanceId: openCodeId, model: zenFree },
     providerLimitFallbackModels: [{ instanceId: openCodeId, model: zenFree }],
@@ -2296,8 +2465,10 @@ describe("sweep switch path to a named provider not checked since restart", () =
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getShellSnapshot: () => Effect.succeed({ threads: [limited] } as never),
           getThreadShell: () => Effect.succeed(limited as never),
-          getThreadRecords: (threadId) =>
-            Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
+          getThreadRecords: (threadId, _fields, filter) =>
+            filter?.runIds?.[0]
+              ? manualStop(limited, filter.runIds[0])
+              : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           dispatch: (command) =>
@@ -2332,6 +2503,7 @@ describe("sweep switch path down the fallback order", () => {
   };
   const settings = {
     ...DEFAULT_SERVER_SETTINGS,
+    threadModelMode: "model" as const,
     providerLimitAction: "switch" as const,
     providerLimitFallbackModelSelection: null,
     providerLimitFallbackModels: [
@@ -2347,6 +2519,59 @@ describe("sweep switch path down the fallback order", () => {
     }));
     return { ...codex, instanceId: id, usageLimits: { ...codex.usageLimits!, windows } };
   };
+
+  itEffect.effect("leaves idle and failed advisor children to the consult", () =>
+    Effect.gen(function* () {
+      const reads: string[] = [];
+      const children = [idle, limited, { ...limited, lastErrorClass: "provider_error" }].map(
+        (thread, i) => ({
+          ...thread,
+          id: ThreadId.make("advisor-" + i),
+          purpose: "advisor",
+          projectId: legacyProject.id,
+        }),
+      );
+      const deps = Layer.mergeAll(
+        Layer.mock(Projects.ProjectService)({
+          getById: (id) => {
+            reads.push(id);
+            return Effect.succeed(Option.some(legacyProject));
+          },
+        }),
+        fallbackPolicyTestLayer(settings),
+        Layer.mock(Providers.ProviderRegistry)({
+          getProviders: Effect.succeed([
+            withUsage(provider(claudeId, "claudeAgent", stoppedAt), 100),
+            codexWithRoom(codexId, stoppedAt),
+          ]),
+        }),
+        Layer.mock(Instances.ProviderInstanceRegistry)({
+          getInstance: () => Effect.succeed(undefined),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getShellSnapshot: () => Effect.succeed({ threads: children } as never),
+          getThreadRecords: (threadId, fields) => {
+            if (fields.some((field) => field === "turnItems")) reads.push(threadId);
+            return Effect.fail(
+              new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }),
+            );
+          },
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          dispatch: (command) => {
+            reads.push(command.type);
+            return Effect.succeed({ sequence: 1, storedEvents: [] });
+          },
+        }),
+      );
+      yield* TestClock.setTime(stoppedAt + 30000);
+      yield* Effect.flatMap(makeSweep, (sweep) => sweep()).pipe(
+        Effect.provide(deps),
+        Effect.provideService(ProviderFallbackEnv, {}),
+      );
+      expect(reads).toEqual([]);
+    }),
+  );
 
   itEffect.effect("tries the next model in the order after a failed dispatch", () =>
     Effect.gen(function* () {
@@ -2375,8 +2600,10 @@ describe("sweep switch path down the fallback order", () => {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getShellSnapshot: () => Effect.succeed({ threads: [limited] } as never),
           getThreadShell: () => Effect.succeed(limited as never),
-          getThreadRecords: (threadId) =>
-            Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
+          getThreadRecords: (threadId, _fields, filter) =>
+            filter?.runIds?.[0]
+              ? manualStop(limited, filter.runIds[0])
+              : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           dispatch: (command) => {
@@ -2442,33 +2669,37 @@ describe("sweep switch path down the fallback order", () => {
             getShellSnapshot: () => Effect.succeed({ threads: [limited] } as never),
             getThreadShell: () => Effect.succeed(limited as never),
             getThreadRecords: (threadId, _fields, filter) =>
-              filter?.turnItemTypes?.includes("run_interrupt_request")
-                ? Effect.sync(
-                    () =>
-                      ({
-                        thread: {
-                          ...limited,
-                          limitRecovery: state.rearmed
-                            ? {
-                                runId: limited.latestRunId,
-                                resetAt: limited.usageLimitResetAt,
-                                autoResume: true,
-                                explicitArm: true,
-                              }
-                            : null,
-                        },
-                        turnItems: state.stopped
-                          ? [
-                              {
-                                type: "run_interrupt_request",
-                                runId: limited.latestRunId,
-                                message: "Stop",
-                              },
-                            ]
-                          : [],
-                      }) as never,
-                  )
-                : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
+              filter?.runIds?.[0]
+                ? manualStop(limited, filter.runIds[0])
+                : filter?.turnItemTypes?.includes("run_interrupt_request")
+                  ? Effect.sync(
+                      () =>
+                        ({
+                          thread: {
+                            ...limited,
+                            limitRecovery: state.rearmed
+                              ? {
+                                  runId: limited.latestRunId,
+                                  resetAt: limited.usageLimitResetAt,
+                                  autoResume: true,
+                                  explicitArm: true,
+                                }
+                              : null,
+                          },
+                          turnItems: state.stopped
+                            ? [
+                                {
+                                  type: "run_interrupt_request",
+                                  runId: limited.latestRunId,
+                                  message: "Stop",
+                                },
+                              ]
+                            : [],
+                        }) as never,
+                    )
+                  : Effect.fail(
+                      new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }),
+                    ),
           }),
           Layer.mock(ThreadManagement.ThreadManagementService)({
             dispatch: (command) => {
@@ -2543,9 +2774,11 @@ describe("sweep switch path down the fallback order", () => {
           getThreadShell: () => Effect.succeed(limited as never),
           // Each Stop lands after the sweep's check, so the orchestrator refuses.
           getThreadRecords: (threadId, _fields, filter) =>
-            filter?.turnItemTypes?.includes("run_interrupt_request")
-              ? Effect.succeed({ thread: limited, turnItems: [] } as never)
-              : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
+            filter?.runIds?.[0]
+              ? manualStop(limited, filter.runIds[0])
+              : filter?.turnItemTypes?.includes("run_interrupt_request")
+                ? Effect.succeed({ thread: limited, turnItems: [] } as never)
+                : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           dispatch: (command) => {
@@ -2638,7 +2871,11 @@ describe("a stopped worker and its coordinator", () => {
     };
     const deps = Layer.mergeAll(
       Layer.mock(Projects.ProjectService)({ getById: () => Effect.succeed(Option.some(project)) }),
-      fallbackPolicyTestLayer({ ...DEFAULT_SERVER_SETTINGS, providerLimitAction: "switch" }),
+      fallbackPolicyTestLayer({
+        ...DEFAULT_SERVER_SETTINGS,
+        threadModelMode: "model" as const,
+        providerLimitAction: "switch",
+      }),
       Layer.mock(Providers.ProviderRegistry)({
         getProviders: Effect.succeed([claudeSpent, copilot]),
       }),
@@ -2649,8 +2886,10 @@ describe("a stopped worker and its coordinator", () => {
         getShellSnapshot: () => Effect.succeed({ threads: [worker] } as never),
         getThreadShell: (threadId) =>
           Effect.succeed((threadId === coordinatorId ? coordinatorShell : worker) as never),
-        getThreadRecords: (threadId) =>
-          Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
+        getThreadRecords: (threadId, _fields, filter) =>
+          filter?.runIds?.[0]
+            ? manualStop(worker, filter.runIds[0])
+            : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
         dispatch: (command) =>

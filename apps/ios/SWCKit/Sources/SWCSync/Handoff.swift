@@ -120,17 +120,17 @@ extension LiveEngine {
     if sourceOnline, let shell, shell.activeRunId == nil {
       notices.append("No turn is running on the source. A handoff can move this conversation; the server checks whether it should resume or wait for your next message.")
     }
-    if sourceOnline && !source.canOperate { notices.append("This phone has read-only access to the source machine.") }
+    if sourceOnline && !source.canOperate { notices.append("This \(DeviceKind.current.generic) has read-only access to the source machine.") }
     if sourceOnline && members.subtracting([thread.environmentId]).isEmpty {
       notices.append("This project is on no other machine yet. Add it to one from the desktop app, then hand off.")
     }
     for entry in machines.values.sorted(by: { $0.environmentId < $1.environmentId }) where entry.environmentId != thread.environmentId {
       guard entry.isOnline else {
-        notices.append("\(displayName(entry)): offline or unreachable from this phone.")
+        notices.append("\(displayName(entry)): offline or unreachable from this \(DeviceKind.current.generic).")
         continue
       }
       guard entry.canOperate else {
-        notices.append("\(displayName(entry)): this phone has read-only access.")
+        notices.append("\(displayName(entry)): this \(DeviceKind.current.generic) has read-only access.")
         continue
       }
       if sourceOnline {

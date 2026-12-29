@@ -236,7 +236,7 @@ export const make = Effect.gen(function* () {
     if (DateTime.toEpochMillis(now) - startedMs < Duration.toMillis(QUIET_FLOOR)) return false;
     const projection = yield* projections.getThreadRecords(
       threadId,
-      ["runs", "runtimeRequests", "turnItems", "subagents", "providerThreads"],
+      ["runs", "runtimeRequests", "turnItems", "subagents", "providerThreads", "providerTurns"],
       { turnItemRunIds: [running.id] },
     );
     // Quiet is the run's own provider activity. Messages queued behind it
@@ -266,7 +266,7 @@ export const make = Effect.gen(function* () {
   });
 
   const sweep = Effect.fn("StaleRunWatchdog.sweep")(function* () {
-    const threadIds = yield* projections.getRecoveryThreadIds("runtime");
+    const threadIds = yield* projections.getRecoveryThreadIds("live-runs");
     const previous = yield* Ref.get(suspects);
     const suspected = new Map<RunId, SweepVerdict>();
     let closed = 0;

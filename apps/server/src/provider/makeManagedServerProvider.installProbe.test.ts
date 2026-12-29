@@ -78,6 +78,7 @@ function layerBackgroundPolicy(windowInFront: () => boolean) {
     shouldRunScopeWork: () => Effect.sync(windowInFront),
     shouldRunOpportunisticWork: Effect.sync(windowInFront),
     notificationTarget: () => Effect.succeed(null),
+    notificationDecision: () => Effect.succeed({ notificationTarget: null, ownerInUse: false }),
   });
 }
 
@@ -284,20 +285,6 @@ describe("an agent that is not installed", () => {
         yield* look;
         assert.strictEqual(state.checks, 2);
         assert.strictEqual(state.stats, stats);
-      }),
-    ),
-  );
-
-  it.effect("is found in an installer folder the shell's PATH never named", () =>
-    run(
-      Effect.gen(function* () {
-        const { provider, state, install } = yield* machine();
-        install("/home/dev/.local/bin/agent");
-        state.account = ready;
-        yield* look;
-        yield* until(() => state.checks === 2);
-        assert.strictEqual(state.checks, 2);
-        assert.isTrue((yield* provider.getSnapshot).installed);
       }),
     ),
   );

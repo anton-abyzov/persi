@@ -32,6 +32,11 @@ import { isValidDistroName } from "../wsl/wslPathParsing.ts";
 
 export interface DesktopSettings {
   readonly localEnvironmentEnabled: boolean;
+  // Open at sign-in on macOS (app/openAtLogin.ts). Both left out by default:
+  // `openAtLogin` is written only as false, for a person who turned it off, and
+  // `openAtLoginBundle` is the bundle macOS last confirmed as a login item.
+  readonly openAtLogin?: false;
+  readonly openAtLoginBundle?: string;
   readonly linuxPasswordStore: LinuxPasswordStorePreference;
   readonly mainWindowBounds: DesktopWindowBounds | null;
   readonly mainWindowMaximized: boolean;
@@ -51,6 +56,10 @@ export interface DesktopSettings {
   readonly updateChannelConfiguredByUser: boolean;
   /** How updates of the app and of the attached Studio service are applied. */
   readonly updatePreferences: DesktopUpdatePreferences;
+  // Differential app update downloads on macOS, which keep one base zip in
+  // electron-updater's cache (updates/macDifferentialBase.ts). Off brings back
+  // full downloads and no base.
+  readonly macDifferentialUpdates: boolean;
   // Was a "local" | "wsl" swap mode in an earlier iteration of the WSL
   // integration. We now run Windows and WSL backends side by side, so the
   // setting is just whether the WSL backend should be running alongside the
@@ -174,6 +183,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   updateChannel: "latest",
   updateChannelConfiguredByUser: false,
   updatePreferences: DEFAULT_UPDATE_PREFERENCES,
+  macDifferentialUpdates: true,
   wslBackendEnabled: false,
   wslDistro: null,
   wslOnly: false,
@@ -188,6 +198,9 @@ const DesktopWindowBoundsDocument = Schema.Struct({
 
 const DesktopSettingsDocument = Schema.Struct({
   localEnvironmentEnabled: Schema.optionalKey(Schema.Boolean),
+  // Loose, so a bad value never resets every other setting.
+  openAtLogin: Schema.optionalKey(Schema.Unknown),
+  openAtLoginBundle: Schema.optionalKey(Schema.Unknown),
   linuxPasswordStore: Schema.optionalKey(Schema.Unknown),
   mainWindowBounds: Schema.optionalKey(Schema.NullOr(DesktopWindowBoundsDocument)),
   mainWindowMaximized: Schema.optionalKey(Schema.Boolean),
@@ -203,6 +216,7 @@ const DesktopSettingsDocument = Schema.Struct({
   tailscaleServePort: Schema.optionalKey(Schema.Number),
   updateChannel: Schema.optionalKey(DesktopUpdateChannelSchema),
   updateChannelConfiguredByUser: Schema.optionalKey(Schema.Boolean),
+  macDifferentialUpdates: Schema.optionalKey(Schema.Boolean),
   updatePreferences: Schema.optionalKey(
     Schema.Struct({
       checkAutomatically: Schema.optionalKey(Schema.Boolean),
@@ -269,6 +283,10 @@ export class DesktopAppSettings extends Context.Service<
     readonly setLocalEnvironmentEnabled: (
       enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    readonly setOpenAtLogin: (record: {
+      readonly optedOut: boolean;
+      readonly confirmedBundle: string | null;
+    }) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setMainWindowBounds: (
       bounds: DesktopWindowBounds,
       isMaximized: boolean,
@@ -453,6 +471,10 @@ function normalizeDesktopSettingsDocument(
 
   return {
     localEnvironmentEnabled: parsed.localEnvironmentEnabled !== false,
+    ...(parsed.openAtLogin === false ? { openAtLogin: false as const } : {}),
+    ...(typeof parsed.openAtLoginBundle === "string" && parsed.openAtLoginBundle.length > 0
+      ? { openAtLoginBundle: parsed.openAtLoginBundle }
+      : {}),
     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
     mainWindowBounds,
     mainWindowMaximized: mainWindowBounds !== null && parsed.mainWindowMaximized === true,
@@ -483,6 +505,7 @@ function normalizeDesktopSettingsDocument(
         parsed.updatePreferences?.pauseWorkAfterMinutes,
       ),
     },
+    macDifferentialUpdates: parsed.macDifferentialUpdates !== false,
     wslBackendEnabled,
     wslDistro: normalizeWslDistro(parsed.wslDistro),
     wslOnly: parsed.wslOnly === true,
@@ -497,6 +520,13 @@ function toDesktopSettingsDocument(
 
   if (settings.localEnvironmentEnabled !== defaults.localEnvironmentEnabled) {
     document.localEnvironmentEnabled = settings.localEnvironmentEnabled;
+  }
+
+  if (settings.openAtLogin === false) {
+    document.openAtLogin = false;
+  }
+  if (settings.openAtLoginBundle !== undefined) {
+    document.openAtLoginBundle = settings.openAtLoginBundle;
   }
 
   if (settings.linuxPasswordStore !== defaults.linuxPasswordStore) {
@@ -547,6 +577,9 @@ function toDesktopSettingsDocument(
       (defaults.updatePreferences.pauseWorkAfterMinutes ?? DEFAULT_PAUSE_WORK_AFTER_MINUTES)
   ) {
     document.updatePreferences = { ...settings.updatePreferences };
+  }
+  if (settings.macDifferentialUpdates !== defaults.macDifferentialUpdates) {
+    document.macDifferentialUpdates = settings.macDifferentialUpdates;
   }
   if (settings.wslBackendEnabled !== defaults.wslBackendEnabled) {
     document.wslBackendEnabled = settings.wslBackendEnabled;
@@ -718,6 +751,24 @@ function setLocalEnvironmentEnabled(settings: DesktopSettings, enabled: boolean)
   return settings.localEnvironmentEnabled === enabled
     ? settings
     : { ...settings, localEnvironmentEnabled: enabled };
+}
+
+function setOpenAtLogin(
+  settings: DesktopSettings,
+  record: { readonly optedOut: boolean; readonly confirmedBundle: string | null },
+): DesktopSettings {
+  if (
+    (settings.openAtLogin === false) === record.optedOut &&
+    (settings.openAtLoginBundle ?? null) === record.confirmedBundle
+  ) {
+    return settings;
+  }
+  const { openAtLogin: _openAtLogin, openAtLoginBundle: _bundle, ...rest } = settings;
+  return {
+    ...rest,
+    ...(record.optedOut ? { openAtLogin: false as const } : {}),
+    ...(record.confirmedBundle === null ? {} : { openAtLoginBundle: record.confirmedBundle }),
+  };
 }
 
 function applyWslWindowsFallback(settings: DesktopSettings): DesktopSettings {
@@ -933,6 +984,12 @@ export const make = Effect.gen(function* () {
       persist((settings) => setLocalEnvironmentEnabled(settings, enabled)).pipe(
         Effect.withSpan("desktop.settings.setLocalEnvironmentEnabled", { attributes: { enabled } }),
       ),
+    setOpenAtLogin: (record) =>
+      persist((settings) => setOpenAtLogin(settings, record)).pipe(
+        Effect.withSpan("desktop.settings.setOpenAtLogin", {
+          attributes: { optedOut: record.optedOut, confirmed: record.confirmedBundle !== null },
+        }),
+      ),
     applyWslWindowsFallback: persist(applyWslWindowsFallback).pipe(
       Effect.withSpan("desktop.settings.applyWslWindowsFallback"),
     ),
@@ -982,6 +1039,7 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         setWslOnly: (enabled) => update((settings) => setWslOnly(settings, enabled)),
         setLocalEnvironmentEnabled: (enabled) =>
           update((settings) => setLocalEnvironmentEnabled(settings, enabled)),
+        setOpenAtLogin: (record) => update((settings) => setOpenAtLogin(settings, record)),
         applyWslWindowsFallback: update(applyWslWindowsFallback),
         applyWslWindowsFallbackInMemory: update(applyWslWindowsFallback),
       });

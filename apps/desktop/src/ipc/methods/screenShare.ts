@@ -2,21 +2,31 @@
 /**
  * Screen sharing on this machine (1490): builds the store, the session rules,
  * the capture, the windows and the link to this machine's own server, and
- * gives the app's window four calls about them.
+ * gives the app's window a few calls about them.
  *
- * The switch and the grants live only here, in the main process. The four
+ * The switch and the grants live only here, in the main process. The
  * calls reach the machine the app runs on and no other, turning on asks the
  * system to authenticate a person, and no call starts a session or returns a
  * picture: sessions start only from an approved device through the server.
  */
+import {
+  awayAppUpdate,
+  awayLinuxServiceUpdate,
+  getAwayReadiness,
+} from "../../screenShare/screenShareAwayProbes.ts";
+import * as DesktopUpdates from "../../updates/DesktopUpdates.ts";
+import { postKeptNotification } from "../../updates/updateNotices.ts";
+import { controllerForAttachedService } from "./serviceUpdates.ts";
 import * as NodeFS from "node:fs";
 
 import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   SCREEN_SHARE_HOST_PATH,
+  ScreenShareAskAnswer,
   ScreenShareLocalState,
   ScreenShareOpenViewer,
   ScreenShareOpenViewerResult,
+  ScreenSharePendingAsk,
   ScreenShareViewStart,
   ScreenShareViewStartResult,
   type ScreenShareHostLink,
@@ -34,6 +44,7 @@ import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopState from "../../app/DesktopState.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
+import { requestDesktopServiceTicket } from "../../backend/desktopServiceBearerRenewal.ts";
 import * as DesktopLocalService from "../../backend/DesktopLocalService.ts";
 import {
   DESKTOP_SERVICE_CREDENTIAL_FILE,
@@ -45,7 +56,10 @@ import * as ElectronSafeStorage from "../../electron/ElectronSafeStorage.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import { currentPermissions } from "../../permissions/currentPermissions.ts";
+import { ScreenShareSettingsClient } from "../../screenShare/linux/settingsClient.ts";
+import { systemSettingsDeps } from "../../screenShare/linux/settingsClient.system.ts";
 import { coalescedProbe } from "../../screenShare/coalescedProbe.ts";
+import { PendingAskStore, setupAskNotice } from "../../screenShare/pendingAsk.ts";
 import { makeScreenCapture, screenRecordingGranted } from "../../screenShare/ScreenCapture.ts";
 import { ScreenCaptureKeys } from "../../screenShare/ScreenCaptureKeys.ts";
 import { canCaptureKeys } from "../../screenShare/screenCaptureKeys.logic.ts";
@@ -69,19 +83,29 @@ import { appendReceipt, isKeptReceipt } from "../../screenShare/screenShareRecei
 import { screenShareUpdateQuitGuard } from "../../screenShare/screenShareUpdateQuit.ts";
 import { ScreenShareWindows } from "../../screenShare/ScreenShareWindows.ts";
 import { ScreenViewerWindows } from "../../screenShare/ScreenViewerWindows.ts";
+import { screenShareHostAccess } from "../../screenShare/screenShareTakeBack.logic.ts";
 import { screenViewing } from "../../screenShare/screenViewing.logic.ts";
+import { ViewerPersonCheck } from "../../screenShare/viewerPersonCheck.ts";
 import { viewerMenuShortcuts } from "../../screenShare/screenViewerKeys.logic.ts";
+import { liveControlGate } from "../../window/liveControlGate.ts";
 import {
   SCREEN_SHARE_CAPTURE_CHANNEL,
   SCREEN_SHARE_CAPTURE_EVENT,
   SCREEN_SHARE_GET_STATE_CHANNEL,
   SCREEN_SHARE_REMOVE_GRANT_CHANNEL,
   SCREEN_SHARE_SET_ENABLED_CHANNEL,
+  SCREEN_SHARE_SET_LOGIN_CHANNEL,
+  SCREEN_SHARE_SET_UNLOCK_CHANNEL,
   SCREEN_SHARE_BEGIN_VIEW_CHANNEL,
+  SCREEN_SHARE_END_VIEWS_EVENT,
   SCREEN_SHARE_END_VIEW_CHANNEL,
   SCREEN_SHARE_NOTE_VIEW_CHANNEL,
   SCREEN_SHARE_OPEN_VIEWER_CHANNEL,
   SCREEN_SHARE_KEYS_TO_MACHINE_CHANNEL,
+  SCREEN_SHARE_PENDING_ASK_CHANNEL,
+  SCREEN_SHARE_PENDING_ASK_EVENT,
+  SCREEN_SHARE_ASK_SHOWN_CHANNEL,
+  SCREEN_SHARE_ANSWER_ASK_CHANNEL,
 } from "../channels.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -93,6 +117,8 @@ export const SCREEN_SHARE_STORE_FILE = "screen-share.bin";
 export const SCREEN_VIEWER_PLACES_FILE = "screen-viewer-windows.json";
 /** The version on which this app last saw control allowed (1519): a hint at a stale switch. */
 export const SCREEN_CONTROL_ALLOWED_FILE = "screen-control-allowed.json";
+/** 2081: the unanswered ask to set up sharing here. It names an approved device; no secret. */
+export const SCREEN_SHARE_PENDING_ASK_FILE = "screen-share-pending-ask.json";
 /** What the app's window does when the person here opens a setup ask. */
 export const OPEN_SCREEN_SHARE_SETTINGS_ACTION = "open-screen-share-settings";
 
@@ -100,7 +126,7 @@ export const SCREEN_SHARE_CONTROLLED_REFUSAL =
   "Someone is controlling this Mac's screen from another of your devices right now, so computer use is paused here. It resumes when they stop.";
 
 export const SCREEN_SHARE_VIEWING_REFUSAL =
-  "SpecWithCode is showing another machine's screen on this Mac right now, so computer use is paused here. It resumes when that view is closed.";
+  "Persi is showing another machine's screen on this Mac right now, so computer use is paused here. It resumes when that view is closed.";
 
 const NOT_HERE: ScreenShareLocalState = {
   supported: false,
@@ -121,6 +147,13 @@ const dialogReason = (reason: string) =>
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 160);
+
+/** Touch ID, Apple Watch or the account password, in the system's own dialog. */
+const askPerson = (reason: string): Promise<boolean> =>
+  Electron.systemPreferences.promptTouchID(dialogReason(reason)).then(
+    () => true,
+    () => false,
+  );
 
 const openSocket = (url: string): HostSocket => {
   const ws = new WebSocket(url);
@@ -152,6 +185,98 @@ const openSocket = (url: string): HostSocket => {
   return socket;
 };
 
+/**
+ * 2018: on Linux the screen service of the machine hosts, never this app. Settings here shows
+ * what the service says and passes choices on; the service asks a person before it allows one.
+ */
+const installLinuxSettings = Effect.fn("desktop.ipc.installLinuxScreenShareSettings")(function* (
+  ipc: DesktopIpc.DesktopIpc["Service"],
+) {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const updates = yield* DesktopUpdates.DesktopUpdates;
+  const localService = yield* DesktopLocalService.DesktopLocalService;
+  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  const client = yield* Effect.acquireRelease(
+    Effect.sync(
+      () =>
+        new ScreenShareSettingsClient(
+          systemSettingsDeps(
+            (detail) =>
+              void runPromise(
+                Effect.logWarning("The screen service was not switched.", { detail }),
+              ),
+          ),
+        ),
+    ),
+    (made) => Effect.sync(() => made.dispose()),
+  );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_GET_STATE_CHANNEL,
+      payload: Schema.Undefined,
+      result: ScreenShareLocalState,
+      // 2101: with a device that may control, also whether this computer is ready to be left alone.
+      handler: () =>
+        Effect.gen(function* () {
+          const current = yield* Effect.promise(() => client.getState());
+          if (!current.controlGrants?.length) return current;
+          const attached = Option.getOrUndefined(yield* localService.attached);
+          const update = yield* updates.getState;
+          const away = yield* Effect.promise(() =>
+            getAwayReadiness(current, {
+              platform: environment.platform,
+              stateDir: attached
+                ? (attached.stateDir ?? environment.path.join(attached.baseDir, "userdata"))
+                : environment.stateDir,
+              app: update,
+            }),
+          );
+          const app = { ...awayAppUpdate(update), version: environment.appVersion };
+          const service = awayLinuxServiceUpdate(
+            app,
+            environment.appVersion,
+            attached !== undefined && DesktopLocalService.isInstalledService(attached)
+              ? attached.descriptor.serverVersion
+              : undefined,
+          );
+          return { ...current, away: { ...away, app, service } };
+        }),
+    }),
+  );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_SET_ENABLED_CHANNEL,
+      payload: Schema.Boolean,
+      result: ScreenShareLocalState,
+      handler: (enabled) => Effect.promise(() => client.setEnabled(enabled)),
+    }),
+  );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_REMOVE_GRANT_CHANNEL,
+      payload: Schema.String,
+      result: ScreenShareLocalState,
+      handler: (thumbprint) => Effect.promise(() => client.removeGrant(thumbprint)),
+    }),
+  );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_SET_UNLOCK_CHANNEL,
+      payload: Schema.Struct({ thumbprint: Schema.String, on: Schema.Boolean }),
+      result: ScreenShareLocalState,
+      handler: ({ thumbprint, on }) => Effect.promise(() => client.setUnlock(thumbprint, on)),
+    }),
+  );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_SET_LOGIN_CHANNEL,
+      payload: Schema.Struct({ thumbprint: Schema.String, on: Schema.Boolean }),
+      result: ScreenShareLocalState,
+      handler: ({ thumbprint, on }) => Effect.promise(() => client.setLogin(thumbprint, on)),
+    }),
+  );
+});
+
 export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -175,6 +300,23 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     reveal: (window) => void runWindowEffect(electronWindow.reveal(window)),
     openExternal: (url) =>
       void runWindowEffect(electronShell.openExternal(url).pipe(Effect.ignore)),
+    // 1884: checked again once the window exists, so an agent start meanwhile wins.
+    // 2034: and while views are being closed for Jarvis, so a window being made cannot outlast it.
+    blocked: () => liveControlGate.voiceAgentRunning || screenViewing.closing,
+  });
+  // 2034: Persi Jarvis starts here while this app shows another machine. Viewer windows close; a
+  // view inside an app window is asked to end, and its page ends it as its End button would.
+  screenViewing.closeWith((asked, left) => {
+    viewerWindows.closeAll();
+    for (const { owner, tokens } of asked) {
+      const contents = Electron.webContents.fromId(owner);
+      if (tokens.length > 0 && contents !== undefined && !contents.isDestroyed())
+        contents.send(SCREEN_SHARE_END_VIEWS_EVENT, {
+          tokens,
+          // What is left of the one wait: closing the windows above used some of it.
+          before: Date.now() + left(),
+        });
+    }
   });
   // A page that reloads or whose process ends loses its views; one that closes loses everything.
   const watched = new Set<number>();
@@ -190,16 +332,29 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       screenViewing.release(id);
     });
   };
+  // 2101: every open of another machine's screen asks for the person first. Only a Mac can.
+  const personCheck =
+    environment.platform === "darwin"
+      ? new ViewerPersonCheck({
+          ask: askPerson,
+          holds: (owner, token) => screenViewing.holds(owner, token),
+        })
+      : null;
   yield* ipc.handle(
     DesktopIpc.makeIpcMethod({
       channel: SCREEN_SHARE_BEGIN_VIEW_CHANNEL,
       payload: ScreenShareViewStart,
       result: ScreenShareViewStartResult,
       handler: (input, event) =>
-        Effect.sync(() => {
+        Effect.promise(async () => {
           const contents =
             event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
           if (contents === undefined) return "invalid" as const;
+          const owner = contents.id;
+          const held = screenViewing.holds(owner, input.token);
+          // 1884: Ask Persi captures this screen; another machine's picture stays off it.
+          if ((liveControlGate.voiceAgentRunning || screenViewing.closing) && !held)
+            return "busy" as const;
           watch(contents);
           // The receipt kept from the start: replaced by what the page notes as the view goes on.
           const seed =
@@ -216,15 +371,28 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
                   keys: 0,
                   keysBlocked: {},
                 };
+          const kept = seed !== undefined && isKeptReceipt(seed) ? seed : undefined;
           const begun = screenViewing.begin(
-            contents.id,
+            owner,
             input.token,
             input.environmentId,
-            seed !== undefined && isKeptReceipt(seed) ? seed : undefined,
+            personCheck === null ? kept : undefined,
           );
-          if (begun.kind !== "elsewhere") return begun.kind;
-          viewerWindows.revealOwner(begun.owner);
-          return "elsewhere" as const;
+          if (begun.kind === "elsewhere") {
+            viewerWindows.revealOwner(begun.owner);
+            return "elsewhere" as const;
+          }
+          if (begun.kind !== "ok" || personCheck === null) return begun.kind;
+          // The view is counted while the dialog is up: no second window opens the same machine.
+          const machine = input.name?.trim() || "another machine";
+          if (await personCheck.passes(owner, input.token, machine, held)) {
+            // Only a view that opened leaves a receipt.
+            if (!held && kept !== undefined) screenViewing.note(owner, input.token, kept);
+            return "ok" as const;
+          }
+          // Nothing was opened, so nothing is kept of it.
+          if (!personCheck.waits(owner, input.token)) screenViewing.end(owner, input.token);
+          return "not_confirmed" as const;
         }),
     }),
   );
@@ -272,7 +440,11 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       handler: (input, event) =>
         event !== undefined && viewerWindows.owns(event.sender.id)
           ? Effect.succeed("invalid" as const)
-          : Effect.promise(() => viewerWindows.open(input.environmentId, input.name)),
+          : // 1884: no new viewer window while Ask Persi captures this screen, or (2034) while
+            // views close so it can start.
+            liveControlGate.voiceAgentRunning || screenViewing.closing
+            ? Effect.succeed("busy" as const)
+            : Effect.promise(() => viewerWindows.open(input.environmentId, input.name)),
     }),
   );
   let captureOwner: {
@@ -403,9 +575,17 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
   );
   yield* Effect.addFinalizer(() => Effect.sync(() => viewerWindows.closeAll()));
 
+  if (environment.platform === "linux") {
+    yield* installLinuxSettings(ipc);
+    return;
+  }
   if (environment.platform !== "darwin") {
     // Other systems cannot show their screen yet. The window still asks, and hears "not here".
-    for (const channel of [SCREEN_SHARE_SET_ENABLED_CHANNEL, SCREEN_SHARE_REMOVE_GRANT_CHANNEL])
+    for (const channel of [
+      SCREEN_SHARE_SET_ENABLED_CHANNEL,
+      SCREEN_SHARE_REMOVE_GRANT_CHANNEL,
+      SCREEN_SHARE_SET_UNLOCK_CHANNEL,
+    ])
       yield* ipc.handle(
         DesktopIpc.makeIpcMethod({
           channel,
@@ -427,6 +607,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
 
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
+  const updates = yield* DesktopUpdates.DesktopUpdates;
   const localService = yield* DesktopLocalService.DesktopLocalService;
   const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
   const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
@@ -439,7 +620,16 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
   };
   const file = environment.path.join(environment.stateDir, SCREEN_SHARE_STORE_FILE);
   const store = new ScreenShareStore({
-    read: () => (NodeFS.existsSync(file) ? NodeFS.readFileSync(file) : null),
+    read: () => {
+      try {
+        return NodeFS.readFileSync(file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw error;
+      }
+    },
+    backupUnreadable: (timestamp) =>
+      NodeFS.copyFileSync(file, `${file}.unreadable-${timestamp}`, NodeFS.constants.COPYFILE_EXCL),
     write: (bytes) => {
       // A temporary file, then a rename: a crash never leaves half a store.
       const temporary = `${file}.${process.pid}.tmp`;
@@ -501,17 +691,13 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     if (found === null) return null;
     const { httpBaseUrl } = found;
     const bearer = yield* localAuth.getBearerToken;
-    const ticket = yield* Effect.tryPromise(async () => {
-      const response = await fetch(new URL("/api/auth/websocket-ticket", httpBaseUrl), {
-        method: "POST",
-        headers: { authorization: `Bearer ${bearer}` },
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!response.ok) throw new Error(`ticket ${response.status}`);
-      const body = (await response.json()) as { readonly ticket?: unknown };
-      if (typeof body.ticket !== "string") throw new Error("no ticket");
-      return body.ticket;
-    });
+    const ticket = yield* Effect.tryPromise(() =>
+      requestDesktopServiceTicket(httpBaseUrl, bearer, fetch),
+    );
+    if (ticket === null) {
+      yield* localService.rejectBearerToken?.(bearer) ?? Effect.void;
+      return null;
+    }
     const url = new URL(SCREEN_SHARE_HOST_PATH, httpBaseUrl);
     url.protocol = httpBaseUrl.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("wsTicket", ticket);
@@ -527,7 +713,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
   const windows: ScreenShareWindows = new ScreenShareWindows(
     environment.path.join(environment.dirname, "screen-share-preload.cjs"),
     {
-      answer: (sid, answer) => void sessions.answerPrompt(sid, answer),
+      answer: (sid, answer, unlock) => void sessions.answerPrompt(sid, answer, unlock === true),
       stop: () => sessions.stop(),
       bannerLost: () => sessions.bannerLost(),
     },
@@ -546,12 +732,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     after,
     send: (sid, payload) => host.send(sid, payload),
     close: (sid, reason) => host.close(sid, reason),
-    // Touch ID, Apple Watch or the account password, in the system's own dialog.
-    authenticate: (reason) =>
-      Electron.systemPreferences.promptTouchID(dialogReason(reason)).then(
-        () => true,
-        () => false,
-      ),
+    authenticate: askPerson,
     prompt: { show: (view) => windows.showPrompt(view), hide: () => windows.hidePrompt() },
     banner: {
       show: (view) => windows.showBanner(view),
@@ -559,9 +740,15 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       ready: () => windows.ready(),
       whenReady: () => windows.whenReady(),
     },
-    capture,
-    changed: () => host.publishStatus(),
+    capture: {
+      ...capture,
+      // Both only grow, so a change of either makes a look under way out of date.
+      generation: () => (capture.generation?.() ?? 0) + windows.generation(),
+    },
+    changed: () => republish(),
     control: controlDeps,
+    admitViewer: () => liveControlGate.admitViewer(),
+    viewerBusy: () => liveControlGate.voiceAgentRunning,
   });
   const recordLink = (link: ScreenShareHostLink) => {
     if (link !== "refused" && link !== "replaced") return;
@@ -599,39 +786,89 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
         "Control from your devices worked before this update and macOS refuses it now. If you did not turn it off, open Screen sharing in Settings to fix it.",
       ),
     after,
-    changed: () => host.publishStatus(),
+    changed: () => republish(),
   });
-  // A setup ask from a person's device: one quiet notice that opens Screen sharing
-  // in Settings. It turns nothing on and grants nothing (1490 D-01).
-  const notices = new Set<Electron.Notification>();
   const openSettings = () =>
     void runPromise(
       desktopWindow
-        .dispatchMenuAction(OPEN_SCREEN_SHARE_SETTINGS_ACTION, { reveal: true })
+        // The main window: a viewer or the quick pop-up in front has no Settings to open.
+        .dispatchMenuAction(OPEN_SCREEN_SHARE_SETTINGS_ACTION, { reveal: true, target: "main" })
         .pipe(Effect.ignoreCause),
     );
-  const notify = (title: string, body: string) => {
-    if (!Electron.Notification.isSupported()) return;
-    const notice = new Electron.Notification({ title, body: dialogReason(body), silent: true });
-    // Kept until clicked or closed: a collected notification reports no click.
-    notices.add(notice);
-    notice.on("click", () => {
-      notices.delete(notice);
-      openSettings();
-    });
-    notice.on("close", () => notices.delete(notice));
-    notice.show();
+  const notify = (title: string, body: string, shortId?: string) =>
+    postKeptNotification(
+      { title, body: dialogReason(body), silent: true },
+      openSettings,
+      (error) =>
+        void runPromise(
+          Effect.logInfo("macOS did not show a screen sharing notification.", {
+            error,
+            ...(shortId === undefined ? {} : { device: shortId }),
+          }),
+        ),
+    );
+  // A setup ask from a person's device (1519): kept for the app's window until a person here
+  // answers it (2081). It turns nothing on and grants nothing (1490 D-01).
+  const askFile = environment.path.join(environment.stateDir, SCREEN_SHARE_PENDING_ASK_FILE);
+  const asks = new PendingAskStore({
+    read: () => (NodeFS.existsSync(askFile) ? NodeFS.readFileSync(askFile, "utf8") : null),
+    write: (text) =>
+      text === null
+        ? NodeFS.rmSync(askFile, { force: true })
+        : NodeFS.writeFileSync(askFile, text, { mode: 0o600 }),
+    missing: () => {
+      if (!store.enabled) return "off";
+      if (!screenRecordingGranted()) return "screen_recording";
+      const blocked = controlDeps.last();
+      return blocked === undefined ? undefined : blocked === null ? null : "control";
+    },
+    controlList: controlDeps.list,
+    ack: (id, answer) => host.ackSetup(id, answer),
+    turnOn: () => turnSharing(true),
+    changed: (ask) =>
+      void runPromise(
+        electronWindow.appWindows.pipe(
+          Effect.map((appWindows) => {
+            for (const window of appWindows) {
+              // A window that is going away has nobody to show it to.
+              try {
+                if (!window.isDestroyed())
+                  window.webContents.send(SCREEN_SHARE_PENDING_ASK_EVENT, ask);
+              } catch {
+                // Its page reads the ask again when it loads.
+              }
+            }
+          }),
+        ),
+      ),
+    now: () => Date.now(),
+  });
+  /** What the server and the windows are told when anything about sharing here changed. */
+  const republish = () => {
+    host.publishStatus();
+    asks.refresh();
   };
-  const askedToSetUp = (device: ScreenShareViewerDevice) => {
-    notify(
-      "Set up screen sharing",
-      `${device.label} wants to view or control this Mac. Open Screen sharing in Settings to see what is missing.`,
+  /** The switch, whichever control of this app's window a person pressed. */
+  const turnSharing = (enabled: boolean) =>
+    runPromise(
+      Effect.promise(() => sessions.setEnabled(enabled)).pipe(
+        Effect.tap((saved) =>
+          Effect.logInfo("Screen sharing switch.", { asked: enabled, saved, now: store.enabled }),
+        ),
+      ),
     );
-    void runPromise(
-      Effect.logInfo("A device asked this Mac to set up screen sharing.", {
-        device: device.shortId,
-      }),
-    );
+  const askedToSetUp = (device: ScreenShareViewerDevice, id: string) => {
+    const { ack, fresh } = asks.received(device, id);
+    asks.refresh();
+    if (fresh) {
+      notify("Set up screen sharing", setupAskNotice(device), device.shortId);
+      void runPromise(
+        Effect.logInfo("A device asked this Mac to set up screen sharing.", {
+          device: device.shortId,
+        }),
+      );
+    }
+    return ack;
   };
   const host: ScreenShareHost = new ScreenShareHost({
     target: () => runPromise(target),
@@ -642,6 +879,8 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     onLink: recordLink,
     readiness: () => readiness.current(),
     onSetupRequest: askedToSetUp,
+    access: screenShareHostAccess(store, (thumbprint, by) => sessions.removeGrant(thumbprint, by)),
+    onAttached: () => asks.attached(),
   });
 
   // The app's own reading of Screen Recording holds until it restarts; a fresh process tells
@@ -651,29 +890,33 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
   let recordingPending = false;
   const readRecordingPending = coalescedProbe(async () => {
     recordingPending =
-      process.platform === "darwin" &&
       !screenRecordingGranted() &&
       (await currentPermissions().then(
         (fresh) => fresh.screenRecording,
         () => false,
       ));
   });
-  const state = (): ScreenShareLocalState => ({
-    supported: sessions.status().supported,
-    enabled: store.enabled,
-    link: host.state,
-    screenRecording: screenRecordingGranted(),
-    ...(recordingPending && !screenRecordingGranted() ? { screenRecordingPending: true } : {}),
-    storeHealthy: store.storeHealthy,
-    storeWritable: store.storeWritable,
-    grants: [...store.grants],
-    controlGrants: [...store.controlGrants],
-    ...(controlDeps.last() === undefined ? {} : { controlBlocked: controlDeps.last() ?? null }),
-    controlList: controlDeps.list,
-    controlWasAllowed: readiness.current()?.controlWasAllowed === true,
-    audit: [...store.audit].reverse(),
-    active: sessions.active(),
-  });
+  const state = (): ScreenShareLocalState => {
+    const pendingAsk = asks.current();
+    return {
+      ...(pendingAsk === null ? {} : { pendingAsk }),
+      supported: sessions.status().supported,
+      enabled: store.enabled,
+      link: host.state,
+      screenRecording: screenRecordingGranted(),
+      ...(recordingPending && !screenRecordingGranted() ? { screenRecordingPending: true } : {}),
+      storeHealthy: store.storeHealthy,
+      storeWritable: store.storeWritable,
+      grants: [...store.grants],
+      controlGrants: [...store.controlGrants],
+      unlockGrants: [...store.unlockGrants],
+      ...(controlDeps.last() === undefined ? {} : { controlBlocked: controlDeps.last() ?? null }),
+      controlList: controlDeps.list,
+      controlWasAllowed: readiness.current()?.controlWasAllowed === true,
+      audit: store.audit.toReversed(),
+      active: sessions.active(),
+    };
+  };
 
   yield* ipc.handle(
     DesktopIpc.makeIpcMethod({
@@ -682,9 +925,32 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       result: ScreenShareLocalState,
       // Settings reads this every few seconds: whether control could work is checked fresh.
       handler: () =>
-        Effect.promise(() =>
-          Promise.all([readiness.check().catch(() => null), readRecordingPending()]),
-        ).pipe(Effect.map(state)),
+        Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Promise.all([readiness.check().catch(() => null), readRecordingPending()]),
+          );
+          const current = state();
+          if (!current.controlGrants?.length) return current;
+          const attached = Option.getOrUndefined(yield* localService.attached);
+          const app = yield* updates.getState;
+          const away = yield* Effect.promise(() =>
+            getAwayReadiness(current, {
+              platform: environment.platform,
+              stateDir: attached
+                ? (attached.stateDir ?? environment.path.join(attached.baseDir, "userdata"))
+                : environment.stateDir,
+              helper: controlDeps.lockScreen,
+              loginItem: () =>
+                environment.isPackaged && localService.usesDefaultHome
+                  ? Electron.app.getLoginItemSettings().status
+                  : undefined,
+              app,
+              service: () =>
+                controllerForAttachedService(environment, attached ?? null).readState(),
+            }),
+          );
+          return { ...current, away };
+        }),
     }),
   );
   yield* ipc.handle(
@@ -692,13 +958,32 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       channel: SCREEN_SHARE_SET_ENABLED_CHANNEL,
       payload: Schema.Boolean,
       result: ScreenShareLocalState,
-      handler: (enabled) =>
-        Effect.promise(() => sessions.setEnabled(enabled)).pipe(
-          Effect.tap((saved) =>
-            Effect.logInfo("Screen sharing switch.", { asked: enabled, saved, now: store.enabled }),
-          ),
-          Effect.map(state),
-        ),
+      handler: (enabled) => Effect.promise(() => turnSharing(enabled)).pipe(Effect.map(state)),
+    }),
+  );
+  // 2081: the reminder of an unanswered ask. Read without the checks `getState` runs.
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_PENDING_ASK_CHANNEL,
+      payload: Schema.Undefined,
+      result: Schema.NullOr(ScreenSharePendingAsk),
+      handler: () => Effect.sync(() => asks.refresh()),
+    }),
+  );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_ASK_SHOWN_CHANNEL,
+      payload: Schema.String,
+      result: Schema.Void,
+      handler: (id) => Effect.sync(() => asks.shown(id)),
+    }),
+  );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_ANSWER_ASK_CHANNEL,
+      payload: ScreenShareAskAnswer,
+      result: Schema.NullOr(ScreenSharePendingAsk),
+      handler: (answer) => Effect.promise(() => asks.answer(answer)),
     }),
   );
   yield* ipc.handle(
@@ -711,6 +996,21 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
           sessions.removeGrant(thumbprint);
           return state();
         }),
+    }),
+  );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_SET_UNLOCK_CHANNEL,
+      payload: Schema.Struct({ thumbprint: Schema.String, on: Schema.Boolean }),
+      result: ScreenShareLocalState,
+      // 1958: the store is never written from here. The sessions ask for Touch ID or the password
+      // to turn Can unlock on (the one dialog at a time every other choice shares) and not to turn
+      // it off, and record the change in the session list.
+      handler: ({ thumbprint, on }) =>
+        Effect.promise(() => sessions.setUnlockGrant(thumbprint, on)).pipe(
+          Effect.tap((saved) => Effect.logInfo("Screen sharing Can unlock.", { asked: on, saved })),
+          Effect.map(state),
+        ),
     }),
   );
 
@@ -731,6 +1031,24 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       Ref.update(desktopState.updateQuitGuards, (guards) =>
         guards.filter((guard) => guard !== updateQuitGuard),
       ),
+  );
+
+  // A temporarily unavailable login keychain must not strand a previously enabled host.
+  if (!store.storeHealthy) {
+    yield* Effect.forkScoped(
+      Effect.gen(function* () {
+        while (!store.storeHealthy) {
+          yield* Effect.sleep("30 seconds");
+          if (store.retryRead()) republish();
+        }
+      }),
+    );
+  }
+
+  // 1884: the server hears "busy" as soon as Ask Persi starts, and idle again once it ended.
+  yield* Effect.acquireRelease(
+    Effect.sync(() => liveControlGate.onAgentChange(republish)),
+    (stopAgentWatch) => Effect.sync(stopAgentWatch),
   );
 
   yield* Effect.acquireRelease(

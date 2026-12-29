@@ -1,10 +1,7 @@
-import { OrchestratorMcpMachinePlatform } from "@specweave-studio/contracts";
-import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   chooseForNeeds,
-  iosSimulatorElsewhereHint,
   localMachinePlatform,
   needsFit,
   readMachinePlatform,
@@ -41,7 +38,7 @@ describe("needsFit", () => {
 });
 
 describe("chooseForNeeds", () => {
-  it("keeps the usual order among machines that qualify, then tries ones that have not said", () => {
+  it("keeps the usual order among machines that qualify, and excludes ones that have not said", () => {
     const placed = chooseForNeeds({
       needs: ["ios_simulator"],
       preferred: [
@@ -58,11 +55,11 @@ describe("chooseForNeeds", () => {
     expect(placed.chosen.map((choice) => [choice.candidate.key, choice.fit])).toEqual([
       ["m1", "yes"],
       ["m3", "yes"],
-      ["old", "unknown"],
     ]);
     expect(placed.chosen[0]!.note).toContain("m1 has it");
     expect(placed.skipped).toEqual([
       { machine: "here", reason: expect.stringContaining("Linux") },
+      { machine: "old", reason: expect.stringContaining("unknown") },
       { machine: "m2", reason: expect.stringContaining("Windows") },
     ]);
   });
@@ -80,7 +77,7 @@ describe("chooseForNeeds", () => {
     expect(placed.message).toContain("Settings > Machines");
   });
 
-  it("refuses a named machine known not to qualify and allows one that has not said", () => {
+  it("refuses a named machine known not to qualify and refuses one that has not said", () => {
     const pool = [machine("this machine", linux), machine("m3", mac)];
     const refused = chooseForNeeds({
       needs: ["ios_simulator"],
@@ -97,7 +94,7 @@ describe("chooseForNeeds", () => {
       explicit: machine("old"),
       preferred: pool,
     });
-    expect(unknown.ok && unknown.chosen.map((choice) => choice.fit)).toEqual(["unknown"]);
+    expect(unknown).toMatchObject({ ok: false, message: expect.stringContaining("unknown") });
   });
 });
 
@@ -119,11 +116,11 @@ describe("chooseForNeeds with the usual machines first", () => {
     if (!outside.ok) return;
     expect(outside.chosen.map((choice) => [choice.candidate.key, choice.fit])).toEqual([
       ["other", "yes"],
-      ["old", "unknown"],
     ]);
     expect(outside.chosen[0]!.note).toContain("Chosen outside the usual machines (listed and old)");
     expect(outside.skipped).toEqual([
       { machine: "listed", reason: expect.stringContaining("Linux") },
+      { machine: "old", reason: expect.stringContaining("unknown") },
     ]);
   });
 });
@@ -150,13 +147,15 @@ describe("chooseForNeeds for Mac work and full Xcode", () => {
       ["studio mac", "yes"],
       ["older", "yes"],
       ["tools only", "yes"],
-      ["unknown", "unknown"],
     ]);
     expect(placed.chosen[0]!.note).not.toContain("no full Xcode");
     expect(placed.chosen[2]!.note).toContain(
       "This Mac has no full Xcode; an Xcode build will fail there.",
     );
-    expect(placed.skipped).toEqual([{ machine: "here", reason: expect.stringContaining("Linux") }]);
+    expect(placed.skipped).toEqual([
+      { machine: "here", reason: expect.stringContaining("Linux") },
+      { machine: "unknown", reason: expect.stringContaining("unknown") },
+    ]);
   });
 
   it("still uses a Mac without full Xcode when it is the only Mac, and never a non-Mac", () => {
@@ -227,16 +226,6 @@ describe("machine platform reports", () => {
     });
   });
 
-  it("decodes a report from an older machine that does not send xcodeBuild", () => {
-    const decode = Schema.decodeUnknownSync(OrchestratorMcpMachinePlatform);
-    expect(decode({ os: "darwin", arch: "arm64", iosSimulators: true })).toEqual(mac);
-    expect(decode({ os: "darwin", arch: "arm64", xcodeBuild: false })).toEqual({
-      os: "darwin",
-      arch: "arm64",
-      xcodeBuild: false,
-    });
-  });
-
   it("reports this machine without guessing before the simulator check answers", () => {
     expect(localMachinePlatform(linux, false)).toEqual({ ...linux, iosSimulators: false });
     expect(localMachinePlatform({ os: "darwin", arch: "arm64" }, undefined)).toEqual(
@@ -251,16 +240,5 @@ describe("machine platform reports", () => {
       ...mac,
       xcodeBuild: true,
     });
-  });
-});
-
-describe("iosSimulatorElsewhereHint", () => {
-  it("names the Macs that can and how to move the work there", () => {
-    const hint = iosSimulatorElsewhereHint(["Studio Mac", "Laptop"]);
-    expect(hint).toContain("Connected Macs that can: Studio Mac and Laptop.");
-    expect(hint).toContain('needs:["ios_simulator"]');
-    expect(hint).toContain('machine:"Studio Mac"');
-    expect(hint).toContain("studio_thread_migrate");
-    expect(iosSimulatorElsewhereHint([])).toContain("add a Mac in Settings > Machines");
   });
 });

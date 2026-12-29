@@ -8,16 +8,19 @@ export const iphonePt: PhraseCatalog = {
   "Ready to try": "Pronto para testar",
   "Needs Mac apps first": "Primeiro os apps do Mac",
   "Open iPhone Mirroring": "Abrir Espelhamento do iPhone",
-  "Open iPhone Mirroring and enter your iPhone's passcode once.":
-    "Abra o Espelhamento do iPhone e digite o código do seu iPhone uma vez.",
+  "Open iPhone Mirroring. Apple may ask for your iPhone's passcode the first time. Persi never asks for it.":
+    "Abra o Espelhamento do iPhone. Na primeira vez, a Apple pode pedir o código do seu iPhone. O Persi nunca pede.",
   "Allow Mac apps above.": "Permita os apps do Mac acima.",
   "Ask an agent, and approve the access card for iPhone Mirroring the first time.":
     "Peça a um agente e aprove o cartão de acesso do Espelhamento do iPhone na primeira vez.",
   "Tried with": "Testado com",
-  "Tell the agent where to stop. These examples do.":
-    "Diga ao agente onde parar. Estes exemplos fazem isso.",
+  "Walk through the App Store app on the phone and screenshot each screen.":
+    "Percorra o app App Store no telefone e faça uma captura de cada tela.",
+  'Tell the agent where to stop, for example "stop before Share and ask me".':
+    'Diga ao agente onde parar, por exemplo "pare antes de Compartilhar e me pergunte".',
   "One Mac and one iPhone at a time.": "Um Mac e um iPhone por vez.",
-  "Not available in the EU.": "Não disponível na UE.",
+  "Apple does not offer iPhone Mirroring in the EU.":
+    "A Apple não oferece o Espelhamento do iPhone na UE.",
   "The iPhone's camera and microphone do not work while mirrored, Face ID included.":
     "A câmera e o microfone do iPhone não funcionam durante o espelhamento, incluindo o Face ID.",
   "It pauses after a while with no activity, and stops when the iPhone is unlocked.":

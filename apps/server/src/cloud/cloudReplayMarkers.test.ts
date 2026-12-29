@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { isValidSecretName } from "../auth/ServerSecretStore.ts";
-import { legacyReplayMarkerName, replayMarkerName } from "./cloudReplayMarkers.ts";
+import { CLOUD_REPLAY_MARKER_PREFIXES } from "./CloudLink.ts";
+import {
+  isHashedReplayMarkerFile,
+  legacyReplayMarkerName,
+  replayMarkerName,
+} from "./cloudReplayMarkers.ts";
 
 describe("replayMarkerName", () => {
   it("keeps a hostile proof value inside the secrets folder", () => {
@@ -19,6 +24,20 @@ describe("replayMarkerName", () => {
     expect(replayMarkerName("cloud-mint-nonce-", "n-1")).not.toBe(
       replayMarkerName("cloud-mint-nonce-", "n-2"),
     );
+  });
+});
+
+describe("isHashedReplayMarkerFile", () => {
+  it("knows every hashed marker file and nothing that only looks like one", () => {
+    for (const prefix of CLOUD_REPLAY_MARKER_PREFIXES) {
+      const name = replayMarkerName(prefix, "n-1");
+      expect(isHashedReplayMarkerFile(`${name}.bin`)).toBe(true);
+      expect(isHashedReplayMarkerFile(name)).toBe(false);
+      expect(isHashedReplayMarkerFile(`${name}0.bin`)).toBe(false);
+      expect(isHashedReplayMarkerFile(`${name}.bin.0000.tmp`)).toBe(false);
+      expect(isHashedReplayMarkerFile(`${prefix}a1b2-c3.bin`)).toBe(false);
+    }
+    expect(isHashedReplayMarkerFile("cloud-mint-ed25519-public-key.bin")).toBe(false);
   });
 });
 

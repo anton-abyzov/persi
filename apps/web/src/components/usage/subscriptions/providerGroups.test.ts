@@ -1,7 +1,12 @@
 import { ProviderDriverKind } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupResolver, providerDisplayLabel, providerGroupOf } from "./providerGroups";
+import {
+  groupResolver,
+  openModelPresetOfGroup,
+  providerDisplayLabel,
+  providerGroupOf,
+} from "./providerGroups";
 
 const acp = ProviderDriverKind.make("acpRegistry");
 const codex = ProviderDriverKind.make("codex");
@@ -39,21 +44,6 @@ describe("providerGroupOf", () => {
       label: "Zed Helper",
     });
     expect(providerGroupOf({ driver: acp }).label).toBe("Other registry agents");
-  });
-
-  it("keeps two instances of an agent without a bundled mark together by registry id", () => {
-    const work = providerGroupOf({
-      driver: acp,
-      displayName: "Devin Work",
-      iconUrl: icon("devin"),
-    });
-    const home = providerGroupOf({
-      driver: acp,
-      displayName: "Devin Home",
-      iconUrl: icon("devin"),
-    });
-    expect(work.key).toBe("acpRegistry:agent:devin");
-    expect(home.key).toBe(work.key);
   });
 
   it("ignores an icon URL off the registry's own origin", () => {
@@ -97,6 +87,34 @@ describe("providerDisplayLabel (1571)", () => {
       "Gemini CLI",
     );
     expect(providerDisplayLabel({ driver: registry })).toBe("Registry agent");
+    expect(
+      providerDisplayLabel({
+        driver: ProviderDriverKind.make("claudeAgent"),
+        openModelPreset: "deepseek",
+      }),
+    ).toBe("DeepSeek");
     expect(providerDisplayLabel({ driver: ProviderDriverKind.make("codex") })).toBe("Codex");
+  });
+});
+
+describe("open models on Claude Code", () => {
+  it("count under their vendor, never Claude", () => {
+    const claude = ProviderDriverKind.make("claudeAgent");
+    expect(providerGroupOf({ driver: claude, openModelPreset: "deepseek" })).toMatchObject({
+      key: "deepseek",
+      label: "DeepSeek",
+    });
+    expect(providerGroupOf({ driver: claude, openModelPreset: "kimi" })).toMatchObject({
+      key: "kimi",
+      label: "Kimi",
+    });
+    expect(providerDisplayLabel({ driver: claude, openModelPreset: "ollama" })).toBe("Ollama");
+    expect(
+      openModelPresetOfGroup(providerGroupOf({ driver: claude, openModelPreset: "zai" })),
+    ).toBe("zai");
+    // No marker, or one Persi does not know, stays Claude.
+    expect(providerGroupOf({ driver: claude }).label).toBe("Claude");
+    expect(providerGroupOf({ driver: claude, openModelPreset: "mistral" }).key).toBe("claudeAgent");
+    expect(openModelPresetOfGroup(providerGroupOf({ driver: claude }))).toBeNull();
   });
 });

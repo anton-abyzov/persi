@@ -30,15 +30,15 @@ sealed class TransportException(message: String, cause: Throwable? = null) : Exc
     class Closed(val sent: Boolean = true) : TransportException("The connection to the computer closed.")
 
     /**
-     * The stored token is missing, expired or revoked. Pair again. [reason] is the server's
+     * The stored token is missing, expired or revoked. Connect again. [reason] is the server's
      * `EnvironmentAuthInvalidError` reason when it sent one; `device_reapproval_required`
      * means the computer wants this device approved again.
      */
     class NeedsRepair(val reason: String? = null) : TransportException(
         if (reason == REAPPROVAL_REQUIRED) {
-            "Approve this device again in SpecWithCode. Create a new pairing code on the receiving machine and sign in again."
+            "This computer has to approve this phone again. Show a new QR code on the computer and connect again."
         } else {
-            "This computer no longer accepts the app's sign-in. Pair it again."
+            "This computer no longer accepts the app's sign-in. Connect to it again."
         },
     ) {
         val reapprovalRequired: Boolean get() = reason == REAPPROVAL_REQUIRED
@@ -50,15 +50,15 @@ sealed class TransportException(message: String, cause: Throwable? = null) : Exc
 
     /** The one-time pairing code expired, was already used, or is wrong. */
     class PairingCodeRejected :
-        TransportException("That pairing code expired or was already used. Create a new one on your computer.")
+        TransportException("That QR code or connection link expired or was already used. Create a new one on your computer.")
 
     /** The server speaks a newer protocol than this app. */
     class AppTooOld(val descriptor: EnvironmentDescriptor) :
-        TransportException("${descriptor.label} runs a newer SpecWithCode. Update the app to connect.")
+        TransportException("${descriptor.label} runs a newer Persi. Update the app to connect.")
 
     /** The server speaks an older protocol than this app. */
     class ServerTooOld(val descriptor: EnvironmentDescriptor) :
-        TransportException("Update SpecWithCode on ${descriptor.label} to connect.")
+        TransportException("Update Persi on ${descriptor.label} to connect.")
 
     /** The address answered as a different machine. */
     class EnvironmentMismatch(val expected: String, val actual: String) :
@@ -82,8 +82,8 @@ sealed class TransportException(message: String, cause: Throwable? = null) : Exc
     /** A 2xx answer the app could not read. */
     class InvalidResponse(val detail: String) : TransportException("The computer sent an answer the app could not read.")
 
-    /** SpecWithCode Connect could not hand out access to the machine. */
-    class Connect(val error: ConnectError) : TransportException(error.message ?: "SpecWithCode Connect failed.", error)
+    /** Persi could not hand out access to the machine. */
+    class Connect(val error: ConnectError) : TransportException(error.message ?: "Persi failed.", error)
 
     /**
      * The machine's Team rules refuse this phone or route. Nothing was revoked, so the
@@ -93,7 +93,7 @@ sealed class TransportException(message: String, cause: Throwable? = null) : Exc
 
     /**
      * The machine has not approved this phone yet. The owner types [code] on that machine; the
-     * app keeps asking every few seconds and gets in on its own. Never "pair again".
+     * app keeps asking every few seconds and gets in on its own. Never "connect again".
      */
     class AwaitingApproval(val code: String, message: String) : TransportException(message)
 
@@ -154,9 +154,9 @@ sealed class ConnectError(message: String) : Exception(message) {
 
     class Relay(val status: Int, val code: String?, val reason: String?) : ConnectError(relayMessage(code, reason))
 
-    class Unreachable(val detail: String) : ConnectError("SpecWithCode Connect could not be reached. Check your connection.")
+    class Unreachable(val detail: String) : ConnectError("Persi could not be reached. Check your connection.")
 
-    class InvalidResponse(val detail: String) : ConnectError("SpecWithCode Connect sent an answer the app could not read.")
+    class InvalidResponse(val detail: String) : ConnectError("Persi sent an answer the app could not read.")
 
     /** Retrying without the person doing something will not help. */
     val isPermanent: Boolean
@@ -196,11 +196,11 @@ sealed class ConnectError(message: String) : Exception(message) {
             code == "environment_connect_not_authorized" && reason == "environment_link_not_found" ->
                 "This computer is no longer linked to your account."
             code == "environment_connect_not_authorized" ->
-                "This computer is not ready for SpecWithCode Connect yet. Update SpecWithCode on it and try again."
+                "This computer is not ready for Persi yet. Update Persi on it and try again."
             code == "environment_endpoint_unavailable" || code == "environment_endpoint_timed_out" -> "The computer is offline."
             code == "auth_invalid" && reason == RelayClient.DEVICE_REMOVED -> DEVICE_REMOVED_MESSAGE
             code == "auth_invalid" -> "Your sign-in expired. Sign in again."
-            else -> "SpecWithCode Connect is not available right now."
+            else -> "Persi is not available right now."
         }
     }
 }

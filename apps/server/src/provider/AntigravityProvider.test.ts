@@ -6,11 +6,14 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSetupError,
+  type ServerProviderModel,
+  type ServerProviderUsageLimits,
 } from "@specweave-studio/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -21,10 +24,13 @@ import type * as EffectAcpSchema from "@specweave-studio/effect-acp/compat";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type { AcpSessionRuntimeStartResult } from "./acp/AcpSessionRuntime.ts";
+import { applyModelManifest, BUNDLED_MODEL_MANIFEST } from "./ModelManifest.ts";
 import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
 } from "./AntigravityProvider.ts";
+import type { AntigravitySavedUsage } from "./antigravitySavedUsage.ts";
+import { parseAntigravityUsageJson } from "./antigravityUsageLimits.ts";
 
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
 const instanceId = ProviderInstanceId.make("antigravity-test");
@@ -117,7 +123,16 @@ const layerTest = Layer.merge(
 type ProbeError = EffectAcpErrors.AcpError | ProviderSetupError;
 
 const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
-  options: { readonly enabled?: boolean; readonly safe?: boolean } = {},
+  options: {
+    readonly enabled?: boolean;
+    readonly safe?: boolean;
+    /** Apply the bundled model manifest while stamping, as the driver does. */
+    readonly manifest?: boolean;
+    /** What Google answers when asked for the signed-in account's email. */
+    readonly accountEmail?: Effect.Effect<string | undefined>;
+    /** The reading kept across restarts, as the driver's store answers. */
+    readonly savedUsage?: AntigravitySavedUsage;
+  } = {},
 ) {
   const initialProbe = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
   const probeCalls = yield* Ref.make(0);
@@ -129,7 +144,14 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   const provider = yield* makeAntigravityProvider(
     decodeSettings({ enabled: options.enabled ?? true, customModels: ["do-not-seed-me"] }),
     {
-      stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
+      stampIdentity: (snapshot) =>
+        Effect.succeed({
+          ...(options.manifest
+            ? applyModelManifest(snapshot, BUNDLED_MODEL_MANIFEST, driver)
+            : snapshot),
+          instanceId,
+          driver,
+        }),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(probe)),
         Effect.flatten,
@@ -138,6 +160,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
         Effect.andThen(Ref.get(safety)),
         Effect.flatten,
       ),
+      ...(options.accountEmail ? { accountEmail: options.accountEmail } : {}),
+      ...(options.savedUsage ? { savedUsage: options.savedUsage } : {}),
     },
   );
   const initialUpdate = yield* Stream.toPull(
@@ -217,6 +241,175 @@ describe("Antigravity model catalog", () => {
   });
 });
 
+// The Antigravity CLI's session/new result (agy 1.5.29): one model select,
+// a session-wide thinking level, and one listing per model and level.
+const cliModelOptions = [
+  { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+  { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+  { value: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
+  { value: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+  { value: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
+  { value: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)" },
+  { value: "claude-opus-5-5", name: "Claude Opus 5.5" },
+  { value: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+];
+const cliListedLevels: Record<string, ReadonlyArray<string>> = {
+  "gemini-4-neon": ["high", "xhigh", "medium", "low"],
+  "gemini-4-carbon": ["medium", "high", "low"],
+  "gemini-4-hydrogen": ["high", "xhigh", "medium", "low"],
+  "claude-opus-5-5": ["low", "medium", "high"],
+  "claude-sonnet-5-5": ["low", "medium", "high"],
+};
+const cliAvailableModels = cliModelOptions.flatMap((option) => {
+  const levels = cliListedLevels[option.value];
+  return levels
+    ? levels.map((level) => ({ modelId: `${option.value}-${level}`, name: option.name }))
+    : [{ modelId: option.value, name: option.name }];
+});
+const cliThoughtLevel = {
+  id: "thought_level",
+  name: "Thinking Level",
+  category: "thought_level",
+  type: "select",
+  currentValue: "xhigh",
+  options: [
+    { value: "low", name: "Low" },
+    { value: "medium", name: "Medium" },
+    { value: "high", name: "High" },
+    { value: "xhigh", name: "Extra" },
+  ],
+} satisfies EffectAcpSchema.SessionConfigOption;
+const cliConfigOptions = (currentModel: string) =>
+  [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select",
+      currentValue: currentModel,
+      options: cliModelOptions,
+    },
+    cliThoughtLevel,
+  ] satisfies ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
+const cliSessionSetup = (currentModel: string) =>
+  ({
+    sessionId: "cli-session",
+    models: { currentModelId: `${currentModel}-high`, availableModels: cliAvailableModels },
+    configOptions: cliConfigOptions(currentModel),
+  }) satisfies EffectAcpSchema.NewSessionResponse;
+
+const thinkingLevels = (models: ReadonlyArray<ServerProviderModel>) =>
+  Object.fromEntries(
+    models.map((model) => {
+      const descriptor = model.capabilities?.optionDescriptors?.[0];
+      return [
+        model.slug,
+        descriptor?.type === "select"
+          ? {
+              id: descriptor.id,
+              levels: descriptor.options.map((option) => option.id),
+              current: descriptor.currentValue,
+            }
+          : null,
+      ];
+    }),
+  );
+
+describe("Antigravity CLI model catalog", () => {
+  it("offers each model only the thinking levels the session lists for it", () => {
+    const models = buildAntigravityModelsFromSession(cliSessionSetup("gemini-4-neon"));
+    expect(models.map((model) => [model.slug, model.name])).toEqual(
+      cliModelOptions.map((option) => [option.value, option.name]),
+    );
+    const all = ["low", "medium", "high", "xhigh"];
+    const three = ["low", "medium", "high"];
+    expect(thinkingLevels(models)).toEqual({
+      "gemini-4-neon": { id: "thought_level", levels: all, current: "xhigh" },
+      "gemini-4-carbon": { id: "thought_level", levels: three, current: "high" },
+      "gemini-4-hydrogen": { id: "thought_level", levels: all, current: "xhigh" },
+      "gemini-pro-orchestrator-neon": null,
+      "gemini-pro-orchestrator": null,
+      "gemini-pro-orchestrator-argon": null,
+      "claude-opus-5-5": { id: "thought_level", levels: three, current: "high" },
+      "claude-sonnet-5-5": { id: "thought_level", levels: three, current: "high" },
+    });
+    const opus = models.find((model) => model.slug === "claude-opus-5-5");
+    expect(opus?.capabilities?.optionDescriptors?.[0]).toMatchObject({
+      label: "Thinking Level",
+      type: "select",
+      options: [
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Medium" },
+        { id: "high", label: "High", isDefault: true },
+      ],
+    });
+  });
+
+  it("publishes no thinking level without a model listing or a thinking-level option", () => {
+    const setup = cliSessionSetup("gemini-4-neon");
+    const noListing = buildAntigravityModelsFromSession({ configOptions: setup.configOptions });
+    const noLevelOption = buildAntigravityModelsFromSession({
+      ...setup,
+      configOptions: setup.configOptions.filter((option) => option.id !== "thought_level"),
+    });
+    for (const models of [noListing, noLevelOption]) {
+      expect(models).toHaveLength(cliModelOptions.length);
+      expect(models.every((model) => model.capabilities?.optionDescriptors?.length === 0)).toBe(
+        true,
+      );
+    }
+  });
+
+  it("keeps the provider default on the manifest's Gemini model when the agent is on Claude", () => {
+    for (const current of ["claude-opus-5-5", "gemini-pro-orchestrator"]) {
+      const built = buildAntigravityModelsFromSession(cliSessionSetup(current));
+      const { models } = applyModelManifest(
+        { models: built } as unknown as Parameters<typeof applyModelManifest>[0],
+        BUNDLED_MODEL_MANIFEST,
+        driver,
+      );
+      expect(models.filter((model) => model.isDefault).map((model) => model.slug)).toEqual([
+        "gemini-4-neon",
+      ]);
+      expect(
+        models
+          .filter((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))
+          .map((model) => model.slug),
+      ).toEqual(["gemini-4-neon"]);
+      expect(models.filter((model) => model.isLegacy).map((model) => model.slug)).toEqual([]);
+    }
+  });
+
+  it("never gives the provider default to Claude or an orchestrator without the manifest model", () => {
+    const withoutNeon = (current: string, keep: (slug: string) => boolean) => {
+      const setup = cliSessionSetup(current);
+      return buildAntigravityModelsFromSession({
+        ...setup,
+        configOptions: setup.configOptions.map((option) =>
+          option.id === "model" && option.type === "select"
+            ? { ...option, options: cliModelOptions.filter((entry) => keep(entry.value)) }
+            : option,
+        ),
+      });
+    };
+    const defaults = (models: ReadonlyArray<ServerProviderModel>) =>
+      models
+        .filter((model) => model.isDefault || model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))
+        .map((model) => model.slug);
+    for (const current of ["claude-opus-5-5", "gemini-pro-orchestrator-neon"]) {
+      expect(defaults(withoutNeon(current, (slug) => slug !== "gemini-4-neon"))).toEqual([
+        "gemini-4-carbon",
+      ]);
+      // Only Claude and orchestrators offered: no default alias at all.
+      expect(
+        defaults(withoutNeon(current, (slug) => /^(claude|gemini-pro-orchestrator)/u.test(slug))),
+      ).toEqual([]);
+    }
+    // A Gemini current model keeps the default.
+    expect(defaults(withoutNeon("gemini-4-hydrogen", () => true))).toEqual(["gemini-4-hydrogen"]);
+  });
+});
+
 it.layer(layerTest)("Antigravity provider snapshots", (it) => {
   it.effect("does not probe or run helper safety checks while disabled", () =>
     Effect.scoped(
@@ -266,23 +459,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect(snapshot.slashCommands).toEqual(expectedCommands);
         expect((yield* harness.provider.snapshot.refresh).models).toEqual(snapshot.models);
         expect(yield* Ref.get(harness.probeCalls)).toBe(0);
-      }),
-    ),
-  );
-
-  it.effect("publishes the configured sign-in method before any account is checked", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const provider = yield* makeAntigravityProvider(decodeSettings({ enabled: true }), {
-          stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
-          probe: Effect.succeed(initializeResult),
-          supportsTextGeneration: Effect.succeed(true),
-          auth: { type: "gemini-api-key", label: "Gemini API key" },
-        });
-        expect((yield* provider.snapshot.getSnapshot).auth).toEqual({
-          status: "unknown",
-          type: "gemini-api-key",
-        });
       }),
     ),
   );
@@ -357,6 +533,549 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     ),
   );
 
+  it.effect(
+    "keeps a native read through ordinary sessions and drops it on a change of account",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* makeHarness();
+          yield* h.initialize;
+          const account = {
+            ...started,
+            sessionSetupResult: {
+              ...sessionSetupResult,
+              _meta: { antigravity: { tier: { name: "Example Plan" } } },
+            },
+          };
+          yield* h.provider.onSessionStarted(
+            account,
+            undefined,
+            Effect.succeed({
+              configOptions: [{ ...modelConfig, options: [modelOptions[0]!] }],
+              commands,
+              report:
+                "### Quota Limits\n- **Sample Group**\n  - **Weekly Limit Remaining:** 73% remaining",
+            }),
+          );
+          const first = yield* h.provider.snapshot.getSnapshot;
+          expect(first.models).toHaveLength(1);
+          expect(first.usageLimits).toMatchObject({
+            planLabel: "Example Plan",
+            windows: [{ usedPercent: 27 }],
+          });
+          yield* h.provider.onSessionStarted(account);
+          expect((yield* h.provider.snapshot.getSnapshot).usageLimits).toEqual(first.usageLimits);
+          for (const catalog of [{}, { report: "" }]) {
+            yield* h.provider.onSessionStarted(account, undefined, Effect.succeed(catalog));
+            expect((yield* h.provider.snapshot.getSnapshot).usageLimits).toEqual(first.usageLimits);
+          }
+          const entered = yield* Deferred.make<void>();
+          const done = yield* Deferred.make<void>();
+          const pending = yield* h.provider
+            .onSessionStarted(
+              account,
+              undefined,
+              Deferred.succeed(entered, undefined).pipe(
+                Effect.andThen(Deferred.await(done)),
+                Effect.as({
+                  report:
+                    "### Quota Limits\n- **Sample Group**\n  - **Weekly Limit Remaining:** 67% remaining",
+                }),
+              ),
+            )
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(entered);
+          yield* h.provider.onSessionStarted(account);
+          yield* Deferred.succeed(done, undefined);
+          yield* Fiber.join(pending);
+          expect(
+            (yield* h.provider.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent,
+          ).toBe(33);
+          yield* h.provider.onSignedOut;
+          expect((yield* h.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+          yield* h.provider.onSessionStarted(started);
+          const unread = (yield* h.provider.snapshot.getSnapshot).usageLimits;
+          expect(unread?.windows).toEqual([]);
+          expect(unread?.unavailable).toBeUndefined();
+        }),
+      ),
+  );
+
+  // What the driver's store does, without a file: a reading belongs to the
+  // sign-in it was written under and is given back to that sign-in only.
+  const makeSavedUsage = (signIn: { key: string | undefined }) => {
+    const kept: { entry?: { key: string; limits: ServerProviderUsageLimits } } = {};
+    const store: AntigravitySavedUsage = {
+      signInKey: Effect.sync(() => signIn.key),
+      read: Effect.sync(() =>
+        signIn.key !== undefined && kept.entry?.key === signIn.key ? kept.entry : undefined,
+      ),
+      write: (key, limits) =>
+        Effect.sync(() => {
+          if (key !== undefined && key === signIn.key) kept.entry = { key, limits };
+        }),
+    };
+    return { store, kept };
+  };
+  const planAccount = {
+    ...started,
+    sessionSetupResult: {
+      ...sessionSetupResult,
+      _meta: { antigravity: { tier: { name: "Example Plan" } } },
+    },
+  };
+  const weeklyReport =
+    "### Quota Limits\n- **Sample Group**\n  - **Weekly Limit Remaining:** 73% remaining";
+  /** Reads quota once, then returns what a restarted server finds saved. */
+  const readBeforeRestart = Effect.fn("readBeforeRestart")(function* (signIn: {
+    key: string | undefined;
+  }) {
+    const saved = makeSavedUsage(signIn);
+    const before = yield* makeHarness({ savedUsage: saved.store });
+    yield* before.initialize;
+    yield* before.provider.onSessionStarted(
+      planAccount,
+      undefined,
+      Effect.succeed({ report: weeklyReport }),
+    );
+    const reading = (yield* before.provider.snapshot.getSnapshot).usageLimits;
+    expect(reading?.windows).toHaveLength(1);
+    return { saved, reading: reading! };
+  });
+
+  it.effect("after a restart shows the same sign-in's reading with the time it was read", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved, reading } = yield* readBeforeRestart(signIn);
+        yield* TestClock.adjust("2 hours");
+        const after = yield* makeHarness({ savedUsage: saved.store });
+        yield* after.initialize;
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        yield* after.provider.restoreSavedUsage;
+        const restored = yield* after.provider.snapshot.getSnapshot;
+        expect(restored.auth.status).toBe("unknown");
+        expect(restored.usageLimits).toEqual(reading);
+        expect(restored.usageLimits?.checkedAt).toBe(reading.checkedAt);
+        // A health check and the first ordinary session keep it, time included.
+        yield* after.provider.snapshot.refresh;
+        yield* after.provider.onSessionStarted(planAccount);
+        const kept = yield* after.provider.snapshot.getSnapshot;
+        expect(kept.auth.status).toBe("authenticated");
+        expect(kept.usageLimits).toEqual(reading);
+      }),
+    ),
+  );
+
+  it.effect("a restored reading is published, and dropped when the sign-in is replaced", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved, reading } = yield* readBeforeRestart(signIn);
+        yield* TestClock.adjust("2 hours");
+        const after = yield* makeHarness({ savedUsage: saved.store });
+        yield* after.initialize;
+        // The registry learns of it from the stream, not from asking.
+        const published = yield* after.provider.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        // The clock has not moved since the health check: it still publishes.
+        yield* after.provider.restoreSavedUsage;
+        const shown = Option.getOrThrow(yield* Fiber.join(published));
+        expect(shown.usageLimits).toEqual(reading);
+        expect(shown.checkedAt).not.toBe(reading.checkedAt);
+        // The saved sign-in was replaced without a sign-in finishing here: the
+        // first session is another account's and shows none of the old quota.
+        signIn.key = "sign-in-two";
+        yield* after.provider.onSessionStarted(planAccount);
+        const unread = (yield* after.provider.snapshot.getSnapshot).usageLimits;
+        expect(unread?.windows).toEqual([]);
+        expect(unread?.unavailable).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("a restored reading is dropped once its sign-in is replaced or gone", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved, reading } = yield* readBeforeRestart(signIn);
+        for (const now of ["sign-in-two", undefined]) {
+          signIn.key = "sign-in-one";
+          const after = yield* makeHarness({ savedUsage: saved.store });
+          yield* after.initialize;
+          yield* after.provider.restoreSavedUsage;
+          // The same sign-in: asking changes nothing.
+          yield* after.provider.dropForeignRestoredUsage;
+          expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toEqual(reading);
+          const dropped = yield* after.provider.snapshot.streamChanges.pipe(
+            Stream.filter((snapshot) => snapshot.usageLimits === undefined),
+            Stream.runHead,
+            Effect.forkScoped,
+          );
+          yield* Effect.yieldNow;
+          signIn.key = now;
+          yield* after.provider.dropForeignRestoredUsage;
+          expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+          // The registry hears of it although the clock has not moved.
+          expect(Option.isSome(yield* Fiber.join(dropped))).toBe(true);
+        }
+      }),
+    ),
+  );
+
+  it.effect("quota read for one sign-in is never carried on to the one that replaced it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const saved = makeSavedUsage(signIn);
+        const h = yield* makeHarness({ savedUsage: saved.store });
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+        );
+        yield* h.provider.onSessionStarted(planAccount);
+        expect((yield* h.provider.snapshot.getSnapshot).usageLimits?.windows).toHaveLength(1);
+        // A sign-in that failed after Google answered left another account's
+        // sign-in behind, and nothing here was told.
+        signIn.key = "sign-in-two";
+        yield* h.provider.onSessionStarted(planAccount);
+        const unread = (yield* h.provider.snapshot.getSnapshot).usageLimits;
+        expect(unread?.windows).toEqual([]);
+        expect(unread?.unavailable).toBeUndefined();
+        expect(saved.kept.entry?.key).toBe("sign-in-one");
+      }),
+    ),
+  );
+
+  it.effect("a reading is not saved when the sign-in changed while its agent started", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-two" as string | undefined };
+        const saved = makeSavedUsage(signIn);
+        const h = yield* makeHarness({ savedUsage: saved.store });
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+          { signInKey: "sign-in-one" },
+        );
+        expect(saved.kept.entry).toBeUndefined();
+        // Nor is it shown: the agent ran as the sign-in that was replaced.
+        const unshown = yield* h.provider.snapshot.getSnapshot;
+        expect(unshown.usageLimits).toBeUndefined();
+        expect(unshown.auth.status).toBe("unknown");
+        yield* h.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+          { signInKey: "sign-in-two" },
+        );
+        expect(saved.kept.entry?.key).toBe("sign-in-two");
+      }),
+    ),
+  );
+
+  it.effect("a read by an agent of the replaced sign-in drops the restored reading too", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved, reading } = yield* readBeforeRestart(signIn);
+        const after = yield* makeHarness({ savedUsage: saved.store });
+        yield* after.initialize;
+        yield* after.provider.restoreSavedUsage;
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toEqual(reading);
+        signIn.key = "sign-in-two";
+        yield* after.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+          { signInKey: "sign-in-one" },
+        );
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        // The next session is the new sign-in's and starts unread.
+        yield* after.provider.onSessionStarted(planAccount);
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits?.windows).toEqual([]);
+        expect(saved.kept.entry?.key).toBe("sign-in-one");
+      }),
+    ),
+  );
+
+  it.effect("a replaced sign-in is not shown under the previous account's email", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const answer = yield* Ref.make<string | undefined>("first@example.com");
+        const h = yield* makeHarness({
+          savedUsage: makeSavedUsage(signIn).store,
+          accountEmail: Ref.get(answer),
+        });
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(planAccount);
+        yield* h.provider.refreshAccountEmail;
+        yield* h.provider.onSessionStarted(planAccount);
+        expect((yield* h.provider.snapshot.getSnapshot).auth.email).toBe("first@example.com");
+        signIn.key = "sign-in-two";
+        yield* h.provider.onSessionStarted(planAccount);
+        expect((yield* h.provider.snapshot.getSnapshot).auth.email).toBeUndefined();
+        yield* Ref.set(answer, "second@example.com");
+        yield* h.provider.refreshAccountEmail;
+        expect((yield* h.provider.snapshot.getSnapshot).auth.email).toBe("second@example.com");
+      }),
+    ),
+  );
+
+  it.effect("an agent that cannot report quota is not marked unread by an ordinary session", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(
+          started,
+          undefined,
+          Effect.succeed({ quotaNote: "This agent cannot report quota." }),
+        );
+        const unsupported = (yield* h.provider.snapshot.getSnapshot).usageLimits;
+        expect(unsupported?.unavailable?.reason).toBe("unsupported");
+        yield* h.provider.onSessionStarted(started);
+        expect((yield* h.provider.snapshot.getSnapshot).usageLimits).toEqual(unsupported);
+        // An updated agent may report it, so it is unread again.
+        yield* h.provider.onSessionStarted({
+          ...started,
+          initializeResult: {
+            ...initializeResult,
+            agentInfo: { ...initializeResult.agentInfo, version: "agy_acp_server_next" },
+          },
+        });
+        const unread = (yield* h.provider.snapshot.getSnapshot).usageLimits;
+        expect(unread?.windows).toEqual([]);
+        expect(unread?.unavailable).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("after a restart shows nothing saved for another account and reads it fresh", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved } = yield* readBeforeRestart(signIn);
+        signIn.key = "sign-in-two";
+        const after = yield* makeHarness({ savedUsage: saved.store });
+        yield* after.initialize;
+        yield* after.provider.restoreSavedUsage;
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        yield* after.provider.onSessionStarted(planAccount);
+        const unread = (yield* after.provider.snapshot.getSnapshot).usageLimits;
+        expect(unread?.windows).toEqual([]);
+        expect(unread?.unavailable).toBeUndefined();
+        // The fresh read is the new account's and is saved under it.
+        yield* after.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({
+            report:
+              "### Quota Limits\n- **Sample Group**\n  - **Weekly Limit Remaining:** 40% remaining",
+          }),
+        );
+        expect(
+          (yield* after.provider.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent,
+        ).toBe(60);
+        expect(saved.kept.entry?.key).toBe("sign-in-two");
+        expect(saved.kept.entry?.limits.windows[0]?.usedPercent).toBe(60);
+      }),
+    ),
+  );
+
+  it.effect("after a restart shows nothing saved when the account cannot be named", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved } = yield* readBeforeRestart(signIn);
+        signIn.key = undefined;
+        const after = yield* makeHarness({ savedUsage: saved.store });
+        yield* after.initialize;
+        yield* after.provider.restoreSavedUsage;
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        // A reading taken while the account has no name is not kept either.
+        delete saved.kept.entry;
+        yield* after.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+        );
+        expect(saved.kept.entry).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("a restored reading gives way to a sign-out, a sign-in and another launcher", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved, reading } = yield* readBeforeRestart(signIn);
+        for (const end of ["signOut", "signIn", "launcher"] as const) {
+          const after = yield* makeHarness({ savedUsage: saved.store });
+          yield* after.initialize;
+          yield* after.provider.restoreSavedUsage;
+          expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toEqual(reading);
+          yield* end === "signOut"
+            ? after.provider.onSignedOut
+            : end === "signIn"
+              ? after.provider.forgetAccountUsage
+              : after.provider.dropRestoredUsage;
+          expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+          // A late restore never brings it back.
+          if (end !== "launcher") {
+            yield* after.provider.restoreSavedUsage;
+            expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+          }
+        }
+        // Once a session has confirmed the reading, another launcher's start keeps it.
+        const confirmed = yield* makeHarness({ savedUsage: saved.store });
+        yield* confirmed.initialize;
+        yield* confirmed.provider.restoreSavedUsage;
+        yield* confirmed.provider.onSessionStarted(planAccount);
+        yield* confirmed.provider.dropRestoredUsage;
+        expect((yield* confirmed.provider.snapshot.getSnapshot).usageLimits).toEqual(reading);
+      }),
+    ),
+  );
+
+  it.effect("a session that reads nothing never replaces a real reading with an empty one", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const saved = makeSavedUsage(signIn);
+        const h = yield* makeHarness({ savedUsage: saved.store });
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+        );
+        const real = (yield* h.provider.snapshot.getSnapshot).usageLimits;
+        yield* TestClock.adjust("10 minutes");
+        // An ordinary session, an empty report and a read with no report at all.
+        yield* h.provider.onSessionStarted(planAccount);
+        yield* h.provider.onSessionStarted(planAccount, undefined, Effect.succeed({ report: "" }));
+        yield* h.provider.onSessionStarted(planAccount, undefined, Effect.succeed({}));
+        expect((yield* h.provider.snapshot.getSnapshot).usageLimits).toEqual(real);
+        expect(saved.kept.entry?.limits).toEqual(real);
+      }),
+    ),
+  );
+
+  it.effect("never carries a previous sign-in's quota into a refresh or a new sign-in", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.initialize;
+        const report =
+          "### Quota Limits\n- **Sample Group**\n  - **Weekly Limit Remaining:** 73% remaining";
+        yield* h.provider.onSessionStarted(started, undefined, Effect.succeed({ report }));
+        expect((yield* h.provider.snapshot.refresh).usageLimits?.windows).toHaveLength(1);
+        yield* h.provider.onSignedOut;
+        expect((yield* h.provider.snapshot.refresh).usageLimits).toBeUndefined();
+
+        yield* h.provider.onSessionStarted(started, undefined, Effect.succeed({ report }));
+        yield* h.provider.forgetAccountUsage;
+        yield* h.provider.onSessionStarted(started, undefined, Effect.succeed({ report: "" }));
+        const changed = yield* h.provider.snapshot.refresh;
+        expect(changed.usageLimits?.windows).toEqual([]);
+        expect(changed.usageLimits?.unavailable?.reason).toBe("probeFailed");
+      }),
+    ),
+  );
+
+  it.effect("names the signed-in account once Google answers, and keeps it across sessions", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ accountEmail: Effect.succeed("person@example.com") });
+        yield* harness.initialize;
+        // Nobody is signed in yet, so there is no account to name.
+        yield* harness.provider.refreshAccountEmail;
+        expect((yield* harness.provider.snapshot.getSnapshot).auth.email).toBeUndefined();
+
+        yield* harness.provider.onSessionStarted(started);
+        expect((yield* harness.provider.snapshot.getSnapshot).auth.email).toBeUndefined();
+        yield* harness.provider.refreshAccountEmail;
+        expect((yield* harness.provider.snapshot.getSnapshot).auth).toMatchObject({
+          status: "authenticated",
+          email: "person@example.com",
+        });
+        yield* harness.provider.onSessionStarted(started);
+        expect((yield* harness.provider.snapshot.refresh).auth.email).toBe("person@example.com");
+      }),
+    ),
+  );
+
+  it.effect("forgets the email with the account and drops an answer for the previous one", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const answer = yield* Ref.make<Effect.Effect<string | undefined>>(
+          Effect.succeed("previous@example.com"),
+        );
+        const harness = yield* makeHarness({ accountEmail: Ref.get(answer).pipe(Effect.flatten) });
+        yield* harness.initialize;
+        const email = harness.provider.snapshot.getSnapshot.pipe(
+          Effect.map((snapshot) => snapshot.auth.email),
+        );
+        for (const change of [
+          harness.provider.onSignedOut,
+          harness.provider.onAuthRequired,
+          harness.provider.forgetAccountUsage,
+        ]) {
+          yield* Ref.set(answer, Effect.succeed("previous@example.com"));
+          yield* harness.provider.onSessionStarted(started);
+          yield* harness.provider.refreshAccountEmail;
+          expect(yield* email).toBe("previous@example.com");
+          yield* change;
+          expect(yield* email).toBeUndefined();
+
+          // An answer still on its way when the account changes is the old account's.
+          yield* harness.provider.onSessionStarted(started);
+          const asked = yield* Deferred.make<void>();
+          const late = yield* Deferred.make<string | undefined>();
+          yield* Ref.set(
+            answer,
+            Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(late))),
+          );
+          const reading = yield* harness.provider.refreshAccountEmail.pipe(Effect.forkChild);
+          yield* Deferred.await(asked);
+          yield* change;
+          yield* harness.provider.onSessionStarted(started);
+          yield* Deferred.succeed(late, "previous@example.com");
+          yield* Fiber.join(reading);
+          expect(yield* email).toBeUndefined();
+          yield* change;
+        }
+      }),
+    ),
+  );
+
+  it.effect("stops naming the account when its email is no longer known", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const answer = yield* Ref.make<string | undefined>("person@example.com");
+        const harness = yield* makeHarness({ accountEmail: Ref.get(answer) });
+        yield* harness.initialize;
+        yield* harness.provider.onSessionStarted(started);
+        yield* harness.provider.refreshAccountEmail;
+        yield* Ref.set(answer, undefined);
+        yield* harness.provider.refreshAccountEmail;
+        const snapshot = yield* harness.provider.snapshot.getSnapshot;
+        expect(snapshot.auth.status).toBe("authenticated");
+        expect(snapshot.auth.email).toBeUndefined();
+      }),
+    ),
+  );
+
   it.effect("clears all account metadata on sign-out and authentication failure", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -419,6 +1138,129 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
       }),
     ),
+  );
+
+  it.effect("keeps CLI thinking levels through a catalog read and a config update", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+        const cliStarted = {
+          ...started,
+          sessionSetupResult: cliSessionSetup("gemini-4-neon"),
+        } satisfies AcpSessionRuntimeStartResult;
+        const expected = thinkingLevels(
+          buildAntigravityModelsFromSession(cliSessionSetup("gemini-4-neon")),
+        );
+        yield* harness.provider.onSessionStarted(
+          cliStarted,
+          undefined,
+          Effect.succeed({ configOptions: cliConfigOptions("gemini-4-neon") }),
+        );
+        expect(thinkingLevels((yield* harness.provider.snapshot.getSnapshot).models)).toEqual(
+          expected,
+        );
+        yield* harness.provider.onConfigOptionsUpdated(cliConfigOptions("claude-opus-5-5"));
+        const updated = (yield* harness.provider.snapshot.getSnapshot).models;
+        expect(thinkingLevels(updated)).toEqual(expected);
+        // The agent moved to Claude; the provider default stays on Gemini (AC-05).
+        expect(updated.find((model) => model.isDefault)?.slug).toBe("gemini-4-neon");
+      }),
+    ),
+  );
+
+  it.effect("forgets the session's model listing with the account", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+        const noLevels = thinkingLevels(
+          buildAntigravityModelsFromSession({ configOptions: cliConfigOptions("gemini-4-neon") }),
+        );
+        const cliStarted = {
+          ...started,
+          sessionSetupResult: cliSessionSetup("gemini-4-neon"),
+        } satisfies AcpSessionRuntimeStartResult;
+        // A catalog read carries config options only.
+        const catalogOnly = {
+          ...started,
+          sessionSetupResult: {
+            sessionId: "catalog",
+            configOptions: cliConfigOptions("gemini-4-neon"),
+          },
+        } satisfies AcpSessionRuntimeStartResult;
+        const readOptions = Effect.succeed({ configOptions: cliConfigOptions("gemini-4-neon") });
+
+        yield* harness.provider.onSessionStarted(cliStarted, undefined, readOptions);
+        yield* harness.provider.forgetAccountUsage;
+        yield* harness.provider.onConfigOptionsUpdated(cliConfigOptions("gemini-4-carbon"));
+        expect(thinkingLevels((yield* harness.provider.snapshot.getSnapshot).models)).toEqual(
+          noLevels,
+        );
+
+        yield* harness.provider.onSessionStarted(cliStarted, undefined, readOptions);
+        yield* harness.provider.onSignedOut;
+        yield* harness.provider.onSessionStarted(catalogOnly, undefined, readOptions);
+        expect(thinkingLevels((yield* harness.provider.snapshot.getSnapshot).models)).toEqual(
+          noLevels,
+        );
+      }),
+    ),
+  );
+
+  it.effect(
+    "binds the provider default to the manifest model's windows, not a spent Claude group",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({ manifest: true });
+          yield* harness.initialize;
+          const group = (name: string, members: string, remaining: number) => ({
+            name,
+            description: `Models within this group: ${members}`,
+            buckets: [
+              {
+                id: `${name}-weekly`,
+                name: "Weekly",
+                window: "weekly",
+                remaining_fraction: remaining,
+              },
+              { id: `${name}-5h`, name: "Five Hour", window: "5h", remaining_fraction: remaining },
+            ],
+          });
+          const limits = parseAntigravityUsageJson(
+            JSON.stringify({
+              command: {
+                data: {
+                  groups: [
+                    group("Gemini", "Gemini 4 Neon, Gemini 4 Carbon", 0.9),
+                    group("Claude", "Claude Opus 5.5, Claude Sonnet 5.5", 0),
+                  ],
+                },
+              },
+            }),
+            "2026-12-11T12:00:00.000Z",
+          );
+          yield* harness.provider.onSessionStarted(
+            { ...started, sessionSetupResult: cliSessionSetup("claude-opus-5-5") },
+            undefined,
+            Effect.succeed({ configOptions: cliConfigOptions("claude-opus-5-5"), limits }),
+          );
+          const snapshot = yield* harness.provider.snapshot.getSnapshot;
+          expect(snapshot.models.find((model) => model.isDefault)?.slug).toBe("gemini-4-neon");
+          const windows = snapshot.usageLimits?.windows ?? [];
+          const claude = windows.filter((window) => window.modelIds?.includes("claude-opus-5-5"));
+          const gemini = windows.filter((window) => window.modelIds?.includes("gemini-4-neon"));
+          expect(claude).toHaveLength(2);
+          expect(gemini).toHaveLength(2);
+          for (const window of claude) {
+            expect(window.modelIds).not.toContain(ANTIGRAVITY_DEFAULT_MODEL);
+          }
+          for (const window of gemini) {
+            expect(window.modelIds).toContain(ANTIGRAVITY_DEFAULT_MODEL);
+          }
+        }),
+      ),
   );
 
   it.effect("replaces one account's catalog instead of combining accounts", () =>

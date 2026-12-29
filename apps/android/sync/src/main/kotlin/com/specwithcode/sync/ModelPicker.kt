@@ -146,6 +146,9 @@ object ModelPicker {
     /** A pick put at the front of the recent list, which keeps a few more than it shows. */
     fun remembering(id: String, recentIds: List<String>): List<String> = (listOf(id) + recentIds.filter { it != id }).take(RECENT_LIMIT * 2)
 
+    /** A choice put at the front of a chat's remembered picks. All are kept: a queued model may be any of them when the machine stops listing it. */
+    fun remembering(choice: ModelChoice, picks: List<ModelChoice>): List<ModelChoice> = listOf(choice) + picks.filter { it.id != choice.id }
+
     // Unlisted models
 
     /** A model the machine no longer lists that the picker still has to show. */
@@ -170,7 +173,9 @@ object ModelPicker {
     ): List<Unlisted> {
         fun listed(selection: ModelSelection) = choices.any { it.matches(selection) }
         fun row(role: Unlisted.Role, selection: ModelSelection, isPicked: Boolean): Unlisted {
-            remembered.firstOrNull { it.matches(selection) }?.let { return Unlisted(role, it.name, it.provider, it.brand, isPicked) }
+            // The very model first: a variant of it ("[1m]") matches too.
+            val exact = remembered.firstOrNull { it.instanceId == selection.instanceId && it.slug == selection.model }
+            (exact ?: remembered.firstOrNull { it.matches(selection) })?.let { return Unlisted(role, it.name, it.provider, it.brand, isPicked) }
             val read = ThreadIdentity.from(selection, emptyList())
             return Unlisted(role, read.model, read.provider, read.providerBrand, isPicked)
         }
@@ -260,6 +265,13 @@ object ModelPicker {
     private fun matches(word: String, entry: Entry): Boolean {
         if (entry.haystacks.any { it.contains(word) }) return true
         if (entry.providerWords.any { it.startsWith(word) }) return true
+        // A label as written ("(Work)", "R&D") is split into the words the label was.
+        val parts = nameWords(word)
+        if (parts != listOf(word)) {
+            // A closing bracket ends the word: "(Work)" is not the start of "Workshop".
+            val isOpen = word.lastOrNull()?.isLetterOrDigit() ?: false
+            if (hasRun(parts, entry.providerWords, lastIsPrefix = isOpen)) return true
+        }
         if (word.length < 3) return false
         for ((vendor, families) in vendorFamilies) {
             if (vendor.startsWith(word) && families.any { it in entry.words }) return true
@@ -270,9 +282,20 @@ object ModelPicker {
         return false
     }
 
+    /** Whether [parts] are neighbours in [words], the last one perhaps half typed. */
+    private fun hasRun(parts: List<String>, words: List<String>, lastIsPrefix: Boolean): Boolean {
+        val last = parts.lastOrNull() ?: return false
+        if (words.size < parts.size) return false
+        return (0..(words.size - parts.size)).any { start ->
+            words.subList(start, start + parts.size - 1) == parts.dropLast(1) &&
+                (if (lastIsPrefix) words[start + parts.size - 1].startsWith(last) else words[start + parts.size - 1] == last)
+        }
+    }
+
     /** What a query finds, the picked model's provider first among equals. An empty query finds nothing. */
     fun search(query: String, choices: List<ModelChoice>, selectedId: String? = null): SearchResult {
-        val tokens = query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        // A bracket or dash on its own says nothing.
+        val tokens = query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() && nameWords(it).isNotEmpty() }
         if (tokens.isEmpty()) return SearchResult(emptyList(), false, emptyList(), emptyList())
         val all = entries(choices)
         val words = mutableListOf<String>()
@@ -307,7 +330,8 @@ object ModelPicker {
             var near = true
             for (word in words) {
                 if (matches(word, entry)) continue
-                val distance = closestWordDistance(word, entry.words + entry.providerWords)
+                val parts = nameWords(word)
+                val distance = closestWordDistance(if (parts.size == 1) parts[0] else word, entry.words + entry.providerWords)
                 if (distance == null) {
                     near = false
                     break

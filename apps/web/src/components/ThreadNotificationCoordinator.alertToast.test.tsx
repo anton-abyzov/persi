@@ -22,6 +22,8 @@ const state = vi.hoisted(() => ({
   settled: false,
   deleted: false,
   present: true,
+  extraThreads: [] as unknown[],
+  blocker: null as string | null,
 
   active: { environmentId: "env-1", threadId: "other-thread" },
   focused: true,
@@ -120,6 +122,7 @@ function mockThreadShell() {
           : null,
     latestVisibleMessage: null,
     latestUserMessageAt: null,
+    reportedBlocker: state.blocker,
     hasActionableProposedPlan: state.plan,
     heldQueuedCount: state.held,
     pendingBackgroundTasks: state.background,
@@ -147,10 +150,13 @@ function mockThreadShell() {
 }
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => ({
-    status: state.live ? "live" : "disconnected",
-    snapshot: Option.some({ threads: state.present ? [mockThreadShell()] : [] }),
-  }),
+  useAtomValue: (_atom: unknown, read: (shell: unknown) => unknown) =>
+    read({
+      status: state.live ? "live" : "disconnected",
+      snapshot: Option.some({
+        threads: state.present ? [...state.extraThreads, mockThreadShell()] : [],
+      }),
+    }),
 }));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => state.navigate,
@@ -163,6 +169,7 @@ vi.mock("@tanstack/react-router", () => ({
     }),
 }));
 vi.mock("./settings/useSettingsProjectGroups", () => ({
+  readSettingsProjectGroups: () => state.groups,
   useSettingsProjectGroups: () => state.groups,
 }));
 vi.mock("../state/entities", () => ({
@@ -170,6 +177,7 @@ vi.mock("../state/entities", () => ({
     {
       environmentId: "env-1",
       id: "project-1",
+      title: "Persi",
       workspaceSettings: state.level === undefined ? undefined : { notifications: state.level },
     },
   ],
@@ -208,6 +216,8 @@ vi.mock("../state/environments", () => ({
   useEnvironmentIds: () => state.environmentIds,
   usePrimaryEnvironmentId: () => state.primary,
   useUnreachableEnvironmentIds: () => new Set<string>(),
+  useEnvironments: () => ({ environments: [] }),
+  useMachinePlaces: () => [],
   useEnvironment: () =>
     state.environmentLabel === undefined ? null : { label: state.environmentLabel },
 }));
@@ -239,6 +249,7 @@ vi.mock("./ui/toast", () => ({
 import { __resetNotificationOwnerForTests } from "../threadNotifications";
 import { setNotificationsConnected } from "../notificationConnection";
 import { __resetNotificationHistoryForTests } from "../notificationHistory";
+import { setOpenSubagentPeek } from "../studio/subagentPeekStore";
 import { ThreadNotificationCoordinator } from "./ThreadNotificationCoordinator";
 
 let renderer: ReactTestRenderer | undefined;
@@ -280,6 +291,8 @@ beforeEach(() => {
     settled: false,
     deleted: false,
     present: true,
+    extraThreads: [],
+    blocker: null,
     active: { environmentId: "env-1", threadId: "other-thread" },
     focused: true,
     visible: "visible",
@@ -308,6 +321,7 @@ beforeEach(() => {
     environmentLabel: undefined,
     ownerMachineId: undefined,
   });
+  setOpenSubagentPeek(null);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("window", new EventTarget());
   setNotificationsConnected(true);
@@ -358,11 +372,14 @@ describe("needs-you toasts stay until answered or opened (1552)", () => {
     expect(state.close).not.toHaveBeenCalled();
   });
 
-  it("closes the card once the question is answered", async () => {
+  it.each([
+    ["the question is answered", { input: false }],
+    ["another machine runs the thread", { executionState: "fenced" }],
+  ])("closes the card once %s", async (_name, change) => {
     await render();
     state.input = true;
     await render();
-    state.input = false;
+    Object.assign(state, change);
     await render();
     expect(state.close).toHaveBeenCalledWith("toast-1");
   });
@@ -377,11 +394,178 @@ describe("needs-you toasts stay until answered or opened (1552)", () => {
     expect(state.close).toHaveBeenCalledWith("toast-1");
   });
 
+  it("closes a nested subagent approval toast when its host thread opens", async () => {
+    state.subagent = true;
+    state.creationSource = "mcp";
+    const host = {
+      ...mockThreadShell(),
+      id: "parent",
+      lineage: { rootThreadId: "parent", parentThreadId: null, relationshipToParent: null },
+      pendingRuntimeRequest: null,
+      status: "running",
+    };
+    state.extraThreads = [host];
+    await render();
+    // A new thread takes the place where the host stood.
+    state.extraThreads = [{ ...host, id: "newer" }, host];
+    state.approval = true;
+    await render();
+    expect(state.add).toHaveBeenCalledTimes(1);
+    expect(state.close).not.toHaveBeenCalled();
+    state.active = { environmentId: "env-1", threadId: "parent" };
+    await render();
+    expect(state.close).toHaveBeenCalledWith("toast-1");
+  });
+
   it("keeps the usual 10 s for a finished thread", async () => {
     state.inApp = true;
     await render();
     await complete();
     expect(state.add).toHaveBeenCalledTimes(1);
     expect(state.add.mock.calls[0]?.[0]).not.toHaveProperty("timeout");
+  });
+});
+
+describe("an input-needed card says which thread asks what (1772)", () => {
+  const relay = "Should [CPU check](studio://thread/t2) stop the **helper** process?";
+
+  beforeEach(() => {
+    state.inputAlerts = true;
+    state.idle = true;
+  });
+
+  const description = () => {
+    const shown = state.add.mock.calls.at(-1)?.[0] as { description: unknown } | undefined;
+    return JSON.stringify(shown?.description);
+  };
+
+  it("names the project and quotes the report's open Blockers", async () => {
+    await render();
+    state.blocker = relay;
+    await render();
+    expect(state.add).toHaveBeenCalledTimes(1);
+    expect(description()).toContain("Persi · Fix the login form");
+    expect(description()).toContain("Should CPU check stop the helper process?");
+  });
+
+  it("leaves the project out while its page is on screen", async () => {
+    state.active = { projectKey: "persi" } as never;
+    state.groups = [
+      { projectKey: "persi", memberProjects: [{ environmentId: "env-1", id: "project-1" }] },
+    ];
+    await render();
+    state.blocker = relay;
+    await render();
+    expect(description()).toContain('"Fix the login form"');
+    expect(description()).not.toContain("Persi ·");
+  });
+
+  it("closes the card once the next report says Blockers: none", async () => {
+    await render();
+    state.blocker = relay;
+    await render();
+    expect(state.close).not.toHaveBeenCalled();
+    state.blocker = null;
+    await render();
+    expect(state.close).toHaveBeenCalledWith("toast-1");
+  });
+});
+
+// 1936: a toast says where it comes from and stays off the subagent on screen.
+describe("toasts for a subagent and other threads (1936)", () => {
+  const description = () => {
+    const shown = state.add.mock.calls.at(-1)?.[0] as { description: unknown } | undefined;
+    return JSON.stringify(shown?.description);
+  };
+
+  const host = (overrides: Record<string, unknown> = {}) => ({
+    ...mockThreadShell(),
+    id: "parent",
+    title: "Ship the release",
+    lineage: { rootThreadId: "parent", parentThreadId: null, relationshipToParent: null },
+    pendingRuntimeRequest: null,
+    status: "running",
+    ...overrides,
+  });
+
+  beforeEach(() => {
+    state.inApp = false;
+    state.inputAlerts = true;
+    state.subagent = true;
+    state.creationSource = "mcp";
+  });
+
+  it("raises no toast for a subagent whose peek is open", async () => {
+    state.extraThreads = [host()];
+    state.active = { environmentId: "env-1", threadId: "parent" };
+    await act(() =>
+      setOpenSubagentPeek({
+        environmentId: "env-1",
+        hostThreadId: "parent",
+        subagentThreadId: "thread-1",
+      }),
+    );
+    await render();
+    state.approval = true;
+    await render();
+    expect(state.add).not.toHaveBeenCalled();
+  });
+
+  it("names a subagent's host while the host is on screen", async () => {
+    state.extraThreads = [host()];
+    state.active = { environmentId: "env-1", threadId: "parent" };
+    await render();
+    state.approval = true;
+    await render();
+    expect(state.add).toHaveBeenCalledTimes(1);
+    expect(description()).toContain("Subagent of Ship the release: Fix the login form");
+  });
+
+  it("withdraws the subagent's toast when its peek opens", async () => {
+    state.extraThreads = [host()];
+    state.active = { environmentId: "env-1", threadId: "parent" };
+    await render();
+    state.approval = true;
+    await render();
+    expect(state.add).toHaveBeenCalledTimes(1);
+    expect(state.close).not.toHaveBeenCalled();
+    await act(() =>
+      setOpenSubagentPeek({
+        environmentId: "env-1",
+        hostThreadId: "parent",
+        subagentThreadId: "thread-1",
+      }),
+    );
+    await render();
+    expect(state.close).toHaveBeenCalledWith("toast-1");
+  });
+
+  it("marks a toast from a thread that is not on screen", async () => {
+    state.subagent = false;
+    state.creationSource = "web";
+    await render();
+    state.input = true;
+    await render();
+    expect(state.add).toHaveBeenCalledTimes(1);
+    expect(description()).toContain("Another thread: Persi · Fix the login form");
+  });
+
+  it("keeps the parent's toast when its subagent asks for access", async () => {
+    let next = 0;
+    state.add.mockImplementation(() => `toast-${++next}`);
+    state.extraThreads = [
+      host({
+        pendingRuntimeRequest: {
+          id: "request-parent",
+          kind: "user_input",
+          createdAt: DateTime.makeUnsafe(state.requestTime),
+        },
+      }),
+    ];
+    await render();
+    state.approval = true;
+    await render();
+    expect(state.add).toHaveBeenCalledTimes(2);
+    expect(state.close).not.toHaveBeenCalled();
   });
 });

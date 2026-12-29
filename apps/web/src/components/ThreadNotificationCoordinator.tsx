@@ -1,16 +1,24 @@
-import { observeNotificationEpisode } from "../notificationEpisodes";
+import {
+  endNotificationEpisodesBatch,
+  hasTrackedNotificationEpisodes,
+  observeNotificationEpisode,
+} from "../notificationEpisodes";
 import {
   attentionLeadThreadId,
   attentionOwnerMachine,
   observeProjectThread,
+  reportsToParentAgent,
   subagentQuestionWait,
 } from "@specweave-studio/client-runtime/state/projectAttention";
 import {
   classifyProjectActions,
   projectActionIsCurrent,
+  runtimeRequestFamilyId,
   type ProjectAction,
 } from "@specweave-studio/shared/projectAttention";
 import { presentThreadShell, threadRunHealth } from "@specweave-studio/client-runtime/state/models";
+import { liveShellThreads } from "@specweave-studio/client-runtime/state/shell";
+import { replacedPlaces } from "@specweave-studio/client-runtime/state/thread-answers";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isProviderNativeSubagentThread,
@@ -19,7 +27,6 @@ import {
   type ThreadId,
   type ProjectId,
 } from "@specweave-studio/contracts";
-import * as Option from "effect/Option";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -28,6 +35,7 @@ import {
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { useNavigate } from "@tanstack/react-router";
 import { useOpenChat } from "../hooks/useOpenChat";
 import { getClientSettings, useClientSettings } from "../hooks/useSettings";
 import {
@@ -52,16 +60,36 @@ import {
   setNotificationBadge,
   unlockNotificationAudio,
 } from "../threadNotifications";
-import { useActiveNotificationThread } from "../hooks/useActiveNotificationThread";
+import {
+  useActiveNotificationThread,
+  useOnScreenProjects,
+} from "../hooks/useActiveNotificationThread";
+import {
+  alertQuestion,
+  alertSourceLabel,
+  alertSourceRelation,
+  alertThreadLabel,
+  alertThreadName,
+} from "./threadAlertText";
+import { isPeekedSubagent, useSubagentPeekStore } from "../studio/subagentPeekStore";
+import { isProjectCoordinatorThread } from "../studio/projectCoordinatorThreads";
+import { subagentHostThread } from "../studio/threadSubagents";
 import { resolveThreadAlertStatus } from "./Sidebar.logic";
 import { notificationsConnected, useNotificationsConnected } from "../notificationConnection";
 import { deliverNotificationOnce } from "../notificationHistory";
+import { projectAlertsAllowedHere } from "../notificationProjectScope";
+import { usePublishLocalProjectMembership } from "../hooks/useNotificationProjectScope";
 import {
   decideNotificationDelivery,
   isNotificationTarget,
   ownerMachineReachable,
   readNotificationTarget,
 } from "../notificationTarget";
+import { heldAlertBadges, OWNER_HOLD_RECHECK_MS, readOwnerHold } from "../notificationOwnerHold";
+import {
+  recordNotificationDelivery,
+  type NotificationDeliveryOutcome,
+} from "../notificationDeliveryRecord";
 import {
   backgroundActivityClientId,
   interactedRecentlyHere,
@@ -73,6 +101,7 @@ import { CoordinatorStepNotifications } from "./CoordinatorStepNotifications";
 import { isAccessWait } from "../studio/accessWait";
 import { paneWords } from "../studio/assistantTerms";
 import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAssistant";
+import { projectDisplayTitle } from "@specweave-studio/contracts";
 import { currentRemoteWorkerLaunchers } from "../studio/remoteWorkerLaunchers";
 import { useMachineIdentities } from "../studio/machineIdentity";
 import { ActionMachineName, actionMachineAt, onMachineText } from "../studio/actionMachine";
@@ -125,8 +154,46 @@ function questionGoesToLeadIn(
   );
 }
 
+/**
+ * The top-level host thread that owns a nested subagent's alert slot, or the
+ * thread itself when it is already a host thread or its ancestor chain is not
+ * loaded. Grouping alerts by host thread prevents duplicate toasts/OS alerts
+ * across a host and its nested subagents.
+ */
+function resolveAlertHostThreadId(
+  environmentId: EnvironmentId,
+  rawThread: OrchestrationV2ThreadShell,
+  threadById: (id: string) => OrchestrationV2ThreadShell | undefined,
+  coordinatorThreadId: string | null,
+): ThreadId {
+  // What the walk reads, not the whole shell: each minute it runs for every nested thread.
+  const inLineage = (raw: OrchestrationV2ThreadShell) => ({
+    id: raw.id,
+    environmentId,
+    lineage: raw.lineage,
+    source: raw,
+  });
+  const thread = inLineage(rawThread);
+  if (!reportsToParentAgent(thread, coordinatorThreadId)) return thread.id;
+  const coordinators = new Set(coordinatorThreadId ? [coordinatorThreadId] : []);
+  const host = subagentHostThread(
+    thread,
+    (id) => {
+      const candidate = threadById(id);
+      if (!candidate || candidate.archivedAt !== null || candidate.deletedAt != null) {
+        return undefined;
+      }
+      return inLineage(candidate);
+    },
+    coordinators,
+  );
+  return host?.id ?? thread.id;
+}
+
 export function ThreadNotificationCoordinator() {
   const environmentIds = useEnvironmentIds();
+  // "Projects on this machine" (1701): which projects may interrupt this device.
+  usePublishLocalProjectMembership();
   const connected = useNotificationsConnected();
   const mode = useClientSettings((settings) => settings.notificationMode);
   const inAppNotificationsEnabled = useClientSettings(
@@ -137,6 +204,7 @@ export function ThreadNotificationCoordinator() {
   );
   // A project workspace's thread opens in that project's right panel.
   const openChat = useOpenChat();
+  const navigate = useNavigate();
   const pending = useRef(new Map<string, ShownNotification>());
   const onNotification = useCallback<OnNotification>((tag, shown, posted = true) => {
     const previous = pending.current.get(tag);
@@ -184,13 +252,17 @@ export function ThreadNotificationCoordinator() {
     () =>
       window.desktopBridge?.onThreadNotificationOpen?.(({ environmentId, threadId, projectId }) => {
         if (environmentId === "notification-test" && threadId === "notification-test") return;
+        if (environmentId === "chrome-peer-settings" && threadId === "chrome-peer-settings") {
+          void navigate({ to: "/settings/chrome" });
+          return;
+        }
         void openChat({
           environmentId: environmentId as EnvironmentId,
           threadId: threadId as ThreadId,
           ...(projectId ? { projectId: projectId as ProjectId } : {}),
         });
       }),
-    [openChat],
+    [navigate, openChat],
   );
 
   const systemAlerts = connected && (hasDesktopNotifications(mode) || inputNeededAlertsEnabled);
@@ -243,12 +315,28 @@ export function ThreadNotificationCoordinator() {
 }
 
 interface NotificationState {
+  readonly observedMinute: number;
   readonly raw: OrchestrationV2ThreadShell;
+  readonly alertTag: string;
   readonly attention: string | null;
   readonly actions: readonly { action: ProjectAction; deliveryKey: string | null }[];
   readonly completion: number | null;
   /** The run that went quiet for longer than its work explains, once per run. */
   readonly stalled: string | null;
+  /** Its run is open, so it can go quiet with time alone. */
+  readonly atWork: boolean;
+  /** The project's coordinator when the thread was judged. */
+  readonly coordinatorThreadId: string | null;
+}
+
+/** What one pass over a machine's threads leaves for the next; threads by their place. */
+interface AlertPass {
+  readonly threads: readonly OrchestrationV2ThreadShell[];
+  readonly minute: number;
+  /** Threads with something to raise or a question whose lead may settle it. */
+  readonly raising: ReadonlySet<number>;
+  /** Where each thread stands, once one was looked up. */
+  readonly places: ReadonlyMap<string, number> | undefined;
 }
 
 function EnvironmentNotifications({
@@ -263,7 +351,8 @@ function EnvironmentNotifications({
   alertToasts: AlertToastRegistry;
 }) {
   const connected = useNotificationsConnected();
-  const shell = useAtomValue(environmentShell.stateValueAtom(environmentId));
+  // Not the whole shell state, which is new whenever any thread or the cursor moves.
+  const threads = useAtomValue(environmentShell.stateValueAtom(environmentId), liveShellThreads);
   // Who this app is, for the serving machine's choice of notification device.
   const ownEnvironmentId = usePrimaryEnvironmentId();
   const knownEnvironmentIds = useEnvironmentIds();
@@ -280,10 +369,6 @@ function EnvironmentNotifications({
   useLayoutEffect(() => {
     identityOfRef.current = { identityOf, environmentLabel };
   }, [identityOf, environmentLabel]);
-  // The shell reducer keeps the thread list and unchanged thread objects
-  // stable, so this only rescans when a thread actually changed.
-  const threads =
-    shell.status === "live" && Option.isSome(shell.snapshot) ? shell.snapshot.value.threads : null;
   const mode = useClientSettings((settings) => settings.notificationMode);
   const inAppNotificationsEnabled = useClientSettings(
     (settings) => settings.inAppNotificationsEnabled,
@@ -295,10 +380,12 @@ function EnvironmentNotifications({
   // when it is delivered, so a change in the project menu applies at once.
   const projects = useProjects();
   const levels = useRef(new Map<ProjectId, ProjectNotificationLevel>());
-  // Percy's threads are topics, so its alerts say topic.
+  // Persi's threads are topics, so its alerts say topic.
   const assistantIds = useRef(new Set<ProjectId>());
   // A coordinator under a custom id still has workers that ask the person.
   const coordinatorIds = useRef(new Map<ProjectId, string>());
+  // Alerts name a project, and a coordinator, by its current display name.
+  const projectTitles = useRef(new Map<ProjectId, string>());
   useLayoutEffect(() => {
     const here = projects.filter((project) => project.environmentId === environmentId);
     coordinatorIds.current = new Map(
@@ -314,16 +401,26 @@ function EnvironmentNotifications({
     assistantIds.current = new Set(
       here.filter((project) => isPersonalAssistantProject(project)).map((project) => project.id),
     );
+    projectTitles.current = new Map(
+      here.map((project) => [project.id, projectDisplayTitle(project)]),
+    );
   }, [projects, environmentId]);
   const latest = useRef({ threads, mode, inAppNotificationsEnabled, inputNeededAlertsEnabled });
   useLayoutEffect(() => {
     latest.current = { threads, mode, inAppNotificationsEnabled, inputNeededAlertsEnabled };
   }, [threads, mode, inAppNotificationsEnabled, inputNeededAlertsEnabled]);
   const mounted = useRef(true);
+  // Alerts held back while their owner machine is in use, each with its one
+  // re-check (1436 AC-12). In memory, never in the delivery history, so a
+  // reload decides again instead of losing the alert.
+  const holds = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   useEffect(() => {
     mounted.current = true;
+    const pendingHolds = holds.current;
     return () => {
       mounted.current = false;
+      for (const timer of pendingHolds.values()) clearTimeout(timer);
+      pendingHolds.clear();
     };
   }, []);
   const openChat = useOpenChat();
@@ -334,12 +431,41 @@ function EnvironmentNotifications({
   useLayoutEffect(() => {
     latestActiveThread.current = activeThread;
   }, [activeThread]);
-  // The person is looking at the thread now, so its question needs no card.
-  useEffect(() => {
-    if (activeEnvironmentId === environmentId && activeThreadId)
-      alertToasts.withdraw(`${environmentId}:${activeThreadId}`);
-  }, [activeEnvironmentId, activeThreadId, alertToasts, environmentId]);
+  const onScreenProjects = useOnScreenProjects();
+  const latestOnScreenProjects = useRef(onScreenProjects);
+  useLayoutEffect(() => {
+    latestOnScreenProjects.current = onScreenProjects;
+  }, [onScreenProjects]);
+  // A subagent open in its host's peek is on screen too. Its toast shares the
+  // host's tag, so only its own requests' toasts are withdrawn.
+  const openPeek = useSubagentPeekStore((store) => store.peek);
+  const latestPeek = useRef(openPeek);
+  useLayoutEffect(() => {
+    latestPeek.current = openPeek;
+  }, [openPeek]);
+  const peekedSubagentId =
+    openPeek?.environmentId === environmentId ? openPeek.subagentThreadId : null;
   const previous = useRef(new Map<ThreadId, NotificationState>());
+  const lastPass = useRef<AlertPass | null>(null);
+  // The person is looking at the thread (or its host) now, so its question needs no card.
+  // A host's pane lists its waiting subagents, so their toasts close with it.
+  useEffect(() => {
+    if (activeEnvironmentId !== environmentId || !activeThreadId) return;
+    const directTag = `${environmentId}:${activeThreadId}`;
+    alertToasts.withdraw(directTag);
+    const cachedTag = previous.current.get(activeThreadId as ThreadId)?.alertTag;
+    if (cachedTag && cachedTag !== directTag) {
+      alertToasts.withdraw(cachedTag);
+    }
+  }, [activeEnvironmentId, activeThreadId, alertToasts, environmentId]);
+  // Opening a subagent's peek withdraws its own requests' toasts.
+  useEffect(() => {
+    const peeked = peekedSubagentId ? previous.current.get(peekedSubagentId as ThreadId) : null;
+    if (!peeked) return;
+    for (const { deliveryKey } of peeked.actions) {
+      if (deliveryKey !== null) alertToasts.withdraw(peeked.alertTag, deliveryKey);
+    }
+  }, [alertToasts, peekedSubagentId]);
   const previousConnection = useRef(connected);
   const nativeRefusals = useRef(new Map<string, number>());
   // Stalls come from time passing, not from a thread changing.
@@ -355,6 +481,7 @@ function EnvironmentNotifications({
   useEffect(() => {
     if (previousConnection.current !== connected) {
       previous.current.clear();
+      lastPass.current = null;
       nativeRefusals.current.clear();
       previousConnection.current = connected;
     }
@@ -363,11 +490,56 @@ function EnvironmentNotifications({
       // Keep the baseline during a disconnect so missed transitions are observed on reconnect.
       return;
     }
+    // An update replaces the threads it changed where they stand. Then only those are looked
+    // at and the ones with something to raise. Every thread is on a new minute and when one
+    // came, went or moved.
+    const last = lastPass.current;
+    const replaced =
+      last === null || last.minute !== nowMinute ? null : replacedPlaces(last.threads, threads);
+    const kept = replaced === null ? null : last;
+    const due =
+      replaced === null || kept === null
+        ? null
+        : [...new Set([...replaced, ...kept.raising])].toSorted((left, right) => left - right);
+    const raising = new Set(kept?.raising);
+    /** The threads looked at in this pass that can still raise something. */
     const next = new Map<ThreadId, NotificationState>();
-    const threadById = new Map<string, (typeof threads)[number]>(
-      threads.map((rawThread) => [rawThread.id, rawThread]),
-    );
-    for (const rawThread of threads) {
+    const keep = (place: number, state: NotificationState) => {
+      next.set(state.raw.id, state);
+      if (state.actions.length > 0 || state.raw.pendingRuntimeRequest !== null) raising.add(place);
+    };
+    // Made when a changed thread asks for another one: most updates look nobody up.
+    let places = kept?.places;
+    const threadById = (id: string) =>
+      threads[(places ??= new Map(threads.map(({ id }, place) => [id, place]))).get(id) ?? -1];
+    const trackBaselineAbsence = hasTrackedNotificationEpisodes();
+    const endedEpisodes: Array<{ readonly scope: string; readonly revision: string }> = [];
+    for (const place of due ?? threads.keys()) {
+      const rawThread = threads[place]!;
+      raising.delete(place);
+      const prior = previous.current.get(rawThread.id);
+      const coordinatorThreadId = coordinatorIds.current.get(rawThread.projectId) ?? null;
+      const alertHost = () =>
+        resolveAlertHostThreadId(environmentId, rawThread, threadById, coordinatorThreadId);
+      // Navigation may retry a request suppressed while its thread was on screen.
+      // Quiet, unchanged shells have no actions to retry. Recheck on the minute
+      // for stalls, and always reconsider a question when its lead may have changed.
+      if (
+        prior?.raw === rawThread &&
+        prior.actions.length === 0 &&
+        rawThread.pendingRuntimeRequest === null
+      ) {
+        if (prior.observedMinute === nowMinute) {
+          keep(place, prior);
+          continue;
+        }
+        // At rest nothing changes with the minute but the host it would alert under.
+        if (!prior.atWork && prior.coordinatorThreadId === coordinatorThreadId) {
+          const alertTag = `${environmentId}:${alertHost()}`;
+          keep(place, { ...prior, observedMinute: nowMinute, alertTag });
+          continue;
+        }
+      }
       // A provider's own subagents are part of their parent's turn. A worker a
       // coordinator delegated is its own thread: its status and this alert
       // tell the user it finished, not the coordinator.
@@ -375,19 +547,17 @@ function EnvironmentNotifications({
       // A handed-off copy raises nothing: the running copy alerts once. Left out
       // of the next state, its earlier entries are withdrawn below.
       if (isStaleExecutionCopy(rawThread, environmentId)) continue;
-      const prior = previous.current.get(rawThread.id);
       const thread = presentThreadShell(environmentId, rawThread);
+      const isNestedSubagent = reportsToParentAgent(thread, coordinatorThreadId);
+      const hostThreadId = alertHost();
+      const alertTag = `${environmentId}:${hostThreadId}`;
       let status = resolveThreadAlertStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       const observation = observeProjectThread(
         thread,
         "live",
-        questionGoesToLeadIn(
-          environmentId,
-          thread,
-          (id) => threadById.get(id),
-          coordinatorIds.current.get(thread.projectId) ?? null,
-        ),
+        questionGoesToLeadIn(environmentId, thread, threadById, coordinatorThreadId),
+        coordinatorThreadId,
       );
       // A limit stop already alerts through the run's own "Usage limit reached"
       // notice below, so its attention item raises no second one.
@@ -395,19 +565,21 @@ function EnvironmentNotifications({
         (action) => action.reason !== "limit",
       );
       // Baseline absence must end persisted episodes too, including after every client restarted.
-      for (const reason of ["plan", "held"] as const) {
-        if (
-          (!prior || prior.raw !== rawThread) &&
-          !observedActions.some((action) => action.reason === reason)
-        ) {
-          const scope = JSON.stringify([
-            environmentId,
-            thread.projectId,
-            thread.id,
-            observation.generation,
-            reason,
-          ]);
-          void observeNotificationEpisode(scope, false, observation.revision, false);
+      if (trackBaselineAbsence) {
+        for (const reason of ["plan", "held"] as const) {
+          if (
+            (!prior || prior.raw !== rawThread) &&
+            !observedActions.some((action) => action.reason === reason)
+          ) {
+            const scope = JSON.stringify([
+              environmentId,
+              thread.projectId,
+              thread.id,
+              observation.generation,
+              reason,
+            ]);
+            endedEpisodes.push({ scope, revision: observation.revision });
+          }
         }
       }
       const episodeIds = new Map<string, Promise<string | null>>();
@@ -434,34 +606,47 @@ function EnvironmentNotifications({
         );
         return { action, deliveryKey: existing ? existing.deliveryKey : prior ? scope : null };
       });
+      // Nested subagents report operational status, completions, and stalls to their parent agent.
       const attention =
-        status === "failed" || status === "limited"
+        !isNestedSubagent && (status === "failed" || status === "limited")
           ? `${thread.latestRun?.runId ?? ""}:${status}`
           : null;
       const completedAt = Date.parse(thread.latestRun?.completedAt ?? "");
       // Commands left running (a dev server) read as ready; subagents and monitors wait.
       const completion =
+        !isNestedSubagent &&
         status === "ready" &&
         thread.latestRun?.status === "completed" &&
         Number.isFinite(completedAt)
           ? completedAt
           : (prior?.completion ?? null);
       const health = threadRunHealth(thread, nowMs);
-      const stalled =
-        health?.state === "stalled"
+      const stalled = !isNestedSubagent
+        ? health?.state === "stalled"
           ? (thread.latestRun?.runId ?? thread.id)
           : prior?.stalled === (thread.latestRun?.runId ?? thread.id)
             ? prior.stalled
-            : null;
-      next.set(thread.id, { raw: rawThread, attention, actions, completion, stalled });
-      if (prior?.attention && prior.attention !== attention)
-        onWithdraw(`${environmentId}:${thread.id}`, null);
+            : null
+        : null;
+      keep(place, {
+        raw: rawThread,
+        observedMinute: nowMinute,
+        alertTag,
+        attention,
+        actions,
+        completion,
+        stalled,
+        atWork: health !== null,
+        coordinatorThreadId,
+      });
+      if (prior?.attention && prior.attention !== attention) onWithdraw(prior.alertTag, null);
+      const priorAlertTag = prior?.alertTag ?? alertTag;
       for (const previousAction of prior?.actions ?? []) {
         if (
           previousAction.deliveryKey !== null &&
           !actions.some((candidate) => candidate.deliveryKey === previousAction.deliveryKey)
         )
-          onWithdraw(`${environmentId}:${thread.id}`, previousAction.deliveryKey);
+          onWithdraw(priorAlertTag, previousAction.deliveryKey);
         if (
           (previousAction.action.reason === "plan" || previousAction.action.reason === "held") &&
           !actions.some(
@@ -477,7 +662,7 @@ function EnvironmentNotifications({
             previousAction.action.generation,
             previousAction.action.reason,
           ]);
-          void observeNotificationEpisode(scope, false, thread.updatedAt, false);
+          endedEpisodes.push({ scope, revision: thread.updatedAt });
         }
       }
       if (thread.archivedAt !== null || thread.deletedAt != null) continue;
@@ -510,13 +695,15 @@ function EnvironmentNotifications({
       // The project's notification level: a request (kind "action") reaches the
       // person at every level but "none"; news from a delegated worker only at "all".
       const allowedByLevel = (kind: (typeof candidates)[number]["kind"]) =>
-        projectAlertAllowed(
-          levels.current.get(thread.projectId) ?? projectNotificationLevel(null),
-          {
-            delegated: isDelegatedThread(rawThread),
-            needsYou: kind === "action",
-          },
-        );
+        isNestedSubagent && kind !== "action"
+          ? false
+          : projectAlertAllowed(
+              levels.current.get(thread.projectId) ?? projectNotificationLevel(null),
+              {
+                delegated: isDelegatedThread(rawThread),
+                needsYou: kind === "action",
+              },
+            );
       for (const { kind, action, identity, soundChanged } of candidates) {
         if (!allowedByLevel(kind)) continue;
         const dispatch = async () => {
@@ -524,16 +711,29 @@ function EnvironmentNotifications({
             ? await episodeIds.get(String(identity))
             : identity;
           if (deliveryIdentity == null) return;
+          const dedupeIdentity =
+            kind === "action" &&
+            action !== undefined &&
+            action.requestId !== undefined &&
+            (action.reason === "input" ||
+              action.reason === "approval" ||
+              action.reason === "signin")
+              ? `${action.reason}:${runtimeRequestFamilyId(action.requestId)}`
+              : deliveryIdentity;
           const eventKey = JSON.stringify([
             environmentId,
             thread.projectId,
-            thread.id,
+            hostThreadId,
             kind,
-            deliveryIdentity,
+            dedupeIdentity,
           ]);
-          await deliverNotificationOnce(eventKey, async () => {
+          // Held back already: its re-check decides.
+          if (holds.current.has(eventKey)) return;
+          const recheckAt = Date.now() + OWNER_HOLD_RECHECK_MS;
+          const deliver = async (phase: "first" | "recheck"): Promise<boolean> => {
             // Web Locks may wait behind a native delivery. Never send using stale preferences or requests.
             if (!mounted.current || !isNotificationOwner()) return false;
+            if (phase === "first" && holds.current.has(eventKey)) return false;
             const { mode, inAppNotificationsEnabled, inputNeededAlertsEnabled } = latest.current;
             // The thread as it is now, or null once the alert no longer applies.
             // Checked again after the target read: the person may answer meanwhile.
@@ -545,6 +745,8 @@ function EnvironmentNotifications({
                 !currentRaw ||
                 currentRaw.archivedAt !== null ||
                 currentRaw.deletedAt != null ||
+                (phase === "recheck" && currentRaw.latestRunId !== rawThread.latestRunId) ||
+                isProviderNativeSubagentThread(currentRaw) ||
                 isStaleExecutionCopy(currentRaw, environmentId)
               )
                 return null;
@@ -561,6 +763,13 @@ function EnvironmentNotifications({
               )
                 return null;
               // The lead may have taken the question over since it was seen.
+              const currentCoordinatorThreadId =
+                coordinatorIds.current.get(currentThread.projectId) ?? null;
+              if (
+                kind !== "action" &&
+                reportsToParentAgent(currentThread, currentCoordinatorThreadId)
+              )
+                return null;
               if (
                 action &&
                 !projectActionIsCurrent(
@@ -572,8 +781,9 @@ function EnvironmentNotifications({
                       environmentId,
                       currentThread,
                       (id) => latest.current.threads?.find((candidate) => candidate.id === id),
-                      coordinatorIds.current.get(currentThread.projectId) ?? null,
+                      currentCoordinatorThreadId,
                     ),
+                    currentCoordinatorThreadId,
                   ),
                 )
               )
@@ -611,6 +821,57 @@ function EnvironmentNotifications({
                       id === environmentId ? identityOfRef.current.environmentLabel : undefined,
                   });
             const onActionMachine = (text: string) => onMachineText(text, actionMachine?.name);
+            // Which thread asks, by its current name, with its project when the
+            // person is looking at another one, and what it asks (1772).
+            const projectTitle =
+              thread.projectId == null
+                ? null
+                : (projectTitles.current.get(thread.projectId) ?? null);
+            const threadName = alertThreadName({
+              isCoordinator:
+                thread.projectId != null &&
+                isProjectCoordinatorThread(thread.id, {
+                  projectId: thread.projectId,
+                  coordinatorThreadId: coordinatorIds.current.get(thread.projectId) ?? null,
+                }),
+              title: thread.title,
+              projectTitle,
+            });
+            const onScreen = latestOnScreenProjects.current;
+            const activeNow = latestActiveThread.current;
+            const projectOnScreen =
+              onScreen !== null
+                ? onScreen.has(`${environmentId}:${thread.projectId}`)
+                : activeNow?.environmentId === environmentId &&
+                  latest.current.threads?.find((candidate) => candidate.id === activeNow.threadId)
+                    ?.projectId === thread.projectId;
+            // In the app it also says whose it is, against the thread on screen (1936).
+            const threadLabel = alertSourceLabel({
+              threadLabel: alertThreadLabel({ threadName, projectTitle, projectOnScreen }),
+              relation: alertSourceRelation({
+                environmentId,
+                threadId: thread.id,
+                hostThreadId,
+                active: activeNow,
+                peek: latestPeek.current,
+              }),
+              hostTitle:
+                latest.current.threads?.find((candidate) => candidate.id === hostThreadId)?.title ??
+                null,
+            });
+            // Only a question or a report's decision is quoted: a plan, a sign-in or
+            // an approval says what it needs in the title.
+            const question =
+              action?.reason === "input" || action?.reason === "message"
+                ? alertQuestion(currentRaw)
+                : null;
+            // The system notification posts while the window is not in front,
+            // so whatever it shows is not on screen: it always names the project.
+            const systemLabel = alertThreadLabel({
+              threadName,
+              projectTitle,
+              projectOnScreen: false,
+            });
             const baseTitle = say(
               kind === "stalled"
                 ? "No activity in thread"
@@ -644,6 +905,106 @@ function EnvironmentNotifications({
             // A thread stopped until the user answers or approves.
             const needsUser = action !== undefined && inputNeededAlertsEnabled;
             const focusedNow = () => document.visibilityState === "visible" && document.hasFocus();
+            // A remote worker's owner is the coordinator machine that launched
+            // it, as the sidebar and Overview last published it. Before their
+            // first reading, or when no such view is mounted, the map is empty
+            // and the owner is the thread's own machine, as before.
+            const ownerMachineNow = () =>
+              attentionOwnerMachine(
+                { environmentId, id: currentRaw.id, ownerMachineId: currentRaw.ownerMachineId },
+                currentRemoteWorkerLaunchers(),
+              );
+            const ownerReachableNow = (id: string) =>
+              ownerMachineReachable(
+                id,
+                presence.current.knownEnvironmentIds,
+                presence.current.unreachableEnvironmentIds,
+              );
+            // Another machine's alert waits while a person is at its owner
+            // machine, which shows it (1436 D-07). This machine's own alerts
+            // never wait, and nothing is read for them.
+            const holdOwner = ownerMachineNow();
+            const hold = await readOwnerHold({
+              ownEnvironmentId: presence.current.ownEnvironmentId,
+              ownerMachineId: holdOwner,
+              ownerReachable: ownerReachableNow(holdOwner),
+              recheck: phase === "recheck",
+            });
+            if (!mounted.current || !isNotificationOwner() || stillCurrent() === null) return false;
+            // Reuse a serving owner's answer for both the decision and the trace.
+            let targetRead = holdOwner === environmentId ? hold.ownerRead : undefined;
+            let ownerInUse = hold.ownerInUse;
+            const record = (outcome: NotificationDeliveryOutcome, why: string) =>
+              recordNotificationDelivery({
+                machine: presence.current.ownEnvironmentId,
+                servingMachine: environmentId,
+                threadId: thread.id,
+                kind: action ? `action:${action.reason}` : kind,
+                focused: focusedNow(),
+                openThread:
+                  latestActiveThread.current?.environmentId === environmentId &&
+                  latestActiveThread.current?.threadId === thread.id,
+                ownerMachine: holdOwner,
+                targetClientId:
+                  targetRead?.status === "known" ? (targetRead.target?.clientId ?? null) : null,
+                targetReason:
+                  targetRead?.status === "known" ? (targetRead.target?.reason ?? null) : null,
+                ownerInUse,
+                holdWhy: hold.why,
+                phase,
+                outcome,
+                why,
+              });
+            if (hold.hold) {
+              // Held back, an unfocused app still badges what it counts, as
+              // its sidebar does: only the popup and the sound wait.
+              let badged = false;
+              if (
+                phase === "first" &&
+                !focusedNow() &&
+                notificationsConnected() &&
+                (hasDesktopNotifications(latest.current.mode) || needsUser)
+              ) {
+                const read = targetRead ?? (await readNotificationTarget(environmentId));
+                if (!mounted.current || !isNotificationOwner() || stillCurrent() === null)
+                  return false;
+                targetRead = read;
+                badged = heldAlertBadges({
+                  read,
+                  ownClientId: backgroundActivityClientId(),
+                  ownEnvironmentId: presence.current.ownEnvironmentId,
+                  ownerMachineId: holdOwner,
+                  ownerReachable: ownerReachableNow(holdOwner),
+                });
+                if (badged)
+                  onNotification(alertTag, {
+                    environmentId,
+                    actionKey: action ? String(identity) : null,
+                    close: () => undefined,
+                  });
+              }
+              record(
+                "held-back",
+                phase === "recheck"
+                  ? "owner-still-in-use"
+                  : badged
+                    ? "owner-in-use-badged"
+                    : "owner-in-use",
+              );
+              if (phase === "recheck") return true;
+              holds.current.set(
+                eventKey,
+                setTimeout(
+                  () => {
+                    holds.current.delete(eventKey);
+                    if (!mounted.current) return;
+                    void deliverNotificationOnce(eventKey, () => deliver("recheck"));
+                  },
+                  Math.max(0, recheckAt - Date.now()),
+                ),
+              );
+              return false;
+            }
             let inApp = focusedNow();
             // A focused window toasts as before: the toast makes no noise and is
             // seen only by someone in front of it. Its sound is another matter. An
@@ -653,43 +1014,57 @@ function EnvironmentNotifications({
             // use never asks, and with no answer the sound plays, as before.
             let soundElsewhere = false;
             if (inApp && hasNotificationSound(mode) && soundChanged && !interactedRecentlyHere()) {
-              const read = await readNotificationTarget(environmentId);
+              const read =
+                targetRead ??
+                (await readNotificationTarget(environmentId, Date.now(), phase === "recheck"));
               if (!mounted.current || !isNotificationOwner() || stillCurrent() === null)
                 return false;
+              targetRead = read;
+              if (holdOwner === environmentId) ownerInUse = read.ownerInUse ?? null;
               soundElsewhere = isNotificationTarget(read, backgroundActivityClientId()) === false;
+              // On the owner machine with a person at it, every other app holds
+              // back (1436 AC-11), so the sound is this app's to play. Its own
+              // server says so, which for a remote worker is not the serving one.
+              if (soundElsewhere && presence.current.ownEnvironmentId === holdOwner) {
+                const ownerRead =
+                  holdOwner === environmentId
+                    ? read
+                    : await readNotificationTarget(holdOwner as EnvironmentId);
+                if (!mounted.current || !isNotificationOwner() || stillCurrent() === null)
+                  return false;
+                ownerInUse = ownerRead.ownerInUse ?? null;
+                if (ownerRead.ownerInUse === true) soundElsewhere = false;
+              }
               // The window may have lost focus while the server answered.
               inApp = focusedNow();
             }
             // Out of focus, the serving machine says which one app pops up and plays
             // the sound; the owner machine's app badges, the rest stay quiet.
             if (!inApp) {
-              const { ownEnvironmentId, knownEnvironmentIds, unreachableEnvironmentIds } =
-                presence.current;
-              // A remote worker's owner is the coordinator machine that launched
-              // it, as the sidebar and Overview last published it. Before their
-              // first reading, or when no such view is mounted, the map is empty
-              // and the owner is the thread's own machine, as before.
+              const read =
+                targetRead ??
+                (await readNotificationTarget(environmentId, Date.now(), phase === "recheck"));
+              targetRead = read;
+              const { ownEnvironmentId } = presence.current;
               // Read after the target, so a map published meanwhile counts.
-              const read = await readNotificationTarget(environmentId);
-              const ownerMachineId = attentionOwnerMachine(
-                {
-                  environmentId,
-                  id: currentRaw.id,
-                  ownerMachineId: currentRaw.ownerMachineId,
-                },
-                currentRemoteWorkerLaunchers(),
-              );
+              const ownerMachineId = ownerMachineNow();
+              // On the owner machine, its own server says whether a person is
+              // here (1436 AC-02); for a remote worker that is not the serving one.
+              const ownerRead =
+                ownEnvironmentId === null || ownEnvironmentId !== ownerMachineId
+                  ? undefined
+                  : ownerMachineId === environmentId
+                    ? read
+                    : await readNotificationTarget(ownerMachineId as EnvironmentId);
+              if (ownerRead !== undefined) ownerInUse = ownerRead.ownerInUse ?? null;
               const delivery = decideNotificationDelivery({
                 read,
                 ownClientId: backgroundActivityClientId(),
                 ownEnvironmentId,
                 servingEnvironmentId: environmentId,
                 ownerMachineId,
-                ownerReachable: ownerMachineReachable(
-                  ownerMachineId,
-                  knownEnvironmentIds,
-                  unreachableEnvironmentIds,
-                ),
+                ownerReachable: ownerReachableNow(ownerMachineId),
+                ownerRead,
               });
               if (!mounted.current || !isNotificationOwner() || stillCurrent() === null)
                 return false;
@@ -698,15 +1073,24 @@ function EnvironmentNotifications({
                   delivery === "badge" &&
                   notificationsConnected() &&
                   (hasDesktopNotifications(latest.current.mode) || needsUser)
-                )
-                  onNotification(`${environmentId}:${thread.id}`, {
+                ) {
+                  onNotification(alertTag, {
                     environmentId,
                     actionKey: action ? String(identity) : null,
                     close: () => undefined,
                   });
+                  record("badge", "not-target");
+                } else record("none", "not-target");
                 // Handled here: another app shows it, so it is never retried.
                 return true;
               }
+            }
+            // This device takes alerts only from projects on this machine (1701): read after
+            // every wait, so a change made meanwhile counts. The badge above keeps its rules.
+            // Handled, never retried: a quiet question asks the serving machine only once.
+            if (!projectAlertsAllowedHere(environmentId, thread.projectId)) {
+              record("none", "project-scope");
+              return true;
             }
             if (hasNotificationSound(mode) && soundChanged && !soundElsewhere) {
               void playNotificationSound(kind === "completion" ? "completion" : "input", () =>
@@ -719,7 +1103,8 @@ function EnvironmentNotifications({
               (inAppNotificationsEnabled || needsUser) &&
               inApp &&
               (latestActiveThread.current?.environmentId !== environmentId ||
-                latestActiveThread.current?.threadId !== thread.id)
+                latestActiveThread.current?.threadId !== thread.id) &&
+              !isPeekedSubagent(latestPeek.current, environmentId, thread.id)
             ) {
               const toastId = toastManager.add({
                 type:
@@ -729,12 +1114,22 @@ function EnvironmentNotifications({
                       ? "error"
                       : "warning",
                 title: toastTitle,
-                description: thread.title,
+                description:
+                  question === null ? (
+                    threadLabel
+                  ) : (
+                    <>
+                      <span className="block">{threadLabel}</span>
+                      <span className="block text-muted-foreground">{question}</span>
+                    </>
+                  ),
                 // A question stays on screen until it is answered, opened or
                 // dismissed: the thread is blocked until then (1552).
                 ...(kind === "action" ? { timeout: 0 } : {}),
                 data: {
                   hideCopyButton: true,
+                  // A toast for another machine wears its colour (1436 AC-08).
+                  ...(actionMachine ? { machineColor: actionMachine.color } : {}),
                   leadingIcon:
                     kind === "stalled" ? (
                       <CircleAlertIcon aria-hidden className="size-4 text-warning-foreground" />
@@ -764,24 +1159,36 @@ function EnvironmentNotifications({
                 },
               });
               if (kind === "action")
-                alertToasts.remember(`${environmentId}:${thread.id}`, String(identity), toastId);
+                alertToasts.remember(alertTag, String(identity), toastId, String(dedupeIdentity));
+              record("toast", phase === "recheck" ? "owner-idle-now" : "focused");
               return true;
             }
             if (
               !notificationsConnected() ||
               (!hasDesktopNotifications(mode) && !needsUser) ||
               inApp
-            )
+            ) {
+              record(
+                "none",
+                inApp
+                  ? latestActiveThread.current?.environmentId === environmentId &&
+                    latestActiveThread.current?.threadId === thread.id
+                    ? "open-thread"
+                    : "in-app-off"
+                  : !notificationsConnected()
+                    ? "notifications-not-connected"
+                    : "system-off",
+              );
               return false;
-            const tag = `${environmentId}:${thread.id}`;
+            }
+            const tag = alertTag;
             // Like other macOS apps: the thread's name on top, what happened below.
-            const threadName = thread.title.trim();
             const systemTitle =
-              threadName.length === 0
+              systemLabel.length === 0
                 ? title
-                : threadName.length > SYSTEM_TITLE_MAX_LENGTH
-                  ? `${threadName.slice(0, SYSTEM_TITLE_MAX_LENGTH - 1).replace(/[\uD800-\uDBFF]$/, "")}…`
-                  : threadName;
+                : systemLabel.length > SYSTEM_TITLE_MAX_LENGTH
+                  ? `${systemLabel.slice(0, SYSTEM_TITLE_MAX_LENGTH - 1).replace(/[\uD800-\uDBFF]$/, "")}…`
+                  : systemLabel;
             const systemBody = onActionMachine(
               kind === "stalled" && health !== null
                 ? `No activity for ${Math.floor(health.idleMs / 60_000)} min. Stop or continue it.`
@@ -799,7 +1206,7 @@ function EnvironmentNotifications({
                             ? "Usage limit reached"
                             : status === "failed"
                               ? "Stopped with an error"
-                              : "Waiting for your answer",
+                              : (question ?? "Waiting for your answer"),
             );
             const bridge = window.desktopBridge;
             if (bridge?.showThreadNotification) {
@@ -808,7 +1215,10 @@ function EnvironmentNotifications({
               for (const [key, until] of nativeRefusals.current) {
                 if (until <= now) nativeRefusals.current.delete(key);
               }
-              if (nativeRefusals.current.has(eventKey)) return false;
+              if (nativeRefusals.current.has(eventKey)) {
+                record("none", "os-refused-recently");
+                return false;
+              }
               // The desktop shell posts a native notification and, on click, brings
               // the app forward and opens the thread through onThreadNotificationOpen.
               const shown: ShownNotification = {
@@ -830,18 +1240,22 @@ function EnvironmentNotifications({
                       nativeRefusals.current.set(eventKey, Date.now() + 30_000);
                       onNotification(tag, shown, false);
                     }
+                    record(posted ? "system" : "none", posted ? "posted" : "os-refused");
                     if (!notificationsConnected()) shown.close();
                     return posted;
                   },
                   () => {
                     nativeRefusals.current.set(eventKey, Date.now() + 30_000);
                     onNotification(tag, shown, false);
+                    record("none", "os-failed");
                     return false;
                   },
                 );
             }
-            if (typeof Notification === "undefined" || Notification.permission !== "granted")
+            if (typeof Notification === "undefined" || Notification.permission !== "granted") {
+              record("none", "no-permission");
               return false;
+            }
             try {
               const notification = new Notification(systemTitle, {
                 body: systemBody,
@@ -858,19 +1272,39 @@ function EnvironmentNotifications({
                 window.focus();
                 void openChat({ environmentId, threadId: thread.id, projectId: thread.projectId });
               });
+              record("system", "posted");
               return true;
             } catch {
+              record("none", "os-failed");
               return false;
             }
-          });
+          };
+          await deliverNotificationOnce(eventKey, () => deliver("first"));
         };
         void dispatch();
       }
     }
-    for (const id of previous.current.keys()) {
-      if (!next.has(id)) onWithdraw(`${environmentId}:${id}`);
+    if (endedEpisodes.length > 0) {
+      void endNotificationEpisodesBatch(endedEpisodes);
     }
-    previous.current = next;
+    const known = previous.current;
+    for (const id of due === null ? [...known.keys()] : due.map((place) => threads[place]!.id)) {
+      const priorState = known.get(id);
+      if (priorState === undefined || next.has(id)) continue;
+      known.delete(id);
+      if (priorState.alertTag === `${environmentId}:${id}`) {
+        onWithdraw(priorState.alertTag);
+      } else {
+        for (const previousAction of priorState.actions) {
+          if (previousAction.deliveryKey !== null) {
+            onWithdraw(priorState.alertTag, previousAction.deliveryKey);
+          }
+        }
+      }
+    }
+    if (due === null) previous.current = next;
+    else for (const [id, state] of next) known.set(id, state);
+    lastPass.current = { threads, minute: nowMinute, raising, places };
     // From here on this window knows what is new, so the desktop shell may
     // pick it to raise alerts. Until then a window that is ready keeps them.
     isNotificationOwner();
@@ -887,6 +1321,7 @@ function EnvironmentNotifications({
     onNotification,
     onWithdraw,
     openChat,
+    peekedSubagentId,
     threads,
   ]);
 

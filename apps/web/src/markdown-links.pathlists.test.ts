@@ -52,8 +52,8 @@ describe("threadFileFolders", () => {
   it("lists folders outside the workspace, the latest message first", () => {
     const folders = threadFileFolders(
       [
-        "Assets are in `~/Downloads/specwithcode-browser-cws/`.",
-        `Saved \`/tmp/shots/a.png\` and \`${CWD}/src/app.ts\`.`,
+        { text: "Assets are in `~/Downloads/specwithcode-browser-cws/`." },
+        { text: `Saved \`/tmp/shots/a.png\` and \`${CWD}/src/app.ts\`.` },
       ],
       CWD,
     );

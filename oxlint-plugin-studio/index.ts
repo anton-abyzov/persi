@@ -10,9 +10,21 @@ import noNativeTitleTooltip from "./rules/no-native-title-tooltip.ts";
 import noRawMcpRegistration from "./rules/no-raw-mcp-registration.ts";
 import noTestInLoop from "./rules/no-test-in-loop.ts";
 import noRpcPermissionBypass from "./rules/no-rpc-permission-bypass.ts";
+import noPollingLoopInTests from "./rules/no-polling-loop-in-tests.ts";
+import noRealTimeWaitInTests from "./rules/no-real-time-wait-in-tests.ts";
+import noTestTimeoutOrRetry from "./rules/no-test-timeout-or-retry.ts";
+import noUnreasonedSkip from "./rules/no-unreasoned-skip.ts";
+import noWallClockInTests from "./rules/no-wall-clock-in-tests.ts";
 import noUnscopedHas from "./rules/no-unscoped-has.ts";
 import preferCatchTags from "./rules/prefer-catch-tags.ts";
 import requireSuppressionReason from "./rules/require-suppression-reason.ts";
+import guardRefusesUnknown from "./rules/guard-refuses-unknown.ts";
+import maskAccountInUi from "./rules/mask-account-in-ui.ts";
+import noBareWindowsSystemTool from "./rules/no-bare-windows-system-tool.ts";
+import noPosixOnlyPathTest from "./rules/no-posix-only-path-test.ts";
+import openUntrustedFileSafely from "./rules/open-untrusted-file-safely.ts";
+import redactUrlLogin from "./rules/redact-url-login.ts";
+import requireSettledMachineLists from "./rules/require-settled-machine-lists.ts";
 
 export default definePlugin({
   meta: {
@@ -29,8 +41,20 @@ export default definePlugin({
     "no-raw-mcp-registration": noRawMcpRegistration,
     "no-test-in-loop": noTestInLoop,
     "no-rpc-permission-bypass": noRpcPermissionBypass,
+    "no-polling-loop-in-tests": noPollingLoopInTests,
+    "no-real-time-wait-in-tests": noRealTimeWaitInTests,
+    "no-test-timeout-or-retry": noTestTimeoutOrRetry,
+    "no-unreasoned-skip": noUnreasonedSkip,
+    "no-wall-clock-in-tests": noWallClockInTests,
     "no-unscoped-has": noUnscopedHas,
     "prefer-catch-tags": preferCatchTags,
     "require-suppression-reason": requireSuppressionReason,
+    "guard-refuses-unknown": guardRefusesUnknown,
+    "mask-account-in-ui": maskAccountInUi,
+    "no-bare-windows-system-tool": noBareWindowsSystemTool,
+    "no-posix-only-path-test": noPosixOnlyPathTest,
+    "open-untrusted-file-safely": openUntrustedFileSafely,
+    "redact-url-login": redactUrlLogin,
+    "require-settled-machine-lists": requireSettledMachineLists,
   },
 });

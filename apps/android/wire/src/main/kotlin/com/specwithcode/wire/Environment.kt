@@ -117,6 +117,9 @@ data class EnvironmentCapabilities(val values: Map<String, JsonElement> = emptyM
     /** The server applies `projectSettingsOverrideChanges` key by key; older servers ignore it. */
     val projectSettingsOverrideChanges: Boolean get() = has("projectSettingsOverrideChanges")
     val maxUploadBytes: Int? get() = values["fileAttachments"]["maxUploadBytes"].intValue
+
+    /** The server reads `CoordinatorSendInput.spoken`; send it only when this is true. */
+    val spokenCoordinatorSend: Boolean get() = has("spokenCoordinatorSend")
 }
 
 object EnvironmentCapabilitiesSerializer : ElementSerializer<EnvironmentCapabilities>("EnvironmentCapabilities") {
@@ -234,6 +237,11 @@ data class ServerProviderModel(
     val isCustom: Boolean? = null,
     /** The options the model takes, such as effort, Ultracode or fast mode, from `capabilities.optionDescriptors`. */
     val optionDescriptors: List<ProviderOptionDescriptor> = emptyList(),
+    /**
+     * False when the model cannot call tools, so it cannot coordinate. Absent means allowed,
+     * matching the server's coordinator check.
+     */
+    val toolCalls: Boolean? = null,
 )
 
 object ServerProviderModelSerializer : ObjectSerializer<ServerProviderModel>("ServerProviderModel") {
@@ -252,6 +260,7 @@ object ServerProviderModelSerializer : ObjectSerializer<ServerProviderModel>("Se
                     null
                 }
             } ?: emptyList(),
+            toolCalls = lenient("toolCalls"),
         )
     }
 
@@ -261,6 +270,7 @@ object ServerProviderModelSerializer : ObjectSerializer<ServerProviderModel>("Se
         put("aliases", value.aliases)
         put("badge", value.badge)
         put("isCustom", value.isCustom)
+        put("toolCalls", value.toolCalls)
         if (value.optionDescriptors.isNotEmpty()) {
             members["capabilities"] = JsonWriter(json).apply {
                 put("optionDescriptors", value.optionDescriptors, ListSerializer(ProviderOptionDescriptorSerializer))

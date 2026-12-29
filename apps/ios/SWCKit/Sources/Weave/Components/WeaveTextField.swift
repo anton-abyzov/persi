@@ -112,10 +112,9 @@ public struct WeaveTextEditor: View {
 }
 
 extension Text {
-  /// Placeholder text in the control color: quieter than muted text, still
-  /// readable (at least 3:1 on the panel and on glass).
+  /// Use the secondary text color for prompts, including at small text sizes.
   public static func weavePlaceholder(_ text: String) -> Text {
-    Text(text).foregroundStyle(Color.weave.control)
+    Text(text).foregroundStyle(Color.weave.muted)
   }
 }
 

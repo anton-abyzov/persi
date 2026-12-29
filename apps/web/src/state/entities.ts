@@ -1,30 +1,38 @@
 import { useAtomValue } from "@effect/atom-react";
+import { threadKey } from "@specweave-studio/client-runtime/state/entities";
 import type {
   EnvironmentProject,
   EnvironmentThread,
   EnvironmentThreadShell,
 } from "@specweave-studio/client-runtime/state/shell";
+import type { ServerConfigFacts } from "@specweave-studio/client-runtime/state/presentation";
 import {
   EMPTY_THREAD_HISTORY_META,
   type EnvironmentThreadStatus,
   type ThreadHistoryMeta,
+  type ThreadLineageShell,
   type ThreadLinkTarget,
 } from "@specweave-studio/client-runtime/state/threads";
 import type { ScopedProjectRef, ScopedThreadRef, ServerConfig } from "@specweave-studio/contracts";
 import { EnvironmentId, type OrchestrationV2ProjectedTurnItem } from "@specweave-studio/contracts";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
-import { useContext } from "react";
+import { useContext, useMemo } from "react";
 import { SelectedThreadShell, resolveSelectedThreadShell } from "./selectedThreadShell";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useProjectionReader } from "./pageRetention";
+import { environmentFacts, type WithoutProviders } from "./presentation";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom } from "./server";
 import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
   environmentShell,
+  environmentSnapshotAtom,
   environmentShellReportsAtom,
   type EnvironmentShellReport,
 } from "./shell";
+import { useAtomValueWhileShown } from "./shownPage";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 
@@ -93,8 +101,16 @@ export function useProjects(): ReadonlyArray<EnvironmentProject> {
   return useAtomValue(environmentProjects.projectsAtom);
 }
 
-export function useServerConfigs(): ReadonlyMap<EnvironmentId, ServerConfig> {
-  return useAtomValue(environmentServerConfigsAtom);
+export function useServerConfigs(): ReadonlyMap<EnvironmentId, ServerConfig>;
+export function useServerConfigs(
+  options: WithoutProviders,
+): ReadonlyMap<EnvironmentId, ServerConfigFacts>;
+export function useServerConfigs(
+  options?: WithoutProviders,
+): ReadonlyMap<EnvironmentId, ServerConfig | ServerConfigFacts> {
+  const source: Atom.Atom<ReadonlyMap<EnvironmentId, ServerConfig | ServerConfigFacts>> =
+    options === undefined ? environmentServerConfigsAtom : environmentFacts.configFactsByIdAtom;
+  return useAtomValue(source);
 }
 
 /** Every thread shell. Pass `enabled: false` to read a stable empty list and
@@ -103,6 +119,11 @@ export function useThreadShells(enabled = true): ReadonlyArray<EnvironmentThread
   return useAtomValue(
     enabled ? environmentThreadShells.threadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
   );
+}
+
+/** Every thread for ancestry walks; a streamed status or activity update leaves it as it was. */
+export function useThreadLineageShells(): ReadonlyArray<ThreadLineageShell> {
+  return useAtomValue(environmentThreadShells.threadLineageShellsAtom);
 }
 
 export function useAllEnvironmentShellsBootstrapped(): boolean {
@@ -122,6 +143,37 @@ export function useEnvironmentShellLive(environmentId: string | null): boolean {
     environmentId === null
       ? NO_SHELL_LIVE_ATOM
       : environmentShellLiveAtom(EnvironmentId.make(environmentId)),
+  );
+}
+
+/** Reads the same outside React. */
+export function readEnvironmentShellLive(environmentId: EnvironmentId): boolean {
+  return appAtomRegistry.get(environmentShellLiveAtom(environmentId));
+}
+
+/** Resolves true once the machine's list is synchronized, false when it is not in time. */
+export function waitForEnvironmentShellLive(
+  environmentId: EnvironmentId,
+  timeoutMs: number,
+): Promise<boolean> {
+  return waitForAtomValue({
+    registry: appAtomRegistry,
+    atom: environmentShellLiveAtom(environmentId),
+    predicate: (live) => live,
+    timeoutMs,
+  });
+}
+
+const environmentShellLoadedAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.map(environmentShell.stateValueAtom(environmentId), (shell) =>
+    Option.isSome(shell.snapshot),
+  ).pipe(Atom.withLabel(`web-environment-shell-loaded:${environmentId}`)),
+);
+
+/** The machine has sent its chats and projects, live or as they were last known. */
+export function useEnvironmentShellLoaded(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null ? NO_SHELL_LIVE_ATOM : environmentShellLoadedAtom(environmentId),
   );
 }
 
@@ -164,27 +216,57 @@ export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadSh
 }
 
 export function useThreadProjection(ref: ScopedThreadRef | null): EnvironmentThread | null {
-  return useAtomValue(
+  const thread = useAtomValueWhileShown(
     ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.threadAtom(ref),
+    null,
   );
+  useProjectionReader(
+    thread === null
+      ? null
+      : threadKey({ environmentId: thread.environmentId, threadId: thread.projection.thread.id }),
+  );
+  return thread;
+}
+
+/**
+ * One part of a thread's details. A running agent changes the thread with every step; a
+ * reader of one part renders again only when that part did. `select` and `same` are defined
+ * outside the component.
+ */
+export function useThreadPart<A>(
+  ref: ScopedThreadRef | null,
+  select: (thread: EnvironmentThread | null) => A,
+  same: (kept: A, next: A) => boolean = Object.is,
+): A {
+  const threadAtom =
+    ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.threadAtom(ref);
+  const partAtom = useMemo(
+    () => Atom.map(threadAtom, select).pipe(Atom.withEquality(same), Atom.setIdleTTL(0)),
+    [threadAtom, select, same],
+  );
+  useProjectionReader(ref === null ? null : threadKey(ref));
+  return useAtomValueWhileShown(partAtom, select(null));
 }
 
 export function useThreadStatus(ref: ScopedThreadRef | null): EnvironmentThreadStatus {
-  return useAtomValue(
+  return useAtomValueWhileShown(
     ref === null ? EMPTY_THREAD_STATUS_ATOM : environmentThreadDetails.statusAtom(ref),
+    "empty",
   );
 }
 
 /** The thread's last synchronization error, or `null` while it syncs normally. */
 export function useThreadError(ref: ScopedThreadRef | null): string | null {
-  return useAtomValue(
+  return useAtomValueWhileShown(
     ref === null ? EMPTY_THREAD_ERROR_ATOM : environmentThreadDetails.errorAtom(ref),
+    null,
   );
 }
 
 export function useThreadHistory(ref: ScopedThreadRef | null): ThreadHistoryMeta {
-  return useAtomValue(
+  return useAtomValueWhileShown(
     ref === null ? EMPTY_THREAD_HISTORY_ATOM : environmentThreadDetails.historyAtom(ref),
+    EMPTY_THREAD_HISTORY_META,
   );
 }
 
@@ -201,10 +283,11 @@ export function resolveThreadDetailRef(
 export function useThreadVisibleTurnItems(
   ref: ScopedThreadRef | null,
 ): ReadonlyArray<OrchestrationV2ProjectedTurnItem> {
-  return useAtomValue(
+  return useAtomValueWhileShown(
     ref === null
       ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
       : environmentThreadDetails.visibleTurnItemsAtom(ref),
+    EMPTY_VISIBLE_TURN_ITEMS,
   );
 }
 
@@ -245,44 +328,66 @@ export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | 
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
 }
 
-export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Promise<boolean> {
+export function waitForThreadShell(
+  ref: ScopedThreadRef,
+  timeoutMs = 5_000,
+  signal?: AbortSignal,
+): Promise<boolean> {
   return waitForAtomValue({
     registry: appAtomRegistry,
     atom: environmentThreadShells.threadShellAtom(ref),
     predicate: (thread) => thread !== null,
     timeoutMs,
+    signal,
   });
 }
 
 /**
- * What a project move did, read from what landed: the source thread now in the target
- * project (kept in place) or the new thread (restarted). Null when neither shows in time.
+ * What a project move did, read from the unpatched host snapshot so optimistic overlays
+ * are never mistaken for server confirmation: the new thread ("restarted"), the source
+ * thread now in the target project ("kept"), or null once the host snapshot reaches
+ * `minSequence` without either outcome, times out, or is aborted.
  */
 export function waitForThreadMoveOutcome(input: {
   readonly source: ScopedThreadRef;
   readonly moved: ScopedThreadRef;
   readonly projectId: string;
+  readonly minSequence?: number;
   readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
 }): Promise<"kept" | "restarted" | null> {
-  const timeoutMs = input.timeoutMs ?? 5_000;
-  const kept = waitForAtomValue({
-    registry: appAtomRegistry,
-    atom: environmentThreadShells.threadShellAtom(input.source),
-    predicate: (thread) => thread !== null && thread.projectId === input.projectId,
-    timeoutMs,
-  }).then((ok) => (ok ? ("kept" as const) : null));
-  const restarted = waitForThreadShell(input.moved, timeoutMs).then((ok) =>
-    ok ? ("restarted" as const) : null,
-  );
-  return new Promise((resolve) => {
-    let pending = 2;
-    for (const outcome of [kept, restarted]) {
-      void outcome.then((value) => {
-        pending -= 1;
-        if (value !== null || pending === 0) resolve(value);
-      });
+  const snapshotAtom = environmentSnapshotAtom(input.source.environmentId);
+  const evaluate = (): {
+    readonly done: boolean;
+    readonly outcome: "kept" | "restarted" | null;
+  } => {
+    const snapshot = appAtomRegistry.get(snapshotAtom);
+    if (snapshot === null) return { done: false, outcome: null };
+    if (snapshot.threads.some((thread) => thread.id === input.moved.threadId)) {
+      return { done: true, outcome: "restarted" };
     }
-  });
+    const source = snapshot.threads.find((thread) => thread.id === input.source.threadId);
+    if (source !== undefined && source.projectId === input.projectId) {
+      return { done: true, outcome: "kept" };
+    }
+    if (input.minSequence !== undefined && snapshot.snapshotSequence >= input.minSequence) {
+      return { done: true, outcome: null };
+    }
+    return { done: false, outcome: null };
+  };
+
+  const immediate = evaluate();
+  if (immediate.done) return Promise.resolve(immediate.outcome);
+  if (input.signal?.aborted) return Promise.resolve(null);
+
+  const timeoutMs = input.timeoutMs ?? 5_000;
+  return waitForAtomValue({
+    registry: appAtomRegistry,
+    atom: snapshotAtom,
+    predicate: () => evaluate().done,
+    timeoutMs,
+    signal: input.signal,
+  }).then(() => evaluate().outcome);
 }
 
 /** Whether the environment hosts preview tabs in its own browser (`runtime: "server"`),
@@ -299,6 +404,22 @@ export function readEnvironmentSupportsServerBrowser(environmentId: EnvironmentI
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
       .serverBrowser === true
+  );
+}
+
+/** Whether the environment's server accepts thread.move-to-chats and a thread's `listing`. */
+export function readEnvironmentSupportsMoveToChats(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadMoveToChats === true
+  );
+}
+
+/** The folder that holds the machine's chats without a project, when its server says. */
+export function readScratchWorkspaceRoot(environmentId: EnvironmentId): string | null {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.scratchWorkspaceRoot ??
+    null
   );
 }
 

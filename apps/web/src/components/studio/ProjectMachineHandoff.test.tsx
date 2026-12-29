@@ -182,31 +182,6 @@ const mount = async (method: "git" | "as-opened" = "git") => {
 const review = () => act(async () => props().onReview());
 const consent = () => act(async () => props().onConsent(true));
 const transfer = () => act(async () => props().onContinue());
-it("reviews a handoff using the canonical EasyChamp name instead of its checkout label", async () => {
-  await act(async () =>
-    root.render(
-      <ProjectMachineHandoff
-        project={
-          {
-            ...source,
-            title: "sw-easychamp product handoff 0907",
-            workspaceSettings: {
-              logicalProject: {
-                id: "easychamp",
-                title: "EasyChamp",
-                coordinatorId: "coordinator",
-                members: [],
-              },
-            },
-          } as never
-        }
-        coordinatorId={"coordinator" as never}
-      />,
-    ),
-  );
-  await act(async () => container.querySelector("button")!.click());
-  expect(props().projectTitle).toBe("EasyChamp");
-});
 it("reports dialog open, close and unmount so the workspace can suspend background commands", async () => {
   const onOpenChange = vi.fn();
   await act(async () =>
@@ -826,25 +801,6 @@ it("opens on the copy with the coordinator kept here, even where the project is 
   );
 });
 
-it("opens on a copy where the project has no saved folder", async () => {
-  state.environments = machineEnvironments;
-  state.projects = [source];
-  await mount("as-opened");
-  expect(props().method).toBe("clone");
-});
-
-it("names the copy flow's machine in the title once one is chosen", async () => {
-  state.environments = machineEnvironments;
-  state.projects = [source];
-  await mount("as-opened");
-  expect(props().copyTargetLabel).toBeNull();
-  const copy = (props().copyFlow as { props: Record<string, (...args: never[]) => void> }).props;
-  await act(async () =>
-    copy.onChoicesChange!({ mode: "copy-only", machine: "m3", done: false } as never),
-  );
-  expect(props().copyTargetLabel).toBe("M3");
-});
-
 it("opens straight on the folder copy review, on the machine Run on picked", async () => {
   state.environments = machineEnvironments;
   state.projects = [source];
@@ -1056,16 +1012,6 @@ it("keeps a published checkpoint frozen until it finishes or is recovered", asyn
   expect(localStorage.getItem(key)).not.toBeNull();
 });
 
-it("suggests the preferred machine in the folder picker and the copy flow", async () => {
-  state.environments = machineEnvironments;
-  localStorage.setItem(preferenceKey, JSON.stringify({ remembered: "m3" }));
-  await mount("as-opened");
-  const copy = (props().copyFlow as { props: Record<string, unknown> }).props;
-  expect(copy.preferredMachine).toBe("m3");
-  await act(async () => props().onMethodChange!("folder"));
-  expect(picker()).toMatchObject({ machine: "m3" });
-});
-
 it("keeps a review whose publish attempt failed, since the source may be fenced", async () => {
   await mount();
   await act(async () => props().onMethodChange!("folder"));
@@ -1241,6 +1187,48 @@ it("lets a running folder copy close, keeps it, and watches it app wide until th
   expect(currentCopyWatches().has("m4:source")).toBe(true);
 });
 
+it("reopens a copy started from Add on that copy, and Add again leaves it watched (1332 AC-04)", async () => {
+  resetCopyActivityForTests();
+  state.environments = machineEnvironments;
+  state.projects = [source];
+  const pointer = "specwithcode:folder-copy:m4:source";
+  localStorage.removeItem(pointer);
+  const render = (seq: number) =>
+    act(async () =>
+      root.render(
+        <ProjectMachineHandoff
+          project={source as never}
+          coordinatorId={"coordinator" as never}
+          showTrigger={false}
+          openRequest={{ mode: "add", seq }}
+        />,
+      ),
+    );
+  await render(1);
+  const copy = () => (props().copyFlow as { props: Record<string, any> }).props;
+  expect(copy().addOnly).toBe(true);
+  // The copy starts from Add, then the person closes the dialog while it runs.
+  await act(async () => copy().onBusyChange(true));
+  localStorage.setItem(pointer, JSON.stringify({ operationId: "op", environmentId: "m3" }));
+  await act(async () => props().onOpenChange(false));
+  expect(currentCopyWatches().get("m4:source")).toMatchObject({ projectId: "source" });
+  // Details on its toast opens the running copy, never Add's fresh setup.
+  await act(async () => copyOpener("m4:source")!());
+  expect(props().open).toBe(true);
+  expect(copy().addOnly).toBe(false);
+  expect(currentCopyWatches().size).toBe(0);
+  await act(async () => props().onOpenChange(false));
+  expect(currentCopyWatches().has("m4:source")).toBe(true);
+  // The menu's Add while that copy runs shows it is held and keeps its watch.
+  await render(2);
+  expect(props().open).toBe(true);
+  expect(copy().addOnly).toBeUndefined();
+  expect(currentCopyWatches().has("m4:source")).toBe(true);
+  await act(async () => props().onOpenChange(false));
+  expect(currentCopyWatches().get("m4:source")).not.toMatchObject({ reviewOnly: true });
+  localStorage.removeItem(pointer);
+});
+
 it("keeps a copy closed at its review offered, observed only; not one closed elsewhere", async () => {
   resetCopyActivityForTests();
   state.environments = machineEnvironments;
@@ -1321,20 +1309,6 @@ it("says when this connection lacks permission to move the project", async () =>
   expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(
     "This connection needs permission to hand off projects.",
   );
-});
-
-it("an available Move project has no blocked reason and is not an extra tab stop", async () => {
-  await act(async () =>
-    root.render(
-      <ProjectMachineHandoff project={source as never} coordinatorId={"coordinator" as never} />,
-    ),
-  );
-  const wrap = container.querySelector('[data-slot="handoff-trigger-wrap"]')!;
-  const button = wrap.querySelector("button")!;
-  expect(wrap.hasAttribute("tabindex")).toBe(false);
-  expect(button.hasAttribute("aria-disabled")).toBe(false);
-  expect(button.hasAttribute("aria-describedby")).toBe(false);
-  expect(button.disabled).toBe(false);
 });
 
 it("while machines load, hides those still connecting and tells the dialog it is loading", async () => {

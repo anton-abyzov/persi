@@ -7,6 +7,7 @@ import {
   RelayEnvironmentConnectScope,
   RelayEnvironmentStatusScope,
 } from "@specweave-studio/contracts/relay";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -19,6 +20,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ManagedRelay from "./managedRelay.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Connectivity from "../connection/connectivity.ts";
+import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import { mapManagedRelayError } from "../connection/errors.ts";
 import { ConnectionBlockedError, type ConnectionAttemptError } from "../connection/model.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
@@ -43,7 +45,13 @@ export class RelayEnvironmentDiscovery extends Context.Service<
   RelayEnvironmentDiscovery,
   {
     readonly state: SubscriptionRef.SubscriptionRef<RelayEnvironmentDiscoveryState>;
+    /** Lists and probes every machine; each row reads `checking` until it answers. */
     readonly refresh: Effect.Effect<void>;
+    /**
+     * Lists, then probes only machines whose last answer is due again. For
+     * background timers: the others keep their last answer.
+     */
+    readonly refreshDue: Effect.Effect<void>;
   }
 >()("@specweave-studio/client-runtime/relay/discovery/RelayEnvironmentDiscovery") {}
 
@@ -53,6 +61,82 @@ export const EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE: RelayEnvironmentDiscoveryS
   offline: false,
   error: Option.none(),
 };
+
+// Each status probe makes the relay call the machine, so background refreshes
+// ask again only when the last answer is old enough.
+const OFFLINE_PROBE_MIN_INTERVAL_MS = 5 * 60_000;
+const OFFLINE_PROBE_MAX_INTERVAL_MS = 30 * 60_000;
+const ONLINE_PROBE_MAX_AGE_MS = 30 * 60_000;
+// A timer that fires a little early still counts.
+const PROBE_SLACK_MS = 30_000;
+
+/** The last status answer a machine gave, kept across refreshes. */
+export interface RelayEnvironmentProbeMemo {
+  readonly status: RelayEnvironmentStatusResponse;
+  readonly probedAt: number;
+  /** When the machine first answered offline in this run of offline answers. */
+  readonly offlineSince: number | null;
+}
+
+/** Whether a background refresh should probe this machine again. */
+export function probeDue(
+  memo: RelayEnvironmentProbeMemo | undefined,
+  environment: RelayClientEnvironmentRecord,
+  now: number,
+): boolean {
+  if (memo === undefined) return true;
+  const age = now - memo.probedAt;
+  // The clock moved back: the age means nothing.
+  if (age < 0) return true;
+  const endpoint = memo.status.endpoint;
+  if (
+    endpoint.httpBaseUrl !== environment.endpoint.httpBaseUrl ||
+    endpoint.wsBaseUrl !== environment.endpoint.wsBaseUrl ||
+    endpoint.providerKind !== environment.endpoint.providerKind
+  ) {
+    return true;
+  }
+  if (memo.status.status === "offline") {
+    // Asked again at +5, +10, +20 and +40 minutes after going offline, then
+    // every 30 minutes (interval = time offline, clamped to 5-30 minutes).
+    const offlineFor = memo.probedAt - (memo.offlineSince ?? memo.probedAt);
+    const interval = Math.min(
+      Math.max(offlineFor, OFFLINE_PROBE_MIN_INTERVAL_MS),
+      OFFLINE_PROBE_MAX_INTERVAL_MS,
+    );
+    return age >= interval - PROBE_SLACK_MS;
+  }
+  // The connection layer blocks a machine on an incompatible descriptor, so
+  // replaying one would block a host updated since. Only a fresh probe may.
+  const descriptor = memo.status.descriptor;
+  if (descriptor === undefined || orchestrationProtocolCompatibilityError(descriptor) !== null) {
+    return true;
+  }
+  return age >= ONLINE_PROBE_MAX_AGE_MS - PROBE_SLACK_MS;
+}
+
+function nextProbeMemo(
+  previous: RelayEnvironmentProbeMemo | undefined,
+  status: RelayEnvironmentStatusResponse,
+  now: number,
+): RelayEnvironmentProbeMemo | undefined {
+  if (status.status === "offline") {
+    // A start in the future means the clock moved back: count from now.
+    const since = previous?.offlineSince ?? now;
+    return { status, probedAt: now, offlineSince: since > now ? now : since };
+  }
+  const descriptor = status.descriptor;
+  if (descriptor === undefined || orchestrationProtocolCompatibilityError(descriptor) !== null) {
+    return undefined;
+  }
+  return { status, probedAt: now, offlineSince: null };
+}
+
+interface ProbeMemos {
+  /** The account generation these answers belong to. */
+  readonly generation: number;
+  readonly entries: ReadonlyMap<string, RelayEnvironmentProbeMemo>;
+}
 
 function validateStatus(
   environment: RelayClientEnvironmentRecord,
@@ -115,6 +199,67 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   const activeAccountId = yield* Ref.make<Option.Option<string>>(Option.none());
   const refreshGeneration = yield* Ref.make(0);
   const offlineReportFingerprints = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+  // Outside `state`, which every refresh wipes.
+  const probeMemos = yield* Ref.make<ProbeMemos>({ generation: 0, entries: new Map() });
+
+  // Two account changes can race to clear; the older one must not win and
+  // leave the memory on a generation no write will ever match.
+  const clearProbeMemos = (generation: number) =>
+    Ref.update(probeMemos, (current) =>
+      generation > current.generation ? { generation, entries: new Map() } : current,
+    );
+
+  // Writes carry the account generation they were probed under, so an answer
+  // still in flight from an earlier account never lands in the new memory.
+  const updateProbeMemos = (
+    generation: number,
+    update: (
+      entries: ReadonlyMap<string, RelayEnvironmentProbeMemo>,
+    ) => ReadonlyMap<string, RelayEnvironmentProbeMemo>,
+  ) =>
+    Ref.update(probeMemos, (current) =>
+      current.generation === generation
+        ? { generation, entries: update(current.entries) }
+        : current,
+    );
+
+  const recordProbe = Effect.fn("RelayEnvironmentDiscovery.recordProbe")(function* (
+    generation: number,
+    environmentId: string,
+    status: RelayEnvironmentStatusResponse | null,
+  ) {
+    if ((yield* Ref.get(accountGeneration)) !== generation) {
+      return;
+    }
+    const now = yield* Clock.currentTimeMillis;
+    yield* updateProbeMemos(generation, (entries) => {
+      const next = new Map(entries);
+      const memo =
+        status === null ? undefined : nextProbeMemo(entries.get(environmentId), status, now);
+      if (memo === undefined) next.delete(environmentId);
+      else next.set(environmentId, memo);
+      return next;
+    });
+  });
+
+  // `watchDiscoveredCompatibility` forgets the health results it has seen once
+  // a settled state stops listing a machine. A remembered online row shown
+  // after that looks fresh to it and would clear a newer socket rejection, so
+  // such a machine is probed again instead.
+  const forgetUnlistedOnlineProbes = Effect.fn(
+    "RelayEnvironmentDiscovery.forgetUnlistedOnlineProbes",
+  )(function* (generation: number) {
+    const shown = (yield* SubscriptionRef.get(state)).environments;
+    yield* updateProbeMemos(generation, (entries) => {
+      const stale = [...entries].filter(
+        ([environmentId, memo]) => memo.status.status !== "offline" && !shown.has(environmentId),
+      );
+      if (stale.length === 0) return entries;
+      const next = new Map(entries);
+      for (const [environmentId] of stale) next.delete(environmentId);
+      return next;
+    });
+  });
 
   const clearOfflineReport = Effect.fn("RelayEnvironmentDiscovery.clearOfflineReport")(function* (
     environmentId: string,
@@ -185,6 +330,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       } else {
         yield* clearOfflineReport(environment.environmentId);
       }
+      yield* recordProbe(generation, environment.environmentId, result.success);
       yield* updateEnvironment(generation, environment.environmentId, (current) => ({
         ...current,
         availability: result.success.status,
@@ -195,6 +341,8 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
     }
 
     yield* clearOfflineReport(environment.environmentId);
+    // A failed probe is asked again on the next background refresh.
+    yield* recordProbe(generation, environment.environmentId, null);
     yield* updateEnvironment(generation, environment.environmentId, (current) => ({
       ...current,
       availability: "error",
@@ -202,7 +350,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
     }));
   });
 
-  const refresh = refreshLock.withPermits(1)(
+  const refreshWith = (mode: "all" | "due") =>
     Effect.gen(function* () {
       yield* Ref.set(hasRefreshed, true);
       if ((yield* connectivity.status) === "offline") {
@@ -239,6 +387,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
             ...current,
             refreshing: false,
           }));
+          yield* forgetUnlistedOnlineProbes(generation);
           return;
         }
         return yield* failure;
@@ -255,6 +404,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       ) {
         generation = yield* Ref.updateAndGet(accountGeneration, (current) => current + 1);
         yield* Ref.set(refreshGeneration, generation);
+        yield* clearProbeMemos(generation);
       }
       yield* Ref.set(activeAccountId, accountId);
 
@@ -264,8 +414,35 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }
+      const listedIds = new Set<string>(
+        environments.map((environment) => environment.environmentId),
+      );
+      yield* updateProbeMemos(generation, (entries) => {
+        if ([...entries.keys()].every((environmentId) => listedIds.has(environmentId))) {
+          return entries;
+        }
+        return new Map([...entries].filter(([environmentId]) => listedIds.has(environmentId)));
+      });
+      const memos =
+        mode === "due"
+          ? (yield* Ref.get(probeMemos)).entries
+          : new Map<string, RelayEnvironmentProbeMemo>();
+      const now = yield* Clock.currentTimeMillis;
       const next = new Map<string, RelayDiscoveredEnvironment>();
+      const toProbe: Array<RelayClientEnvironmentRecord> = [];
       for (const environment of environments) {
+        const memo = memos.get(environment.environmentId);
+        if (memo !== undefined && !probeDue(memo, environment, now)) {
+          // Not due: show the last answer, never `checking`.
+          next.set(environment.environmentId, {
+            environment,
+            availability: memo.status.status,
+            status: Option.some(memo.status),
+            error: Option.none(),
+          });
+          continue;
+        }
+        toProbe.push(environment);
         next.set(environment.environmentId, {
           environment,
           availability: "checking",
@@ -279,7 +456,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       }));
 
       yield* Effect.forEach(
-        environments,
+        toProbe,
         (environment) => refreshStatus(generation, clerkToken, environment),
         {
           concurrency: "unbounded",
@@ -305,10 +482,14 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
             refreshing: false,
             error: Option.some(error),
           }));
+          yield* forgetUnlistedOnlineProbes(generation);
         }),
       ),
-    ),
-  );
+      refreshLock.withPermits(1),
+    );
+
+  const refresh = refreshWith("all");
+  const refreshDue = refreshWith("due");
 
   yield* connectivity.changes.pipe(
     Stream.changes,
@@ -318,9 +499,14 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
             ...current,
             refreshing: false,
             offline: true,
-          }))
+          })).pipe(
+            // Going offline mid-refresh settles a state that lists nothing yet.
+            Effect.andThen(Ref.get(accountGeneration)),
+            Effect.flatMap(forgetUnlistedOnlineProbes),
+          )
         : Ref.get(hasRefreshed).pipe(
-            Effect.flatMap((shouldRefresh) => (shouldRefresh ? refresh : Effect.void)),
+            // Answers older than their interval are probed anyway.
+            Effect.flatMap((shouldRefresh) => (shouldRefresh ? refreshDue : Effect.void)),
           ),
     ),
     Effect.forkScoped,
@@ -329,9 +515,10 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
     Stream.runForEach((reason) =>
       reason === "credentials-changed"
         ? Effect.gen(function* () {
-            yield* Ref.update(accountGeneration, (current) => current + 1);
+            const generation = yield* Ref.updateAndGet(accountGeneration, (current) => current + 1);
             yield* Ref.set(activeAccountId, Option.none());
             yield* Ref.set(offlineReportFingerprints, new Map());
+            yield* clearProbeMemos(generation);
             yield* SubscriptionRef.set(state, EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE);
             // Refresh proactively — this wakeup fires when a session activates
             // (sign-in or cold start), and the list should be populated before
@@ -344,7 +531,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
     Effect.forkScoped,
   );
 
-  return RelayEnvironmentDiscovery.of({ state, refresh });
+  return RelayEnvironmentDiscovery.of({ state, refresh, refreshDue });
 });
 
 export const layer = Layer.effect(RelayEnvironmentDiscovery, make());

@@ -56,13 +56,17 @@ const primaryShellLiveAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("web-onboarding-primary-shell-live"));
 
-const workspaceEvidenceLiveAtom = Atom.make((get) => {
-  const environmentIds = new Set([
-    ...get(environmentProjects.projectsAtom).map((project) => project.environmentId),
-    ...get(environmentThreadShells.threadShellsAtom).map((thread) => thread.environmentId),
-  ]);
+/** The machines with a project or a thread. Kept apart from their state, which moves all the time. */
+const workspaceEnvironmentIdsAtom = Atom.make(
+  (get) =>
+    new Set([
+      ...get(environmentProjects.projectsAtom).map((project) => project.environmentId),
+      ...get(environmentThreadShells.threadRefsAtom).map((thread) => thread.environmentId),
+    ]),
+).pipe(Atom.withLabel("web-onboarding-workspace-environments"));
 
-  for (const environmentId of environmentIds) {
+const workspaceEvidenceLiveAtom = Atom.make((get) => {
+  for (const environmentId of get(workspaceEnvironmentIdsAtom)) {
     if (get(environmentShell.stateValueAtom(environmentId)).status !== "live") {
       return false;
     }
@@ -215,7 +219,7 @@ function FirstRunRecovery({
         <p className="mt-2 text-sm text-muted-foreground">
           {settingsReadFailed
             ? "Your saved settings could not be loaded."
-            : "SpecWithCode could not confirm this workspace."}
+            : "Persi could not confirm this workspace."}
         </p>
         <Button
           className="mt-5"

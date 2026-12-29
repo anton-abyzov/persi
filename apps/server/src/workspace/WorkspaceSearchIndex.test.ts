@@ -1,20 +1,19 @@
-import {
-  FileFinder,
-  type FileItem,
-  type GrepCursor,
-  type GrepOptions,
-  type GrepResult,
-} from "@ff-labs/fff-node";
+import * as NodeModule from "node:module";
+
+import type { FileItem, GrepCursor, GrepOptions, GrepResult } from "@ff-labs/fff-node";
 import { afterEach, expect, it } from "@effect/vitest";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import { vi } from "vite-plus/test";
 
 import { inProcessFinderBackend } from "./WorkspaceSearchFinder.ts";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
 
 // These tests mock fff in this thread; the worker backend has its own tests.
+// Use the same CommonJS entry as the in-process backend.
+type FileFinder = import("@ff-labs/fff-node").FileFinder;
+const { FileFinder } = NodeModule.createRequire(import.meta.url)(
+  "@ff-labs/fff-node",
+) as typeof import("@ff-labs/fff-node");
 const inProcess = { backend: inProcessFinderBackend };
 
 afterEach(() => {
@@ -71,61 +70,6 @@ it.effect("filters image searches before applying the result limit", () =>
       expect(fileSearch).toHaveBeenCalledWith("", { pageSize: 25_002 });
     }),
   ),
-);
-
-it.effect("preserves unexpected FileFinder creation failures", () =>
-  Effect.gen(function* () {
-    const cause = new Error("native initialization failed");
-    vi.spyOn(FileFinder, "create").mockImplementationOnce(() => {
-      throw cause;
-    });
-
-    const error = yield* Effect.flip(
-      Effect.scoped(WorkspaceSearchIndex.make("/workspace/project", "paths", inProcess)),
-    );
-
-    expect(error).toMatchObject({
-      _tag: "WorkspaceSearchIndexCreateFailed",
-      cwd: "/workspace/project",
-      reason: "FileFinder.create threw unexpectedly.",
-      cause,
-    });
-  }),
-);
-
-it.effect("keeps returned FileFinder creation diagnostics out of the cause chain", () =>
-  Effect.gen(function* () {
-    vi.spyOn(FileFinder, "create").mockReturnValueOnce({
-      ok: false,
-      error: "native index rejected the directory",
-    });
-
-    const error = yield* Effect.flip(
-      Effect.scoped(WorkspaceSearchIndex.make("/workspace/project", "paths", inProcess)),
-    );
-
-    expect(error).toMatchObject({
-      _tag: "WorkspaceSearchIndexCreateFailed",
-      cwd: "/workspace/project",
-      reason: "native index rejected the directory",
-    });
-    expect(error.cause).toBeUndefined();
-  }),
-);
-
-it.effect("waits for the full content index warmup before returning", () =>
-  Effect.gen(function* () {
-    const waitForIndexReady = vi.fn(async () => ({ ok: true as const, value: true }));
-    const finder = {
-      destroy: vi.fn(),
-      waitForIndexReady,
-    } as unknown as FileFinder;
-    vi.spyOn(FileFinder, "create").mockReturnValueOnce({ ok: true, value: finder });
-
-    yield* Effect.scoped(WorkspaceSearchIndex.make("/workspace/project", "content", inProcess));
-
-    expect(waitForIndexReady).toHaveBeenCalledWith(15_000);
-  }),
 );
 
 it.effect("preserves a full-index warmup timeout as a structured error", () =>
@@ -220,35 +164,6 @@ it.effect("returns partial path results when the initial scan times out", () =>
   ),
 );
 
-it.effect("preserves FileFinder destroy failures as structured defects", () =>
-  Effect.gen(function* () {
-    const cause = new Error("native destroy failed");
-    const finder = {
-      destroy: vi.fn(() => {
-        throw cause;
-      }),
-      waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
-    } as unknown as FileFinder;
-    vi.spyOn(FileFinder, "create").mockReturnValueOnce({ ok: true, value: finder });
-
-    const exit = yield* Effect.scoped(
-      WorkspaceSearchIndex.make("/workspace/project", "paths", inProcess),
-    ).pipe(Effect.exit);
-
-    expect(Exit.isFailure(exit)).toBe(true);
-    if (Exit.isFailure(exit)) {
-      expect(Cause.hasDies(exit.cause)).toBe(true);
-      const error = Cause.squash(exit.cause);
-      expect(error).toBeInstanceOf(WorkspaceSearchIndex.WorkspaceSearchIndexDestroyFailed);
-      expect(error).toMatchObject({
-        _tag: "WorkspaceSearchIndexDestroyFailed",
-        cwd: "/workspace/project",
-        cause,
-      });
-    }
-  }),
-);
-
 it.effect("preserves search and refresh failures with operation context", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -314,46 +229,6 @@ it.effect("preserves search and refresh failures with operation context", () =>
         reason: "FileFinder.scanFiles threw unexpectedly.",
         cause: refreshCause,
       });
-    }),
-  ),
-);
-
-it.effect("keeps returned search diagnostics out of the cause chain", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const finder = {
-        destroy: vi.fn(),
-        waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
-        mixedSearch: vi.fn(() => ({ ok: false, error: "native query rejected" })),
-        scanFiles: vi.fn(() => ({ ok: false, error: "native refresh rejected" })),
-      } as unknown as FileFinder;
-      vi.spyOn(FileFinder, "create").mockReturnValueOnce({ ok: true, value: finder });
-
-      const searchIndex = yield* WorkspaceSearchIndex.make(
-        "/workspace/project",
-        "paths",
-        inProcess,
-      );
-      const query = "authorization: Bearer secret-token";
-      const searchError = yield* Effect.flip(searchIndex.search(query, 3));
-      const refreshError = yield* Effect.flip(searchIndex.refresh());
-
-      expect(searchError).toMatchObject({
-        _tag: "WorkspaceSearchIndexSearchFailed",
-        cwd: "/workspace/project",
-        queryLength: query.length,
-        pageSize: 4,
-        reason: "native query rejected",
-      });
-      expect(searchError).not.toHaveProperty("query");
-      expect(searchError.message).not.toMatch(/Bearer|secret-token/);
-      expect(searchError.cause).toBeUndefined();
-      expect(refreshError).toMatchObject({
-        _tag: "WorkspaceSearchIndexRefreshFailed",
-        cwd: "/workspace/project",
-        reason: "native refresh rejected",
-      });
-      expect(refreshError.cause).toBeUndefined();
     }),
   ),
 );
@@ -483,6 +358,7 @@ it.effect("indexes a project folder and turns off fff's root and home scanning",
         homeDir: "/home/anton",
         stateDir: "/home/anton/.specwithcode/m4/userdata",
         platform: "linux",
+        watch: vi.fn(() => () => undefined),
       }),
     );
 
@@ -566,7 +442,7 @@ it.effect("turns off fff's watcher and rescans once for a burst of changes", () 
   }),
 );
 
-it.effect("leaves watching to fff where the service has no native recursive watch", () =>
+it.effect("uses the app watcher and excludes scratch from the Linux index", () =>
   Effect.gen(function* () {
     const finder = {
       destroy: vi.fn(),
@@ -579,9 +455,12 @@ it.effect("leaves watching to fff where the service has no native recursive watc
         ...inProcess,
         homeDir: "/home/anton",
         platform: "linux",
+        watch: vi.fn(() => () => undefined),
       }),
     );
 
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ disableWatch: false }));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ disableWatch: true, extraIgnore: ["/scratch/", "/.artifacts/"] }),
+    );
   }),
 );

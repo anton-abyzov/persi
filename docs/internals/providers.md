@@ -11,7 +11,7 @@ session or catalog state.
 
 ## Failure messages and context recovery
 
-SpecWithCode decodes bounded, explicitly supplied JSON error envelopes before credential
+Persi decodes bounded, explicitly supplied JSON error envelopes before credential
 redaction and truncation. Display formatting also cleans older stored failures. Arbitrary
 provider causes remain behind the existing curated diagnostic boundary.
 
@@ -37,10 +37,10 @@ never holds the provider for other threads. Delegated subagents get context reco
 ## Process and account isolation
 
 The `opencode` driver probes the installed version and runs the 1.x or 2.x runtime. OpenCode's MCP
-registrations are directory-scoped, while SpecWithCode's MCP connection is thread-scoped, so threads in one
-directory must not share one SpecWithCode MCP entry.
+registrations are directory-scoped, while Persi's MCP connection is thread-scoped, so threads in one
+directory must not share one Persi MCP entry.
 
-- **1.x** uses one SpecWithCode-managed chat server per thread, so threads cannot replace each other's
+- **1.x** uses one Persi-managed chat server per thread, so threads cannot replace each other's
   connection. Catalog and text-generation work can share the
   [instance-owned helper](../../apps/server/src/provider/OpenCodeServerOwner.ts), which closes
   after an idle period. See the [1.x adapter](../../apps/server/src/orchestration-v2/Adapters/OpenCodeAdapterV2.ts).
@@ -52,10 +52,10 @@ directory must not share one SpecWithCode MCP entry.
 External OpenCode servers remain externally owned and can require an external restart to pick up
 configuration changes. OpenCode stores "always" approval grants for the whole project. Automatic
 full-access replies use `once` so they cannot widen a supervised thread's permissions on a shared
-server. On 2.x, a session-wide approval also replies `once` and becomes SpecWithCode's own rule on that session.
+server. On 2.x, a session-wide approval also replies `once` and becomes Persi's own rule on that session.
 
 Pi runs the user's own `pi` install in RPC mode and owns native extension, package, and project
-trust discovery. SpecWithCode injects only its namespaced MCP bridge, so a Pi session behaves as it does in
+trust discovery. Persi injects only its namespaced MCP bridge, so a Pi session behaves as it does in
 the Pi TUI. Pi session files back native resume, rollback, and same-instance thread forks.
 Forks use Pi's CLI in the destination directory because RPC session switching retains the source
 session's cwd. Provider switches still use portable handoff summaries.
@@ -67,6 +67,8 @@ otherwise be shared across instances. The launch environment removes ambient Goo
 so an instance cannot silently use another account or billing project. The agent also resolves
 its user-global skill directories under that profile, so the profile links those two directories
 back to the user's real `~/.gemini`; MCP servers, hooks, and rules there stay out of the profile.
+An instance whose executable is the Antigravity CLI (`agy`) keeps its own `--gemini-dir`, but signs
+in with the machine's shared login, so Persi never signs it in or out.
 See [profile isolation](../../apps/server/src/provider/antigravityAuthSupport.ts).
 
 The [Antigravity installer](../../apps/server/src/provider/AntigravityInstallation.ts) outlives
@@ -82,7 +84,7 @@ session creation for this reason. Antigravity likewise reserves authenticated ca
 explicit setup or model refresh; background checks use initialization only.
 
 [Antigravity sign-in](../../apps/server/src/provider/AntigravityAuth.ts) belongs to the initiating
-SpecWithCode auth session. The client carries the return URL back to the environment because the provider's
+Persi auth session. The client carries the return URL back to the environment because the provider's
 loopback listener may be on another machine. Forward only the callback for the owned pending flow;
 a successful callback HTTP request is not proof that provider authentication finished. The native
 process owns token exchange and storage.
@@ -154,6 +156,60 @@ checkpoints but cannot roll back its conversation. The [checkpoint boundary](./o
 therefore rejects revert before touching files. Native permission and question option IDs must
 also survive normalization; a display label is not necessarily a valid reply.
 
+## Copilot, Grok, Gemini and Muse specifics
+
+**Copilot sign-in.** The official registry agent signs in by device code, so it also works for a
+remote environment. The [sign-in
+code](../../apps/server/src/provider/acp/CopilotDeviceAuthentication.ts) checks the selected
+executable on every attempt and accepts Copilot CLI 1.x from 1.0.95. A new major version needs a
+compatibility update. Keeping the browser closed on the remote machine depends on Copilot's
+`COPILOT_DEBUG_BROWSER` argv contract, which the version check cannot guarantee. Prompt output that
+Persi does not recognize stays in the native terminal and never counts as a sign-in. Persi uses the
+exact official registry entry and never a similar one.
+
+**Copilot models.** Older Copilot versions omit their catalog (1.0.95) or advertise only `auto`
+(1.0.97). GitHub closed the report as done on October 31, 2026
+([copilot-cli#4880](https://github.com/github/copilot-cli/issues/4880)). A custom ID is sent with
+`session/set_model` even then, and Persi does not retry a rejected ID with another model. Copilot
+accepts any non-empty ID. On a Copilot Free account, IDs outside the plan were served through `auto`
+with nothing reported over ACP. The model that served a turn is in
+`~/.copilot/session-state/<session id>/events.jsonl`. Without a catalog the picker shows
+**Default**, and the CLI decides: `COPILOT_MODEL`, then `model` in `~/.copilot/settings.json`, then
+its own default. Switching a running thread back to **Default** sends `auto`.
+
+**Copilot approvals.** Builds from 1.0.81 ran tools without sending a permission request. GitHub
+verified the fix in 1.0.105 ([copilot-cli#4537](https://github.com/github/copilot-cli/issues/4537)).
+Persi does not check for this version.
+
+**Managed Copilot and Grok.** The [launch
+policy](../../apps/server/src/provider/acp/AcpRegistryLaunchPolicy.ts) turns off the CLIs' own
+updates. A managed Grok install keeps its executable and installer configuration in Persi's tools
+folder, while sign-in still uses the environment's native credential store. Startup and catalog
+refresh never install or upgrade a registry agent.
+
+**Gemini CLI.** Persi adds Gemini 4 models that the CLI omits from its catalog, once that catalog
+has loaded. Token counts come from `_meta.quota`. Input includes cached tokens and output excludes
+thinking tokens, so the count understates billed output.
+
+**Muse Code.** The adapter uses a pinned `@muse-code/sdk` with `muse serve`. It declares that
+question dialogs are unsupported and cancels a pending question with a reason that asks the agent to
+use chat. Restored approvals come from the native list of pending requests. The permission mode
+picks a native [permission profile](../../apps/server/src/provider/muse/MuseRequests.ts): Supervised
+uses `:ask-me`, which keeps the sandbox and names the person as reviewer, and Full access uses
+`:unrestricted`, which has no sandbox and no prompts. A host that refuses `:unrestricted` keeps its
+own profile. Models come only from the account's catalog: Muse Wonder Full also needs a subscription
+reading and is never offered with `META_API_KEY`.
+
+**Open-model presets.** A preset is a Claude instance with its own environment rows. The [preset
+list](../../packages/shared/src/openModelPresets.ts) holds each vendor's address, model IDs and
+Claude Code guide, with the date they were read. A blank or deleted address row falls back to the
+preset's own address. The address and the blanked Anthropic credentials go to Claude Code as launch
+settings, which outrank the user's settings file. The key does not, because launch settings are a
+process argument. That is why an `ANTHROPIC_AUTH_TOKEN` in the user's `env` block is an error. Host
+gateway headers (`ANTHROPIC_CUSTOM_HEADERS`) and client certificates are not sent to the vendor.
+Fallback, Auto routing, worker defaults and learned preferences skip a preset instance unless the
+person put it on a track. Reviews never use one.
+
 ## Attachments and stored history
 
 Attachments live outside the project workspace. The
@@ -179,7 +235,7 @@ before redaction and serialization, so logging a large response does not require
 copies. These limits apply to diagnostics; provider event handling is unchanged.
 
 Codex resumes with metadata-only reads when it needs a thread's identity and update time. Its
-initialization capabilities opt out of `turn/diff/updated`: SpecWithCode derives diffs from checkpoints.
+initialization capabilities opt out of `turn/diff/updated`: Persi derives diffs from checkpoints.
 The logger filters those notifications before traversal when an older provider still sends them.
 
 Model classification has its own [manifest constraints](./model-manifest.md). Assistant-reference

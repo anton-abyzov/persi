@@ -2,6 +2,7 @@ import { THREAD_LIFECYCLE_LABELS } from "@specweave-studio/shared/threadLifecycl
 import type { ContextMenuItem, HandoffModeSnapshot, ProjectId } from "@specweave-studio/contracts";
 import type { SnoozePreset } from "@specweave-studio/client-runtime/state/thread-settled";
 import { paneWords } from "../studio/assistantTerms";
+import { listingActionLabel, type ThreadPlacement } from "./threadPlacement.logic";
 
 /**
  * Ids for the per-thread action menu. Snooze presets are dispatched as
@@ -32,10 +33,14 @@ export type ThreadActionMenuId =
   | "copy-branch"
   | "copy-thread-id"
   | "move-to-project"
+  | "move-to-chats"
+  | "show-in-chats"
+  | "show-only-in-project"
   | "handoff-mode:inherit"
   | "handoff-mode:on"
   | "handoff-mode:off"
   | "handoff-mode"
+  | "continue-personal"
   | "hand-off"
   | "switch-model"
   | "adversarial-review"
@@ -164,8 +169,7 @@ export interface ThreadActionMenuState {
    */
   readonly isChat?: boolean;
   /**
-   * True for a topic of the personal assistant: labels say topic, and a topic never
-   * moves to a project or another machine.
+   * Personal conversations have their own continuation flow, separate from project moves.
    */
   readonly isPersonal?: boolean;
   readonly isSettled: boolean;
@@ -181,6 +185,8 @@ export interface ThreadActionMenuState {
   readonly titleLocked?: boolean;
   /** A thread heading's own menu: it renames any thread, so Rename stays on a locked title. */
   readonly renameFromHeading?: boolean;
+  /** A list row has no title editor of its own: Rename stays with the open thread's heading. */
+  readonly renameUnavailable?: boolean;
   /** Archive rejects a thread with an attached provider, so disable it here rather than let the action fail. */
   readonly isRunning: boolean;
   /**
@@ -194,6 +200,11 @@ export interface ThreadActionMenuState {
    * Undefined on surfaces that do not offer the move.
    */
   readonly moveToProjectBlockedReason?: string | null | undefined;
+  /**
+   * Whether Chats lists this project thread now. Null or absent where it has no other place
+   * (a chat, a coordinator, a helper) or its server cannot move it to Chats.
+   */
+  readonly placement?: ThreadPlacement | null | undefined;
   /**
    * The thread's "Keep ready to move" setting and what it resolves to;
    * undefined where the server has no handoff mode. `continued` disables
@@ -249,12 +260,14 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
 export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
-  const offersRename = !state.titleLocked || state.renameFromHeading === true;
+  const offersRename =
+    state.renameUnavailable !== true && (!state.titleLocked || state.renameFromHeading === true);
   const say = paneWords(state.isPersonal);
   const offersProjectMove =
     !state.isPersonal &&
     state.supports.projectMove === true &&
     state.moveToProjectBlockedReason !== undefined;
+  const offersRegenerate = state.supports.titleRegeneration && !state.titleLocked;
   const handoff = state.isPersonal ? undefined : state.handoff;
   const items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.branch
@@ -320,13 +333,15 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.supports.titleRegeneration && !state.titleLocked
+    ...(offersRegenerate
       ? [
           {
             id: "regenerate-title" as const,
             label: state.isRegeneratingTitle ? "Regenerating…" : "Regenerate title",
             icon: "refresh-cw",
             disabled: state.isRegeneratingTitle,
+            // Without Rename it opens the title group.
+            ...(offersRename ? {} : { separatorBefore: true }),
           },
         ]
       : []),
@@ -334,7 +349,7 @@ export function buildThreadActionMenuItems(
       id: "mark-unread",
       label: "Mark unread",
       icon: "mail-open",
-      ...(offersRename ? {} : { separatorBefore: true }),
+      ...(offersRename || offersRegenerate ? {} : { separatorBefore: true }),
     },
     ...(state.projectFilter
       ? [
@@ -399,7 +414,7 @@ export function buildThreadActionMenuItems(
       ? CHAT_SETTINGS_ITEM
       : { id: "project-settings" as const, label: "Project settings", icon: "settings" },
     // Archive removes the thread from the sidebar while keeping its
-    // conversation under Settings > Archived threads — distinct from Settle
+    // conversation under Settings > Projects > Archive — distinct from Settle
     // (stays visible in the Settled shelf) and Delete (clears history for
     // good), so it sits beside Delete without borrowing its destructive
     // styling.
@@ -411,6 +426,33 @@ export function buildThreadActionMenuItems(
             icon: "folder-input",
             separatorBefore: true,
             disabled: state.moveToProjectBlockedReason !== null,
+          },
+        ]
+      : []),
+    ...(state.placement
+      ? [
+          {
+            id: "move-to-chats" as const,
+            label: "Move to Chats…",
+            icon: "message-square",
+            separatorBefore: !offersProjectMove,
+          },
+          {
+            id: state.placement.shownInChats
+              ? ("show-only-in-project" as const)
+              : ("show-in-chats" as const),
+            label: listingActionLabel(state.placement),
+            icon: "square-menu",
+          },
+        ]
+      : []),
+    ...(state.isPersonal
+      ? [
+          {
+            id: "continue-personal" as const,
+            label: "Continue on…",
+            icon: "laptop",
+            separatorBefore: true,
           },
         ]
       : []),

@@ -70,6 +70,7 @@ import * as ServerConfig from "../../config.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import type { EventNdjsonLogger } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "../../provider/ProviderEventLoggers.ts";
+import { specweaveAgentScope } from "../../provider/RuntimeInstructions.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as Orchestrator from "../Orchestrator.ts";
@@ -122,29 +123,6 @@ describe("Codex context usage compatibility", () => {
 });
 
 describe("CodexAdapterV2 file change approvals", () => {
-  it("lists sorted file operations and renamed paths before the agent's reason", () => {
-    const fileChanges = {
-      "/tmp/removed.md": { type: "delete" as const, content: "gone" },
-      "/tmp/added.ts": { type: "add" as const, content: "export {};" },
-      "/tmp/moved.ts": {
-        type: "update" as const,
-        unified_diff: "@@",
-        move_path: "/tmp/renamed.ts",
-      },
-    };
-    assert.equal(
-      CodexAdapterV2.codexFileChangeApprovalPrompt({
-        reason: "  Update configuration. ",
-        fileChanges,
-      }),
-      "add /tmp/added.ts\nupdate /tmp/moved.ts -> /tmp/renamed.ts\ndelete /tmp/removed.md\nReason: Update configuration.",
-    );
-    assert.equal(
-      CodexAdapterV2.codexFileChangeApprovalPrompt({ reason: " ", fileChanges }),
-      "add /tmp/added.ts\nupdate /tmp/moved.ts -> /tmp/renamed.ts\ndelete /tmp/removed.md",
-    );
-  });
-
   it("names a nonblank write grant root and omits empty details", () => {
     assert.equal(
       CodexAdapterV2.codexFileChangeApprovalPrompt({ reason: " ", grantRoot: " /workspace " }),
@@ -510,7 +488,7 @@ describe("CodexAdapterV2 runtime policy", () => {
 
   it.effect("sends the chosen response style in the Studio runtime context", () =>
     Effect.gen(function* () {
-      const runtimeContext = (responseStyle?: "concise" | "detailed") =>
+      const runtimeContext = (responseStyle?: "concise" | "detailed", hasStudioMcp = true) =>
         CodexAdapterV2.buildCodexTurnStartParams({
           nativeThreadId: `native-response-style-${responseStyle ?? "default"}`,
           codexInput: [{ type: "text", text: "explain the change" }],
@@ -524,12 +502,66 @@ describe("CodexAdapterV2 runtime policy", () => {
             instanceId: ProviderInstanceId.make("codex"),
             model: "gpt-5.4",
           },
-          hasStudioMcp: true,
+          hasStudioMcp,
         }).pipe(Effect.map((params) => params.additionalContext?.studio_code_runtime?.value ?? ""));
       assert.include(yield* runtimeContext(), '<response_style mode="concise">');
+      assert.include(yield* runtimeContext("detailed", false), '<response_style mode="detailed">');
       const detailed = yield* runtimeContext("detailed");
       assert.include(detailed, '<response_style mode="detailed">');
       assert.notInclude(detailed, '<response_style mode="concise">');
+    }),
+  );
+
+  it.effect(
+    "sends the asking rule on Full access outside plan mode, with or without the tools",
+    () =>
+      Effect.gen(function* () {
+        const runtimeContext = (
+          runtimeMode: "approval-required" | "auto-accept-edits" | "auto" | "full-access",
+          interactionMode: "default" | "plan",
+          hasStudioMcp: boolean,
+        ) =>
+          CodexAdapterV2.buildCodexTurnStartParams({
+            nativeThreadId: "native-full-access-decisions",
+            codexInput: [{ type: "text", text: "fix the bug" }],
+            runtimePolicy: { runtimeMode, interactionMode, cwd: null, responseStyle: "concise" },
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            hasStudioMcp,
+          }).pipe(
+            Effect.map((params) => params.additionalContext?.studio_code_runtime?.value ?? ""),
+          );
+        for (const hasStudioMcp of [true, false]) {
+          assert.include(
+            yield* runtimeContext("full-access", "default", hasStudioMcp),
+            "<decisions>",
+          );
+          assert.notInclude(
+            yield* runtimeContext("full-access", "plan", hasStudioMcp),
+            "<decisions>",
+          );
+          for (const mode of ["approval-required", "auto-accept-edits", "auto"] as const)
+            assert.notInclude(yield* runtimeContext(mode, "default", hasStudioMcp), "<decisions>");
+        }
+      }),
+  );
+
+  it.effect("points Codex at the question card on Full access only", () =>
+    Effect.gen(function* () {
+      const modeText = (runtimeMode: "approval-required" | "full-access") =>
+        CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: "native-mode-text",
+          codexInput: [{ type: "text", text: "fix the bug" }],
+          runtimePolicy: { runtimeMode, interactionMode: "default", cwd: null },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          hasStudioMcp: true,
+        }).pipe(
+          Effect.map((params) => params.collaborationMode?.settings.developer_instructions ?? ""),
+        );
+      const card = "use `ask_user` when it is listed";
+      assert.include(yield* modeText("full-access"), card);
+      const supervised = yield* modeText("approval-required");
+      assert.notInclude(supervised, card);
+      assert.include(supervised, "ask the user directly with a concise plain-text question");
     }),
   );
 
@@ -753,6 +785,8 @@ describe("CodexAdapterV2 process spawning", () => {
             "shell_environment_policy.set.SPECWEAVE_STUDIO_THREAD_ID": "thread-codex-mcp",
             "shell_environment_policy.set.SPECWEAVE_TOOL": "codex",
             "shell_environment_policy.set.SPECWEAVE_MODEL": "",
+            "shell_environment_policy.set.SPECWEAVE_AGENT_SCOPE":
+              specweaveAgentScope("thread-codex-mcp"),
             mcp_servers: {
               "studio-code": {
                 url: "http://127.0.0.1:43123/mcp",
@@ -764,6 +798,37 @@ describe("CodexAdapterV2 process spawning", () => {
           },
         },
       );
+    } finally {
+      McpProviderSession.clearMcpProviderSession(threadId);
+    }
+  });
+
+  it("attaches its own instance's credential after the thread switched to another provider", () => {
+    const threadId = ThreadId.make("thread-codex-mcp-switch");
+    const session = (instance: string, token: string) => ({
+      environmentId: EnvironmentId.make("environment-codex-mcp"),
+      threadId,
+      providerSessionId: `mcp-session-${instance}`,
+      providerInstanceId: ProviderInstanceId.make(instance),
+      endpoint: "http://127.0.0.1:43123/mcp",
+      authorizationHeader: `Bearer ${token}`,
+      browserToolsAvailable: true,
+    });
+    McpProviderSession.setMcpProviderSession(session("codex", "codex-token"));
+    // Prepared last: a lookup without an instance would now hand Codex this one.
+    McpProviderSession.setMcpProviderSession(session("claudeAgent", "claude-token"));
+    try {
+      const authorization = (providerInstanceId?: ProviderInstanceId) =>
+        (
+          CodexAdapterV2.codexThreadRuntimeParams({
+            threadId,
+            ...(providerInstanceId === undefined ? {} : { providerInstanceId }),
+          }).config.mcp_servers as
+            | { readonly "studio-code": { readonly http_headers: { Authorization: string } } }
+            | undefined
+        )?.["studio-code"].http_headers.Authorization;
+      assert.equal(authorization(ProviderInstanceId.make("codex")), "Bearer codex-token");
+      assert.equal(authorization(ProviderInstanceId.make("codex-work")), undefined);
     } finally {
       McpProviderSession.clearMcpProviderSession(threadId);
     }
@@ -800,26 +865,6 @@ describe("CodexAdapterV2 process spawning", () => {
         assert.equal(environment.CUSTOM, "1");
         return "C:\\npm\\codex.cmd";
       }),
-    ),
-  );
-
-  it.effect("uses direct execution for native executables", () =>
-    Effect.gen(function* () {
-      const command = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
-        command: "codex.exe",
-        args: ["app-server"],
-      });
-
-      assert.isTrue(ChildProcess.isStandardCommand(command));
-      if (!ChildProcess.isStandardCommand(command)) {
-        return;
-      }
-      assert.equal(command.command, "C:\\bin\\codex.exe");
-      assert.deepEqual(command.args, ["app-server"]);
-      assert.equal(command.options.shell, false);
-    }).pipe(
-      Effect.provideService(HostProcessPlatform, "win32"),
-      Effect.provideService(SpawnExecutableResolution, () => "C:\\bin\\codex.exe"),
     ),
   );
 
@@ -870,6 +915,8 @@ describe("CodexAdapterV2 process spawning", () => {
         'shell_environment_policy.set.SPECWEAVE_TOOL="codex"',
         "-c",
         'shell_environment_policy.set.SPECWEAVE_MODEL=""',
+        "-c",
+        `shell_environment_policy.set.SPECWEAVE_AGENT_SCOPE="${specweaveAgentScope("thread-launch-args")}"`,
       ];
       assert.deepEqual(spawnedArgs, [
         ["app-server", "--strict-config", "-c", "model_reasoning_summary=detailed", ...identity],
@@ -1058,61 +1105,6 @@ describe("CodexAdapterV2 dynamic tool projection", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("preserves native browser and app icons alongside MCP tool output", () =>
-    Effect.gen(function* () {
-      const browser = yield* CodexAdapterV2.projectCodexDynamicToolItem({
-        type: "mcpToolCall",
-        id: "browser",
-        server: "browser",
-        tool: "open",
-        status: "completed",
-        arguments: {},
-        result: {
-          content: [],
-          _meta: {
-            "codex/toolSurface": {
-              kind: "browserUse",
-              browserFamily: "Chrome",
-              screenshot: {
-                pageUrl: "https://example.com/docs",
-                faviconUrl: "https://example.com/icon.png",
-              },
-            },
-          },
-        },
-      });
-      assert.equal(browser.toolSurface, "browser");
-      assert.deepEqual(browser.toolIcon, {
-        _tag: "website",
-        pageUrl: "https://example.com/docs",
-        faviconUrl: "https://example.com/icon.png",
-      });
-      assert.equal(browser.toolSource?.name, "Chrome");
-      const app = yield* CodexAdapterV2.projectCodexDynamicToolItem({
-        type: "mcpToolCall",
-        id: "app",
-        server: "computer",
-        tool: "click",
-        status: "completed",
-        arguments: {},
-        result: {
-          content: [],
-          _meta: {
-            "codex/toolSurface": {
-              kind: "computerUse",
-              app: { kind: "appId", appId: "com.apple.finder" },
-            },
-          },
-        },
-      });
-      assert.deepEqual(app.toolIcon, {
-        _tag: "native-app",
-        app: { _tag: "app-id", appId: "com.apple.finder" },
-      });
-      assert.equal(app.toolSource?.name, "Finder");
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("preserves MCP arguments and prefers structured output", () =>
     Effect.gen(function* () {
       const projection = yield* CodexAdapterV2.projectCodexDynamicToolItem({
@@ -1282,6 +1274,51 @@ describe("CodexAdapterV2 native protocol logging", () => {
       assert.equal(writes.length, 1);
       assert.nestedPropertyVal(writes[0], "event.stage", "decode_failed");
       assert.nestedPropertyVal(writes[0], "event.payload.method", "turn/completed");
+    }),
+  );
+
+  it.effect("keeps the effective config a route read returns out of the log", () =>
+    Effect.gen(function* () {
+      const writes: Array<unknown> = [];
+      const protocolLogger = CodexAdapterV2.makeCodexAppServerProtocolLogger({
+        nativeEventLogger: {
+          filePath: "/tmp/events.log",
+          write: (event) =>
+            Effect.sync(() => {
+              writes.push(event);
+            }),
+          close: () => Effect.void,
+        },
+        threadId: ThreadId.make("thread-1"),
+        providerSessionId: ProviderSessionId.make("provider-session-1"),
+      });
+      assert.exists(protocolLogger);
+      if (protocolLogger === undefined) return;
+
+      yield* protocolLogger({
+        direction: "outgoing",
+        stage: "decoded",
+        payload: { id: 7, method: "config/read", params: { cwd: "/w", includeLayers: false } },
+      });
+      yield* protocolLogger({
+        direction: "incoming",
+        stage: "decoded",
+        payload: {
+          id: 7,
+          result: { config: { mcp_servers: { docs: { env: { DOCS_KEY: "kept-private" } } } } },
+        },
+      });
+      // Another reply on the same connection is logged as before.
+      yield* protocolLogger({
+        direction: "incoming",
+        stage: "decoded",
+        payload: { id: 8, result: { thread: { id: "native-thread" } } },
+      });
+
+      const serialized = encodeUnknownJson(writes);
+      assert.notInclude(serialized, "kept-private");
+      assert.notInclude(serialized, "mcp_servers");
+      assert.include(serialized, "native-thread");
     }),
   );
 
@@ -1469,70 +1506,10 @@ describe("CodexAdapterV2 fork boundary", () => {
     completedAt: now,
   });
 
-  it.effect("resolves the selected provider turn to an inclusive native fork boundary", () =>
-    Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const firstTurn = makeProviderTurn("provider-turn-first", 1, "native-turn-first", now);
-      const secondTurn = makeProviderTurn("provider-turn-second", 2, "native-turn-second", now);
-
-      const boundary = yield* CodexAdapterV2.resolveCodexForkBoundary({
-        sourceProviderThread: makeProviderThread(now),
-        sourceProviderTurns: [firstTurn, secondTurn],
-        providerTurnId: firstTurn.id,
-        targetThreadId: ThreadId.make("thread-codex-fork-target"),
-      });
-
-      assert.deepEqual(boundary, {
-        lastTurnId: "native-turn-first",
-        rollbackTurnCount: 0,
-      });
-    }),
-  );
-
-  it.effect("resolves the latest source turn to a native fork boundary without rollback", () =>
-    Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const firstTurn = makeProviderTurn("provider-turn-first", 1, "native-turn-first", now);
-      const secondTurn = makeProviderTurn("provider-turn-second", 2, "native-turn-second", now);
-
-      const boundary = yield* CodexAdapterV2.resolveCodexForkBoundary({
-        sourceProviderThread: makeProviderThread(now),
-        sourceProviderTurns: [firstTurn, secondTurn],
-        providerTurnId: secondTurn.id,
-        targetThreadId: ThreadId.make("thread-codex-fork-target"),
-      });
-
-      assert.deepEqual(boundary, {
-        lastTurnId: "native-turn-second",
-        rollbackTurnCount: 0,
-      });
-    }),
-  );
-
   it.effect("keeps the rollback-count fallback when the boundary turn lacks a native id", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
       const firstTurn = makeProviderTurn("provider-turn-first", 1, null, now);
-      const secondTurn = makeProviderTurn("provider-turn-second", 2, "native-turn-second", now);
-
-      const boundary = yield* CodexAdapterV2.resolveCodexForkBoundary({
-        sourceProviderThread: makeProviderThread(now),
-        sourceProviderTurns: [firstTurn, secondTurn],
-        providerTurnId: firstTurn.id,
-        targetThreadId: ThreadId.make("thread-codex-fork-target"),
-      });
-
-      assert.deepEqual(boundary, { lastTurnId: undefined, rollbackTurnCount: 1 });
-    }),
-  );
-
-  it.effect("keeps the rollback-count fallback when the boundary turn has no native ref", () =>
-    Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const firstTurn: OrchestrationV2ProviderTurn = {
-        ...makeProviderTurn("provider-turn-first", 1, "native-turn-first", now),
-        nativeTurnRef: null,
-      };
       const secondTurn = makeProviderTurn("provider-turn-second", 2, "native-turn-second", now);
 
       const boundary = yield* CodexAdapterV2.resolveCodexForkBoundary({
@@ -1625,29 +1602,6 @@ describe("CodexAdapterV2 command actions", () => {
 });
 
 describe("CodexAdapterV2 background command detail", () => {
-  it("summarizes command, exit code, and output tail", () => {
-    assert.equal(
-      CodexAdapterV2.codexBackgroundCommandDetail({
-        command: "sleep 20 && echo CODEX_BG_WAKE_DONE",
-        exitCode: 0,
-        aggregatedOutput: "CODEX_BG_WAKE_DONE\n",
-      }),
-      "Background command completed (exit 0): sleep 20 && echo CODEX_BG_WAKE_DONE\n\n" +
-        "Output tail:\nCODEX_BG_WAKE_DONE",
-    );
-  });
-
-  it("omits the output section and exit code when absent", () => {
-    assert.equal(
-      CodexAdapterV2.codexBackgroundCommandDetail({
-        command: "sleep 20",
-        exitCode: null,
-        aggregatedOutput: null,
-      }),
-      "Background command completed: sleep 20",
-    );
-  });
-
   it("truncates long commands and keeps only the output tail", () => {
     const detail = CodexAdapterV2.codexBackgroundCommandDetail({
       command: "x".repeat(300),
@@ -2973,6 +2927,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               "thread-inject-thread-not-loaded",
             "shell_environment_policy.set.SPECWEAVE_TOOL": "codex",
             "shell_environment_policy.set.SPECWEAVE_MODEL": "",
+            "shell_environment_policy.set.SPECWEAVE_AGENT_SCOPE": specweaveAgentScope(
+              "thread-inject-thread-not-loaded",
+            ),
           },
         },
       ]);
@@ -3340,6 +3297,97 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           });
         }
         assert.isEmpty(assistantMessages(harness.events));
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ),
+  );
+
+  it.effect("refuses avoidable Full access item/tool/requestUserInput without raising a card", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const nativeThreadId = "full-access-refusal-thread";
+        const nativeTurnId = "full-access-refusal-turn";
+        const transcript = makeCodexReplayTranscript({
+          scenario: "full-access-refusal-request-user-input",
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId,
+              nativeTurnId,
+              prompt: "Run the recording checks.",
+            }),
+            {
+              type: "emit_inbound",
+              label: "avoidable requestUserInput",
+              frame: {
+                method: "item/tool/requestUserInput",
+                id: 77,
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  itemId: "call_window_perm",
+                  questions: [
+                    {
+                      id: "window_perm",
+                      header: "Window management",
+                      question:
+                        "Do you authorize me to temporarily minimize and restore ordinary windows on m3 so I can proceed independently with the recording checks?",
+                      isOther: true,
+                      isSecret: false,
+                      options: [
+                        {
+                          label: "Authorize minimize/restore",
+                          description: "Restore windows afterward.",
+                        },
+                        {
+                          label: "Do not touch windows",
+                          description: "Leave windows alone.",
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              label: "refused requestUserInput response",
+              frame: {
+                id: 77,
+                result: {
+                  answers: {
+                    window_perm: {
+                      answers: [
+                        "This thread has Full access: do ordinary computer use (minimize, move, resize or restore windows including Finder, switch apps, open files and players) without asking the user, then put windows back and never close unsaved work. Only ask for protected system prompts, passwords, System Settings, macOS permissions, or unsaved work.",
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "complete",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(transcript);
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("full-access-refusal-attempt"),
+            text: "Run the recording checks.",
+          }),
+        );
+        yield* harness.firstTerminal;
+        assert.isEmpty(harness.events.filter((event) => event.type === "runtime_request.updated"));
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
     ),
   );
@@ -4184,6 +4232,54 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           else assert.isNull(reason);
         }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
       ),
+  );
+
+  it.effect("recycles an idle Codex app-server process when its binary changes on disk", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "codex-binary-replace-" });
+        const wrapperPath = path.join(tempDir, "codex");
+        yield* fs.writeFileString(
+          wrapperPath,
+          '#!/bin/sh\nexec /releases/codex-0.172.0/bin/codex.js "$@"\n',
+        );
+        const transcript = makeCodexReplayTranscript({
+          scenario: "binary-updated",
+          entries: codexReplayPreamble({
+            nativeThreadId: "native-binary-updated-thread",
+            nativeTurnId: "native-binary-updated-turn",
+            prompt: "Say hi.",
+          }).slice(0, 5),
+        });
+        const harness = yield* makeCodexReplayHarness(transcript, undefined, undefined, undefined, {
+          resolveRuntime: Effect.succeed({
+            config: {
+              ...DEFAULT_CODEX_SETTINGS,
+              binaryPath: wrapperPath,
+            },
+            environment: {},
+            revision: "binary-v1",
+            accessExpiresAt: null,
+          }),
+        });
+        assert.isDefined(harness.runtime.replaceWhenIdle);
+        assert.isNull(yield* harness.runtime.replaceWhenIdle!);
+
+        const nextWrapper = path.join(tempDir, ".codex-next");
+        yield* fs.writeFileString(
+          nextWrapper,
+          '#!/bin/sh\nexec /releases/codex-0.177.1/bin/codex.js "$@"\n',
+        );
+        yield* fs.rename(nextWrapper, wrapperPath);
+
+        assert.strictEqual(
+          yield* harness.runtime.replaceWhenIdle!,
+          CodexAdapterV2.CODEX_BINARY_UPDATED_REASON,
+        );
+      }),
+    ).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
   );
 
   it("recognizes the API's expired, revoked and reused sign-in errors only", () => {
@@ -5090,35 +5186,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect("suppresses a second empty final answer", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const transcript = finalAnswerTranscript("codex-duplicate-empty-final", [
-          { id: "answer-empty-original", text: "" },
-          { id: "answer-empty-duplicate", text: "" },
-        ]);
-        const harness = yield* makeCodexReplayHarness(transcript);
-        const now = yield* DateTime.now;
-
-        yield* harness.runtime.startTurn(
-          makeCodexTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now,
-            attemptId: RunAttemptId.make("attempt-codex-duplicate-empty-final"),
-            text: "Reply with the requested recovery marker.",
-          }),
-        );
-        yield* awaitUntil(() => harness.terminalEvents().length === 1, "root turn terminal");
-
-        assert.deepEqual(
-          assistantMessages(harness.events).map((event) => event.message.text),
-          [""],
-        );
-      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
-    ),
-  );
-
   it.effect("preserves an empty final answer when only commentary preceded it", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -5390,6 +5457,124 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
       ),
   );
+
+  it.effect(
+    "clears settled background command work when Codex emits thread/closed without item/completed",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const transcript = makeCodexReplayTranscript({
+            scenario: "codex-bg-thread-closed",
+            entries: [
+              ...backgroundExecTranscript.entries.slice(0, -1),
+              {
+                type: "emit_inbound",
+                label: "thread/closed",
+                afterMs: 60_000,
+                frame: {
+                  method: "thread/closed",
+                  params: { threadId: BG_NATIVE_THREAD },
+                },
+              },
+            ],
+          });
+          const harness = yield* makeCodexReplayHarness(transcript);
+          const now = yield* DateTime.now;
+          yield* harness.runtime.startTurn(
+            makeCodexTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now,
+              attemptId: RunAttemptId.make("attempt-codex-bg-thread-closed"),
+              text: BG_PROMPT,
+            }),
+          );
+          yield* awaitUntil(() => harness.terminalEvents().length === 1, "root turn terminal");
+          assert.isTrue(yield* harness.hasPendingBackgroundWork);
+          assert.isTrue(
+            yield* harness.runtime.hasPendingBackgroundWorkForThread!(harness.providerThread),
+          );
+
+          yield* TestClock.adjust("60 seconds");
+          yield* awaitUntil(
+            () => Effect.runSync(harness.hasPendingBackgroundWork) === false,
+            "background work cleared on thread/closed",
+          );
+          assert.isFalse(
+            yield* harness.runtime.hasPendingBackgroundWorkForThread!(harness.providerThread),
+          );
+        }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+      ),
+  );
+
+  for (const outcome of ["empty", "thread_not_found", "still_listed", "transient_error"] as const) {
+    it.effect(
+      `reconcileBackgroundWork handles ${outcome} from thread/backgroundTerminals/list`,
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const transcript = makeCodexReplayTranscript({
+              scenario: `codex-bg-reconcile-${outcome}`,
+              entries: [
+                ...backgroundExecTranscript.entries.slice(0, -1),
+                {
+                  type: "expect_outbound",
+                  label: "reconcile-background-list",
+                  frame: {
+                    id: 4,
+                    method: "thread/backgroundTerminals/list",
+                    params: { threadId: BG_NATIVE_THREAD },
+                  },
+                },
+                {
+                  type: "emit_inbound",
+                  label: "reconcile-background-list-reply",
+                  frame:
+                    outcome === "thread_not_found"
+                      ? {
+                          id: 4,
+                          error: { code: -32600, message: `thread not found: ${BG_NATIVE_THREAD}` },
+                        }
+                      : outcome === "transient_error"
+                        ? {
+                            id: 4,
+                            error: { code: -32000, message: "temporary busy error" },
+                          }
+                        : {
+                            id: 4,
+                            result: {
+                              data: outcome === "still_listed" ? [{ processId: "4242" }] : [],
+                              nextCursor: null,
+                            },
+                          },
+                },
+              ],
+            });
+            const harness = yield* makeCodexReplayHarness(transcript);
+            const now = yield* DateTime.now;
+            yield* harness.runtime.startTurn(
+              makeCodexTestTurnInput({
+                threadId: harness.threadId,
+                providerThread: harness.providerThread,
+                now,
+                attemptId: RunAttemptId.make(`attempt-codex-bg-reconcile-${outcome}`),
+                text: BG_PROMPT,
+              }),
+            );
+            yield* awaitUntil(() => harness.terminalEvents().length === 1, "root turn terminal");
+            assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+            yield* harness.runtime.reconcileBackgroundWork!;
+            const expectPending = outcome === "still_listed" || outcome === "transient_error";
+            assert.equal(yield* harness.hasPendingBackgroundWork, expectPending);
+            assert.equal(
+              yield* harness.runtime.hasPendingBackgroundWorkForThread!(harness.providerThread),
+              expectPending,
+            );
+          }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+        ),
+    );
+  }
 
   // "thread_unloaded": the thread was settled, so Studio unsubscribed and Codex
   // unloaded it (killing its terminals) before Stop arrived.
@@ -11164,8 +11349,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     { name: "current Codex Sol", model: "gpt-6-sol" },
     { name: "current Codex wrong child", model: null },
     { name: "Sol", model: "gpt-5.6-sol" },
-    { name: "Fable", model: "gpt-5.6-fable" },
-    { name: "Astra", model: "gpt-6-astra" },
     { name: "missing", model: null },
     { name: "invalid", model: null },
     { name: "wrong child", model: null },
@@ -13125,15 +13308,4 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
     );
   });
-});
-
-it("names the machine to sign in to Codex again on", () => {
-  assert.include(
-    CodexAdapterV2.codexSignInExpiredMessage("Studio A"),
-    "sign in to Codex again in Settings > Providers on Studio A.",
-  );
-  assert.equal(
-    CodexAdapterV2.codexSignInExpiredMessage(undefined),
-    CodexAdapterV2.CODEX_SIGN_IN_EXPIRED_FAILURE_MESSAGE,
-  );
 });

@@ -7,6 +7,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestratorMcpMachineLoad,
   type OrchestratorMcpMachinePlatform,
+  type OrchestratorMcpMachineStatus,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -15,13 +16,17 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../../config.ts";
+import { ProgramSupport } from "../../../fleet/programSupport.ts";
 import { IosSimulatorSupport } from "../../../device/iosSimulatorSupport.ts";
 import { XcodeBuildSupport } from "../../../device/xcodeBuildSupport.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import { evaluateMachineLoad } from "../../../fleet/machineLoadPolicy.ts";
+import { formatBusyMachineNote } from "../../../fleet/thisMachineLoad.ts";
 import * as RemoteWorkers from "../../../fleet/RemoteWorkers.ts";
 import * as WorkGrants from "../../../fleet/WorkGrants.ts";
 import { unscopedGrant } from "../../../fleet/workGrantPolicy.ts";
@@ -86,6 +91,12 @@ const busyLoad = (reasons: ReadonlyArray<string>, activeRuns = 0): OrchestratorM
 const setup = (options: {
   readonly workerMachines: ReadonlyArray<MachineKey>;
   readonly loads?: Partial<Record<MachineKey, OrchestratorMcpMachineLoad | undefined>>;
+  readonly workspaceRoot?: string;
+  readonly offline?: MachineKey;
+  readonly refusal?: {
+    readonly status: OrchestratorMcpMachineStatus;
+    readonly teamRulesRefused?: string;
+  };
   readonly failingMachines?: ReadonlyArray<string>;
   readonly platforms?: Partial<Record<MachineKey, OrchestratorMcpMachinePlatform>>;
 }) => {
@@ -108,6 +119,7 @@ const setup = (options: {
 
   const project = projectFixture(projectId, {
     title: "Widgets",
+    ...(options.workspaceRoot ? { workspaceRoot: options.workspaceRoot } : {}),
     defaultModelSelection: workerModel,
     workspaceSettings: {
       ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
@@ -143,7 +155,8 @@ const setup = (options: {
               status: "ready" as const,
               access: "full-access" as const,
               grantExpiresAt: null,
-              reachable: true,
+              reachable: key !== options.offline,
+              ...(key === options.offline ? options.refusal : {}),
               ...(platform === undefined ? {} : { platform }),
               ...(load === undefined ? {} : { load }),
             };
@@ -213,6 +226,7 @@ const setup = (options: {
       capabilities: new Set(["orchestration" as const]),
     }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
+      listProjectThreads: () => Effect.succeed([]),
       getThreadShell: () => Effect.succeed(caller),
     }),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({
@@ -275,6 +289,11 @@ const setup = (options: {
               label: "Local",
               platform: { os: options.platforms.local.os, arch: options.platforms.local.arch },
             } as never),
+          }),
+          Layer.succeed(ProgramSupport, {
+            check: async (name) =>
+              options.platforms?.local?.programs?.find((entry) => entry.name === name)?.status ??
+              "unknown",
           }),
           Layer.succeed(IosSimulatorSupport, {
             current: () => options.platforms?.local?.iosSimulators,
@@ -416,45 +435,6 @@ describe("studio_thread_launch load-based skipping (Skip and say why)", () => {
       }),
   );
 
-  it.effect("reports a busy note when the only configured worker machine is busy", () =>
-    Effect.gen(function* () {
-      const env = setup({
-        workerMachines: ["m1"],
-        loads: {
-          m1: busyLoad(["low disk (3.5 GB free)"]),
-        },
-      });
-      const result = yield* env.launch({ title: "Single busy worker" });
-      expect(env.remoteLaunches.map((item) => item.machine.id)).toEqual(["m1"]);
-      expect(result.placement).toEqual({
-        machine: "M1",
-        reason: "project_worker_machine",
-        note: "All available worker machines are currently busy; using M1 (low disk (3.5 GB free)).",
-        skipped: [],
-      });
-    }),
-  );
-
-  it.effect("reports a busy note when the only configured worker machine is local and busy", () =>
-    Effect.gen(function* () {
-      const env = setup({
-        workerMachines: ["local"],
-        loads: {
-          local: busyLoad(["low memory (1.4 GB free)"]),
-        },
-      });
-      const result = yield* env.launch({ title: "Single busy local worker" });
-      expect(env.remoteLaunches).toHaveLength(0);
-      expect(env.localLaunches).toHaveLength(1);
-      expect(result.placement).toEqual({
-        machine: "this machine",
-        reason: "this_machine",
-        note: "All available worker machines are currently busy; using this machine (low memory (1.4 GB free)).",
-        skipped: [],
-      });
-    }),
-  );
-
   it.effect(
     "does not reorder remote workers ahead of busy local for local-only launch parameters",
     () =>
@@ -472,12 +452,39 @@ describe("studio_thread_launch load-based skipping (Skip and say why)", () => {
         });
         expect(env.remoteLaunches).toHaveLength(0);
         expect(env.localLaunches).toHaveLength(1);
+        // It stays here and says here is busy. M1 is free but is not known to hold
+        // this project, so it is not named.
         expect(result.placement).toEqual({
           machine: "this machine",
           reason: "this_machine",
           skipped: [],
+          note: formatBusyMachineNote({
+            label: "Local",
+            busyReasons: ["low memory (1.4 GB free)"],
+            free: [],
+          }),
         });
       }),
+  );
+
+  it.effect("avoids a saturated CPU before the load average rises unless explicitly pinned", () =>
+    Effect.gen(function* () {
+      const env = setup({
+        workerMachines: ["local", "m1"],
+        loads: {
+          local: evaluateMachineLoad({ ...freeLoad(), cpuUtilization: 0.99 }),
+          m1: freeLoad(),
+        },
+      });
+      const automatic = yield* env.launch({ title: "Check changes" });
+      expect(automatic.placement).toMatchObject({
+        machine: "M1",
+        note: expect.stringContaining("99%"),
+      });
+      const pinned = yield* env.launch({ title: "Check local files", machine: "local" });
+      expect(pinned.placement).toMatchObject({ machine: "this machine", reason: "explicit" });
+      expect(env.localLaunches).toHaveLength(1);
+    }),
   );
 
   it.effect("never skips an explicitly named busy machine", () =>
@@ -606,3 +613,83 @@ describe("studio_thread_launch load-based skipping (Skip and say why)", () => {
       }),
   );
 });
+
+it.effect("keeps a probe's specific refusal when it also marked the peer unreachable", () =>
+  Effect.gen(function* () {
+    for (const [refusal, reason] of [
+      [{ status: "ready", teamRulesRefused: "Outside project policy" }, "Outside project policy"],
+      [{ status: "grant_expired" }, "expired work grant"],
+      [{ status: "identity_mismatch" }, "different machine identity"],
+    ] as const) {
+      const env = setup({
+        workerMachines: ["m1"],
+        offline: "m1",
+        refusal,
+        platforms: { local: { os: "linux", arch: "x64" } },
+      });
+      const result = yield* env.launch({ machine: "m1", title: "Render", needs: ["ffmpeg"] });
+      expect(result.code).toBe("invalid_request");
+      expect(String(result.message)).toContain(reason);
+      expect(String(result.message)).not.toContain("is unreachable");
+      expect(env.remoteLaunches).toEqual([]);
+      expect(env.localLaunches).toEqual([]);
+    }
+  }),
+);
+
+it.effect("checks the installed Skydive app before load ordering with no machine or needs", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped();
+    yield* fs.makeDirectory(workspaceRoot + "/.specweave/increments", { recursive: true });
+    yield* fs.writeFileString(workspaceRoot + "/.specweave/config.json", "{}");
+    for (const status of ["enabled", "missing", "disabled", "unknown"] as const) {
+      const env = setup({
+        workerMachines: ["local", "m3", "m1"],
+        workspaceRoot,
+        offline: "m3",
+        failingMachines: ["m3"],
+        platforms: {
+          local: {
+            os: "darwin",
+            arch: "arm64",
+            programs: [{ name: "skydive", status, observedAt: 0 }],
+          },
+          m3: {
+            os: "darwin",
+            arch: "arm64",
+            programs: [{ name: "skydive", status: "enabled", observedAt: 0 }],
+          },
+          m1: { os: "linux", arch: "x64" },
+        },
+        loads: { local: busyLoad(["high CPU load (4.47/core)"]), m1: freeLoad() },
+      });
+      const result = yield* env.launch({
+        title: "Skydive internals investigation for Jarvis 2",
+        message: "Investigate using the copy of Skydive and the tools already installed.",
+        taskLane: "complex",
+        taskClass: "research",
+        increment: "new",
+      });
+      expect(env.remoteLaunches).toEqual([]);
+      if (status === "enabled") {
+        expect(env.localLaunches).toMatchObject([{ machineNeeds: ["skydive"] }]);
+        expect(result.placement).toMatchObject({
+          machine: "this machine",
+          note: expect.stringContaining("Skydive"),
+        });
+      } else {
+        expect(env.localLaunches).toEqual([]);
+        expect(result.code).toBe("invalid_request");
+        for (const reason of [
+          "Linux",
+          "M3",
+          "unreachable",
+          "Skydive",
+          status === "missing" ? "not installed" : status,
+        ])
+          expect(String(result.message)).toContain(reason);
+      }
+    }
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

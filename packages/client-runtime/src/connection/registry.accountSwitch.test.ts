@@ -103,6 +103,37 @@ describe("EnvironmentRegistry account switch", () => {
     }),
   );
 
+  // 1434's first open finding: the saved entry went first, so a failed clear left
+  // cached chats that no saved machine pointed to.
+  it.effect("a sign-out whose cache clear fails keeps the machine saved, cache and all", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([RELAY_TARGET, SECOND_RELAY_TARGET], [], [], {
+        beforeCacheClear: (environmentId) =>
+          environmentId === RELAY_TARGET.environmentId
+            ? Effect.fail(
+                new Persistence.ConnectionPersistenceError({
+                  operation: "clear-environment",
+                  message: "Fixture: the browser store refused the clear",
+                }),
+              )
+            : Effect.void,
+      });
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const exit = yield* registry.removeRelayEnvironments().pipe(Effect.exit);
+
+        expect(exit._tag).toBe("Failure");
+        const targets = yield* Ref.get(harness.storedTargets);
+        expect(hasRoutes(targets, RELAY_TARGET.environmentId)).toBe(true);
+        expect(hasRoutes(targets, SECOND_RELAY_TARGET.environmentId)).toBe(false);
+        expect(yield* Ref.get(harness.cacheClears)).toEqual([SECOND_RELAY_TARGET.environmentId]);
+        expect(yield* Ref.get(harness.ownedDataClears)).toEqual([
+          SECOND_RELAY_TARGET.environmentId,
+        ]);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
   it.effect("forgetting a machine on this window never stops its SSH server", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness([SSH_CONNECTION], [SSH_PROFILE]);

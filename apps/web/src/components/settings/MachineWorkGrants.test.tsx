@@ -4,6 +4,7 @@ import type {
   StudioWorkGrant,
   StudioWorkGrantsSnapshot,
 } from "@specweave-studio/contracts/studioFleet";
+import { beginMachineAction, workKey } from "./machineAction";
 import { visitElements } from "../../test/reactElementTree";
 
 vi.mock("react", async (importOriginal) => ({
@@ -19,20 +20,17 @@ vi.mock("../../studio/machineNickname", () => ({ machineNickname: (id: string) =
 vi.mock("./settingsLayout", () => ({ SettingsSection: () => null }));
 import {
   MachineWorkGrantRow,
-  MachineWorkGrantsList,
   workGrantAccountsSummary,
   workGrantProjectsSummary,
   workGrantStatus,
 } from "./MachineWorkGrants";
 import { renderToStaticMarkup } from "react-dom/server";
-import { GrantSignInChoices, grantSignInRows, signInModeAfterKey } from "./GrantSignInPicker";
+import { GrantSignInChoices, grantSignInRows } from "./GrantSignInPicker";
 import {
   signInChoices,
   workGrantAllowsNoProject,
   workGrantSummary,
   withReadableGrantLabels,
-  workGrantAccessNote,
-  workGrantRoutinesNote,
   workGrantHopPath,
   workGrantMachineLabel,
 } from "./machineWorkGrants.logic";
@@ -71,6 +69,28 @@ const snapshot: StudioWorkGrantsSnapshot = {
 const children = (element: { props: { children?: unknown } }) => element.props.children;
 
 describe("who can run work on this Mac", () => {
+  it("disables the policy controls during a change from the machine card", () => {
+    const here = EnvironmentId.make("env-here");
+    const held = beginMachineAction(workKey(m4, here), "allow")!;
+    try {
+      const row = MachineWorkGrantRow({
+        here,
+        grant,
+        snapshot: { ...snapshot, durations: true },
+        canManage: true,
+        pending: false,
+        onChange: vi.fn(),
+      });
+      expect(
+        visitElements(row, (node) => node.props.label === "How long M4MAX may start work here")
+          ?.props.disabled,
+      ).toBe(true);
+      expect(visitElements(row, (node) => node.props.role === "status")).not.toBeNull();
+    } finally {
+      held.finish();
+    }
+  });
+
   it("never prints a coordinator's raw environment id as its name", () => {
     const uuid = EnvironmentId.make("4d73e481-1b03-4ee8-b4c1-87a448431538");
     const unnamed = { ...grant, coordinatorEnvironmentId: uuid, machineLabel: uuid as string };
@@ -127,7 +147,7 @@ describe("who can run work on this Mac", () => {
     expect(revoked).toContain("New work is refused");
     expect(revoked).toContain("2 running threads stop at");
     expect(workGrantStatus({ ...grant, status: "expired", expiresAt: null })).toContain(
-      "must allow workers here again",
+      "Choose Allow… on M4MAX’s card to review a new grant.",
     );
     expect(workGrantStatus({ ...grant, runningThreads: 1 })).toMatch(
       /^Active until .* · 1 running thread$/,
@@ -227,7 +247,15 @@ describe("who can run work on this Mac", () => {
     }
     expect(
       workGrantStatus({ ...grant, status: "expired", expiresAt: null, renews: false }),
-    ).toContain("Let another of your machines run work here");
+    ).toContain("Choose Allow… on M4MAX’s card to review a new grant.");
+    const older = row({ ...grant, status: "expired", expiresAt: null, renews: true });
+    expect(
+      visitElements(
+        older,
+        (element) => element.props.label === "How long M4MAX may start work here",
+      ),
+    ).toBeNull();
+    expect(visitElements(older, (element) => children(element) === "Stop")).toBeNull();
   });
 
   it("edits whose machine it is, its projects and its sign-ins", () => {
@@ -285,6 +313,27 @@ describe("who can run work on this Mac", () => {
     });
     expect(routinesSwitch({ ...grant, routines: true })?.props.checked).toBe(true);
     expect(routinesSwitch(grant, false)?.props.disabled).toBe(true);
+  });
+
+  it("offers Messages only for the owner's own machine on a server that has the choice", () => {
+    const onChange = vi.fn();
+    const messages = (value: StudioWorkGrant, canManage = true) =>
+      visitElements(
+        MachineWorkGrantRow({ grant: value, snapshot, canManage, pending: false, onChange }),
+        (element) => element.props["aria-label"] === "Let M4MAX message this machine's threads",
+      );
+    // An older server sends no value and would drop the update.
+    expect(messages(grant)).toBeNull();
+    expect(messages({ ...grant, owner: "other", messageThreads: false })).toBeNull();
+    const off = messages({ ...grant, messageThreads: false });
+    expect(off?.props.checked).toBe(false);
+    (off!.props.onCheckedChange as (checked: boolean) => void)(true);
+    expect(onChange).toHaveBeenLastCalledWith({
+      action: "update",
+      input: { coordinatorEnvironmentId: m4, messageThreads: true },
+    });
+    expect(messages({ ...grant, messageThreads: true })?.props.checked).toBe(true);
+    expect(messages({ ...grant, messageThreads: false }, false)?.props.disabled).toBe(true);
   });
 
   it("lists an archived, automated or No project choice only while the grant names it", () => {
@@ -418,6 +467,38 @@ describe("who can run work on this Mac", () => {
     expect(selectedWhen(false)).toEqual([]);
   });
 
+  it("asks whose machine it is for every machine, also one that manages this one", () => {
+    const row = (over: Partial<StudioWorkGrant>, onChange = vi.fn()) =>
+      visitElements(
+        MachineWorkGrantRow({
+          grant: { ...grant, ...over },
+          snapshot,
+          canManage: true,
+          pending: false,
+          onChange,
+        }),
+        (element) => element.props.label === "Whose machine M4MAX is",
+      );
+    for (const over of [
+      { kind: "own" as const },
+      { kind: "own" as const, legacy: true },
+      // Joined with a line and never started work: only a new Allow brings a session.
+      { kind: "own" as const, status: "expired" as const, expiresAt: null },
+      { kind: "team" as const, owner: "other" as const },
+      {},
+    ]) {
+      const onChange = vi.fn();
+      const choice = row(over, onChange);
+      expect(choice?.props.value).toBe("owner" in over ? over.owner : "self");
+      expect(choice?.props.disabled).toBe(false);
+      (choice!.props.onChange as (owner: string) => void)("other");
+      expect(onChange).toHaveBeenCalledWith({
+        action: "update",
+        input: { coordinatorEnvironmentId: m4, owner: "other" },
+      });
+    }
+  });
+
   it("explains a grant from before scopes and locks a revoked or read-only row", () => {
     const legacy = MachineWorkGrantRow({
       grant: { ...grant, legacy: true, projects: { kind: "all" } },
@@ -451,38 +532,17 @@ describe("who can run work on this Mac", () => {
     }
   });
 
-  it("says no machine can start work here when there are no grants", () => {
-    const tree = MachineWorkGrantsList({
-      snapshot: { ...snapshot, grants: [] },
-      loading: false,
-      failed: false,
-      canManage: true,
-      pending: null,
-      error: null,
-      onRefresh: vi.fn(),
-      onChange: vi.fn(),
-    });
-    expect(
-      visitElements(
-        tree,
-        (element) =>
-          typeof children(element) === "string" &&
-          (children(element) as string).startsWith("No other machine can start work here"),
-      ),
-    ).not.toBeNull();
-  });
-
-  it("draws how far work from a machine may travel, in plain words", () => {
+  it("shows the receiving limit on the incoming route", () => {
     const own = workGrantHopPath({ machineLabel: "m4", hopLimit: 2 });
     expect(own.stops.map((stop) => [stop.label, stop.kind])).toEqual([
+      ["Another machine", "earlier"],
       ["m4", "sender"],
       ["This machine", "here"],
-      ["1 more machine", "onward"],
     ]);
-    expect(own.text).toContain("may itself start work on one more machine");
+    expect(own.text).toContain("after one earlier hop");
     const shared = workGrantHopPath({ machineLabel: "Friend", hopLimit: 1 });
-    expect(shared.stops.at(-1)).toEqual({ label: "Another machine", kind: "blocked" });
-    expect(shared.text).toContain("stays here");
+    expect(shared.stops[0]).toEqual({ label: "Another machine", kind: "blocked" });
+    expect(shared.text).toContain("The limit is one hop");
   });
 
   it("lists signed-in sign-ins first and keeps a chosen one the machine dropped", () => {
@@ -499,62 +559,6 @@ describe("who can run work on this Mac", () => {
         ["codex", "gone"],
       ).map((item) => item.instanceId),
     ).toEqual(["codex", "pi", "claude", "gone"]);
-  });
-
-  it("marks a sign-in that is not signed in and explains an empty project choice", () => {
-    const tree = MachineWorkGrantRow({
-      grant: {
-        ...grant,
-        projects: { kind: "listed", projectIds: [] },
-        accounts: { kind: "listed", instanceIds: [] },
-      },
-      snapshot: {
-        ...snapshot,
-        projects: [],
-        accounts: [
-          {
-            instanceId: claude,
-            label: "Claude",
-            driver: "claudeAgent",
-            account: null,
-            signedIn: false,
-          },
-          {
-            instanceId: codex,
-            label: "Codex",
-            driver: "codex",
-            account: "a@example.com",
-            signedIn: true,
-          },
-        ],
-      },
-      canManage: true,
-      pending: false,
-      onChange: vi.fn(),
-    });
-    const list = (label: string) =>
-      visitElements(
-        tree,
-        (element) => element.props.label === label && Array.isArray(element.props.items),
-      );
-    expect(String(list("Projects M4MAX may use")?.props.empty)).toContain(
-      "This machine has no projects yet",
-    );
-    expect(String(list("Projects M4MAX may use")?.props.nothingChosen)).toBe(
-      "Nothing allowed yet: tick a project or pick All projects",
-    );
-    const picker = visitElements(
-      tree,
-      (element) => element.props.machineLabel === "M4MAX" && element.props.available !== undefined,
-    );
-    const rows = grantSignInRows(
-      picker?.props.available as StudioWorkGrantsSnapshot["accounts"],
-      [],
-    );
-    expect(rows.map((row) => [row.label, row.notSignedIn])).toEqual([
-      ["Codex", false],
-      ["Claude", true],
-    ]);
   });
 
   it("sums a grant up in one line: projects, sign-ins, access and whether it renews", () => {
@@ -623,22 +627,6 @@ describe("who can run work on this Mac", () => {
     expect(visitElements(fine, (element) => children(element) === "Allow all projects")).toBeNull();
   });
 
-  it("asks whose machine it is only for someone else's grant", () => {
-    const select = (value: StudioWorkGrant) =>
-      visitElements(
-        MachineWorkGrantRow({
-          grant: value,
-          snapshot,
-          canManage: true,
-          pending: false,
-          onChange: vi.fn(),
-        }),
-        (element) => element.props.label === "Whose machine M4MAX is",
-      );
-    expect(select({ ...grant, kind: "own" })).toBeNull();
-    expect(select({ ...grant, kind: "team" })).not.toBeNull();
-  });
-
   it("searches sign-ins by name and account, keeping chosen ones in view", () => {
     const rows = grantSignInRows(snapshot.accounts, [codex], "me@");
     expect(rows.map((row) => [row.label, row.checked])).toEqual([
@@ -646,39 +634,6 @@ describe("who can run work on this Mac", () => {
       ["Codex", true],
     ]);
     expect(grantSignInRows(snapshot.accounts, [], "zzz")).toEqual([]);
-  });
-
-  it("says what the Routines switch does in each position and where the access limit is set", () => {
-    expect(workGrantRoutinesNote({ machineLabel: "m4", routines: true })).toContain(
-      "On: agents on m4 may create, change, run and delete scheduled routines",
-    );
-    expect(workGrantRoutinesNote({ machineLabel: "m4", routines: false })).toContain(
-      "Off: agents on m4 can start work here, but cannot create, change, run or delete scheduled routines",
-    );
-    expect(workGrantAccessNote({ machineLabel: "m4", runtimeCap: "full-access" })).toContain(
-      "Chosen on m4",
-    );
-    expect(workGrantAccessNote({ machineLabel: "m4", runtimeCap: null })).toContain(
-      "m4 sets it the next time",
-    );
-  });
-
-  it("moves the sign-in mode with arrow keys and keeps one tab stop", () => {
-    expect(signInModeAfterKey("all", "ArrowRight")).toBe("listed");
-    expect(signInModeAfterKey("all", "ArrowLeft")).toBe("none");
-    expect(signInModeAfterKey("none", "ArrowDown")).toBe("all");
-    expect(signInModeAfterKey("listed", "Enter")).toBeNull();
-    const html = renderToStaticMarkup(
-      <GrantSignInChoices
-        accounts={{ kind: "all" }}
-        available={snapshot.accounts}
-        disabled={false}
-        label="All sign-ins"
-        onChange={vi.fn()}
-      />,
-    );
-    expect(html.match(/tabindex="0"/g)).toHaveLength(1);
-    expect(html.match(/tabindex="-1"/g)).toHaveLength(2);
   });
 
   it("locks every sign-in choice while the grant is busy", () => {

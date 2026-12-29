@@ -1,11 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@specweave-studio/contracts";
+import { CLAUDE_FAST_MODE_DESCRIPTION } from "@specweave-studio/shared/claudeFastMode";
 
 import { hasValidClaudeManifestAdapters } from "./ClaudeModelManifest.ts";
 import type { ModelManifestData } from "./ModelManifest.ts";
 import {
-  BUNDLED_CLAUDE_MODEL_CATALOG,
-  CLAUDE_FAST_MODE_DESCRIPTION,
   formatClaudeVersionUpgradeMessage,
   normalizeClaudeCatalogEffort,
   resolveClaudeCatalogApiModelId,
@@ -15,6 +14,7 @@ import {
   resolveClaudeModelsForVersion,
   resolveClaudeModelSlug,
   scopeClaudeModelCatalog,
+  withClaudeFastModeCost,
 } from "./ClaudeModelCatalog.ts";
 
 /**
@@ -244,16 +244,33 @@ describe("Claude model catalog", () => {
       ["claude-synthetic-next", "claude-custom-tuned"],
     );
   });
+});
 
-  it("names the cost of fast mode on every bundled model that offers it", () => {
-    const fastDescriptors = BUNDLED_CLAUDE_MODEL_CATALOG.models.flatMap(
-      (entry) =>
-        entry.model.capabilities?.optionDescriptors?.filter(
-          (descriptor) => descriptor.id === "fastMode",
-        ) ?? [],
-    );
-    assert.isAbove(fastDescriptors.length, 0);
-    for (const descriptor of fastDescriptors)
-      assert.strictEqual(descriptor.description, CLAUDE_FAST_MODE_DESCRIPTION);
+describe("Fast mode text on a saved custom model", () => {
+  const saved = (description?: string) =>
+    withClaudeFastModeCost({
+      slug: "claude-custom-tuned",
+      name: "Custom",
+      isCustom: true,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "fastMode",
+            label: "Fast Mode",
+            type: "boolean",
+            ...(description ? { description } : {}),
+          },
+        ],
+      },
+    }).capabilities?.optionDescriptors?.[0]?.description;
+
+  it("replaces the texts earlier releases saved and keeps a person's own", () => {
+    for (const old of [
+      undefined,
+      "Up to 2.5x faster at a higher cost per token",
+      "Up to 2.5x faster. Costs more per token and is paid from usage credits, not your plan.",
+    ])
+      assert.strictEqual(saved(old), CLAUDE_FAST_MODE_DESCRIPTION);
+    assert.strictEqual(saved("My gateway bills this flat"), "My gateway bills this flat");
   });
 });

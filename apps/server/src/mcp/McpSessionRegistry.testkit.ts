@@ -26,5 +26,6 @@ export const layer = Layer.succeed(
     revokeThreadInstance: () => Effect.void,
     invalidateThread: () => Effect.void,
     revokeAll: Effect.void,
+    sweepOrphanCredentialFiles: () => Effect.succeed({ matched: 0, removed: 0, failed: 0 }),
   }),
 );

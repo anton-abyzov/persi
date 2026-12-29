@@ -39,12 +39,16 @@ describe("applyShellStreamEvent", () => {
     expect(next.threads[0]).toBe(threads[0]);
     expect(next.threads[1]).toBe(updated);
     expect(next.threads[2]).toBe(threads[2]);
+    // An archive that does not hold the thread keeps its identity, so its
+    // subscribers skip the streamed update.
+    expect(next.archivedThreads).toBe(v2ShellSnapshot.archivedThreads);
   });
 
-  it("keeps the thread list and object when an update changes nothing", () => {
+  it("keeps the thread and project lists when an update changes nothing", () => {
     const threads = ["a", "b"].map((id) => ({ ...v2ThreadShell, id: ThreadId.make(id) }));
+    const projects = [{ ...v2Project, repositoryIdentity }];
     const next = applyShellStreamEvent(
-      { ...v2ShellSnapshot, threads },
+      { ...v2ShellSnapshot, threads, projects },
       {
         kind: "thread.updated",
         sequence: 1,
@@ -54,6 +58,36 @@ describe("applyShellStreamEvent", () => {
     );
     expect(next.threads).toBe(threads);
     expect(next.snapshotSequence).toBe(1);
+
+    const same = applyShellStreamEvent(next, {
+      kind: "project.updated",
+      sequence: 2,
+      project: { ...v2Project, repositoryIdentity: structuredClone(repositoryIdentity) },
+    });
+    expect(same.projects).toBe(projects);
+    expect(same.snapshotSequence).toBe(2);
+  });
+
+  it("atomically restores omitted ancestors alongside a thread update at one sequence", () => {
+    const host = { ...v2ThreadShell, id: ThreadId.make("host") };
+    const parent = { ...v2ThreadShell, id: ThreadId.make("parent-subagent") };
+    const child = { ...v2ThreadShell, id: ThreadId.make("child-subagent") };
+    const next = applyShellStreamEvent(
+      { ...v2ShellSnapshot, snapshotSequence: 4, threads: [host] },
+      {
+        kind: "thread.updated",
+        sequence: 5,
+        location: "active",
+        ancestors: [parent],
+        thread: child,
+      },
+    );
+    expect(next.snapshotSequence).toBe(5);
+    expect(next.threads.map((thread) => thread.id)).toEqual([
+      "host",
+      "parent-subagent",
+      "child-subagent",
+    ]);
   });
 
   it("ignores stale project updates without mutating the snapshot", () => {
@@ -231,20 +265,20 @@ describe("applyShellStreamEvent", () => {
       projects: [{ ...v2Project, repositoryIdentity: null }],
       threads: [{ ...v2ThreadShell, title: "Newest title" }],
     };
-    const next = mergeShellSnapshotProjects(
-      previous,
-      {
-        ...v2ShellSnapshot,
-        snapshotSequence: 4,
-        projects: [{ ...v2Project, repositoryIdentity }],
-        threads: [{ ...v2ThreadShell, title: "Stale title" }],
-      },
-      { resolvedRepositoryIdentityRoots: [v2Project.workspaceRoot!] },
-    );
+    const refresh = () => ({
+      ...v2ShellSnapshot,
+      snapshotSequence: 4,
+      projects: [{ ...v2Project, repositoryIdentity: structuredClone(repositoryIdentity) }],
+      threads: [{ ...v2ThreadShell, title: "Stale title" }],
+    });
+    const options = { resolvedRepositoryIdentityRoots: [v2Project.workspaceRoot!] };
+    const next = mergeShellSnapshotProjects(previous, refresh(), options);
 
     expect(next.snapshotSequence).toBe(5);
     expect(next.threads[0]?.title).toBe("Newest title");
     expect(next.projects[0]?.repositoryIdentity).toEqual(repositoryIdentity);
+    // Servers repeat the answer every minute. The same one leaves nothing to render.
+    expect(mergeShellSnapshotProjects(next, refresh(), options)).toBe(next);
   });
 
   it("treats higher-sequence compact enrichment as metadata-only", () => {
@@ -461,5 +495,90 @@ describe("applyShellStreamEvent", () => {
     } as never);
 
     expect(next).toBe(v2ShellSnapshot);
+  });
+
+  it("restores upper ancestors delivered on an archived bridge delta before a running leaf", () => {
+    const host = { ...v2ThreadShell, id: ThreadId.make("host") };
+    const upper = {
+      ...v2ThreadShell,
+      id: ThreadId.make("upper"),
+      lineage: {
+        rootThreadId: host.id,
+        parentThreadId: host.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    const mid = {
+      ...v2ThreadShell,
+      id: ThreadId.make("mid"),
+      archivedAt: v2ThreadShell.updatedAt,
+      lineage: {
+        rootThreadId: host.id,
+        parentThreadId: upper.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    const leaf = {
+      ...v2ThreadShell,
+      id: ThreadId.make("leaf"),
+      status: "running" as const,
+      lineage: {
+        rootThreadId: host.id,
+        parentThreadId: mid.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+
+    const initial = { ...v2ShellSnapshot, snapshotSequence: 10, threads: [host] };
+    const afterBridge = applyShellStreamEvent(initial, {
+      kind: "thread.updated",
+      sequence: 11,
+      location: "active",
+      thread: mid,
+      ancestors: [upper],
+    });
+    const afterLeaf = applyShellStreamEvent(afterBridge, {
+      kind: "thread.updated",
+      sequence: 12,
+      location: "active",
+      thread: leaf,
+    });
+
+    expect(afterLeaf.threads.map((thread) => thread.id)).toEqual(["host", "upper", "mid", "leaf"]);
+  });
+
+  it("keeps an archived host bridge in active threads while its pinned nested descendant stays live", () => {
+    const host = { ...v2ThreadShell, id: ThreadId.make("host") };
+    const archivedHost = { ...host, archivedAt: v2ThreadShell.updatedAt };
+    const mid = {
+      ...v2ThreadShell,
+      id: ThreadId.make("mid"),
+      lineage: {
+        rootThreadId: host.id,
+        parentThreadId: host.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    const pinnedLeaf = {
+      ...v2ThreadShell,
+      id: ThreadId.make("leaf"),
+      pinnedAt: v2ThreadShell.updatedAt,
+      lineage: {
+        rootThreadId: host.id,
+        parentThreadId: mid.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+
+    const initial = { ...v2ShellSnapshot, snapshotSequence: 10, threads: [host, mid, pinnedLeaf] };
+    const afterHostArchive = applyShellStreamEvent(initial, {
+      kind: "thread.updated",
+      sequence: 11,
+      location: "active",
+      thread: archivedHost,
+    });
+
+    expect(afterHostArchive.threads.map((thread) => thread.id)).toEqual(["host", "mid", "leaf"]);
+    expect(afterHostArchive.threads[0]?.archivedAt).toEqual(v2ThreadShell.updatedAt);
   });
 });

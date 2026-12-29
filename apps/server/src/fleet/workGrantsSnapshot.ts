@@ -15,6 +15,7 @@ import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAss
 import { isAutomatedProject } from "@specweave-studio/shared/projectOrigin";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -110,6 +111,13 @@ export const readGrantProjects = <E, R>(
   );
 
 /**
+ * A coordinator renews a week before the end. With less than this left it has
+ * not, for a day: its key may be another one than the session kept here, so the
+ * grant must not be shown as renewing, and once ended it needs a new Allow.
+ */
+const RENEWAL_OVERDUE_MS = Duration.toMillis(Duration.days(6));
+
+/**
  * "Who can run work here": every coordinator machine with a grant
  * here, what it may use, and the projects and sign-ins the user can choose
  * from. Read on the machine doing the work, which owns the grants.
@@ -135,8 +143,8 @@ export const workGrantsSnapshot = (input: {
     // A grant minted here but not used yet gets its policy now, so it can be seen and edited.
     for (const coordinator of new Set(sessions.map((entry) => entry.coordinator)))
       yield* grants.forCoordinator(coordinator);
-    // An old wrong-owner policy may exist with no live worker session. Normalize
-    // every management pairing as a complete owner grant before the snapshot reaches UI.
+    // A managing machine may have no live worker session. Settle its grant too before
+    // the snapshot reaches the UI: the owner's full one, unless marked as someone else's.
     for (const coordinator of yield* grants.managers)
       yield* grants.forCoordinator(EnvironmentId.make(coordinator));
     const policies = yield* grants.policies;
@@ -186,9 +194,14 @@ export const workGrantsSnapshot = (input: {
         legacy: policy.legacy,
         routines:
           policy.legacy || WorkGrants.routinesAllowed(policy, grantKindOf(policy, managers)),
+        messageThreads: WorkGrants.messageThreadsAllowed(policy),
         kind: grantKindOf(policy.legacy ? { ...policy, owner: "self" } : policy, managers),
         renews:
-          policy.revokedAt === null && !ended && managers.has(policy.coordinatorEnvironmentId),
+          policy.revokedAt === null &&
+          !ended &&
+          managers.has(policy.coordinatorEnvironmentId) &&
+          expiresAt !== null &&
+          expiresAt - now > RENEWAL_OVERDUE_MS,
       };
     });
     const projects = yield* ProjectService.ProjectService;
@@ -226,6 +239,7 @@ export const workGrantsSnapshot = (input: {
         label: provider.displayName ?? provider.instanceId,
         driver: provider.driver,
         account: Option.getOrNull(Option.fromNullishOr(provider.auth?.email)),
+        ...(provider.openModelPreset ? { openModelPreset: provider.openModelPreset } : {}),
         ...(provider.auth?.status === "authenticated"
           ? { signedIn: true }
           : provider.auth?.status === "unauthenticated"

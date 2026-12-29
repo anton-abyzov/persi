@@ -9,12 +9,13 @@ import type {
   StudioFleetMachine,
   StudioFleetSnapshot,
 } from "@specweave-studio/contracts/studioFleet";
+import { accountScopedName } from "../connection/accountNamespace";
 
 /**
  * Machines the user removed from this browser. Automatic connection leaves
  * them alone until the user connects them again by hand.
  */
-const SKIPPED_KEY = "studio:fleet-auto-connect:skipped";
+const SKIPPED_KEY = accountScopedName("studio:fleet-auto-connect:skipped");
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 
@@ -165,7 +166,7 @@ export function fleetMachineSaved(
 
 /**
  * Whether the fleet entry carries a Tailscale address. The entry's `url` is
- * the tailnet address whenever one exists (a SpecWithCode Connect address
+ * the tailnet address whenever one exists (a Persi Connect address
  * then rides in `connectUrl`); without Tailscale, `url` is the Connect
  * address itself. Which transport answered last says nothing about this.
  */
@@ -191,7 +192,7 @@ export function fleetMachinesToAutoConnect(input: {
     (machine) =>
       machine.status === "reachable" &&
       // Browser pairing needs a configured tailnet address: the server
-      // refuses to hand this browser a code for a SpecWithCode Connect
+      // refuses to hand this browser a code for a Persi Connect
       // address. A machine that has one pairs even when the server last
       // reached it over Connect (its preferred route).
       fleetMachineHasTailnetAddress(machine) &&

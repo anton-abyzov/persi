@@ -4,22 +4,23 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import type { StorageHomeUsage } from "@specweave-studio/contracts";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Effect from "effect/Effect";
 import * as EffectVitest from "@effect/vitest";
 import { describe, expect, it } from "vite-plus/test";
 
-import { withWarningSize } from "./guard.ts";
 import {
-  abnormalGrowth,
   homeUsageDue,
   homeUsageLayout,
-  homeUsageLevel,
   homeUsageReport,
   HOME_USAGE_INTERVAL_MS,
-  withOldAppVersions,
 } from "./measure.ts";
 import { listProcessCwds, parseLsofCwds } from "./processCwds.ts";
-import { decideScratchRetention, runScratchRetention } from "./scratchRetention.ts";
+import {
+  decideScratchRetention,
+  runScratchRetention,
+  type ScratchPassReport,
+} from "./scratchRetention.ts";
 import type { WalkChild, WalkResult } from "./walkTree.ts";
 
 const DAY = 86_400_000;
@@ -73,31 +74,6 @@ describe("home usage warning", () => {
     expect(report({ worktrees: 500 * GB }, null).level).toBe("ok");
   });
 
-  it("flags a part that grew abnormally since the measurement before", () => {
-    const before = report({ scratch: 4 * GB, worktrees: 20 * GB }, 500);
-    const after = report({ scratch: 16 * GB, worktrees: 25 * GB }, 500, before);
-    expect(after.level).toBe("growing");
-    expect(after.parts.find((part) => part.key === "scratch")?.grewBytes).toBe(12 * GB);
-    expect(after.parts.find((part) => part.key === "worktrees")?.grewBytes).toBeUndefined();
-    // Growth below 10 GB, or below half of what was there, is normal.
-    expect(
-      abnormalGrowth([{ key: "worktrees", bytes: 108 * GB }], report({ worktrees: 100 * GB }, null))
-        .size,
-    ).toBe(0);
-    expect(
-      abnormalGrowth([{ key: "scratch", bytes: 9 * GB }], report({ scratch: 1 * GB }, null)).size,
-    ).toBe(0);
-    expect(homeUsageLevel(60 * GB, 50 * GB, 1)).toBe("large");
-  });
-
-  it("applies a new warning size to the last measurement", () => {
-    const usage = report({ worktrees: 60 * GB }, 50);
-    expect(usage.level).toBe("large");
-    expect(withWarningSize(usage, 50)).toBe(usage);
-    expect(withWarningSize(usage, 100).level).toBe("ok");
-    expect(withWarningSize(usage, null).warnAboveBytes).toBeNull();
-  });
-
   it("measures every six hours at most", () => {
     expect(homeUsageDue(null, NOW)).toBe(true);
     expect(homeUsageDue(NOW - HOME_USAGE_INTERVAL_MS + 1, NOW)).toBe(false);
@@ -128,6 +104,10 @@ describe.skipIf(process.platform === "win32")("homeUsageLayout", () => {
         "/Users/me/.specwithcode/m4/userdata/statev2.sqlite-shm",
       ],
       logs: ["/Users/me/.specwithcode/m4/userdata/logs"],
+      transfers: ["/Users/me/.specwithcode/m4/userdata/transfers"],
+      attachments: ["/Users/me/.specwithcode/m4/userdata/attachments"],
+      "browser-artifacts": ["/Users/me/.specwithcode/m4/userdata/browser-artifacts"],
+      providers: ["/Users/me/.specwithcode/m4/userdata/providers"],
       scratch: ["/Users/me/.specwithcode/m4/scratch"],
       evidence: ["/Users/me/.specwithcode/m4/evidence"],
       backups: ["/Users/me/.specwithcode/backups"],
@@ -137,6 +117,10 @@ describe.skipIf(process.platform === "win32")("homeUsageLayout", () => {
     expect(layout.parts.map((part) => part.key)).toEqual([
       "database",
       "logs",
+      "transfers",
+      "attachments",
+      "browser-artifacts",
+      "providers",
       "scratch",
       "evidence",
       "backups",
@@ -212,9 +196,29 @@ describe("scratch retention", () => {
     readonly fresh?: Array<WalkChild>;
     readonly owned?: ReadonlySet<string>;
     readonly cwds?: Array<Array<string> | null>;
+    /** Runs as the lease on a path is taken: a turn that started there first. */
+    readonly onLease?: (path: string) => void;
+    /** Real paths that differ from the folder's own (a link swapped in). */
+    readonly realPaths?: ReadonlyMap<string, string | null>;
+    /** The keep rules' answer for each read of a path (a checks copy borrowing from it). */
+    readonly keep?: (path: string) => string | null;
+    /** Offers every old folder instead of removing it, as in a machine root. */
+    readonly offerOnly?: string;
+    /** Files of the folder's own read under the lease, right before a removal. */
+    readonly ownFilesNow?: (
+      path: string,
+      checks: { readonly checkouts: ReadonlyArray<string>; readonly unchangedSince: number },
+    ) => string | null;
+    /** The checkouts the content check verified in each folder. */
+    readonly checkouts?: (path: string) => ReadonlyArray<string>;
+    readonly report?: ScratchPassReport;
   }) => {
     const removed: Array<string> = [];
     const ownerChecks: Array<string> = [];
+    // Each step with the leases held at that moment.
+    const steps: Array<{ readonly step: string; readonly leased: ReadonlyArray<string> }> = [];
+    const leased = new Set<string>();
+    const step = (name: string) => steps.push({ step: name, leased: [...leased] });
     const cwdReads = [...(input.cwds ?? [[], []])];
     return runScratchRetention({
       scratchRoots: [SCRATCH],
@@ -223,19 +227,134 @@ describe("scratch retention", () => {
       now: Effect.succeed(NOW),
       foldCase: false,
       join: NodePath.posix.join,
-      processCwds: Effect.sync(() => (cwdReads.length > 1 ? cwdReads.shift()! : cwdReads[0]!)),
+      processCwds: Effect.sync(() => {
+        step("processes");
+        return cwdReads.length > 1 ? cwdReads.shift()! : cwdReads[0]!;
+      }),
       measureChildren: (names) =>
-        Effect.succeed(
-          (input.fresh ?? input.children).filter((entry) => names.includes(entry.name)),
-        ),
+        Effect.sync(() => {
+          step("measure");
+          return (input.fresh ?? input.children).filter((entry) => names.includes(entry.name));
+        }),
       isOwned: (path) =>
         Effect.sync(() => {
+          step("owners");
           ownerChecks.push(path);
           return input.owned?.has(path) ?? false;
         }),
-      remove: (path) => Effect.sync(() => void removed.push(path)),
-    }).pipe(Effect.map((result) => ({ result, removed, ownerChecks })));
+      remove: (path) =>
+        Effect.sync(() => {
+          step("remove");
+          removed.push(path);
+        }),
+      lease: (path, effect) =>
+        Effect.suspend(() => {
+          input.onLease?.(path);
+          leased.add(path);
+          return effect.pipe(Effect.ensuring(Effect.sync(() => leased.delete(path))));
+        }),
+      realPath: (path) =>
+        Effect.sync(() => {
+          step("real path");
+          return input.realPaths?.has(path) === true ? input.realPaths.get(path)! : path;
+        }),
+      // Every folder passes the content checks (scratchOffers.test.ts covers them).
+      inspect: (path) =>
+        Effect.succeed({
+          reasons: [],
+          detail: "",
+          newestMs:
+            (input.fresh ?? input.children).find(
+              (entry) => NodePath.posix.join(SCRATCH, entry.name) === path,
+            )?.newestMs ?? null,
+          checkouts: input.checkouts?.(path) ?? [],
+        }),
+      keepReason: (path) => Effect.sync(() => input.keep?.(path) ?? null),
+      offerOnly: input.offerOnly ?? null,
+      ...(input.ownFilesNow === undefined
+        ? {}
+        : {
+            ownFilesNow: (
+              path: string,
+              checks: {
+                readonly checkouts: ReadonlyArray<string>;
+                readonly unchangedSince: number;
+              },
+            ) =>
+              Effect.sync(() => {
+                step("own files");
+                return input.ownFilesNow!(path, checks);
+              }),
+          }),
+      report: input.report ?? { evaluated: false, offers: [] },
+    }).pipe(Effect.map((result) => ({ result, removed, ownerChecks, steps })));
   };
+
+  EffectVitest.it.effect(
+    "keeps a folder a keep rule names, at the first pass and in the last checks",
+    () =>
+      Effect.gen(function* () {
+        const reads = new Map<string, number>();
+        const { result, removed, ownerChecks } = yield* runRetention({
+          children: [child("borrowed", 30), child("late", 30), child("plain", 30)],
+          keep: (path) => {
+            const name = NodePath.posix.basename(path);
+            const count = (reads.get(name) ?? 0) + 1;
+            reads.set(name, count);
+            if (name === "borrowed") return "a checks copy reads Git objects from it";
+            // A checks copy made while the content check ran: seen under the lease.
+            return name === "late" && count > 1 ? "a checks copy reads Git objects from it" : null;
+          },
+        });
+        expect(result.map((entry) => entry.name)).toEqual(["plain"]);
+        expect(removed).toEqual([`${SCRATCH}/plain`]);
+        // A kept folder never reaches the owner check of the first pass.
+        expect(ownerChecks).not.toContain(`${SCRATCH}/borrowed`);
+        expect(reads.get("late")).toBe(2);
+      }),
+  );
+
+  EffectVitest.it.effect(
+    "keeps a folder that holds files of its own by the last checks under the lease",
+    () =>
+      Effect.gen(function* () {
+        // A note written inside a cache folder after the content check: the
+        // late measurement does not date it, only the walk under the lease sees it.
+        const { result, removed, steps } = yield* runRetention({
+          children: [child("written", 30), child("plain", 30)],
+          ownFilesNow: (path) =>
+            NodePath.posix.basename(path) === "written" ? "it now holds .cache/notes.md" : null,
+        });
+        expect(result.map((entry) => entry.name)).toEqual(["plain"]);
+        expect(removed).toEqual([`${SCRATCH}/plain`]);
+        expect(steps.filter((entry) => entry.step === "own files")).toEqual([
+          { step: "own files", leased: [`${SCRATCH}/written`] },
+          { step: "own files", leased: [`${SCRATCH}/plain`] },
+        ]);
+      }),
+  );
+
+  EffectVitest.it.effect(
+    "gives the last checks the verified checkouts and the late measurement's newest change",
+    () =>
+      Effect.gen(function* () {
+        const calls: Array<{ path: string; checkouts: ReadonlyArray<string>; since: number }> = [];
+        // The late measurement differs from the first: its newest change is the one passed on.
+        const { removed } = yield* runRetention({
+          children: [child("clone", 30)],
+          fresh: [child("clone", 20)],
+          checkouts: (path) => [`${path}/repo`],
+          ownFilesNow: (path, checks) => {
+            calls.push({ path, checkouts: checks.checkouts, since: checks.unchangedSince });
+            return null;
+          },
+        });
+        expect(removed).toEqual([`${SCRATCH}/clone`]);
+        expect(calls).toEqual([
+          { path: `${SCRATCH}/clone`, checkouts: [`${SCRATCH}/clone/repo`], since: NOW - 20 * DAY },
+        ]);
+      }),
+  );
 
   EffectVitest.it.effect("removes unowned old folders and reports their size", () =>
     Effect.gen(function* () {
@@ -245,6 +364,32 @@ describe("scratch retention", () => {
       expect(removed).toEqual([`${SCRATCH}/old`]);
       expect(result).toEqual([{ name: "old", path: `${SCRATCH}/old`, bytes: 6.6e9 }]);
     }),
+  );
+
+  EffectVitest.it.effect(
+    "with offerOnly offers every old unowned folder and removes none, still skipping owned ones",
+    () =>
+      Effect.gen(function* () {
+        const report: ScratchPassReport = { evaluated: false, offers: [] };
+        const { result, removed } = yield* runRetention({
+          children: [child("notes", 30, 4096), child("owned", 30), child("new", 2)],
+          owned: new Set([`${SCRATCH}/owned`]),
+          offerOnly: "Old work in a machine scratch folder.",
+          report,
+        });
+        expect(removed).toEqual([]);
+        expect(result).toEqual([]);
+        expect(report.evaluated).toBe(true);
+        expect(report.offers).toEqual([
+          {
+            path: `${SCRATCH}/notes`,
+            bytes: 4096,
+            newestMs: NOW - 30 * DAY,
+            reasons: ["machine-scratch"],
+            detail: "Old work in a machine scratch folder.",
+          },
+        ]);
+      }),
   );
 
   EffectVitest.it.effect("keeps folders a thread, session or project owns", () =>
@@ -272,6 +417,49 @@ describe("scratch retention", () => {
       });
       expect(entered.removed).toEqual([]);
     }),
+  );
+
+  EffectVitest.it.effect(
+    "measures a folder last outside its lease, then holds the lease from the real path, process and owner checks to the removal",
+    () =>
+      Effect.gen(function* () {
+        const { removed, steps } = yield* runRetention({ children: [child("old", 30)] });
+        expect(removed).toEqual([`${SCRATCH}/old`]);
+        const start = steps.findIndex((entry) => entry.step === "real path");
+        // The walk right before the lease: a turn start there never waits on it.
+        expect(steps[start - 1]).toEqual({ step: "measure", leased: [] });
+        const last = steps.slice(start);
+        expect(last.map((entry) => entry.step)).toEqual([
+          "real path",
+          "processes",
+          "owners",
+          "remove",
+        ]);
+        for (const entry of last) expect(entry.leased).toEqual([`${SCRATCH}/old`]);
+        expect(
+          steps.filter((entry) => entry.step === "measure" && entry.leased.length > 0),
+        ).toEqual([]);
+      }),
+  );
+
+  EffectVitest.it.effect(
+    "keeps a folder a turn took while the removal waited for its lease, or a link swapped in",
+    () =>
+      Effect.gen(function* () {
+        const owned = new Set<string>();
+        const taken = yield* runRetention({
+          children: [child("old", 30)],
+          owned,
+          // The turn start records its thread, then holds the lease first.
+          onLease: (path) => void owned.add(path),
+        });
+        expect(taken.removed).toEqual([]);
+        const swapped = yield* runRetention({
+          children: [child("old", 30)],
+          realPaths: new Map([[`${SCRATCH}/old`, "/elsewhere/old"]]),
+        });
+        expect(swapped.removed).toEqual([]);
+      }),
   );
 
   EffectVitest.it.effect("removes nothing when running processes cannot be listed", () =>
@@ -304,7 +492,7 @@ describe("scratch retention", () => {
   );
 
   // lsof is a macOS adapter; the executable fixture needs POSIX shebang support.
-  describe.skipIf(process.platform === "win32")("POSIX lsof execution", () => {
+  describe.skipIf(HostProcessPlatform.defaultValue() === "win32")("POSIX lsof execution", () => {
     EffectVitest.it.effect("treats a failed lsof as unknown, even with partial output", () =>
       Effect.gen(function* () {
         const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lsof-"));
@@ -337,18 +525,5 @@ describe("scratch retention", () => {
         "p1\nfcwd\nn/Users/me\np2\nfcwd\nn/Users/me/.specwithcode/m4/scratch/a b\np3\n",
       ),
     ).toEqual(["/Users/me", "/Users/me/.specwithcode/m4/scratch/a b"]);
-  });
-});
-
-describe("withOldAppVersions", () => {
-  it("measures old app versions as their own part, ahead of worktrees", () => {
-    const parts = [
-      { key: "scratch", paths: ["/h/scratch"] },
-      { key: "worktrees", paths: ["/h/worktrees"] },
-    ];
-    expect(
-      withOldAppVersions(parts, ["/h/runtime/versions/1.0.1"]).map((part) => part.key),
-    ).toEqual(["scratch", "app-versions", "worktrees"]);
-    expect(withOldAppVersions(parts, [])).toBe(parts);
   });
 });

@@ -1,7 +1,7 @@
 import type { SystemSettingsPane } from "@specweave-studio/contracts";
 
 /**
- * Exact allowlist of macOS System Settings deep links that SpecWithCode opens.
+ * Exact allowlist of macOS System Settings deep links that Persi opens.
  * Never accept arbitrary `x-apple.systempreferences:` URLs or query anchors from
  * untrusted markdown; every link must resolve to one of these known panes.
  */
@@ -9,12 +9,16 @@ export const SYSTEM_SETTINGS_PANE_URLS: Readonly<Record<SystemSettingsPane, stri
   "screen-recording":
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
   accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+  microphone: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+  "speech-recognition":
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition",
   "full-disk-access":
     "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles",
   "app-data":
     "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AppData",
   automation: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
   sharing: "x-apple.systempreferences:com.apple.Sharing-Settings.extension",
+  "login-items": "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
 };
 
 export interface SystemSettingsLinkDescriptor {
@@ -39,6 +43,18 @@ export const SYSTEM_SETTINGS_PANE_DESCRIPTORS: Readonly<
     title: "Accessibility",
     macPath: "System Settings > Privacy & Security > Accessibility",
   },
+  microphone: {
+    pane: "microphone",
+    url: SYSTEM_SETTINGS_PANE_URLS.microphone,
+    title: "Microphone",
+    macPath: "System Settings > Privacy & Security > Microphone",
+  },
+  "speech-recognition": {
+    pane: "speech-recognition",
+    url: SYSTEM_SETTINGS_PANE_URLS["speech-recognition"],
+    title: "Speech Recognition",
+    macPath: "System Settings > Privacy & Security > Speech Recognition",
+  },
   "full-disk-access": {
     pane: "full-disk-access",
     url: SYSTEM_SETTINGS_PANE_URLS["full-disk-access"],
@@ -62,6 +78,12 @@ export const SYSTEM_SETTINGS_PANE_DESCRIPTORS: Readonly<
     url: SYSTEM_SETTINGS_PANE_URLS.sharing,
     title: "Sharing",
     macPath: "System Settings > General > Sharing",
+  },
+  "login-items": {
+    pane: "login-items",
+    url: SYSTEM_SETTINGS_PANE_URLS["login-items"],
+    title: "Login Items",
+    macPath: "System Settings > General > Login Items",
   },
 };
 

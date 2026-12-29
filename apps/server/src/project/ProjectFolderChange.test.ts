@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - The protected-folder case needs the real home folder.
 import { expect, it } from "@effect/vitest";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeOs from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -14,6 +15,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@specweave-studio/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -21,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -35,10 +38,16 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { encodeClaudeProjectDir } from "../usage/projectFolderSessions.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import { readWorktreeOrigin, writeWorktreeOrigin } from "../worktreeOrigin.ts";
+import { publishLivePaths } from "../accountLivePaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectFolderChange from "./ProjectFolderChange.ts";
 import * as ProjectService from "./ProjectService.ts";
-import { managedProjectWorkspace } from "./ProjectRuntimeRoot.ts";
+import {
+  legacyManagedWorkspacesRoot,
+  MANAGED_WORKSPACES_ENV,
+  managedProjectWorkspace,
+} from "./ProjectRuntimeRoot.ts";
 import { projectFixture } from "./ProjectWorkspace.testkit.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
@@ -284,6 +293,188 @@ const withFolders = <A, E>(
 const commandId = CommandId.make("move-easychamp");
 
 it.layer(NodeServices.layer)("ProjectFolderService", (it) => {
+  it.effect("skips move analysis only for an explicit health check of the current folder", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { scenario, stub, parent } = yield* makeScenario;
+        let reads = 0;
+        scenario.beforeShellRead = () => {
+          reads += 1;
+        };
+        scenario.threads.push(shell("busy", { activeRunId: RunId.make("running") }));
+        yield* withFolders(scenario, (folders) =>
+          Effect.gen(function* () {
+            const current = { projectId, workspaceRoot: stub };
+            const health = yield* folders.check({ ...current, healthOnly: true });
+            expect(reads).toBe(0);
+            expect(health).toMatchObject({ unchanged: true, targetExists: true });
+            expect(health.layout).toBeDefined();
+            const full = yield* folders.check(current);
+            expect(full.layout).toEqual(health.layout);
+            expect(full.threadCount).toBe(3);
+            expect(full.activeThreads.map((t) => t.id)).toContain("busy");
+            const changed = yield* folders.check({
+              projectId,
+              workspaceRoot: parent,
+              healthOnly: true,
+            });
+            expect(changed.unchanged).toBe(false);
+            expect(changed.activeThreads).toEqual(full.activeThreads);
+            expect(changed.threadCount).toBe(3);
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("tells a health check how many other accounts on this computer use the folder", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { scenario, stub } = yield* makeScenario;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = path.join(scenario.root, "data");
+        const config = ServerConfig.ServerConfig.of({ baseDir } as never);
+        const check = withFolders(scenario, (folders) =>
+          folders.check({ projectId, workspaceRoot: stub, healthOnly: true }),
+        ).pipe(Effect.provideService(ServerConfig.ServerConfig, config));
+        // One account: nothing said.
+        expect((yield* check).otherAccounts).toBeUndefined();
+        const other = path.join(baseDir, "accounts", "b2");
+        yield* fs.makeDirectory(path.join(other, "userdata"), { recursive: true });
+        yield* fs.writeFileString(path.join(other, "userdata", "statev2.sqlite"), "");
+        expect((yield* check).otherAccounts).toEqual({ using: 0, unknown: 1 });
+        const real = yield* fs.realPath(stub);
+        const now = yield* Clock.currentTimeMillis;
+        publishLivePaths(other, [{ paths: [real], owner: `project ${real}` }], now);
+        expect((yield* check).otherAccounts).toEqual({ using: 1, unknown: 0 });
+      }),
+    ),
+  );
+
+  it.effect("reports unusable current folders without reading thread summaries", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { scenario } = yield* makeScenario;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = path.join(scenario.root, "data");
+        const config = ServerConfig.ServerConfig.of({ baseDir } as never);
+        const managed = path.join(legacyManagedWorkspacesRoot(baseDir), projectId);
+        yield* fs.makeDirectory(managed, { recursive: true });
+        let reads = 0;
+        scenario.beforeShellRead = () => {
+          reads += 1;
+        };
+        const check = (workspaceRoot: string) => {
+          scenario.projects.set(projectId, projectFixture(projectId, { workspaceRoot }));
+          return withFolders(scenario, (folders) =>
+            folders.check({ projectId, workspaceRoot, healthOnly: true }),
+          ).pipe(Effect.provideService(ServerConfig.ServerConfig, config));
+        };
+
+        const missing = path.join(scenario.root, "missing");
+        const absent = yield* check(missing);
+        expect(absent).toMatchObject({ unchanged: true, targetExists: false });
+        expect(absent.refusal).toBeUndefined();
+        yield* fs.writeFileString(missing, "a file replaced the folder");
+        expect(yield* check(missing)).toMatchObject({
+          unchanged: true,
+          targetExists: false,
+          refusal: { reason: "folder_not_directory" },
+        });
+        const protectedFolder = yield* check(managed);
+        expect(protectedFolder).toMatchObject({
+          unchanged: true,
+          targetExists: true,
+          refusal: { reason: "folder_protected" },
+        });
+        expect(protectedFolder.layout).toBeUndefined();
+        expect(reads).toBe(0);
+      }),
+    ),
+  );
+
+  it.effect("says where a missing folder pointed and offers a clone only where it is safe", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { scenario } = yield* makeScenario;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = path.join(scenario.root, "data");
+        const config = ServerConfig.ServerConfig.of({ baseDir } as never);
+        const runFolder = managedProjectWorkspace(baseDir, projectId);
+        const url = "https://github.com/example/release-notes.git";
+        // Every case saves the repository, so only the state of the folder decides the clone.
+        const check = (workspaceRoot: string, localPath: string | null = workspaceRoot) => {
+          scenario.projects.set(
+            projectId,
+            projectFixture(projectId, {
+              workspaceRoot,
+              workspaceSettings: {
+                ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+                environment: {
+                  additionalFolders: [],
+                  repositories: [{ id: "release-notes", url, localPath } as never],
+                },
+              },
+            }),
+          );
+          return withFolders(scenario, (folders) =>
+            folders.check({ projectId, workspaceRoot, healthOnly: true }),
+          ).pipe(Effect.provideService(ServerConfig.ServerConfig, config));
+        };
+
+        const deleted = path.join(scenario.root, "release-notes");
+        expect((yield* check(deleted)).missing).toEqual({
+          reason: "deleted",
+          firstMissing: deleted,
+          runFolder,
+          cloneUrl: url,
+        });
+        // The saved repository is checked out somewhere else, so it is not the folder's own.
+        expect((yield* check(deleted, null)).missing?.cloneUrl).toBeUndefined();
+        const orphan = path.join(scenario.root, "gone", "release-notes");
+        expect((yield* check(orphan)).missing).toEqual({
+          reason: "deleted",
+          firstMissing: path.join(scenario.root, "gone"),
+          runFolder,
+        });
+
+        const link = path.join(scenario.root, "linked");
+        const target = path.join(scenario.root, "away", "release-notes");
+        yield* fs.symlink(target, link);
+        expect((yield* check(link)).missing).toEqual({
+          reason: "dangling_link",
+          linkTarget: target,
+          firstMissing: path.join(scenario.root, "away"),
+          runFolder,
+        });
+        // Only macOS keeps drives under /Volumes.
+        if (process.platform === "darwin") {
+          const onDrive = path.join(scenario.root, "on-drive");
+          yield* fs.symlink("/Volumes/Example Drive 2033/release-notes", onDrive);
+          expect((yield* check(onDrive)).missing).toMatchObject({
+            reason: "dangling_link",
+            linkTarget: "/Volumes/Example Drive 2033/release-notes",
+            volume: "Example Drive 2033",
+          });
+          const absentDrive = "/Volumes/Example Drive 2033";
+          const drive = (yield* check(absentDrive)).missing;
+          expect(drive).toMatchObject({ reason: "deleted", volume: "Example Drive 2033" });
+          expect(drive?.cloneUrl).toBeUndefined();
+        }
+
+        // A check only reads, and a folder that is back has nothing to report.
+        expect(yield* fs.exists(deleted)).toBe(false);
+        expect(yield* fs.exists(path.dirname(target))).toBe(false);
+        expect(yield* fs.exists(runFolder)).toBe(false);
+        yield* fs.makeDirectory(target, { recursive: true });
+        expect((yield* check(link)).missing).toBeUndefined();
+      }),
+    ),
+  );
+
   it.effect("re-points easychamp from the managed stub to the repository root", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -429,7 +620,7 @@ it.layer(NodeServices.layer)("ProjectFolderService", (it) => {
         scenario.projects.set(
           projectId,
           projectFixture(projectId, {
-            title: "Percy",
+            title: "Persi",
             workspaceRoot: stub,
             workspaceSettings: { ...DEFAULT_PROJECT_WORKSPACE_SETTINGS, kind: "personal" } as never,
           }),
@@ -1987,6 +2178,50 @@ it.layer(NodeServices.layer)("ProjectFolderService", (it) => {
     ),
   );
 
+  it.effect(
+    "lets a folderless project's Claude threads resume after its workspace moved to Persi (1729)",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const { scenario } = yield* makeScenario;
+          const baseDir = path.join(scenario.root, "data");
+          yield* fs.makeDirectory(baseDir);
+          const config = ServerConfig.ServerConfig.of({ baseDir } as never);
+          const oldCwd = path.join(baseDir, "project-workspaces", projectId);
+          const sessionId = "6f1d2c3b-1a2b-4c5d-8e9f-0a1b2c3d4e5f";
+          const oldDir = `${scenario.claudeHome}/projects/${encodeClaudeProjectDir(oldCwd)}`;
+          yield* fs.makeDirectory(oldDir, { recursive: true });
+          yield* fs.writeFileString(`${oldDir}/${sessionId}.jsonl`, '{"type":"user"}\n');
+          scenario.claudeSessions.set(ThreadId.make("coordinator"), { sessionId, cwd: oldCwd });
+          const relocate = () =>
+            withFolders(scenario, (folders) =>
+              folders.relocateManagedThreads(ProjectId.make(projectId)),
+            ).pipe(Effect.provideService(ServerConfig.ServerConfig, config));
+          // A project with a folder never runs in the managed workspace.
+          expect(yield* relocate()).toBe(0);
+          scenario.projects.set(
+            projectId,
+            projectFixture(projectId, { title: "sample-project", workspaceRoot: null }),
+          );
+          // The installed app's workspaces live in ~/Persi/Projects; a check names its own.
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              process.env[MANAGED_WORKSPACES_ENV] = path.join(scenario.root, "Persi", "Projects");
+            }),
+            () => Effect.sync(() => delete process.env[MANAGED_WORKSPACES_ENV]),
+          );
+          const newCwd = managedProjectWorkspace(baseDir, projectId);
+          expect(newCwd).toBe(path.join(scenario.root, "Persi", "Projects", projectId));
+          expect(yield* relocate()).toBe(1);
+          const copied = `${scenario.claudeHome}/projects/${encodeClaudeProjectDir(newCwd)}/${sessionId}.jsonl`;
+          expect(yield* fs.readFileString(copied)).toBe('{"type":"user"}\n');
+          expect(scenario.released).toEqual(["session-coordinator"]);
+        }),
+      ),
+  );
+
   it.effect("copies Claude sessions to the new folder and closes idle agents in the old one", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2469,6 +2704,131 @@ it.layer(NodeServices.layer)("ProjectFolderService", (it) => {
     sameWorkingFolder: true,
   });
 
+  /** The old project folder as a real repository with the thread's worktree beside it. */
+  const ownerScenario = Effect.gen(function* () {
+    const made = yield* keepScenario;
+    const { scenario, stub } = made;
+    const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+      NodeChildProcess.execFileSync(
+        "git",
+        ["-c", "user.name=Folder test", "-c", "user.email=test@example.invalid", ...args],
+        { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+    git(stub, "init", "-q", "-b", "main");
+    git(stub, "commit", "-q", "--allow-empty", "-m", "base");
+    const worktree = `${scenario.root}/worktrees/easychamp/fix`;
+    git(stub, "worktree", "add", "-q", "-b", "fix", worktree);
+    scenario.threads.push(
+      shell("own", {
+        title: "Own worktree",
+        worktreePath: worktree,
+        branch: "fix" as OrchestrationV2ThreadShell["branch"],
+      }),
+    );
+    const gitWorkflow = {
+      hasCommit: (input: { readonly cwd: string; readonly refName: string }) =>
+        Effect.sync(() => {
+          try {
+            git(input.cwd, "rev-parse", "--verify", "--quiet", `${input.refName}^{commit}`);
+            return true;
+          } catch {
+            return false;
+          }
+        }),
+    } as unknown as GitWorkflow.GitWorkflowService["Service"];
+    const change = withFolders(scenario, (folders) =>
+      folders.change({
+        commandId,
+        projectId,
+        workspaceRoot: made.parent,
+        confirmDifferentRepository: true,
+      }),
+    ).pipe(
+      Effect.provideService(GitWorkflow.GitWorkflowService, gitWorkflow),
+      // Owner records are only written for folders in the managed worktrees directory.
+      Effect.provideService(
+        ServerConfig.ServerConfig,
+        ServerConfig.ServerConfig.of({
+          baseDir: `${scenario.root}/data`,
+          worktreesDir: `${scenario.root}/worktrees`,
+        } as never),
+      ),
+    );
+    return { ...made, git, worktree, change };
+  });
+
+  it.effect("a kept thread in its own worktree gets an owner record", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { stub, worktree, change } = yield* ownerScenario;
+        const changed = yield* change;
+        expect(changed.previousRoot).toBe(stub);
+        expect(yield* readWorktreeOrigin(worktree)).toMatchObject({
+          version: 1,
+          repository: stub,
+          branch: "fix",
+        });
+      }),
+    ),
+  );
+
+  it.effect(
+    "a kept thread whose worktree is already gone gets an owner record when the old folder has its branch",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { scenario, stub, git, worktree, change } = yield* ownerScenario;
+          git(stub, "worktree", "remove", worktree);
+          const gone = `${scenario.root}/worktrees/easychamp/gone`;
+          scenario.threads.push(
+            shell("gone", {
+              worktreePath: gone,
+              branch: "no-such-branch" as OrchestrationV2ThreadShell["branch"],
+            }),
+          );
+          yield* change;
+          expect(yield* readWorktreeOrigin(worktree)).toMatchObject({
+            repository: stub,
+            branch: "fix",
+          });
+          // A branch the old folder lacks proves nothing about where the folder came from.
+          expect(yield* readWorktreeOrigin(gone)).toBeNull();
+        }),
+      ),
+  );
+
+  it.effect(
+    "a kept thread in a folder of its own outside the worktrees directory gets no record",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { scenario, stub, git, change } = yield* ownerScenario;
+          const handMade = `${scenario.root}/code/myrepo-feature`;
+          git(stub, "worktree", "add", "-q", "-b", "feature", handMade);
+          scenario.threads.push(
+            shell("hand-made", {
+              worktreePath: handMade,
+              branch: "feature" as OrchestrationV2ThreadShell["branch"],
+            }),
+          );
+          yield* change;
+          expect(yield* readWorktreeOrigin(handMade)).toBeNull();
+        }),
+      ),
+  );
+
+  it.effect("an existing record is not overwritten", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { scenario, worktree, change } = yield* ownerScenario;
+        const other = `${scenario.root}/other-clone`;
+        yield* writeWorktreeOrigin(worktree, { repository: other, branch: "fix" });
+        yield* change;
+        expect(yield* readWorktreeOrigin(worktree)).toMatchObject({ repository: other });
+      }),
+    ),
+  );
+
   it.effect("undoes the kept threads when the project update fails", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2835,20 +3195,6 @@ it("explains each refusal in the user's terms", () => {
     'Plan cards read 12 increments in /umb now and would read none after the change. 1 thread link to 0007-auth would show "not found". Nothing is deleted or rewritten: changing the folder back to /a restores them. Confirm the planning change to use /b.',
   );
   expect(ProjectFolderChange.folderChangeRefusal(planning, true, true)).toBeNull();
-  // 1646: the undo names the earlier folder only when there was one.
-  const noIncrementsBefore = {
-    ...planning,
-    planning: { ...planning.planning, currentRoot: null, currentIncrements: 0, targetRoot: "/b" },
-  };
-  expect(ProjectFolderChange.planningImpactText(noIncrementsBefore)).toContain(
-    "changing the folder back to /a restores them",
-  );
-  expect(
-    ProjectFolderChange.planningImpactText({ ...noIncrementsBefore, attaching: true }),
-  ).toContain("detaching the folder restores them");
-  expect(
-    ProjectFolderChange.planningImpactText({ ...noIncrementsBefore, attaching: true }),
-  ).not.toContain("/a");
   expect(
     ProjectFolderChange.folderChangeRefusal(
       { ...planning, planning: { ...planning.planning, changes: false } },

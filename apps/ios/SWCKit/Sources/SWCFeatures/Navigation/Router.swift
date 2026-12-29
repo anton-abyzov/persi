@@ -12,9 +12,9 @@ public nonisolated enum Route: Hashable, Codable, Sendable {
   case allowDevice(String)
   case machine(String)
   case pair
-  /// "Add a device or machine": a phone or a computer on the same account.
+  /// "Add another computer": the account or a QR code.
   case addDevice
-  /// "Pair again" for a known machine: a link to any other machine is refused.
+  /// "Connect again" for a known machine: a link to any other machine is refused.
   case repair(String)
 }
 
@@ -55,6 +55,22 @@ final class StackNavigator {
   func pop() {
     if !path.isEmpty { path.removeLast() }
   }
+
+  /// A computer connected: back to the screen the person added it from.
+  func leaveConnecting() {
+    path = Self.withoutConnecting(path)
+  }
+
+  nonisolated static func withoutConnecting(_ path: [Route]) -> [Route] {
+    var path = path
+    while let last = path.last {
+      switch last {
+      case .pair, .repair, .addDevice: path.removeLast()
+      default: return path
+      }
+    }
+    return path
+  }
 }
 
 /// App-wide navigation state: the chat at the root of the main stack, the
@@ -64,14 +80,18 @@ final class AppRouter {
   let main = StackNavigator()
   /// The chat at the root of the main stack. nil means the default landing.
   var root: ChatTarget? {
-    didSet { if root != oldValue { navigated() } }
+    didSet {
+      guard root != oldValue else { return }
+      keyboardOwner = nil
+      navigated()
+    }
   }
   /// Remembers the root and its thread across launches. nil in tests and
   /// sample data, so they never write it.
   @ObservationIgnored let lastOpenedStore: LastOpenedStore?
-  /// The machine whose coordinator each project last showed. nil in tests
-  /// and sample data, so they never write it.
+  /// The default for each project. Sample data keeps its choices in memory.
   @ObservationIgnored let coordinatorPicks: CoordinatorPickStore?
+  private var samplePicks: [String: ProjectRef] = [:]
   /// The model the router belongs to, read for the default landing when a
   /// thread opened over it is saved.
   @ObservationIgnored weak var model: AppModel?
@@ -85,11 +105,55 @@ final class AppRouter {
   var pendingRestore: LastOpened?
   @ObservationIgnored private var isRestoring = false
 
+  private func draftsChanged(_ old: [ChatTarget: String]) {
+    guard draftStore != nil else { return }
+    for target in Set(old.keys).union(drafts.keys) where old[target] != drafts[target] {
+      recentDraftTargets.removeAll { $0 == target }
+      if let text = drafts[target], !text.isEmpty { recentDraftTargets.insert(target, at: 0) }
+    }
+    draftSave?.cancel()
+    draftSave = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(300))
+      guard !Task.isCancelled else { return }
+      self?.saveDrafts()
+    }
+  }
+
+  /// Restores saved drafts. The store is set after them, so restoring writes nothing.
+  func restoreDrafts(from store: ComposerDraftStore) {
+    let saved = store.load()
+    drafts = saved.drafts
+    recentDraftTargets = saved.recent
+    draftStore = store
+  }
+
+  /// Writes pending drafts now, as the app leaves the foreground. Drafts of
+  /// machines no longer paired are forgotten, in memory and on disk.
+  func saveDrafts() {
+    guard let draftStore else { return }
+    // An empty list may only mean the machines are still loading: keep everything then.
+    if let model, !model.isLoading, !model.machines.isEmpty {
+      let paired = Set(model.machines.map(\.id))
+      let unpaired = drafts.keys.filter { !paired.contains($0.environmentId) }
+      // Removing them schedules a save, written just below.
+      for target in unpaired { drafts[target] = nil }
+    }
+    let pending = draftSave != nil
+    draftSave?.cancel()
+    draftSave = nil
+    guard pending || drafts.count != savedDraftCount else { return }
+    draftStore.save(drafts, recent: recentDraftTargets)
+    savedDraftCount = drafts.count
+  }
+
   init(lastOpenedStore: LastOpenedStore? = nil, coordinatorPicks: CoordinatorPickStore? = nil, model: AppModel? = nil) {
     self.lastOpenedStore = lastOpenedStore
     self.coordinatorPicks = coordinatorPicks
     self.model = model
-    main.onChange = { [weak self] in self?.navigated() }
+    main.onChange = { [weak self] in
+      self?.dismissKeyboards()
+      self?.navigated()
+    }
   }
   var isDrawerOpen = false {
     didSet { if !isDrawerOpen { isDrawerSearching = false } }
@@ -143,28 +207,48 @@ final class AppRouter {
   /// Picks the panes from the switch.
   func choosePanes(_ panes: WidePanes, in model: AppModel) {
     collapsedBeside = panes == .column ? sidebarSelection(in: model) : nil
+    if panes == .detail { withdrawColumnKeyboard() }
     widePanes = panes
   }
   /// Beside an open thread, the wide column holds the thread's coordinator
   /// rather than the project's threads. The person's last choice stays.
   var showsCoordinatorBeside = UserDefaults.standard.object(forKey: AppRouter.coordinatorBesideKey) == nil
     || UserDefaults.standard.bool(forKey: AppRouter.coordinatorBesideKey) {
-    didSet { UserDefaults.standard.set(showsCoordinatorBeside, forKey: AppRouter.coordinatorBesideKey) }
+    didSet {
+      UserDefaults.standard.set(showsCoordinatorBeside, forKey: AppRouter.coordinatorBesideKey)
+      if !showsCoordinatorBeside { withdrawColumnKeyboard() }
+    }
   }
   static let coordinatorBesideKey = "swc.coordinatorBeside"
   /// The machine picked in the column's switcher. It changes only the column,
   /// so the thread beside it stays open.
   var chosenCoordinator: ProjectRef?
+  /// False while the app is not in front: a linked Persi's seat never changes
+  /// then, stored or drawn, whether the sockets are closed or a Watch, CarPlay
+  /// or voice session keeps them open. Observed, so the chat is drawn again
+  /// when the app is back in front.
+  var isAppActive = true
+  /// Persi's seat on screen when the app left the front. It covers a chat with
+  /// no seat stored at the root yet: at launch, or once its thread is deleted.
+  @ObservationIgnored private var seatOnLeaving: ProjectRef?
+  /// Sends on their way out of each chat's composer; see `beginSend`.
+  private(set) var sendsInFlight: [ChatTarget: Int] = [:]
+  /// How long after a send is through its chat still counts as in use.
+  @ObservationIgnored var sendSettle: Duration = .seconds(3)
   /// The person went back to all projects. Opening a chat ends it, so the
   /// column and the screen beside it are always about the same project.
-  var sidebarShowsAllProjects = false
+  var sidebarShowsAllProjects = false {
+    didSet { if sidebarShowsAllProjects { withdrawColumnKeyboard() } }
+  }
   /// The machine chip chosen in the wide list; nil shows every machine.
   var sidebarMachine: String?
   /// The thread a link opened directly. Nothing opened it, so the root chat
   /// says nothing about whose coordinator belongs beside it.
   private var linkedThread: ThreadRef?
   /// Search replaces the drawer list. Closing the drawer ends it.
-  var isDrawerSearching = false
+  var isDrawerSearching = false {
+    didSet { if isDrawerSearching { withdrawColumnKeyboard() } }
+  }
   /// The drawer leaves the view tree when it closes; where its list was
   /// scrolled and which parts were unfolded live here, so opening it again
   /// shows the list as it was left instead of folded at the top.
@@ -172,10 +256,18 @@ final class AppRouter {
   @ObservationIgnored var drawerScrollOffset: CGFloat = 0
   var sheet: SheetRoute?
   var toast: WeaveToastMessage?
-  /// Unsent composer text per conversation.
-  var drafts: [ChatTarget: String] = [:]
+  /// Unsent composer text per conversation. Saved shortly after each change when
+  /// the router has a draft store, so it survives the app being ended.
+  var drafts: [ChatTarget: String] = [:] {
+    didSet { draftsChanged(oldValue) }
+  }
+  /// nil in tests and sample data, so they never write drafts to disk.
+  @ObservationIgnored var draftStore: ComposerDraftStore?
+  @ObservationIgnored private var draftSave: Task<Void, Never>?
+  @ObservationIgnored private var recentDraftTargets: [ChatTarget] = []
+  @ObservationIgnored private var savedDraftCount = -1
   /// Pictures waiting in each chat's composer. They survive leaving the chat, as text does.
-  var attachmentDrafts: [ChatTarget: [OutgoingImage]] = [:]
+  var attachmentDrafts: [ChatTarget: [OutgoingMedia]] = [:]
   /// Model options chosen in each chat's composer, sent with its next message.
   var optionDrafts: [ChatTarget: [ModelOption]] = [:]
   /// A model picked in each chat's composer, sent with its next message.
@@ -200,23 +292,59 @@ final class AppRouter {
     pendingPhotoBatches[target] = count > 1 ? count - 1 : nil
   }
 
-  /// A pairing link from a deep link, picked up by the pairing screen.
+  /// The first-run guide.
+  let setup = SetupGuide()
+  /// The person asked to scan: the next connect screen opens the camera.
+  @ObservationIgnored var scansOnArrival = false
+  /// A connection link from a deep link, picked up by the connect screen.
   var pairPrefill: String?
   /// Set by a launch argument; cleared when the person picks an appearance.
   var appearanceOverride: AppearancePreference?
   /// Waits until the model has data, then opens the screen.
   var pendingLaunchRoute: LaunchRoute?
-  /// The chat whose composer takes focus when it appears.
-  var pendingComposerFocus: ChatTarget?
+  /// Asks a chat's composer to take focus; the chat grants it or drops it
+  /// (`ComposerFocusPolicy`). Going to another screen withdraws it.
+  var composerFocusRequest: ComposerFocusRequest?
+  /// Goes up when the person goes to another screen. Every chat on screen
+  /// then puts its software keyboard away, so one raised in the column never
+  /// stays up over the thread opened beside it.
+  private(set) var keyboardResign = 0
+  /// The chat whose composer the person focused; see `KeyboardOwner`.
+  @ObservationIgnored var keyboardOwner: KeyboardOwner?
+  /// Counts focus claims, so an offer that ran out never ends a later claim.
+  @ObservationIgnored var keyboardClaim = 0
+  /// The person hid or replaced the column: a keyboard its chat held is not
+  /// on offer to the pane a fold would mount.
+  private func withdrawColumnKeyboard() {
+    if keyboardOwner?.inColumn == true { keyboardOwner = nil }
+  }
+  /// When the app went to the background. On the router, since a fold while
+  /// away replaces the chat that would have remembered it.
+  @ObservationIgnored var leftAt: Date?
+
+  /// Navigation is for reading: no keyboard, and no focus still on its way,
+  /// outlives it.
+  func dismissKeyboards() {
+    if composerFocusRequest != nil { composerFocusRequest = nil }
+    keyboardOwner = nil
+    keyboardResign &+= 1
+  }
   /// A device viewer a launch argument opens over its thread.
   var pendingDeviceViewer: DeviceViewerRoute?
 
   /// Shows a chat at the root of the main stack and closes the drawer.
   func open(_ target: ChatTarget) {
+    // On a wide screen the sidebar stays in reach beside the guide.
+    setup.finish()
+    openExact(remembered(target))
+  }
+
+  func openExact(_ target: ChatTarget) {
+    dismissKeyboards()
     sidebarShowsAllProjects = false
     linkedThread = nil
     if target.threadRef == nil { chosenCoordinator = nil } else { isDetailCollapsed = false }
-    root = remembered(target)
+    root = target
     main.path = []
     isDrawerOpen = false
   }
@@ -225,16 +353,62 @@ final class AppRouter {
   /// the desktop; a copy opened by name stays that copy.
   private func remembered(_ target: ChatTarget) -> ChatTarget {
     guard case let .project(ref) = target, let model, let project = model.project(ref),
-          project.ref == ref, let pick = coordinatorPicks?.pick(for: project) else { return target }
+          project.ref == ref, let pick = defaultCoordinator(for: project) else { return target }
     return .project(pick)
   }
 
-  /// Shows another machine's coordinator for a project on several machines
-  /// and remembers it. Beside a thread only the column changes. Viewing never
-  /// moves the coordinator.
+  func defaultCoordinator(for project: ProjectSummary) -> ProjectRef? {
+    // A linked Persi's choice lives with the seat the phone talks to, so the
+    // row, a restore and a new chat all follow it (see `AideLink.talkSeat`).
+    if project.isLinkedAide {
+      guard let ref = project.logicalProjectId.flatMap({ model?.aideSeatPicks[$0] }), project.contains(ref) else { return nil }
+      return ref
+    }
+    if let coordinatorPicks { return coordinatorPicks.pick(for: project) }
+    guard let ref = samplePicks[CoordinatorPickStore.projectKey(project)], project.contains(ref) else { return nil }
+    return ref
+  }
+
+  func clearCoordinatorDefault(for project: ProjectSummary) {
+    if project.isLinkedAide, let link = project.logicalProjectId {
+      model?.engine.chooseAideSeat(nil, link: link)
+      return
+    }
+    coordinatorPicks?.clear(for: project)
+    samplePicks[CoordinatorPickStore.projectKey(project)] = nil
+  }
+
+  /// Explicitly make this the default and show it now.
   func chooseCoordinator(_ ref: ProjectRef, besideThread: Bool, in model: AppModel) {
-    if let project = model.project(ref) { coordinatorPicks?.save(ref, for: project) }
-    if besideThread { chosenCoordinator = ref } else { open(.project(ref)) }
+    guard let project = model.project(ref),
+          project.members.contains(where: { $0.ref == ref && !$0.isUnreached }) else { return }
+    if project.isLinkedAide, let link = project.logicalProjectId { model.engine.chooseAideSeat(ref, link: link) }
+    else if let coordinatorPicks { coordinatorPicks.save(ref, for: project) }
+    else { samplePicks[CoordinatorPickStore.projectKey(project)] = ref }
+    viewCoordinator(ref, besideThread: besideThread)
+  }
+
+  /// Persi's seats are `.aide` chats, never projects: a project target for
+  /// one is in no list and would fall back to the landing.
+  func viewCoordinator(_ ref: ProjectRef, besideThread: Bool) {
+    let aide = model?.isAideSeat(ref) == true
+    // An offline seat has no chat to show: store the seat that answers. A
+    // linked Persi goes back to the chosen one by `settleAideSeat`.
+    let ref = aide ? model?.project(ref)?.aideSeat(showing: ref) ?? ref : ref
+    guard besideThread else { return openExact(aide ? .aide(ref) : .project(ref)) }
+    chosenCoordinator = ref
+    if aide {
+      // Persi behind the thread is the screen shown on folding, as below.
+      if let model, case let .aide(current)? = landing(in: model), model.project(current)?.contains(ref) == true {
+        root = .aide(ref)
+      }
+      return
+    }
+    // A project behind the thread is also the screen shown on folding.
+    // Change only that root. Never pop or replace the adjacent thread.
+    if let model, case let .project(current)? = landing(in: model), model.project(current)?.contains(ref) == true {
+      root = .project(ref)
+    }
   }
 
   /// Pushes a screen onto the main stack and closes the drawer.
@@ -283,24 +457,51 @@ final class AppRouter {
       if let chosen = chosenCoordinator, model.project(ref)?.contains(chosen) == true { return .project(chosen) }
       return target
     case let .aide(ref):
-      return model.project(ref).map { aideChat(of: $0) } ?? target
+      return model.project(ref).map { aideChat(of: $0, in: model) } ?? target
     }
   }
 
-  /// Percy's chat for a row: the seat already at the root when it is one of
+  /// Persi's chat for a row: the seat already at the root when it is one of
   /// the row's and still reachable, else the seat the phone talks to.
-  private func aideChat(of row: ProjectSummary) -> ChatTarget {
-    if case let .aide(shown)? = root, row.contains(shown) { return .aide(row.aideSeat(showing: shown)) }
-    return .aide(row.ref)
+  private func aideChat(of row: ProjectSummary, in model: AppModel) -> ChatTarget {
+    // A seat viewed from the switcher beside a thread stays beside it.
+    if let chosen = chosenCoordinator, row.contains(chosen) { return .aide(shownSeat(chosen, of: row)) }
+    if case let .aide(shown)? = root, row.contains(shown) { return .aide(shownSeat(shown, of: row)) }
+    return keepingSeat(.aide(row.ref), in: model)
   }
 
-  /// Whether Percy's row is the chat at the root, on whichever of its seats.
+  /// The seat to draw for a chat on `shown`: that seat itself while the app is
+  /// not in front, whatever its machine does (1989).
+  private func shownSeat(_ shown: ProjectRef, of row: ProjectSummary) -> ProjectRef {
+    isAppActive ? row.aideSeat(showing: shown) : shown
+  }
+
+  /// The app came to the front or left it. Settle the seat after coming back.
+  func setAppActive(_ active: Bool, in model: AppModel) {
+    if active {
+      seatOnLeaving = nil
+    } else if isAppActive {
+      // At the root, or in the column beside a thread that is still loading.
+      for case let .aide(shown)? in [openThreadCoordinator(in: model), landing(in: model)] { seatOnLeaving = shown }
+    }
+    isAppActive = active
+  }
+
+  /// A Persi chat about to follow the seat the phone talks to. While the app
+  /// is not in front it keeps the seat that was on screen instead.
+  private func keepingSeat(_ target: ChatTarget, in model: AppModel) -> ChatTarget {
+    guard !isAppActive, let seatOnLeaving, case let .aide(ref) = target,
+          model.project(ref)?.contains(seatOnLeaving) == true else { return target }
+    return .aide(seatOnLeaving)
+  }
+
+  /// Whether Persi's row is the chat at the root, on whichever of its seats.
   func showsAide(_ row: ProjectSummary, in model: AppModel) -> Bool {
     guard case let .aide(shown)? = landing(in: model) else { return false }
     return row.contains(shown)
   }
 
-  /// Percy for Percy's threads; otherwise the machine picked in the switcher, the
+  /// Persi for Persi's threads; otherwise the machine picked in the switcher, the
   /// project's active coordinator, or the thread's own machine. A group's
   /// leading copy is not used: it follows activity, so the chat could change
   /// machines under someone typing.
@@ -308,10 +509,10 @@ final class AppRouter {
     guard let projectRef = model.thread(ref)?.projectRef,
           let project = model.project(projectRef),
           !project.archived else { return nil }
-    if model.isAideSeat(project.ref) { return aideChat(of: project) }
+    if model.isAideSeat(project.ref) { return aideChat(of: project, in: model) }
     if let chosen = chosenCoordinator, project.contains(chosen) { return .project(chosen) }
     if case let .project(chosen)? = root, project.contains(chosen) { return .project(chosen) }
-    if let pick = coordinatorPicks?.pick(for: project) { return .project(pick) }
+    if let pick = defaultCoordinator(for: project) { return .project(pick) }
     if let active = project.members.first(where: \.isCoordinator) { return .project(active.ref) }
     return .project(projectRef)
   }
@@ -326,14 +527,16 @@ final class AppRouter {
   }
 
   /// Shows the coordinator a thread came from. On a wide screen it is
-  /// already in the column beside the thread: the column comes back if hidden
-  /// and its composer takes focus. Otherwise the stack goes back to it if it is underneath, or
-  /// it opens at the root.
+  /// already in the column beside the thread: the column comes back if
+  /// hidden, and the keyboard stays down unless a hardware one is attached.
+  /// Otherwise the stack goes back to it if it is underneath, or it opens at
+  /// the root.
   func returnToCoordinator(from ref: ThreadRef, on nav: StackNavigator, wide: Bool, in model: AppModel) {
     guard let coordinator = coordinator(returningFrom: ref, in: model) else { return }
     if wide, nav === main, besideCoordinator(in: model) == coordinator {
       if widePanes == .detail { choosePanes(.both, in: model) }
-      pendingComposerFocus = coordinator
+      dismissKeyboards()
+      composerFocusRequest = ComposerFocusRequest(target: coordinator, reason: .threadLine)
       return
     }
     if let index = nav.path.lastIndex(of: .chat(coordinator)) {
@@ -344,13 +547,16 @@ final class AppRouter {
       main.path = []
       return
     }
-    open(coordinator)
+    openExact(coordinator)
   }
 
   /// Opens a thread from a chat, unless it is already the one on screen: a
   /// coordinator's transcript now sits beside the threads it links to.
   func pushThread(_ ref: ThreadRef, on nav: StackNavigator, in model: AppModel) {
-    if nav === main, sidebarSelection(in: model) == .chat(.thread(ref)) { return }
+    if nav === main, sidebarSelection(in: model) == .chat(.thread(ref)) {
+      dismissKeyboards()
+      return
+    }
     if nav === main {
       sidebarShowsAllProjects = false
       isDetailCollapsed = false
@@ -383,8 +589,8 @@ final class AppRouter {
   func sidebarScope(in model: AppModel) -> ProjectRef? {
     guard !sidebarShowsAllProjects else { return nil }
     if let project = followedProject(in: model) { return project }
-    // Percy's own chat shows the whole tree, except beside Percy's
-    // coordinator: there the screen holds Percy's own threads.
+    // Persi's own chat shows the whole tree, except beside Persi's
+    // coordinator: there the screen holds Persi's own threads.
     if showsCoordinatorBeside, !isDrawerSearching, case let .aide(ref)? = landingCoordinator(in: model) { return model.project(ref)?.ref ?? ref }
     return nil
   }
@@ -410,8 +616,8 @@ final class AppRouter {
     }
   }
 
-  /// The row a project's chats scope the list to. Percy's own chat is the
-  /// home screen and keeps the whole tree; one of its threads lists Percy's
+  /// The row a project's chats scope the list to. Persi's own chat is the
+  /// home screen and keeps the whole tree; one of its threads lists Persi's
   /// threads, as a project's thread lists the project's.
   private func listScope(of project: ProjectRef, aideThreads: Bool = false, in model: AppModel) -> ProjectRef? {
     guard let row = model.project(project) else { return nil }
@@ -434,6 +640,8 @@ final class AppRouter {
     let threads = scope.map { model.threads(in: $0) } ?? model.recentThreads
     let machine = scope == nil ? activeSidebarMachine(in: model) : nil
     return threads
+      // Resolved by the desktop's rule: a settled time without an explicit
+      // Resolve is Finished, and is listed as it is in the project list.
       .filter { !$0.isResolved && (machine == nil || $0.ref.environmentId == machine) }
       .sorted {
         if $0.isPinned != $1.isPinned { return $0.isPinned }
@@ -446,7 +654,10 @@ final class AppRouter {
   /// unless one of its chats is already there.
   func showProject(_ project: ProjectRef, in model: AppModel) {
     sidebarShowsAllProjects = false
-    guard followedProject(in: model) != project else { return }
+    guard followedProject(in: model) != project else {
+      dismissKeyboards()
+      return
+    }
     open(.project(project))
   }
 
@@ -460,13 +671,14 @@ final class AppRouter {
     }
   }
 
-  /// Opens Percy, or the composer of the current project when there is no
-  /// Percy, with the composer focused.
+  /// Opens Persi, or the coordinator of the current project when there is no
+  /// Persi. The composer takes focus only in a conversation with nothing in
+  /// it yet, on a phone-width screen (`ComposerFocusPolicy`).
   func startNewChat(in model: AppModel) {
     let target: ChatTarget?
     if let seat = openAideSeat(in: model) {
-      // With a machine's Percy, or one of its threads, open, a new chat stays
-      // with that Percy: on its machine, or for a linked one on the seat the
+      // With a machine's Persi, or one of its threads, open, a new chat stays
+      // with that Persi: on its machine, or for a linked one on the seat the
       // phone talks to.
       target = .aide(model.project(seat)?.ref ?? seat)
     } else if let aide = model.aide, !aide.archived {
@@ -480,15 +692,17 @@ final class AppRouter {
       isDrawerOpen = false
       return
     }
-    pendingComposerFocus = target
     open(target)
+    // `open` may show the machine remembered for a project, so ask the chat
+    // that is on screen.
+    composerFocusRequest = ComposerFocusRequest(target: root ?? target, reason: .newChat)
   }
 
   func showError(_ error: any Error) {
     toast = WeaveToastMessage(error.localizedDescription, kind: .fail)
   }
 
-  /// The live Percy seat the root chat belongs to: the seat itself or one of its threads.
+  /// The live Persi seat the root chat belongs to: the seat itself or one of its threads.
   func openAideSeat(in model: AppModel) -> ProjectRef? {
     let ref: ProjectRef? = switch landing(in: model) {
     case let .aide(ref)?: ref
@@ -501,46 +715,148 @@ final class AppRouter {
 
   /// The chat to show at the root right now.
   func landing(in model: AppModel) -> ChatTarget? {
-    if let root, Self.isValid(root, in: model) { return Self.onShownSeat(root, in: model) }
+    if let root, Self.isValid(root, in: model) { return onShownSeat(root, in: model) }
     // A saved chat shows as soon as it is in, whatever else is still loading;
-    // until then the screen shows loading, not Percy.
+    // until then the screen shows loading, not Persi.
     if let saved = pendingRestore, model.isLoading {
       if case let .thread(ref) = saved.root { return model.thread(ref) != nil ? saved.root : nil }
-      return Self.isValid(saved.root, in: model) ? Self.onTalkSeat(saved.root, in: model) : nil
+      return Self.isValid(saved.root, in: model) ? keepingSeat(Self.onTalkSeat(saved.root, in: model), in: model) : nil
     }
-    return Self.defaultLanding(aide: model.aide, projects: model.projects)
+    return Self.defaultLanding(aide: model.aide, projects: model.projects).map { keepingSeat(remembered($0), in: model) }
   }
 
-  /// A linked Percy's open chat stays on the seat it shows while that machine
+  /// A linked Persi's open chat stays on the seat it shows while that machine
   /// is reachable, so it never changes machines under someone typing; once
-  /// the machine is offline it moves to the seat the phone talks to.
-  static func onShownSeat(_ target: ChatTarget, in model: AppModel) -> ChatTarget {
+  /// the machine is offline it moves to the seat the phone talks to, but
+  /// never while the app is in the background.
+  private func onShownSeat(_ target: ChatTarget, in model: AppModel) -> ChatTarget {
     guard case let .aide(ref) = target, let row = model.project(ref) else { return target }
-    return .aide(row.aideSeat(showing: ref))
+    return .aide(shownSeat(ref, of: row))
   }
 
-  /// Percy opened afresh (a cold start, its row, a new chat) is on the seat
+  /// Persi opened afresh (a cold start, its row, a new chat) is on the seat
   /// the phone talks to, whichever seat was shown last.
   static func onTalkSeat(_ target: ChatTarget, in model: AppModel) -> ChatTarget {
     guard case let .aide(ref) = target, let row = model.project(ref), row.kind == .personal else { return target }
     return .aide(row.ref)
   }
 
-  /// Makes the seat a linked Percy shows the root, so the chat stays on it
-  /// when the seat the phone talks to changes while its own machine is still
-  /// reachable. Called when Percy's rows change; never counts as navigating.
-  func settleAideSeat(in model: AppModel) {
-    guard pendingRestore == nil, !model.isLoading, case let .aide(shown)? = landing(in: model),
-          root != .aide(shown), model.project(shown)?.isLinkedAide == true else { return }
-    isRestoring = true
-    root = .aide(shown)
-    isRestoring = false
+  /// A linked Persi beside an open thread keeps the seat it shows from the
+  /// moment the thread opens, so a chosen machine coming back does not change
+  /// the column under someone typing.
+  func pinAideSeatBesideThread(in model: AppModel) {
+    guard pendingRestore == nil, !model.isLoading else { return }
+    let beside = openThreadCoordinator(in: model)
+    if let chosen = chosenCoordinator {
+      // The pin ends with the thread it was beside: once no thread is open,
+      // or the open one is a project's, Persi opens on the seat it talks to.
+      guard model.project(chosen)?.isLinkedAide == true else { return }
+      let threadOpen = root?.threadRef != nil || main.path.contains { route in
+        if case let .chat(target) = route { return target.threadRef != nil }
+        return false
+      }
+      if case .project? = beside { chosenCoordinator = nil } else if !threadOpen { chosenCoordinator = nil }
+      return
+    }
+    guard case let .aide(shown)? = beside, model.project(shown)?.isLinkedAide == true else { return }
+    chosenCoordinator = shown
   }
 
-  /// Percy when it exists, otherwise the first of the person's own projects.
+  /// Makes the seat a linked Persi shows the root. The chat stays on its seat
+  /// while that machine is reachable; once it is offline the chat shows the
+  /// seat that answers, and it goes back to the machine chosen on this phone
+  /// when that one is connected again (1989). Called when Persi's rows
+  /// change and when a hold on the seat ends; never counts as navigating,
+  /// and never runs while the app is in the background.
+  func settleAideSeat(in model: AppModel) {
+    guard isAppActive else { return }
+    pinAideSeatBesideThread(in: model)
+    // A seat beside a thread settles the same way.
+    if let chosen = chosenCoordinator, let row = model.project(chosen), row.isLinkedAide {
+      let seat = aideReturnSeat(of: row, showing: chosen, in: model) ?? row.aideSeat(showing: chosen)
+      if seat != chosen { chosenCoordinator = seat }
+    }
+    guard pendingRestore == nil, !model.isLoading, case let .aide(shown)? = landing(in: model),
+          let row = model.project(shown), row.isLinkedAide else { return }
+    let back = aideReturnSeat(of: row, showing: shown, in: model)
+    let seat = back ?? shown
+    guard root != .aide(seat) else { return }
+    isRestoring = true
+    root = .aide(seat)
+    isRestoring = false
+    if let back, let machine = row.members.first(where: { $0.ref == back })?.machineLabel, !machine.isEmpty {
+      toast = WeaveToastMessage("Persi is back on \(machine)")
+    }
+  }
+
+  /// The chosen machine a chat on `shown` goes back to now: it is connected
+  /// again and nothing holds the chat on the seat that stood in for it.
+  private func aideReturnSeat(of row: ProjectSummary, showing shown: ProjectRef, in model: AppModel) -> ProjectRef? {
+    guard let link = row.logicalProjectId,
+          let pick = row.aideReturnSeat(showing: shown, pick: model.aideSeatPicks[link]),
+          !holdsAideSeat(shown, in: model) else { return nil }
+    return pick
+  }
+
+  /// Someone is in the middle of something on this seat: text or pictures
+  /// wait in its composer, or a reply is running or queued there.
+  func holdsAideSeat(_ seat: ProjectRef, in model: AppModel) -> Bool {
+    let target = ChatTarget.aide(seat)
+    if drafts[target]?.contains(where: { !$0.isWhitespace }) == true { return true }
+    if attachmentDrafts[target]?.isEmpty == false { return true }
+    // A message on its way out, or pictures still being read: the composer
+    // is already empty and the reply has not started.
+    if sendsInFlight[target, default: 0] > 0 || pendingPhotoBatches[target, default: 0] > 0 { return true }
+    guard let session = model.cachedSession(for: target) else { return false }
+    return session.showsRunning || session.queuedCount > 0
+  }
+
+  /// A send has left this chat's composer. Until it is through, and for a
+  /// moment after so its reply can start, the chat counts as in use.
+  func beginSend(_ target: ChatTarget) { sendsInFlight[target, default: 0] += 1 }
+
+  func endSend(_ target: ChatTarget) {
+    let finish = { [weak self] in
+      guard let self, let count = self.sendsInFlight[target] else { return }
+      self.sendsInFlight[target] = count > 1 ? count - 1 : nil
+    }
+    guard sendSettle > .zero else { return finish() }
+    Task { [sendSettle] in
+      try? await Task.sleep(for: sendSettle)
+      finish()
+    }
+  }
+
+  /// Whether a move back to the chosen machine is waiting on a hold. Its
+  /// change is what settles the seat again, since no machine changes then.
+  func aideReturnIsHeld(in model: AppModel) -> Bool {
+    var seats: [ProjectRef] = []
+    if case let .aide(shown)? = root { seats.append(shown) }
+    if let chosen = chosenCoordinator { seats.append(chosen) }
+    return seats.contains { shown in
+      guard let row = model.project(shown), let link = row.logicalProjectId,
+            row.aideReturnSeat(showing: shown, pick: model.aideSeatPicks[link]) != nil else { return false }
+      return holdsAideSeat(shown, in: model)
+    }
+  }
+
+  /// "Laptop is offline, Persi is answering from Studio", for the chat on the
+  /// seat that stands in for the chosen machine.
+  func aideStandInLine(for target: ChatTarget, in model: AppModel) -> String? {
+    guard case let .aide(shown) = target, let row = model.project(shown), let link = row.logicalProjectId else { return nil }
+    return row.aideStandInLine(showing: shown, pick: model.aideSeatPicks[link])
+  }
+
+  /// Persi when it exists, otherwise the first of the person's own projects.
   static func defaultLanding(aide: ProjectSummary?, projects: [ProjectSummary]) -> ChatTarget? {
     if let aide, !aide.archived { return .aide(aide.ref) }
     if let first = projects.first(where: { !$0.archived && !$0.isAutomated }) {
+      // Only an automatic landing may prefer a linked project. A named
+      // checkout, restored chat or thread always keeps its own destination.
+      let linked = first.linkedAlternatives(to: first.ref, in: projects)
+      if linked.count == 1, let preferred = linked.first, !first.isPinned, preferred.members.contains(where: \.isCoordinator) {
+        return .project(preferred.ref)
+      }
       return .project(first.ref)
     }
     return nil
@@ -554,6 +870,17 @@ final class AppRouter {
     }
   }
 
+  /// The first-run guide covers the root screen.
+  func showsSetup(in model: AppModel) -> Bool {
+    setup.isShown(hasComputers: !model.machines.isEmpty, isLoading: model.isLoading)
+  }
+
+  /// The guide's list of computers shows each approval code itself, unless
+  /// another screen, such as a thread from a link, covers it.
+  func setupShowsCodes(in model: AppModel) -> Bool {
+    showsSetup(in: model) && main.path.isEmpty
+  }
+
   func handle(_ link: DeepLink) {
     dropPendingRestore()
     sheet = nil
@@ -564,12 +891,17 @@ final class AppRouter {
       main.path = [.pair]
     case let .thread(ref):
       openLink(to: ref)
+    case .talk:
+      // A voice turn runs over whatever is on screen (AppBootstrap.handle).
+      break
     }
   }
 
   private func openLink(to ref: ThreadRef) {
     sidebarShowsAllProjects = false
     linkedThread = ref
+    // The path may already be this thread, which reports no change.
+    dismissKeyboards()
     main.path = [.chat(.thread(ref))]
   }
 
@@ -617,7 +949,7 @@ final class AppRouter {
         if let first { open(.project(first.members.first { !$0.isCoordinator }?.ref ?? first.ref)) }
       default:
         let threads = model.recentThreads
-        if let thread = threads.first(where: { $0.activity == .needsYou }) ?? threads.first {
+        if let thread = threads.first(where: \.needsAttention) ?? threads.first {
           openLink(to: thread.ref)
         }
       }
@@ -679,7 +1011,8 @@ final class AppRouter {
       pendingRestore = nil
       return true
     }
-    if root != Self.onTalkSeat(saved.root, in: model) {
+    let restored = keepingSeat(Self.onTalkSeat(saved.root, in: model), in: model)
+    if root != restored {
       switch Self.restoreState(of: saved.root, in: model) {
       case .waiting:
         return false
@@ -690,7 +1023,7 @@ final class AppRouter {
         return true
       case .ready:
         isRestoring = true
-        open(Self.onTalkSeat(saved.root, in: model))
+        openExact(restored)
         isRestoring = false
       }
     }
@@ -713,7 +1046,7 @@ final class AppRouter {
 
   private enum RestoreState { case ready, waiting, gone }
 
-  /// A saved project or Percy waits for loading to end; a saved thread, for its
+  /// A saved project or Persi waits for loading to end; a saved thread, for its
   /// machine to say whether it is still there.
   private static func restoreState(of target: ChatTarget, in model: AppModel) -> RestoreState {
     if case let .thread(ref) = target {

@@ -12,6 +12,10 @@
  * The copy's working tree is never cleaned for the caller: uncommitted or
  * untracked files in it refuse the move and are listed instead. Only Git's
  * own leftover download files in its `.git` are removed (see staleGitPacks).
+ * Before each fetch from a local source, the source's objects are hard-linked
+ * into the copy when it lacks the wanted commit (see verificationCopyObjects),
+ * so updates share disk space with the source as the first clone does; packs
+ * of the copy that a newer linked pack covers are then dropped under the gate.
  *
  * @module verificationCopy
  */
@@ -23,9 +27,15 @@ import * as NodePath from "node:path";
 
 import { studioDefaultHome } from "@specweave-studio/shared/studioIdentity";
 
+import { currentCliName } from "./cliName.ts";
 import { normalizeRemoteUrl } from "../mergedCloneSweep.ts";
 import { pathInside } from "../scratchPrune.ts";
 import { CHECKS_COPY_STALE_PACK_MS, removeStaleGitPacks } from "../staleGitPacks.ts";
+import {
+  dropRedundantPacks,
+  shareSourceObjects,
+  sourceObjectDirs,
+} from "./verificationCopyObjects.ts";
 
 /** Replaces the detected install command (tests, unusual repositories). Run through the shell in the copy. */
 export const VERIFICATION_INSTALL_COMMAND_ENV = "STUDIO_CHECKS_INSTALL_COMMAND";
@@ -68,6 +78,8 @@ export interface VerificationCopyOptions {
   readonly log?: (line: string) => void;
   /** Milliseconds since the epoch; tests move it to age leftover download files. */
   readonly now?: () => number;
+  /** Hard-links a source object file into the copy; tests replace it to stand in for another volume. */
+  readonly linkObject?: (existing: string, created: string) => void;
 }
 
 const formatBytes = (bytes: number) =>
@@ -702,7 +714,7 @@ export function ensureVerificationCopyDependencies(options: {
       if (customCommand !== null) {
         throw new VerificationCopyError(
           "failed",
-          `Verification copy ${copy} was installed with custom ${VERIFICATION_INSTALL_COMMAND_ENV} (${customCommand}), and its dependencies need restoration. Re-run with ${VERIFICATION_INSTALL_COMMAND_ENV} set, or refresh the copy with "specweave-studio checks copy".`,
+          `Verification copy ${copy} was installed with custom ${VERIFICATION_INSTALL_COMMAND_ENV} (${customCommand}), and its dependencies need restoration. Re-run with ${VERIFICATION_INSTALL_COMMAND_ENV} set, or refresh the copy with "${currentCliName()} checks copy".`,
         );
       }
     }
@@ -854,7 +866,37 @@ export function ensureVerificationCopy(options: VerificationCopyOptions): Verifi
   // Outside the gate on purpose, like the fetch: only files older than an hour go, which no fetch still writes.
   if (!created) removeLeftoverDownloads(copy, (options.now ?? Date.now)(), log);
   const current = created ? null : gitOrNull(copy, ["rev-parse", "--verify", "HEAD"], env);
-  if (!(local && current === want)) git(copy, fetchArgs, env);
+  if (!(local && current === want)) {
+    // Hard links to the source's objects first, so the fetch finds them and writes no pack of its own.
+    // Only when the commit is missing: each link of a pack the source later repacks away costs space.
+    const objects = NodePath.join(copy, ".git", "objects");
+    let linked = false;
+    if (
+      local &&
+      !created &&
+      gitOrNull(copy, ["cat-file", "-e", `${want}^{commit}`], env) === null
+    ) {
+      const shared = shareSourceObjects(
+        sourceObjectDirs(source, env),
+        objects,
+        options.linkObject === undefined ? {} : { link: options.linkObject },
+      );
+      linked = shared.packs > 0 || shared.looseObjects > 0;
+      if (linked)
+        log(
+          `checks: shared ${shared.packs} pack${shared.packs === 1 ? "" : "s"} and ${shared.looseObjects} loose object${shared.looseObjects === 1 ? "" : "s"} with the source`,
+        );
+    }
+    git(copy, fetchArgs, env);
+    // Packs linked before a repack in the source now live only here; drop those a newer pack covers.
+    if (linked) {
+      const dropped = exclusive(() => dropRedundantPacks(objects, env));
+      if (dropped.length > 0)
+        log(
+          `checks: removed ${dropped.length} pack${dropped.length === 1 ? "" : "s"} that newer shared packs cover`,
+        );
+    }
+  }
   const commit = local ? want : git(copy, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], env);
 
   // A copy whose first checkout never happened holds only .git; git reports every file as deleted.

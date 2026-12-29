@@ -64,7 +64,9 @@ export function useServerPictureInPictureKey(): string | null {
   );
 }
 
-export function closeServerPictureInPicture(): void {
+/** With a key, closes only that tab's window. */
+export function closeServerPictureInPicture(key?: string): void {
+  if (key !== undefined && active?.key !== key) return;
   const current = active;
   active = null;
   current?.stop();

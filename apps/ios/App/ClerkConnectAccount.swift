@@ -3,7 +3,7 @@ import Foundation
 import SWCSync
 import SWCTransport
 
-/// The SpecWithCode account, kept by the Clerk SDK. Clerk stores its session
+/// The Persi account, kept by the Clerk SDK. Clerk stores its session
 /// in the Keychain; this class never saves a token itself.
 final class ClerkConnectAccount: ConnectAccount {
   let config: ConnectConfig
@@ -25,6 +25,8 @@ final class ClerkConnectAccount: ConnectAccount {
       try? await Task.sleep(for: .milliseconds(100))
     }
   }
+
+  var isRestored: Bool { Clerk.shared.session != nil || Clerk.shared.isLoaded }
 
   var currentUser: ConnectUser? {
     guard Clerk.shared.session != nil, let user = Clerk.shared.user else { return nil }
@@ -65,7 +67,9 @@ final class ClerkConnectAccount: ConnectAccount {
 
   func sessionToken(refresh: Bool) async throws -> String? {
     guard let session = Clerk.shared.session else { return nil }
-    return try await session.getToken(.init(template: config.jwtTemplate, skipCache: refresh))
+    let token = try await session.getToken(.init(template: config.jwtTemplate, skipCache: refresh))
+    // Asked again: the session may have ended while Clerk answered.
+    return try ConnectSessionToken.checked(token, holdsSession: Clerk.shared.session != nil)
   }
 }
 

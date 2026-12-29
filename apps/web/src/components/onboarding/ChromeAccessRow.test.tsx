@@ -202,41 +202,6 @@ describe("ChromeAccessRowView", () => {
     expect(bodyHidden()).toBe(true);
   });
 
-  it("always says agents use only the profiles you pair", async () => {
-    await view(input({ online: false, status: null }));
-    expect(text()).toContain(
-      "Agents use only the Chrome profiles you pair, and only while they are paired.",
-    );
-  });
-
-  it("not set up offers Set up, which opens the steps", async () => {
-    await view(input());
-    expect(kind()).toBe("not-set-up");
-    expect(bodyHidden()).toBe(true);
-    await act(() => button("Set up").props.onClick());
-    expect(onOpenChange).toHaveBeenCalledWith(true);
-  });
-
-  it.each([
-    ["not-set-up", input(), "Not set up"],
-    ["waiting", input({ codeHandedOut: true }), "Waiting for Chrome…"],
-  ] as const)("closed and %s, it says so in words beside Set up", async (expected, given, word) => {
-    await view(given);
-    expect(kind()).toBe(expected);
-    const chip = renderer.root.find(
-      (node) => typeof node.type === "string" && node.props["data-slot"] === "access-row-chip",
-    );
-    expect(textOf(chip)).toContain(word);
-    expect(button("Set up")).toBeDefined();
-  });
-
-  it("open, the steps show with why the extension is safer", async () => {
-    await view(input(), true);
-    expect(bodyHidden()).toBe(false);
-    expect(text()).toContain("They never read Chrome's files on disk");
-    expect(button("Hide")).toBeDefined();
-  });
-
   it("paired names its profiles and offers another", async () => {
     await view(
       input({

@@ -1,4 +1,16 @@
 import { Schema } from "effect";
+import {
+  awayLiveFields,
+  ScreenShareAwayReadiness,
+  ScreenShareControlWhy,
+} from "./screenShareAway.ts";
+import {
+  screenShareAccessInbound,
+  screenShareAccessOutbound,
+  ScreenShareTakenBackBy,
+} from "./screenShareTakeBack.ts";
+export * from "./screenShareAway.ts";
+export * from "./screenShareTakeBack.ts";
 
 /**
  * Screen sharing (1490): the owner sees the screen of another of their
@@ -25,9 +37,39 @@ export const SCREEN_SHARE_READINESS_PATH = `${SCREEN_SHARE_ROUTE_PREFIX}/readine
 export const SCREEN_SHARE_ASK_SETUP_PATH = `${SCREEN_SHARE_ROUTE_PREFIX}/ask-setup`;
 /** One ask per device per machine in this time, so nobody can fill a Mac with notices. */
 export const SCREEN_SHARE_ASK_SETUP_EVERY_MS = 10 * 60_000;
+/** 2081: how long the server waits for the app to answer an ask (`setup_ack`) before it says so. */
+export const SCREEN_SHARE_ASK_SETUP_ACK_MS = 5_000;
+/** 2081: how long the server keeps an ask for a machine whose app is not open, and for how many devices. */
+export const SCREEN_SHARE_ASK_HELD_MS = 24 * 60 * 60_000;
+export const SCREEN_SHARE_ASK_HELD_MAX = 8;
+/** 2081: an ask's id, made by the server (or by the app, for a server that sends none). */
+export const SCREEN_SHARE_ASK_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
-/** Operating systems whose app can show its screen today. */
-export const SCREEN_SHARE_SUPPORTED_PLATFORMS: ReadonlyArray<string> = ["darwin"];
+/** Operating systems that can show their screen today: the app on macOS, the machine service on Linux (2018). */
+export const SCREEN_SHARE_SUPPORTED_PLATFORMS: ReadonlyArray<string> = ["darwin", "linux"];
+
+/** 2018: the operating system of the machine whose screen is shown. */
+export type ScreenShareHostPlatform = "darwin" | "linux";
+
+/**
+ * The platform a machine named. Only a Mac hosted before 2018, so a machine that named none is
+ * one. Null for a platform this build does not know: use words that fit any machine.
+ */
+export const screenShareHostPlatformOf = (
+  platform: string | undefined,
+): ScreenShareHostPlatform | null =>
+  platform === undefined
+    ? "darwin"
+    : platform === "darwin" || platform === "linux"
+      ? platform
+      : null;
+
+/** 2018: the longest platform name and the longest reason word a viewer or an app reads. */
+export const SCREEN_SHARE_PLATFORM_MAX = 16;
+export const SCREEN_SHARE_WORD_MAX = 40;
+/** Plain strings, not lists: a value a later machine adds must never end a session. */
+const ScreenSharePlatformName = Schema.String.check(Schema.isMaxLength(SCREEN_SHARE_PLATFORM_MAX));
+const ScreenShareWord = Schema.String.check(Schema.isMaxLength(SCREEN_SHARE_WORD_MAX));
 
 /** Longest side of a frame, in pixels. */
 export const SCREEN_SHARE_MAX_FRAME_EDGE = 1920;
@@ -63,10 +105,53 @@ export const SCREEN_SHARE_MAX_VIEWER_RECORD_BYTES = 64 * 1024;
 export const SCREEN_SHARE_RELAY_SLACK_MS = 5_000;
 /** Sessions one device may open within `SCREEN_SHARE_COOLDOWN_WINDOW_MS` before the server refuses. */
 export const SCREEN_SHARE_RELAY_OPENS = 12;
+/** 2090: total concurrent viewer sessions the relay forwards when the host arbitrates priority. */
+export const SCREEN_SHARE_RELAY_MAX_CONCURRENT = 4;
+/** 2090: how long a single-use takeover token remains valid while the same incumbent stays live. */
+export const SCREEN_SHARE_TAKEOVER_TTL_MS = 60_000;
+/** 2090: opaque single-use takeover token carried in sealed `ended` and signed `proof.to`. */
+export const SCREEN_SHARE_TAKEOVER_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+/** 2090: why a viewing slot was busy or displaced (`ended.busy`). Plain word on the wire. */
+export type ScreenShareBusyDetail = "viewing" | "asking" | "approving" | "preempted";
 /** Wrong first-use codes a viewer may send before the session ends. */
 export const SCREEN_SHARE_CODE_TRIES = 3;
 /** With no frame for this long while live, the viewer says the display may be asleep. */
 export const SCREEN_SHARE_NO_PICTURE_MS = 10_000;
+
+/** Local desktop helper messages and gate value. These are never viewer record IDs. */
+export const SCREEN_CONTROL_LOCK = Object.freeze({
+  unlock: "unlock",
+  state: "lock_state",
+  gate: "lock_screen",
+} as const);
+
+/** Local results shared by the capture source and the session that accepts the frame. */
+export const SCREEN_CAPTURE_LOCK = Object.freeze({
+  frame: "lock_frame",
+  same: "lock_same",
+} as const);
+
+/**
+ * 1958: an `unlock` record's body is always this long, whatever the password,
+ * so its sealed size says nothing about the password's length.
+ */
+export const SCREEN_SHARE_UNLOCK_RECORD_BYTES = 256;
+/** 1958: the longest password, in UTF-8 bytes, an `unlock` record carries. */
+export const SCREEN_SHARE_UNLOCK_MAX_BYTES = 200;
+/** 1958: one Unlock per device in this time. */
+export const SCREEN_SHARE_UNLOCK_EVERY_MS = 10_000;
+/** 1958: failed Unlocks in a row that pause Unlock and lock-screen input for one device. */
+export const SCREEN_SHARE_UNLOCK_FAILURES = 3;
+export const SCREEN_SHARE_UNLOCK_PAUSE_MS = 15 * 60_000;
+/**
+ * 1958: after a session that unlocked the Mac ends by losing its viewer, the
+ * Mac locks again only this long later, so the same device can come back.
+ */
+export const SCREEN_SHARE_RELOCK_GRACE_MS = 45_000;
+/** 1958: how long after a re-lock the machine reads the lock again to confirm it. */
+export const SCREEN_SHARE_RELOCK_CHECK_MS = 2_000;
+/** 1958: how long after Return the Mac has to read unlocked for an Unlock to count as done. */
+export const SCREEN_SHARE_UNLOCK_RESULT_MS = 5_000;
 
 /**
  * The first byte of a binary message on the viewer socket, and after the
@@ -124,6 +209,14 @@ export const SCREEN_SHARE_RECORD = {
    * action from a fixed list (Dock, Mission Control, an app to bring forward). Never text.
    */
   action: 24,
+  /**
+   * Viewer to machine, while controlling, 1958 `lock_screen`: the Mac's login
+   * password to type at its lock screen (`packScreenShareUnlock`). Binary, not
+   * JSON, and always `SCREEN_SHARE_UNLOCK_RECORD_BYTES` long. Sent only to a
+   * machine whose `live` state lists `lock_screen`; any other machine ends the
+   * session on it.
+   */
+  unlock: 25,
   /** Machine to viewer, only after a `controlRequest`: `ScreenShareControlState`. */
   control: 34,
   /**
@@ -195,14 +288,67 @@ export const SCREEN_SHARE_FEATURES = {
    * Fn only to a machine that names this: an older one ends the session on a key it does not know.
    */
   fn: "fn",
+  /**
+   * 1975: the machine reads `SCREEN_SHARE_WINDOW_ACTION_NAMES`. An older machine drops an action
+   * it does not know without a reply, so a viewer offers and sends these only to one that names this.
+   */
+  windowKeys: "window_keys",
+  /** The Mac can move one Space left or right with its default shortcuts. */
+  spaceKeys: "space_keys",
+  /**
+   * 1958: this viewer may work this Mac's own lock screen. The machine reads the
+   * viewport's `lockScreen` opt-in, sends `lockScreen` in its live state while
+   * it reads locked, takes keys there and reads `unlock` records. Named only to
+   * a device allowed to unlock this Mac from the installed app; a viewer sends
+   * neither the opt-in nor `unlock` to a machine that does not name this.
+   */
+  lockScreen: "lock_screen",
+  /**
+   * 1958: this machine could take Unlock, but not from this device yet (Can
+   * unlock is off for it, it has no control grant, or it is not the installed
+   * app). The viewer says where to turn it on; it sends nothing new.
+   */
+  lockScreenAvailable: "lock_screen_available",
 } as const;
 
 /**
- * Why a machine that has control cannot be controlled now: the app lacks
- * macOS Accessibility, or this build has no input helper. A viewer reads any
- * other value as plain "not available", so a newer machine can add reasons.
+ * 1958: why an Unlock did not go through, one list for the helper, the host
+ * and the viewer. `not_lock_screen` and `caps_lock` do not count toward the
+ * pause (`SCREEN_SHARE_UNLOCK_FAILURES`): nothing was typed. A Mac's helper
+ * never says a `ScreenShareUnlockFailure`.
  */
-export type ScreenShareControlBlock = "accessibility" | "helper_missing";
+export type UnlockReason =
+  | "changed"
+  | "not_lock_screen"
+  | "busy"
+  | "timeout"
+  | "malformed"
+  | "caps_lock"
+  | "still_locked"
+  | "stopping"
+  | ScreenShareUnlockFailure;
+
+/**
+ * 2018: what only a Linux machine can say, because its system checks the password itself.
+ * `wrong_password`: the system refused it. `unavailable`: the check could not run. The viewer
+ * gets it as `lockScreen.failure`, beside a `state` every released viewer knows.
+ */
+export type ScreenShareUnlockFailure = "wrong_password" | "unavailable";
+
+/**
+ * 2018: why a Linux machine shows nothing and takes no input now. `no_display`: no display is
+ * connected. `other_session`: someone else's session or a text console is in front.
+ * `login_screen`: it is at the login screen and this device may not use it there.
+ */
+export type ScreenShareHostBlock = "no_display" | "other_session" | "login_screen";
+
+/**
+ * Why a machine that has control cannot be controlled now: the app lacks
+ * macOS Accessibility, or this build has no input helper, or (2018, Linux) a
+ * `ScreenShareHostBlock`. A viewer reads any other value as plain "not
+ * available", so a newer machine can add reasons.
+ */
+export type ScreenShareControlBlock = "accessibility" | "helper_missing" | ScreenShareHostBlock;
 
 /**
  * Which name the machine's macOS gives the list in Privacy & Security that
@@ -493,7 +639,18 @@ export const SCREEN_SHARE_ACTION_NAMES = [
   "release_keys",
   "apps",
   "activate",
+  "next_window",
+  "previous_window",
+  "app_windows",
+  "space_left",
+  "space_right",
 ] as const;
+/** 1975: the front app's windows. A viewer sends these only to a machine that names `window_keys`. */
+export const SCREEN_SHARE_WINDOW_ACTION_NAMES: ReadonlyArray<string> = [
+  "next_window",
+  "previous_window",
+  "app_windows",
+];
 export const ScreenShareActionName = Schema.Literals(SCREEN_SHARE_ACTION_NAMES);
 export type ScreenShareActionName = typeof ScreenShareActionName.Type;
 
@@ -638,6 +795,7 @@ export const ScreenShareControlState = Schema.Union([
   Schema.Struct({
     mode: Schema.Literal("viewing"),
     reason: Schema.optionalKey(ScreenShareControlReason),
+    why: Schema.optionalKey(ScreenShareControlWhy),
   }),
 ]);
 export type ScreenShareControlState = typeof ScreenShareControlState.Type;
@@ -683,6 +841,8 @@ export const ScreenShareEndReason = Schema.Literals([
   "grant_removed",
   "host_refused",
   "host_replaced",
+  /** 2101: the server could not read whom it was told to refuse, so it lets nobody in. */
+  "refusals_lost",
 ]);
 export type ScreenShareEndReason = typeof ScreenShareEndReason.Type;
 
@@ -718,8 +878,18 @@ export const ScreenShareViewerDevice = Schema.Struct({
   kind: Schema.Literals(["connect", "phone"]),
   /** The machine this device is a window of, when this machine's records say so. */
   machine: Schema.optionalKey(ScreenShareViewerMachine),
+  /**
+   * 1958: the server holds a proven link from this device to one of the
+   * owner's machines (a window that machine vouched for), whether or not its
+   * name resolved. A claimed name alone never sets it. An older server omits it.
+   */
+  linked: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ScreenShareViewerDevice = typeof ScreenShareViewerDevice.Type;
+
+/** 2018: a system host's nonce (32 bytes) and signature (64 bytes, Ed25519), base64url without padding. */
+export const SCREEN_SHARE_SYSTEM_NONCE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+export const SCREEN_SHARE_SYSTEM_SIGNATURE_PATTERN = /^[A-Za-z0-9_-]{86}$/;
 
 /** Server to host. `attached` answers the host's hello; nothing is passed before it. */
 export const ScreenShareHostInbound = Schema.Union([
@@ -729,14 +899,33 @@ export const ScreenShareHostInbound = Schema.Union([
     sid: Schema.String,
     environmentId: Schema.String,
     device: ScreenShareViewerDevice,
+    /** 2101: how long the device's session on this machine still lasts. An older server omits it. */
+    sessionLeftMs: Schema.optionalKey(Schema.Number),
   }),
-  Schema.Struct({ t: Schema.Literal("closed"), sid: Schema.String }),
+  Schema.Struct({
+    t: Schema.Literal("closed"),
+    sid: Schema.String,
+    reason: Schema.optionalKey(ScreenShareEndReason),
+  }),
   /**
    * 1519: a person's device asked the person at this Mac to finish setting
    * up. Sent only to an app whose status carried `readiness`; an older app
    * would drop it anyway (it has no `sid`).
+   *
+   * 2081: `id` names the ask, and an app whose status says `answersAsks` answers it with
+   * `setup_ack`. Absent from a server before 2081: the app then names the ask itself.
    */
-  Schema.Struct({ t: Schema.Literal("setup_request"), device: ScreenShareViewerDevice }),
+  Schema.Struct({
+    t: Schema.Literal("setup_request"),
+    device: ScreenShareViewerDevice,
+    id: Schema.optionalKey(Schema.String),
+  }),
+  /** 2018: answers `system_hello`. 32 fresh random bytes, base64url, good for one `system_proof`. */
+  Schema.Struct({
+    t: Schema.Literal("challenge"),
+    nonce: Schema.String.check(Schema.isPattern(SCREEN_SHARE_SYSTEM_NONCE_PATTERN)),
+  }),
+  ...screenShareAccessInbound,
 ]);
 export type ScreenShareHostInbound = typeof ScreenShareHostInbound.Type;
 
@@ -756,7 +945,17 @@ export const ScreenShareReadiness = Schema.Struct({
    * it now: the switch may still read as on while belonging to that build.
    */
   controlWasAllowed: Schema.Boolean,
+  /** 2018 (`ScreenShareHostPlatform`); absent from a Mac's app before it. */
+  platform: Schema.optionalKey(ScreenSharePlatformName),
+  /**
+   * 2018: what a Linux machine lacks (`ScreenShareReadinessReason`). It has no permission lists,
+   * so it sends `screenRecording: true`, `controlList: ""` and `controlWasAllowed: false`: an
+   * older viewer then shows no macOS step.
+   */
+  reason: Schema.optionalKey(ScreenShareWord),
 });
+/** 2018. `service_off`: Persi's screen service is not installed or not turned on at that machine. */
+export type ScreenShareReadinessReason = "no_display" | "service_off";
 export type ScreenShareReadiness = typeof ScreenShareReadiness.Type;
 
 /** What the app tells its server about itself; the server repeats it to viewers that ask. */
@@ -766,8 +965,28 @@ export const ScreenShareHostStatus = Schema.Struct({
   busy: Schema.Boolean,
   /** 1519; absent from older apps. */
   readiness: Schema.optionalKey(ScreenShareReadiness),
+  /**
+   * 2081: this host answers every `setup_request` with a `setup_ack`. Absent from an older app,
+   * which shows one notification per ask and says nothing back.
+   */
+  answersAsks: Schema.optionalKey(Schema.Boolean),
+  /**
+   * 2090: this host arbitrates competing viewers itself (proof before preemption). Absent from
+   * older hosts, which keep single-slot relay refusal on `busy`.
+   */
+  arbitrates: Schema.optionalKey(Schema.Boolean),
+  /** 2101: this host answers `access_request` and `take_back`. Absent from an older host. */
+  takesBack: Schema.optionalKey(Schema.Boolean),
 });
 export type ScreenShareHostStatus = typeof ScreenShareHostStatus.Type;
+
+/**
+ * 2081: what the app did with an ask. `queued`: it keeps the reminder for its window. `shown`: a
+ * Persi window showed it to whoever is there. `cannot`: this host has no window to show it in (a
+ * Linux machine's screen service).
+ */
+export const ScreenShareSetupAck = Schema.Literals(["queued", "shown", "cannot"]);
+export type ScreenShareSetupAck = typeof ScreenShareSetupAck.Type;
 
 /** The longest proof the server reads from a host's hello. */
 export const SCREEN_SHARE_MAX_HOST_PROOF_LENGTH = 512;
@@ -777,16 +996,28 @@ export const SCREEN_SHARE_HOST_HELLO_MS = 5_000;
 export const SCREEN_SHARE_HOST_PROOF_RENEW_MS = 4 * 60_000;
 
 /**
- * Host to server. `hello` comes first on every connection and carries the
+ * Host to server. `hello` comes first on every connection of an app and carries the
  * app's proof that it is this machine's app: the desktop owner proof, or the
  * host proof of the secret a backend was launched with. The app sends it
  * again every few minutes; the server checks the latest one when a viewer
  * opens, and drops a host whose proof no longer holds.
+ *
+ * 2018: a Linux machine's service sends `system_hello` first instead, and
+ * signs the server's `challenge` (`packages/shared/src/systemHostProof.ts`).
+ * It does both again within `SCREEN_SHARE_HOST_PROOF_RENEW_MS`.
  */
 export const ScreenShareHostOutbound = Schema.Union([
   Schema.Struct({ t: Schema.Literal("hello"), proof: Schema.String }),
   Schema.Struct({ t: Schema.Literal("status"), status: ScreenShareHostStatus }),
   Schema.Struct({ t: Schema.Literal("close"), sid: Schema.String, reason: ScreenShareEndReason }),
+  /** 2081: what became of one ask. It states a fact about a reminder; it changes and grants nothing. */
+  Schema.Struct({ t: Schema.Literal("setup_ack"), id: Schema.String, state: ScreenShareSetupAck }),
+  Schema.Struct({ t: Schema.Literal("system_hello"), v: Schema.Literal(1) }),
+  Schema.Struct({
+    t: Schema.Literal("system_proof"),
+    sig: Schema.String.check(Schema.isPattern(SCREEN_SHARE_SYSTEM_SIGNATURE_PATTERN)),
+  }),
+  ...screenShareAccessOutbound,
 ]);
 export type ScreenShareHostOutbound = typeof ScreenShareHostOutbound.Type;
 
@@ -826,6 +1057,18 @@ export const ScreenShareStatus = Schema.Struct({
 export type ScreenShareStatus = typeof ScreenShareStatus.Type;
 
 /**
+ * 2081: where one device's ask stands, as the machine's server knows it. `held`: the app is not
+ * open, the server keeps the ask for it. `queued`: the app has it and no window showed it yet.
+ * `shown`: a Persi window showed it at `seenAt`. Times are epoch milliseconds.
+ */
+export const ScreenShareAskState = Schema.Struct({
+  state: Schema.Literals(["held", "queued", "shown"]),
+  at: Schema.Number,
+  seenAt: Schema.optionalKey(Schema.Number),
+});
+export type ScreenShareAskState = typeof ScreenShareAskState.Type;
+
+/**
  * 1519: a machine's answer at `SCREEN_SHARE_READINESS_PATH`, to a person's
  * approved device only. `app` is "not_running" when no app of this machine
  * is attached to its server, and "connecting" before the app said where it
@@ -837,16 +1080,38 @@ export const ScreenShareMachineReadiness = Schema.Struct({
   enabled: Schema.Boolean,
   /** Absent when the app is older than 1519 or not attached. */
   readiness: Schema.optionalKey(ScreenShareReadiness),
+  /** 2018: the server's own platform and reason, for when no host is attached to say them. */
+  platform: Schema.optionalKey(ScreenSharePlatformName),
+  reason: Schema.optionalKey(ScreenShareWord),
+  /** 2081: the calling device's own last ask, while it is unanswered. Never another device's. */
+  ask: Schema.optionalKey(ScreenShareAskState),
 });
 export type ScreenShareMachineReadiness = typeof ScreenShareMachineReadiness.Type;
 
-/** 1519: a machine's answer at `SCREEN_SHARE_ASK_SETUP_PATH`. */
+/**
+ * 1519: a machine's answer at `SCREEN_SHARE_ASK_SETUP_PATH`.
+ *
+ * 2081: everything new is an optional field, and `reason` keeps its four words, so a viewer from
+ * before 2081 still reads every answer.
+ * - `asked: true` with `delivery`: the app answered. Without it the ask went to an app that never
+ *   answers (or came from a server before 2081): one notification, unconfirmed.
+ * - `not_running` with `held`: the server keeps the ask and sends it when the app opens.
+ * - `not_running` with `cannot`: the host is a screen service with no window to remind in.
+ * - `not_running` with `no_answer`: the app did not answer in `SCREEN_SHARE_ASK_SETUP_ACK_MS`;
+ *   the limit did not start, so the ask may be sent again at once.
+ * - `too_soon` with `retryInMs`: how long until this device may ask again.
+ */
 export const ScreenShareAskSetupResult = Schema.Union([
-  Schema.Struct({ asked: Schema.Literal(true) }),
+  Schema.Struct({
+    asked: Schema.Literal(true),
+    delivery: Schema.optionalKey(Schema.Literals(["queued", "shown"])),
+  }),
   Schema.Struct({
     asked: Schema.Literal(false),
     /** `too_soon`: this device asked within `SCREEN_SHARE_ASK_SETUP_EVERY_MS`. `old_app`: the app predates asking. */
     reason: Schema.Literals(["too_soon", "not_running", "old_app", "nothing_missing"]),
+    delivery: Schema.optionalKey(Schema.Literals(["held", "cannot", "no_answer"])),
+    retryInMs: Schema.optionalKey(Schema.Number),
   }),
 ]);
 export type ScreenShareAskSetupResult = typeof ScreenShareAskSetupResult.Type;
@@ -865,10 +1130,23 @@ export const ScreenShareSessionState = Schema.Union([
   Schema.Struct({ phase: Schema.Literal("needs_code"), triesLeft: Schema.Int }),
   Schema.Struct({
     phase: Schema.Literal("live"),
+    ...awayLiveFields,
+    /** 2018: the machine's system (`screenShareHostPlatformOf`). Absent from a Mac before it. */
+    platform: Schema.optionalKey(ScreenSharePlatformName),
+    /**
+     * 2018, Linux: the picture is the machine's login screen, where nobody is signed in and no
+     * banner can be. Sent only to a device with a login grant. Input works as on the desktop.
+     */
+    loginScreen: Schema.optionalKey(Schema.Literal(true)),
     displays: Schema.Array(ScreenShareDisplay),
     displayId: Schema.String,
     /** Epoch milliseconds at which the machine will end the session. */
     endsAt: Schema.Number,
+    /**
+     * 2101: milliseconds until the view ends, by the 2-hour limit or with the device's session,
+     * whichever is first. A duration, so the two clocks need not agree. An older machine omits it.
+     */
+    endsInMs: Schema.optionalKey(Schema.Number),
     /** 1519: what this machine supports beyond slice 1. A slice-1 viewer ignores it. */
     features: Schema.optionalKey(Schema.Array(Schema.String)),
     /**
@@ -882,9 +1160,52 @@ export const ScreenShareSessionState = Schema.Union([
      * gives the app control (`ScreenShareControlList`). Absent from an older machine.
      */
     controlList: Schema.optionalKey(Schema.String),
+    /**
+     * 1958 `lock_screen`, only to a viewer that opted in, only while this Mac
+     * reads locked: its own lock screen can be worked from this viewer.
+     * `state` is a plain string so a later value never ends a session; today
+     * `locked`, `unlocking`, `still_locked` or `paused`, and a viewer reads any
+     * other as `locked`. `picture`: the frames show the lock screen; without
+     * it the viewer draws none. `pausedUntil`: epoch milliseconds, with `paused`.
+     */
+    lockScreen: Schema.optionalKey(
+      Schema.Struct({
+        state: Schema.String,
+        picture: Schema.Boolean,
+        capsLock: Schema.optionalKey(Schema.Literal(true)),
+        pausedUntil: Schema.optionalKey(Schema.Number),
+        /**
+         * 2018, Linux: why the last Unlock failed (`ScreenShareUnlockFailure`), beside `state`
+         * `still_locked`, or `paused` after the third.
+         */
+        failure: Schema.optionalKey(ScreenShareWord),
+      }),
+    ),
+    /**
+     * 1958 `lock_screen`: `armed` when this session unlocked the Mac and ending
+     * it locks the Mac again (the viewer offers to leave it unlocked);
+     * `failed` when a re-lock was tried and the Mac still read unlocked.
+     */
+    relock: Schema.optionalKey(Schema.Literals(["armed", "failed"])),
   }),
-  Schema.Struct({ phase: Schema.Literal("locked") }),
-  Schema.Struct({ phase: Schema.Literal("ended"), reason: ScreenShareEndReason }),
+  /** `block`, 2018: a Linux machine shows nothing for another reason than a lock (`ScreenShareHostBlock`). */
+  Schema.Struct({ phase: Schema.Literal("locked"), block: Schema.optionalKey(ScreenShareWord) }),
+  Schema.Struct({
+    phase: Schema.Literal("ended"),
+    reason: ScreenShareEndReason,
+    why: Schema.optionalKey(Schema.Literal("locked_no_grant")),
+    /**
+     * 2018, Linux: a `ScreenShareHostBlock` that explains `reason`. `reason` and `why` are closed
+     * lists in every released viewer, so nothing new may go there.
+     */
+    block: Schema.optionalKey(ScreenShareWord),
+    /** 2090: explains a `busy` end (`ScreenShareBusyDetail`). Plain word for forward compatibility. */
+    busy: Schema.optionalKey(ScreenShareWord),
+    /** 2090: single-use opaque token offered inside sealed `ended` when this viewer may take over. */
+    takeOver: Schema.optionalKey(
+      Schema.String.check(Schema.isPattern(SCREEN_SHARE_TAKEOVER_TOKEN_PATTERN)),
+    ),
+  }),
 ]);
 export type ScreenShareSessionState = typeof ScreenShareSessionState.Type;
 
@@ -942,6 +1263,39 @@ export const decodeScreenShareFrame = (
   if (length > 4096 || 4 + length > body.length) throw new Error("Not a frame.");
   const header = decodeFrameHeader(JSON.parse(decoder.decode(body.subarray(4, 4 + length))));
   return { header, jpeg: body.subarray(4 + length) };
+};
+
+/**
+ * 1958: an `unlock` record's body. Byte 0 is the password's UTF-8 length, the
+ * bytes follow, the rest is zeros. Encoded straight into the record, so no
+ * other copy of the bytes is made; the caller zeroes the record once it is
+ * sealed. `empty` and `too_long` leave nothing behind.
+ */
+export const packScreenShareUnlock = (
+  value: string,
+): Uint8Array<ArrayBuffer> | "empty" | "too_long" => {
+  const out = new Uint8Array(SCREEN_SHARE_UNLOCK_RECORD_BYTES);
+  const { read, written } = encoder.encodeInto(value, out.subarray(1));
+  if (written === 0 || read < value.length || written > SCREEN_SHARE_UNLOCK_MAX_BYTES) {
+    out.fill(0);
+    return value.length === 0 ? "empty" : "too_long";
+  }
+  out[0] = written;
+  return out;
+};
+
+/**
+ * 1958, on the machine: `body` itself when it is a well-formed `unlock` body
+ * (`SCREEN_SHARE_UNLOCK_RECORD_BYTES` long, a length of 1 to
+ * `SCREEN_SHARE_UNLOCK_MAX_BYTES`, zeros after the password), else null. Never
+ * a copy, so zeroing `body` also zeroes what this returned.
+ */
+export const readScreenShareUnlock = (body: Uint8Array): Uint8Array | null => {
+  if (body.length !== SCREEN_SHARE_UNLOCK_RECORD_BYTES) return null;
+  const length = body[0]!;
+  if (length < 1 || length > SCREEN_SHARE_UNLOCK_MAX_BYTES) return null;
+  for (let i = 1 + length; i < body.length; i += 1) if (body[i] !== 0) return null;
+  return body;
 };
 
 /** One wire message: the type byte, then the body. */
@@ -1024,6 +1378,29 @@ export const ScreenShareAuditOutcome = Schema.Literals([
 ]);
 export type ScreenShareAuditOutcome = typeof ScreenShareAuditOutcome.Type;
 
+/**
+ * 1958: what happened at this Mac's lock screen. Kinds and times only: never
+ * the password, its length or how it was typed.
+ */
+export const ScreenShareAuditLockEvent = Schema.Literals([
+  "unlock_tried",
+  "unlock_ok",
+  "unlock_failed",
+  "relocked",
+  "relock_failed",
+  "unlock_grant_added",
+  "unlock_grant_removed",
+  /** 2018, Linux: the login-screen permission was given, taken away, and used to sign in. */
+  "login_grant_added",
+  "login_grant_removed",
+  "login_used",
+]);
+export type ScreenShareAuditLockEvent = typeof ScreenShareAuditLockEvent.Type;
+
+/** Distinguishes a grant change made in Settings from an entry for a live session. */
+export const SCREEN_SHARE_UNLOCK_GRANT_ID_PREFIX = "unlock-grant-";
+export const SCREEN_SHARE_LOGIN_GRANT_ID_PREFIX = "login-grant-";
+
 export const ScreenShareAuditEntry = Schema.Struct({
   id: Schema.String,
   at: Schema.String,
@@ -1048,6 +1425,16 @@ export const ScreenShareAuditEntry = Schema.Struct({
       endedAt: Schema.optionalKey(Schema.String),
     }),
   ),
+  /**
+   * 1958: the lock-screen events of this session, in order. A grant change
+   * outside a session gets an entry of its own with one event here. An optional
+   * key with no new outcome, so an older app that opens the list ignores it.
+   */
+  lock: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ event: ScreenShareAuditLockEvent, at: Schema.String })),
+  ),
+  /** 2101: not a session: another device of the owner took this one's access back. */
+  takenBackBy: Schema.optionalKey(ScreenShareTakenBackBy),
 });
 export type ScreenShareAuditEntry = typeof ScreenShareAuditEntry.Type;
 
@@ -1060,7 +1447,93 @@ export const ScreenShareHostLink = Schema.Literals([
 ]);
 export type ScreenShareHostLink = typeof ScreenShareHostLink.Type;
 
+/**
+ * 1958: a device that may also type this Mac's login password at its lock
+ * screen. It holds only beside a control grant for the same device, which
+ * gives its name.
+ */
+export const ScreenShareUnlockGrant = Schema.Struct({
+  thumbprint: Schema.String,
+  grantedAt: Schema.String,
+  lastUsedAt: Schema.String,
+});
+export type ScreenShareUnlockGrant = typeof ScreenShareUnlockGrant.Type;
+
+/**
+ * 2018, Linux: a device that may also see and use the login screen. Off by default, and like an
+ * unlock grant it holds only beside a control grant for the same device.
+ */
+export const ScreenShareLoginGrant = Schema.Struct({
+  thumbprint: Schema.String.check(Schema.isMaxLength(128)),
+  grantedAt: Schema.String.check(Schema.isMaxLength(40)),
+  lastUsedAt: Schema.String.check(Schema.isMaxLength(40)),
+});
+export type ScreenShareLoginGrant = typeof ScreenShareLoginGrant.Type;
+
+/**
+ * 2018: Persi's screen service on this Linux machine. `off`: installed, not turned on.
+ * `other_user`: turned on for another user of this machine, who alone can use it.
+ * `not_answering`: turned on for this user, but the app cannot reach it.
+ */
+export const ScreenShareSystemService = Schema.Literals([
+  "not_installed",
+  "off",
+  "on",
+  "other_user",
+  "not_answering",
+]);
+export type ScreenShareSystemService = typeof ScreenShareSystemService.Type;
+
+/**
+ * 2018: why the last turning on or off from this app did not happen. `cancelled`: the person
+ * closed the system's dialog. `not_allowed`: the system refused, or could not ask. `failed`:
+ * anything else.
+ */
+export const ScreenShareServiceProblem = Schema.Literals(["cancelled", "not_allowed", "failed"]);
+export type ScreenShareServiceProblem = typeof ScreenShareServiceProblem.Type;
+
+/** 2081: the one thing an ask's reminder names as missing here, most basic first. */
+export const ScreenShareAskMissing = Schema.Literals(["off", "screen_recording", "control"]);
+export type ScreenShareAskMissing = typeof ScreenShareAskMissing.Type;
+
+/**
+ * 2081: a device asked the person at this machine to finish setting up, and nobody answered yet.
+ * The label and short id come from this machine's approved list, never from the device's claim.
+ * Present only while something is still missing.
+ */
+export const ScreenSharePendingAsk = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  shortId: Schema.String,
+  /** When the ask arrived, ISO. */
+  at: Schema.String,
+  missing: ScreenShareAskMissing,
+  /** What this Mac's macOS calls the list that gives the app control, for `missing: "control"`. */
+  controlList: Schema.optionalKey(Schema.String),
+});
+export type ScreenSharePendingAsk = typeof ScreenSharePendingAsk.Type;
+
+/** 2081: a person's answer to the reminder. `turn-on` runs the switch's own system authentication. */
+export const ScreenShareAskAnswer = Schema.Literals(["turn-on", "not-now"]);
+export type ScreenShareAskAnswer = typeof ScreenShareAskAnswer.Type;
+
 export const ScreenShareLocalState = Schema.Struct({
+  /** 2081: an unanswered ask, when one waits. */
+  pendingAsk: Schema.optionalKey(ScreenSharePendingAsk),
+  /** 2018: absent on a Mac before it. */
+  platform: Schema.optionalKey(Schema.Literals(["darwin", "linux"])),
+  /** 2018, Linux only. */
+  systemService: Schema.optionalKey(ScreenShareSystemService),
+  /** 2018, Linux only: stays until the switch is used again or the app restarts. */
+  serviceProblem: Schema.optionalKey(ScreenShareServiceProblem),
+  /**
+   * 2018, Linux only: `sudo` works here without a password, so any program of this user can act
+   * as root and no permission below holds against it. Settings says so.
+   */
+  passwordlessSudo: Schema.optionalKey(Schema.Boolean),
+  /** 2018, Linux only: devices among `controlGrants` that may also use the login screen. */
+  loginGrants: Schema.optionalKey(Schema.Array(ScreenShareLoginGrant)),
+  away: Schema.optionalKey(ScreenShareAwayReadiness),
   supported: Schema.Boolean,
   enabled: Schema.Boolean,
   link: ScreenShareHostLink,
@@ -1078,6 +1551,8 @@ export const ScreenShareLocalState = Schema.Struct({
   grants: Schema.Array(ScreenShareGrant),
   /** 1519: devices that may also control this screen with nobody here. */
   controlGrants: Schema.optionalKey(Schema.Array(ScreenShareGrant)),
+  /** 1958: devices among `controlGrants` that may also unlock this Mac (Can unlock). */
+  unlockGrants: Schema.optionalKey(Schema.Array(ScreenShareUnlockGrant)),
   /**
    * 1519: whether a device could control this screen now. Null when it could;
    * otherwise why not (`ScreenShareControlBlock`). Absent before the first check.
@@ -1108,6 +1583,8 @@ export const ScreenShareViewStart = Schema.Struct({
   environmentId: Schema.String,
   /** 1519: the picture setting the view starts with, for the receipt the app keeps from the start. */
   picture: Schema.optionalKey(ScreenSharePicture),
+  /** 2101: the machine's name as its card shows it, for this Mac's own dialog. */
+  name: Schema.optionalKey(Schema.String),
 });
 export type ScreenShareViewStart = typeof ScreenShareViewStart.Type;
 
@@ -1174,8 +1651,18 @@ export const ScreenShareViewReceipt = Schema.Struct({
 });
 export type ScreenShareViewReceipt = typeof ScreenShareViewReceipt.Type;
 
-/** `elsewhere`: another window already shows that machine and was brought forward. */
-export const ScreenShareViewStartResult = Schema.Literals(["ok", "elsewhere", "invalid"]);
+/**
+ * `elsewhere`: another window already shows that machine and was brought forward. `busy`: Persi
+ * Hands is capturing this screen, so no other machine's picture opens on it (1884).
+ */
+/** `not_confirmed`, 2101: nobody passed this Mac's own Touch ID or password dialog. */
+export const ScreenShareViewStartResult = Schema.Literals([
+  "ok",
+  "elsewhere",
+  "invalid",
+  "busy",
+  "not_confirmed",
+]);
 export type ScreenShareViewStartResult = typeof ScreenShareViewStartResult.Type;
 
 export const ScreenShareOpenViewer = Schema.Struct({
@@ -1185,12 +1672,14 @@ export const ScreenShareOpenViewer = Schema.Struct({
 });
 export type ScreenShareOpenViewer = typeof ScreenShareOpenViewer.Type;
 
+/** `busy`: Ask Persi is capturing this screen, so no viewer window opens (1884). */
 export const ScreenShareOpenViewerResult = Schema.Literals([
   "opened",
   "focused",
   "invalid",
   "limit",
   "failed",
+  "busy",
 ]);
 export type ScreenShareOpenViewerResult = typeof ScreenShareOpenViewerResult.Type;
 
@@ -1220,6 +1709,12 @@ export type ScreenCaptureKeyMessage =
  * this machine. It reaches only the machine the app runs on: a window showing
  * another machine has no way to that machine's switch.
  */
+/** 2034: the views a page is asked to end. After `before` (epoch ms) the ask is void. */
+export interface ScreenShareEndViews {
+  readonly tokens: ReadonlyArray<string>;
+  readonly before: number;
+}
+
 export interface ScreenShareBridge {
   readonly captureKeys?: (lease: {
     token: string;
@@ -1235,6 +1730,14 @@ export interface ScreenShareBridge {
   readonly setEnabled: (enabled: boolean) => Promise<ScreenShareLocalState>;
   readonly removeGrant: (thumbprint: string) => Promise<ScreenShareLocalState>;
   /**
+   * 1958: Can unlock for one device with a control grant. Turning on asks the
+   * system for Touch ID or the password; turning off asks nothing. The answer
+   * says what is true afterwards. Absent on builds before 1958.
+   */
+  readonly setUnlock?: (thumbprint: string, on: boolean) => Promise<ScreenShareLocalState>;
+  /** 2018, Linux: the login-screen permission for one device, asked and answered like `setUnlock`. */
+  readonly setLogin?: (thumbprint: string, on: boolean) => Promise<ScreenShareLocalState>;
+  /**
    * This window starts showing another machine's screen, so computer use here
    * holds off until every view has ended. Absent on builds before 1519.
    */
@@ -1249,8 +1752,28 @@ export interface ScreenShareBridge {
   /** Opens the machine's screen in a window of its own, or brings forward the one that shows it. */
   readonly openViewer?: (input: ScreenShareOpenViewer) => Promise<ScreenShareOpenViewerResult>;
   /**
+   * 2034: the app asks this window to end these views of other machines, because Persi Jarvis is
+   * starting on this one. Absent on builds before 2034.
+   */
+  readonly onEndViews?: (listener: (asked: ScreenShareEndViews) => void) => () => void;
+  /**
    * 1519: keys go to the machine being controlled (`true`) or stay here. While they go there,
    * this window's menu shortcuts (Cmd+Q, Cmd+W, Cmd+H, Cmd+M) do nothing here and reach it.
    */
   readonly keysToMachine?: (on: boolean) => Promise<void>;
+  /**
+   * 2081: the unanswered ask, read without the permission checks `getState` runs. Null when none
+   * waits or nothing is missing. Absent on builds before 2081 and on a Linux machine.
+   */
+  readonly pendingAsk?: () => Promise<ScreenSharePendingAsk | null>;
+  /** 2081: told whenever the unanswered ask appears, changes or goes. */
+  readonly onPendingAsk?: (listener: (ask: ScreenSharePendingAsk | null) => void) => () => void;
+  /** 2081: a window showed the reminder for this ask to whoever is there. Said once per ask. */
+  readonly askShown?: (id: string) => Promise<void>;
+  /**
+   * 2081: the person's answer to the reminder. `turn-on` asks the system for Touch ID or the
+   * password exactly as `setEnabled(true)` does, and changes nothing when that fails or is
+   * cancelled. `not-now` closes the reminder for this ask. Answers what waits afterwards.
+   */
+  readonly answerAsk?: (answer: ScreenShareAskAnswer) => Promise<ScreenSharePendingAsk | null>;
 }

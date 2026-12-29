@@ -13,6 +13,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
+import { mayRevealAccountWindow } from "../accounts/accountRole.ts";
 import { createDesktopBrowserWindow, isDesktopOffscreenTest } from "./DesktopOffscreen.ts";
 import { withLinuxDesktopName } from "./LinuxWindowIdentity.ts";
 import { isClosedOnlyByOwner } from "./ownerClosedWindows.ts";
@@ -355,6 +356,9 @@ export const make = Effect.gen(function* () {
           if (isDesktopOffscreenTest() || window.isDestroyed()) {
             return;
           }
+          // Another account is on screen: the switch to this one shows its windows. An
+          // installed page's window stands on its own.
+          if (!pageWindows.has(window) && !mayRevealAccountWindow()) return;
 
           // Only a capture reveal fights another process for the foreground, which
           // needs Win32 calls that load native modules. Everything else stays native.

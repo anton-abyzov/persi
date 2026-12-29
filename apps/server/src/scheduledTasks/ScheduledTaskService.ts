@@ -11,6 +11,7 @@ import { currentTeamRules, teamRulesForThread } from "../teamRules/TeamRules.ts"
 import {
   CommandId,
   MessageId,
+  ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE,
   ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskId,
@@ -33,6 +34,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type RuntimeMode,
   ProjectId,
+  isProjectCoordinatorThreadId,
 } from "@specweave-studio/contracts";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
@@ -51,10 +53,20 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { ProjectCoordinatorService } from "../project/ProjectCoordinatorService.ts";
+import { NARROW_CONVERSATION_CHECK_MESSAGE } from "../project/assistantAccess.ts";
+import { projectKeepsConversationsNarrow } from "../project/assistantNarrowMode.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { routeUnnamedLaunch } from "../project/TracksLaunch.ts";
+import { routineTrack } from "./ScheduledTaskRouting.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { checkedPrompt, isModelPinned, runScheduledTaskCheck } from "./ScheduledTaskCheck.ts";
+import * as ServerConfig from "../config.ts";
+import { folderHoldReleaseCommandId } from "../orchestration-v2/RunFailureBreaker.ts";
+import { inspectProjectFolder, resolveRunFolder } from "../project/ProjectRunFolder.ts";
+import {
+  checkedPrompt,
+  isModelPinned,
+  missingFolderReason,
+  runScheduledTaskCheck,
+} from "./ScheduledTaskCheck.ts";
 import { dispatchFailureReason, reasonLine } from "./dispatchFailureReason.ts";
 import { githubGuardSaveProblem, normalizeGithubGuard } from "./githubPullRequestGuard.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -85,12 +97,21 @@ import {
 } from "./ScheduledTaskGrantGate.ts";
 import { accountInGrant } from "../fleet/workGrantPolicy.ts";
 import * as ProjectAdmission from "../project/ProjectAdmission.ts";
-import { assertTaskAdmission, suspendedProjectState } from "./ScheduledTaskAdmission.ts";
+import {
+  assertTaskAdmission,
+  checkRoutineDestination,
+  checkRoutineNeeds,
+  isRoutineMachineUnavailable,
+  matchesReturnCheck,
+  type RoutineReturnCheck,
+  suspendedProjectState,
+} from "./ScheduledTaskAdmission.ts";
 import { reserveRun, completeRun } from "./ScheduledTaskRunReceipt.ts";
 import { DEFER_DEFAULT_MS, routeRoutineFire } from "./ScheduledTaskProviderRoute.ts";
 import { makeWebhookTrigger } from "./ScheduledTaskWebhookTrigger.ts";
 import { makeRecordTurnFailure } from "./ScheduledTaskTurnFailure.ts";
 import {
+  routineInFlight,
   firedOccurrence,
   isFinalPostFailure,
   NO_STUCK_FIRE,
@@ -113,6 +134,7 @@ import {
 import { followDispatchedOccurrences } from "./ScheduledTaskFollow.ts";
 import { makeReplaceUnchanged, type ReplaceUnchanged } from "./ScheduledTaskReplaceUnchanged.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { isPaidModelOn } from "@specweave-studio/shared/providerFallback";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import {
   asOwnThreadRoutine,
@@ -292,7 +314,11 @@ export const layer = Layer.effect(
     const serverSettings = Option.getOrUndefined(
       yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
     );
-    // assertTaskAdmission reads Percy's switch from here.
+    // Optional: without it only a project's own folder can end a folder hold.
+    const serverConfig = Option.getOrUndefined(
+      yield* Effect.serviceOption(ServerConfig.ServerConfig),
+    );
+    // assertTaskAdmission reads Persi's switch from here.
     const withAideSetting = <A, E, R>(admission: Effect.Effect<A, E, R>) =>
       serverSettings === undefined
         ? admission
@@ -346,6 +372,24 @@ export const layer = Layer.effect(
       );
     // A routine made under another machine's grant runs only within that grant.
     const workGrants = yield* WorkGrants.WorkGrants;
+    const routingContextFor = (task: Pick<ScheduledTask, "id" | "projectId">) =>
+      providerRegistry === undefined || serverSettings === undefined
+        ? Effect.succeed(null)
+        : Effect.all([
+            serverSettings.getSettings,
+            projects.get(task.projectId).pipe(Effect.map(Option.getOrNull)),
+          ]).pipe(
+            Effect.map(([settings, project]) => ({
+              rule: resolveProjectSettings(settings, task.projectId, project).settings,
+              project,
+            })),
+            Effect.mapError((cause) =>
+              taskError("Cannot read the routine's project settings.", {
+                taskId: task.id,
+                cause,
+              }),
+            ),
+          );
     const grantHold = makeRoutineGrantGate({ sql, grants: workGrants, projects });
     /**
      * A grant routine's own thread runs as that grant's work: its origin is
@@ -477,6 +521,19 @@ export const layer = Layer.effect(
       readRoutineProject(task.projectId).pipe(
         Effect.map((project) => asOwnThreadRoutine(task, project)),
         Effect.provideService(ProjectStore.ProjectStoreV2, projects),
+      );
+
+    // A former coordinator or a discarded own thread is replaced on the next run.
+    // Bring back must check the same destination that run will use.
+    const routineForDispatch = (stored: ScheduledTask) =>
+      ownThreadRoutine(stored).pipe(
+        Effect.flatMap(withLiveOwnThread),
+        Effect.provideService(SqlClient.SqlClient, sql),
+      );
+    const checkStoredDestination = (stored: ScheduledTask) =>
+      routineForDispatch(stored).pipe(
+        Effect.flatMap(checkRoutineDestination),
+        Effect.provideService(SqlClient.SqlClient, sql),
       );
 
     /**
@@ -828,6 +885,133 @@ export const layer = Layer.effect(
       return { ...task, nextRunAt: next, updatedAt: iso(now) };
     });
 
+    // No guard or turn ran. Advance recurring work and retry a one-time slot
+    // under its original fire key, without probing on every scheduler tick.
+    const deferUnavailableRun = Effect.fn("ScheduledTaskService.deferUnavailableRun")(function* (
+      task: ScheduledTask,
+      message: string,
+      now: DateTime.DateTime,
+    ) {
+      const next = nextRunAfterStuck(task, now, DEFER_DEFAULT_MS);
+      const updatedAt = iso(now);
+      const note = next === null ? message : `Deferred until ${next}: ${message}`;
+      const rows = yield* sql<{ task_id: string }>`
+        UPDATE scheduled_tasks
+        SET next_run_at = ${next}, updated_at = ${updatedAt},
+            last_run_status = 'failed', last_run_error = ${note}
+        WHERE task_id = ${task.id} AND created_at = ${task.createdAt}
+          AND updated_at = ${task.updatedAt} AND next_run_at IS ${task.nextRunAt}
+          AND enabled = 1 AND last_run_status <> 'running'
+        RETURNING task_id
+      `.pipe(
+        Effect.mapError((cause) =>
+          taskError("Could not defer this routine.", { taskId: task.id, cause }),
+        ),
+      );
+      if (rows.length === 0) return task;
+      yield* notifyChanged;
+      return {
+        ...task,
+        nextRunAt: next,
+        updatedAt,
+        lastRunStatus: "failed" as const,
+        lastRunError: note,
+      };
+    });
+
+    const projectOf = (task: Pick<ScheduledTask, "projectId">) =>
+      projects.get(task.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+
+    /**
+     * Why this fire waits for the project's folder, or null. Only a check and a
+     * new worktree need that folder itself; a turn runs without it.
+     */
+    const folderWait = (task: ScheduledTask): Effect.Effect<string | null> => {
+      const strategy = task.workspaceStrategy;
+      const makesWorktree =
+        task.threadId === null &&
+        strategy.type === "worktree" &&
+        strategy.repository === undefined &&
+        strategy.repositories === undefined;
+      const runsCheck = task.check != null && processRunner !== undefined;
+      if (!runsCheck && !makesWorktree) return Effect.succeed(null);
+      return projectOf(task).pipe(
+        Effect.flatMap((project) =>
+          Effect.promise(() =>
+            missingFolderReason(
+              project?.workspaceRoot,
+              runsCheck ? "the check did not run" : "a new worktree could not be made",
+            ),
+          ),
+        ),
+      );
+    };
+
+    /**
+     * Releases the queue of a thread whose last run found no folder, once there
+     * is one to run in. Resume it is not: the breaker still judges what starts,
+     * and the orchestrator refuses it over a Stop or a Resolve hold.
+     */
+    const releaseFolderHold = (task: ScheduledTask): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        if (task.threadId === null || (yield* updateHold.isHeld)) return;
+        const threadId = ThreadId.make(task.threadId);
+        // The latest executed run, as latestExecutedRun picks it.
+        const [failed] = yield* sql<{ run_id: string; worktree_path: string | null }>`
+          SELECT run.run_id, json_extract(t.payload_json, '$.worktreePath') AS worktree_path
+          FROM orchestration_v2_projection_threads t
+          JOIN orchestration_v2_projection_runs run ON run.run_id = (
+            SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+            WHERE latest.thread_id = t.thread_id AND latest.status <> 'queued'
+              AND NOT (latest.status = 'cancelled'
+                AND json_extract(latest.payload_json, '$.startedAt') IS NULL)
+            ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+              latest.ordinal DESC
+            LIMIT 1
+          )
+          WHERE t.thread_id = ${threadId} AND run.status = 'failed'
+            AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs held
+              WHERE held.thread_id = t.thread_id AND held.status = 'queued'
+                AND json_extract(held.payload_json, '$.queueHeld') = 1)
+            AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs kept
+              WHERE kept.thread_id = t.thread_id AND kept.status = 'queued'
+                AND json_extract(kept.payload_json, '$.queueHeldForResolution') = 1)
+            AND EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items item
+              WHERE item.run_id = run.run_id AND item.type = 'error'
+                AND json_extract(item.payload_json, '$.failure.code') =
+                  ${ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE})`;
+        if (failed === undefined || (yield* threadHold(task)) !== null) return;
+        const project = yield* projectOf(task);
+        if (project === undefined) return;
+        const usable = yield* Effect.tryPromise(async () => {
+          const folder =
+            failed.worktree_path ??
+            (serverConfig === undefined
+              ? project.workspaceRoot
+              : (
+                  await resolveRunFolder(serverConfig.baseDir, {
+                    id: project.projectId,
+                    workspaceRoot: project.workspaceRoot,
+                  })
+                ).cwd);
+          return folder !== null && (await inspectProjectFolder(folder)).kind === "present";
+        });
+        if (!usable) return;
+        yield* threadManagement.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(folderHoldReleaseCommandId(failed.run_id)),
+          threadId,
+        });
+      }).pipe(
+        // Debug: a hold that is not the app's to release answers so on every tick.
+        Effect.catch((cause) =>
+          Effect.logDebug("A routine thread's folder hold stays", { taskId: task.id, cause }),
+        ),
+      );
+
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -861,14 +1045,7 @@ export const layer = Layer.effect(
         // the poll loaded it — none of those may fire.
         const fresh = yield* findTaskAndSaver(task.id);
         const stored = fresh?.task ?? null;
-        // An own thread that is gone counts as none: this run starts a new one.
-        const active =
-          stored === null
-            ? null
-            : yield* ownThreadRoutine(stored).pipe(
-                Effect.flatMap(withLiveOwnThread),
-                Effect.provideService(SqlClient.SqlClient, sql),
-              );
+        const active = stored === null ? null : yield* routineForDispatch(stored);
         if (active === null) {
           if (webhook !== undefined) {
             return yield* new WebhookDeliverySkipped({
@@ -919,7 +1096,12 @@ export const layer = Layer.effect(
           return yield* taskError(said, { taskId: active.id });
         }
         // After the coordinator gate, so a copy at rest is never turned off here.
-        const grant = yield* grantHold(active);
+        // Only a pin or a thread-following fire actually uses the saved selection.
+        // Resolve project mode once so grant, team rules and dispatch agree.
+        const routingContext = yield* routingContextFor(active);
+        const usesTrack =
+          routingContext !== null && routineTrack(active, routingContext.rule) !== null;
+        const grant = yield* grantHold(active, usesTrack);
         if (grant !== null && grant.kind !== "run") {
           if (grant.kind === "off") yield* notifyChanged;
           if (trigger === "scheduled")
@@ -933,26 +1115,67 @@ export const layer = Layer.effect(
         const runsUnder = grant?.kind === "run" ? grant : null;
 
         const byRunner = runnerRef.current !== null && (yield* runnerRef.current.ownsRun(active));
-        const suspended = yield* assertTaskAdmission(active, { byRunner }).pipe(
+        const admissionResult = yield* assertTaskAdmission(active, { byRunner }).pipe(
           withAideSetting,
           Effect.provideService(ProjectStore.ProjectStoreV2, projects),
           Effect.provideService(SqlClient.SqlClient, sql),
-          Effect.as(null),
-          Effect.catch((error) => {
-            const state = trigger === "scheduled" ? suspendedProjectState(error) : null;
-            return state === null ? Effect.fail(error) : Effect.succeed(state);
-          }),
+          Effect.result,
         );
-        if (suspended !== null) return yield* deferSuspendedRun(active, suspended, startedAt);
+        if (admissionResult._tag === "Failure") {
+          const error = admissionResult.failure;
+          if (trigger !== "scheduled") return yield* error;
+          const suspended = suspendedProjectState(error);
+          if (suspended !== null) return yield* deferSuspendedRun(active, suspended, startedAt);
+          if (isRoutineMachineUnavailable(error.cause))
+            return yield* deferUnavailableRun(active, error.message, startedAt);
+          return yield* error;
+        }
         yield* Ref.update(suspendedTasks, (ids) => {
           if (!ids.has(active.id)) return ids;
           const next = new Set(ids);
           next.delete(active.id);
           return next;
         });
+        const dispatchHold = (
+          threadId: string | null,
+        ): Effect.Effect<RoutineCoordinatorHold | null> =>
+          threadHold({ ...active, threadId }).pipe(
+            Effect.flatMap((held) =>
+              held !== null || threadId === null
+                ? Effect.succeed(held)
+                : routineInFlight(
+                    active,
+                    threadId,
+                    trigger === "scheduled",
+                    DateTime.toEpochMillis(startedAt),
+                  ).pipe(
+                    Effect.provideService(SqlClient.SqlClient, sql),
+                    Effect.orElseSucceed(() => "Could not verify the routine thread's status."),
+                    Effect.map((reason): RoutineCoordinatorHold | null =>
+                      reason ? { kind: "wait", reason } : null,
+                    ),
+                  ),
+            ),
+          );
+        yield* releaseFolderHold(active);
+        const blockedThread = yield* dispatchHold(active.threadId);
+        if (blockedThread !== null) {
+          if (trigger === "scheduled") return active;
+          const reason = blockedThread.kind === "rest" ? blockedThread.note : blockedThread.reason;
+          if (webhook !== undefined) return yield* new WebhookDeliverySkipped({ reason });
+          return yield* taskError(reason, { taskId: active.id });
+        }
+        // Moves on to its next time with the reason, like a run at rest: nothing
+        // ran, so it is neither a failed run nor a counted one.
+        const waitsForFolder = yield* folderWait(active);
+        if (waitsForFolder !== null) {
+          if (trigger === "scheduled") return yield* restRun(active, waitsForFolder, startedAt);
+          if (webhook !== undefined)
+            return yield* new WebhookDeliverySkipped({ reason: waitsForFolder });
+          return yield* taskError(waitsForFolder, { taskId: active.id });
+        }
         yield* markRunning(active, startedAtIso);
         yield* Ref.set(admitted, true);
-        yield* notifyChanged;
 
         // A scheduled occurrence that waited for its provider keeps its fire
         // key, so its later dispatch is the same message, sent once. A
@@ -981,6 +1204,8 @@ export const layer = Layer.effect(
                 ),
               )
             : null;
+        // A blocked retry stays quiet until the route or the outcome changes.
+        if (!pending?.waitingForProvider) yield* notifyChanged;
         const fireKey =
           pending?.fireKey ??
           (webhook === undefined
@@ -1049,7 +1274,9 @@ export const layer = Layer.effect(
               );
         // A check runs a shell command with no approval, so it needs full access
         // whatever mode the thread runs in.
-        const finalSelection = boundThread?.modelSelection ?? active.modelSelection;
+        const finalSelection = isModelPinned(active)
+          ? active.modelSelection
+          : (boundThread?.modelSelection ?? active.modelSelection);
         // An own thread is moved to the routine's mode before the turn (syncOwnThreadMode).
         const runMode =
           active.ownThread && boundThread !== null
@@ -1061,7 +1288,7 @@ export const layer = Layer.effect(
           (active.check === null || active.check === undefined
             ? null
             : teamRulesRoutineRefusal(teamRules, "full-access")) ??
-          (teamRules.status !== "active"
+          (teamRules.status !== "active" || usesTrack
             ? null
             : teamRulesSelectionRefusal(teamRules, {
                 driver:
@@ -1075,7 +1302,22 @@ export const layer = Layer.effect(
                       ),
                 model: finalSelection.model,
               }));
-        const check = teamRulesRefusal === null ? (active.check ?? null) : null;
+        // A narrow project's conversations run with no shell (1687 AC-05): a
+        // routine's check command would be one, so the run fails with the
+        // reason instead of running it. An unreadable project refuses too.
+        const narrowCheckRefusal =
+          active.check === null || active.check === undefined
+            ? null
+            : yield* projects.get(active.projectId).pipe(
+                Effect.map((project) =>
+                  projectKeepsConversationsNarrow(Option.getOrUndefined(project))
+                    ? NARROW_CONVERSATION_CHECK_MESSAGE
+                    : null,
+                ),
+                Effect.orElseSucceed(() => NARROW_CONVERSATION_CHECK_MESSAGE),
+              );
+        const check =
+          teamRulesRefusal === null && narrowCheckRefusal === null ? (active.check ?? null) : null;
         const checkRoot =
           check === null || processRunner === undefined
             ? undefined
@@ -1092,10 +1334,77 @@ export const layer = Layer.effect(
         // timeout: it is not stopped, and if the gate still refuses at send time, the
         // scheduler does not send its prompt.
         const held: { current: RoutineCoordinatorHold | null } = {
-          current: check === null ? null : yield* threadHold(active),
+          current: check === null ? null : yield* dispatchHold(active.threadId),
         };
+        const pinned = isModelPinned(active);
+        const sendModel = (threadId: ThreadId) =>
+          pinned
+            ? Effect.succeed(active.modelSelection)
+            : coordinators === undefined
+              ? Effect.succeed(undefined)
+              : coordinators.nextTurnModel(active.projectId, threadId);
+        // One snapshot and one choice for the check and send. Never ask a
+        // classifier to choose a track, including on a thread's first launch.
+        const readRoute =
+          providerRegistry === undefined ||
+          held.current !== null ||
+          teamRulesRefusal !== null ||
+          narrowCheckRefusal !== null
+            ? Effect.succeed(null)
+            : providerRegistry.getProviders.pipe(
+                Effect.flatMap((providers) =>
+                  Effect.gen(function* () {
+                    const rule = routingContext?.rule ?? null;
+                    const project = routingContext?.project ?? null;
+                    const selection =
+                      active.threadId === null || routineTrack(active, rule) !== null
+                        ? active.modelSelection
+                        : yield* sendModel(ThreadId.make(active.threadId));
+                    return yield* routeRoutineFire({
+                      task: active,
+                      providers,
+                      rule,
+                      project: project as Parameters<typeof routeRoutineFire>[0]["project"],
+                      destination: { threadId: active.threadId, modelSelection: selection },
+                      nowMs: DateTime.toEpochMillis(startedAt),
+                      // A fire into the coordinator falls back along Daily (1997).
+                      coordinator: isProjectCoordinatorThreadId(active.threadId, {
+                        id: active.projectId,
+                        workspaceSettings: project?.workspaceSettings ?? undefined,
+                      }),
+                      allowed: (provider, model) =>
+                        (runsUnder === null ||
+                          accountInGrant(runsUnder.accounts, provider.instanceId)) &&
+                        (teamRules.status !== "active" ||
+                          teamRulesSelectionRefusal(teamRules, {
+                            driver: provider.driver,
+                            model,
+                          }) === null),
+                    });
+                  }),
+                ),
+                Effect.provideService(SqlClient.SqlClient, sql),
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not check a routine's provider", {
+                    taskId: active.id,
+                    cause,
+                  }).pipe(
+                    Effect.as({
+                      type: "defer" as const,
+                      stable: true,
+                      reason: "Could not check the routine's provider.",
+                      untilMs: DateTime.toEpochMillis(startedAt) + DEFER_DEFAULT_MS,
+                    }),
+                  ),
+                ),
+              );
+        // A deferred check already passed. Do not run its command on each
+        // blocked tick. When capacity returns, confirm the condition is still
+        // true before acting. No command output is stored in retry receipts.
+        const retry = pending?.waitingForProvider && check !== null ? yield* readRoute : null;
+        if (retry?.type === "fire") held.current = yield* dispatchHold(active.threadId);
         const checked =
-          check === null || held.current !== null
+          check === null || held.current !== null || retry?.type === "defer"
             ? null
             : yield* Effect.exit(
                 processRunner === undefined
@@ -1105,110 +1414,13 @@ export const layer = Layer.effect(
         if (check !== null && checked?._tag === "Success" && checked.value.passed) {
           prompt = checkedPrompt(prompt, check, checked.value.output);
         }
-        // Only a routine set to "Use a specific model" overrides the project's choice.
-        const pinned = isModelPinned(active);
-        // Each destination is routed on the model its dispatch below will
-        // use: a new own thread on the routine's model; a bound thread on what
-        // its next turn resolves to. A thread the fallback moved goes back once its
-        // provider can take a turn; a provider that cannot take this run
-        // moves it under the `switch` rule, and otherwise the occurrence
-        // waits (see routineRoute). A snapshot that cannot be read fires as
-        // before.
-        // The model a prompt posted to `threadId` is sent with (see sendTo).
-        const sendModel = (threadId: ThreadId) =>
-          pinned
-            ? Effect.succeed(active.modelSelection)
-            : coordinators === undefined
-              ? Effect.succeed(undefined)
-              : coordinators.nextTurnModel(active.projectId, threadId);
-        // An unpinned routine's stored model is only a snapshot: in a project
-        // on Tracks a thread of its own starts on the track instead. A grant's
-        // routine stays on a sign-in its grant allows.
-        const trackedLaunch =
-          pinned || active.threadId !== null || providerRegistry === undefined
-            ? null
-            : yield* Effect.all([
-                projects.get(active.projectId).pipe(
-                  Effect.map(Option.getOrUndefined),
-                  Effect.orElseSucceed(() => undefined),
-                ),
-                providerRegistry.getProviders,
-              ]).pipe(
-                Effect.flatMap(([project, providers]) =>
-                  routeUnnamedLaunch({
-                    project,
-                    providers,
-                    modelSelection: active.modelSelection,
-                    title: active.title,
-                    text: prompt,
-                    // Scheduled work is everyday work: no model call to judge it on each fire.
-                    laneHint: "routine",
-                    // Unattended and repeated: a row's Ultracode is for threads people start.
-                    rowUltracode: false,
-                    settings: Option.fromNullishOr(serverSettings),
-                  }),
-                ),
-              );
-        // Nothing on the tracks can run and the stored model is billed per
-        // use: the run fails with that reason instead of spending unattended.
-        const tracksRefusal = trackedLaunch?.refused ?? null;
-        const tracked =
-          trackedLaunch !== null &&
-          trackedLaunch.routing !== null &&
-          (runsUnder === null ||
-            accountInGrant(runsUnder.accounts, trackedLaunch.modelSelection.instanceId))
-            ? trackedLaunch
-            : null;
-        const providerDestination =
-          active.threadId !== null
-            ? sendModel(ThreadId.make(active.threadId)).pipe(
-                Effect.map((modelSelection) => ({ threadId: active.threadId, modelSelection })),
-              )
-            : Effect.succeed({
-                threadId: null,
-                modelSelection: tracked?.modelSelection ?? active.modelSelection,
-              });
-        const fallbackRule =
-          serverSettings === undefined
-            ? Effect.succeed(null)
-            : serverSettings.getSettings.pipe(
-                Effect.map(
-                  (settings) => resolveProjectSettings(settings, active.projectId).settings,
-                ),
-                Effect.orElseSucceed(() => null),
-              );
         const route =
-          providerRegistry === undefined ||
           held.current !== null ||
           (checked !== null && (checked._tag === "Failure" || !checked.value.passed))
             ? null
-            : yield* Effect.all([
-                providerRegistry.getProviders,
-                providerDestination,
-                fallbackRule,
-                projects.get(active.projectId).pipe(
-                  Effect.map((project) => Option.getOrNull(project)),
-                  Effect.orElseSucceed(() => null),
-                ),
-              ]).pipe(
-                Effect.flatMap(([providers, destination, rule, project]) =>
-                  routeRoutineFire({
-                    task: active,
-                    providers,
-                    destination,
-                    rule,
-                    project: project as Parameters<typeof routeRoutineFire>[0]["project"],
-                    nowMs: DateTime.toEpochMillis(startedAt),
-                  }),
-                ),
-                Effect.provideService(SqlClient.SqlClient, sql),
-                Effect.catch((cause) =>
-                  Effect.logWarning("Could not check a routine's provider", {
-                    taskId: active.id,
-                    cause,
-                  }).pipe(Effect.as(null)),
-                ),
-              );
+            : retry?.type === "defer"
+              ? retry
+              : yield* readRoute;
         // Only a scheduled occurrence can wait; a run someone asked for now
         // reports why it did not run.
         const routeDeferral = route?.type === "defer" && trigger === "scheduled" ? route : null;
@@ -1216,22 +1428,8 @@ export const layer = Layer.effect(
           route?.type === "defer" && routeDeferral === null
             ? `Skipped: ${reasonLine(route.reason)}`
             : null;
-        // The model a moved fire dispatches on; undefined dispatches as before.
-        // A grant's routine never moves to a sign-in its grant does not allow.
-        const routedModel =
-          route?.type === "fire" &&
-          route.note !== null &&
-          (runsUnder === null ||
-            (route.modelSelection !== undefined &&
-              accountInGrant(runsUnder.accounts, route.modelSelection.instanceId)))
-            ? route.modelSelection
-            : undefined;
-        if (route?.type === "fire" && route.note !== null)
-          yield* Effect.logInfo("Scheduled task run moved to another provider", {
-            taskId: active.id,
-            note: route.note,
-          });
-        if (route?.type === "defer")
+        const routedModel = route?.type === "fire" ? route.modelSelection : undefined;
+        if (route?.type === "defer" && pending === null)
           yield* Effect.logWarning("Scheduled task run cannot start on its provider", {
             taskId: active.id,
             reason: route.reason,
@@ -1277,17 +1475,10 @@ export const layer = Layer.effect(
               Effect.provideService(ProjectStore.ProjectStoreV2, projects),
               Effect.provideService(SqlClient.SqlClient, sql),
               Effect.andThen(syncOwnThreadMode(threadId)),
-              // An unpinned run never moves its thread to another provider by
-              // itself: the task's model is only a snapshot of what the thread
-              // ran on when the task was made. A coordinator takes the model a
-              // user message would get; any other thread keeps its own, unless
-              // the route above moved this fire.
-              Effect.andThen(
-                routedModel === undefined ? sendModel(threadId) : Effect.succeed(routedModel),
-              ),
+              Effect.andThen(route === null ? sendModel(threadId) : Effect.succeed(routedModel)),
               // The thread gate once more, right before the prompt goes out (1390 AC-45).
               Effect.flatMap((modelSelection) =>
-                threadHold(active).pipe(
+                dispatchHold(threadId).pipe(
                   Effect.flatMap((hold) =>
                     hold !== null
                       ? Effect.sync(() => {
@@ -1320,17 +1511,18 @@ export const layer = Layer.effect(
         // gets this run's prompt as a follow-up.
         const launchOwnThreadUnchecked = (replacing: string | null) =>
           Effect.gen(function* () {
+            const machineNeeds = yield* checkRoutineNeeds(active).pipe(
+              Effect.mapError((error) => taskError(error.message, { taskId: active.id })),
+            );
             const threadId = yield* grantedLaunch(runsUnder, active, replacing);
             return yield* threadLaunch.launch({
               ...(threadId === undefined ? {} : { threadId }),
               commandId: ownThreadLaunchCommandId(active, replacing),
               projectId: active.projectId,
               title: active.title,
-              modelSelection: routedModel ?? tracked?.modelSelection ?? active.modelSelection,
-              // A fire the provider check moved did not start on the track's pick.
-              ...(routedModel !== undefined || tracked === null || tracked.routing === null
-                ? {}
-                : { routing: tracked.routing }),
+              ...(machineNeeds ? { machineNeeds } : {}),
+              modelSelection: routedModel ?? active.modelSelection,
+              ...(route?.type === "fire" && route.routing ? { routing: route.routing } : {}),
               runtimeMode: active.runtimeMode,
               interactionMode: active.interactionMode,
               workspaceStrategy: active.workspaceStrategy,
@@ -1382,8 +1574,8 @@ export const layer = Layer.effect(
             ? Exit.void
             : teamRulesRefusal !== null
               ? Exit.fail(taskError(teamRulesRefusal.message, { taskId: active.id }))
-              : tracksRefusal !== null
-                ? Exit.fail(taskError(tracksRefusal, { taskId: active.id }))
+              : narrowCheckRefusal !== null
+                ? Exit.fail(taskError(narrowCheckRefusal, { taskId: active.id }))
                 : checked !== null && checked._tag === "Failure"
                   ? checked
                   : route?.type === "defer" || (checked !== null && !checked.value.passed)
@@ -1448,13 +1640,16 @@ export const layer = Layer.effect(
         }
         const failure = result._tag === "Success" ? null : dispatchFailureReason(result.cause);
         const lastRunError =
-          deferral !== null
-            ? `Deferred${deferredUntil === null ? "" : ` until ${deferredUntil}`}: ${reasonLine(deferral.reason)}`
-            : once.retryAtMs !== null
-              ? `${deferredUntil === null ? "" : `Trying again at ${deferredUntil}: `}${failure}`
-              : once.gaveUp
-                ? `${failure} ${ONCE_TURNED_OFF}`
-                : (providerSkip ?? failure);
+          routeDeferral !== null &&
+          (active.modelPinned || active.modelTrack || routeDeferral.stable === true)
+            ? `Deferred until a provider is ready: ${reasonLine(routeDeferral.reason)}`
+            : deferral !== null
+              ? `Deferred${deferredUntil === null ? "" : ` until ${deferredUntil}`}: ${reasonLine(deferral.reason)}`
+              : once.retryAtMs !== null
+                ? `${deferredUntil === null ? "" : `Trying again at ${deferredUntil}: `}${failure}`
+                : once.gaveUp
+                  ? `${failure} ${ONCE_TURNED_OFF}`
+                  : (providerSkip ?? failure);
         // A one-shot watch is over once its check passed and its prompt went
         // out: it turns itself off, so the woken agent need not.
         const watchMet =
@@ -1484,6 +1679,7 @@ export const layer = Layer.effect(
           const occurrence = firedOccurrence({
             fireKey,
             waiting: waitUntilMs !== null,
+            waitingForProvider: routeDeferral !== null,
             dispatchedTo: runSucceeded ? dispatchedTo : null,
             messageId,
             dispatchedAt: startedAtIso,
@@ -1518,7 +1714,12 @@ export const layer = Layer.effect(
             countRun: deferral === null,
             disable: once.disable || watchMet,
           });
-          yield* notifyChanged;
+          if (
+            !pending?.waitingForProvider ||
+            !routeDeferral ||
+            active.lastRunError !== lastRunError
+          )
+            yield* notifyChanged;
         }
         return completed;
       }).pipe(
@@ -1731,7 +1932,25 @@ export const layer = Layer.effect(
         }),
       );
 
-    const upsert: ScheduledTaskService["Service"]["upsert"] = (input, options) =>
+    const checkBilling = (
+      input: Pick<ScheduledTaskUpsertInput, "enabled" | "modelPinned" | "modelSelection">,
+    ) =>
+      Effect.gen(function* () {
+        if (input.enabled && input.modelPinned && providerRegistry) {
+          const pinnedProvider = (yield* providerRegistry.getProviders).find(
+            (p) => p.instanceId === input.modelSelection.instanceId,
+          );
+          if (isPaidModelOn(pinnedProvider, input.modelSelection.model))
+            return yield* taskError(
+              "This model bills per use. Select a subscription or a local model for this routine.",
+            );
+        }
+      });
+    const upsert = (
+      input: ScheduledTaskUpsertInput,
+      options?: Parameters<ScheduledTaskService["Service"]["upsert"]>[1],
+      origin: "local" | "replica" = "local",
+    ): Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError> =>
       Effect.gen(function* () {
         // A turned-off routine runs nothing, so one saved before the rules can
         // still be edited or switched off. Every enabled save is judged.
@@ -1791,6 +2010,10 @@ export const layer = Layer.effect(
         // keep their run history, and so real load failures propagate instead
         // of silently resetting an existing row.
         const existingTask = yield* findTask(id);
+        yield* checkBilling({
+          ...input,
+          modelPinned: input.modelPinned ?? existingTask?.modelPinned,
+        });
         // Keep the existing next_run_at when the schedule itself is untouched:
         // editing a title or prompt must not postpone (or resurrect) a due
         // run — only schedule/enabled changes restart the clock.
@@ -1895,6 +2118,7 @@ export const layer = Layer.effect(
           runCount: existingTask?.runCount ?? 0,
           // A save that leaves these out (a client form that predates them)
           // keeps what the task has; null clears a check.
+          modelTrack: input.modelTrack ?? existingTask?.modelTrack,
           ...((input.modelPinned ?? existingTask?.modelPinned) === undefined
             ? {}
             : { modelPinned: (input.modelPinned ?? existingTask?.modelPinned)! }),
@@ -1909,6 +2133,12 @@ export const layer = Layer.effect(
         // Saved as it will run: a routine left without a thread, or pointed at
         // the coordinator, gets a thread of its own.
         const task = yield* ownThreadRoutine(saved);
+        // Standbys store the runner's definition, even when it cannot run
+        // here. Local enable and every dispatch still require a fresh check.
+        if (origin === "local" && task.enabled)
+          yield* checkRoutineNeeds(task).pipe(
+            Effect.mapError((error) => taskError(error.message, { taskId: task.id })),
+          );
         // Code may not raise the routine's existing thread to Full access (1550 AC-10).
         if (options?.appOwnSave !== true)
           yield* refuseOwnThreadRaise(task, options?.savedBy, threadManagement);
@@ -1925,11 +2155,22 @@ export const layer = Layer.effect(
         return { task: (yield* findTask(id)) ?? task };
       });
 
-    const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = (input) =>
+    const setEnabled = (
+      input: ScheduledTaskSetEnabledInput,
+      returned?: RoutineReturnCheck,
+    ): Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError> =>
       Effect.gen(function* () {
         const existing = yield* loadTask(input.id);
         if (existing.enabled === input.enabled) return { task: existing };
+        yield* checkBilling({ ...existing, enabled: input.enabled });
         if (input.enabled) {
+          // The release round trip is bounded. Reuse only the same, freshly
+          // checked definition here. Dispatch always probes again.
+          if (
+            !returned ||
+            !matchesReturnCheck(returned, existing, DateTime.toEpochMillis(yield* DateTime.now))
+          )
+            yield* checkStoredDestination(existing);
           const rules = yield* teamRulesForThread(projects, {
             projectId: ProjectId.make(existing.projectId),
           });
@@ -1991,14 +2232,7 @@ export const layer = Layer.effect(
       options,
     ) =>
       Effect.gen(function* () {
-        const task = yield* loadTask(input.id).pipe(
-          Effect.flatMap((loaded) =>
-            ownThreadRoutine(loaded).pipe(
-              Effect.flatMap(withLiveOwnThread),
-              Effect.provideService(SqlClient.SqlClient, sql),
-            ),
-          ),
-        );
+        const task = yield* loadTask(input.id).pipe(Effect.flatMap(routineForDispatch));
         if (task.schedule.type === "webhook") {
           // There is no request to render the prompt from.
           return yield* taskError("Webhook tasks run when their URL receives a request.", {
@@ -2016,13 +2250,34 @@ export const layer = Layer.effect(
           return yield* taskError(hold.kind === "rest" ? hold.note : hold.reason, {
             taskId: task.id,
           });
-        const grant = yield* grantHold(task);
+        const context = yield* routingContextFor(task);
+        const grant = yield* grantHold(
+          task,
+          context !== null && routineTrack(task, context.rule) !== null,
+        );
         if (grant !== null && grant.kind !== "run") {
           if (grant.kind === "off") yield* notifyChanged;
           return yield* taskError(grant.note, { taskId: task.id });
         }
+        // A manual click cannot silently release Stop or reserve a command
+        // that cannot start. The dispatch checks again under the thread gate.
+        yield* releaseFolderHold(task);
+        if (task.threadId !== null) {
+          const reason = yield* routineInFlight(
+            task,
+            task.threadId,
+            false,
+            DateTime.toEpochMillis(yield* localNow),
+          ).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.orElseSucceed(() => "Could not verify the routine thread's status."),
+          );
+          if (reason !== null) return yield* taskError(reason, { taskId: task.id });
+        }
         // Code may not raise the routine's existing thread to Full access (1550 AC-10).
         yield* refuseOwnThreadRaise(task, options?.ranBy, threadManagement);
+        const waitsForFolder = yield* folderWait(task);
+        if (waitsForFolder !== null) return yield* taskError(waitsForFolder, { taskId: task.id });
         // Before the receipt below: nothing is written while an update is in progress.
         yield* refuseWhileUpdating(task.id);
         if (input.commandId !== undefined) {
@@ -2097,8 +2352,8 @@ export const layer = Layer.effect(
       // A copy that rests for a runner is saved resting (see the runner's `saveReplica`).
       upsert: (input, options) =>
         runnerRef.current === null
-          ? upsert(input, options)
-          : runnerRef.current.saveReplica(input, (resting) => upsert(resting, options)),
+          ? upsert(input, options, "replica")
+          : runnerRef.current.saveReplica(input, (resting) => upsert(resting, options, "replica")),
       remove: (id) => deleteTask({ id }),
       // A routine this machine runs, moves or rests for its runner is never rewritten by a replica.
       heldByRunner: (id) =>
@@ -2137,6 +2392,7 @@ export const layer = Layer.effect(
         environment === undefined ? Effect.succeed(null) : environment.getEnvironmentId,
       threadHold,
       findTask,
+      checkStoredDestination,
       listTasks: listRows().pipe(
         Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
       ),

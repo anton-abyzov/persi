@@ -92,12 +92,16 @@ describe("makeProgressRefreshGate", () => {
     expect(refresh).toHaveBeenCalledTimes(2);
   });
 
-  it("still refreshes a hand-made link change at once after a slow read", () => {
-    const { gate, refresh } = gateWithCount();
-    gate.setPending(true);
-    vi.advanceTimersByTime(30_000);
-    gate.setPending(false);
-    gate.linkChanged();
+  it("holds an owed refresh while the page is hidden and runs it on return", () => {
+    const refresh = vi.fn();
+    let hidden = true;
+    const gate = makeProgressRefreshGate({ refresh, periodMs: 15_000, hidden: () => hidden });
+    gate.activity();
+    vi.advanceTimersByTime(60_000);
+    gate.activity();
+    expect(refresh).not.toHaveBeenCalled();
+    hidden = false;
+    gate.resume();
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 

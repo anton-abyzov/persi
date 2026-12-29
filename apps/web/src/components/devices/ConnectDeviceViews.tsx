@@ -1,24 +1,49 @@
 /**
- * What the owner and a waiting device see (1327). Views take plain props so the
- * hosts and the fixture under tests/device-approval render the same thing.
+ * What the owner and a waiting device see (1327). Views take plain props, so every
+ * host renders the same thing.
  */
-import { CircleCheckIcon, MonitorSmartphoneIcon, ShieldAlertIcon, XIcon } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import {
+  ChevronRightIcon,
+  CircleCheckIcon,
+  LaptopIcon,
+  MonitorIcon,
+  MonitorSmartphoneIcon,
+  ShieldAlertIcon,
+  SmartphoneIcon,
+  TabletIcon,
+  XIcon,
+} from "lucide-react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import {
   type ConnectDevice,
   type ConnectDeviceRequest,
   type ConnectDevicesSnapshot,
+  type DeviceType,
+  allowedStartsOpen,
+  allowedSummary,
   approverName,
   codePlace,
+  compactDeviceDetails,
   codeSteps,
   connectDeviceDetails,
   connectDeviceIdLabel,
   connectDeviceName,
   connectDeviceTitle,
+  deviceTypeOf,
   isCompleteApprovalCode,
   longDate,
+  needsCheck,
+  needsCheckSummary,
+  shortDate,
+  sortAllowedDevices,
 } from "../../studio/connectDevices.logic";
+import {
+  actionError,
+  beginMachineAction,
+  unconfirmed,
+  useMachineAction,
+} from "../settings/machineAction";
 import { useLocale, useTx } from "../../i18n";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -33,6 +58,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { SettingsSection } from "../settings/settingsLayout";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { DeviceName } from "./DeviceName";
 import { CopyCodeButton, DeviceApprovalCode, OwnDeviceIdLine } from "./inlineApprovalCode";
 
@@ -43,11 +69,15 @@ function CodeForm({
   id,
   label,
   onApprove,
+  approvalKey,
+  requests,
   disabled = false,
   autoFocus = false,
   compact = false,
 }: {
   id: string;
+  approvalKey: string;
+  requests: ReadonlyArray<ConnectDeviceRequest>;
   label: string;
   onApprove: ApproveWithCode;
   /** True while a Deny beside it runs, so Allow and Deny never overlap. */
@@ -56,9 +86,14 @@ function CodeForm({
   compact?: boolean;
 }) {
   const tx = useTx();
-  const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
+  const current = useMachineAction(approvalKey);
   const [error, setError] = useState<string | null>(null);
+  // Discard a code when the waiting list changes, but keep the submission and
+  // its reply mounted. Settings and the prompt may see different requests.
+  const requestIds = JSON.stringify(requests.map((item) => item.id).sort());
+  const [draft, setDraft] = useState<{ requestIds: string; value: string } | null>(null);
+  if (draft && draft.requestIds !== requestIds) setDraft(null);
+  const code = draft?.requestIds === requestIds ? draft.value : "";
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (autoFocus) input.current?.focus();
@@ -66,15 +101,19 @@ function CodeForm({
 
   const allow = async (event: FormEvent) => {
     event.preventDefault();
-    if (!isCompleteApprovalCode(code) || busy || disabled) return;
-    setBusy(true);
+    if (!isCompleteApprovalCode(code) || current || disabled) return;
+    const operation = beginMachineAction(approvalKey, "approve");
+    if (!operation) return;
+    operation.watch();
     setError(null);
     try {
       const problem = await onApprove(code);
-      if (problem) setError(problem);
-      else setCode("");
+      setError(problem ?? null);
+      if (!problem) setDraft(null);
+    } catch (failure) {
+      setError(actionError(failure));
     } finally {
-      setBusy(false);
+      operation.finish();
     }
   };
 
@@ -86,6 +125,7 @@ function CodeForm({
       <div className={compact ? "flex flex-wrap gap-2" : "space-y-3"}>
         <Input
           ref={input}
+          disabled={!!current || disabled}
           id={`device-code-${id}`}
           aria-invalid={error ? true : undefined}
           autoCapitalize="characters"
@@ -96,7 +136,7 @@ function CodeForm({
           maxLength={9}
           onChange={(event) => {
             // In capitals, like the code on the device; the machine accepts any case (1416).
-            setCode(event.target.value.toUpperCase());
+            setDraft({ requestIds, value: event.target.value.toUpperCase() });
             setError(null);
           }}
           placeholder={tx("6 characters")}
@@ -107,15 +147,15 @@ function CodeForm({
           <Button
             type="submit"
             size={compact ? "xs" : "default"}
-            disabled={!isCompleteApprovalCode(code) || busy || disabled}
+            disabled={!isCompleteApprovalCode(code) || !!current || disabled}
           >
-            {busy ? tx("Allowing…") : tx("Allow")}
+            {current?.action === "approve" ? tx("Allowing…") : tx("Allow")}
           </Button>
         </div>
       </div>
-      {error ? (
+      {current?.slow || error ? (
         <p role="alert" className="text-sm text-destructive-foreground">
-          {error}
+          {current?.slow ? unconfirmed() : error}
         </p>
       ) : null}
     </form>
@@ -137,55 +177,60 @@ function ShortId({ device }: { device: { readonly shortId?: string | undefined }
   );
 }
 
-/**
- * One Allow or Deny at a time for a list of waiting devices: while one runs,
- * the code box and every Deny wait, so two answers never cross.
- */
-function useOneAtATime() {
-  const [running, setRunning] = useState(false);
-  const run = async <A,>(action: () => Promise<A>): Promise<A> => {
-    setRunning(true);
-    try {
-      return await action();
-    } finally {
-      setRunning(false);
-    }
-  };
-  return { running, run };
-}
+// The code can select any waiting device on the host, including a request
+// hidden by Later. One host has one in-flight answer across both views.
+const deviceApprovalKey = (target: string) => JSON.stringify(["approval", target]);
 
 /** One waiting device's own Deny: it acts on the row it sits in and says which. */
 function DenyButton({
+  approvalKey,
   request,
   disabled,
   onDeny,
 }: {
+  approvalKey: string;
   request: ConnectDeviceRequest;
   disabled: boolean;
   onDeny: (requestId: string) => Promise<void>;
 }) {
   const tx = useTx();
-  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const action = JSON.stringify(["deny", request.id]);
+  const current = useMachineAction(approvalKey);
   const deny = async () => {
-    setBusy(true);
+    if (disabled) return;
+    const operation = beginMachineAction(approvalKey, action);
+    if (!operation) return;
+    setError(null);
+    operation.watch();
     try {
       await onDeny(request.id);
+      setError(null);
+    } catch (failure) {
+      setError(actionError(failure));
     } finally {
-      setBusy(false);
+      operation.finish();
     }
   };
   return (
-    <Button
-      type="button"
-      size="xs"
-      variant="outline"
-      disabled={disabled || busy}
-      aria-label={tx("Deny {device}", { device: connectDeviceTitle(request, tx) })}
-      data-device-deny={request.id}
-      onClick={() => void deny()}
-    >
-      {busy ? tx("Turning away…") : tx("Deny")}
-    </Button>
+    <>
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        disabled={disabled || !!current}
+        aria-label={tx("Deny {device}", { device: connectDeviceTitle(request, tx) })}
+        data-device-deny={request.id}
+        onClick={() => void deny()}
+      >
+        {current?.action === action ? tx("Turning away…") : tx("Deny")}
+      </Button>
+      {error ? (
+        <span role="alert" className="text-xs text-destructive-foreground">
+          {error}
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -198,6 +243,7 @@ const NONE_ALLOWED: ReadonlyArray<ConnectDevice> = [];
  * their IDs, and the device just allowed is named while others still wait.
  */
 export function DeviceApprovalPrompt({
+  environmentId,
   machine,
   account = null,
   hubName,
@@ -208,8 +254,9 @@ export function DeviceApprovalPrompt({
   onDeny,
   onLater,
 }: {
+  environmentId?: string;
   machine: string;
-  /** The SpecWithCode Connect account the devices signed in with, when known here. */
+  /** The Persi account the devices signed in with, when known here. */
   account?: string | null;
   /** For a phone: the hub machine it was paired through, by the name this app knows it under. */
   hubName?: ((environmentId: string) => string | null) | undefined;
@@ -223,7 +270,7 @@ export function DeviceApprovalPrompt({
   onLater: () => void;
 }) {
   const tx = useTx();
-  const answer = useOneAtATime();
+  const approvalKey = deviceApprovalKey(environmentId ?? machine);
   const only = requests.length === 1 ? requests[0]! : null;
   if (requests.length === 0) return null;
   const hubOf = (request: ConnectDeviceRequest) =>
@@ -248,12 +295,12 @@ export function DeviceApprovalPrompt({
             {only === null
               ? tx("Each one shows its own code. Type the code from the device you want to allow.")
               : only.kind === "connect" && account
-                ? tx("{device} is asking. It signed in to SpecWithCode Connect as {account}.", {
+                ? tx("{device} is asking. It signed in to Persi as {account}.", {
                     device: connectDeviceName(only, tx),
                     account,
                   })
                 : only.kind === "connect"
-                  ? tx("{device} is asking. It signed in to your SpecWithCode Connect account.", {
+                  ? tx("{device} is asking. It signed in to your Persi account.", {
                       device: connectDeviceName(only, tx),
                     })
                   : hubOf(only)
@@ -276,7 +323,7 @@ export function DeviceApprovalPrompt({
             >
               <CircleCheckIcon className="mt-0.5 size-4 shrink-0" />
               <span>
-                {tx("Allowed {device}. It can now use {machine}.", {
+                {tx("Persi on {device} can now open {machine}. Agent access is unchanged.", {
                   device: connectDeviceTitle(device, tx),
                   machine,
                 })}
@@ -311,8 +358,8 @@ export function DeviceApprovalPrompt({
                       <p className="text-xs text-muted-foreground" data-device-approval-source>
                         {request.kind === "connect"
                           ? account
-                            ? tx("Signed in to SpecWithCode Connect as {account}", { account })
-                            : tx("Signed in to your SpecWithCode Connect account")
+                            ? tx("Signed in to Persi as {account}", { account })
+                            : tx("Signed in to your Persi account")
                           : hub
                             ? tx("Paired through {hub}", { hub })
                             : tx("Paired through another of your machines")}
@@ -321,8 +368,9 @@ export function DeviceApprovalPrompt({
                   </div>
                   <DenyButton
                     request={request}
-                    disabled={answer.running}
-                    onDeny={(id) => answer.run(() => onDeny(id))}
+                    approvalKey={approvalKey}
+                    disabled={false}
+                    onDeny={onDeny}
                   />
                 </li>
               );
@@ -330,7 +378,7 @@ export function DeviceApprovalPrompt({
           </ul>
           <p className="text-sm" data-device-approval-grants>
             {tx(
-              "Allow lets that device's SpecWithCode app open {machine} and use its chats and the work they start, terminals, files, settings and sign-ins, and approve or remove other devices. Letting another machine's agents run work here is a separate choice.",
+              "Allow lets that device's Persi app open {machine} and use its chats and the work they start, terminals, files, settings and sign-ins, and approve or remove other devices. Letting another machine's agents run work here is a separate choice.",
               { machine },
             )}
           </p>
@@ -359,15 +407,25 @@ export function DeviceApprovalPrompt({
               </p>
             )}
           </div>
+          <p className="text-xs text-muted-foreground">
+            {tx(
+              "Each machine needs its own approval. Review other requests in Settings > Machines.",
+            )}
+          </p>
           <CodeForm
+            key={approvalKey}
             id="prompt"
+            approvalKey={approvalKey}
+            requests={requests}
             label={
               only
-                ? tx("Type the code shown on {device}", { device: connectDeviceName(only, tx) })
-                : tx("Type the code shown on the device you want to allow")
+                ? tx("On {device}, find the code for {machine}", {
+                    machine,
+                    device: connectDeviceName(only, tx),
+                  })
+                : tx("Use the code for {machine} on the device you want to allow", { machine })
             }
-            onApprove={(code) => answer.run(() => onApprove(code))}
-            disabled={answer.running}
+            onApprove={onApprove}
             autoFocus
           />
         </DialogPanel>
@@ -376,7 +434,9 @@ export function DeviceApprovalPrompt({
             {only && allowed.length === 0
               ? tx("Deny turns it away for a day.")
               : `${waitingCount} · ${tx("Deny turns it away for a day.")}`}
-            {laterOnMachine ? ` ${tx("Later hides it in every window of this machine.")}` : null}
+            {laterOnMachine
+              ? ` ${tx("Later hides this request for {machine} across devices.", { machine })}`
+              : null}
           </span>
           <Button variant="outline" size="sm" onClick={onLater}>
             {tx("Later")}
@@ -416,11 +476,14 @@ export function DeviceWaitingCard({
   machine,
   code,
   deviceId = null,
+  approve = null,
   onClose,
 }: {
   machine: string;
   code: string;
   deviceId?: string | null;
+  /** Approves the code from this machine, when that machine is in its fleet (1724). */
+  approve?: ReactNode;
   /** Shows a close button; closing only hides the card. */
   onClose?: () => void;
 }) {
@@ -431,7 +494,7 @@ export function DeviceWaitingCard({
       className={onClose ? `relative pr-10 ${WAITING_CARD_CLASS}` : WAITING_CARD_CLASS}
     >
       {onClose ? <WaitingCardClose onClose={onClose} /> : null}
-      <DeviceApprovalCode machine={machine} code={code} deviceId={deviceId} />
+      <DeviceApprovalCode machine={machine} code={code} deviceId={deviceId} approve={approve} />
     </section>
   );
 }
@@ -451,10 +514,13 @@ export interface WaitingOnMachine {
 export function DeviceWaitingList({
   waiting,
   deviceId = null,
+  renderApprove,
   onClose,
 }: {
   waiting: ReadonlyArray<WaitingOnMachine>;
   deviceId?: string | null;
+  /** The "Approve from" button for one machine, when that machine is in this one's fleet (1724). */
+  renderApprove?: (entry: WaitingOnMachine) => ReactNode;
   onClose?: () => void;
 }) {
   const tx = useTx();
@@ -466,6 +532,7 @@ export function DeviceWaitingList({
         machine={first.machine}
         code={first.code}
         deviceId={deviceId}
+        approve={renderApprove?.(first) ?? null}
         {...(onClose ? { onClose } : {})}
       />
     );
@@ -477,49 +544,150 @@ export function DeviceWaitingList({
     >
       {onClose ? <WaitingCardClose onClose={onClose} /> : null}
       <p className="text-sm font-medium" data-device-waiting-line>
-        {tx("Open SpecWithCode on each machine below and type its code:")}
+        {tx("Open Persi on each machine below and type its code:")}
       </p>
       <ul className="mt-3 space-y-2">
         {waiting.map((entry) => (
-          <li
-            key={entry.id}
-            className="flex items-center gap-3"
-            data-device-waiting={entry.machine}
-          >
-            <span className="min-w-0 flex-1 truncate text-sm">{entry.machine}</span>
-            <output
-              className="select-all font-mono text-xl font-semibold tracking-widest"
-              data-device-waiting-code
-            >
-              {entry.code}
-            </output>
-            <CopyCodeButton code={entry.code} />
+          <li key={entry.id} data-device-waiting={entry.machine}>
+            <div className="flex items-center gap-3">
+              <span className="min-w-0 flex-1 truncate text-sm">{entry.machine}</span>
+              <output
+                className="select-all font-mono text-xl font-semibold tracking-widest"
+                data-device-waiting-code
+              >
+                {entry.code}
+              </output>
+              <CopyCodeButton code={entry.code} />
+            </div>
+            {renderApprove?.(entry)}
           </li>
         ))}
       </ul>
       <OwnDeviceIdLine deviceId={deviceId} />
       <p className="mt-2 text-xs text-muted-foreground" data-device-waiting-elsewhere="">
         {tx(
-          "Away from a machine? Type its code in SpecWithCode on a phone or computer that machine already allows.",
+          "Away from a machine? Type its code in Persi on a phone or computer that machine already allows.",
         )}
       </p>
       <p className="mt-2 text-xs text-muted-foreground">
-        {tx("This device connects on its own once a machine allows it.")}
+        {tx("These codes let this app open the machines above. Agent access is unchanged.")}
       </p>
     </section>
   );
 }
 
-function approvedLine(device: ConnectDevice, tx: ReturnType<typeof useTx>, locale: string) {
+function approvedLine(
+  device: ConnectDevice,
+  tx: ReturnType<typeof useTx>,
+  locale: string,
+  date: (iso: string, locale?: string) => string = longDate,
+) {
   return device.keptByUpdate
     ? tx("Kept by the update. Check this list.")
     : tx("Approved {date} by {approver}", {
-        date: longDate(device.approvedAt, locale),
+        date: date(device.approvedAt, locale),
         approver: approverName(device.approvedBy, tx),
       });
 }
 
+const TYPE_ICON: Record<DeviceType, typeof MonitorIcon> = {
+  mac: LaptopIcon,
+  phone: SmartphoneIcon,
+  tablet: TabletIcon,
+  linux: MonitorIcon,
+  windows: MonitorIcon,
+  other: MonitorSmartphoneIcon,
+};
+
+/**
+ * One allowed device on one line (1710): icon, name, ID, then what tells it
+ * apart and who approved it, muted and truncated with the full text on hover.
+ * Remove shows on hover or focus, and always on touch and narrow windows.
+ */
+function AllowedDeviceRow({
+  device,
+  checking,
+  reviewed,
+  canRemove,
+  disabled,
+  onRemove,
+}: {
+  device: ConnectDevice;
+  /** Kept by the update and not yet confirmed: the approval part reads as a warning. */
+  checking: boolean;
+  /** The owner has said the list is right. */
+  reviewed: boolean;
+  canRemove: boolean;
+  disabled: boolean;
+  onRemove: () => void;
+}) {
+  const tx = useTx();
+  const locale = useLocale();
+  const Icon = TYPE_ICON[deviceTypeOf(device)];
+  // Short on the row; the tooltip says it in full.
+  const details = compactDeviceDetails(device, tx, locale);
+  const approval =
+    device.keptByUpdate && reviewed
+      ? tx("Kept by the update")
+      : approvedLine(device, tx, locale, shortDate);
+  const fullDetails = connectDeviceDetails(device, tx, locale);
+  const fullApproval =
+    device.keptByUpdate && reviewed ? approval : approvedLine(device, tx, locale);
+  const full = fullDetails ? `${fullDetails} · ${fullApproval}` : fullApproval;
+  return (
+    <li
+      className="group/device flex min-h-9 flex-wrap items-center gap-x-2.5 gap-y-0.5 px-3 py-1.5 sm:flex-nowrap sm:px-4"
+      data-connect-device={device.key}
+      {...(checking ? { "data-connect-device-check": "" } : {})}
+    >
+      <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="flex min-w-0 items-center gap-2 text-sm max-sm:flex-1 sm:max-w-[45%] sm:shrink-0">
+        <DeviceName label={connectDeviceName(device, tx)} machine={device.machine} />
+        <ShortId device={device} />
+      </span>
+      {/* One muted line on wide windows, with the whole of it on hover; wraps below the name on narrow ones. */}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <span
+              // Focusable, so a keyboard can open the full text too.
+              tabIndex={0}
+              className="min-w-0 flex-1 rounded-sm text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:order-last max-sm:basis-full max-sm:pl-6.5 sm:truncate"
+              data-connect-device-line
+            >
+              {details ? (
+                <span className="text-muted-foreground" data-connect-device-details>
+                  {details} ·{" "}
+                </span>
+              ) : null}
+              <span className={checking ? "text-warning-foreground" : "text-muted-foreground"}>
+                {approval}
+              </span>
+            </span>
+          }
+        />
+        <TooltipPopup>{full}</TooltipPopup>
+      </Tooltip>
+      {canRemove ? (
+        // Shown on hover or focus; always on touch screens and narrow windows (1710).
+        <span className="ml-auto shrink-0 transition-opacity sm:opacity-0 sm:group-hover/device:opacity-100 sm:group-focus-within/device:opacity-100 pointer-coarse:opacity-100">
+          <Button
+            size="xs"
+            variant="destructive-outline"
+            aria-label={tx("Remove {device}", { device: connectDeviceTitle(device, tx) })}
+            disabled={disabled}
+            onClick={onRemove}
+          >
+            {tx("Remove")}
+          </Button>
+        </span>
+      ) : null}
+    </li>
+  );
+}
+
 export interface ConnectDevicesListActions {
+  readonly environmentId?: string;
   readonly onApprove: ApproveWithCode;
   readonly onDeny: (requestId: string) => Promise<void>;
   readonly onRemove: (device: ConnectDevice) => Promise<void>;
@@ -531,12 +699,16 @@ export interface ConnectDevicesListActions {
 export function ConnectDevicesList({
   snapshot,
   actions,
+  allowedOpenAtStart,
+  pendingOnlyFor,
 }: {
   snapshot: ConnectDevicesSnapshot;
   actions: ConnectDevicesListActions;
+  /** Overrides whether the Allowed list starts open; collapsed unless a device needs a check. */
+  allowedOpenAtStart?: boolean;
+  pendingOnlyFor?: string;
 }) {
   const tx = useTx();
-  const locale = useLocale();
   const [busy, setBusy] = useState<string | null>(null);
   const act = async <A,>(key: string, action: () => Promise<A>): Promise<A> => {
     setBusy(key);
@@ -547,6 +719,74 @@ export function ConnectDevicesList({
     }
   };
   const machine = snapshot.machine;
+  const approvalKey = deviceApprovalKey(actions.environmentId ?? machine);
+  // Null until the owner clicks: then their choice holds for this window.
+  const [open, setOpen] = useState<boolean | null>(allowedOpenAtStart ?? null);
+  const allowedOpen = open ?? allowedStartsOpen(snapshot);
+  const checkCount = snapshot.devices.filter((device) => needsCheck(device, snapshot)).length;
+  const reviewNotice = tx(
+    "These devices were in use when {machine} updated, so they were kept. Remove any you do not know.",
+    { machine },
+  );
+  const waiting =
+    snapshot.pending.length > 0 ? (
+      <div className="space-y-3 px-3 py-3 sm:px-4" data-connect-devices-waiting>
+        <p className="text-xs font-medium text-foreground">{tx("Waiting for approval")}</p>
+        {snapshot.pending.map((request) => (
+          <div
+            key={request.id}
+            className="flex items-start gap-3"
+            data-connect-device-waiting={request.id}
+          >
+            <div className="min-w-0 flex-1">
+              <p className="flex flex-wrap items-center gap-2 text-sm">
+                <span>
+                  {tx("{device} is waiting to use {machine}.", {
+                    device: connectDeviceName(request, tx),
+                    machine,
+                  })}
+                </span>
+                <ShortId device={request} />
+              </p>
+              <p className="text-xs text-muted-foreground">{connectDeviceDetails(request, tx)}</p>
+            </div>
+            {snapshot.canApprove ? (
+              <DenyButton
+                approvalKey={approvalKey}
+                request={request}
+                disabled={busy !== null}
+                onDeny={(id) => act("deny", () => actions.onDeny(id))}
+              />
+            ) : null}
+          </div>
+        ))}
+        {snapshot.canApprove ? (
+          <p className="text-xs text-muted-foreground">
+            {tx(
+              "Allow lets that device's Persi app open {machine} and use its chats and the work they start, terminals, files, settings and sign-ins, and approve or remove other devices. Letting another machine's agents run work here is a separate choice.",
+              { machine },
+            )}
+          </p>
+        ) : null}
+        {snapshot.canApprove ? (
+          <CodeForm
+            compact
+            key={approvalKey}
+            approvalKey={approvalKey}
+            requests={snapshot.pending}
+            id={pendingOnlyFor ? "list-" + pendingOnlyFor : "list"}
+            label={
+              pendingOnlyFor
+                ? tx("Use the code for {machine} on the device you want to allow", { machine })
+                : tx("Type the code shown on the device you want to allow")
+            }
+            onApprove={(code) => act("allow", () => actions.onApprove(code))}
+            disabled={busy !== null}
+          />
+        ) : null}
+      </div>
+    ) : null;
+  if (pendingOnlyFor) return waiting;
   return (
     <div className="divide-y divide-border/60" data-connect-devices>
       {snapshot.health === "damaged" ? (
@@ -569,61 +809,15 @@ export function ConnectDevicesList({
           ) : null}
         </div>
       ) : null}
-      {snapshot.pending.length > 0 ? (
-        <div className="space-y-3 px-3 py-3 sm:px-4" data-connect-devices-waiting>
-          <p className="text-xs font-medium text-foreground">{tx("Waiting for approval")}</p>
-          {snapshot.pending.map((request) => (
-            <div
-              key={request.id}
-              className="flex items-start gap-3"
-              data-connect-device-waiting={request.id}
-            >
-              <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-2 text-sm">
-                  <span>
-                    {tx("{device} is waiting to use {machine}.", {
-                      device: connectDeviceName(request, tx),
-                      machine,
-                    })}
-                  </span>
-                  <ShortId device={request} />
-                </p>
-                <p className="text-xs text-muted-foreground">{connectDeviceDetails(request, tx)}</p>
-              </div>
-              {snapshot.canApprove ? (
-                <DenyButton
-                  request={request}
-                  disabled={busy !== null}
-                  onDeny={(id) => act("deny", () => actions.onDeny(id))}
-                />
-              ) : null}
-            </div>
-          ))}
-          {snapshot.canApprove ? (
-            <CodeForm
-              compact
-              id="list"
-              label={tx("Type the code shown on the device you want to allow")}
-              onApprove={(code) => act("allow", () => actions.onApprove(code))}
-              disabled={busy !== null}
-            />
-          ) : null}
-        </div>
-      ) : null}
+      {waiting}
       {snapshot.needsReview ? (
-        <div
-          className="flex flex-wrap items-center gap-3 px-3 py-3 sm:px-4"
-          data-connect-devices-review
-        >
-          <p className="min-w-0 flex-1 text-sm">
-            {tx(
-              "These devices were in use when {machine} updated, so they were kept. Remove any you do not know.",
-              { machine },
-            )}
-          </p>
+        <div className="flex items-center gap-3 px-3 py-2 sm:px-4" data-connect-devices-review>
+          <ShieldAlertIcon className="size-3.5 shrink-0 text-warning-foreground" aria-hidden />
+          <p className="min-w-0 flex-1 text-xs">{reviewNotice}</p>
           <Button
             size="xs"
             variant="outline"
+            className="shrink-0"
             disabled={busy !== null}
             onClick={() => void act("review", actions.onConfirmReview)}
           >
@@ -634,59 +828,49 @@ export function ConnectDevicesList({
       {snapshot.devices.length === 0 && snapshot.pending.length === 0 ? (
         <p className="px-3 py-3 text-sm text-muted-foreground sm:px-4">
           {tx(
-            "No other devices yet. A phone or computer signed in to SpecWithCode Connect asks here first, with a code.",
+            "No other devices yet. A phone or computer signed in to Persi asks here first, with a code.",
           )}
         </p>
       ) : null}
       {snapshot.devices.length > 0 ? (
-        <p
-          className="px-3 pt-3 text-xs font-medium text-foreground sm:px-4"
+        <button
+          type="button"
+          className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4"
+          aria-expanded={allowedOpen}
+          {...(allowedOpen ? { "aria-controls": "connect-devices-allowed-list" } : {})}
+          onClick={() => setOpen(!allowedOpen)}
           data-connect-devices-allowed
         >
-          {tx("Allowed")}
-        </p>
-      ) : null}
-      {snapshot.devices.map((device) => (
-        <div
-          key={device.key}
-          className="flex items-center gap-3 px-3 py-2.5 sm:px-4"
-          data-connect-device={device.key}
-        >
-          <MonitorSmartphoneIcon className="size-4 shrink-0 text-muted-foreground" />
-          <div className="min-w-0 flex-1">
-            <p className="flex items-center gap-2 text-sm">
-              <DeviceName label={connectDeviceName(device, tx)} machine={device.machine} />
-              <ShortId device={device} />
-            </p>
-            {connectDeviceDetails(device, tx, locale) ? (
-              <p className="truncate text-xs text-muted-foreground" data-connect-device-details>
-                {connectDeviceDetails(device, tx, locale)}
-              </p>
-            ) : null}
-            <p
-              className={
-                device.keptByUpdate && snapshot.needsReview
-                  ? "text-xs text-warning-foreground"
-                  : "text-xs text-muted-foreground"
-              }
-            >
-              {device.keptByUpdate && !snapshot.needsReview
-                ? tx("Kept by the update")
-                : approvedLine(device, tx, locale)}
-            </p>
-          </div>
-          {snapshot.canApprove ? (
-            <Button
-              size="xs"
-              variant="destructive-outline"
-              disabled={busy !== null}
-              onClick={() => void act(device.key, () => actions.onRemove(device))}
-            >
-              {tx("Remove")}
-            </Button>
+          <ChevronRightIcon
+            aria-hidden
+            className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${allowedOpen ? "rotate-90" : ""}`}
+          />
+          <span className="shrink-0 font-medium text-foreground">{tx("Allowed")}</span>{" "}
+          <span className="min-w-0 truncate text-muted-foreground" data-connect-devices-summary>
+            {allowedSummary(snapshot.devices, tx)}
+          </span>
+          {checkCount > 0 ? (
+            <span className="shrink-0 text-warning-foreground" data-connect-devices-check-count>
+              · {needsCheckSummary(checkCount, tx)}
+            </span>
           ) : null}
-        </div>
-      ))}
+        </button>
+      ) : null}
+      {snapshot.devices.length > 0 && allowedOpen ? (
+        <ul id="connect-devices-allowed-list" className="divide-y divide-border/40">
+          {sortAllowedDevices(snapshot, tx).map((device) => (
+            <AllowedDeviceRow
+              key={device.key}
+              device={device}
+              checking={needsCheck(device, snapshot)}
+              reviewed={!snapshot.needsReview}
+              canRemove={snapshot.canApprove}
+              disabled={busy !== null}
+              onRemove={() => void act(device.key, () => actions.onRemove(device))}
+            />
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }

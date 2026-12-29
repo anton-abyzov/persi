@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../../config.ts";
 import * as Threads from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as OfficeArtifactService from "../../../project/OfficeArtifactService.ts";
+import { layerPrivateHome } from "../../../workspace/privateHome.testkit.ts";
 import * as Context from "../../McpInvocationContext.ts";
 import * as Access from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -49,6 +50,7 @@ const layer = Access.HandlersLayer.layer(Document.layer).pipe(
       ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "office-doc-mcp-config-" }),
     ),
   ),
+  Layer.provideMerge(layerPrivateHome),
   Layer.provideMerge(NodeServices.layer),
 );
 
@@ -66,7 +68,8 @@ it.effect("writes a .docx from Markdown and reads it back as structured text", (
   Effect.gen(function* () {
     const saved = yield* call("doc_write", {
       title: "Launch Brief",
-      markdown: "## Goals\n\n- Ship **fast**\n- Stay safe\n\n| Item | Owner |\n|---|---|\n| Docs | Ann |\n",
+      markdown:
+        "## Goals\n\n- Ship **fast**\n- Stay safe\n\n| Item | Owner |\n|---|---|\n| Docs | Ann |\n",
     });
     const path = NodePath.join(root, ".specweave/artifacts/launch-brief.docx");
     expect(saved).toMatchObject({
@@ -89,7 +92,13 @@ it.effect("writes a .docx from Markdown and reads it back as structured text", (
       notice: Document.DOC_READ_NOTICE,
     });
     expect(read.markdown).toContain("- Ship **fast**");
-    expect(read.blocks).toContainEqual({ type: "table", rows: [["Item", "Owner"], ["Docs", "Ann"]] });
+    expect(read.blocks).toContainEqual({
+      type: "table",
+      rows: [
+        ["Item", "Owner"],
+        ["Docs", "Ann"],
+      ],
+    });
 
     // A stale revision is refused; the current one replaces the content.
     const replaced = yield* call("doc_write", {

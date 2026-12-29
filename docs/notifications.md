@@ -1,8 +1,8 @@
 # Desktop and browser notifications
 
-Connect notifications in Settings > General > Behavior on each receiving device. Connection does not sync to paired machines. Connect requests browser permission through a user gesture; the desktop app uses the OS notification API and sends a test. The system may ask for permission. No phone, mobile app, new account or paid transport is required.
+Connect notifications in Settings > App > General > Behavior on each receiving device. Connection does not sync to paired machines. Connect requests browser permission through a user gesture; the desktop app uses the OS notification API and sends a test. The system may ask for permission. No phone, mobile app, new account or paid transport is required.
 
-Input-needed alerts cover pending questions and approvals. Ordinary monitor waits, background tasks and offline machines do not mean the user is blocking progress. Other thread alerts optionally announce completion, failure or inactivity. In-app messages and sound are separate preferences. Disconnect overrides every system alert, including the input-needed switch, and withdraws outstanding alerts.
+Input-needed alerts cover pending questions and approvals, raised for the thread that holds the request. A project coordinator's report that only links a worker's request is a pointer and raises no alert of its own; the worker's does. Ordinary monitor waits, background tasks and offline machines do not mean the user is blocking progress. Other thread alerts optionally announce completion, failure or inactivity. In-app messages and sound are separate preferences. Disconnect overrides every system alert, including the input-needed switch, and withdraws outstanding alerts.
 
 A desktop window must remain open (it may be minimized), or the browser page must remain open and connected to the relevant machine. There is no closed-page Web Push subscription, service worker or hosted push relay in this implementation. A sleeping/offline machine cannot deliver current events. On reconnect, a new pending request can be announced; reloading does not flood historical completions.
 
@@ -10,12 +10,20 @@ Clicking a thread notification opens its original environment, project and threa
 
 Browser permission is refreshed when settings regain focus and when supported permission-change events arrive. Denied permission requires changing browser/site settings. Native OS permission is managed in system settings; Electron's delivery callback cannot establish that a banner was visible or a person saw it. Focus modes may suppress banners. Send test reports a submission result, not physical receipt.
 
+## Which computer shows a thread alert
+
+The alert follows the thread’s owner. For a remote worker, that’s the computer whose coordinator launched it. Otherwise it’s the thread’s own computer.
+
+The owner needs a connected desktop window or web page on that computer. The computer counts as in use when someone used the keyboard or pointer in any app within the last 120 seconds. A window left in front on a computer nobody is at doesn’t count. When the computer can’t report its input time, or Persi’s computer-use tools sent input within the last 120 seconds, only a foreground window someone touched within the last 120 seconds counts. Locking or suspending the computer overrides both.
+
+While the owner is in use, other computers hold back the toast, system alert and sound. They check once more after 122 seconds. If the owner has gone idle and the same run still needs attention, the usual delivery rules apply. They also apply when the owner can’t be reached, takes longer than 1.5 seconds to answer or runs an older version. An alert that names another computer uses its colour on the card.
+
 ## Per-project levels
 
 Each project's row menu in the sidebar has a Notifications item with four levels. The level is saved on the project on every machine that has it, so desktop alerts, browser alerts and phone pushes all follow it; the device settings above still decide whether a device alerts at all.
 
 - All new messages: every thread's alerts, including the workers a coordinator delegated to.
-- Coordinator and requests (the default): the coordinator and any thread the person started or forked, plus any request from a worker. A request is an approval, a question, a plan to review, a sign-in or a held queue, the same things the row's waiting count counts. A worker finishing, failing or going quiet does not alert; the coordinator reports it.
+- Coordinator and requests (the default): the coordinator and any thread the person started or forked, plus any request from a worker. A request is an approval, a question, a plan to review, a sign-in or a held queue, the same things the row's waiting count counts. A worker finishing, failing or going quiet does not alert; the coordinator reports it. A project made by an automated check, or kept in a temporary folder, starts at Nothing until you save a level.
 - Only requests: requests from any thread, nothing else.
 - Nothing: no alerts from the project, and its row hides the waiting count and shows a muted bell. Threads inside still read "Needs you".
 

@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
+import com.specwithcode.android.ui.components.ImageZoom
+import com.specwithcode.android.ui.components.ZoomableBox
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveRadius
 import com.specwithcode.android.ui.theme.WeaveSize
@@ -194,19 +196,21 @@ private fun MessageImage(attachment: TranscriptAttachment) {
     }
 }
 
-/** A message's picture on its own, full screen. */
+/** A message's picture on its own: pinch or double tap to zoom up to 5x, drag to move while zoomed. */
 @Composable
 private fun AttachmentImageViewer(name: String, bytes: ByteArray, onClose: () -> Unit) {
     val picture = remember(bytes) { decodeScaled(bytes, 2048) }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black).testTag("message.attachment.viewer")) {
             picture?.let {
-                Image(
-                    it,
-                    contentDescription = "Photo, $name",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                ZoomableBox(Modifier.fillMaxSize(), max = ImageZoom.MAX) { zoom ->
+                    Image(
+                        it,
+                        contentDescription = "Photo, $name",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().then(zoom),
+                    )
+                }
             }
             IconButton(
                 onClick = onClose,

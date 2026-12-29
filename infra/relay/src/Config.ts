@@ -1,3 +1,9 @@
+import {
+  type ConnectVerification,
+  hasVerification,
+  linkKeyId,
+  verifyConnectPolicy,
+} from "@specweave-studio/shared/connectVerification";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -6,6 +12,37 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+
+/** The protected subject is independent of the short-lived signed approval.
+ * A missing approval must stop a deploy, never silently remove protection. */
+export const connectVerificationConfig = Effect.gen(function* () {
+  const owner = (yield* Config.String("RELAY_VERIFICATION_OWNER").pipe(
+    Config.withDefault(""),
+  )).trim();
+  const raw = yield* Config.Redacted("RELAY_VERIFICATION_POLICY").pipe(
+    Config.withDefault(Redacted.make("")),
+  );
+  const text = Redacted.value(raw).trim();
+  if (!owner && !text) return undefined;
+  const policy = yield* Effect.tryPromise(() => verifyConnectPolicy(text)).pipe(Effect.orDie);
+  if (policy.userId !== owner)
+    return yield* Effect.die(new Error("Connect verification owner mismatch."));
+  return policy;
+});
+
+export function permitsLink(
+  policy: ConnectVerification | undefined,
+  userId: string,
+  environmentId: string,
+  publicKey: string,
+  nowSeconds: number,
+) {
+  if (!policy || policy.userId !== userId) return Effect.succeed(true);
+  return Effect.tryPromise(() => linkKeyId(publicKey)).pipe(
+    Effect.map((id) => hasVerification(policy, nowSeconds, "link", id, environmentId)),
+    Effect.orElseSucceed(() => false),
+  );
+}
 
 export const ApnsEnvironment = Schema.Literals(["sandbox", "production"]);
 export type ApnsEnvironment = typeof ApnsEnvironment.Type;
@@ -237,6 +274,7 @@ export class RelayConfiguration extends Context.Service<
     readonly installIdentityPepper?: Redacted.Redacted<string>;
     /** Owners who may use the admin routes. Unset or empty means nobody. */
     readonly adminUserIds?: ReadonlyArray<string>;
+    readonly connectVerification?: ConnectVerification;
   }
 >()("studio-relay/Config/RelayConfiguration") {}
 

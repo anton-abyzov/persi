@@ -14,6 +14,7 @@ import { resolveClerkSignOutRedirectUrl } from "./authRedirect";
 import { useStudioConnectAccountPage } from "./StudioConnectAccountPages";
 import { useConnectRenew } from "./useConnectRenew";
 import { useConnectSessionEnd } from "./useConnectSessionEnd";
+import { useAccountSwitcherMenu } from "./useAccountSwitcherMenu";
 import { useStudioConnectAuthPrompt } from "./useStudioConnectAuthPrompt";
 
 /** Clerk needs the network to start; past this, the window stops saying it is checking. */
@@ -29,6 +30,7 @@ export default function ConnectSidebarAccountMenu({ compact }: { readonly compac
   const clerk = useClerk();
   const { openAuthPrompt } = useStudioConnectAuthPrompt();
   const { open: openAccountPage, portals } = useStudioConnectAccountPage();
+  const { switcher, dialogs } = useAccountSwitcherMenu();
   const link = usePrimaryCloudLinkState();
   const renew = useConnectRenew();
   const sessionEnd = useConnectSessionEnd();
@@ -62,6 +64,7 @@ export default function ConnectSidebarAccountMenu({ compact }: { readonly compac
           status: "signedIn",
           name: user?.fullName ?? null,
           email: user?.primaryEmailAddress?.emailAddress ?? null,
+          imageUrl: user?.hasImage ? user.imageUrl : null,
           ...(sessionEndsIn === undefined ? {} : { sessionEndsIn }),
         }
       : { status: "signedOut", linked, ...(cutsOff ? { cutsOff: true } : {}) };
@@ -95,8 +98,10 @@ export default function ConnectSidebarAccountMenu({ compact }: { readonly compac
           onManage: openAccountPage,
           onSignOut: signOut,
         }}
+        switcher={switcher}
       />
       {portals}
+      {dialogs}
     </>
   );
 }

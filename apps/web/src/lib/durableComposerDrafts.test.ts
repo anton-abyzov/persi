@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import {
   createDurableDraftSync,
   type DurableDraftEdit,
+  type DurableDraftJournal,
   type DurableDraftJournalEntry,
   type DurableDraftSnapshot,
   type DurableDraftTransport,
@@ -21,7 +22,7 @@ import {
 const snapshotSource = {
   kind: "snap-shot" as const,
   capturedAt: "2026-10-27T00:42:15.142Z",
-  appName: "SpecWithCode",
+  appName: "Persi",
   windowTitle: "Settings",
   accessibleText: "Snapshot settings",
   accessibility: {
@@ -116,13 +117,18 @@ function makeHost() {
   };
 }
 
-function makeSync(host: ReturnType<typeof makeHost>, log = new Map<string, DurableDraftEdit>()) {
+function makeSync(
+  host: ReturnType<typeof makeHost>,
+  log = new Map<string, DurableDraftEdit>(),
+  late: { settle?: () => void; journal?: DurableDraftJournal } = {},
+) {
   let clock = 1_000;
   const sync = createDurableDraftSync({
     transport: host.transport,
     edits: { read: (key) => log.get(key), write: (key, edit) => void log.set(key, edit) },
     debounceMs: 300,
     now: () => (clock += 10),
+    ...late,
   });
   return { sync, log };
 }
@@ -174,6 +180,104 @@ describe("durable composer drafts", () => {
     expect(host.puts).toHaveLength(0);
   });
 
+  it("keeps journaled text over an older host copy when the edit log on disk is behind", async () => {
+    const entries = new Map<string, DurableDraftJournalEntry>();
+    let journalWrites = 0;
+    const journal = {
+      write: async (entry: DurableDraftJournalEntry) => {
+        journalWrites += 1;
+        entries.set(entry.key, structuredClone(entry));
+      },
+      read: async (key: ComposerDraftKey) => entries.get(key),
+      remove: async (key: ComposerDraftKey) => {
+        entries.delete(key);
+      },
+    };
+    const host = makeHost();
+    let clock = 1_000;
+    const now = () => (clock += 10);
+    const memory = new Map<string, DurableDraftEdit>();
+    const before = createDurableDraftSync({
+      transport: host.transport,
+      edits: { read: (key) => memory.get(key), write: (key, edit) => void memory.set(key, edit) },
+      journal,
+      now,
+    });
+    before.schedule(TARGET, text("First words"));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(host.drafts.get(KEY)?.prompt).toBe("First words");
+    // The edit log reached disk here; the edits after it stay in memory only.
+    const disk = new Map(memory);
+    journalWrites = 0;
+    before.schedule(TARGET, text("First words and"));
+    before.schedule(TARGET, text("First words and more"));
+    before.schedule(TARGET, text("First words and more after"));
+    await before.journalSettled();
+    // Edits made before the journal write starts collapse into the newest.
+    expect(journalWrites).toBe(1);
+    expect(entries.get(KEY)?.snapshot.prompt).toBe("First words and more after");
+
+    // The window dies before the host save and before the edit log is written.
+    const after = createDurableDraftSync({
+      transport: host.transport,
+      edits: { read: (key) => disk.get(key), write: (key, edit) => void disk.set(key, edit) },
+      journal,
+      now,
+    });
+    let shown = text("First words");
+    const input = {
+      target: TARGET,
+      local: () => shown,
+      apply: (snapshot: DurableDraftSnapshot) => {
+        shown = snapshot;
+      },
+    };
+    await after.restoreLocal(input);
+    await after.restore(input);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(shown.prompt).toBe("First words and more after");
+    expect(host.drafts.get(KEY)?.prompt).toBe("First words and more after");
+  });
+
+  it("reuses the journal preview and host bytes for a synced image after restart", async () => {
+    const host = makeHost();
+    const entries = new Map<string, DurableDraftJournalEntry>();
+    const edits = new Map<string, DurableDraftEdit>();
+    const openWindow = () =>
+      createDurableDraftSync({
+        transport: host.transport,
+        edits: { read: (key) => edits.get(key), write: (key, edit) => void edits.set(key, edit) },
+        journal: {
+          read: async (key) => entries.get(key),
+          write: async (entry) => void entries.set(entry.key, structuredClone(entry)),
+          remove: async (key) => void entries.delete(key),
+        },
+      });
+    const before = openWindow();
+    before.schedule(TARGET, text("Saved", [image("shot")]));
+    await before.flush();
+    await before.journalSettled();
+    expect(entries.get(KEY)?.synced).toBe(true);
+    const after = openWindow();
+    const get = vi.spyOn(host.transport, "get");
+    const peek = vi.spyOn(host.transport, "peek");
+    let current: DurableDraftSnapshot = text("");
+    const apply = vi.fn((snapshot: DurableDraftSnapshot) => {
+      current = snapshot;
+    });
+    const input = { target: TARGET, local: () => current, apply };
+    await after.restoreLocal(input);
+    await after.restore(input);
+    expect(get).not.toHaveBeenCalled();
+    expect(peek).toHaveBeenCalledOnce();
+    expect(apply).toHaveBeenCalledOnce();
+    after.schedule(TARGET, text("New words", current.attachments));
+    await after.flush();
+    expect(host.puts).toHaveLength(2);
+    expect(host.puts[1]!.attachments[0]!.dataBase64).toBeUndefined();
+    expect(host.drafts.get(KEY)?.attachments[0]?.dataBase64).toBe("AQID");
+  });
+
   it("persists metadata-only changes and restores snapshot context with the original bytes", async () => {
     const host = makeHost();
     const { sync, log } = makeSync(host);
@@ -215,6 +319,61 @@ describe("durable composer drafts", () => {
     expect(host.puts).toHaveLength(2);
     expect(host.puts[1]!.attachments[0]!.dataBase64).toBeUndefined();
     expect(host.drafts.get(KEY)?.prompt).toBe("hello");
+  });
+
+  it.each([false, true])(
+    "keeps an image removed during a save removed (lost acknowledgement: %s)",
+    async (lostAck) => {
+      const host = makeHost();
+      const { sync } = makeSync(host);
+      sync.schedule(TARGET, text(""));
+      await sync.flush();
+      const put = host.transport.put;
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      host.transport.put = async (environmentId, input) => {
+        const result = await put(environmentId, input);
+        if (input.attachments.length > 0) {
+          await pending;
+          if (lostAck) throw new Error("lost reply");
+        }
+        return result;
+      };
+      sync.schedule(TARGET, text("", [image("removed")]));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(host.drafts.get(KEY)?.attachments).toHaveLength(1);
+      sync.schedule(TARGET, text(""));
+      const saved = sync.flush();
+      const apply = vi.fn();
+      await sync.restore({ target: TARGET, local: () => text(""), apply });
+      release();
+      await saved;
+      await vi.advanceTimersByTimeAsync(2000);
+      await sync.flush();
+      expect(apply).not.toHaveBeenCalled();
+      expect(host.drafts.has(KEY)).toBe(false);
+      expect(host.puts.map((put) => put.attachments.length)).toEqual([0, 1, 0]);
+    },
+  );
+
+  it("reopens an unchanged image from metadata without downloading or uploading it again", async () => {
+    const host = makeHost();
+    const { sync } = makeSync(host);
+    const saved = text("image", [image("one")]);
+    sync.schedule(TARGET, saved);
+    await sync.flush();
+    const get = vi.spyOn(host.transport, "get");
+    const apply = vi.fn();
+    const input = { target: TARGET, local: () => saved, apply };
+    expect(await sync.restore(input)).toBe("kept");
+    expect(get).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+    expect(host.puts).toHaveLength(1);
+    host.drafts.delete(KEY);
+    expect(await sync.restore(input)).toBe("none");
+    expect(apply).toHaveBeenCalledWith(text(""));
   });
 
   it("flush saves at once, and a failed save is retried", async () => {
@@ -364,13 +523,23 @@ describe("durable composer drafts", () => {
 
   describe("a draft open in two windows on the same host", () => {
     /** One window: its own sync, edit log and composer contents. */
-    function makeWindow(host: ReturnType<typeof makeHost>) {
-      const { sync } = makeSync(host);
+    function makeWindow(host: ReturnType<typeof makeHost>, journal?: DurableDraftJournal) {
       let composer: DurableDraftSnapshot = text("");
+      /** What the editor shows and has not told the composer yet. */
+      let unreported: DurableDraftSnapshot | null = null;
+      const report = () => {
+        if (unreported === null) return;
+        composer = unreported;
+        unreported = null;
+        sync.schedule(TARGET, composer);
+      };
+      const { sync } = makeSync(host, undefined, { settle: report, ...(journal && { journal }) });
       const input = {
         target: TARGET,
         local: () => composer,
         apply: (snapshot: DurableDraftSnapshot) => {
+          // The draft store takes what the editor holds before anything changes it.
+          report();
           composer = snapshot;
         },
       };
@@ -382,6 +551,10 @@ describe("durable composer drafts", () => {
           composer = snapshot;
           sync.schedule(TARGET, snapshot);
           await sync.flush();
+        },
+        /** The editor reports typing a moment late: the sync hears of it only when it asks. */
+        typeUnreported: (snapshot: DurableDraftSnapshot) => {
+          unreported = snapshot;
         },
         /** A confirmed send: hold, clear, release (what ChatView and the coordinator do). */
         send: async () => {
@@ -558,6 +731,69 @@ describe("durable composer drafts", () => {
       await restoring;
       expect(m5.composer().prompt).toBe("typed during the restore");
       expect(host.drafts.get(KEY)?.prompt).toBe("typed during the restore");
+    });
+
+    it("a restore never clears text the editor has not reported yet", async () => {
+      const host = makeHost();
+      const m4 = makeWindow(host);
+      const m5 = makeWindow(host);
+      await m4.type(text("Use M5"));
+      await m5.sync.restore(m5.input);
+      await m4.send();
+      let answer!: (value: null) => void;
+      host.transport.get = () => new Promise((resolve) => (answer = resolve));
+      const restoring = m5.sync.restore(m5.input);
+      m5.typeUnreported(text("Use M5 tonight"));
+      answer(null);
+      await restoring;
+      expect(m5.composer().prompt).toBe("Use M5 tonight");
+      await m5.sync.flush();
+      expect(host.drafts.get(KEY)?.prompt).toBe("Use M5 tonight");
+    });
+
+    it("a check before a send never clears text the editor has not reported yet", async () => {
+      const host = makeHost();
+      const m4 = makeWindow(host);
+      const m5 = makeWindow(host);
+      await m4.type(text("Use M5"));
+      await m5.sync.restore(m5.input);
+      await m4.send();
+      let answer!: (value: null) => void;
+      host.transport.peek = () => new Promise((resolve) => (answer = resolve));
+      const checking = m5.sync.sentElsewhere(m5.input);
+      m5.typeUnreported(text("Use M5 tonight"));
+      answer(null);
+      expect(await checking).toBe(false);
+      expect(m5.composer().prompt).toBe("Use M5 tonight");
+    });
+
+    it("the journal's copy never replaces text the editor has not reported yet", async () => {
+      let answer!: (entry: DurableDraftJournalEntry) => void;
+      const m5 = makeWindow(makeHost(), {
+        write: async () => {},
+        read: () => new Promise((resolve) => (answer = resolve)),
+        remove: async () => {},
+      });
+      const restoring = m5.sync.restoreLocal(m5.input);
+      m5.typeUnreported(text("typed before the journal answered"));
+      answer({
+        key: KEY,
+        environmentId: "env",
+        snapshot: text("left in the journal"),
+        editedAt: 500,
+        synced: false,
+      });
+      expect(await restoring).toBe("kept");
+      expect(m5.composer().prompt).toBe("typed before the journal answered");
+    });
+
+    it("a save forced as the window loses focus has text the editor has not reported yet", async () => {
+      const host = makeHost();
+      const m5 = makeWindow(host);
+      await m5.type(text("Use M5"));
+      m5.typeUnreported(text("Use M5 tonight"));
+      await m5.sync.flush();
+      expect(host.drafts.get(KEY)?.prompt).toBe("Use M5 tonight");
     });
 
     it("a failed read of the bytes never clears the composer", async () => {

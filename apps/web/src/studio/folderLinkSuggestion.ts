@@ -1,10 +1,10 @@
 import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/shell";
 import {
   compareFingerprints,
-  repositoryGroupingKeyOf,
   type EnvironmentId,
   type RepositoryFingerprint,
 } from "@specweave-studio/contracts";
+import { repositoryKeyOf, repositoryPlaceOf } from "@specweave-studio/shared/existingCopy";
 import { isProjectFolder } from "./projectMachineFolders";
 import { isArchivedMember } from "./projectListVisibility";
 import {
@@ -33,6 +33,8 @@ export interface FolderCopyMachine {
   readonly connected: boolean;
   /** `capabilities.projectLink`; absent on servers that predate linking. */
   readonly supportsLink: boolean | undefined;
+  /** Its project list is current. Until then a copy there would not be seen. */
+  readonly projectsLive: boolean;
 }
 
 /** Where a repository missing here can be cloned from. */
@@ -60,26 +62,29 @@ export interface FolderToAdd {
   readonly environmentId: EnvironmentId;
   readonly workspaceRoot: string;
   readonly title: string;
+  /** Names the machines that could not be asked about the folder; not called when all were. */
+  readonly onNotChecked?: (machines: ReadonlyArray<string>) => void;
 }
 
-const groupingKey = (project: Pick<EnvironmentProject, "repositoryIdentity">) =>
-  project.repositoryIdentity ? repositoryGroupingKeyOf(project.repositoryIdentity) : null;
-
-/** Other machines that can take part in a link. */
+/** Other machines that can take part in a link and whose projects are known. */
 export function linkableMachines(
   machines: ReadonlyArray<FolderCopyMachine>,
   here: EnvironmentId,
 ): FolderCopyMachine[] {
   return machines.filter(
     (machine) =>
-      machine.environmentId !== here && machine.connected && machine.supportsLink === true,
+      machine.environmentId !== here &&
+      machine.connected &&
+      machine.supportsLink === true &&
+      machine.projectsLive,
   );
 }
 
 /**
  * The projects worth a fingerprint: on a linkable machine, a code project, and
- * either tracking one of the folder's repositories or named like it. The same
- * repository ranks first; at most `limit` per machine.
+ * either tracking one of the folder's repositories or named like it. A folder inside a
+ * repository matches a project at the same place in it, never one at another place. The
+ * same repository ranks first; at most `limit` per machine.
  */
 export function folderCopyTargets(input: {
   readonly folder: FolderToAdd;
@@ -94,6 +99,8 @@ export function folderCopyTargets(input: {
       entry.originKey === null ? [] : [entry.originKey.toLowerCase()],
     ),
   );
+  const { within } = input.fingerprint;
+  if (within !== undefined) origins.add(within.repositoryKey);
   const here = {
     title: input.folder.title,
     repositoryIdentity: null,
@@ -110,11 +117,20 @@ export function folderCopyTargets(input: {
           isProjectFolder(project.workspaceRoot, project.id),
       )
       .map((project) => {
-        const key = groupingKey(project)?.toLowerCase() ?? null;
+        const key = repositoryKeyOf(project);
+        const place = repositoryPlaceOf(project);
+        // An unknown place is left to the fingerprint, which compares it on that machine.
+        if (
+          within !== undefined &&
+          key === within.repositoryKey &&
+          place !== null &&
+          place !== within.place
+        )
+          return { project, priority: null };
         const priority =
           key !== null && origins.has(key)
             ? 0
-            : looksLikeSameProject(here, project, groupingKey)
+            : looksLikeSameProject(here, project, repositoryKeyOf)
               ? 1
               : null;
         return { project, priority };
@@ -151,7 +167,7 @@ export function folderPath(root: string, relative: string): string {
   return relative.length === 0 ? base : `${base}${separator}${relative.split("/").join(separator)}`;
 }
 
-/** Copies whose root repository matches, best first, each with what this folder lacks. */
+/** Copies whose root repository, or place in one, matches; best first, with what is missing here. */
 export function folderCopyMatches(input: {
   readonly folder: FolderToAdd;
   readonly fingerprint: RepositoryFingerprint;
@@ -245,8 +261,8 @@ export type FingerprintReader = (
 
 /**
  * Fingerprints the folder, then likely copies on other machines, and returns the
- * ones that match at the root. Any failure or slow machine is left out; with no
- * linkable machine it returns at once without scanning.
+ * ones that match at the root. Any failure or slow machine is left out and named to
+ * `folder.onNotChecked`; with no linkable machine it returns at once without scanning.
  */
 export async function findFolderCopies(input: {
   readonly folder: FolderToAdd;
@@ -255,12 +271,31 @@ export async function findFolderCopies(input: {
   readonly read: FingerprintReader;
 }): Promise<FolderCopyMatch[]> {
   const machines = linkableMachines(input.machines, input.folder.environmentId);
-  if (machines.length === 0) return [];
+  const asked = new Set(machines.map((machine) => machine.environmentId));
+  const reportNotChecked = () => {
+    const labels = input.machines
+      .filter(
+        (machine) =>
+          machine.environmentId !== input.folder.environmentId && !asked.has(machine.environmentId),
+      )
+      .map((machine) => machine.label);
+    if (labels.length > 0) input.folder.onNotChecked?.(labels);
+  };
+  if (machines.length === 0) {
+    reportNotChecked();
+    return [];
+  }
   const here = await settleWithin(
     input.read(input.folder.environmentId, { workspaceRoot: input.folder.workspaceRoot }),
     FOLDER_SCAN_TIMEOUT_MS,
   );
-  if (here === null || here.repositories.length === 0) return [];
+  if (here === null) {
+    // Without the folder's own repositories no machine can be compared with it.
+    asked.clear();
+    reportNotChecked();
+    return [];
+  }
+  if (here.repositories.length === 0 && here.within === undefined) return [];
   const targets = folderCopyTargets({
     folder: input.folder,
     fingerprint: here,
@@ -272,8 +307,10 @@ export async function findFolderCopies(input: {
       input.read(project.environmentId, { projectId: project.id }),
       COPY_SCAN_TIMEOUT_MS,
     );
+    if (fingerprint === null) asked.delete(project.environmentId);
     return fingerprint === null ? [] : [{ project, fingerprint }];
   });
+  reportNotChecked();
   return folderCopyMatches({
     folder: input.folder,
     fingerprint: here,

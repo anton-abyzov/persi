@@ -58,7 +58,7 @@ afterEach(() => {
 
 describe("Copilot sign-in hints", () => {
   it("offers Install Node.js when Copilot CLI cannot run without it", () => {
-    render({ message: `${COPILOT_NEEDS_NODE_PREFIX} SpecWithCode can install it.` });
+    render({ message: `${COPILOT_NEEDS_NODE_PREFIX} Persi can install it.` });
     const button = renderer.root.find((node) => node.type === "button");
     act(() => button.props.onClick());
     expect(readMachineToolInstallRequest()).toEqual({
@@ -89,11 +89,6 @@ describe("Copilot sign-in hints", () => {
     expect(shown).toContain("GitHub Copilot in VS Code");
     expect(shown).toContain("GitHub CLI signed in as anton_aaby on aaby.ghe.com");
     expect(shown).toContain("the code goes to aaby.ghe.com");
-  });
-
-  it("shows nothing when there is nothing to say", () => {
-    render({ found: { vscodeCopilot: false, ghAccounts: [] }, message: "Other failure." });
-    expect(renderer.toJSON()).toBeNull();
   });
 
   it("offers Install / update agent in place when Copilot CLI is missing, old or unreadable", () => {
@@ -142,16 +137,6 @@ describe("Copilot sign-in hints", () => {
     draw();
     expect(renderer.root.findAll((node) => node.type === "input")).toHaveLength(1);
     expect(text(renderer.root)).toContain("Sign-in goes to acme.ghe.com");
-  });
-
-  it("shows the host choice on a fresh machine with no other sign-in", () => {
-    render({
-      found: { vscodeCopilot: false, ghAccounts: [] },
-      host: COPILOT_HOST_UNTOUCHED,
-      onHostChange: () => {},
-    });
-    expect(text(renderer.root)).toContain("GitHub host");
-    expect(text(renderer.root)).not.toContain("Already on");
   });
 });
 

@@ -1,8 +1,8 @@
 # Observability
 
-> For maintainers. Using SpecWithCode? See [docs/user](../user/).
+> For maintainers. Using Persi? See [docs/user](../user/).
 
-SpecWithCode has one server-side observability model:
+Persi has one server-side observability model:
 
 - pretty logs go to stdout for humans
 - completed spans go to a local NDJSON trace file
@@ -10,7 +10,7 @@ SpecWithCode has one server-side observability model:
 
 The local trace file is the persisted source of truth for normal local launches. Those launches do not
 write a separate server log file, but SSH-managed launches also persist the remote process's
-stdout/stderr at `~/.specweave-studio/ssh-launch/<state>/server.log`.
+stdout/stderr at `~/.specwithcode/ssh-launch/<state>/server.log`.
 
 ## Where To Find Things
 
@@ -21,7 +21,7 @@ Logs are human-facing:
 - destination: stdout
 - format: `Logger.consolePretty()`
 - normal local persistence: none
-- SSH-managed launch persistence: `~/.specweave-studio/ssh-launch/<state>/server.log`
+- SSH-managed launch persistence: `~/.specwithcode/ssh-launch/<state>/server.log`
 - remote export: OTLP only, when configured
 
 If you want a log message to show up in the trace file, emit it inside an active span with `Effect.log...`. `Logger.tracerLogger` will attach it as a span event.
@@ -36,10 +36,10 @@ SSH-managed launch persistence stay unchanged either way.
 
 Completed spans are written as NDJSON records to `serverTracePath`. The default depends on how the
 server starts: production and explicitly configured homes use
-`<home>/userdata/logs/server.trace.ndjson` (so `~/.specweave-studio/userdata/...` by default, or
+`<home>/userdata/logs/server.trace.ndjson` (so `~/.specwithcode/userdata/...` by default, or
 `/custom/path/userdata/...` with `--home-dir /custom/path`), a linked worktree dev run uses
-`<worktree>/.specweave-studio/userdata/logs/server.trace.ndjson`, and an implicit dev run outside a linked
-worktree uses `~/.specweave-studio/dev/logs/server.trace.ndjson`.
+`<worktree>/.specwithcode/userdata/logs/server.trace.ndjson`, and an implicit dev run outside a linked
+worktree uses `~/.specwithcode/dev/logs/server.trace.ndjson`.
 
 Important fields common to both record types:
 
@@ -111,7 +111,7 @@ If OTLP is not configured, metrics still exist in-process, but you will not have
 `apps/server/src/observability/EventLoopMonitor.ts` samples the server's event loop every 10 s. When
 the loop stalled for more than 2 s since the previous sample, it records a root
 `server.eventLoop.stall` span with a warning. The span has trace level `Warn`, so it stays when
-`STUDIO_TRACE_MIN_LEVEL` is `Warn`. The warning shows in Settings > Diagnostics unless OTLP logs are
+`STUDIO_TRACE_MIN_LEVEL` is `Warn`. The warning shows in Settings > Machines > Updates > Diagnostics unless OTLP logs are
 on. The span time is when the sample ran, not when the stall happened.
 
 Some delay is not recorded:
@@ -306,7 +306,7 @@ macOS app bundle example:
 STUDIO_OTLP_TRACES_URL=http://localhost:4318/v1/traces \
 STUDIO_OTLP_METRICS_URL=http://localhost:4318/v1/metrics \
 STUDIO_OTLP_LOGS_URL=http://localhost:4318/v1/logs \
-"/Applications/SpecWeave Studio.app/Contents/MacOS/SpecWeave Studio"
+"/Applications/Persi.app/Contents/MacOS/Persi"
 ```
 
 Direct binary example:
@@ -334,19 +334,19 @@ Resolve the path for the launch mode once. Production and explicitly configured 
 state under the base directory's `userdata` folder:
 
 ```bash
-TRACE_FILE="${STUDIO_HOME:-$HOME/.specweave-studio}/userdata/logs/server.trace.ndjson"
+TRACE_FILE="${STUDIO_HOME:-$HOME/.specwithcode}/userdata/logs/server.trace.ndjson"
 ```
 
 A dev server started from a linked worktree defaults to that worktree's local home:
 
 ```bash
-TRACE_FILE="$WORKTREE/.specweave-studio/userdata/logs/server.trace.ndjson"
+TRACE_FILE="$WORKTREE/.specwithcode/userdata/logs/server.trace.ndjson"
 ```
 
 Only an implicit dev run outside a linked worktree uses the shared dev directory:
 
 ```bash
-TRACE_FILE="$HOME/.specweave-studio/dev/logs/server.trace.ndjson"
+TRACE_FILE="$HOME/.specwithcode/dev/logs/server.trace.ndjson"
 ```
 
 Tail the selected file:
@@ -492,7 +492,7 @@ Webhooks have their own families:
 
 `ScheduledTaskService.triggerWebhook` spans carry the same outcome per request, and each run
 started from a delivery is its own `ScheduledTaskService.runWebhookDelivery` trace. For a request
-the relay forwarded, the span also goes to the SpecWithCode Connect trace export as a child of the relay's
+the relay forwarded, the span also goes to the Persi trace export as a child of the relay's
 span; requests that reach the environment directly never join a sender's trace.
 
 Use metrics when the question is:
@@ -677,7 +677,7 @@ Local trace file:
   to an update, restart, release, install or provider session are always written. Each minute with
   spans left out ends with one `trace.sampling.summary` record whose `sampling.dropped` maps each
   span name to `[count, total ms]`, so counts read from the file (`trace summary`, Settings >
-  Diagnostics) cover written spans only. OTLP export is not sampled.
+  Machines > Updates > Diagnostics) cover written spans only. OTLP export is not sampled.
 - `STUDIO_TRACE_TIMING_ENABLED`: enable timing metadata, default `true`
 
 OTLP export:
@@ -761,11 +761,11 @@ handler exits on `SIGUSR2`. After a crash the file can keep a stale pid that now
 different process, so check the pid first.
 
 ```bash
-pid="$(jq .pid "${STUDIO_HOME:-$HOME/.specweave-studio}/userdata/server-runtime.json")"
+pid="$(jq .pid "${STUDIO_HOME:-$HOME/.specwithcode}/userdata/server-runtime.json")"
 ps -p "$pid" -o command=
 ```
 
-If `ps` shows the SpecWithCode server, send the signal:
+If `ps` shows the Persi server, send the signal:
 
 ```bash
 kill -USR2 "$pid"

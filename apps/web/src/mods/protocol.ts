@@ -29,6 +29,10 @@ export const MOD_LABEL_LENGTH = 120;
 export const MOD_STAT_GLYPHS = ["blocked", "verify", "gap", "waiting", "ready"] as const;
 export type ModStatGlyphName = (typeof MOD_STAT_GLYPHS)[number];
 
+/** The window decorations the app can draw. A mod names one; it never ships artwork. */
+const MOD_SCENES = ["winter"] as const;
+export type ModSceneName = (typeof MOD_SCENES)[number];
+
 /** One count a mod reports; zero never reaches the host's state. */
 export interface ModStat {
   readonly glyph: ModStatGlyphName;
@@ -131,6 +135,7 @@ export type FrameMessage =
       readonly text: string | null;
       readonly stats: ReadonlyArray<ModStat> | null;
     }
+  | { readonly type: "ui.scene"; readonly scene: ModSceneName | null }
   | { readonly type: "ui.open"; readonly id: string; readonly title: string }
   | { readonly type: "ui.close"; readonly id: string }
   | { readonly type: "ui.tree"; readonly id: string; readonly tree: ModNode | null }
@@ -384,6 +389,9 @@ export function parseFrameMessage(data: unknown): FrameMessage | null {
         text: boundedText(data.text, 40),
         stats: parseModStats(data.stats),
       };
+    case "ui.scene":
+      // A name this app does not know clears the scene, as no name does.
+      return { type: "ui.scene", scene: MOD_SCENES.find((name) => name === data.scene) ?? null };
     case "ui.open": {
       if (typeof data.id !== "string" || !MOD_PANE_PATTERN.test(data.id)) return null;
       return { type: "ui.open", id: data.id, title: boundedText(data.title, 80) ?? data.id };

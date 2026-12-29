@@ -20,6 +20,12 @@ export interface WorkspaceMissingRecoveryActions {
   branch: string | null;
   /** The project's main folder, where "Use the project folder" runs the thread. */
   projectFolder: string | null;
+  /** The thread runs in the project's folder, so that is the folder that is gone. */
+  inProjectFolder?: boolean | undefined;
+  /** Sends the failed message again: the app runs it in its own folder for the project. */
+  onTryAgain?: (() => Promise<WorkspaceRecoveryOutcome>) | undefined;
+  /** Opens Project settings at the Project folder row. */
+  onRelink?: (() => void) | undefined;
   /** Recreates the folder from `branch`. Omitted without source control access. */
   onRecreate?: (() => Promise<WorkspaceRecoveryOutcome>) | undefined;
   onUseProjectFolder?: (() => Promise<WorkspaceRecoveryOutcome>) | undefined;
@@ -34,7 +40,9 @@ function folderName(folder: string): string {
 /**
  * The ways out of a thread whose folder was deleted outside the app: recreate
  * it from the thread's branch, run the thread in the project's main folder,
- * or resolve the thread. Another model fails the same way, so none is offered.
+ * or resolve the thread. A thread of the project's own folder tries again (the app has
+ * a folder for it to run in) or relinks. Another model fails the same way, so none is
+ * offered.
  */
 export function WorkspaceMissingRecovery({
   recovery,
@@ -77,7 +85,14 @@ function WorkspaceMissingRecoveryButtons({
       });
   };
   const done = outcome?.ok === true;
-  if (!done && !canRecreate && !canUseProjectFolder && recovery.onResolve === undefined) {
+  if (
+    !done &&
+    !canRecreate &&
+    !canUseProjectFolder &&
+    recovery.onTryAgain === undefined &&
+    recovery.onRelink === undefined &&
+    recovery.onResolve === undefined
+  ) {
     return null;
   }
   return (
@@ -105,6 +120,28 @@ function WorkspaceMissingRecoveryButtons({
               onClick={() => run(recovery.onUseProjectFolder!)}
             >
               {tx("Use the project folder")}
+            </Button>
+          ) : null}
+          {recovery.onTryAgain ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => run(recovery.onTryAgain!)}
+            >
+              {tx("Try again")}
+            </Button>
+          ) : null}
+          {recovery.onRelink ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={recovery.onRelink}
+            >
+              Relink…
             </Button>
           ) : null}
           {recovery.onResolve ? (

@@ -5,6 +5,7 @@ import type {
   ProvisionRootStep,
 } from "@specweave-studio/contracts";
 
+import { currentCliName } from "../cli/cliName.ts";
 import { type ExecOptions, mirroredUrl, userManagerEnv } from "./host.ts";
 import {
   CLAUDE_VERSION,
@@ -123,7 +124,7 @@ export async function runRootStep(ctx: Ctx, plan: RootPlan): Promise<ProvisionRo
   }
   if (result === null) {
     await ctx.log(
-      `root steps not run: run ${step.command} in this machine's terminal, then specwithcode provision again`,
+      `root steps not run: run ${step.command} in this machine's terminal, then ${currentCliName()} provision again`,
     );
     return step;
   }
@@ -395,7 +396,7 @@ export async function applyServerItem(
       "drop-in written",
       "changed",
       `Wrote ${dropIn}; it applies when the service next restarts. Restart it when no threads run.`,
-      "specwithcode service restart",
+      `${currentCliName()} service restart`,
     ),
   };
 }
@@ -415,8 +416,7 @@ export async function serviceIdle(ctx: Ctx): Promise<boolean | null> {
 export async function installServer(ctx: Ctx) {
   const { host, paths } = ctx;
   const base = (
-    host.env.STUDIO_RELEASE_BASE_URL ??
-    "https://github.com/anton-abyzov/specwithcode/releases/download"
+    host.env.STUDIO_RELEASE_BASE_URL ?? "https://github.com/anton-abyzov/persi/releases/download"
   ).replace(/\/+$/u, "");
   if (!base.startsWith("https://") && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/u.test(base))
     throw new Error("STUDIO_RELEASE_BASE_URL must be an https:// address.");
@@ -424,7 +424,7 @@ export async function installServer(ctx: Ctx) {
   const sums = await host.fetchText(`${base}/v${version}/SHA256SUMS`);
   if (!sums.ok)
     throw new Error(
-      `SpecWithCode ${version} has no SHA256SUMS at ${base}/v${version} (HTTP ${sums.status}).`,
+      `Persi ${version} has no SHA256SUMS at ${base}/v${version} (HTTP ${sums.status}).`,
     );
   const sha = /^([0-9a-f]{64}) [ *]install\.sh$/mu.exec(sums.text)?.[1];
   if (!sha) throw new Error(`SHA256SUMS for ${version} does not list install.sh.`);

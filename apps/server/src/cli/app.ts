@@ -24,6 +24,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Argument, Command } from "effect/cli";
 
+import { currentCliName } from "./cliName.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
 import { baseDirFlag } from "./config.ts";
 
@@ -36,7 +37,7 @@ export class DesktopAppSshUnsupportedError extends Schema.TaggedError<DesktopApp
   {},
 ) {
   override get message(): string {
-    return "`specweave-studio app` only controls a desktop app on the same machine. It cannot run over SSH.";
+    return `\`${currentCliName()} app\` only controls a desktop app on the same machine. It cannot run over SSH.`;
   }
 }
 
@@ -45,7 +46,7 @@ export class DesktopAppPlatformUnsupportedError extends Schema.TaggedError<Deskt
   { platform: Schema.String },
 ) {
   override get message(): string {
-    return `\`specweave-studio app\` is not supported on ${this.platform}.`;
+    return `\`${currentCliName()} app\` is not supported on ${this.platform}.`;
   }
 }
 
@@ -59,7 +60,7 @@ export class DesktopAppUnreachableError extends Schema.TaggedError<DesktopAppUnr
   },
 ) {
   override get message(): string {
-    return "Could not reach the SpecWithCode desktop app. Start or update the desktop app on this machine, then run `specweave-studio app` again. A running SpecWithCode server is not enough.";
+    return `Could not reach the Persi desktop app. Start or update the desktop app on this machine, then run \`${currentCliName()} app\` again. A running Persi server is not enough.`;
   }
 }
 
@@ -73,7 +74,7 @@ export class DesktopAppRequestFailedError extends Schema.TaggedError<DesktopAppR
   },
 ) {
   override get message(): string {
-    return `SpecWithCode could not open ${this.workspaceRoot} (${this.code}).`;
+    return `Persi could not open ${this.workspaceRoot} (${this.code}).`;
   }
 }
 
@@ -248,7 +249,7 @@ const runAppCommand = Effect.fn("cli.app")(function* (flags: {
     });
   }
 
-  yield* Console.log(`Opened ${workspaceRoot} in SpecWithCode.`);
+  yield* Console.log(`Opened ${workspaceRoot} in Persi.`);
 });
 
 export const appCommand = Command.make("app", {
@@ -258,6 +259,6 @@ export const appCommand = Command.make("app", {
     Argument.optional,
   ),
 }).pipe(
-  Command.withDescription("Open a project in the running SpecWithCode desktop app."),
+  Command.withDescription("Open a project in the running Persi desktop app."),
   Command.withHandler(runAppCommand),
 );

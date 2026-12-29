@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.specwithcode.android.ui.chat.readable
 import com.specwithcode.sync.AppEngine
 import com.specwithcode.sync.ModelChoice
+import com.specwithcode.sync.ProjectIcon
 import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.ProjectSettingsDraft
 import com.specwithcode.sync.SyncError
@@ -61,7 +62,11 @@ class ProjectSettingsViewModel(private val engine: AppEngine, val project: Proje
         state.update { ui -> ui.draft?.let { ui.copy(draft = change(it)) } ?: ui }
     }
 
-    fun pickCoordinator(choice: ModelChoice) = edit { it.copy(pickedCoordinator = choice.takeIf { pick -> pick != it.savedCoordinator }) }
+    /** A new icon, saved with the rest; picking the icon the project already has ([listed]) changes nothing. */
+    fun pickIcon(icon: ProjectIcon, listed: ProjectIcon?) = edit { it.copy(icon = icon.takeIf { picked -> picked != listed }) }
+
+    /** Stages another model with its own options; picking the saved one again clears the pick. */
+    fun pickCoordinator(choice: ModelChoice) = edit { it.pickCoordinatorModel(choice) }
 
     fun dismissError() = state.update { it.copy(saveError = null) }
 

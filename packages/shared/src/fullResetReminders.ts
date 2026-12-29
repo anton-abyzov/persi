@@ -111,7 +111,7 @@ export function fullResetHint(
     return `Weekly starts over ${date}, before this reset expires, so keep it unless you run out first.`;
   }
   if (weekly.usedPercent < FULL_RESET_USE_IT_MIN_USED_PERCENT) {
-    return `Weekly is only ${weekly.usedPercent}% used, so using it now gives back little.`;
+    return `Weekly is only ${weekly.usedPercent}% used, so using it now gives back little. Keep it unless you run low before it expires.`;
   }
   if (weekly.resetsAt === null) {
     return `Weekly is ${weekly.usedPercent}% used. Using the reset before it expires refills the limit now.`;
@@ -119,6 +119,12 @@ export function fullResetHint(
   const { date } = dateTime(weekly.resetsAt, timeZone);
   return `Weekly is ${weekly.usedPercent}% used and starts over ${date}, after this reset expires. Using it before then refills the limit now.`;
 }
+
+/** Whether the hint for this reading says to keep the reset rather than use it now. */
+const saysKeep = (weekly: FullResetWeekly | null, expiresAt: number) =>
+  weekly !== null &&
+  ((weekly.resetsAt !== null && weekly.resetsAt <= expiresAt) ||
+    weekly.usedPercent < FULL_RESET_USE_IT_MIN_USED_PERCENT);
 
 export interface FullResetReminderText {
   readonly title: string;
@@ -133,11 +139,13 @@ export function fullResetReminderText(
 ): FullResetReminderText {
   const { date, time } = dateTime(reminder.expiresAt, options?.timeZone);
   const when = reminder.stage === "24h" ? "in 1 day" : "in 2 days";
-  const where = options?.label ? `${options.label}: ` : "";
+  const lead = options?.label ? `${options.label}: it` : "It";
   const hint = fullResetHint(weekly, reminder.expiresAt, options?.timeZone);
+  // A reminder that just said to keep the reset names the page without telling the owner to use it.
+  const action = saysKeep(weekly, reminder.expiresAt) ? "You can use it" : "Use it";
   return {
     title: `A full reset expires ${when}`,
-    body: `${where}it expires ${date} at ${time}.${hint ? ` ${hint}` : ""} Use it on the Usage page.`,
+    body: `${lead} expires ${date} at ${time}.${hint ? ` ${hint}` : ""} ${action} on the Usage page.`,
   };
 }
 

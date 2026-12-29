@@ -14,20 +14,63 @@ import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/st
 import * as Schema from "effect/Schema";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { readOriginSnapshot } from "../components/chat/useArtifactShelfState";
+import {
+  artifactShelfStorageKey,
+  readOriginSnapshot,
+  SNAPSHOT_INDEX_KEY,
+} from "../components/chat/useArtifactShelfState";
 import { useLocalStorage } from "../hooks/useLocalStorage";
+import { useStructuralValue } from "../hooks/useStructuralValue";
 import { useEnvironmentQuery } from "../state/query";
 import {
   collectProjectArtifacts,
+  splitProjectArtifacts,
   type ProjectArtifact,
   type ProjectArtifactThread,
   type ProjectThreadArtifacts,
 } from "./projectArtifacts";
 import { projectWorkspace } from "./projectWorkspace";
+import { sameInOrder } from "./threadRows";
 import { useProjectArtifactApps } from "./useInstalledArtifactApps";
 
 /** Prefix of the per-thread artifact list snapshots `readOriginSnapshot` reads. */
 const THREAD_SNAPSHOT_PREFIX = "studio:artifact-shelf:v2:";
+
+/** Every field of a thread its artifacts are listed by: a run or a status moves none of them. */
+const sameArtifactThreads = (
+  kept: readonly EnvironmentThreadShell[],
+  next: readonly EnvironmentThreadShell[],
+) =>
+  sameInOrder(
+    kept,
+    next,
+    (thread, other) =>
+      thread.id === other.id &&
+      thread.environmentId === other.environmentId &&
+      thread.title === other.title &&
+      thread.worktreePath === other.worktreePath &&
+      thread.deletedAt === other.deletedAt,
+  );
+
+/**
+ * Collect the few localStorage keys that actually hold a per-thread artifact snapshot.
+ * `_version` says when to read again: the React Compiler keeps a dependency only when it is used.
+ */
+function listStoredArtifactShelfKeys(_version: number): ReadonlySet<string> {
+  const keys = new Set<string>();
+  try {
+    const storage = window.localStorage;
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key && key.startsWith(THREAD_SNAPSHOT_PREFIX) && key !== SNAPSHOT_INDEX_KEY) {
+        keys.add(key);
+      }
+    }
+  } catch {
+    /* storage unavailable */
+  }
+  return keys;
+}
 
 /**
  * Bumps when a thread's artifact list snapshot is written, here or in another
@@ -78,8 +121,46 @@ export function useProjectArtifactPins(environmentId: EnvironmentId, projectId: 
   return { pinned, setPinned };
 }
 
+/** The stored list of each thread in `threadKey`, read again for every `_version`. */
+function readThreadArtifacts(threadKey: string, _version: number): ProjectThreadArtifacts[] {
+  if (threadKey === "") return [];
+  const result: ProjectThreadArtifacts[] = [];
+  for (const line of threadKey.split("\u0001")) {
+    const [threadEnvironment, threadId, title, root] = line.split("\u0000") as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    const thread = {
+      environmentId: threadEnvironment,
+      threadId,
+      title: title || "Untitled thread",
+      root: root || null,
+    } as ProjectArtifactThread;
+    const entries = readOriginSnapshot(thread);
+    if (entries.length > 0) result.push({ thread, entries });
+  }
+  return result;
+}
+
+function toProjectArtifactThread(thread: EnvironmentThreadShell): ProjectArtifactThread {
+  return {
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+    title: thread.title || "Untitled thread",
+    root: thread.worktreePath,
+  };
+}
+
 export interface ProjectArtifacts {
+  /** This project's: what every count, the shelf and the tab list by default. */
   readonly artifacts: ReadonlyArray<ProjectArtifact>;
+  /**
+   * Files in the project's folder that only other projects' threads worked on.
+   * Pinning one moves it to `artifacts`.
+   */
+  readonly others: ReadonlyArray<ProjectArtifact>;
   readonly library: ProjectLibrarySnapshot | null;
   readonly loaded: boolean;
   /** Why the project's files could not be read, when they could not. */
@@ -97,80 +178,109 @@ export function useProjectArtifacts(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly designs: ReadonlyArray<DesignSummary>;
 }): ProjectArtifacts {
-  const { environmentId, projectId, workspaceRoot, threads, designs } = input;
+  const { environmentId, projectId, workspaceRoot, designs } = input;
+  const threads = useStructuralValue(input.threads, sameArtifactThreads);
   const query = useEnvironmentQuery(
     input.enabled ? projectWorkspace.library({ environmentId, input: { projectId } }) : null,
   );
   const library = query.data ?? null;
   const { pinned, setPinned } = useProjectArtifactPins(environmentId, projectId);
 
-  // Thread shells change on every live update; their snapshots only when the
-  // set of threads or their titles do.
-  const threadKey = threads
-    .filter((thread) => thread.deletedAt === null)
-    .map(
-      (thread) =>
-        `${thread.environmentId}\u0000${thread.id}\u0000${thread.title}\u0000${thread.worktreePath ?? ""}`,
-    )
-    .join("\u0001");
   const snapshotVersion = useThreadSnapshotVersion();
-  const threadArtifacts = useMemo(() => {
-    // Read again whenever a snapshot is written.
-    void snapshotVersion;
-    const result: ProjectThreadArtifacts[] = [];
-    for (const line of threadKey === "" ? [] : threadKey.split("\u0001")) {
-      const [threadEnvironment, threadId, title, root] = line.split("\u0000") as [
-        string,
-        string,
-        string,
-        string,
-      ];
-      const thread = {
-        environmentId: threadEnvironment,
-        threadId,
-        title: title || "Untitled thread",
-        root: root || null,
-      } as ProjectArtifactThread;
-      const entries = readOriginSnapshot(thread);
-      if (entries.length > 0) result.push({ thread, entries });
-    }
-    return result;
-  }, [threadKey, snapshotVersion]);
+  const storedShelfKeys = useMemo(
+    () => listStoredArtifactShelfKeys(snapshotVersion),
+    [snapshotVersion],
+  );
 
-  const threadsById = useMemo(() => {
-    const map = new Map<string, ProjectArtifactThread>();
+  // Only threads with a persisted shelf snapshot on this device contribute entries,
+  // so avoid serializing thousands of historical threads on every live shell tick.
+  const threadKey =
+    storedShelfKeys.size === 0
+      ? ""
+      : (() => {
+          const matched: string[] = [];
+          for (const thread of threads) {
+            if (thread.deletedAt !== null) continue;
+            if (
+              !storedShelfKeys.has(
+                artifactShelfStorageKey({
+                  environmentId: thread.environmentId,
+                  threadId: thread.id,
+                }),
+              )
+            ) {
+              continue;
+            }
+            matched.push(
+              `${thread.environmentId}\u0000${thread.id}\u0000${thread.title}\u0000${thread.worktreePath ?? ""}`,
+            );
+          }
+          return matched.join("\u0001");
+        })();
+  const threadArtifacts = useMemo(
+    () => readThreadArtifacts(threadKey, snapshotVersion),
+    [threadKey, snapshotVersion],
+  );
+
+  const rawThreadsById = useMemo(() => {
+    const map = new Map<string, EnvironmentThreadShell>();
     for (const thread of threads) {
-      map.set(thread.id, {
-        environmentId: thread.environmentId,
-        threadId: thread.id,
-        title: thread.title || "Untitled thread",
-        root: thread.worktreePath,
-      });
+      map.set(thread.id, thread);
     }
     return map;
   }, [threads]);
 
-  const apps = useProjectArtifactApps(threads);
+  // A report names a thread on the Library's own machine; a deleted shell or a
+  // same-id thread elsewhere must not stand in for it.
+  const rawReportThreadsById = useMemo(() => {
+    const map = new Map<string, EnvironmentThreadShell>();
+    for (const thread of threads) {
+      if (thread.environmentId !== environmentId || thread.deletedAt !== null) continue;
+      map.set(thread.id, thread);
+    }
+    return map;
+  }, [threads, environmentId]);
+
+  const apps = useProjectArtifactApps(threads, { environmentId, projectId });
   const artifactRoot = library?.workspaceRoot ?? workspaceRoot;
-  const artifacts = useMemo(
+  const { artifacts, others } = useMemo(
     () =>
       // A project with no folder, and no library folder from its machine, lists nothing yet.
       artifactRoot === null
-        ? []
-        : collectProjectArtifacts({
-            workspaceRoot: artifactRoot,
-            library,
-            designs,
-            threadArtifacts,
-            threadOf: (threadId) => threadsById.get(threadId) ?? null,
-            pinned,
-            apps,
-          }),
-    [library, artifactRoot, designs, threadArtifacts, threadsById, pinned, apps],
+        ? { artifacts: [], others: [] }
+        : splitProjectArtifacts(
+            collectProjectArtifacts({
+              workspaceRoot: artifactRoot,
+              library,
+              designs,
+              threadArtifacts,
+              threadOf: (threadId) => {
+                const thread = rawThreadsById.get(threadId);
+                return thread ? toProjectArtifactThread(thread) : null;
+              },
+              reportThreadOf: (threadId) => {
+                const thread = rawReportThreadsById.get(threadId);
+                return thread ? toProjectArtifactThread(thread) : null;
+              },
+              pinned,
+              apps,
+            }),
+          ),
+    [
+      library,
+      artifactRoot,
+      designs,
+      threadArtifacts,
+      rawThreadsById,
+      rawReportThreadsById,
+      pinned,
+      apps,
+    ],
   );
 
   return {
     artifacts,
+    others,
     library,
     // Disconnected, there is nothing to wait for: show what this device has.
     loaded: !input.enabled || library !== null || query.error !== null || !query.isPending,

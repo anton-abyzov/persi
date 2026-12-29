@@ -2,10 +2,13 @@ import { useMemo } from "react";
 import * as DateTime from "effect/DateTime";
 import { MessageId, ThreadId } from "@specweave-studio/contracts";
 import { scopeThreadRef } from "@specweave-studio/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
+import type {
+  EnvironmentThread,
+  EnvironmentThreadShell,
+} from "@specweave-studio/client-runtime/state/shell";
 import { InlineButton } from "../ui/button";
 import { useStructuralValue } from "../../hooks/useStructuralValue";
-import { useThreadHistory, useThreadProjection, useThreadShell } from "../../state/entities";
+import { useThreadHistory, useThreadPart, useThreadShell } from "../../state/entities";
 import {
   relayedReplyNotes,
   routedRepliesForThread,
@@ -15,6 +18,20 @@ import {
 import type { ChatMessage, RoutedMessageNote } from "../../types";
 
 const EMPTY: readonly ChatMessage[] = [];
+const messagesOf = (thread: EnvironmentThread | null) => thread?.projection.messages;
+type ThreadMessages = ReturnType<typeof messagesOf>;
+
+/** The same finished messages. No note depends on text an agent is still writing. */
+function sameFinishedMessages(kept: ThreadMessages, next: ThreadMessages): boolean {
+  if (kept === undefined || next === undefined) return kept === next;
+  return (
+    kept.length === next.length &&
+    kept.every((message, index) => {
+      const other = next[index]!;
+      return message === other || (message.id === other.id && message.streaming && other.streaming);
+    })
+  );
+}
 
 /** Same notes in the same order: what the worker's timeline shows for them. */
 export function sameRoutedMessages(
@@ -58,8 +75,8 @@ export function useRoutedThreadMessages(
     () => scopeThreadRef(thread.environmentId, thread.id),
     [thread.environmentId, thread.id],
   );
-  const coordinatorMessages = useThreadProjection(coordinatorRef)?.projection.messages;
-  const threadMessages = useThreadProjection(threadRef)?.projection.messages;
+  const coordinatorMessages = useThreadPart(coordinatorRef, messagesOf, sameFinishedMessages);
+  const threadMessages = useThreadPart(threadRef, messagesOf, sameFinishedMessages);
   const threadHistoryPartial = useThreadHistory(threadRef).hasMoreHistory;
   const routed = useMemo(() => {
     if (!coordinatorId || !coordinatorMessages) return EMPTY;

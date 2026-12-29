@@ -24,7 +24,10 @@ import {
   environmentThemeFileHasColors,
 } from "@specweave-studio/contracts";
 import { fromJsonStringPretty, fromLenientJson } from "@specweave-studio/shared/schemaJson";
-import { BUILT_IN_THEME_IDS, UNPUBLISHABLE_THEME_IDS } from "@specweave-studio/shared/themePalettes";
+import {
+  BUILT_IN_THEME_IDS,
+  UNPUBLISHABLE_THEME_IDS,
+} from "@specweave-studio/shared/themePalettes";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -35,6 +38,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
 
+import { currentCliName } from "./cliName.ts";
 import { writeFileStringAtomically } from "../atomicWrite.ts";
 import * as ServerConfig from "../config.ts";
 import {
@@ -107,7 +111,7 @@ export class ThemeFileInvalidError extends Schema.TaggedError<ThemeFileInvalidEr
   { filePath: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `${this.filePath} is not a valid theme file. Use a theme exported from SpecWithCode, or a seeded file with name, appearance, canvas, and accent.`;
+    return `${this.filePath} is not a valid theme file. Use a theme exported from Persi, or a seeded file with name, appearance, canvas, and accent.`;
   }
 }
 
@@ -174,7 +178,7 @@ export class ThemeTargetMissingError extends Schema.TaggedError<ThemeTargetMissi
   {},
 ) {
   override get message(): string {
-    return "Provide a theme id or file, or run `specweave-studio theme clear` to remove the theme.";
+    return `Provide a theme id or file, or run \`${currentCliName()} theme clear\` to remove the theme.`;
   }
 }
 

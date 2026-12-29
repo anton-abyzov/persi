@@ -1,4 +1,7 @@
 import * as ConnectDeviceTrust from "../fleet/ConnectDeviceTrust.ts";
+import { GUEST_SECRET_REFUSAL } from "../fleet/guestAccess.ts";
+import * as Context from "effect/Context";
+import { VoiceOnlyCaller } from "./voiceOnlyCaller.ts";
 import {
   DOCUMENT_SESSION_RPC_METHODS,
   CLIENT_GUARDED_RPC_SCOPES,
@@ -28,9 +31,16 @@ import {
   AuthTerminalOperateScope,
   ORCHESTRATION_V2_WS_METHODS,
   AuthTerminalReadScope,
+  AuthVoiceConverseScope,
   type AuthEnvironmentScope,
   EnvironmentAuthorizationError,
+  GITHUB_CREDENTIAL_RPC_METHODS,
+  CLOUD_ENVIRONMENT_RPC_METHODS,
+  LOOSE_FILE_REFUSAL,
+  rpcAllowedByVoiceScope,
   RpcScopeAuthorization,
+  VOICE_RPC_METHODS,
+  VOICE_RPC_SCOPES,
   WS_METHODS,
   WsRpcGroup,
 } from "@specweave-studio/contracts";
@@ -48,6 +58,8 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
  */
 export const RPC_REQUIRED_SCOPES = {
   ...CLIENT_GUARDED_RPC_SCOPES,
+  // Voice for Persi (1690); a voice:converse session is allowed its five calls separately.
+  ...VOICE_RPC_SCOPES,
   // Hosting computer use answers agents' desktop actions on this machine.
   [WS_METHODS.computerUseHost]: AuthTerminalOperateScope,
   [WS_METHODS.computerUseRespond]: AuthTerminalOperateScope,
@@ -59,6 +71,7 @@ export const RPC_REQUIRED_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.searchThreads]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: AuthOrchestrationReadScope,
+  [ORCHESTRATION_V2_WS_METHODS.getThreadShell]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.launchThread]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.startAdversarialReview]: AuthOrchestrationOperateScope,
@@ -111,12 +124,17 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.projectsKnowledgeReindex]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsThreadReportsRead]: AuthFilesystemReadScope,
   [WS_METHODS.projectsThreadIncrementProgressRead]: AuthFilesystemReadScope,
+  // The same permission as reading the threads themselves (1781 AC-04).
+  [WS_METHODS.projectsThreadSkillUsesRead]: AuthOrchestrationReadScope,
+  // Skill evals (1928): cases come from the skill folder or app data.
+  [WS_METHODS.projectsSkillEvalsRead]: AuthFilesystemReadScope,
   [WS_METHODS.projectsIncrementsList]: AuthFilesystemReadScope,
   [WS_METHODS.projectsBoard]: AuthFilesystemReadScope,
   [WS_METHODS.projectsBoardIncrement]: AuthFilesystemReadScope,
   [WS_METHODS.projectsBoardMove]: AuthFilesystemWriteScope,
   [WS_METHODS.projectsThreadIncrementLink]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCoordinatorMessages]: AuthOrchestrationReadScope,
+  [WS_METHODS.projectsAssistantReachPropose]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsThreadReportSave]: AuthFilesystemWriteScope,
   [WS_METHODS.projectsMemoryWrite]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsMemoryDelete]: AuthOrchestrationOperateScope,
@@ -150,6 +168,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverGetSettings]: AuthOrchestrationReadScope,
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
   [WS_METHODS.serverSearchAcpRegistry]: AuthOrchestrationReadScope,
+  // It sends the typed key to the vendor, so only a device that may add providers can ask.
+  [WS_METHODS.serverListOpenModels]: AuthProvidersManageScope,
   [WS_METHODS.serverPrepareAcpRegistryAgent]: AuthProvidersManageScope,
   [WS_METHODS.serverUninstallAcpRegistryManagedBinary]: AuthProvidersManageScope,
   [WS_METHODS.serverAcceptAcpRegistryUrlAuth]: AuthProvidersManageScope,
@@ -171,15 +191,22 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.modsSpecweave]: AuthOrchestrationReadScope,
   [WS_METHODS.modsUsage]: AuthOrchestrationReadScope,
   [WS_METHODS.modsGit]: AuthOrchestrationReadScope,
+  // A mod's files, for reviewing one before approval; approved sources already reach every reader.
+  [WS_METHODS.modsRead]: AuthOrchestrationReadScope,
+  [WS_METHODS.modsSubscribeChanges]: AuthOrchestrationReadScope,
+  [WS_METHODS.projectsInstructionFileRead]: AuthFilesystemReadScope,
   [WS_METHODS.composerDraftsGet]: AuthOrchestrationReadScope,
   // Refresh reads public status feeds and this host's checks; it changes nothing.
   [WS_METHODS.statusPageSnapshot]: AuthOrchestrationReadScope,
   [WS_METHODS.statusPageRefresh]: AuthOrchestrationReadScope,
   // Spends the user's own ElevenLabs credit, so only a caller that can operate may ask.
   [WS_METHODS.voiceSynthesize]: AuthOrchestrationOperateScope,
+  [WS_METHODS.voiceTranscribe]: AuthOrchestrationOperateScope,
   // Status carries no token, only the paired person's display name.
   [WS_METHODS.telegramChannelStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.googleAccountStatus]: AuthOrchestrationReadScope,
+  // Carries no token: the workspace and user names, scopes and project access.
+  [WS_METHODS.slackStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetProcessDiagnostics]: AuthDiagnosticsReadScope,
   // Load-balancing new threads reads host load; that is part of operating
   // threads, not of inspecting diagnostics.
@@ -215,6 +242,11 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.personalDataStatus]: AuthSettingsWriteScope,
   [WS_METHODS.personalDataSetAccess]: AuthSettingsWriteScope,
   [WS_METHODS.personalLinkPreview]: AuthSettingsWriteScope,
+  // Writing style (1903): guides and examples derived from the owner's mail and Slack.
+  [WS_METHODS.writingStyleStatus]: AuthSettingsWriteScope,
+  [WS_METHODS.writingStyleLearn]: AuthSettingsWriteScope,
+  [WS_METHODS.writingStyleUpdate]: AuthSettingsWriteScope,
+  [WS_METHODS.writingStyleDelete]: AuthSettingsWriteScope,
   [WS_METHODS.personalLinkLeave]: AuthSettingsWriteScope,
   [WS_METHODS.personalLinkSetRoutineOwner]: AuthSettingsWriteScope,
   [WS_METHODS.serverCleanOldAppVersions]: AuthSettingsWriteScope,
@@ -222,6 +254,9 @@ export const RPC_REQUIRED_SCOPES = {
   // the run removes folders. Both are this machine's storage settings.
   [WS_METHODS.serverGetStorageCleanupPlan]: AuthSettingsWriteScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
+  // Reclaim names the same folders and runs the same removals.
+  [WS_METHODS.serverGetStorageReclaim]: AuthSettingsWriteScope,
+  [WS_METHODS.serverRunStorageReclaim]: AuthSettingsWriteScope,
   // Delivery logs hold request bodies, so they need the same scope as the URL.
   [WS_METHODS.scheduledTasksListWebhookDeliveries]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksGetWebhookDelivery]: AuthOrchestrationOperateScope,
@@ -252,11 +287,20 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.pullRequestsLabelCandidates]: AuthOrchestrationReadScope,
   [WS_METHODS.sourceControlLookupRepository]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeProjectClones]: AuthOrchestrationReadScope,
+  [WS_METHODS.subscribeSkillEvalRuns]: AuthOrchestrationReadScope,
   [WS_METHODS.projectsListEntries]: AuthFilesystemReadScope,
   [WS_METHODS.projectsReadFile]: AuthFilesystemReadScope,
   [WS_METHODS.projectsSearchContents]: AuthFilesystemReadScope,
   [WS_METHODS.projectsSearchEntries]: AuthFilesystemReadScope,
   [WS_METHODS.projectsWriteFile]: AuthFilesystemWriteScope,
+  // Says which project folder holds a path; it reads no file.
+  [WS_METHODS.projectsResolvePath]: AuthFilesystemReadScope,
+  // Says only that a file this connection already read has changed.
+  [WS_METHODS.projectsWatchFile]: AuthFilesystemReadScope,
+  // A board outside every project, by its one-file grant (1728 D-03): reading it is part of
+  // editing it, so both ask for write; the desktop app's own session is checked as well.
+  [WS_METHODS.projectsReadLooseFile]: AuthFilesystemWriteScope,
+  [WS_METHODS.projectsWriteLooseFile]: AuthFilesystemWriteScope,
   [WS_METHODS.projectsEnsureScratch]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateNew]: AuthOrchestrationOperateScope,
   [WS_METHODS.shellOpenInEditor]: AuthOrchestrationOperateScope,
@@ -273,6 +317,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.subscribeWorktreeSetup]: AuthOrchestrationReadScope,
   [WS_METHODS.worktreeSetupCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.subscribeResourceTelemetry]: AuthDiagnosticsReadScope,
+  [WS_METHODS.serverSubscribeMachineResources]: AuthDiagnosticsReadScope,
   [WS_METHODS.vcsRefreshStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.gitResolvePullRequest]: AuthOrchestrationReadScope,
   [WS_METHODS.vcsListRefs]: AuthOrchestrationReadScope,
@@ -393,9 +438,10 @@ const requiredScopesForRpcCall = (
  * The owner's personal data and the accounts behind it: which machines may
  * read mail, calendar and files here, linking the personal assistant across
  * the owner's machines (1448), the Google accounts and each project's
- * use of them, and the Telegram chat that reaches the assistant. Another
- * machine's key could otherwise allow itself, switch a project's Google use
- * on, read the account addresses or re-point the chat.
+ * use of them, the Telegram chat that reaches the assistant, and the Slack
+ * workspace (1769). Another machine's key could otherwise allow itself,
+ * switch a project's Google or Slack use on, read the account addresses or
+ * re-point the chat.
  */
 export const PERSONAL_DATA_RPC_METHODS: ReadonlyArray<string> = [
   WS_METHODS.personalDataStatus,
@@ -403,9 +449,12 @@ export const PERSONAL_DATA_RPC_METHODS: ReadonlyArray<string> = [
   WS_METHODS.personalLinkPreview,
   WS_METHODS.personalLinkLeave,
   WS_METHODS.personalLinkSetRoutineOwner,
-  // The switch that lets this machine join the account's Percy, and its undo.
+  // The switch that lets this machine join the account's Persi, and its undo.
   WS_METHODS.personalLinkSetShared,
   WS_METHODS.personalLinkShareStatus,
+  WS_METHODS.personalLinkPreviewContinuation,
+  WS_METHODS.personalLinkPrepareContinuation,
+  WS_METHODS.personalLinkSendContinuation,
   WS_METHODS.personalLinkUndo,
   WS_METHODS.googleAccountStatus,
   WS_METHODS.googleAccountConfigureClient,
@@ -419,6 +468,18 @@ export const PERSONAL_DATA_RPC_METHODS: ReadonlyArray<string> = [
   WS_METHODS.telegramChannelConfigure,
   WS_METHODS.telegramChannelUnpair,
   WS_METHODS.telegramChannelRemove,
+  WS_METHODS.slackStatus,
+  WS_METHODS.slackConfigureClient,
+  WS_METHODS.slackStartSignIn,
+  WS_METHODS.slackCompleteSignIn,
+  WS_METHODS.slackSetProjectAccess,
+  WS_METHODS.slackDisconnect,
+  WS_METHODS.slackRemove,
+  // The writing style learned from the owner's mail and Slack (1903).
+  WS_METHODS.writingStyleStatus,
+  WS_METHODS.writingStyleLearn,
+  WS_METHODS.writingStyleUpdate,
+  WS_METHODS.writingStyleDelete,
 ];
 
 /**
@@ -434,8 +495,10 @@ export const TEAM_USAGE_OWNER_RPC_METHODS: ReadonlyArray<string> = [
 
 /**
  * The sign-in view (1488): a person types a password into a Chrome tab here
- * from another device. Another machine's key that reached this socket never
- * opens, watches or types into it; the owner's own windows over Connect do.
+ * from another device. Only a person's session (`isPersonHere`: this machine's
+ * own app, or an approved device) opens, watches or types into it. An agent, a
+ * worker grant, another machine's key, the command line and a window paired
+ * with a one-time code are refused, whatever scopes they hold.
  */
 export const SIGN_IN_VIEW_RPC_METHODS: ReadonlyArray<string> = [
   WS_METHODS.browserSignInStart,
@@ -444,7 +507,50 @@ export const SIGN_IN_VIEW_RPC_METHODS: ReadonlyArray<string> = [
   WS_METHODS.browserSignInEnd,
 ];
 
+/**
+ * Voice for Persi (1690): talking to this machine's Persi and its voice key
+ * and limits. Another machine's coordinator key never speaks for the owner
+ * here, and never spends the owner's OpenAI key.
+ */
+const VOICE_OWNER_RPC_METHODS: ReadonlyArray<string> = [
+  VOICE_RPC_METHODS.ask,
+  VOICE_RPC_METHODS.liveStart,
+  VOICE_RPC_METHODS.liveStream,
+  VOICE_RPC_METHODS.liveSend,
+  VOICE_RPC_METHODS.setLiveKey,
+  VOICE_RPC_METHODS.clearLiveKey,
+  VOICE_RPC_METHODS.updatePreferences,
+];
+
+/** The snapshot calls that change something; reads stay open to any reader of this machine. */
+const ARTIFACT_SNAPSHOT_PERSON_RPC_METHODS: ReadonlyArray<string> = [
+  WS_METHODS.artifactSnapshotsOpen,
+  WS_METHODS.artifactSnapshotsCreate,
+  WS_METHODS.artifactSnapshotsDelete,
+  WS_METHODS.artifactSnapshotsCopyToProject,
+];
+
+/**
+ * The share bundle calls only a person makes (1930 AC-18): a preview reads the picked
+ * files, a freeze keeps a copy of them, a delete removes one. The list and one
+ * bundle's record stay open to any reader of this machine. Open is conditional:
+ * BundleRpc checks the stored origin before allowing a received page to run scripts.
+ */
+const SHARE_BUNDLE_PERSON_RPC_METHODS: ReadonlyArray<string> = [
+  WS_METHODS.shareBundlesPreview,
+  WS_METHODS.shareBundlesFreeze,
+  WS_METHODS.shareBundlesExportZip,
+  WS_METHODS.shareBundlesImportZip,
+  WS_METHODS.shareBundlesReceiveLink,
+  WS_METHODS.shareBundlesAddToProject,
+  WS_METHODS.shareBundlesGrant,
+  WS_METHODS.shareBundlesRevoke,
+  WS_METHODS.shareBundlesMoveGrant,
+  WS_METHODS.shareBundlesDelete,
+];
+
 const OWNER_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
+  WS_METHODS.clearCopilotSignInFailure,
   WS_METHODS.awayDecideAccess,
   // Away moves this machine's threads, routines and coordinator to another
   // machine, asks that machine for access, or changes when that happens: the
@@ -461,33 +567,123 @@ const OWNER_ONLY_RPC_METHODS: ReadonlySet<string> = new Set([
   // The kept messages between this project's coordinators and every linked machine are
   // for the owner's window; a peer's key reads its own copy on its own machine.
   WS_METHODS.projectsCoordinatorMessages,
+  // Raises the assistant's all-projects card: the owner's button, never another
+  // machine's key (the card's answer is already person-only).
+  WS_METHODS.projectsAssistantReachPropose,
   // Approving a mod lets its code run in every window of this machine: a person's
   // call, never another machine's key that learned the mod's name and hash.
   WS_METHODS.modsApprove,
+  // A link writes a pending mod into this machine's mods folder: for the person who
+  // opened it, never another machine's key. The handler checks for a person again.
+  WS_METHODS.modsInstallFromLink,
+  // Stops or pauses a thread's work from the machine leaderboard (1904): a person's
+  // call, never another machine's key that reached this socket.
+  WS_METHODS.serverRunMachineResourceAction,
+  // A snapshot is made, removed or written into a project only by a person here (1747 AC-03);
+  // the handlers also check that this connection is a person.
+  ...ARTIFACT_SNAPSHOT_PERSON_RPC_METHODS,
+  // The handlers check again that this connection is a person.
+  ...SHARE_BUNDLE_PERSON_RPC_METHODS,
   ...SIGN_IN_VIEW_RPC_METHODS,
   ...PERSONAL_DATA_RPC_METHODS,
   ...TEAM_USAGE_OWNER_RPC_METHODS,
+  ...VOICE_OWNER_RPC_METHODS,
 ]);
 
-const ownerOnlyRpcMessage = (method: string) =>
-  method === WS_METHODS.awayDecideAccess
-    ? "Only this machine's owner can approve access here."
-    : method === WS_METHODS.machineHandoffCopySealedSecrets
-      ? "Only a person running the copy can send this machine's secret files."
-      : method === WS_METHODS.projectsCoordinatorMessages
-        ? "Only this machine's owner can read the messages between its coordinators."
-        : method === WS_METHODS.modsApprove
-          ? "Only a person using this machine can approve a mod."
-          : SIGN_IN_VIEW_RPC_METHODS.includes(method)
-            ? "Only this machine's owner can open or drive a sign-in view here."
-            : TEAM_USAGE_OWNER_RPC_METHODS.includes(method)
-              ? "Only a person on this machine can change what it shares with a team."
-              : PERSONAL_DATA_RPC_METHODS.includes(method)
-                ? "Only this machine's owner can see or change personal data access here."
-                : "Only this machine's owner can start, stop or change Away here.";
+const ownerOnlyRpcMessage = (method: string) => {
+  if (
+    method === WS_METHODS.personalLinkPreviewContinuation ||
+    method === WS_METHODS.personalLinkPrepareContinuation ||
+    method === WS_METHODS.personalLinkSendContinuation
+  ) {
+    return "Open both machines through Persi on an approved device. A machine pairing alone cannot copy a personal chat.";
+  }
+  if (SHARE_BUNDLE_PERSON_RPC_METHODS.includes(method)) {
+    return "Only a person using this machine can preview, make, share or delete a bundle.";
+  }
+  if (method === WS_METHODS.modsInstallFromLink) {
+    return "Only a person using this machine can install a mod from a link.";
+  }
+  if (method === WS_METHODS.serverRunMachineResourceAction) {
+    return "Only a person using this machine can close, pause or stop its work from the leaderboard.";
+  }
+  return method === WS_METHODS.clearCopilotSignInFailure
+    ? "Only this machine's owner can retry Copilot sign-in."
+    : method === WS_METHODS.awayDecideAccess
+      ? "Only this machine's owner can approve access here."
+      : method === WS_METHODS.machineHandoffCopySealedSecrets
+        ? "Only a person running the copy can send this machine's secret files."
+        : method === WS_METHODS.projectsCoordinatorMessages
+          ? "Only this machine's owner can read the messages between its coordinators."
+          : method === WS_METHODS.projectsAssistantReachPropose
+            ? "Only this machine's owner can raise the assistant's all-projects card."
+            : method === WS_METHODS.modsApprove
+              ? "Only a person using this machine can approve a mod."
+              : ARTIFACT_SNAPSHOT_PERSON_RPC_METHODS.includes(method)
+                ? "Only a person using this machine can open, make, delete or copy a snapshot."
+                : SIGN_IN_VIEW_RPC_METHODS.includes(method)
+                  ? SIGN_IN_VIEW_REFUSAL
+                  : TEAM_USAGE_OWNER_RPC_METHODS.includes(method)
+                    ? "Only a person on this machine can change what it shares with a team."
+                    : PERSONAL_DATA_RPC_METHODS.includes(method)
+                      ? "Only this machine's owner can see or change personal data access here."
+                      : VOICE_OWNER_RPC_METHODS.includes(method)
+                        ? "Only this machine's owner can talk to its Persi by voice or change its voice settings."
+                        : "Only this machine's owner can start, stop or change Away here.";
+};
+
+export const CanRetryCopilot = Context.Reference<boolean>(
+  "specweave-studio/auth/RpcAuthorization/CanRetryCopilot",
+  { defaultValue: () => false },
+);
 
 export const refusesOwnerOnlyRpc = (method: string, principal: AuthPrincipal | undefined) =>
   principal?.kind === "coordinator" && OWNER_ONLY_RPC_METHODS.has(method);
+
+export const SIGN_IN_VIEW_REFUSAL =
+  "Only a person can open or drive a sign-in view, from this machine's own app or a device approved on it.";
+
+/**
+ * Calls that hand one of the owner's secrets to the caller, or send it where the
+ * caller says. The owner's own machines may make them; a machine marked as someone
+ * else's may not, although a join line gave it the scopes (1296 AC-11, first slice).
+ */
+const OWNER_SECRET_RPC_METHODS: ReadonlySet<string> = new Set([
+  // Sends the saved GitHub token to a machine the caller names.
+  GITHUB_CREDENTIAL_RPC_METHODS.gitHubCredentialCopy,
+  // Opens a page that holds the owner's Google access token.
+  WS_METHODS.googleAccountDrivePicker,
+  // An offer returns the token that pulls the copy's approved secret files.
+  WS_METHODS.machineHandoffCopyOffer,
+  WS_METHODS.machineHandoffCopySecrets,
+  // A saved provider key stays beside the address, command or folder a patch changes.
+  WS_METHODS.serverUpdateSettings,
+  // Its agent keeps the key and is given the address.
+  WS_METHODS.serverSetAcpRegistryProvider,
+  // Allows a machine, itself too, to read pages in the owner's signed-in Chrome.
+  WS_METHODS.browserExtensionPeer,
+  // Return a token: the Chrome relay's, and a routine's webhook address.
+  WS_METHODS.browserExtensionPairing,
+  WS_METHODS.scheduledTasksRotateWebhookToken,
+  // Enrols a host the caller names in the owner's Persi account.
+  CLOUD_ENVIRONMENT_RPC_METHODS.sshRun,
+  // Send an enrolment code to the cloud account whose token is stored, which the caller can set.
+  CLOUD_ENVIRONMENT_RPC_METHODS.setToken,
+  CLOUD_ENVIRONMENT_RPC_METHODS.create,
+  CLOUD_ENVIRONMENT_RPC_METHODS.wake,
+  // Answer with the saved ChatGPT sign-in's ID token, the first inside its sign-in address.
+  WS_METHODS.providerAuthStart,
+  WS_METHODS.chatGptReconnectProfile,
+]);
+
+/** Whether `method` gives away one of the owner's secrets with this input. */
+export const givesOwnerSecret = (method: string, input: unknown): boolean => {
+  if (!OWNER_SECRET_RPC_METHODS.has(method)) return false;
+  if (method !== WS_METHODS.machineHandoffCopySecrets) return true;
+  // An empty list only takes the secret files back.
+  const paths = (input as { readonly paths?: unknown } | undefined)?.paths;
+  return !(Array.isArray(paths) && paths.length === 0);
+};
 
 const DOCUMENT_SESSION_METHODS: ReadonlySet<string> = new Set(
   Object.values(DOCUMENT_SESSION_RPC_METHODS),
@@ -511,6 +707,21 @@ export const refusesRemoteDocumentSession = (
 ) =>
   DOCUMENT_SESSION_METHODS.has(method) &&
   (principal?.kind === "coordinator" || deviceKey !== undefined);
+
+const LOOSE_FILE_METHODS: ReadonlySet<string> = new Set([
+  WS_METHODS.projectsReadLooseFile,
+  WS_METHODS.projectsWriteLooseFile,
+]);
+
+/**
+ * Loose files (1728 D-03) are read and saved only by the desktop app's own
+ * session (`isOwnAppSession`) on a connection that arrived from this machine.
+ * A paired machine, a browser sign-in, the CLI, a bot, a coordinator key and
+ * an MCP client are refused here, whatever grant id they send, with the same
+ * words the grant store answers an unknown id with.
+ */
+export const refusesLooseFileRpc = (method: string, ownAppHere: boolean) =>
+  LOOSE_FILE_METHODS.has(method) && !ownAppHere;
 
 const LOCAL_OWNER_SUBJECTS: ReadonlySet<string> = new Set([
   "desktop-bootstrap",
@@ -553,19 +764,89 @@ export function canResetLocalSudoTickets(session: LocalOwnerSessionCheck): boole
   return isLocalOwnerSession(session) && session.scopes.includes(AuthTerminalOperateScope);
 }
 
+/**
+ * A voice:converse session (1690 AC-02) may make the voice calls and nothing
+ * else. "allow" skips the usual check for those calls; "refuse" stops any
+ * other call from a session that cannot even read this machine, whatever that
+ * call would ask for (an empty settings patch asks for nothing); "check" is
+ * the usual check.
+ */
+const voiceScopeDecision = (
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+  method: string,
+): "allow" | "refuse" | "check" => {
+  if (!scopes.includes(AuthVoiceConverseScope)) return "check";
+  if (rpcAllowedByVoiceScope(method)) return "allow";
+  return scopes.includes(AuthOrchestrationReadScope) ? "check" : "refuse";
+};
+
+export const VOICE_PHONE_NOT_APPROVED_MESSAGE =
+  "This phone is no longer approved on this machine. Unlock it and sign in to Persi again.";
+
+/**
+ * A voice-only call goes on only while this machine approves the phone now
+ * (1690): a removed phone's voice login is refused on its next call, even if
+ * its session row outlived the removal.
+ */
+const voiceOnlyCall = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  deviceKey: string | undefined,
+  deviceTrust: ConnectDeviceTrust.ConnectDeviceTrustShape | undefined,
+) =>
+  Effect.gen(function* () {
+    const trust = deviceTrust ?? (yield* ConnectDeviceTrust.ConnectDeviceTrust);
+    if (deviceKey === undefined || !(yield* trust.isApproved(deviceKey))) {
+      return yield* new EnvironmentAuthorizationError({
+        message: VOICE_PHONE_NOT_APPROVED_MESSAGE,
+        requiredScope: AuthVoiceConverseScope,
+      });
+    }
+    return yield* effect;
+  });
+
 /** Authorizes every RPC on one connection against that connection's session scopes. */
 export const layer = (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   principal?: AuthPrincipal | undefined,
   /** The approved device behind this connection (1327); what its calls mint is bound to it. */
   deviceKey?: string | undefined,
+  /**
+   * This machine's device list, for the voice-only check (1690). The socket
+   * passes the one it was built with; without it the context's is read.
+   */
+  deviceTrust?: ConnectDeviceTrust.ConnectDeviceTrustShape,
+  /**
+   * The desktop app's own session on a connection from this machine
+   * (`isOwnAppSession` and the upgrade's `arrivedFromThisMachine`, 1728).
+   * Absent means no.
+   */
+  ownAppHere?: boolean,
+  transferSession?: { readonly sessionId: string; readonly kind: "owner" | "worker" } | undefined,
+  /** `isPersonHere` for this connection's session (1488), asked on every sign-in view call. Absent means no. */
+  personHere?: Effect.Effect<boolean> | undefined,
+  /**
+   * Whether the machine behind this connection may be given the owner's secrets
+   * (`guestAccess.ts`), asked on each call so a new mark counts at once. Absent
+   * means no for another machine's key; other sessions are never asked.
+   */
+  mayReceiveSecrets: Effect.Effect<boolean> = Effect.succeed(false),
 ) =>
   Layer.succeed(RpcScopeAuthorization)((call, { rpc, payload }) => {
+    const scoped =
+      transferSession && (transferSession.kind === "worker" || ownAppHere === true)
+        ? call.pipe(
+            Effect.provideService(ConnectDeviceTrust.RequestTransferSession, transferSession),
+          )
+        : call;
     const effect =
       deviceKey === undefined
-        ? call
-        : call.pipe(Effect.provideService(ConnectDeviceTrust.RequestDevice, deviceKey));
-    if (refusesOwnerOnlyRpc(rpc._tag, principal)) {
+        ? scoped
+        : scoped.pipe(Effect.provideService(ConnectDeviceTrust.RequestDevice, deviceKey));
+    const canRetry = ownAppHere === true && !principal && deviceKey === undefined;
+    if (
+      refusesOwnerOnlyRpc(rpc._tag, principal) ||
+      (rpc._tag === WS_METHODS.clearCopilotSignInFailure && !canRetry)
+    ) {
       return Effect.fail(
         new EnvironmentAuthorizationError({
           message: ownerOnlyRpcMessage(rpc._tag),
@@ -581,9 +862,56 @@ export const layer = (
         }),
       );
     }
+    if (refusesLooseFileRpc(rpc._tag, ownAppHere === true)) {
+      return Effect.fail(
+        new EnvironmentAuthorizationError({
+          message: LOOSE_FILE_REFUSAL,
+          requiredScope: AuthFilesystemWriteScope,
+        }),
+      );
+    }
+    const voice = voiceScopeDecision(scopes, rpc._tag);
+    if (voice === "allow") {
+      // A voice-only session: its handlers apply the locked-phone switch.
+      return scopes.includes(AuthOrchestrationReadScope)
+        ? effect
+        : voiceOnlyCall(
+            effect.pipe(Effect.provideService(VoiceOnlyCaller, true)),
+            deviceKey,
+            deviceTrust,
+          );
+    }
+    if (voice === "refuse") return Effect.fail(rpcAuthorizationError(AuthOrchestrationReadScope));
     const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
     const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
-    return requiredScope === undefined ? effect : Effect.fail(rpcAuthorizationError(requiredScope));
+    if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
+    if (principal?.kind === "coordinator" && givesOwnerSecret(rpc._tag, payload)) {
+      return Effect.flatMap(mayReceiveSecrets, (allowed) =>
+        allowed
+          ? effect
+          : Effect.fail(
+              new EnvironmentAuthorizationError({
+                message: GUEST_SECRET_REFUSAL,
+                requiredScope: AuthAccessWriteScope,
+              }),
+            ),
+      );
+    }
+    if (SIGN_IN_VIEW_RPC_METHODS.includes(rpc._tag)) {
+      return Effect.flatMap(personHere ?? Effect.succeed(false), (person) =>
+        person
+          ? effect
+          : Effect.fail(
+              new EnvironmentAuthorizationError({
+                message: SIGN_IN_VIEW_REFUSAL,
+                requiredScope: AuthAccessWriteScope,
+              }),
+            ),
+      );
+    }
+    return rpc._tag === WS_METHODS.mcpSignInStatus
+      ? effect.pipe(Effect.provideService(CanRetryCopilot, canRetry))
+      : effect;
   });
 
 /** Retrying can install or restart tools even though ordinary listing is readable. */

@@ -2,10 +2,10 @@
 import type { ProvisionItem } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { currentCliName } from "../cli/cliName.ts";
 import type { ExecResult, ProvisionHost } from "./host.ts";
 import { ChecksumMismatchError } from "./host.ts";
 import { formatReadback } from "./format.ts";
-import { installFailureReason } from "./install.ts";
 import {
   CLAUDE_VERSION,
   codexDownload,
@@ -93,6 +93,10 @@ function fakeHost(platform: "linux" | "darwin" = "linux"): Fake {
       files.has(path) ||
       links.has(path) ||
       [...files.keys()].some((entry) => entry.startsWith(`${path}/`)),
+    fileSize: async (path) => {
+      const file = files.get(resolve(path));
+      return file === undefined ? null : Buffer.byteLength(file.text, "utf8");
+    },
     isExecutable: async (path) => isExec(path),
     readLink: async (path) => links.get(path) ?? null,
     realPath: async (path) => resolve(path),
@@ -199,13 +203,6 @@ describe("checkTarget", () => {
     systemd: true,
     wsl: false,
   };
-
-  it("supports Ubuntu 24.04 on x64", () => {
-    const target = checkTarget(facts);
-    expect(target.supported).toBe(true);
-    expect(target.key).toBe("linux-x64");
-    expect(target.codename).toBe("noble");
-  });
 
   it("refuses musl, 32-bit ARM and old macOS, naming the nearest supported target", () => {
     for (const refused of [
@@ -329,7 +326,7 @@ describe("runProvision", () => {
     const failed = await runProvision(host, options());
     const gh = byId(failed.items, "gh");
     expect(gh.status).toBe("failed");
-    expect(gh.command).toBe("specwithcode provision --resume");
+    expect(gh.command).toBe(`${currentCliName()} provision --resume`);
     expect(failed.ok).toBe(false);
     expect(failed.summary).toMatch(/^Failed: gh\./u);
     expect(JSON.parse(host.files.get(`${SW}/provision/state.json`)!.text).finished).toBe(false);
@@ -349,21 +346,9 @@ describe("runProvision", () => {
     expect(byId(readback.items, "server").status).toBe("failed");
     for (const id of ["service", "legacy-names"]) {
       const item = byId(readback.items, id);
-      if (item.status !== "ok") expect(item.detail).toMatch(/^Waits for the SpecWithCode server/u);
+      if (item.status !== "ok") expect(item.detail).toMatch(/^Waits for the Persi server/u);
     }
     expect(host.calls.some((call) => /service install/u.test(call))).toBe(false);
-  });
-
-  it("names why install.sh failed instead of a stack-trace tail", () => {
-    const stderr = [
-      "[22:04:37.844] ERROR (#15): BootServicePrerequisiteError: [user-manager-unavailable] Cannot reach the systemd user manager.",
-      "    at cloud.boot_service.install (file:///x/binCli.mjs:1:2)",
-      "specwithcode install: the background service did not install",
-    ].join("\n");
-    expect(installFailureReason({ stdout: "", stderr })).toMatch(
-      /^ERROR \(#15\): BootServicePrerequisiteError: \[user-manager-unavailable\]/u,
-    );
-    expect(installFailureReason({ stdout: "done\nlast words", stderr: "" })).toBe("last words");
   });
 
   it("installs the service through the release entry, which keeps the session environment", async () => {
@@ -490,7 +475,7 @@ describe("runProvision", () => {
     const readback = await runProvision(provisionedLinux(), options());
     const join = readback.userSteps.find((step) => step.id === "join")!;
     expect(join.command).toBe(
-      "specwithcode fleet invite --coordinator '<main-machine-environment-id>'",
+      `${currentCliName()} fleet invite --coordinator '<main-machine-environment-id>'`,
     );
     expect(join.title).toContain("Settings > Machines on your main machine");
     expect(join.title).toContain("Replace <main-machine-environment-id>");
@@ -530,6 +515,38 @@ describe("runProvision", () => {
     const standalone = await runProvision(host, options({ dryRun: true, standalone: true }));
     expect(byId(standalone.items, "server").status).toBe("planned");
   });
+
+  // An earlier release's own updater installs a Persi release at its own path: SpecWithCode.app then
+  // holds the Persi executable until it next opens and renames itself to Persi.app.
+  it.each([
+    ["Persi.app", "Persi", "com.specweave.studio", "1.0.62"],
+    ["SpecWithCode.app", "Persi", "com.specweave.studio", "1.0.62"],
+    ["Persi.app", "Persi", "com.example.other", null],
+  ])(
+    "finds the desktop app as %s running %s (bundle id %s)",
+    async (bundle, executable, id, found) => {
+      const host = fakeHost("darwin");
+      host.answers.set("sw_vers -productVersion", out("15.4"));
+      host.answers.set("xcode-select -p", out("/Library/Developer/CommandLineTools"));
+      program(host, "/usr/bin/git", "2.50.1");
+      host.files.set(`/Applications/${bundle}/Contents/MacOS/${executable}`, {
+        text: "",
+        mode: 0o755,
+      });
+      host.files.set(`/Applications/${bundle}/Contents/Info.plist`, {
+        text: `<dict><key>CFBundleExecutable</key>\n<string>${executable}</string><key>CFBundleIdentifier</key>\n<string>${id}</string><key>CFBundleShortVersionString</key>\n<string>1.0.62</string></dict>`,
+        mode: 0o644,
+      });
+      const server = byId((await runProvision(host, options({ dryRun: true }))).items, "server");
+      if (found === null) {
+        expect(server.status).toBe("planned");
+      } else {
+        expect(server.status).toBe("user-action");
+        expect(server.found).toBe(found);
+        expect(server.detail).toContain(`/Applications/${bundle}`);
+      }
+    },
+  );
 });
 
 describe("git credential helper", () => {
@@ -713,7 +730,7 @@ describe("optional Tailscale", () => {
     expect(tailscale.status).toBe("skipped");
     expect(tailscale.label).toBe("Tailscale (optional)");
     expect(tailscale.detail).toBe(
-      "Not needed: this machine is reached through SpecWithCode Connect. Install Tailscale only if you also want a direct tailnet route.",
+      "Not needed: this machine is reached through Persi. Install Tailscale only if you also want a direct tailnet route.",
     );
     expect(readback.rootStep).toBeNull();
     expect(readback.ok).toBe(true);

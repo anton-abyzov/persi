@@ -86,6 +86,15 @@ final class ModelOptionsUITests: SWCUITestCase {
     waitFor(viaCopilot, "Opus through Copilot is one tap away")
     XCTAssertLessThan(current.frame.minY, viaCursor.frame.minY, "The thread's model is the first row")
     let own = providerRow("claudeAgent")
+    // A compact sheet builds the first provider lazily. Move a little at
+    // a time so both rows are in the same frame for the order assertion.
+    let list = app.collectionViews.firstMatch
+    for _ in 0..<4 where !own.exists {
+      let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+      start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -80)),
+                  withVelocity: .slow, thenHoldForDuration: 0.2)
+      settle(0.3)
+    }
     waitFor(own, "The thread's own provider leads the providers")
     XCTAssertLessThan(viaCopilot.frame.maxY, own.frame.minY, "The family sits above the providers")
     attachScreenshot("Model picker")
@@ -94,15 +103,18 @@ final class ModelOptionsUITests: SWCUITestCase {
     XCTAssertFalse(row("codex", "codex/gpt-5.5").exists, "Other providers start closed")
     waitFor(reveal(providerRow("opencode")), "Every provider is listed below")
     attachScreenshot("Providers")
-    app.collectionViews.firstMatch.swipeDown()
-    app.collectionViews.firstMatch.swipeDown()
-    settle()
-
+    // Return only as far as the row. An extra swipe at the top of
+    // the folded Duo's short list can dismiss the sheet.
+    let search = app.searchFields.firstMatch
+    reveal(viaCursor, below: search)
+    waitForHittable(viaCursor)
+    XCTAssertGreaterThanOrEqual(viaCursor.frame.minY, search.frame.maxY)
+    attachScreenshot("Back at the model family")
     tap(viaCursor)
-    settle()
+    waitForGone(app.navigationBars["Model"])
     let chip = app.buttons["chat.model-options"]
     XCTAssertTrue(waitUntil { self.modelButton.label.contains("Opus 5.5") }, "Still Opus: \(modelButton.label)")
-    XCTAssertFalse(chip.label.contains("High"), "Cursor's Opus starts from its own options: \(chip.label)")
+    XCTAssertTrue(waitUntil { chip.exists && !chip.label.contains("High") }, "Cursor's Opus starts from its own options: \(chip.label)")
   }
 
   /// One search covers every model and provider, and says so when it guesses.
@@ -212,10 +224,19 @@ final class ModelOptionsUITests: SWCUITestCase {
 
   /// Scrolls the picker until the row is on screen: a list builds only the rows near it.
   @discardableResult
-  private func reveal(_ element: XCUIElement) -> XCUIElement {
+  private func reveal(_ element: XCUIElement, below search: XCUIElement? = nil) -> XCUIElement {
     let list = app.collectionViews.firstMatch
-    for _ in 0..<8 where !(element.exists && element.isHittable) {
-      list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
+    for _ in 0..<8 {
+      // A row under the floating search field can still report a hit point.
+      if element.exists && element.isHittable,
+         search.map({ $0.exists && element.frame.minY >= $0.frame.maxY }) ?? true { break }
+      let upper = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+      let lower = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+      if search != nil {
+        upper.press(forDuration: 0.05, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0.2)
+      } else {
+        lower.press(forDuration: 0.05, thenDragTo: upper)
+      }
       settle(0.4)
     }
     return element

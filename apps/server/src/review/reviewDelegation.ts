@@ -1,7 +1,7 @@
 /**
  * Which model takes a review handed out with `delegate_task` (`taskClass:
  * "review"` or `role: "review"`). With no model named, the reviewer comes from
- * the project's reviewer order (Settings > Adversarial review) walked by the
+ * the project's reviewer order (Settings > Models > Tracks > Adversarial review) walked by the
  * same rules as `resolveReviewer`: another family than the author, with room
  * to run. An increment's spec.md `## Review` narrows it to a family or model.
  * Nothing is substituted silently: when no reviewer of the required family can
@@ -43,6 +43,8 @@ export interface ReviewDelegationInput {
   readonly policy: IncrementReviewPolicy | null;
   readonly nowMs: number;
   readonly limitedInstanceIds?: ReadonlySet<string> | undefined;
+  /** A turn refused on this exact account and model overrides an account-wide reading. */
+  readonly heldSelections?: ReadonlySet<string> | undefined;
 }
 
 export interface ReviewDelegationSkip {
@@ -177,7 +179,7 @@ export function reviewDelegationTarget(input: ReviewDelegationInput): ReviewDele
         ? `, and ${skipped.map((skip) => `${skip.label} is ${skip.reason}`).join("; ")}.`
         : policy?.model !== undefined
           ? `, and no provider on this machine offers it.`
-          : `, and none is set up on this machine (Settings > Adversarial review).`) +
+          : `, and none is set up on this machine (Settings > Models > Tracks > Adversarial review).`) +
       " Nothing was started. Pass a model in target to review anyway, or start the review on another machine that has one (machine).",
   });
   if (order.length === 0) return refuse([]);
@@ -195,6 +197,7 @@ export function reviewDelegationTarget(input: ReviewDelegationInput): ReviewDele
     sourceOrder: input.sourceOrder,
     nowMs: input.nowMs,
     limitedInstanceIds: input.limitedInstanceIds,
+    heldSelections: input.heldSelections,
   });
   const skipped = describeSkips(resolution.skipped);
   if (resolution.reviewer === null) return refuse(skipped);

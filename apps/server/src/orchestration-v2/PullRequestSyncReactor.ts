@@ -1,6 +1,7 @@
 import { siblingPullRequestUrl } from "@specweave-studio/shared/changeRequestUrl";
 import {
   CommandId,
+  type ProjectId,
   PullRequestUnavailableError,
   type PullRequestSummary,
   type ThreadId,
@@ -173,9 +174,23 @@ export const make = Effect.gen(function* () {
   // A paused host refuses every read without asking it, so the sweep leaves its pull requests
   // due until the pause ends rather than failing each of them every minute.
   const pausedUntil = new Map<string, number>();
+  // Keep links visible when their host is unavailable. Backoff belongs to the
+  // link and its project's credential, never to healthy siblings on that host.
+  const failedReads = new Map<
+    string,
+    {
+      readonly projectId: ProjectId;
+      readonly linkedAt: ReadonlyMap<ThreadId, string>;
+      readonly failures: number;
+      readonly retryAt: number;
+    }
+  >();
 
   const isDue = (key: string, entries: ReadonlyArray<LinkEntry>, nowMs: number): boolean => {
-    if (requested.has(key) || retryStacks.has(key)) return true;
+    if (requested.has(key)) return true;
+    const failed = failedReads.get(key);
+    if (failed !== undefined && nowMs < failed.retryAt) return false;
+    if (retryStacks.has(key)) return true;
     if (entries.some((entry) => entry.link.snapshot === null)) return true;
     if (entries.every((entry) => entry.link.snapshot?.state === "merged")) return false;
     if (entries.some((entry) => entry.link.snapshot?.state === "open" && isUnsettled(entry.thread)))
@@ -210,6 +225,9 @@ export const make = Effect.gen(function* () {
     for (const key of lastSyncedAt.keys()) if (!groups.has(key)) lastSyncedAt.delete(key);
     for (const key of retryStacks) if (!groups.has(key)) retryStacks.delete(key);
     for (const key of requested.keys()) if (!groups.has(key)) requested.delete(key);
+    for (const [key, failed] of failedReads) {
+      if (groups.get(key)?.[0]?.thread.projectId !== failed.projectId) failedReads.delete(key);
+    }
 
     // Layers auto-linked this sweep, so two links of one thread that share a
     // stack do not both try to add the same sibling.
@@ -285,7 +303,31 @@ export const make = Effect.gen(function* () {
       };
       const generation = requested.get(key);
       if (generation !== undefined) yield* pullRequests.invalidate({ reference: ref });
-      const summary = yield* pullRequests.summary(ref, { recoverTransientFailure: false });
+      const retryLater = (missing: boolean) => {
+        // The explicit read already invalidated the cache. Keep any newer
+        // request queued, and retry failed refreshes even for terminal links.
+        if (requested.get(key) === generation) requested.delete(key);
+        if (!missing && generation !== undefined) retryStacks.add(key);
+        const failures = (failedReads.get(key)?.failures ?? 0) + 1;
+        // Retry the next minute. Allow a second quick retry for transient
+        // failures before doubling the gap up to the slow sweep interval.
+        const exponent = Math.max(0, failures - (missing ? 1 : 2));
+        failedReads.set(key, {
+          projectId: ref.projectId,
+          linkedAt: new Map(entries.map(({ thread, link }) => [thread.id, link.linkedAt])),
+          failures,
+          retryAt: nowMs + Math.min(60_000 * 2 ** exponent, SLOW_SYNC_INTERVAL_MS),
+        });
+      };
+      const summary = yield* pullRequests.summary(ref, { recoverTransientFailure: false }).pipe(
+        Effect.tapError((error) =>
+          Effect.sync(() => {
+            // A host pause has its own deadline and retains explicit requests.
+            if (rateLimitRetryAt(Cause.fail(error)) === undefined)
+              retryLater(error.reason === "not-found");
+          }),
+        ),
+      );
       const fields = snapshotFieldsOf(summary);
       const needsStack =
         generation !== undefined ||
@@ -325,10 +367,12 @@ export const make = Effect.gen(function* () {
       if (needsStack) {
         if (fetchedStack === null) {
           retryStacks.add(key);
+          retryLater(false);
           return;
         }
         retryStacks.delete(key);
       }
+      failedReads.delete(key);
       // The host answered, so the cadence clock ticks even if a dispatch below is rejected.
       lastSyncedAt.set(key, nowMs);
       // A refresh requested while the host read was in flight belongs to the next sweep.
@@ -437,9 +481,13 @@ export const make = Effect.gen(function* () {
         switch (event.type) {
           case "thread.pull-request-synced":
             return Effect.forEach(
-              visibleThreadPullRequests(event.payload.pullRequests ?? []).filter(
-                (link) => link.snapshot === null,
-              ),
+              visibleThreadPullRequests(event.payload.pullRequests ?? []).filter((link) => {
+                if (link.snapshot !== null) return false;
+                // A sibling's update repeats the whole list. Only a new link
+                // should break an existing delay for a failed read.
+                const failed = failedReads.get(threadPullRequestKeyOf(link));
+                return failed?.linkedAt.get(event.threadId) !== link.linkedAt;
+              }),
               requestSync,
               { discard: true },
             );

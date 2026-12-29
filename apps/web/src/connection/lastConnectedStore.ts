@@ -1,8 +1,9 @@
 import type { EnvironmentId } from "@specweave-studio/contracts";
 import type { Persistence } from "@specweave-studio/client-runtime/platform";
 import * as Effect from "effect/Effect";
+import { accountScopedName } from "./accountNamespace";
 
-const KEY_PREFIX = "specwithcode:last-connected:";
+const KEY_PREFIX = `${accountScopedName("specwithcode:last-connected")}:`;
 
 /**
  * When this browser or desktop window last had a session with each machine

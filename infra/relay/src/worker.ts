@@ -231,6 +231,7 @@ export const layer = Api.make(
       return yield* Effect.die(capsProblem);
     }
     const adminUserIds = yield* RelayConfiguration.adminUserIdsConfig;
+    const connectVerification = yield* RelayConfiguration.connectVerificationConfig;
     // Keys are endpoint keys or hashes over them, which already differ per
     // stage, so stages sharing an account cannot collide in these namespaces.
     const hookRateLimit = yield* Cloudflare.RateLimit("HOOK_RATE_LIMIT", {
@@ -305,6 +306,7 @@ export const layer = Api.make(
         installGuardEnforceAfter,
         installIdentityPepper: yield* installIdentityPepper,
         adminUserIds,
+        ...(connectVerification ? { connectVerification } : {}),
       });
     });
 

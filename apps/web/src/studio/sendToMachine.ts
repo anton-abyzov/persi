@@ -100,10 +100,38 @@ export function machineHoldings<T extends SendCopy>(input: {
 }
 
 /**
+ * Whether a copy is shared with a project other than itself. Every project is created with
+ * an identity of its own that lists only itself, so an identity alone says nothing: the copy
+ * is shared when it names another member, when another project in sight carries its identity,
+ * or when its coordinator moved to another copy. Its own machine refuses to join a shared
+ * copy by the same rule (`already_shared`). `except` leaves one project out: the one that
+ * asks, whose own half-finished link is not another project.
+ */
+export function isSharedCopy<T extends CoordinatedCopy>(
+  copy: T,
+  projects: readonly T[],
+  except?: T,
+): boolean {
+  const logical = copy.workspaceSettings?.logicalProject;
+  if (!logical) return false;
+  // By project id alone: a machine that joined again keeps its projects' ids.
+  const another = (projectId: string) => projectId !== copy.id && projectId !== except?.id;
+  return (
+    copy.workspaceSettings?.coordinatorBinding?.state === "transferred" ||
+    (logical.members ?? []).some((member) => another(member.projectId)) ||
+    projects.some(
+      (item) => another(item.id) && item.workspaceSettings?.logicalProject?.id === logical.id,
+    )
+  );
+}
+
+/**
  * The project a destination copy belongs to when the source is not linked to it: the copy
- * is a member of a logical project the source is no member of. `mainEnvironmentId` is that
- * project's Main, from the same role derivation; null when no copy in sight names it.
- * Copying files into such a copy never moves that Main and never links the two.
+ * is shared (`isSharedCopy`) with copies the source is not linked to. An ordinary copy that
+ * was only added on its own belongs to no other project, and is linked once files are copied.
+ * `mainEnvironmentId` is that project's Main, from the same role derivation; null when no
+ * copy in sight names it. Copying files into such a copy never moves that Main and never
+ * links the two.
  */
 export function otherProjectOf<T extends SendCopy>(input: {
   readonly source: T;
@@ -116,6 +144,7 @@ export function otherProjectOf<T extends SendCopy>(input: {
   const logical = input.copy?.workspaceSettings?.logicalProject?.id;
   if (!input.copy || logical === undefined) return null;
   if (logical === input.source.workspaceSettings?.logicalProject?.id) return null;
+  if (!isSharedCopy(input.copy, input.projects, input.source)) return null;
   const members = input.projects.filter(
     (item) => item.workspaceSettings?.logicalProject?.id === logical,
   );

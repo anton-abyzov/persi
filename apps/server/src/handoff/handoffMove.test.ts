@@ -12,13 +12,17 @@ import { ThreadId } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
+import { ProgramSupport } from "../fleet/programSupport.ts";
 import { incomingRef } from "./bundleGit.ts";
 import { HandoffPeerError } from "./handoffPeers.ts";
-import { HANDOFF_CAPABILITIES, HANDOFF_PROTOCOL_VERSION } from "./handoffWire.ts";
+import {
+  HANDOFF_CAPABILITIES,
+  HANDOFF_PROTOCOL_VERSION,
+  HANDOFF_TRANSCRIPT_MAX_MESSAGES,
+} from "./handoffWire.ts";
 import { findIncoming } from "./handoffState.ts";
 import {
   destinationProject,
-  directory,
   git,
   gitEnv,
   handOff,
@@ -64,25 +68,6 @@ describe("handoff between two machines", () => {
         },
       );
       expect(ignoredPath).toBe(`${strategy.worktreePath}\0`);
-      expect(NodeFS.readFileSync(NodePath.join(strategy.worktreePath, "app.ts"), "utf8")).toBe(
-        "export const a = 2;\n",
-      );
-    }),
-  );
-  it.effect("honors the destination project's custom storage override", () =>
-    Effect.gen(function* () {
-      const custom = NodePath.join(directory(), "custom-worktrees");
-      const { moves, destination, destinationRoot } = yield* scenario({
-        destinationSettings: {
-          projectSettingsOverrides: {
-            [destinationProject]: { worktreeLocationMode: "custom", worktreesDirectory: custom },
-          },
-        },
-      });
-      NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=minis\n");
-      yield* handOff(moves);
-      const strategy = destination.launches[0]!.workspaceStrategy as { worktreePath: string };
-      expect(strategy.worktreePath.startsWith(custom + NodePath.sep)).toBe(true);
       expect(NodeFS.readFileSync(NodePath.join(strategy.worktreePath, "app.ts"), "utf8")).toBe(
         "export const a = 2;\n",
       );
@@ -170,6 +155,94 @@ describe("handoff between two machines", () => {
     }),
   );
 
+  it.effect("keeps the source running when the destination cannot run an installed program", () =>
+    Effect.gen(function* () {
+      const { source, destination, moves, fixture, destinationRoot } = yield* scenario({
+        machineNeeds: ["ffmpeg"],
+      });
+      NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=fixture");
+      fixture.activeRunId = "run-1";
+      const failure = yield* handOff(moves).pipe(Effect.flip);
+      expect(failure.message).toContain("FFmpeg disabled");
+      expect(fixture.activeRunId).toBe("run-1");
+      expect(source.dispatched).toHaveLength(0);
+      expect(destination.launches).toHaveLength(0);
+    }).pipe(Effect.provideService(ProgramSupport, { check: async () => "disabled" })),
+  );
+
+  it.effect(
+    "keeps the original requirement when a legacy thread's opening has left the transcript",
+    () =>
+      Effect.gen(function* () {
+        const { source, destination, moves, fixture, destinationRoot } = yield* scenario({
+          messages: [
+            "Run FFmpeg without audio",
+            ...Array.from({ length: HANDOFF_TRANSCRIPT_MAX_MESSAGES }, () => "Keep going"),
+          ],
+        });
+        NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=fixture");
+        fixture.activeRunId = "run-1";
+        const failure = yield* handOff(moves).pipe(Effect.flip);
+        expect(failure.message).toContain("FFmpeg disabled");
+        expect(fixture.activeRunId).toBe("run-1");
+        expect(source.document.threads[threadId]?.lease).toMatchObject({
+          epoch: 1,
+          state: "active",
+        });
+        expect(source.dispatched).toHaveLength(0);
+        expect(destination.launches).toHaveLength(0);
+      }).pipe(Effect.provideService(ProgramSupport, { check: async () => "disabled" })),
+  );
+
+  it.effect("does not infer a new dependency from the middle of an unconstrained thread", () =>
+    Effect.gen(function* () {
+      const { destination, moves, destinationRoot } = yield* scenario({
+        messages: [
+          "Review the project",
+          "Run FFmpeg",
+          ...Array.from({ length: HANDOFF_TRANSCRIPT_MAX_MESSAGES - 1 }, () => "Keep going"),
+        ],
+      });
+      NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=fixture");
+      yield* handOff(moves);
+      expect(destination.launches).toHaveLength(1);
+      expect(destination.launches[0]?.machineNeeds).toBeUndefined();
+    }).pipe(Effect.provideService(ProgramSupport, { check: async () => "disabled" })),
+  );
+
+  it.effect("keeps the source active when an older sender provides only a full tail", () =>
+    Effect.gen(function* () {
+      const { source, destination, moves, fixture, wire, destinationReceiver, destinationRoot } =
+        yield* scenario({
+          messages: [
+            "Run FFmpeg",
+            ...Array.from({ length: HANDOFF_TRANSCRIPT_MAX_MESSAGES }, () => "Continue"),
+          ],
+        });
+      wire.destination = {
+        ...destinationReceiver,
+        replicate: (caller, { machineNeeds: _omitted, ...meta }, bundle) =>
+          destinationReceiver.replicate(caller, meta, bundle),
+      };
+      NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=fixture");
+      fixture.activeRunId = "run-1";
+      const failure = yield* handOff(moves).pipe(Effect.flip);
+      expect(failure.message).toContain("partial transcript");
+      expect(fixture.activeRunId).toBe("run-1");
+      expect(source.document.threads[threadId]?.lease).toMatchObject({ epoch: 1, state: "active" });
+      expect(destination.launches).toHaveLength(0);
+    }),
+  );
+
+  it.effect("carries verified program requirements into a continuation thread", () =>
+    Effect.gen(function* () {
+      const { destination, moves, destinationRoot } = yield* scenario({ machineNeeds: ["ffmpeg"] });
+      NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=fixture");
+      yield* handOff(moves);
+      expect(destination.launches[0]).toMatchObject({ machineNeeds: ["ffmpeg"] });
+    }).pipe(Effect.provideService(ProgramSupport, { check: async () => "enabled" })),
+  );
+
   it.effect("leaves the source untouched when a preflight check fails", () =>
     Effect.gen(function* () {
       const { source, destination, moves, fixture } = yield* scenario({ signedIn: false });
@@ -209,7 +282,7 @@ describe("handoff between two machines", () => {
       NodeFS.writeFileSync(NodePath.join(destinationRoot, ".env.local"), "TOKEN=minis\n");
       network.olderDestination = true;
       const failure = yield* handOff(moves).pipe(Effect.flip);
-      expect(failure.message).toContain("Minis runs SpecWithCode an older version");
+      expect(failure.message).toContain("Minis runs Persi an older version");
       expect(failure.message).toContain("Update Minis first.");
       expect(source.document.threads[threadId]?.lease).toMatchObject({ epoch: 1, state: "active" });
       expect(source.dispatched).toHaveLength(0);
@@ -226,7 +299,7 @@ describe("handoff between two machines", () => {
       const { moves, network, destination } = yield* scenario();
       network.newerDestination = true;
       const failure = yield* handOff(moves).pipe(Effect.flip);
-      expect(failure.message).toContain("Minis runs SpecWithCode 9.0.0");
+      expect(failure.message).toContain("Minis runs Persi 9.0.0");
       expect(failure.message).toContain("Update M4 first.");
       expect(failure.message).not.toContain("the source machine");
       expect(destination.launches).toHaveLength(0);

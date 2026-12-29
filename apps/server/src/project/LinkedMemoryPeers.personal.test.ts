@@ -25,6 +25,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as LinkedMemoryPeers from "./LinkedMemoryPeers.ts";
 import { LinkedMemorySync } from "./LinkedMemorySync.ts";
 import { PERSONAL_SWITCH_OFF_MESSAGE, personalSwitchGuard } from "./LinkedPeerRoute.ts";
+import { PersonalRemovalNotesError } from "./personalRemovalNotes.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 const SELF = EnvironmentId.make("env-laptop");
@@ -42,7 +43,7 @@ const member = (environmentId: EnvironmentId, projectId: ProjectId) => ({
 const copyOf = (kind: "personal" | "code"): Project =>
   ({
     id: SELF_SEAT,
-    title: "Percy",
+    title: "Persi",
     deletedAt: null,
     workspaceSettings: {
       kind,
@@ -115,7 +116,7 @@ const refusalOf = <A>(effect: Effect.Effect<A, HandoffRefusal>) =>
     Effect.map((refusal) => ({ code: refusal.code, message: refusal.message })),
   );
 
-describe("LinkedMemoryPeers: a linked Percy seat and the owner's switch", () => {
+describe("LinkedMemoryPeers: a linked Persi seat and the owner's switch", () => {
   it.effect("moves memory while the switch is on here", () =>
     Effect.gen(function* () {
       const { receiver, calls } = yield* laptop(true);
@@ -155,7 +156,7 @@ describe("personalSwitchGuard", () => {
 
   it.effect("passes a code project whatever the switch says", () =>
     Effect.gen(function* () {
-      const project = yield* personalSwitchGuard(settingsWith(off))(copyOf("code"));
+      const project = yield* personalSwitchGuard(settingsWith(off))(copyOf("code"), PEER);
       assert.strictEqual(project.id, SELF_SEAT);
     }),
   );
@@ -163,9 +164,30 @@ describe("personalSwitchGuard", () => {
   it.effect("refuses a personal seat when the settings cannot be read", () =>
     Effect.gen(function* () {
       const refusal = yield* refusalOf(
-        personalSwitchGuard(settingsWith(Effect.fail("unreadable")))(copyOf("personal")),
+        personalSwitchGuard(settingsWith(Effect.fail("unreadable")))(copyOf("personal"), PEER),
       );
       assert.strictEqual(refusal.message, PERSONAL_SWITCH_OFF_MESSAGE);
+    }),
+  );
+
+  it.effect("refuses only the machine whose removal is not finished (1448 AC-07)", () =>
+    Effect.gen(function* () {
+      const on = Effect.succeed({
+        personalAssistantShared: { enabled: true, machines: [PEER] },
+      } as unknown as ServerSettingsValue);
+      const guard = personalSwitchGuard(settingsWith(on), {
+        pending: Effect.succeed(new Set([PEER])),
+      });
+      const refusal = yield* refusalOf(guard(copyOf("personal"), PEER));
+      assert.strictEqual(refusal.code, "needs_grant");
+      const other = EnvironmentId.make("env-studio");
+      assert.strictEqual((yield* guard(copyOf("personal"), other)).id, SELF_SEAT);
+      // A code project has nothing to do with Persi, and unreadable notes let no one in.
+      assert.strictEqual((yield* guard(copyOf("code"), PEER)).id, SELF_SEAT);
+      const blind = personalSwitchGuard(settingsWith(on), {
+        pending: Effect.fail(new PersonalRemovalNotesError({ cause: "unreadable" })),
+      });
+      assert.strictEqual((yield* refusalOf(blind(copyOf("personal"), other))).code, "needs_grant");
     }),
   );
 });

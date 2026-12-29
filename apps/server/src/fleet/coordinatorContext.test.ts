@@ -215,15 +215,34 @@ describe("fitCoordinatorContext", () => {
       shell(6, { heldQueuedCount: 2 }),
       shell(5, { reportedBlocker: "  " }),
       shell(4, { reportedBlocker: "Waiting for CI", reportedWait: "Waiting for CI" }),
+      shell(3, {
+        reportedBlocker:
+          "No user action needed. Merge and live verification remain pending. Continuous camera streaming and independent foreground control remain unsupported.",
+        pendingBackgroundTasks: [{ taskId: "pull-request-watch:persi#1782", kind: "monitor" }],
+      }),
+      shell(2, { reportedBlocker: "none requiring Anton’s action." }),
     ];
     expect(workerSummaries(threads, env).map((w) => w.threadId)).toEqual([
       "w0008",
       "w0006",
+      "w0003",
       "w0004",
       "w0005",
+      "w0002",
       "w0009",
       "w0007",
     ]);
+  });
+  it("keeps an open decision first when a newer reply mentions a wait", () => {
+    // The decision is carried from an earlier report; `reportedWait` reads the newest one.
+    const threads = [
+      shell(2, { reportedWait: "Waiting for CI" }),
+      shell(1, {
+        reportedBlocker: "Hero: Glass, Molten or Metal?",
+        reportedWait: "Waiting for CI",
+      }),
+    ];
+    expect(workerSummaries(threads, env).map((w) => w.threadId)).toEqual(["w0001", "w0002"]);
   });
   it("lists unmerged workers most needed first", () => {
     const context = fitCoordinatorContext({

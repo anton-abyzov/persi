@@ -17,6 +17,8 @@ import androidx.core.content.ContextCompat
 import com.specwithcode.android.ui.chat.DictationError
 import com.specwithcode.android.ui.chat.SpeechEngine
 import com.specwithcode.android.ui.chat.SpeechEvent
+import com.specwithcode.sync.RecognizerHints
+import com.specwithcode.sync.RecognizerKind
 import java.util.Locale
 
 /**
@@ -86,6 +88,13 @@ class AndroidSpeechEngine(private val context: Context) : SpeechEngine {
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
         if (language.isNotEmpty()) intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+        // The words people say to Persi most, as the iPhone's contextual strings; punctuation added.
+        // Product words only, so the rule for a system recognizer holds on either kind.
+        if (Build.VERSION.SDK_INT >= 33) {
+            val hints = RecognizerHints.forRecognizer(RecognizerKind.android(onDevice), listOf("Persi", "SpecWeave", "SpecWithCode", "coordinator", "increment"))
+            intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(hints))
+            intent.putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+        }
         startedAt = SystemClock.elapsedRealtime()
         recognizer.startListening(intent)
     }

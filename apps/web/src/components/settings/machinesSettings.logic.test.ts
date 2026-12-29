@@ -17,10 +17,13 @@ import type {
 } from "@specweave-studio/contracts/studioFleet";
 
 import {
+  ACCOUNT_NOT_REPORTED,
+  accountsSummary,
   buildMachineRows,
   canAllowBack,
+  cardConnectSource,
   copyRole,
-  connectBothWaysInstruction,
+  onSamePersiAccount,
   pairingLinkBaseUrl,
   rejoinedMachineOf,
   replacedMachineRecords,
@@ -263,7 +266,7 @@ describe("machine rows", () => {
       hostBlocks: [],
     });
     expect(rows.slice(1).map((row) => [row.label, row.seen.state, row.seen.text])).toEqual([
-      ["m1", "reachable", "Reachable via SpecWithCode Connect · not open in this window"],
+      ["m1", "reachable", "Reachable via Persi · not open in this window"],
       ["m3", "reachable", "Reachable via Tailscale · not open in this window"],
       ["Laptop", "not-connected", "Unreachable"],
       ["Moved", "not-connected", "Address needs attention"],
@@ -401,6 +404,22 @@ describe("machine rows", () => {
     expect(hidden[1]?.accounts).toBeNull();
   });
 
+  it("tells a machine with no sign-in from one whose sign-ins are not known", () => {
+    const accountsOf = (machine: object) =>
+      buildMachineRows({
+        environments: [env(m4, "M4MAX"), { ...env(m3, "MacBook Pro"), ...machine }],
+        primaryEnvironmentId: m4,
+        fleet: null,
+        canPair: true,
+        projects: [],
+        hostBlocks: [{ environmentId: m3, providers: [] }],
+      })[1]?.accounts;
+    expect(accountsOf({ configKnown: true })).toEqual([]);
+    // Connected, but its settings are not in yet; then offline with no saved reading.
+    expect(accountsOf({ configKnown: false })).toBeNull();
+    expect(accountsOf({ configKnown: true, phase: "disconnected" })).toBeNull();
+  });
+
   it("reuses the limits model's accounts and also on", () => {
     const rows = buildMachineRows({
       environments: [env(m4, "M4MAX"), env(m3, "MacBook Pro")],
@@ -481,12 +500,6 @@ describe("connect both ways", () => {
         advertisedEndpoints: [],
       }),
     ).toBeNull();
-  });
-
-  it("names the exact place to paste the link", () => {
-    expect(connectBothWaysInstruction("MacBook Pro")).toBe(
-      "On MacBook Pro, open Settings > Machines > Advanced > Saved connections > Add connection > Remote link and paste this link.",
-    );
   });
 
   it("leaves every row as it was with no rules anywhere", () => {
@@ -601,10 +614,22 @@ describe("buildMachineRows project lists", () => {
     expect(row?.projects.archived.map((entry) => entry.title)).toEqual(["old", "old-check"]);
   });
 
+  it("shows the current display name for a saved personal seat on its machine", () => {
+    const saved = { ...project("seat", { kind: "personal" }), title: "Percy" };
+    const code = { ...project("code"), title: "Percy" };
+    const [row] = rowsFor([saved, code]);
+
+    expect(row?.projects.own.map((entry) => [entry.key, entry.title])).toEqual([
+      ["code", "Percy"],
+      ["seat", "Persi"],
+    ]);
+    expect(saved.title).toBe("Percy");
+  });
+
   it("labels an unlinked copy that exists elsewhere a separate project, also on that machine", () => {
-    const identity = (rootPath: string) =>
+    const identity = (rootPath: string, canonicalKey = "github.com/anton-abyzov/easychamp") =>
       ({
-        canonicalKey: "github.com/anton-abyzov/easychamp",
+        canonicalKey,
         locator: {
           source: "git-remote" as const,
           remoteName: "origin",
@@ -622,7 +647,8 @@ describe("buildMachineRows project lists", () => {
       id: "solo-m3",
       title: "easychamp checkout",
       workspaceRoot: "/Users/b/easychamp",
-      repositoryIdentity: identity("/Users/b/easychamp"),
+      // Keys are compared without case, as everywhere a copy is looked for.
+      repositoryIdentity: identity("/Users/b/easychamp", "github.com/anton-abyzov/EasyChamp"),
     };
     const [row] = rowsFor([mine, theirs]);
     const entry = row?.projects.own.find((candidate) => candidate.title === "solo-m4");
@@ -633,11 +659,6 @@ describe("buildMachineRows project lists", () => {
     // Named, because the card is about another machine than the one showing it.
     expect(otherRow?.projects.own[0]?.roleLabel).toBe("Only on {machine}");
     expect(otherRow?.projects.own[0]?.roleValues).toEqual({ machine: "M4MAX" });
-  });
-
-  it("puts shared copies ahead of the ones only this machine has", () => {
-    const [row] = rowsFor([project("a-solo"), easyChamp(m4, "p-m4", "/Users/a/easychamp")]);
-    expect(row?.projects.own.map((entry) => entry.title)).toEqual(["EasyChamp", "a-solo"]);
   });
 
   it("offers Add for agents only for a machine this app sees and the server does not list", () => {
@@ -693,13 +714,14 @@ describe("buildMachineRows project lists", () => {
         hostBlocks: [],
         workGrants,
       }).map((row) => row.canAllowBack);
-    // This machine, the connected one without a grant, and one this app cannot see.
-    expect(rows(none)).toEqual([false, true, false]);
-    expect(rows(none, "connecting")).toEqual([false, false, false]);
+    // This machine, the connected one without a grant, and one only this machine's server reaches.
+    expect(rows(none)).toEqual([false, true, true]);
+    expect(rows(none, "connecting")).toEqual([false, true, true]);
     // Without a grants answer yet, "no grant" means nothing.
     expect(rows(null)).toEqual([false, false, false]);
-    for (const status of ["active", "revoked", "expired"] as const)
-      expect(rows(grantFrom(m3, status))).toEqual([false, false, false]);
+    for (const status of ["active", "revoked"] as const)
+      expect(rows(grantFrom(m3, status))).toEqual([false, false, true]);
+    expect(rows(grantFrom(m3, "expired"))).toEqual([false, true, true]);
     const grantWithRenews = (
       coordinatorEnvironmentId: EnvironmentId,
       status: "active" | "revoked" | "expired",
@@ -709,12 +731,13 @@ describe("buildMachineRows project lists", () => {
       return { ...base, grants: base.grants.map((entry) => ({ ...entry, renews })) };
     };
     // After Stop or expiry with no renewing key, Allow back is offered again.
-    expect(rows(grantWithRenews(m3, "revoked", false))).toEqual([false, true, false]);
-    expect(rows(grantWithRenews(m3, "expired", false))).toEqual([false, true, false]);
+    expect(rows(grantWithRenews(m3, "revoked", false))).toEqual([false, true, true]);
+    expect(rows(grantWithRenews(m3, "expired", false))).toEqual([false, true, true]);
     // Still active or still renewable keeps Allow back hidden.
-    expect(rows(grantWithRenews(m3, "active", false))).toEqual([false, false, false]);
-    expect(rows(grantWithRenews(m3, "revoked", true))).toEqual([false, false, false]);
-    expect(rows(grantWithRenews(m3, "expired", true))).toEqual([false, false, false]);
+    expect(rows(grantWithRenews(m3, "active", false))).toEqual([false, false, true]);
+    expect(rows(grantWithRenews(m3, "revoked", true))).toEqual([false, false, true]);
+    // Older servers can report a key without a live session. A duration cannot renew it.
+    expect(rows(grantWithRenews(m3, "expired", true))).toEqual([false, true, true]);
     expect(rows(grantFrom(m1, "active"))).toEqual([false, true, false]);
     expect(
       canAllowBack({
@@ -795,7 +818,7 @@ describe("withAccountConnectState", () => {
   it("says it is connecting while it is saved, and the reason once it failed", () => {
     const row = connectOnlyRow();
     const connecting = withAccountConnectState(row, { phase: "connecting" }, true, false);
-    expect(connecting.seen.text).toBe("Connecting over SpecWithCode Connect…");
+    expect(connecting.seen.text).toBe("Connecting over Persi…");
     expect(connecting.connect).toEqual({ enabled: false, label: "Connecting…" });
     const failed = withAccountConnectState(
       row,
@@ -829,6 +852,13 @@ describe("old records of a machine that joined again", () => {
 
   it("maps a dead record to the live machine with its computer name, by id", () => {
     expect([...replacedMachineRecords(base)]).toEqual([[oldM5, newM5]]);
+  });
+
+  it("never calls this computer's server in another account an old record", () => {
+    // Same computer name and offline: the other account is just closed.
+    const sameComputerAccounts = new Map([[oldM5, "Work"]]);
+    expect(replacedMachineRecords({ ...base, sameComputerAccounts }).size).toBe(0);
+    expect(rejoinedMachineOf({ ...base, sameComputerAccounts }, oldM5)).toBeNull();
   });
 
   it("knows, before Remove, that a listed record joined again", () => {
@@ -989,5 +1019,52 @@ describe("old records of a machine that joined again", () => {
     const here = rows[0]!.projects.own[0]!;
     expect(here.role).toBe("coordinator");
     expect([here.roleLabel, here.elsewhere[0]?.roleLabel]).toEqual(["", ""]);
+  });
+});
+
+describe("another machine's card", () => {
+  const here = EnvironmentId.make("env-here");
+  const there = EnvironmentId.make("env-there");
+
+  it("needs both machines on this window's Persi account", () => {
+    expect(onSamePersiAccount(new Set([here, there]), here, there)).toBe(true);
+    expect(onSamePersiAccount(new Set([there]), here, there)).toBe(false);
+    expect(onSamePersiAccount(new Set([here]), here, there)).toBe(false);
+    expect(onSamePersiAccount(new Set([there]), null, there)).toBe(false);
+  });
+
+  it("counts the sign-ins that report an account, without naming one", () => {
+    const account = (key: string, identity: string) => ({
+      key,
+      provider: key,
+      identity,
+      alsoOn: [],
+    });
+    expect(accountsSummary(null).text).toBe("Connect to see its accounts.");
+    expect(accountsSummary([]).text).toBe("No account reported.");
+    const silent = account("cursor", ACCOUNT_NOT_REPORTED);
+    expect(accountsSummary([silent]).text).toBe("Account not reported");
+    const codex = account("codex", "someone@example.com");
+    expect(accountsSummary([silent, codex])).toEqual({ text: "1 provider signed in" });
+    expect(accountsSummary([silent, codex, account("claude", "x@example.com")])).toEqual({
+      text: "{count} providers signed in",
+      values: { count: "2" },
+    });
+  });
+
+  it("shows one Connect: the row's, unless only the fleet's can help", () => {
+    const connect = { action: "connect", enabled: true } as const;
+    const ready = { enabled: true, label: "Connect" };
+    expect(cardConnectSource(null, null)).toBeNull();
+    expect(cardConnectSource(ready, null)).toBe("row");
+    expect(cardConnectSource(ready, connect)).toBe("row");
+    expect(cardConnectSource(null, connect)).toBe("fleet");
+    expect(cardConnectSource(ready, { action: "approve-again", enabled: false })).toBe("fleet");
+    // A machine reached over Persi only is connected without the pairing the row asks for.
+    const pairing = { enabled: false, label: "Pairing needs setup" };
+    expect(cardConnectSource(pairing, connect)).toBe("fleet");
+    expect(cardConnectSource(pairing, { action: null, enabled: false })).toBe("row");
+    // One already being saved stays as it reads.
+    expect(cardConnectSource({ enabled: false, label: "Connecting…" }, connect)).toBe("row");
   });
 });

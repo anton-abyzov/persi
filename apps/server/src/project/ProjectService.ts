@@ -10,7 +10,10 @@ import {
   type LogicalProject,
   type ProjectCoordinatorBinding,
 } from "@specweave-studio/contracts";
-import type { ProjectOwnershipUpdate } from "../orchestration-v2/ProjectCommands.ts";
+import type {
+  CheckoutTrustMove,
+  ProjectOwnershipUpdate,
+} from "../orchestration-v2/ProjectCommands.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { replacesProjectModelOverride } from "./ProjectDelegation.ts";
@@ -75,7 +78,7 @@ import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectAdmission from "./ProjectAdmission.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as FirstFeatureSample from "./firstFeatureSample.ts";
+
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { machineAssistantOf } from "@specweave-studio/shared/personalAssistant";
 
@@ -91,13 +94,13 @@ export function createdOrigin(input: Pick<ProjectCreateInput, "origin" | "tempor
   return input.temporarySessionId !== undefined ? { origin: "automated" } : {};
 }
 
-/** Why a new personal assistant is refused while Settings keeps Percy off. */
+/** Why a new personal assistant is refused while Settings keeps Persi off. */
 export const PERSONAL_ASSISTANT_DISABLED_MESSAGE =
-  "The personal assistant is turned off. Turn it on in Settings > General.";
+  "The personal assistant is turned off. Turn it on in Settings > Persi.";
 
 /**
  * Whether a new personal assistant may be created: only while Settings turns
- * Percy on. Settings that cannot be read count as off. A host without a
+ * Persi on. Settings that cannot be read count as off. A host without a
  * settings service (a test double) is not gated. Existing assistants are
  * never affected; this only guards creation.
  */
@@ -118,6 +121,10 @@ export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly initialWorkerModelSelection?: ModelSelection | null;
   /** Internal: set by the server for temporary agent sessions, never by a client payload. */
   readonly temporarySessionId?: string;
+  /** Internal: Persi cloned the folder from a URL, so it starts untrusted. */
+  readonly untrustedCheckout?: boolean;
+  /** Internal: an agent, token or the CLI registered it; see `checkoutTrustUndecided`. */
+  readonly checkoutTrustUndecided?: boolean;
   /** Internal: the sample the project is made as, with its guide's first facts (1398). */
   readonly sample?: { readonly kind: string; readonly firstFeatureGuide: FirstFeatureGuide };
   readonly commandId: CommandId;
@@ -148,6 +155,8 @@ export interface ProjectUpdateInput extends Omit<ProjectUpdatePayload, "workspac
     readonly mark: ProjectFirstFeatureGuideMark;
     readonly at: string;
   };
+  /** Internal (1687 AC-07): the all-projects card's answer; see ProjectMetaUpdateCommand. */
+  readonly assistantReach?: "accepted" | "declined";
   /**
    * Internal: the approval card that asked for this change. Its own pending
    * request does not count as active work in the thread that asked.
@@ -160,6 +169,8 @@ export interface ProjectUpdateInput extends Omit<ProjectUpdatePayload, "workspac
    * unchanged. Ignored when the update also changes the approved folders.
    */
   readonly threadsStayingInPlace?: ReadonlyMap<string, string | null>;
+  /** Internal: who moved the folder, for checkout trust (`CheckoutTrustMove`). */
+  readonly checkoutTrustMove?: CheckoutTrustMove;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
 }
@@ -709,11 +720,15 @@ export const make = Effect.gen(function* () {
         entry.defaultThreadEnvMode === undefined
           ? { defaultThreadEnvMode: "worktree" as const }
           : {}),
-        // A new project starts its threads on the tracks. One created with a
-        // model named for it, or arriving from another machine, keeps one model,
-        // as every project that existed before tracks does.
-        ...(kind !== "personal" && !arriving && !namedModel && entry.threadModelMode === undefined
-          ? { threadModelMode: "tracks" as const }
+        // A new project starts its threads on the tracks, the recommendation.
+        // One created with a model named for it keeps one model, written
+        // explicitly so the saved mode survives any later default change. One
+        // arriving from another machine carries its own mode in the bundle.
+        ...(!arriving && entry.threadModelMode === undefined
+          ? {
+              threadModelMode:
+                kind !== "personal" && !namedModel ? ("tracks" as const) : ("model" as const),
+            }
           : {}),
       };
       if (Object.keys(set).length === 0) return;
@@ -734,7 +749,7 @@ export const make = Effect.gen(function* () {
   const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {
       // Every create path (RPC, MCP, managed folders, older clients) ends here,
-      // so a hidden Percy cannot be brought back by creating a new one.
+      // so a hidden Persi cannot be brought back by creating a new one.
       if (input.kind === "personal" && !(yield* personalAssistantEnabled)) {
         return yield* new ProjectRequestDeniedError({
           projectId: input.projectId,
@@ -785,6 +800,10 @@ export const make = Effect.gen(function* () {
           ? {}
           : { temporarySessionId: input.temporarySessionId }),
         ...createdOrigin(input),
+        ...(input.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
+        ...(input.untrustedCheckout !== true && input.checkoutTrustUndecided === true
+          ? { checkoutTrustUndecided: true }
+          : {}),
         ...(input.sample === undefined
           ? {}
           : { sample: input.sample.kind, firstFeatureGuide: input.sample.firstFeatureGuide }),
@@ -1006,6 +1025,10 @@ export const make = Effect.gen(function* () {
         ...(input.firstFeatureGuideMark === undefined
           ? {}
           : { firstFeatureGuideMark: input.firstFeatureGuideMark }),
+        ...(input.assistantReach === undefined ? {} : { assistantReach: input.assistantReach }),
+        ...(input.checkoutTrustMove === undefined
+          ? {}
+          : { checkoutTrustMove: input.checkoutTrustMove }),
         ...(input.title === undefined ? {} : { title: input.title }),
         ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
         ...(input.defaultModelSelection === undefined
@@ -1245,6 +1268,19 @@ export const make = Effect.gen(function* () {
       return index === -1 ? times : [...times.slice(0, index), ...times.slice(index + 1)];
     });
 
+  const removeOverrides = (projectId: ProjectId) =>
+    Effect.gen(function* () {
+      const service = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+      if (Option.isNone(service)) return;
+      const settings = yield* service.value.getSettings;
+      if (settings.projectSettingsOverrides[projectId] === undefined) return;
+      yield* service.value.updateSettings({ projectSettingsOverrides: { [projectId]: null } });
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not remove deleted project settings", { projectId, cause }),
+      ),
+    );
+
   const deleteProject: ProjectService["Service"]["delete"] = Effect.fn("ProjectService.delete")(
     function* (input) {
       const { projectId } = input;
@@ -1258,6 +1294,7 @@ export const make = Effect.gen(function* () {
       const project = existing.value;
       if (project.deletedAt !== null) {
         yield* commit({ type: "project.delete", commandId: input.commandId, projectId });
+        yield* removeOverrides(projectId);
         if (project.workspaceRoot !== null)
           yield* projectEnrichment.invalidate([project.workspaceRoot]);
         return yield* readCommitted(projectId);
@@ -1290,10 +1327,7 @@ export const make = Effect.gen(function* () {
       yield* slot === undefined
         ? remove
         : remove.pipe(Effect.onError(() => releaseClientDelete(slot)));
-      // The sample's own review switch goes with it (1398 AC-21).
-      if (FirstFeatureSample.isFirstFeatureSample(project)) {
-        yield* FirstFeatureSample.dropSampleAutoReview(projectId);
-      }
+      yield* removeOverrides(projectId);
       // Deletion cannot be undone; this line is how the next incident shows who and what.
       yield* Effect.logInfo("project.deleted", {
         projectId,

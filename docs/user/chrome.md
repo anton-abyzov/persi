@@ -1,21 +1,23 @@
 # Chrome for agents
 
 Agents can work in your own Chrome, signed in as you: open a site, read a
-page, fill a form, check an account. They do it through the **SpecWithCode
-Browser** extension, and only in a Chrome profile you pair with this
+page, fill a form, check an account. They do it through the **Persi** extension, and only in a Chrome profile you pair with this
 computer.
 
 You set it up in one of three places, and they show the same steps:
 
 - **First-run setup**, in the **Your browser** row of the Access step. This
   row appears only in the desktop app, for the computer it runs on.
-- **Settings > Chrome**, at any time, from the desktop app or a browser tab.
+- **Settings > Machines > Chrome**, at any time, from the desktop app or a browser tab.
 - The **Connect Chrome** card in a thread, when an agent needs Chrome and no
   profile is paired yet.
 
 ## Why a paired profile
 
 Agents use only the Chrome profiles you pair, and only while they are paired.
+In a paired profile they can open tabs, read a page, click, type, press keys,
+upload files, take screenshots and run a script in the page. They can close a
+tab an agent opened or used, never your other tabs.
 
 They work in the live browser, in a blue tab group you can pull a tab out
 of. Drag a tab out of the group and agents stop using it. They never read
@@ -38,18 +40,19 @@ Work profile"), so give each one a name you can tell apart.
 ## Pair a profile
 
 1. Press **Set up** in the **Your browser** row, or open **Settings >
-   Chrome**. To add a profile when one is already paired, press **Pair
-   another profile**.
+   Machines > Chrome**. To add a profile when one is already paired, press **Pair
+   another profile** in first-run setup, or open **Pair another Chrome profile**
+   in Settings.
 2. In first-run setup in the desktop app, pick the Chrome profile from the
-   list. SpecWithCode reads Chrome's profile names to show this list, and none
+   list. Persi reads Chrome's profile names to show this list, and none
    starts picked: **Add to Chrome** waits until you pick one. With one profile
    there is no list. Press **Add to Chrome**: the Chrome Web Store page opens
-   in that profile. In Settings > Chrome, in a browser tab, or when the list
+   in that profile. In Settings > Machines > Chrome, in a browser tab, or when the list
    cannot be read, **Add to Chrome** opens in the Chrome profile you used
    last. To pair another, switch to it in Chrome first.
 3. Add the extension in Chrome. On a first install it opens its own pairing
    page in that profile, with the code field ready.
-4. Back in SpecWithCode, press **Copy code**. One press copies the pairing
+4. Back in Persi, press **Copy code**. One press copies the pairing
    code without showing it. Press **Show** if you need to type it by hand.
 5. Paste the code in the extension's page. Pick a name (**Personal**,
    **Work**, **Agents**, or your own) and press Enter or **Pair this
@@ -62,7 +65,7 @@ The desktop app then clears the code from the clipboard, or after two
 minutes if you did not pair.
 
 Continue in first-run setup is never blocked by this row. You can leave it
-and pair later in Settings > Chrome.
+and pair later in Settings > Machines > Chrome.
 
 ## The pairing code
 
@@ -71,7 +74,7 @@ can pair a browser with this computer, so keep it to yourself.
 
 - **One code pairs every profile.** Each profile you pair on this computer
   uses the same code.
-- **Reset code** in Settings > Chrome makes a new code. Every paired profile
+- **Reset code** in Settings > Machines > Chrome makes a new code. Every paired profile
   disconnects and must be paired again with the new code.
 - **A profile holds one pairing.** A Chrome profile can be paired with one
   computer at a time. Pairing it with another computer replaces the first
@@ -103,7 +106,7 @@ Click the extension's icon in Chrome's toolbar:
   extension than this app expects.
 - **Not from the Chrome Web Store.** The extension was loaded by hand. Only
   the store version connects unless **Developer: allow copies not from the
-  Chrome Web Store** is on in Settings > Chrome.
+  Chrome Web Store** is on in Settings > Machines > Chrome.
 - **Waiting for your approval.** Another of your machines asks to use this
   Chrome for its threads. Answer with **Allow** or **Decline**.
 - **Chrome is not installed**, **_machine_ is offline**, **Turned off by
@@ -113,4 +116,17 @@ Click the extension's icon in Chrome's toolbar:
 
 If you rename a paired profile while the pairing steps are open, the app
 can read it as a new pairing and close the steps. Open them again with
-**Pair another profile** if you were in the middle of pairing a second one.
+**Pair another profile** (**Pair another Chrome profile** in Settings) if you
+were in the middle of pairing a second one.
+
+## More in Settings > Machines > Chrome
+
+- **Recent agent actions** lists what agents did in this Chrome and in which
+  thread. It appears after the first action.
+- **Your other machines** lists the machines that asked to use this Chrome.
+  Press **Remove access** to take it back.
+- **Use the Persi extension in Claude threads** is on by default. While a
+  profile is paired, Claude threads then start without Claude in Chrome. Turn it
+  off to keep Claude in Chrome.
+- **Claude in Chrome (optional)** is only for people who also use Anthropic's
+  extension. Open it to follow the steps and press **Test connection**.

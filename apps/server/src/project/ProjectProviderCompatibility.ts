@@ -1,14 +1,22 @@
 import {
-  fullAccessAcpProjectFolders,
-  providerEnforcesProjectFolders,
+  type ProjectFolderRuntimePolicy,
+  providerEnforcesNoShell,
+  providerCanUseProjectFolders,
   type ModelSelection,
   type Project,
   type ServerProvider,
 } from "@specweave-studio/contracts";
 
+import { projectKeepsConversationsNarrow } from "./assistantNarrowMode.ts";
+
 type ProjectProviderContext = Pick<Project, "workspaceRoot" | "workspaceSettings">;
 
-/** Match the directory-grant shape enforced by ProjectEnvironmentRuntime. */
+/**
+ * Match the directory-grant shape enforced by ProjectEnvironmentRuntime. `cwd` is the thread's
+ * own folder, else the stored project folder, also while that folder is missing and the turn
+ * runs in the app-managed one (ProjectRunFolder.ts): such a turn is granted nothing for the
+ * project folder, so naming its run folder here would refuse providers that can take it.
+ */
 export function projectNeedsAdditionalDirectoryGrants(
   project: ProjectProviderContext | null | undefined,
   cwd?: string | null,
@@ -20,23 +28,33 @@ export function projectNeedsAdditionalDirectoryGrants(
   return environment.repositories.length > 0 && cwd != null && cwd !== project.workspaceRoot;
 }
 
-/** Directory support is separate from readiness, quota and billing eligibility. */
+/**
+ * Directory support is separate from readiness, quota and billing eligibility.
+ * In a personal project whose narrow mode is on, automatic picks for its
+ * conversations - a launch nobody named a model for, a provider fallback, a
+ * coordinator's or routine's model - stay on providers that enforce the
+ * no-shell mode (1687 AC-05). `worker: true` lifts that for `delegate_task`
+ * workers, advisors and reviewers, which keep every provider, and for
+ * validating an explicitly saved selection, which is the person's choice.
+ */
 export function projectCompatibleProviders(input: {
   readonly project: ProjectProviderContext | null | undefined;
   readonly cwd?: string | null;
   readonly providers: ReadonlyArray<ServerProvider>;
-  readonly runtimePolicy?: Parameters<typeof fullAccessAcpProjectFolders>[0];
+  readonly runtimePolicy?: ProjectFolderRuntimePolicy;
+  readonly worker?: boolean;
 }): ReadonlyArray<ServerProvider> {
-  if (!projectNeedsAdditionalDirectoryGrants(input.project, input.cwd)) return input.providers;
-  return input.providers.filter(
-    (provider) =>
-      providerEnforcesProjectFolders(provider.driver) ||
-      (provider.driver === "acpRegistry" &&
-        input.runtimePolicy !== undefined &&
-        fullAccessAcpProjectFolders(input.runtimePolicy) &&
-        (provider.supportedRuntimeModes === undefined ||
-          provider.supportedRuntimeModes.length === 0 ||
-          provider.supportedRuntimeModes.includes("full-access"))),
+  const providers =
+    input.worker === true || !projectKeepsConversationsNarrow(input.project)
+      ? input.providers
+      : input.providers.filter((provider) => providerEnforcesNoShell(provider.driver));
+  if (!projectNeedsAdditionalDirectoryGrants(input.project, input.cwd)) return providers;
+  return providers.filter((provider) =>
+    providerCanUseProjectFolders(
+      provider.driver,
+      input.runtimePolicy,
+      provider.supportedRuntimeModes,
+    ),
   );
 }
 
@@ -46,10 +64,12 @@ export function isProjectModelSelectionCompatible(input: {
   readonly cwd?: string | null;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly selection: ModelSelection;
-  readonly runtimePolicy?: Parameters<typeof fullAccessAcpProjectFolders>[0];
+  readonly runtimePolicy?: ProjectFolderRuntimePolicy;
 }): boolean {
   if (!projectNeedsAdditionalDirectoryGrants(input.project, input.cwd)) return true;
-  return projectCompatibleProviders(input).some(
+  // A saved selection is the person's choice: the narrow mode constrains only
+  // automatic picks, so validate against the unnarrowed list (1687 AC-05).
+  return projectCompatibleProviders({ ...input, worker: true }).some(
     (provider) => provider.instanceId === input.selection.instanceId,
   );
 }

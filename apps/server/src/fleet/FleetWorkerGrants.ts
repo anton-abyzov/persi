@@ -19,6 +19,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { FleetError, type FleetTarget } from "../studioFleet.ts";
 import * as FleetTargets from "./FleetTargets.ts";
@@ -34,6 +35,7 @@ import {
   WorkerGrantMintError,
   workerClientName,
 } from "./workerGrantMint.ts";
+import { forgetSentAsk } from "./workerAsks.ts";
 
 /** Renewal starts this long before a grant expires. */
 const RENEW_BEFORE = Duration.days(7);
@@ -127,6 +129,7 @@ export class FleetWorkerGrants extends Context.Service<
     >;
     readonly credential: (
       machineId: string,
+      options?: { readonly currentOnly: boolean },
     ) => Effect.Effect<WorkerCredential, FleetWorkerGrantError>;
     /** The other machine answered 401 to this token: it was revoked there. Never re-minted. */
     readonly reportRejected: (machineId: string, accessToken: string) => Effect.Effect<void>;
@@ -140,13 +143,17 @@ const make = Effect.gen(function* () {
   const targets = yield* FleetTargets.FleetTargets;
   const link = FleetTargets.linkOf(targets);
   const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const { baseDir } = yield* ServerConfig.ServerConfig;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const localEnvironmentId = yield* environment.getEnvironmentId;
   const clientName = workerClientName(localEnvironmentId);
   const lock = yield* KeyedLock.make<string>();
   const lastMint = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
   const lastRenewal = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
-  const problems = yield* Ref.make<ReadonlyMap<string, StudioFleetWorkersProblem>>(new Map());
+  // A failed change of access must not be mistaken for a failed renewal.
+  const problems = yield* Ref.make<
+    ReadonlyMap<string, { reason: StudioFleetWorkersProblem; renewalFailed: boolean }>
+  >(new Map());
 
   const loadConfig = targets.load.pipe(
     Effect.mapError((cause) => new FleetWorkerGrantError({ reason: "config", cause })),
@@ -193,9 +200,17 @@ const make = Effect.gen(function* () {
       .set(secretName(grant.machineId), new TextEncoder().encode(encodeStoredGrant(grant)))
       .pipe(Effect.mapError((cause) => new FleetWorkerGrantError({ reason: "storage", cause })));
 
+  /**
+   * Access was just gained there, so an ask to that machine is answered (2089). Here, not in the
+   * routes: a renewal ends it too, a refused Allow does not, and no window need be open.
+   */
+  const endAsk = (target: FleetTarget) =>
+    Effect.tryPromise(() => forgetSentAsk(baseDir, target.environmentId)).pipe(Effect.ignore);
+
   const describe = (target: FleetTarget, grant: StoredGrant | undefined, now: number) =>
     Effect.gen(function* () {
-      const problem = (yield* Ref.get(problems)).get(target.id) ?? null;
+      const issue = (yield* Ref.get(problems)).get(target.id);
+      const problem = issue?.reason ?? null;
       const renewable =
         canRenewWorkerGrant(target) &&
         (grant === undefined || (grant.v === 2 && grant.ongoingConsent));
@@ -213,7 +228,8 @@ const make = Effect.gen(function* () {
           ? ("revoked" as const)
           : expiresAtMs <= now
             ? ("expired" as const)
-            : !renewable && expiresAtMs - now < Duration.toMillis(RENEW_BEFORE)
+            : (!renewable || issue?.renewalFailed) &&
+                expiresAtMs - now < Duration.toMillis(RENEW_BEFORE)
               ? ("expiring" as const)
               : ("allowed" as const);
       return { status, access: grant.access, expiresAt: grant.expiresAt, renewable, problem };
@@ -233,11 +249,19 @@ const make = Effect.gen(function* () {
       })),
     );
 
-  const setProblem = (machineId: string, problem: StudioFleetWorkersProblem | null) =>
+  const setProblem = (
+    machineId: string,
+    problem: StudioFleetWorkersProblem | null,
+    operation: "mint" | "renew" = "mint",
+  ) =>
     Ref.update(problems, (current) => {
       const next = new Map(current);
       if (problem === null) next.delete(machineId);
-      else next.set(machineId, problem);
+      else
+        next.set(machineId, {
+          reason: problem,
+          renewalFailed: operation === "renew" || current.get(machineId)?.renewalFailed === true,
+        });
       return next;
     });
 
@@ -313,6 +337,7 @@ const make = Effect.gen(function* () {
         mintedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
         status: "active",
       });
+      yield* endAsk(target);
       yield* setProblem(target.id, null);
       // An explicit Allow replaces the old session there. Renewal retains its ID.
       yield* revokeSessions(target, {
@@ -364,7 +389,7 @@ const make = Effect.gen(function* () {
           // An authoritative refusal is sticky. Only a new explicit Allow can replace it.
           yield* writeGrant({ ...grant, status: "revoked", ongoingConsent: false });
           yield* setProblem(target.id, null);
-        } else yield* setProblem(target.id, reason);
+        } else yield* setProblem(target.id, reason, "renew");
         return;
       }
       yield* writeGrant({
@@ -372,6 +397,7 @@ const make = Effect.gen(function* () {
         accessToken: renewed.success.accessToken,
         expiresAt: renewed.success.expiresAt,
       });
+      yield* endAsk(target);
       yield* setProblem(target.id, null);
     });
 
@@ -414,7 +440,7 @@ const make = Effect.gen(function* () {
     });
 
   /**
-   * An unbound (bearer) grant cannot cross SpecWithCode Connect. When the
+   * An unbound (bearer) grant cannot cross Persi Connect. When the
    * machine's tailnet address no longer answers but it has a Connect address,
    * and this server's management token there is bound to its fleet key, the
    * grant is minted again bound to that key, with the same access and only
@@ -509,15 +535,17 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const credential: FleetWorkerGrants["Service"]["credential"] = (machineId) =>
+  const credential: FleetWorkerGrants["Service"]["credential"] = (machineId, options) =>
     Effect.gen(function* () {
       const target = yield* findTarget(machineId);
       return yield* lock.withLock(
         target.id,
         Effect.gen(function* () {
-          yield* carryToNewAddress(target);
-          yield* renewIfDue(target, yield* readGrant(target));
-          yield* upgradeBinding(target, yield* readGrant(target));
+          if (!options?.currentOnly) {
+            yield* carryToNewAddress(target);
+            yield* renewIfDue(target, yield* readGrant(target));
+            yield* upgradeBinding(target, yield* readGrant(target));
+          }
           const grant = yield* readGrant(target);
           if (grant === undefined)
             return yield* new FleetWorkerGrantError({ reason: "not_allowed" });

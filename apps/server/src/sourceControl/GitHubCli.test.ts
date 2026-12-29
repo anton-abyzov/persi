@@ -8,6 +8,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { ChildProcessSpawner } from "effect/process";
 
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
+
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { explainPullRequestOpenFailure } from "../orchestration-v2/ThreadFinishActionService.ts";
@@ -53,14 +55,18 @@ const node = (number: number, headRefName: string, owner = "acme") => ({
 
 /**
  * A GitHubCli over a mocked GitHubApi, git driver and process. `remotes` is what
- * `git remote -v` prints; `git` records every driver call.
+ * `git remote -v` prints; `git` records every driver call. `config` is what `git config --list`
+ * prints for a checkout with real files. Without it no file is looked for, because the test clock
+ * does not wait for the disk.
  */
 function harness(input: {
   readonly remotes: string;
+  readonly config?: string;
   readonly api: Partial<GitHubApi.GitHubApi["Service"]>;
   readonly localBranches?: ReadonlyArray<string>;
 }) {
   const git: Array<readonly [string, unknown]> = [];
+  const remoteReads: Array<string> = [];
   const record =
     <A>(name: string, value: A) =>
     (args: unknown) =>
@@ -72,7 +78,7 @@ function harness(input: {
     execute: (args) =>
       Effect.sync(() => {
         git.push(["execute", args.args]);
-        return processOutput("");
+        return processOutput(args.cwd === "/" ? "" : (input.config ?? ""));
       }),
     resolvePrimaryRemoteName: () => Effect.succeed("origin"),
     readConfigValue: () => Effect.succeed("git@github.com:acme/web.git"),
@@ -90,9 +96,11 @@ function harness(input: {
   });
   const process = Layer.mock(VcsProcess.VcsProcess)({
     run: (args) =>
-      Effect.succeed(
-        args.args[0] === "remote" ? processOutput(input.remotes) : processOutput("", 1),
-      ),
+      Effect.sync(() => {
+        if (args.args[0] !== "remote") return processOutput("", 1);
+        remoteReads.push(args.cwd);
+        return processOutput(input.remotes);
+      }),
   });
   const layer = Layer.effect(GitHubCli.GitHubCli, GitHubCli.make).pipe(
     Layer.provide(
@@ -101,10 +109,12 @@ function harness(input: {
         process,
         Layer.mock(GitHubApi.GitHubApi)(input.api),
         NodeServices.layer,
+        // Windows always asks git.
+        Layer.succeed(HostProcessPlatform, input.config === undefined ? "win32" : "linux"),
       ),
     ),
   );
-  return { layer, git };
+  return { layer, git, remoteReads };
 }
 
 describe("selectGitHubBaseRepository", () => {
@@ -203,6 +213,39 @@ describe("GitHubCli repository resolution", () => {
       assert.strictEqual(yield* gh.getDefaultBranch({ cwd: "/repo" }), "trunk");
       assert.deepStrictEqual(paths, ["github.com repos/acme/web"]);
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("asks git for the remotes once while the checkout's config is unchanged", () => {
+    const { layer, remoteReads } = harness({
+      remotes: remotesOutput(["origin", "git@github.com:acme/web.git"]),
+      config: "local\0file:.git/config\0core.bare\nfalse\0",
+      api: {
+        rest: () =>
+          Effect.succeed(
+            restResponse({
+              full_name: "acme/web",
+              html_url: "https://github.com/acme/web",
+              ssh_url: "git@github.com:acme/web.git",
+            }),
+          ),
+      },
+    });
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "github-cli-config-" });
+      yield* fs.makeDirectory(`${cwd}/.git`);
+      yield* fs.writeFileString(`${cwd}/.git/HEAD`, "ref: refs/heads/main\n");
+      yield* fs.writeFileString(`${cwd}/.git/config`, "[core]\n");
+      // The file has a real timestamp, and one from the last seconds is not trusted.
+      yield* TestClock.setTime(Date.parse("2100-01-01T00:00:00.000Z"));
+      const gh = yield* GitHubCli.GitHubCli;
+      yield* gh.getDefaultBranch({ cwd });
+      yield* gh.getDefaultBranch({ cwd });
+      assert.strictEqual(remoteReads.length, 1);
+      yield* fs.writeFileString(`${cwd}/.git/config`, "[core]\n\tbare = false\n");
+      yield* gh.getDefaultBranch({ cwd });
+      assert.strictEqual(remoteReads.length, 2);
+    }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)), Effect.scoped);
   });
 
   it.effect("reads an SSH alias remote through github.com", () => {
@@ -351,6 +394,117 @@ describe("GitHubCli.listPullRequestsByHead", () => {
       );
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("marks a renamed repository's own pull requests with the remote's old name", () => {
+    // `acme/web` was renamed to `acme/site`; the remote still says `acme/web`.
+    const renamed = {
+      ...node(1782, "feature/a"),
+      url: "https://github.com/acme/site/pull/1782",
+      headRepository: { name: "site", nameWithOwner: "acme/site" },
+    };
+    const fork = {
+      ...node(1783, "feature/a", "someone"),
+      headRepository: { name: "site", nameWithOwner: "someone/site" },
+    };
+    const documents: Array<string> = [];
+    const { layer } = harness({
+      remotes,
+      api: {
+        graphql: (input) =>
+          Effect.sync(() => {
+            documents.push(input.query);
+            return encodeJson({
+              data: {
+                repository:
+                  input.variables?.number === undefined
+                    ? { nameWithOwner: "acme/site", h0: { nodes: [renamed, fork] } }
+                    : { nameWithOwner: "acme/site", pullRequest: renamed },
+              },
+            });
+          }),
+      },
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubCli.GitHubCli;
+      const listed = yield* gh
+        .listPullRequestsByHead({
+          cwd: "/repo",
+          headSelector: "feature/a",
+          state: "open",
+          limit: 5,
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("50 millis");
+      const rows = yield* Fiber.join(listed);
+      assert.deepStrictEqual(
+        rows.map((pr) => [
+          pr.number,
+          pr.headRepositoryNameWithOwner,
+          pr.headRepositoryPreviousNameWithOwner,
+          pr.url,
+        ]),
+        [
+          [1782, "acme/site", "acme/web", "https://github.com/acme/site/pull/1782"],
+          [1783, "someone/site", undefined, fork.url],
+        ],
+      );
+      const byNumber = yield* gh.getPullRequest({ cwd: "/repo", reference: "1782" });
+      assert.strictEqual(byNumber.headRepositoryPreviousNameWithOwner, "acme/web");
+      assert.isTrue(documents.every((query) => query.includes("nameWithOwner\n")));
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "finds a transferred repository's pull request under the owner the remote names",
+    () => {
+      // `acme/web` moved to `neworg/site`; `acme:feature/a` still names its branch.
+      const moved = {
+        ...node(1782, "feature/a", "neworg"),
+        isCrossRepository: false,
+        url: "https://github.com/neworg/site/pull/1782",
+        headRepository: { name: "site", nameWithOwner: "neworg/site" },
+      };
+      // acme forked it back since: that owner's own fork still comes first.
+      const ownFork = {
+        ...node(1790, "feature/a"),
+        isCrossRepository: true,
+        headRepository: { name: "site", nameWithOwner: "acme/site" },
+      };
+      const { layer } = harness({
+        remotes,
+        api: {
+          graphql: () =>
+            Effect.succeed(
+              encodeJson({
+                data: {
+                  repository: { nameWithOwner: "neworg/site", h0: { nodes: [moved, ownFork] } },
+                },
+              }),
+            ),
+        },
+      });
+      return Effect.gen(function* () {
+        const gh = yield* GitHubCli.GitHubCli;
+        const listed = yield* gh
+          .listPullRequestsByHead({
+            cwd: "/repo",
+            headSelector: "acme:feature/a",
+            state: "open",
+            limit: 5,
+          })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("50 millis");
+        const rows = yield* Fiber.join(listed);
+        assert.deepStrictEqual(
+          rows.map((pr) => [pr.number, pr.headRepositoryPreviousNameWithOwner]),
+          [
+            [1790, undefined],
+            [1782, "acme/web"],
+          ],
+        );
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("maps API failures onto the errors callers handle", () => {
     const { layer } = harness({

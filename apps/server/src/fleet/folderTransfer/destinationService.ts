@@ -47,7 +47,12 @@ import {
   UnavailableSnapshotError,
 } from "./sourceClient.ts";
 import { previewUndo, undoApply, type UndoPreview, type UndoResult } from "./undo.ts";
-import { type ReceivedSecret, removeReceivedSecrets, writeSecretFile } from "./secrets.ts";
+import {
+  type ReceivedSecret,
+  removeReceivedSecrets,
+  SECRET_NOT_APPROVED,
+  writeSecretFile,
+} from "./secrets.ts";
 import { dropReceivingKey, openSealedSecret, receivingKeyFor } from "./secretsKey.ts";
 import { previewRevision } from "./destinationPreviewRevision.ts";
 import {
@@ -117,7 +122,7 @@ export interface DestinationRecord {
   readonly operationId: string;
   /** The source's remaining address: its Tailscale one when both are offered (the fallback), or its only address. */
   readonly sourceUrl: string;
-  /** The source's SpecWithCode Connect address, pulled from first when present. */
+  /** The source's Persi address, pulled from first when present. */
   readonly sourceConnectUrl?: string;
   readonly token: string;
   readonly sourceEnvironmentId: string;
@@ -137,6 +142,8 @@ export interface DestinationRecord {
   readonly title: string;
   readonly selection: ReadonlyArray<FileClass>;
   readonly purpose?: "add-to-machine" | "review";
+  /** The source does not trust its checkout's agent settings: a new project here starts untrusted. */
+  readonly untrustedCheckout?: true;
   readonly decisions: Readonly<Record<string, Choice>>;
   readonly clone: ReadonlyArray<string>;
   /** Repository rows left out of the copy; missing on records from before it existed. */
@@ -200,6 +207,7 @@ export interface StartCopyInput {
   readonly selection?: ReadonlyArray<FileClass>;
   readonly projectId?: string;
   readonly purpose?: "add-to-machine" | "review";
+  readonly untrustedCheckout?: true;
 }
 
 export interface DestinationHooks {
@@ -416,7 +424,7 @@ export class DestinationCopies {
     once?: { readonly timeoutMs: number },
     connectOnly = false,
   ) {
-    // SpecWithCode Connect is the primary route; the tailnet is the fallback.
+    // Persi is the primary route; the tailnet is the fallback.
     const options: SourceClientOptions = {
       baseUrl: record.sourceConnectUrl ?? record.sourceUrl,
       ...(record.sourceConnectUrl !== undefined
@@ -549,6 +557,7 @@ export class DestinationCopies {
       title: input.title,
       selection,
       ...(input.purpose ? { purpose: input.purpose } : {}),
+      ...(input.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
       decisions: {},
       clone: [],
       mirror: false,
@@ -586,6 +595,8 @@ export class DestinationCopies {
           ? { sourceBatchChunks: hello.maxBatchChunks }
           : {}),
         projectRelativePath: relative,
+        // The source's own answer counts, not only the client's start input.
+        ...(hello.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
       };
       await writeJson(paths.record, record);
     } catch (cause) {
@@ -1331,13 +1342,7 @@ export class DestinationCopies {
     await privateDirectory(paths.staging);
     const client = this.client(record, signal);
     const needs = pullRequirements(plan);
-    let last = 0;
-    const onProgress = (progress: PullProgress) => {
-      const now = Date.now();
-      if (now - last < 1_000 && progress.filesDone < progress.filesTotal) return;
-      last = now;
-      void this.update(op, { progress: { phase: "files", ...progress } }).catch(() => undefined);
-    };
+    const onProgress = this.progressWriter(op, "files");
     const batchSize = batchChunksFor(this.hooks.maxBatchChunks ?? record.sourceBatchChunks);
     const pulled = await pullFiles({
       client,
@@ -1358,6 +1363,7 @@ export class DestinationCopies {
         .filter((action) => action.entry?.type === "symlink" && action.entry.target !== undefined)
         .map((action) => ({ path: action.path, target: action.entry!.target! })),
       signal,
+      onProgress: this.progressWriter(op, "verify"),
     });
     // Refreshed files carry new hashes; Apply checks replayed writes against them.
     const refreshed = new Map([...pulled.refreshed, ...final.refreshed]);
@@ -1384,6 +1390,17 @@ export class DestinationCopies {
     await this.apply(next, signal);
   }
 
+  /** Writes a step's counts at most once a second, and always its last one. */
+  private progressWriter(op: string, phase: "files" | "verify" | "apply") {
+    let last = 0;
+    return (progress: PullProgress) => {
+      const now = Date.now();
+      if (now - last < 1_000 && progress.filesDone < progress.filesTotal) return;
+      last = now;
+      void this.update(op, { progress: { phase, ...progress } }).catch(() => undefined);
+    };
+  }
+
   private async apply(record: DestinationRecord, _signal: AbortSignal) {
     const op = record.operationId;
     const paths = this.paths(op);
@@ -1402,6 +1419,7 @@ export class DestinationCopies {
       leftBehind: leftBehind(manifest, unstable),
       unstable,
       ...(record.targetApproved ? { approved: record.targetApproved } : {}),
+      onProgress: this.progressWriter(op, "apply"),
     });
     // Apply's lines first: they name any folder it refused, and the list is cut.
     const warnings = [...result.warnings, ...record.warnings].slice(0, 200);
@@ -1476,7 +1494,17 @@ export class DestinationCopies {
           : !isSafeRelativePath(file.path)
       )
         throw new CopyError("refused", "The source offered a secret file outside the folder.");
-      const served = await client.secretFile(file.path);
+      const served = await client.secretFile(file.path).catch((cause: unknown) => {
+        // The approval went after the list was read: the same refusal as a list without it.
+        if (!(cause instanceof SourceClientError) || cause.message !== SECRET_NOT_APPROVED)
+          throw cause;
+        const here = new Set((current.secrets ?? []).map((item) => item.path));
+        const wanted = [...offered.map((item) => item.path), ...(current.secretsExpected ?? [])];
+        const missing = new Set(wanted.filter((path) => !here.has(path))).size;
+        throw new CopyError("refused", Messages.secretsNotOfferedMessage(current, missing), {
+          missingSecrets: missing,
+        });
+      });
       const bytes = await this.secretBytes(current, served, offer.sealed);
       const written = await writeSecretFile({
         targetRoot:
@@ -1743,7 +1771,7 @@ export function toCopyError(cause: unknown, record?: DestinationRecord): CopyErr
       unsupported_url: "The source address is not a private tailnet address.",
       unreachable: "The source machine stopped answering.",
       outdated_source:
-        "The source machine runs an older SpecWithCode without folder copy. Update it first.",
+        "The source machine runs an older Persi without folder copy. Update it first.",
       unauthorized: "The source no longer accepts this copy. Start it again.",
       wrong_machine: "The source address answered for a different machine.",
       refused: cause.message,

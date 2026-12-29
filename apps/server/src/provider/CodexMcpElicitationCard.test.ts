@@ -22,13 +22,14 @@ import {
   undeliveredAnswerNotice,
   unreadableFormNotice,
 } from "./ClaudeMcpElicitation.ts";
-import { urlRefusedNotice, urlUnattendedNotice } from "./ClaudeMcpUrlElicitation.ts";
+import { urlRefusedNotice } from "./ClaudeMcpUrlElicitation.ts";
 import {
   type CodexCardAnswer,
   type CodexCardArtifacts,
   codexCardAnswer,
   codexCardNativeRequestId,
   type CodexElicitationPlan,
+  codexUrlUnattendedNotice,
   planCodexMcpElicitation,
   redactElicitationAnswer,
   showCodexMcpCard,
@@ -185,7 +186,7 @@ describe("planCodexMcpElicitation", () => {
       },
     } as const;
     expect(planCodexMcpElicitation(disposition, person).type).toBe("card");
-    expect(toMcpElicitationResponse(disposition, "accept")).toEqual({ action: "decline" });
+    expect(toMcpElicitationResponse(disposition, "accept")).toEqual({ action: "cancel" });
     // A real yes/no/how-long set is still answered on the generic approval.
     expect(
       toMcpElicitationResponse(
@@ -222,7 +223,7 @@ describe("planCodexMcpElicitation", () => {
         required: ["recordSession"],
       },
     } as const;
-    expect(toMcpElicitationResponse(recording, "accept")).toEqual({ action: "decline" });
+    expect(toMcpElicitationResponse(recording, "accept")).toEqual({ action: "cancel" });
     expect(planCodexMcpElicitation(recording, person).type).toBe("card");
     const scoped = {
       ...base,
@@ -274,7 +275,7 @@ describe("planCodexMcpElicitation", () => {
         required: ["size"],
       },
     } as const;
-    expect(toMcpElicitationResponse(outside, "accept")).toEqual({ action: "decline" });
+    expect(toMcpElicitationResponse(outside, "accept")).toEqual({ action: "cancel" });
     expect(planCodexMcpElicitation(outside, person).type).toBe("card");
     // A valid default is no answer either when the choices are not yes/no.
     const sized = {
@@ -591,7 +592,7 @@ describe("planCodexMcpElicitation", () => {
         required: ["team"],
       },
     } as unknown as Elicitation;
-    expect(toMcpElicitationResponse(form, "accept")).toEqual({ action: "decline" });
+    expect(toMcpElicitationResponse(form, "accept")).toEqual({ action: "cancel" });
     expect(planCodexMcpElicitation(form, person).type).toBe("card");
   });
 
@@ -719,17 +720,22 @@ describe("planCodexMcpElicitation", () => {
     expect(plan.resultFor({ decision: "cancel" })).toEqual({ action: "cancel" });
   });
 
-  it("declines a refused link, and any link in a turn without a person, with notices", () => {
+  it("declines a refused link, and cancels any link in a turn without a person, with notices", () => {
     expect(planCodexMcpElicitation(link("javascript:alert(1)"), person)).toEqual({
       type: "answer",
       response: { action: "decline" },
       notice: urlRefusedNotice("linear", "scheme"),
     });
+    // Nobody could answer, so nobody refused: cancel, which a server does not
+    // keep as a lasting denial.
     expect(planCodexMcpElicitation(link("https://linear.app/a"), { withoutPerson: true })).toEqual({
       type: "answer",
-      response: { action: "decline" },
-      notice: urlUnattendedNotice("linear"),
+      response: { action: "cancel" },
+      notice: codexUrlUnattendedNotice("linear"),
     });
+    expect(codexUrlUnattendedNotice("linear")).toBe(
+      "linear asked you to open a link, but this turn runs without you, so it was cancelled.",
+    );
   });
 });
 

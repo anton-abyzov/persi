@@ -1,6 +1,6 @@
 # Outside agents
 
-Agents that SpecWithCode did not start can work with an environment through its
+Agents that Persi did not start can work with an environment through its
 MCP server. They can read projects and threads, start and message threads, see
 which providers and models are available, and run work on the other machines in
 your fleet. This covers Claude Code or Codex in your own terminal, ChatGPT,
@@ -9,21 +9,21 @@ in once, and you choose what it may do.
 
 ## Get the MCP URL
 
-In **Settings → Machines**, open a saved environment's menu and choose
-**Copy MCP URL**. The URL is the environment's address followed by `/mcp`, for
-example:
+In **Settings → Machines → Advanced → Saved connections**, open a connection's
+menu and choose **Copy MCP URL**. The URL is the environment's address followed
+by `/mcp`, for example:
 
 ```text
 https://<environment-address>/mcp
 ```
 
 The copied URL uses the route this device is connected over, so an agent on the
-same device can reach it. When the environment also has a SpecWithCode Connect
+same device can reach it. When the environment also has a Persi
 address, the menu offers **Copy public MCP URL** for agents that run on the
 internet.
 
 - **An agent on your own computers** can use `localhost` on the host,
-  SpecWithCode Connect, or any `https` address, such as
+  Persi, or any `https` address, such as
   [Tailscale HTTPS](./remote-access.md#tailscale-https-optional). Signing in
   sends the agent's credentials to the environment, and agents only do that
   over `https` or to `localhost`. A plain-`http` LAN or Tailscale address, like
@@ -31,7 +31,7 @@ internet.
   signing in.
 - **A hosted agent**, such as ChatGPT, Claude.ai, Grok or a bot running in the
   cloud, must reach the environment from the internet. Use the public
-  SpecWithCode Connect address (`https://<label>.<connect-domain>/mcp`). A
+  Persi address (`https://<label>.<connect-domain>/mcp`). A
   Tailscale address only works from your own tailnet.
 
 ## Approve a sign-in
@@ -46,7 +46,7 @@ The page names the agent and where its access goes:
   services you trust with it.
 
 Only approve a sign-in you just started. To approve, enter a pairing code from
-**Settings → Machines** or from `specweave-studio auth pairing create` on the
+**Settings → Machines** or from `persi auth pairing create` on the
 host. A browser already signed in to the environment with permission to manage
 access can approve without a code.
 
@@ -85,15 +85,15 @@ codex mcp login specwithcode
 Add the environment as a custom MCP connector in ChatGPT's apps settings:
 
 1. Create a new app or connector with a custom MCP server.
-2. Set the server URL to the public SpecWithCode Connect MCP URL.
+2. Set the server URL to the public Persi MCP URL.
 3. Choose **OAuth** for authentication. ChatGPT discovers the rest; you do not
    need a client ID or secret.
 4. Create it, then approve the sign-in page that opens.
 
 ## Claude.ai
 
-In Claude.ai, open **Settings → Connectors** and choose **Add custom
-connector**. Paste the public SpecWithCode Connect MCP URL and leave the OAuth
+In Claude.ai, open Claude's **Settings → Connectors** and choose **Add custom
+connector**. Paste the public Persi MCP URL and leave the OAuth
 client fields empty: Claude.ai registers itself. Connect it, then approve the
 sign-in page that opens.
 
@@ -105,13 +105,16 @@ Some clients cannot run an OAuth sign-in and can only send a fixed
 host, run:
 
 ```sh
-specweave-studio auth mcp-token create --label grok-bot --access read-only --ttl 7d
+persi auth mcp-token create --label grok-bot --access read-only --ttl 7d
 ```
 
 - `--label` names the client in **Settings → Machines**.
 - `--access` is the most the token may do: `read-only`, `approval-required`,
   `auto-accept-edits`, `auto` or `full-access`, the same levels as a sign-in.
-- `--ttl` is how long it lasts. It defaults to 30 days.
+  Always pass it. If you leave it out, the token gets `auto`, which can start
+  and run threads. It is not read-only.
+- `--ttl` is how long it lasts. It defaults to 30 days and cannot be longer than
+  90 days.
 
 The token is printed once. Store it like a password; anyone holding it gets the
 access you chose. The client sends it on every request:
@@ -121,7 +124,7 @@ Authorization: Bearer <token>
 ```
 
 For Grok or the OpenAI Responses API, set the remote MCP tool's server URL to
-the public SpecWithCode Connect MCP URL and pass the token as a bearer
+the public Persi MCP URL and pass the token as a bearer
 authorization header. For example, with the OpenAI Responses API:
 
 ```json
@@ -154,12 +157,19 @@ allows:
    `studio_threads_wait` waits on several threads at once.
 
 A thread there never runs with more permissions than the lower of the agent's
-access and what that machine lets this one use. Allow workers on a machine in
-**Settings → Machines**, under **Limits** on the machine's card; each machine sets what
-others may use on it in **Settings → Machines → Who can run work here**.
+access and what that machine lets this one use. Allowing a machine for the first
+time also lets this one copy an OpenAI key saved there for live voice, without
+asking, and a newer key or removal there replaces or deletes this machine's own
+key, so [read this first](./add-a-machine.md#the-openai-key-for-live-voice).
+Allow this in **Settings → Machines** with **Set up…** on the machine's card, and later change the
+access on the card's line about starting work there; each machine
+sets what others may use on it in **Settings → Machines → Who can run work here**.
 
 ## Remove an agent
 
 Approved agents and static tokens appear under **Settings → Machines** like
 other clients. Revoke one there to cut off its access immediately. A sign-in
 lasts 30 days; after that the agent asks you to approve it again.
+
+From a terminal on the host, `persi auth mcp-token list` shows tokens and approved
+agents, and `persi auth mcp-token revoke <id>` cuts one off at once.

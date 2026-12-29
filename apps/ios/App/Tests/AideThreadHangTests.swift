@@ -4,10 +4,11 @@ import Weave
 import SWCSync
 @testable import SWCFeatures
 
-/// Build 38 hung an iPhone Duo in an Percy thread (scene-update watchdog, main
+/// Build 38 hung an iPhone Duo in an Persi thread (scene-update watchdog, main
 /// thread in layout). This opens the same shape of thread on the whole app,
 /// scrolls through the bottom of the transcript and fails when the main thread
-/// stops answering for longer than a frame budget allows.
+/// stops answering for longer than a frame budget allows. The host is pinned to
+/// the Duo's unfolded landscape size, so the column exists on any simulator.
 nonisolated final class AideThreadHangTests: XCTestCase {
   /// The coordinator in the column beside the thread.
   @MainActor func testAideThreadSettlesBesideTheCoordinator() throws {
@@ -46,18 +47,25 @@ nonisolated final class AideThreadHangTests: XCTestCase {
       previous?.makeKey()
     }
 
+    // Started before the first layout at this size, so a stall there counts.
     let stalls = StallWatch()
     stalls.start()
     defer { stalls.stop() }
 
+    host.traitOverrides.horizontalSizeClass = .regular
+    host.view.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+    host.view.layoutIfNeeded()
+
     RunLoop.current.run(until: Date().addingTimeInterval(2))
-    attach(host, "Percy thread opened")
-    let scroll = try XCTUnwrap(transcriptScrollView(in: host.view), "no transcript scroll view")
-    let bottom = max(0, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
+    attach(host, "Persi thread opened")
+    let scroll = try XCTUnwrap(transcriptScrollView(in: host.view), "no scrollable transcript beside the column")
+    let bottom = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+    let top = -scroll.adjustedContentInset.top
+    XCTAssertGreaterThan(bottom - top, 200, "too little to scroll past the scroll-to-latest button")
     // Rest at every point of the bottom 400 pt, where the scroll-to-latest
     // button comes and goes and the collapsed rows sit.
     var offset = bottom
-    while offset > bottom - 400, offset > 0 {
+    while offset > bottom - 400, offset > top {
       scroll.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
       RunLoop.current.run(until: Date().addingTimeInterval(0.12))
       offset -= 6
@@ -66,15 +74,21 @@ nonisolated final class AideThreadHangTests: XCTestCase {
     // At rest a settled layout leaves the main thread idle.
     stalls.reset()
     RunLoop.current.run(until: Date().addingTimeInterval(2))
-    attach(host, "Percy thread after scrolling")
+    attach(host, "Persi thread after scrolling")
     XCTAssertLessThan(stalls.longest, 0.5, "the main thread stalled for \(stalls.longest) s at rest")
     XCTAssertLessThan(stalls.busyRatio, 0.3, "the main thread stayed busy at rest (\(stalls.busyRatio) of pings late)")
   }
 
+  /// The thread's transcript: the tallest vertical scroll view in the half
+  /// beside the column, whose own list or chat may be taller. The header and
+  /// composer cover part of it as insets, so it can scroll with content
+  /// shorter than its bounds.
   @MainActor private func transcriptScrollView(in view: UIView) -> UIScrollView? {
     var best: UIScrollView?
     func walk(_ v: UIView) {
-      if let s = v as? UIScrollView, s.bounds.height > 200, s.contentSize.height > s.bounds.height,
+      if let s = v as? UIScrollView, s.bounds.height > 200,
+         s.contentSize.height + s.adjustedContentInset.top + s.adjustedContentInset.bottom > s.bounds.height + 1,
+         s.convert(s.bounds, to: view).midX > view.bounds.midX + 1,
          best == nil || s.contentSize.height > best!.contentSize.height { best = s }
       v.subviews.forEach(walk)
     }

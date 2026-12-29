@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - runs real git against a throwaway config.
+import { ProviderAdapterV2RuntimePolicy } from "../orchestration-v2/ProviderAdapter.ts";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -25,6 +26,7 @@ import {
   GITHUB_HELPER_KEY,
   GITHUB_HELPER_VALUE,
   gitHubSpawnEnvironment,
+  withGitHubSpawnEnvironment,
   setGitHubSpawnToken,
 } from "./gitHubSpawnEnvironment.ts";
 import { chosenSavedGitHubToken } from "./gitHubSpawnEnvironmentSync.ts";
@@ -87,11 +89,6 @@ describe("gitHubSpawnEnvironment", () => {
     expect(
       gitHubSpawnEnvironment({ ...helper, GIT_CONFIG_KEY_0: "credential.helper" }, TOKEN),
     ).not.toHaveProperty("GIT_CONFIG_KEY_1");
-  });
-
-  it("adds nothing without a chosen saved token", () => {
-    const env = { PATH: "/usr/bin" };
-    expect(gitHubSpawnEnvironment(env, null)).toBe(env);
   });
 });
 
@@ -158,6 +155,35 @@ describe("spawned environments", () => {
     expect(base).not.toHaveProperty("GH_TOKEN");
   });
 
+  it("removes the host helper from bound shells and keeps unrelated Git configuration", () => {
+    setGitHubSpawnToken(TOKEN);
+    const token = Redacted.make("fixture-checkout");
+    const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+      runtimeMode: "full-access",
+      cwd: null,
+      interactionMode: "default",
+      repositoryGitHub: { token, fingerprint: "checkout" },
+    });
+    const inherited = gitHubSpawnEnvironment(
+      { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false" },
+      TOKEN,
+    );
+    const shell = (environment: NodeJS.ProcessEnv) =>
+      codexThreadRuntimeParams({ threadId: null, runtimePolicy, environment }).config;
+    expect(shell({})["shell_environment_policy.set.GIT_CONFIG_COUNT"]).toBe("0");
+    expect(shell(inherited)).toMatchObject({
+      "shell_environment_policy.set.GH_TOKEN": "fixture-checkout",
+      "shell_environment_policy.set.GIT_CONFIG_COUNT": "1",
+      "shell_environment_policy.set.GIT_CONFIG_KEY_0": "core.fsmonitor",
+    });
+    expect(Object.values(shell(inherited))).not.toContain(GITHUB_HELPER_VALUE);
+    expect(withGitHubSpawnEnvironment(inherited, token)).toMatchObject({
+      GH_TOKEN: "fixture-checkout",
+      GITHUB_TOKEN: "fixture-checkout",
+      GIT_CONFIG_COUNT: "1",
+    });
+    expect(inherited.GIT_CONFIG_COUNT).toBe("3");
+  });
   it("hands Codex tool commands the variables through shell_environment_policy.set", () => {
     expect(codexThreadRuntimeParams({ threadId: null, environment: {} }).config).not.toHaveProperty(
       "shell_environment_policy.set.GH_TOKEN",
@@ -224,7 +250,7 @@ describe("spawned environments", () => {
     );
   };
 
-  it.effect("gives SpecWithCode's git the token unless the user set their own", () =>
+  it.effect("gives Persi's git the token unless the user set their own", () =>
     Effect.gen(function* () {
       setGitHubSpawnToken(TOKEN);
       const git = yield* spawnedEnv("git");

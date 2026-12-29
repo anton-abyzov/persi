@@ -93,6 +93,7 @@ import {
   SESSION_NAMES,
   type SessionName,
 } from "./CardAnswerProvenance.sessions.testkit.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as FullAccessApprovals from "./FullAccessApprovals.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -352,6 +353,20 @@ const PERSON_ONLY_CARDS = {
     question: { id: "approval", labels: ["Approve", "Decline"] },
     accept: { answers: { approval: "Approve" } },
     decline: { answers: { approval: "Decline" } },
+  },
+  "route confirm": {
+    kind: "user_input",
+    requestId: (name) => `project-route:v1:${name}:0123abcd`,
+    question: { id: "send", labels: ["Send", "Don't send"] },
+    accept: { answers: { send: "Send" } },
+    decline: { answers: { send: "Don't send" } },
+  },
+  "Codex MCP tool approval question": {
+    kind: "user_input",
+    requestId: (name) => `request:${name}`,
+    question: { id: "mcp_tool_call_approval_call_1", labels: ["Allow", "Cancel"] },
+    accept: { answers: { mcp_tool_call_approval_call_1: "Allow" } },
+    decline: { answers: { mcp_tool_call_approval_call_1: "Cancel" } },
   },
 } satisfies Record<string, CardSpec>;
 type PersonOnlyCard = keyof typeof PERSON_ONLY_CARDS;
@@ -709,6 +724,7 @@ describe("raising Full access by a settings save or a move", () => {
       Layer.provide(
         Layer.mergeAll(
           ThreadManagementService.layer,
+          CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase)),
           // The card's project has no folder of its own, so the chat moves as it is.
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
             namedProjectsRoot: "/projects",

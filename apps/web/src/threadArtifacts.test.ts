@@ -91,3 +91,23 @@ it("lists a fenced path list and files written outside the workspace", () => {
   const first = artifacts[0]!;
   expect("meta" in first && first.meta.filePath).toBe(`${cws}/screenshot-2.png`);
 });
+
+it("keeps the entries of an unchanged message, and reads it again when its places change", () => {
+  const reply = { id: "m1", text: "Cover `cover.png`, notes `docs/notes.md`." };
+  const paths = (messages: ReadonlyArray<{ id: string; text: string }>, cwd: string) =>
+    collectThreadArtifacts(messages, cwd).flatMap((artifact) =>
+      "meta" in artifact ? [artifact.meta.filePath] : [],
+    );
+  const before = collectThreadArtifacts([reply], CWD);
+  // A running thread's list keeps its checks and rows while these are the same objects.
+  const after = collectThreadArtifacts([reply, { id: "m2", text: "See `docs/plan.md`." }], CWD);
+  expect(after.slice(1).every((artifact, index) => artifact === before[index])).toBe(true);
+  expect(after).toHaveLength(before.length + 1);
+
+  const folder = { id: "m3", text: "Assets are in `/Users/me/Downloads/cws/`." };
+  expect(paths([reply, folder], CWD)).toEqual([
+    `${CWD}/docs/notes.md`,
+    "/Users/me/Downloads/cws/cover.png",
+  ]);
+  expect(paths([reply], "/work")).toEqual(["/work/docs/notes.md", "/work/cover.png"]);
+});

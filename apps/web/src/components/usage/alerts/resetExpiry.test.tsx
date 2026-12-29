@@ -3,11 +3,13 @@ import {
   EnvironmentId,
   ProviderInstanceId,
   ProviderDriverKind,
+  UsageLimitSourceId,
   type ServerProvider,
 } from "@specweave-studio/contracts";
+import type { LimitPresentations } from "@specweave-studio/shared/usageLimits";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   replacesBankedNotice,
   expiringFullResets,
@@ -159,6 +161,18 @@ it("replaces only the aggregate notification for the same credit expiry", () => 
   expect(replacesBankedNotice(alert, [])).toBe(false);
   expect(replacesBankedNotice({ ...alert, kind: "window" }, [warning])).toBe(false);
   expect(replacesBankedNotice({ ...alert, accountKey: "another" }, [warning])).toBe(false);
+  // A folded line covers its folded reading's own banked expiry (1713).
+  expect(
+    replacesBankedNotice(
+      {
+        ...alert,
+        accountKey: "another",
+        periodEnd: 1,
+        mergedKeys: [{ accountKey: alert.accountKey, periodEnd: alert.periodEnd }],
+      },
+      [warning],
+    ),
+  ).toBe(true);
 });
 
 it("uses the newest native snapshot even without usage windows or matching timestamp precision", () => {
@@ -204,4 +218,221 @@ it("uses the newest native snapshot even without usage windows or matching times
     { instanceId: "codex", creditId: "first" },
   ]);
   expect([one(false).exact, one(false).redeem.input]).toEqual([false, { instanceId: "codex" }]);
+});
+
+describe("two machines on one account", () => {
+  const machine = (reading: {
+    checkedAt: string;
+    creditsAt?: string;
+    left: ReadonlyArray<ReturnType<typeof credit>>;
+    /** Null when the reading has no usage windows at all. */
+    weeklyUsed?: number | null;
+  }) => {
+    const provider: ServerProvider = {
+      driver: ProviderDriverKind.make("codex"),
+      instanceId: ProviderInstanceId.make("codex"),
+      enabled: true,
+      installed: true,
+      version: "1",
+      status: "ready",
+      auth: { status: "authenticated", email: "user@example.com" },
+      checkedAt: reading.checkedAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt: reading.checkedAt,
+        ...(reading.creditsAt ? { resetCreditsObservedAt: reading.creditsAt } : {}),
+        windows:
+          reading.weeklyUsed === null
+            ? []
+            : [
+                {
+                  id: "weekly",
+                  kind: "weekly",
+                  label: "Weekly",
+                  usedPercent: reading.weeklyUsed ?? 50,
+                  resetsAt: new Date(now + 6 * 24 * hour).toISOString(),
+                },
+              ],
+        resetCredits: {
+          availableCount: reading.left.length,
+          fullResetExpiries: [...reading.left],
+          redeemsChosenCredit: true,
+        },
+      },
+    };
+    return { entry: { target: { label: "host" } }, serverConfig: { providers: [provider] } };
+  };
+  const at = (offset: number) => new Date(now + offset).toISOString();
+  const used = credit("used", 20 * hour);
+  const kept = credit("kept", 40 * hour);
+  // Read its usage last, but its balance dates from before the reset was used.
+  const staleBalance = machine({
+    checkedAt: at(-1 * hour),
+    creditsAt: at(-5 * hour),
+    left: [used, kept],
+    weeklyUsed: 72,
+  });
+  const first = EnvironmentId.make("a-host");
+  const second = EnvironmentId.make("b-host");
+  const bothWays = (other: ReturnType<typeof machine>, one = staleBalance) =>
+    [
+      new Map([
+        [first, one],
+        [second, other],
+      ]),
+      new Map([
+        [first, other],
+        [second, one],
+      ]),
+    ].map((presentations) => {
+      const accounts = resetExpiryAccounts(presentations, now);
+      expect(accounts).toHaveLength(1);
+      return accounts[0]!;
+    });
+
+  it("reminds of and lists only the resets the newest balance still has", () => {
+    const accounts = bothWays(machine({ checkedAt: at(-2 * hour), left: [kept], weeklyUsed: 40 }));
+    for (const account of accounts) {
+      expect(account.expiring.map(({ id }) => id)).toEqual(["kept"]);
+      expect(account.credits.availableCount).toBe(1);
+      expect(account.due.map(({ creditId }) => creditId)).toEqual(["kept"]);
+      // The hint still reads the newest usage, which the other machine has.
+      expect(account.weekly?.usedPercent).toBe(72);
+      expect(account.redeem.input).toEqual({ instanceId: "codex", creditId: "kept" });
+    }
+    // The machine that read the balance is the one asked to redeem from it.
+    expect(accounts.map(({ redeem }) => redeem.environmentId)).toEqual([second, first]);
+  });
+
+  it("says nothing once the newest balance is empty", () => {
+    for (const account of bothWays(machine({ checkedAt: at(-2 * hour), left: [] }))) {
+      expect(account.expiring).toEqual([]);
+      expect(account.due).toEqual([]);
+      expect(account.message).toBeNull();
+    }
+  });
+
+  it("does not let an older empty balance hide a newer one, whatever its usage time", () => {
+    const olderEmpty = machine({ checkedAt: at(-1), creditsAt: at(-6 * hour), left: [] });
+    for (const account of bothWays(olderEmpty)) {
+      expect(account.expiring.map(({ id }) => id)).toEqual(["used", "kept"]);
+    }
+  });
+
+  it("compares balance times before an empty pooled balance clears the resets", () => {
+    // Without windows the newer balance is not pooled, so the older empty one is all the pool has.
+    const unpooled = machine({ checkedAt: at(-2 * hour), left: [kept], weeklyUsed: null });
+    const olderEmpty = machine({ checkedAt: at(-1), creditsAt: at(-6 * hour), left: [] });
+    for (const account of bothWays(unpooled, olderEmpty)) {
+      expect(account.expiring.map(({ id }) => id)).toEqual(["kept"]);
+    }
+  });
+
+  it("keeps the other machine's live weekly reading when the newest usage has none", () => {
+    const noWindows = machine({ checkedAt: at(-1), left: [kept], weeklyUsed: null });
+    for (const account of bothWays(noWindows)) {
+      expect(account.expiring.map(({ id }) => id)).toEqual(["kept"]);
+      expect(account.weekly?.usedPercent).toBe(72);
+    }
+  });
+
+  it("reads the same weekly use in either order when both were read at the same time", () => {
+    const a = machine({ checkedAt: at(-1), left: [kept], weeklyUsed: 30 });
+    const b = machine({ checkedAt: at(-1), left: [kept], weeklyUsed: 60 });
+    const weekly = (entries: Array<[EnvironmentId, typeof a]>) =>
+      resetExpiryAccounts(new Map(entries), now)[0]?.weekly?.usedPercent;
+    expect([
+      weekly([
+        [first, a],
+        [second, b],
+      ]),
+      weekly([
+        [second, b],
+        [first, a],
+      ]),
+    ]).toEqual([30, 30]);
+  });
+
+  describe("with a usage hub", () => {
+    const withHub = (
+      native: ReturnType<typeof machine>,
+      hub: { checkedAt: string; left: ReadonlyArray<ReturnType<typeof credit>>; lists?: boolean },
+    ) => {
+      const next = hub.left[0];
+      const presentations = new Map<
+        EnvironmentId,
+        NonNullable<ReturnType<LimitPresentations["get"]>>
+      >([
+        [first, native],
+        [
+          second,
+          {
+            entry: { target: { label: "hub-host" } },
+            serverConfig: {
+              providers: [],
+              usageLimitSources: [
+                {
+                  id: UsageLimitSourceId.make("cliproxy-hub"),
+                  kind: "cliproxy" as const,
+                  label: "Hub",
+                  checkedAt: hub.checkedAt,
+                  accounts: [
+                    {
+                      id: "account.json",
+                      driver: ProviderDriverKind.make("codex"),
+                      email: "user@example.com",
+                      usageLimits: {
+                        ...native.serverConfig.providers[0]!.usageLimits!,
+                        checkedAt: hub.checkedAt,
+                        resetCreditsObservedAt: undefined,
+                        resetCredits: {
+                          availableCount: hub.left.length,
+                          ...(next ? { nextCreditId: next.id, nextExpiresAt: next.expiresAt } : {}),
+                          ...(hub.lists === false ? {} : { fullResetExpiries: [...hub.left] }),
+                        },
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      ]);
+      const accounts = resetExpiryAccounts(presentations, now);
+      expect(accounts).toHaveLength(1);
+      return accounts[0]!;
+    };
+
+    it("drops a reset the hub's newer balance no longer has, and redeems the one it shows", () => {
+      const account = withHub(staleBalance, { checkedAt: at(-2 * hour), left: [kept] });
+      expect(account.expiring.map(({ id }) => id)).toEqual(["kept"]);
+      expect(account.due.map(({ creditId }) => creditId)).toEqual(["kept"]);
+      expect(account.credits.availableCount).toBe(1);
+      expect(account.redeem).toEqual({
+        environmentId: second,
+        input: { sourceId: "cliproxy-hub", accountId: "account.json", creditId: "kept" },
+      });
+      expect(account.exact).toBe(true);
+    });
+
+    it("keeps the machine's balance when it is the newer one", () => {
+      const account = withHub(machine({ checkedAt: at(-1 * hour), left: [kept] }), {
+        checkedAt: at(-2 * hour),
+        left: [used, kept],
+      });
+      expect(account.expiring.map(({ id }) => id)).toEqual(["kept"]);
+    });
+
+    it("keeps the machine's list when an older hub host sends only a count", () => {
+      const account = withHub(staleBalance, {
+        checkedAt: at(-2 * hour),
+        left: [kept],
+        lists: false,
+      });
+      expect(account.expiring.map(({ id }) => id)).toEqual(["used", "kept"]);
+    });
+  });
 });

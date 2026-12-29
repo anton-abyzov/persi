@@ -2,6 +2,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentAuthorizationError,
   EnvironmentId,
+  ProjectId,
   type RelayClientInstallProgressEvent,
   type ServerConfigStreamEvent,
   type ServerLifecycleStreamEvent,
@@ -34,6 +35,8 @@ import { THIS_MACHINE_RPC_UNAVAILABLE_MESSAGE } from "../errors/transport.ts";
 import {
   EnvironmentRpcRequestObserver,
   request,
+  requestGuarded,
+  RpcPermissionGuard,
   runStream,
   subscribe,
   subscribeDynamicWithSession,
@@ -186,6 +189,79 @@ describe("environment RPC", () => {
         `start:${TARGET.environmentId}:${WS_METHODS.cloudGetRelayClientStatus}`,
         `finish:${TARGET.environmentId}:${WS_METHODS.cloudGetRelayClientStatus}`,
       ]);
+    }),
+  );
+
+  it.effect("releases stalled sync calls without retrying writes or dropping the session", () =>
+    Effect.gen(function* () {
+      const { activeSession, retryCount, supervisor } = yield* makeHarness();
+      const projectId = ProjectId.make("project");
+      const finished: string[] = [];
+      let reads = 0;
+      let writes = 0;
+      const client = {
+        [WS_METHODS.projectLinkSyncStatus]: () =>
+          ++reads === 1 ? Effect.never : Effect.succeed({ pairs: [] }),
+        [WS_METHODS.projectLinkMemoryMerge]: () => {
+          writes++;
+          return Effect.never;
+        },
+        [WS_METHODS.cloudGetRelayClientStatus]: () =>
+          Effect.sleep("31 seconds").pipe(Effect.as({ status: "available" })),
+      } as unknown as WsRpcProtocolClient;
+      yield* SubscriptionRef.set(activeSession, Option.some(session(client)));
+
+      yield* Effect.gen(function* () {
+        const status = requestGuarded(WS_METHODS.projectLinkSyncStatus, { projectId });
+        const read = yield* Effect.forkChild(status);
+        const environmentId = EnvironmentId.make("other");
+        const write = yield* Effect.forkChild(
+          requestGuarded(WS_METHODS.projectLinkMemoryMerge, {
+            projectId,
+            peer: { environmentId, projectId, label: "Peer" },
+            export: {
+              environmentId,
+              logicalProjectId: "shared",
+              files: [],
+              tombstones: [],
+              truncated: false,
+            },
+          }),
+        );
+        const other = yield* Effect.forkChild(request(WS_METHODS.cloudGetRelayClientStatus, {}));
+        yield* TestClock.adjust("29999 millis");
+        expect(finished).toEqual([]);
+        yield* TestClock.adjust("1 millis");
+        expect(finished.toSorted()).toEqual([
+          WS_METHODS.projectLinkMemoryMerge,
+          WS_METHODS.projectLinkSyncStatus,
+        ]);
+        for (const fiber of [read, write]) {
+          const exit = fiber.pollUnsafe();
+          expect(exit?._tag === "Failure" && Cause.squash(exit.cause)).toMatchObject({
+            _tag: "EnvironmentRpcUnavailableError",
+            environmentId: TARGET.environmentId,
+          });
+        }
+        expect(other.pollUnsafe()).toBeUndefined();
+        yield* TestClock.adjust("1 second");
+        expect(yield* Fiber.join(other)).toMatchObject({ status: "available" });
+        expect(yield* status).toEqual({ pairs: [] });
+        expect(reads).toBe(2);
+        expect(writes).toBe(1);
+        expect(yield* Ref.get(retryCount)).toBe(0);
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+        Effect.provideService(EnvironmentRpcRequestObserver, {
+          observe: ({ method }) =>
+            Effect.succeed(
+              Effect.sync(() => {
+                finished.push(method);
+              }),
+            ),
+        }),
+      );
     }),
   );
 

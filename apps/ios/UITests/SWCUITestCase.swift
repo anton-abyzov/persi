@@ -18,13 +18,16 @@ class SWCUITestCase: XCTestCase {
   }
 
   @discardableResult
-  func launch(fixture: String = "default", route: String? = nil, appearance: String = "light", aide: Bool = true, coordinatorBeside: Bool = false) -> XCUIApplication {
+  func launch(fixture: String = "default", route: String? = nil, appearance: String = "light", aide: Bool = true, coordinatorBeside: Bool = false, hardwareKeyboard: Bool = false, extra: [String] = []) -> XCUIApplication {
     app?.terminate()
     let app = XCUIApplication()
     // A sidebar hidden on this simulator earlier must not change the layout under test.
     var arguments = ["-SWCFixture", fixture, "-SWCAppearance", appearance, "-swc.sidebarCollapsed", "NO", "-swc.listColumnWidth", "0", "-swc.chatColumnWidth", "0", "-swc.coordinatorBeside", coordinatorBeside ? "YES" : "NO", "-swc.detailCollapsed", "NO"]
     if let route { arguments += ["-SWCRoute", route] }
     if !aide { arguments += ["-SWCAide", "off"] }
+    // The app focuses the composer by itself when a keyboard is attached, and
+    // a simulator may report one; say which case a test means.
+    arguments += ["-SWCHardwareKeyboard", hardwareKeyboard ? "YES" : "NO"] + extra
     app.launchArguments = arguments
     app.launch()
     self.app = app
@@ -131,10 +134,60 @@ class SWCUITestCase: XCTestCase {
     element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
   }
 
+  // On the open Duo, app.frame is always 669 × 951, even when the
+  // window and the controls inside it use 951 × 669 coordinates.
+  var sceneBounds: CGRect { app.windows.firstMatch.frame }
+
+  /// `WeaveSize.sidebarBreakpoint`: from this width the list is a column and
+  /// there is no Menu button.
+  static let sidebarBreakpoint: CGFloat = 744
+
+  /// The list sits beside the chat, as on every full-screen iPad.
+  var showsSidebar: Bool { sceneBounds.width >= Self.sidebarBreakpoint }
+
+  /// For tests of the drawer itself, which a wide scene does not have.
+  func requireModalDrawer(_ reason: String = "there is no drawer to open or close") throws {
+    try XCTSkipIf(showsSidebar, "The list is a column on this display; \(reason)")
+  }
+
+  /// Identifiers of the Persi rows end with the machine's id. The drawer and
+  /// the column beside the chat are different lists with their own prefix.
+  var percyRowPrefix: String { showsSidebar ? "sidebar.percy." : "drawer.percy." }
+
+  /// The Persi row of one machine, in whichever list this display shows.
+  func percyRow(_ environmentId: String) -> XCUIElement { app.buttons[percyRowPrefix + environmentId] }
+
+  func useWideScene() throws {
+    if !showsSidebar {
+      XCUIDevice.shared.orientation = .landscapeLeft
+      settle()
+    }
+    try XCTSkipIf(!showsSidebar, "The scene is \(Int(sceneBounds.width)) points wide; this layout starts at \(Int(Self.sidebarBreakpoint))")
+  }
+
+  /// On SDK 27 a fully visible button can report no hit point. Check
+  /// its actual bounds before a coordinate tap, then verify the result.
+  @discardableResult
+  func visibleControl(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+    waitFor(element, file: file, line: line)
+    XCTAssertTrue(element.isEnabled, file: file, line: line)
+    XCTAssertTrue(waitUntil {
+      let frame = element.frame
+      return frame.width >= 43.66 && frame.height >= 43.66 && self.sceneBounds.contains(frame)
+    }, "Expected a visible 44 pt control: \(element)", file: file, line: line)
+    return element
+  }
+
   // MARK: Navigation
 
   /// Waits for the root chat after launch.
   func waitForHome(file: StaticString = #filePath, line: UInt = #line) {
+    waitFor(app.windows.firstMatch, file: file, line: line)
+    if showsSidebar {
+      waitFor(button("Search projects and threads"), "The sidebar did not load", file: file, line: line)
+      waitFor(composer, "The root chat did not load", file: file, line: line)
+      return
+    }
     // isHittable can stay false on SDK 27 while a native tap works; see openDrawer.
     let menu = button("Menu")
     waitFor(menu, "The root chat did not load", file: file, line: line)
@@ -142,8 +195,17 @@ class SWCUITestCase: XCTestCase {
   }
 
   /// Opens the drawer from the menu button of the root chat and waits for
-  /// `firstRow`, its top row.
-  func openDrawer(firstRow: String = "Percy", file: StaticString = #filePath, line: UInt = #line) {
+  /// `firstRow`, its top row. Beside the chat the list is always open, so
+  /// there it only goes back to all projects.
+  func openDrawer(firstRow: String = "Persi", file: StaticString = #filePath, line: UInt = #line) {
+    if showsSidebar {
+      waitFor(button("Search projects and threads"), "The sidebar did not load", file: file, line: line)
+      let allProjects = app.buttons["sidebar.all-projects"]
+      if allProjects.exists { visibleControl(allProjects, file: file, line: line).tap() }
+      _ = hittableButton(titled(firstRow), file: file, line: line)
+      settle(0.4)
+      return
+    }
     let menu = button("Menu")
     waitFor(menu, file: file, line: line)
     // On SDK 27.1 Duo, isHittable can be false at accessibility XXXL even
@@ -152,7 +214,7 @@ class SWCUITestCase: XCTestCase {
     XCTAssertTrue(menu.isEnabled, file: file, line: line)
     XCTAssertGreaterThanOrEqual(menu.frame.width, 44, file: file, line: line)
     XCTAssertGreaterThanOrEqual(menu.frame.height, 44, file: file, line: line)
-    XCTAssertTrue(app.frame.contains(menu.frame), "Menu target is outside the scene", file: file, line: line)
+    XCTAssertTrue(sceneBounds.contains(menu.frame), "Menu target is outside the scene", file: file, line: line)
     menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     waitFor(button("Close menu"), "The drawer did not open", file: file, line: line)
     _ = hittableButton(titled(firstRow), file: file, line: line)
@@ -179,6 +241,13 @@ class SWCUITestCase: XCTestCase {
   func dismissMenu() {
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.55)).tap()
     _ = button("Rename…").waitForNonExistence(timeout: timeout)
+  }
+
+  /// For live tests, which drive the phone's drawer without this class.
+  static func requireModalDrawer(in app: XCUIApplication) throws {
+    let window = app.windows.firstMatch
+    XCTAssertTrue(window.waitForExistence(timeout: 20), "The app did not open a window")
+    try XCTSkipIf(window.frame.width >= sidebarBreakpoint, "This run opens the phone's drawer; on this display the list is a column with no Menu button")
   }
 
   // MARK: Evidence

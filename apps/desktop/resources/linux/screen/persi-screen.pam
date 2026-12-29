@@ -1,0 +1,9 @@
+# Checks the enrolled user's password before their lock screen is opened from another device.
+# It opens no session and changes no password.
+auth     requisite pam_nologin.so
+auth     requisite pam_succeed_if.so quiet uid != 0
+@include common-auth
+account  requisite pam_nologin.so
+@include common-account
+password requisite pam_deny.so
+session  requisite pam_deny.so

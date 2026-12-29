@@ -1,17 +1,26 @@
 import { SelectedThreadShell } from "../../state/selectedThreadShell";
-import type { ComponentProps } from "react";
+import { Suspense, type ComponentProps } from "react";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@specweave-studio/client-runtime/state/shell";
-import type { ChatAttachment, ThreadId } from "@specweave-studio/contracts";
+import type {
+  ChatAttachment,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@specweave-studio/contracts";
 import {
   ProjectMessageRoutingContext,
   type ProjectMessageRouting,
 } from "../../studio/projectMessageRouting";
+// The project already imports this reader for coordinator details and the
+// subagent peek. Importing it lazily here leaves the first thread blank
+// while Suspense waits to reveal a module that is already available.
 import ChatView from "../ChatView";
 import type { SubagentEntry } from "../../studio/threadSubagents";
 import { ProjectThreadHeader } from "./shell/ProjectThreadHeader";
+import { SubagentNeedsYouNotice } from "./shell/SubagentNeedsYouNotice";
 import { SubagentPeek } from "./shell/SubagentPeek";
 import { useRoutedThreadMessages } from "./ProjectRoutedReplies";
 
@@ -42,8 +51,15 @@ export function ProjectWorkerPane({
   toolsSlot: HTMLSpanElement | null;
   /** A subagent of this thread whose transcript slides over it, read-only. */
   peek?: {
-    readonly thread: EnvironmentThreadShell;
+    readonly thread: EnvironmentThreadShell | null;
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
     readonly entry: SubagentEntry | null;
+    readonly shells?: readonly EnvironmentThreadShell[];
+    readonly coordinatorIds?: ReadonlySet<string>;
+    readonly unreachable?: ReadonlySet<string>;
+    readonly onPeekSubagent?: (subagentThreadId: ThreadId) => void;
     readonly onClose: () => void;
   } | null;
 }) {
@@ -51,6 +67,12 @@ export function ProjectWorkerPane({
   return (
     <SelectedThreadShell value={thread}>
       <ProjectThreadHeader {...header} />
+      {/* A subagent's card sits in its own transcript: say which others wait, and open them. */}
+      <SubagentNeedsYouNotice
+        entries={header.subagents}
+        onPeek={header.onPeekSubagent}
+        openThreadId={peek?.threadId ?? null}
+      />
       <ProjectMessageRoutingContext
         value={{
           coordinatorThreadId: coordinatorId,
@@ -68,20 +90,29 @@ export function ProjectWorkerPane({
         }}
       >
         <div className="project-native-thread">
-          <ChatView
-            key={`${thread.environmentId}:${thread.id}`}
-            environmentId={thread.environmentId}
-            threadId={thread.id}
-            routeKind="server"
-            layoutMode="embedded"
-            suspendShortcuts={suspendShortcuts || peek !== null}
-            embeddedHeaderToolsTarget={toolsSlot}
-            reserveTitleBarControlInset={false}
-          />
+          <Suspense fallback={null}>
+            <ChatView
+              key={`${thread.environmentId}:${thread.id}`}
+              environmentId={thread.environmentId}
+              threadId={thread.id}
+              routeKind="server"
+              layoutMode="embedded"
+              suspendShortcuts={suspendShortcuts || peek !== null}
+              embeddedHeaderToolsTarget={toolsSlot}
+              reserveTitleBarControlInset={false}
+            />
+          </Suspense>
           {peek ? (
             <SubagentPeek
               thread={peek.thread}
+              environmentId={peek.environmentId}
+              threadId={peek.threadId}
+              projectId={peek.projectId}
               entry={peek.entry}
+              shells={peek.shells}
+              coordinatorIds={peek.coordinatorIds}
+              unreachable={peek.unreachable}
+              onPeekSubagent={peek.onPeekSubagent}
               parentTitle={thread.title || "this thread"}
               onClose={peek.onClose}
             />

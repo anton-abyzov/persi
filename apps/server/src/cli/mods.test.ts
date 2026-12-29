@@ -56,17 +56,43 @@ describe("specweave-studio mods", () => {
     }),
   );
 
-  it.effect("lists installed mods with their status", () =>
+  it.effect("lists what a project folder shares, the way every machine reads it", () =>
     Effect.gen(function* () {
-      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "studio-mods-cli-"));
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "studio-mods-cli-"));
+      const project = NodePath.join(root, "atlas");
+      const shared = NodePath.join(project, ".specweave", "mods");
       writeMod(
-        NodePath.join(baseDir, "userdata", "mods", "status-clock"),
-        { ...manifest, permissions: ["threads:read"] },
+        NodePath.join(shared, "status-clock"),
+        manifest,
         "export function register(on) {}\n",
       );
-      yield* runCli(["mods", "list", "--base-dir", baseDir]);
+      // A starter's name is never a project mod's.
+      writeMod(
+        NodePath.join(shared, "focus-timer"),
+        { ...manifest, name: "focus-timer" },
+        "export function register(on) {}\n",
+      );
+      yield* runCli([
+        "mods",
+        "list",
+        "--base-dir",
+        NodePath.join(root, "home"),
+        "--project",
+        project,
+      ]);
       const output = (yield* TestConsole.logLines).join("\n");
-      assert.include(output, "status-clock 1.0.0: pending (permissions: threads:read)");
+      assert.include(
+        output,
+        "status-clock 1.0.0 (project mod): needs approval on each machine, in Settings > Mods",
+      );
+      assert.match(output, /Content hash: [0-9a-f]{64}/u);
+      assert.include(output, "focus-timer 1.0.0 (project mod): invalid");
+      assert.include(output, "built-in Persi starter");
+      // The command only reads: no approval is made, in the project or in the home.
+      assert.deepEqual(NodeFS.readdirSync(shared).toSorted(), ["focus-timer", "status-clock"]);
+      assert.isFalse(
+        NodeFS.existsSync(NodePath.join(root, "home", "userdata", "mod-approvals.json")),
+      );
     }),
   );
 });

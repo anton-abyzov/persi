@@ -9,7 +9,10 @@ import type {
   ScopedThreadRef,
 } from "@specweave-studio/contracts";
 import { videoMimeType } from "@specweave-studio/shared/video";
-import { resolveMediaSource } from "@specweave-studio/client-runtime/media-source";
+import {
+  draftWorkspaceFileResource,
+  resolveMediaSource,
+} from "@specweave-studio/client-runtime/media-source";
 import { resolveAssetUrl } from "@specweave-studio/client-runtime/state/assets";
 import {
   squashAtomCommandFailure,
@@ -18,6 +21,7 @@ import {
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import type { MediaActionSource } from "../media/MediaActions";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
+import { attachmentEditKey } from "../media/videoEdits";
 
 export interface ExpandedImageItem {
   /** A loadable URL, or null when the dialog must mint one from `asset` first. */
@@ -30,6 +34,8 @@ export interface ExpandedImageItem {
   originalUrl?: string;
   srcFragment?: string;
   actionsSource?: MediaActionSource;
+  /** Names a video whose address does not, so its saved edit is found again. */
+  editKeys?: ReadonlyArray<string>;
 }
 
 export interface ExpandedImagePreview {
@@ -50,6 +56,8 @@ export async function resolveMarkdownMediaPreview(input: {
   resolvedFileRelative?: boolean | undefined;
   cwd?: string | undefined;
   threadRef?: ScopedThreadRef | undefined;
+  /** Owning environment when opened from a surface without a thread (Library, coordinator card, plan). */
+  environmentId?: EnvironmentId | null | undefined;
   httpBaseUrl?: string | undefined;
   onOpenFile?: ((relativePath: string) => void) | undefined;
   createAssetUrl: (input: {
@@ -72,10 +80,17 @@ export async function resolveMarkdownMediaPreview(input: {
   if (media.access === "direct") {
     src = resolveProtocolRelativeMediaUrl(media.uri);
   } else {
-    if (media.access === "unavailable" || !input.threadRef || !input.httpBaseUrl) {
+    const environmentId = input.threadRef?.environmentId ?? input.environmentId ?? null;
+    const resource: AssetResource | null =
+      media.access === "environment"
+        ? media.resource
+        : environmentId !== null && reference?.kind === "file"
+          ? draftWorkspaceFileResource(reference.path, input.cwd)
+          : null;
+    if (resource === null || environmentId === null || !input.httpBaseUrl) {
       throw new Error("Reconnect to this environment and open the media again.");
     }
-    asset = { environmentId: input.threadRef.environmentId, resource: media.resource };
+    asset = { environmentId, resource };
     const result = await input.createAssetUrl({
       environmentId: asset.environmentId,
       input: { resource: asset.resource },
@@ -174,8 +189,21 @@ export function buildExpandedImagePreview(
 ): ExpandedImagePreview | null {
   const selected = images.find((image) => image.id === selectedImageId);
   if (selected?.type === "file" && selected.file && isVideoAttachment(selected)) {
+    const { uploadedAttachmentId, uploadEnvironmentId } = selected;
     return {
-      images: [{ src: URL.createObjectURL(selected.file), name: selected.name, type: "video" }],
+      images: [
+        {
+          src: URL.createObjectURL(selected.file),
+          name: selected.name,
+          type: "video",
+          editKeys: [
+            "draft:" + selected.id,
+            ...(uploadedAttachmentId && uploadEnvironmentId
+              ? [attachmentEditKey(uploadEnvironmentId, uploadedAttachmentId)]
+              : []),
+          ],
+        },
+      ],
       index: 0,
     };
   }

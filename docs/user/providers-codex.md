@@ -1,18 +1,18 @@
 # Codex
 
-Use your ChatGPT plan or an existing Codex CLI login to code in SpecWithCode.
+Use your ChatGPT plan or an existing Codex CLI login to code in Persi.
 
 ## Connect with ChatGPT
 
 Connect during onboarding or in **Settings → Providers**. For a remote machine,
-select that environment first. SpecWithCode handles Codex installation; sign in on
+select that environment first. Persi handles Codex installation; sign in on
 OpenAI and allow sharing of your ChatGPT plan.
 
-Manage shared usage and credits in ChatGPT through **Manage usage** in SpecWithCode.
+Manage shared usage and credits in ChatGPT through **Manage usage** in Persi.
 If a request uses a feature that ChatGPT sharing does not support, use another
 provider for that request.
 
-When reconnecting, choose the same account in SpecWithCode and on OpenAI's sign-in
+When reconnecting, choose the same account in Persi and on OpenAI's sign-in
 page. Disconnecting stops running threads but keeps their history and lets you
 reconnect later.
 
@@ -21,7 +21,7 @@ localhost page into the sign-in panel, even if that page could not load.
 
 ## Use an existing Codex login
 
-SpecWithCode can use your installed Codex and its existing login. Run `codex login`
+Persi can use your installed Codex and its existing login. Run `codex login`
 on the environment's machine to sign in. [Provider setup](./install.md#providers)
 covers installation and custom configuration.
 
@@ -29,7 +29,7 @@ covers installation and custom configuration.
 
 Add another ChatGPT account in **Settings → Providers**, then select the account
 from the thread's model picker. Compatible accounts can continue the same thread.
-Connecting accounts through SpecWithCode leaves your CLI login unchanged.
+Connecting accounts through Persi leaves your CLI login unchanged.
 
 ### Multiple CLI logins
 
@@ -52,7 +52,7 @@ Then add a second Codex instance in **Settings > Providers**:
 | Codex Work     | `~/.codex`      | Leave empty         |
 | Codex Personal | `~/.codex`      | `~/.codex_personal` |
 
-Both instances must use the same **CODEX_HOME path**. SpecWithCode prepares the shared
+Both instances must use the same **CODEX_HOME path**. Persi prepares the shared
 state in the shadow directory; do not populate it by copying your whole Codex
 home.
 
@@ -61,20 +61,32 @@ store, configure file storage for this setup. See
 [OpenAI's credential storage guide](https://learn.chatgpt.com/docs/auth#credential-storage).
 
 Use a completely separate **CODEX_HOME path**, with no shadow home, when you want
-separate Codex sessions and configuration. That instance cannot continue threads
-from the other home.
+separate Codex sessions and configuration. That instance cannot resume Codex
+sessions from the other home. If you switch a thread to it, Persi starts a new
+session there with [selected history](./portable-handoffs.md) from the thread.
 
 ## Switch accounts in an existing thread
 
-Choose the other account from the thread's model picker. SpecWithCode offers compatible
-Codex instances that share the thread's **CODEX_HOME path**. Changing accounts does
-not move the conversation into a separate Codex home.
+Choose the other account from the thread's model picker. Codex instances that share
+the thread's **CODEX_HOME path** resume the same conversation. Any other instance
+starts a new session with selected history from the thread.
 
-If the account is missing from the picker, compare the home paths in provider
-settings. If two instances show the same unexpected account or models, check their
-reported accounts, refresh provider status, and confirm the second instance has
-its own shadow path and login. A shadow-home conflict usually means the directory
-contains a copied Codex setup. Use a fresh shadow directory and sign in again.
+If a switch starts a new session when you expected the same one, compare the home
+paths in provider settings. If two instances show the same unexpected account or
+models, check their reported accounts, refresh provider status, and confirm the
+second instance has its own shadow path and login. A shadow-home conflict usually
+means the directory contains a copied Codex setup. Use a fresh shadow directory
+and sign in again.
+
+## Let Codex work longer with Persistent
+
+Some Codex models offer **Persistent** in the effort picker. It keeps Codex working on a long task
+instead of stopping early, and it uses your limits faster.
+
+- Pick it in the composer's effort menu for the thread that needs it. Pick another level to turn it off.
+- It stays with that thread. New threads, project defaults, model tracks, routines and delegated
+  tasks start at the model's default level unless you choose Persistent there.
+- Only models and accounts that offer Persistent show it.
 
 ## Answer questions while Codex works
 
@@ -104,4 +116,5 @@ spend limit to continue sooner.
 In an existing Codex thread, send `/feedback` with an optional description, for
 example `/feedback The agent stopped before finishing the tests`. This uploads
 the conversation and Codex logs to OpenAI. The returned thread ID can be shared
-with OpenAI support.
+with OpenAI support. For a ChatGPT connection made in Persi, `/feedback` is not
+listed in the `/` menu.

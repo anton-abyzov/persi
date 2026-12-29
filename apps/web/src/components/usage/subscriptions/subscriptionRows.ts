@@ -9,6 +9,7 @@
  */
 import type { ServerProvider, UsageResetPeriod } from "@specweave-studio/contracts";
 import { expiringQuota } from "@specweave-studio/shared/expiringQuota";
+import { usageDeniesTurn } from "@specweave-studio/shared/providerFallback";
 import {
   type LimitAccount,
   type UnreportedLimitAccount,
@@ -84,10 +85,13 @@ export interface SubscriptionRow {
    */
   readonly renewalKey: string | null;
   readonly driver: ServerProvider["driver"];
+  /** The open-model preset of a Claude Code instance, drawn and named as its vendor. */
+  readonly openModelPreset?: string | undefined;
   readonly displayName: string | null;
   /** The instance's registry icon URL, naming an ACP Registry agent; null otherwise. */
   readonly iconUrl: string | null;
   readonly plan: string | null;
+  readonly maskNumber?: number | undefined;
   readonly email: string | null;
   /** Machines signed in to it, or the hub that read it. */
   readonly machines: readonly string[];
@@ -115,6 +119,8 @@ export interface SubscriptionRow {
 export interface NoReadingRow {
   readonly key: string;
   readonly driver: ServerProvider["driver"];
+  /** The open-model preset of a Claude Code instance, drawn and named as its vendor. */
+  readonly openModelPreset?: string | undefined;
   readonly name: string;
   readonly plan: string | null;
   readonly email: string | null;
@@ -165,14 +171,36 @@ export function windowAmounts(
 }
 
 /** Cursor's combined percentage of its two pools, not a quota of its own. */
-const isCursorOverall = (account: LimitAccount, windowId: string) =>
+const isCursorOverall = (account: Pick<LimitAccount, "driver">, windowId: string) =>
   String(account.driver) === "cursor" && windowId === "totalPercentUsed";
 
-function atLimitOf(limits: LimitAccount["limits"], windows: readonly SubscriptionWindow[]) {
-  if (limits.ordinaryUsageAllowed === false || limits.spendControlReached === true) return true;
+/**
+ * The provider refuses use now, whatever the windows say. A refusal ends with its
+ * own reset, or with the spent windows it came with; a spend control has no reset.
+ * The same lapse as `providerUsageReading`.
+ */
+export function refusesUse(limits: LimitAccount["limits"], now: number): boolean {
+  if (!usageDeniesTurn({ usageLimits: limits } as ServerProvider)) return false;
+  if (limits.spendControlReached === true) return true;
+  const until = parseTime(limits.nativeDenialResetsAt);
+  if (until !== null) return until > now;
+  const spent = limits.windows.filter((window) => window.usedPercent >= 100);
+  return spent.length === 0 || spent.some((window) => isLiveWindow(window, now));
+}
+
+/** Also true of the last state kept beside a failed read. */
+export function isAtLimit(account: Pick<LimitAccount, "driver" | "limits">, now: number): boolean {
+  const { limits } = account;
   return (
-    limits.ordinaryUsageAllowed !== true &&
-    windows.some((window) => window.accountWide && window.spent)
+    refusesUse(limits, now) ||
+    (limits.ordinaryUsageAllowed !== true &&
+      limits.windows.some(
+        (window) =>
+          window.usedPercent >= 100 &&
+          isLiveWindow(window, now) &&
+          windowModelScope(window) === null &&
+          !isCursorOverall(account, window.id),
+      ))
   );
 }
 
@@ -298,7 +326,10 @@ export function subscriptionRows(
   now: number,
 ): SubscriptionRow[] {
   const rows = accounts.map((account): SubscriptionRow => {
-    const accountKey = limitAccountKey(account.driver, account.email, account.limits);
+    // An open model bills per token: no subscription key, renewal or reset loss.
+    const accountKey = account.openModelPreset
+      ? null
+      : limitAccountKey(account.driver, account.email, account.limits);
     const windows = windowsOf(account, now);
     const reported = parseTime(account.limits.renewsAt);
     const renewalKey = renewalKeyOf(account.driver, accountKey, account.limits);
@@ -309,9 +340,11 @@ export function subscriptionRows(
       accountKey,
       renewalKey,
       driver: account.driver,
+      ...(account.openModelPreset ? { openModelPreset: account.openModelPreset } : {}),
       displayName: account.displayName,
       iconUrl: account.iconUrl ?? null,
       plan: account.limits.planLabel?.trim() || account.plan?.trim() || null,
+      maskNumber: account.maskNumber,
       email: account.email?.trim() || null,
       machines:
         account.environments.length > 0
@@ -343,7 +376,7 @@ export function subscriptionRows(
             }
           : null,
       lastLoss: lastLossOf(account, accountKey, periods),
-      atLimit: atLimitOf(account.limits, windows),
+      atLimit: isAtLimit(account, now),
       note: noteOf(account, reported !== null && reported > now),
     };
   });
@@ -366,7 +399,11 @@ export function noReadingRows(
   accounts: readonly UnreportedLimitAccount[],
   driverLabel: (
     driver: ServerProvider["driver"],
-    provider?: { readonly displayName?: string | undefined; readonly iconUrl?: string | undefined },
+    provider?: {
+      readonly displayName?: string | undefined;
+      readonly iconUrl?: string | undefined;
+      readonly openModelPreset?: string | undefined;
+    },
   ) => string,
 ): NoReadingRow[] {
   return accounts.map((account) => {
@@ -374,13 +411,15 @@ export function noReadingRows(
     return {
       key: account.key,
       driver: account.driver,
+      ...(account.openModelPreset ? { openModelPreset: account.openModelPreset } : {}),
       name,
       plan: account.plan?.trim() || null,
       email: account.email?.trim() || null,
       machine: account.environmentLabel,
       offline: account.offline,
       message: account.message,
-      subscription: account.reason !== "apiBilling",
+      // An open model bills its own key: no plan page.
+      subscription: account.reason !== "apiBilling" && !account.openModelPreset,
     };
   });
 }

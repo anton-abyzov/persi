@@ -4,34 +4,51 @@
  * which works before the project has any design. A machine's "No project"
  * folder has no board, and the board shows this machine's designs only, so
  * neither it nor a project running on another machine has a Design item.
+ * Controls the top bar has no room for (CoordinatorTopBar.tsx) come first.
  * The first feature sample's guide, once left or closed, comes back from here (1398).
  */
 import type { ProjectId } from "@specweave-studio/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  ActivityIcon,
   AppWindowIcon,
   EllipsisVerticalIcon,
+  FileStackIcon,
   GaugeIcon,
   KanbanIcon,
   ListChecksIcon,
+  type LucideIcon,
+  MessageSquareTextIcon,
   PaletteIcon,
   RepeatIcon,
+  SettingsIcon,
+  ShapesIcon,
   SignpostIcon,
 } from "lucide-react";
+import { useRef, useState } from "react";
 
 import { canOpenProjectWindowFor, openProjectWindow } from "../../../lib/projectWindow";
 import { useServerConfigs } from "../../../state/entities";
 import { isScratchMember, type ProjectListMember } from "../../../studio/projectListVisibility";
 import { useTx } from "../../../i18n";
 import { searchForScope } from "../../design/gallery/galleryModel";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
+import { foldedTopBarControls, type TopBarFoldIcon } from "./CoordinatorTopBar";
+
+const FOLD_ICONS: Record<TopBarFoldIcon, LucideIcon> = {
+  artifacts: ShapesIcon,
+  replies: MessageSquareTextIcon,
+  settings: SettingsIcon,
+  "thread-artifacts": FileStackIcon,
+};
 
 export function ProjectMoreMenu({
   project,
   projectKey,
   projectTitle,
   onOpenPlan,
+  onOpenActivity,
   onOpenBoard,
   onOpenSettingsTab,
   onOpenFirstFeatureGuide,
@@ -40,6 +57,7 @@ export function ProjectMoreMenu({
   readonly project: ProjectListMember & { readonly id: ProjectId };
   readonly projectKey: string;
   readonly projectTitle: string;
+  readonly onOpenActivity?: (() => void) | undefined;
   readonly onOpenPlan: () => void;
   /** Opens the panel on its Board tab; absent when the project does not use SpecWeave. */
   readonly onOpenBoard?: (() => void) | undefined;
@@ -56,14 +74,21 @@ export function ProjectMoreMenu({
     project,
     (environmentId) => configs.get(environmentId)?.scratchWorkspaceRoot ?? null,
   );
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [folded, setFolded] = useState<ReturnType<typeof foldedTopBarControls>>([]);
   return (
-    <Menu>
+    <Menu
+      onOpenChange={(open) => {
+        if (open) setFolded(foldedTopBarControls(trigger.current));
+      }}
+    >
       <Tooltip>
         <TooltipTrigger
           render={
             <MenuTrigger
               render={
                 <button
+                  ref={trigger}
                   type="button"
                   className="sws-icon-button"
                   aria-label="More project actions"
@@ -77,6 +102,27 @@ export function ProjectMoreMenu({
         <TooltipPopup side="bottom">More</TooltipPopup>
       </Tooltip>
       <MenuPopup align="end" side="bottom" className="min-w-52">
+        {folded.map((control) => {
+          const Icon = FOLD_ICONS[control.icon as TopBarFoldIcon];
+          return (
+            <MenuItem
+              key={control.label}
+              disabled={control.disabled ?? false}
+              // After this menu has closed, so its focus return does not close what opens.
+              onClick={() => setTimeout(control.onSelect, 0)}
+            >
+              <Icon aria-hidden />
+              {control.label}
+            </MenuItem>
+          );
+        })}
+        {folded.length > 0 ? <MenuSeparator /> : null}
+        {onOpenActivity ? (
+          <MenuItem onClick={onOpenActivity}>
+            <ActivityIcon aria-hidden />
+            Coordinator activity
+          </MenuItem>
+        ) : null}
         <MenuItem onClick={onOpenPlan}>
           <ListChecksIcon aria-hidden />
           Plan

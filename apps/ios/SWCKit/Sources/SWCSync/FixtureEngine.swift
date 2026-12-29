@@ -6,17 +6,22 @@ import SWCWire
 // change the summaries in memory, and settings live for the app session.
 
 public enum FixtureScenario: String, Sendable, CaseIterable {
-  /// Three machines, Percy, four projects and fourteen threads.
+  /// Three machines, Persi, four projects and fourteen threads.
   case `default`
   /// No machines yet, as on first launch.
   case empty
-  /// First launch with SpecWithCode Connect offered and not signed in yet.
+  /// First launch with Persi offered and not signed in yet.
   case connectWelcome = "connect-welcome"
   /// Like `default`, but every opened chat is mid-run with one queued message.
   case running
   /// Like `default`, but every opened chat streams one long reply, for
   /// checks of what stays put while the transcript keeps changing.
   case streaming
+  /// Like `streaming`, but the run thinks and calls tools instead of
+  /// replying: a reasoning row grows behind the "Working" fold while tool
+  /// steps come and go, and a thread's summary changes on every delta, as
+  /// the server's updatedAt does during a live run.
+  case streamingWork = "streaming-work"
   /// One project linked across M4 and Minis; one thread lives on M4 and runs
   /// on Minis.
   case fleet
@@ -24,7 +29,7 @@ public enum FixtureScenario: String, Sendable, CaseIterable {
   case m4Blip = "m4-blip"
   /// `fleet`, then Minis goes offline and comes back.
   case minisBlip = "minis-blip"
-  /// Like `default`, but Percy's chat holds a long history with links, for
+  /// Like `default`, but Persi's chat holds a long history with links, for
   /// scroll, link and app lifecycle checks on a simulator.
   case long
   /// Rich text, thread navigation and explicitly simulated ledger states.
@@ -46,7 +51,7 @@ public enum FixtureScenario: String, Sendable, CaseIterable {
   case offlineRecovery = "offline-recovery"
   /// Paired machines are offline and no project/chat cache has loaded yet.
   case offlineStartup = "offline-startup"
-  /// Like `default`, signed in to SpecWithCode Connect with this iPhone and
+  /// Like `default`, signed in to Persi with this iPhone and
   /// two more phones on the account.
   case connect
   /// Like `default`, with Team rules: a limit on the Office Mac, a broken rules
@@ -58,7 +63,7 @@ public enum FixtureScenario: String, Sendable, CaseIterable {
   /// chats show saved messages.
   case approval
   case approvalSaved = "approval-saved"
-  /// One Percy for linked machines (1448): Studio and Laptop hold linked
+  /// One Persi for linked machines (1448): Studio and Laptop hold linked
   /// seats, Desktop holds an assistant that never joined.
   case onePercy = "one-percy"
   /// `one-percy` with Laptop offline: its chats wait for it.
@@ -66,6 +71,7 @@ public enum FixtureScenario: String, Sendable, CaseIterable {
   /// The Office Mac has two devices waiting and this phone may allow them; the
   /// build box answers like an older server, which has no such list.
   case allowDevice = "allow-device"
+  case waitingDeviceNotices = "waiting-device-notices"
   /// Replies with Mermaid diagrams and links to a saved report, a page, a
   /// sheet, a picture and a whiteboard, served from a temporary folder, for
   /// checks of how the phone shows what agents hand over.
@@ -95,6 +101,8 @@ public final class FixtureEngine: AppEngine {
   private var threadModes: [ThreadRef: RuntimeModeChoice] = [:]
   /// Machines that stay offline when asked to reconnect.
   private var unreachable: Set<String> = []
+  /// The machine chosen for the linked Persi, kept while the engine lives.
+  private var aideChoice = AideLink.Choice()
   /// When the phone last had each offline machine connected.
   private var lastSeen: [String: Date] = [:]
   /// Threads that run on another machine than the one they live on.
@@ -104,7 +112,7 @@ public final class FixtureEngine: AppEngine {
   public var faultStep: Duration = .seconds(6)
   private var counter = 0
   private var continuedThreads: [ThreadRef: ThreadRef] = [:]
-  /// Whether the sample machines turn Percy on. On by default, so screenshots
+  /// Whether the sample machines turn Persi on. On by default, so screenshots
   /// and UI tests show it; `-SWCAide off` launches with it hidden.
   public let aideEnabled: Bool
   /// The Connect account's phones in the `connect` scenario.
@@ -120,18 +128,7 @@ public final class FixtureEngine: AppEngine {
   // Simulated handoff updates the same in-memory summaries and transcript the UI reads.
   // It is not evidence of a remote provider executing.
   func fixtureHandoffOptions(for thread: ThreadRef) -> HandoffOptions {
-    guard let model, let summary = model.thread(thread), scenario.isFleet else {
-      return HandoffOptions(badge: nil, destinations: [], notices: ["Sample data has no linked destination for this thread."])
-    }
-    if continuedThreads[thread] != nil {
-      return HandoffOptions(badge: "continued", destinations: [], notices: [LiveEngine.handedOffReason])
-    }
-    let candidates = model.machines.filter { $0.id != thread.environmentId }
-    let destinations = candidates.filter { $0.status.isOnline }.map {
-      HandoffDestination(id: $0.id, name: $0.label, usesReplica: !summary.machineOnline)
-    }
-    return HandoffOptions(badge: "ready", destinations: destinations,
-      notices: ["Sample preview. No real machine or provider will run."] + candidates.filter { !$0.status.isOnline }.map { "\($0.label): offline or unreachable from this phone." })
+    Self.projectHandoffOptions(for: thread, model: model, fleet: scenario.isFleet, continued: continuedThreads[thread] != nil)
   }
 
   func simulateHandoff(_ thread: ThreadRef, to destination: HandoffDestination) async throws -> ThreadRef {
@@ -149,23 +146,8 @@ public final class FixtureEngine: AppEngine {
     replies[sourceTarget] = nil
     running.remove(sourceTarget)
     let rows = transcripts[sourceTarget] ?? initialTranscript(for: sourceTarget)
-    transcripts[nextTarget] = rows.map { original in
-      var row = Self.finished(original)
-      switch row.kind {
-      case let .approval(_, prompt, _, _, _), let .question(_, prompt, _):
-        row.kind = .notice(text: "Previous machine request (historical): " + prompt)
-      case let .access(request):
-        row.kind = .notice(text: "Previous machine request (historical): " + request.title)
-      case let .plan(steps):
-        row.kind = .plan(steps: steps.map { step in
-          var step = step
-          if step.status == .running { step.status = .pending }
-          return step
-        })
-      default: break
-      }
-      return row
-    } + [row("handoff", .assistant(markdown: "**Sample continuation on \(destination.name).** The conversation and checkpoint are represented here. No real provider has started; send a sample message to try the composer.", streaming: false))]
+    let receipt = row("handoff", .assistant(markdown: "**Sample continuation on \(destination.name).** The conversation and checkpoint are represented here. No real provider has started; send a sample message to try the composer.", streaming: false))
+    transcripts[nextTarget] = Self.projectHandoffRows(rows.map(Self.finished), receipt: receipt)
     continuedThreads[thread] = next
     let moved = ThreadSummary(ref: next, projectRef: project, projectTitle: original.projectTitle,
       title: original.title, activity: .idle, preview: "Sample continuation", updatedAt: Date(),
@@ -175,6 +157,23 @@ public final class FixtureEngine: AppEngine {
     updateThread(thread) { $0.activity = .idle; $0.placement.runsOn = destination.name }
     recompute()
     return next
+  }
+
+  func personalSample(_ route: PersonalContinuationRoute) throws -> (PersonalContinuationPreview, [TranscriptRow]) {
+    guard scenario.isOnePercy, let model, try model.personalRoute(for: route.target, to: route.destination) == route,
+      !running.contains(route.target), queued[route.target, default: 0] == 0 else {
+      throw FixtureFailure("Wait for the current reply to finish and check the machines again.")
+    }
+    return FixtureOnePercy.preview(route, rows: transcripts[route.target] ?? initialTranscript(for: route.target))
+  }
+
+  func recordPersonalSample(_ route: PersonalContinuationRoute, next: ThreadRef, rows: [TranscriptRow]) throws -> Bool {
+    guard let model else { throw FixtureFailure("Open the sample conversation again.") }
+    if model.thread(next) != nil { return true }
+    try FixtureOnePercy.addTopic(next, from: route, model: model)
+    transcripts[.thread(next)] = rows.map { row("copied", $0.kind) }
+    recompute()
+    return false
   }
 
   // MARK: AppEngine
@@ -236,6 +235,15 @@ public final class FixtureEngine: AppEngine {
       return
     }
     model.machines = FixtureSample.machines
+    if scenario == .waitingDeviceNotices {
+      model.machines[0].displayName = "m3"
+      model.machines[0].color = .teal
+      model.machines[1].displayName = "win"
+      model.machines[1].platform = "Windows · x64"
+      model.machines[1].color = .blue
+      let requestId = ProcessInfo.processInfo.environment["SWCNoticeRequestID"] ?? "request-tablet"
+      waitingDevices = [WaitingDevice(id: requestId, label: "Spare iPad", shortId: "K3PX", expiresAt: nil)]
+    }
     if scenario == .teamRules {
       model.machines = FixtureTeamRules.apply(to: model.machines, limited: FixtureSample.studio, broken: FixtureSample.buildBox, refusing: FixtureSample.travel)
       machineSettings[FixtureSample.studio] = MachineSettings(defaultRuntimeMode: .fullAccess, defaultModel: nil)
@@ -246,15 +254,7 @@ public final class FixtureEngine: AppEngine {
     model.aideSeats = aideEnabled ? [FixtureSample.aide, FixtureSample.buildBoxAide] : []
     model.projects = FixtureSample.projects
     var threads = FixtureSample.threads(now: now)
-    if scenario == .threadLists {
-      threads = Array(threads.prefix(6))
-      for i in threads.indices {
-        let days = [0, 1, 4, 12, 40, 45][i]
-        let at = Calendar.current.date(byAdding: .day, value: -days, to: now)!
-        threads[i].activityAt = at
-        threads[i].updatedAt = at
-      }
-    }
+    if scenario == .threadLists { threads = FixtureSample.threadLists(threads, now: now) }
     if scenario == .imported { threads = FixtureSample.importedThreads(now: now) }
     model.threadsByProject = Dictionary(grouping: threads) { $0.projectRef ?? FixtureSample.specweave }
     if scenario == .devices { model.devices = FixtureSample.devices }
@@ -275,7 +275,7 @@ public final class FixtureEngine: AppEngine {
         model.machines[i].approvalReachable = model.machines[i].id != FixtureSample.travel
         unreachable.insert(model.machines[i].id)
       }
-      model.thisPhoneName = "iPhone 16 Pro"
+      model.thisPhoneName = DeviceKind.current == .tablet ? "iPad Pro 11-inch (M5)" : "iPhone 16 Pro"
       model.thisPhoneShortID = "7KQ2"
     }
     if scenario == .offlineRecovery || scenario == .offlineStartup {
@@ -297,6 +297,9 @@ public final class FixtureEngine: AppEngine {
   }
 
   public func allowDeviceListing(machineId: String) async -> AllowDeviceListing {
+    if scenario == .waitingDeviceNotices, [FixtureSample.studio, FixtureSample.buildBox].contains(machineId) {
+      return .ready(waitingDevices)
+    }
     guard scenario == .allowDevice, machineId == FixtureSample.studio else { return .unavailable }
     return .ready(waitingDevices)
   }
@@ -348,6 +351,30 @@ public final class FixtureEngine: AppEngine {
     model?.connect?.user = nil
   }
 
+  /// First run: the account's computers appear on the first look after
+  /// signing in, one ready and one waiting for its approval code. With
+  /// `-SWCLaterComputer` a third one appears on the next look.
+  public func connectRefresh() async {
+    guard scenario == .connectWelcome, let model, model.connect?.isSignedIn == true,
+      !ProcessInfo.processInfo.arguments.contains("-SWCNoComputers") else { return }
+    guard model.machines.isEmpty else {
+      if ProcessInfo.processInfo.arguments.contains("-SWCLaterComputer"), model.machine(FixtureSample.travel) == nil,
+        let later = FixtureSample.machines.first(where: { $0.id == FixtureSample.travel }) {
+        model.machines.append(later)
+        unreachable.insert(later.id)
+        recompute()
+      }
+      return
+    }
+    model.machines = FixtureSample.machines.filter { $0.id != FixtureSample.travel }
+    for i in model.machines.indices where model.machines[i].id != FixtureSample.studio {
+      model.machines[i].status = .offline
+      model.machines[i].deviceApprovalCode = "6X9SF6"
+      unreachable.insert(model.machines[i].id)
+    }
+    recompute()
+  }
+
   public func connectPhones() async throws -> [ConnectPhone] {
     guard model?.connect?.isSignedIn == true else { return [] }
     await pause(latency)
@@ -372,15 +399,15 @@ public final class FixtureEngine: AppEngine {
     let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
     await pause(latency)
     guard !trimmed.isEmpty, !trimmed.lowercased().contains("bad") else {
-      throw FixtureFailure("This pairing link didn't work. It may have expired or been used already. Create a new one in SpecWithCode on your computer and try again.")
+      throw FixtureFailure("This QR code or link didn't work. It may have expired or been used already. Show a new one in Persi on your computer and try again.")
     }
-    guard let model else { throw FixtureFailure("SpecWithCode isn't ready yet. Try again in a moment.") }
+    guard let model else { throw FixtureFailure("Persi isn't ready yet. Try again in a moment.") }
     let url = URL(string: trimmed)
     let host = url?.host()
     let address = host.map { h in "\(url?.scheme ?? "https")://\(h)\(url?.port.map { ":\($0)" } ?? "")" }
     if let expectedEnvironmentId, address == nil || model.machines.first(where: { $0.address == address })?.id != expectedEnvironmentId {
       let label = model.machine(expectedEnvironmentId)?.label ?? "this machine"
-      throw FixtureFailure("This pairing link is for a different machine. Create one in SpecWithCode on \(label) and try again.")
+      throw FixtureFailure("This QR code or link is for a different computer. Show one in Persi on \(label) and try again.")
     }
     if let address, let index = model.machines.firstIndex(where: { $0.address == address }) {
       model.machines[index].status = .connected
@@ -459,6 +486,10 @@ public final class FixtureEngine: AppEngine {
       running.insert(target)
       startReply((1...900).map { "tick \($0)" }.joined(separator: " "), in: target)
     }
+    if scenario == .streamingWork, replies[target] == nil, !running.contains(target) {
+      running.insert(target)
+      replies[target] = Task { [weak self] in await self?.work(in: target) }
+    }
     if case let .thread(ref) = target { updateThread(ref) { $0.isUnread = false } }
     refresh(target)
   }
@@ -467,7 +498,7 @@ public final class FixtureEngine: AppEngine {
     openSessions[session.id] = nil
   }
 
-  public func send(_ text: String, images: [OutgoingImage], modelSelection: ModelSelection?, to target: ChatTarget) async throws {
+  public func send(_ text: String, images: [OutgoingMedia], modelSelection: ModelSelection?, to target: ChatTarget) async throws {
     if case let .thread(ref) = target, let modelSelection {
       updateThread(ref) { thread in
         thread.modelSelection = modelSelection
@@ -492,8 +523,22 @@ public final class FixtureEngine: AppEngine {
     if losesSendAnswers { throw FixtureFailure("The machine did not answer in time.") }
   }
 
-  public func send(_ text: String, images: [OutgoingImage], to target: ChatTarget) async throws {
-    guard let model else { throw FixtureFailure("SpecWithCode isn't ready yet. Try again in a moment.") }
+  /// What each spoken send carried beside its words, oldest first.
+  public private(set) var spokenSends: [SpokenOrigin] = []
+
+  /// As a machine that knows spoken sends: the words alone, the origin beside them.
+  public func send(_ text: String, utterance id: String?, spoken: SpokenSend, to target: ChatTarget) async throws {
+    if let id, !utterances.insert(id).inserted {
+      if losesSendAnswers { throw FixtureFailure("The machine did not answer in time.") }
+      return
+    }
+    spokenSends.append(spoken.origin)
+    try await send(text, images: [], to: target)
+    if losesSendAnswers { throw FixtureFailure("The machine did not answer in time.") }
+  }
+
+  public func send(_ text: String, images: [OutgoingMedia], to target: ChatTarget) async throws {
+    guard let model else { throw FixtureFailure("Persi isn't ready yet. Try again in a moment.") }
     if case let .thread(ref) = target, continuedThreads[ref] != nil { throw FixtureFailure(LiveEngine.handedOffReason) }
     let machine = model.machine(target.environmentId)
     guard machine?.status.isOnline == true else {
@@ -520,6 +565,14 @@ public final class FixtureEngine: AppEngine {
     let held = queued[target] ?? 0
     transcripts[target, default: []].append(row("n", .notice(text: held > 0 ? "Stopped. \(held) queued message\(held == 1 ? " is" : "s are") on hold." : "Stopped.")))
     touch(target, preview: "Stopped", activity: .idle)
+    refresh(target)
+  }
+
+  public func answerQuestions(_ answers: [String: UserInputAnswer], requestId: String, in target: ChatTarget) async throws {
+    guard var rows = transcripts[target], let index = rows.firstIndex(where: { Self.requestId(of: $0) == requestId }),
+          case let .question(id, prompt, false) = rows[index].kind else { throw SyncError.requestGone }
+    rows[index].kind = .question(requestId: id, prompt: prompt, resolved: true)
+    transcripts[target] = rows
     refresh(target)
   }
 
@@ -577,8 +630,8 @@ public final class FixtureEngine: AppEngine {
     switch action {
     case .pin: updateThread(thread) { $0.isPinned = true }
     case .unpin: updateThread(thread) { $0.isPinned = false }
-    case .resolve: updateThread(thread) { $0.isResolved = true }
-    case .unresolve: updateThread(thread) { $0.isResolved = false }
+    case .resolve: updateThread(thread) { $0.settled = true; if $0.canonicalState != nil { $0.canonicalState = .resolved } }
+    case .unresolve: updateThread(thread) { $0.settled = false; if $0.canonicalState == .resolved { $0.canonicalState = nil } }
     case .markUnread: updateThread(thread) { $0.isUnread = true }
     case let .setRuntimeMode(mode):
       threadModes[thread] = mode
@@ -597,24 +650,35 @@ public final class FixtureEngine: AppEngine {
     recompute()
   }
 
+  public func chooseAideSeat(_ seat: ProjectRef?, link: String) {
+    guard scenario.isOnePercy, let model else { return }
+    aideChoice.picks[link] = seat
+    // Only Persi's rows change: the chats each seat lists stay as they are.
+    let output = FixtureOnePercy.output(now: Date(), away: scenario == .onePercyAway, includeAide: aideEnabled, choice: aideChoice)
+    aideChoice.last.merge(output.aideTalk) { _, talk in talk }
+    model.aideSeatPicks = aideChoice.picks
+    model.aide = output.aide
+    model.aideSeats = output.aideSeats
+  }
+
   public func setupAide() async throws -> ProjectRef {
-    guard let model else { throw FixtureFailure("SpecWithCode isn't ready yet. Try again in a moment.") }
+    guard let model else { throw FixtureFailure("Persi isn't ready yet. Try again in a moment.") }
     guard aideEnabled else { throw SyncError.aideDisabled }
     if let aide = model.aide { return aide.ref }
-    // Every client puts Percy on the machine with the lowest environment id,
+    // Every client puts Persi on the machine with the lowest environment id,
     // offline ones included, and creates nothing while a machine is offline:
-    // that machine may already hold Percy.
+    // that machine may already hold Persi.
     guard let machine = model.machines.min(by: { $0.id < $1.id }) else {
-      throw FixtureFailure("Connect a machine before setting up Percy.")
+      throw FixtureFailure("Connect a machine before setting up Persi.")
     }
     guard model.machines.allSatisfy({ $0.status.isOnline }) else {
-      throw FixtureFailure("Percy may already be on a machine that's offline. Reconnect your machines, then try again.")
+      throw FixtureFailure("Persi may already be on a machine that's offline. Reconnect your machines, then try again.")
     }
     await pause(latency)
     let ref = ProjectRef(environmentId: machine.id, projectId: "aide")
-    model.aide = ProjectSummary(ref: ref, title: "Percy", icon: .symbol(name: "concierge-bell", color: "violet"), kind: .personal, machineLabel: machine.label, machineOnline: true)
+    model.aide = ProjectSummary(ref: ref, title: "Persi", icon: .symbol(name: "concierge-bell", color: "violet"), kind: .personal, machineLabel: machine.label, machineOnline: true)
     model.aideSeats = [model.aide!]
-    transcripts[.aide(ref)] = [row("a", .assistant(markdown: "Hi, I'm Percy. Ask me anything, or tell me what to start. I can open threads in any project on \(machine.label).", streaming: false))]
+    transcripts[.aide(ref)] = [row("a", .assistant(markdown: "Hi, I'm Persi. Ask me anything, or tell me what to start. I can open threads in any project on \(machine.label).", streaming: false))]
     recompute()
     return ref
   }
@@ -715,7 +779,8 @@ public final class FixtureEngine: AppEngine {
     func refreshed(_ project: ProjectSummary) -> ProjectSummary {
       var p = project
       let threads = model.threadsByProject[p.ref] ?? []
-      p.workingCount = threads.filter { $0.activity == .working && !$0.isResolved }.count
+      p.workingCount = threads.count { $0.state == .working }
+      p.waitingCount = threads.count { $0.state == .waiting }
       p.hasUnread = threads.contains { $0.isUnread }
       p.machineOnline = online[p.ref.environmentId] ?? false
       p.machineLabel = model.machine(p.ref.environmentId)?.label ?? p.machineLabel
@@ -759,7 +824,7 @@ public final class FixtureEngine: AppEngine {
     if blank { session.rows = [] }
     session.isRunning = running.contains(target)
     session.queuedCount = queued[target] ?? 0
-    session.plan = Self.plan(in: rows, running: running.contains(target))
+    session.checklist = Self.checklist(in: rows, running: running.contains(target))
     session.machineLabel = machine?.label ?? ""
     session.machineOnline = online
     session.machineLastSeenAt = lastSeen[target.environmentId]
@@ -905,6 +970,39 @@ public final class FixtureEngine: AppEngine {
     }
   }
 
+  /// A run that only thinks and calls tools, for `streamingWork`.
+  private func work(in target: ChatTarget) async {
+    guard !Task.isCancelled else { return }
+    let busy = model?.recentThreads.first?.ref
+    for step in 1...40 {
+      let id = nextId("r")
+      transcripts[target, default: []].append(TranscriptRow(id: id, kind: .reasoning(text: "", streaming: true, seconds: nil)))
+      var text = ""
+      for word in 1...40 {
+        text += "thought \(step).\(word) "
+        guard let index = transcripts[target]?.firstIndex(where: { $0.id == id }) else { return }
+        transcripts[target]?[index].kind = .reasoning(text: text, streaming: true, seconds: nil)
+        if let busy { updateThread(busy) { $0.updatedAt = Date() } }
+        refresh(target)
+        guard await pause(streamDelay) else { return }
+      }
+      if let index = transcripts[target]?.firstIndex(where: { $0.id == id }) {
+        transcripts[target]?[index].kind = .reasoning(text: text, streaming: false, seconds: 2)
+      }
+      let tool = row("t", .tool(title: "Running step \(step)", detail: nil, symbol: "terminal", status: .running))
+      transcripts[target, default: []].append(tool)
+      refresh(target)
+      guard await pause(streamDelay * 10) else { return }
+      if let index = transcripts[target]?.firstIndex(where: { $0.id == tool.id }) {
+        transcripts[target]?[index].kind = .tool(title: "Ran step \(step)", detail: nil, symbol: "terminal", status: .completed)
+      }
+      refresh(target)
+    }
+    replies[target] = nil
+    running.remove(target)
+    refresh(target)
+  }
+
   /// The oldest queued message's run starts.
   private func startQueuedMessage(in target: ChatTarget) {
     guard let index = transcripts[target]?.firstIndex(where: {
@@ -958,6 +1056,8 @@ public final class FixtureEngine: AppEngine {
     if scenario == .artifacts { return FixtureArtifacts.rows.map { row("artifacts", $0) } }
     switch target {
     case .aide:
+      // A Persi nobody has written to yet.
+      if ProcessInfo.processInfo.arguments.contains("-SWCNewPersi") { return [] }
       let rows = scenario.isOnePercy ? FixtureOnePercy.transcript : scenario == .long ? FixtureSample.longAideTranscript : FixtureSample.aideTranscript
       return rows.map { row("a", $0) }
     case let .project(ref):
@@ -966,15 +1066,25 @@ public final class FixtureEngine: AppEngine {
       }
       let title = model?.project(ref)?.title ?? "this project"
       let threads = model?.threads(in: ref) ?? []
-      let working = threads.filter { $0.activity == .working }.count
-      let needs = threads.filter { $0.activity == .needsYou }.count
-      var summary = "Here's where **\(title)** stands: \(working) working, \(needsYouLabel(needs)), \(threads.count - working - needs) idle."
-      if let first = threads.first(where: { $0.activity == .needsYou }) {
+      let working = threads.filter { $0.state == .working }.count
+      let needs = threads.filter(\.needsAttention).count
+      var summary = "Here's where **\(title)** stands: \(working) working, \(needsYouLabel(needs)), \(threads.count - working - needs) not running."
+      if let first = threads.first(where: \.needsAttention) {
         summary += "\n\n*\(first.title)* needs an answer before it can continue."
       }
       return [row("u", .user(text: "What's the status?")), row("a", .assistant(markdown: summary, streaming: false))]
     case let .thread(ref):
-      if ref.threadId == "t-release" { return FixtureSample.releaseTranscript.map { row("r", $0) } }
+      if ref.threadId == "t-release" {
+        var transcript = FixtureSample.releaseTranscript
+        if ProcessInfo.processInfo.arguments.contains("-SWCLongChecklist"),
+           let plan = transcript.firstIndex(where: { if case .plan = $0 { true } else { false } }) {
+          // Keep the plan well outside the initial viewport and away from both ends.
+          let history = FixtureSample.longAideTranscript
+          transcript.insert(contentsOf: history.dropFirst(60).prefix(60), at: plan + 1)
+          transcript.insert(contentsOf: history.prefix(60), at: 0)
+        }
+        return transcript.map { row("r", $0) }
+      }
       if ref.threadId == "t-aide-research" { return FixtureSample.aideResearchTranscript.map { row("ar", $0) } }
       guard let thread = model?.thread(ref) else {
         return [row("n", .notice(text: "No messages yet."))]
@@ -1025,14 +1135,13 @@ public final class FixtureEngine: AppEngine {
     return stride(from: 0, to: words.count, by: 2).map { words[$0..<min($0 + 2, words.count)].joined() }
   }
 
-  private static func plan(in rows: [TranscriptRow], running: Bool) -> PlanProgress? {
+  private static func checklist(in rows: [TranscriptRow], running: Bool) -> [TodoStep] {
     for row in rows.reversed() {
       if case let .plan(steps) = row.kind, !steps.isEmpty {
-        let done = steps.filter { $0.status == .completed }.count
-        return done < steps.count || running ? PlanProgress(completed: done, total: steps.count) : nil
+        return running || steps.contains { $0.status != .completed } ? steps : []
       }
     }
-    return nil
+    return []
   }
 
   private static func finished(_ row: TranscriptRow) -> TranscriptRow {
@@ -1081,7 +1190,8 @@ private struct FixtureFailure: LocalizedError {
 
 // MARK: - Sample data
 
-private enum FixtureSample {
+/// Sample data for the fixtures; extended in the scenario files beside it.
+enum FixtureSample {
   /// Opus's options as a machine lists them.
   static let claudeOptions: [ProviderOptionDescriptor] = [
     ProviderOptionDescriptor(id: "contextWindow", label: "Context window", kind: .select([
@@ -1133,7 +1243,7 @@ private enum FixtureSample {
 
   static func phones(now: Date) -> [ConnectPhone] {
     [
-      ConnectPhone(id: "phone-this", label: "Anton's iPhone", model: "iPhone 17 Pro", appVersion: "0.2.0", lastSeen: now, isThisPhone: true),
+      ConnectPhone(id: "phone-this", label: DeviceKind.current == .tablet ? "Studio iPad" : "Anton's iPhone", model: DeviceKind.current == .tablet ? "iPad Pro 11-inch (M5)" : "iPhone 17 Pro", appVersion: "0.2.0", lastSeen: now, isThisPhone: true),
       ConnectPhone(id: "phone-old", label: "Old iPhone", model: "iPhone 13 mini", appVersion: "0.1.1", lastSeen: now.addingTimeInterval(-9 * 86_400)),
       ConnectPhone(id: "phone-work", label: "Work iPhone", model: "iPhone 16", appVersion: "0.2.0", lastSeen: now.addingTimeInterval(-2 * 3600)),
     ]
@@ -1158,7 +1268,7 @@ private enum FixtureSample {
 
   static let aide = ProjectSummary(
     ref: ProjectRef(environmentId: studio, projectId: "aide"),
-    title: "Percy",
+    title: "Persi",
     icon: .symbol(name: "concierge-bell", color: "violet"),
     kind: .personal,
     machineLabel: "Office Mac",
@@ -1168,7 +1278,7 @@ private enum FixtureSample {
   /// The build box's assistant, not linked to the Office Mac's, so the phone lists both.
   static let buildBoxAide = ProjectSummary(
     ref: ProjectRef(environmentId: buildBox, projectId: "aide"),
-    title: "Percy",
+    title: "Persi",
     icon: .symbol(name: "concierge-bell", color: "violet"),
     kind: .personal,
     machineLabel: "Build box",
@@ -1221,6 +1331,7 @@ private enum FixtureSample {
       }
       // Handed to the build box, so the project's threads span two machines.
       if id == "t-flaky" { summary.placement.runsOn = "Build box" }
+      if activity == .failed { summary.failedAt = summary.activityAt }
       return summary
     }
     return [
@@ -1238,8 +1349,8 @@ private enum FixtureSample {
       thread("t-images", recipes, "Recipe app", "Build box", "Shrink the image cache", .idle, "Cache now capped at 200 MB", updated: 1500),
       thread("t-search-index", docs, "Docs site", "Travel laptop", "Rebuild the search index", .idle, "Index rebuilt; 1,284 pages", updated: 2880),
       thread("t-links", docs, "Docs site", "Travel laptop", "Fix broken links after the move", .idle, "12 links fixed; 3 need a decision", updated: 5760),
-      // Percy's own thread: a long research prompt and a reply with a table.
-      thread("t-aide-research", aide.ref, "Percy", "Office Mac", "Rail pass research", .idle, "Compared five rail passes", updated: 15),
+      // Persi's own thread: a long research prompt and a reply with a table.
+      thread("t-aide-research", aide.ref, "Persi", "Office Mac", "Rail pass research", .idle, "Compared five rail passes", updated: 15),
     ]
   }
 
@@ -1276,7 +1387,7 @@ private enum FixtureSample {
       - *Offline mode for saved recipes* on Build box
 
       **Heads up**
-      - The pairing for Build box expires in 3 days.
+      - The connection to Build box expires in 3 days.
       - Travel laptop has been offline since yesterday.
       """, streaming: false),
     .user(text: "Remind me to check the release after lunch."),
@@ -1399,41 +1510,7 @@ private enum FixtureSample {
   ]
 }
 
-private extension FixtureSample {
-  /// A new install's first project, as its machine lists it: the Claude Code
-  /// and Codex sessions the welcome step imported, resolved, and the one thread
-  /// the coordinator started. One title is what a desktop before the import
-  /// fix stored, to show how the row reads until that desktop updates.
-  static func importedThreads(now: Date) -> [ThreadSummary] {
-    func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
-    let claude = ThreadIdentity(provider: "Claude Code", model: "Opus 5.5", providerBrand: "claude", modelBrand: "claude")
-    let codex = ThreadIdentity(provider: "Codex", model: "GPT-5.5", providerBrand: "openai", modelBrand: "openai")
-    func thread(_ id: String, _ title: String, _ identity: ThreadIdentity, updated: Double, resolved: Bool = true) -> ThreadSummary {
-      var summary = ThreadSummary(
-        ref: ThreadRef(environmentId: studio, threadId: id),
-        projectRef: specweave,
-        projectTitle: "SpecWeave",
-        title: ThreadTitle.shown(title),
-        activity: .idle,
-        updatedAt: ago(updated),
-        isResolved: resolved,
-        machineLabel: "Office Mac",
-        machineOnline: true,
-        identity: identity
-      )
-      summary.isDone = true
-      summary.runtimeMode = .fullAccess
-      return summary
-    }
-    let day = 1440.0
-    return [
-      thread("i-inventory", "In-progress tasks inventory", claude, updated: 28, resolved: false),
-      thread("i-workouts", "Plan this week of workouts", claude, updated: 3 * 60),
-      thread("i-readme", "Initialize Git and add a README.", codex, updated: 26 * 60),
-      thread("i-login", "/sw-do fix the login page", claude, updated: 2 * day),
-      thread("i-prices", "Compare the three pricing tables", codex, updated: 4 * day),
-      thread("i-older", "<environment_context>", codex, updated: 9 * day),
-      thread("i-invoice", "Why does the invoice total round down?", claude, updated: 16 * day),
-    ]
-  }
+extension FixtureEngine {
+  /// The sample threads' refs, for content search (FixtureSearch.swift).
+  static func sampleThreadRefs() -> [ThreadRef] { FixtureSample.threads(now: .now).map(\.ref) }
 }

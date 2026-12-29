@@ -123,6 +123,8 @@ import {
 } from "./ProjectLinkStandby.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as ProjectWorkspaceService from "./ProjectWorkspaceService.ts";
+import { RepositoryIdentityResolver } from "./RepositoryIdentityResolver.ts";
+import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 
 /**
  * Links a project with its copy on another machine. Each machine keeps its own coordinator.
@@ -332,6 +334,10 @@ const make = Effect.gen(function* () {
   const memoryHistory = Option.getOrUndefined(
     yield* Effect.serviceOption(LinkedMemoryHistory.LinkedMemoryHistory),
   );
+  const resolver = Option.getOrUndefined(yield* Effect.serviceOption(RepositoryIdentityResolver));
+  const git = Option.getOrUndefined(yield* Effect.serviceOption(GitVcsDriver));
+  // Without both, a folder inside a repository is compared as before: by what it holds.
+  const enclosing = resolver === undefined || git === undefined ? undefined : { resolver, git };
   let membersSync: LinkedMembersSync | undefined;
   const expedite = (projectId: ProjectId) =>
     Effect.suspend(() =>
@@ -463,7 +469,7 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const fingerprintOf = (workspaceRoot: string) => fingerprintFolder(workspaceRoot);
+  const fingerprintOf = (workspaceRoot: string) => fingerprintFolder(workspaceRoot, enclosing);
   /** The folder a fingerprint reads; a project with no folder has none. */
   const folderOf = (project: Pick<Project, "workspaceRoot">) =>
     project.workspaceRoot === null
@@ -555,29 +561,31 @@ const make = Effect.gen(function* () {
   const turnsSince = (member: LogicalProjectMember, since: string | undefined) =>
     since === undefined
       ? Effect.succeed<ReadonlyArray<ProjectDisconnectedTurn>>([])
-      : projections.getThreadProjection(member.coordinatorThreadId).pipe(
-          Effect.map((projection) => {
-            const from = Date.parse(since);
-            return projection.runs
-              .filter((run) => DateTime.toEpochMillis(run.requestedAt) >= from)
-              .toSorted(
-                (left, right) =>
-                  DateTime.toEpochMillis(left.requestedAt) -
-                  DateTime.toEpochMillis(right.requestedAt),
-              )
-              .slice(-200)
-              .map((run): ProjectDisconnectedTurn => ({
-                threadId: member.coordinatorThreadId,
-                runId: run.id,
-                requestedAt: DateTime.formatIso(run.requestedAt),
-                request:
-                  projection.messages
-                    .find((message) => message.id === run.userMessageId)
-                    ?.text.slice(0, 400) ?? null,
-              }));
-          }),
-          Effect.orElseSucceed((): ReadonlyArray<ProjectDisconnectedTurn> => []),
-        );
+      : Effect.gen(function* () {
+          const threadId = member.coordinatorThreadId;
+          const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+          const from = Date.parse(since);
+          const recent = runs
+            .filter((run) => DateTime.toEpochMillis(run.requestedAt) >= from)
+            .toSorted(
+              (left, right) =>
+                DateTime.toEpochMillis(left.requestedAt) -
+                DateTime.toEpochMillis(right.requestedAt),
+            )
+            .slice(-200);
+          if (recent.length === 0) return [];
+          const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+            messageIds: recent.map((run) => run.userMessageId),
+          });
+          return recent.map((run): ProjectDisconnectedTurn => ({
+            threadId,
+            runId: run.id,
+            requestedAt: DateTime.formatIso(run.requestedAt),
+            request:
+              messages.find((message) => message.id === run.userMessageId)?.text.slice(0, 400) ??
+              null,
+          }));
+        }).pipe(Effect.orElseSucceed((): ReadonlyArray<ProjectDisconnectedTurn> => []));
 
   const preview: ProjectLink["Service"]["preview"] = ({ projectId }) =>
     Effect.gen(function* () {
@@ -1287,7 +1295,9 @@ function rootSummary(here: RepositoryFingerprint, there: RepositoryFingerprint):
     fingerprint.root === "repository"
       ? (fingerprint.repositories.find((entry) => entry.path === "")?.originKey ??
         "a repository without an origin")
-      : "a folder of repositories";
+      : fingerprint.within !== undefined
+        ? `the folder ${fingerprint.within.place} of ${fingerprint.within.repositoryKey}`
+        : "a folder of repositories";
   return `This copy holds ${root(here)}; the other holds ${root(there)}.`;
 }
 
@@ -1377,7 +1387,7 @@ export const layerRpcHandlers = WsProjectLinkRpcGroup.middleware(RpcInstrumentat
             Effect.fail(
               new ProjectLinkError({
                 code: "needs_update",
-                detail: "This machine cannot move routines. Update SpecWithCode on it.",
+                detail: "This machine cannot move routines. Update Persi on it.",
               }),
             ),
           onSome: (service) => service.moveForLink(input),

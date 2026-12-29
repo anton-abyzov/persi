@@ -12,11 +12,13 @@ import {
   type EnvironmentThreadShell,
 } from "@specweave-studio/client-runtime/state/models";
 
+import { withSharedProjectIcon } from "../sidebarProjectGrouping";
 import {
   projectPickerMembers,
   type ProjectListMember,
   type ScratchRootLookup,
 } from "../studio/projectListVisibility";
+import type { Project } from "../types";
 
 type MovableThread = Pick<
   EnvironmentThreadShell,
@@ -58,7 +60,7 @@ export function threadMoveBlockedReason(
 
 /** Why a topic of the personal assistant has no Move to project. */
 export const ASSISTANT_TOPIC_STAYS =
-  "Percy's topics stay private, so they cannot move to a project.";
+  "Persi's topics stay private, so they cannot move to a project.";
 
 /**
  * Projects the thread can move to: the same machine's main project list, minus its own.
@@ -92,6 +94,7 @@ export interface MoveTargetProject {
     | {
         readonly logicalProject?:
           | {
+              readonly id?: string | undefined;
               readonly title?: string | undefined;
               readonly members: ReadonlyArray<{
                 readonly environmentId: EnvironmentId;
@@ -155,9 +158,101 @@ export function threadMoveTargetLabels(
   return labels;
 }
 
+/**
+ * Filters move targets by search query against display title, disambiguation hint,
+ * raw project title, and folder basename. Multi-word queries require all tokens.
+ */
+export function filterMoveTargets<M extends MoveTargetProject>(
+  targets: ReadonlyArray<M>,
+  labels: ReadonlyMap<string, MoveTargetLabel>,
+  query: string,
+): M[] {
+  const normalized = query.trim().toLowerCase();
+  if (normalized.length === 0) return [...targets];
+  const tokens = normalized.split(/\s+/u).filter(Boolean);
+  return targets.filter((target) => {
+    const label = labels.get(target.id);
+    const haystack = [
+      label?.title ?? titleOf(target),
+      label?.hint ?? "",
+      folderName(target.workspaceRoot) ?? "",
+      target.title,
+    ]
+      .join(" ")
+      .toLowerCase();
+    return tokens.every((token) => haystack.includes(token));
+  });
+}
+
+/**
+ * Secondary metadata for a project row: its disambiguation hint when one exists,
+ * else the folder basename when it adds information beyond the project's title.
+ */
+export function moveTargetSecondaryLabel(
+  target: MoveTargetProject,
+  label: MoveTargetLabel | undefined,
+): string | null {
+  if (label?.hint) return label.hint;
+  const folder = folderName(target.workspaceRoot);
+  if (folder === null) return null;
+  const title = label?.title ?? titleOf(target);
+  return nameKey(folder) === nameKey(title) ? null : folder;
+}
+
+type MoveTargetIconProject = MoveTargetProject &
+  Pick<Project, "projectIcon" | "faviconPath" | "workspaceRoot">;
+
+const memberKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
+  `${environmentId}\0${projectId}`;
+
+/**
+ * Resolves the project record passed to `ProjectFavicon`, borrowing a saved icon
+ * from linked sibling checkouts of the same logical project when this checkout has none.
+ */
+export function resolveMoveTargetIconProject<TProject extends MoveTargetIconProject>(
+  target: TProject,
+  allProjects: ReadonlyArray<TProject>,
+): TProject {
+  const logical = target.workspaceSettings?.logicalProject;
+  if (logical == null) return target;
+  const logicalId = logical.id;
+  const memberKeys = new Set<string>(
+    logical.members.map((member) => memberKey(member.environmentId, member.projectId)),
+  );
+  const siblings = allProjects.filter((candidate) => {
+    if (candidate.environmentId === target.environmentId && candidate.id === target.id) {
+      return true;
+    }
+    const candidateLogical = candidate.workspaceSettings?.logicalProject;
+    if (logicalId !== undefined && candidateLogical?.id === logicalId) {
+      return true;
+    }
+    return memberKeys.has(memberKey(candidate.environmentId, candidate.id));
+  });
+  return withSharedProjectIcon(target, siblings);
+}
+
 /** A shared project's name, as every machine shows it; else this copy's own. */
 function titleOf(project: MoveTargetProject): string {
   return project.workspaceSettings?.logicalProject?.title?.trim() || project.title;
+}
+
+/** Shown in place of a move while the thread's machine is away. The move is not queued. */
+export const offlineMoveMessage = (machine: string) =>
+  `${machine} is offline and nothing has changed. Move this thread when ${machine} is back.`;
+
+/**
+ * Whether the thread moves as it is instead of starting over: a chat that never belonged to a
+ * project, or one that goes back to the project it came out of.
+ */
+export function threadMoveKeepsThread(
+  thread: Pick<EnvironmentThreadShell, "leftProject">,
+  sourceIsChats: boolean,
+  targetProjectId: ProjectId | null,
+): boolean {
+  if (!sourceIsChats) return false;
+  const left = thread.leftProject ?? null;
+  return left === null || targetProjectId === null || left.projectId === targetProjectId;
 }
 
 /**

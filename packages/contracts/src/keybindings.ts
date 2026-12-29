@@ -34,12 +34,23 @@ export const MODEL_PICKER_JUMP_KEYBINDING_COMMANDS = [
 export type ModelPickerJumpKeybindingCommand =
   (typeof MODEL_PICKER_JUMP_KEYBINDING_COMMANDS)[number];
 
+/** Switch to the Nth Persi account on the list (2005). */
+export const ACCOUNT_SWITCH_KEYBINDING_COMMANDS = [
+  "account.switch.1",
+  "account.switch.2",
+  "account.switch.3",
+  "account.switch.4",
+  "account.switch.5",
+] as const;
+export type AccountSwitchKeybindingCommand = (typeof ACCOUNT_SWITCH_KEYBINDING_COMMANDS)[number];
+
 const THREAD_KEYBINDING_COMMANDS = [
   "thread.stop",
   "thread.steerQueuedMessage",
   "thread.editQueuedMessage",
   "thread.previous",
   "thread.next",
+  "thread.nextNeedsYou",
   "thread.copyReference",
   "thread.settle",
   "thread.pin",
@@ -111,6 +122,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "usage.cost",
   "usage.tokens",
   "usage.limits",
+  "usage.accounts",
   "usage.machines",
   "usage.delivered",
   "usage.period.day",
@@ -119,6 +131,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "usage.period.quarter",
   ...MODEL_PICKER_KEYBINDING_COMMANDS,
   ...THREAD_KEYBINDING_COMMANDS,
+  ...ACCOUNT_SWITCH_KEYBINDING_COMMANDS,
 ] as const;
 
 export const SCRIPT_RUN_COMMAND_PATTERN = Schema.TemplateLiteral([

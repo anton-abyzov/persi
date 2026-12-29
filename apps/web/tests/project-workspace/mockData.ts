@@ -117,12 +117,20 @@ export const starters = {
     openIncrements: [{ id: "0042-importer", title: "Importer for saved sessions" }],
   }),
 };
+// `?missing-folder=link` is a project whose folder is a link onto a drive that is away;
+// `?missing-folder=deleted` is one whose folder was deleted and can be cloned again.
+export const missingFolder = new URLSearchParams(window.location.search).get("missing-folder");
 export const project = {
   id: "project",
   environmentId: "host",
-  title: "Atlas Studio",
-  workspaceRoot: "/scratch/atlas",
+  title: missingFolder === null ? "Atlas Studio" : "Release notes",
+  workspaceRoot:
+    missingFolder === null ? "/scratch/atlas" : "/Users/example/Projects/release-notes",
   defaultModelSelection: legacy !== null ? null : { instanceId: "codex", model: "Codex worker" },
+  // The project record says it is the assistant too, as a thread's own menu reads it.
+  ...(new URLSearchParams(window.location.search).has("personal")
+    ? { workspaceSettings: { kind: "personal" } }
+    : {}),
 };
 export const settings = {
   revision: 7,
@@ -143,11 +151,13 @@ export const settings = {
   coordinatorModelSelection:
     recovery === "incompatible" || recovery === "full-access"
       ? { instanceId: "github-copilot-cli", model: "claude-opus-5.5" }
-      : recovery
-        ? { instanceId: "codex", model: "gpt-6" }
-        : legacy !== null
-          ? null
-          : { instanceId: "claude", model: "Claude coordinator" },
+      : recovery === "limit" || recovery === "alone"
+        ? { instanceId: "claudeAgent", model: "claude-opus-5-5" }
+        : recovery
+          ? { instanceId: "codex", model: "gpt-6" }
+          : legacy !== null
+            ? null
+            : { instanceId: "claude", model: "Claude coordinator" },
   paused: false,
   archived: false,
   autoResume: true,
@@ -223,6 +233,31 @@ export const REPORT_TEXT = [
 ].join("\n");
 /** `?report&answer`: the worker answers a plain question directly instead, which stays in the chat. */
 export const answerFixture = new URLSearchParams(window.location.search).has("answer");
+/** `?report&blocker`: the worker's long report ends with a Blockers section asking the user to decide. */
+export const blockerFixture = new URLSearchParams(window.location.search).has("blocker");
+export const REPORT_WITH_BLOCKERS_TEXT = [
+  "# Post 1: 4 v 2 (cut 1)",
+  "",
+  "Seven captions were drafted from the cut 1 transcript and verified against the clip timestamps and brand checklist.",
+  "",
+  "## Captions",
+  "",
+  ...Array.from(
+    { length: 12 },
+    (_, i) => `- Segment ${i + 1}: verified timing, framing and wording against the transcript.`,
+  ),
+  "",
+  "## Checks",
+  "",
+  "All seven captions stay under the platform character limits and match the final audio.",
+  "",
+  '**Blockers:** Do you approve these seven captions word for word? Reply "approve all", or send your edits.',
+  "",
+  "- **Approve all** (recommended): publish all seven captions as written.",
+  "- **Send edits**: reply with line changes for any caption.",
+  "",
+  "I recommend approving all seven. See [Consolidate the skills](studio://thread/skills) for the full source notes.",
+].join("\n");
 export const ANSWER_TEXT = [
   "Both machines are back and the UI no longer freezes. The cause was one expired relay token, not two separate faults.",
   "",
@@ -237,7 +272,7 @@ export const ANSWER_TEXT = [
   "",
   "I checked it by rotating the key by hand with all three machines connected. None of them dropped, and the Threads pane stayed responsive the whole time. I also unplugged M3 from the network while the pane was open: it turned grey within five seconds and the rest of the list kept working, and plugging it back in brought it back without a restart.",
   "",
-  "Nothing needs you right now. If a machine still shows as offline after the next rotation tonight, restarting its SpecWithCode service will pick up a fresh token, and I would like to hear about it because it would mean the grace window is too short for that machine's heartbeat interval. The fix ships in the next build; until you update, the old behavior can come back after a rotation, and reconnecting the machine from Settings clears it the same way it did today.",
+  "Nothing needs you right now. If a machine still shows as offline after the next rotation tonight, restarting its Persi service will pick up a fresh token, and I would like to hear about it because it would mean the grace window is too short for that machine's heartbeat interval. The fix ships in the next build; until you update, the old behavior can come back after a rotation, and reconnecting the machine from Settings clears it the same way it did today.",
 ].join("\n");
 export const RELAY_TEXT = [
   "The review worker finished cycle 2 of 0973. Here is what it found:",
@@ -292,7 +327,7 @@ export const reportProjection = {
       role: "user",
       createdBy: "agent",
       senderThreadId: "skills",
-      text: answerFixture ? ANSWER_TEXT : REPORT_TEXT,
+      text: answerFixture ? ANSWER_TEXT : blockerFixture ? REPORT_WITH_BLOCKERS_TEXT : REPORT_TEXT,
       createdAt: reportAgo(2),
       attachments: [],
     },
@@ -875,7 +910,19 @@ export const baseThreadProjection = () => ({
             ],
           },
         ],
-        runs: [],
+        runs:
+          recovery === "limit" || recovery === "alone"
+            ? [
+                {
+                  id: recoveryFailureId,
+                  status: "failed",
+                  ordinal: 1,
+                  requestedAt: minutesAgo(1),
+                  providerInstanceId: "claudeAgent",
+                  modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+                },
+              ]
+            : [],
         turnItems: [],
       }
     : reportFixture
@@ -977,6 +1024,27 @@ export function applySubagentScenario(current) {
         runtime: { status: "running" },
       }),
     );
+  }
+
+  // `?failed-fold`: one run failed yesterday and three failed weeks ago, so the Threads
+  // pane shows Failed under Needs you with its "3 older" line.
+  if (new URLSearchParams(location.search).has("failed-fold")) {
+    const failedDaysAgo = (id, title, days) => {
+      const completedAt = new Date(Date.now() - days * 86_400_000).toISOString();
+      return shell(id, title, {
+        runtime: { status: "failed", activeRunId: null, lastError: "The run ended with an error." },
+        latestRun: { status: "failed", requestedAt: completedAt, completedAt },
+        createdAt: completedAt,
+        updatedAt: completedAt,
+      });
+    };
+    shells = [
+      ...shells,
+      failedDaysAgo("failed-new", "Fix the export crash", 1),
+      failedDaysAgo("failed-old-1", "Migrate the icon set", 9),
+      failedDaysAgo("failed-old-2", "Try the nightly build", 16),
+      failedDaysAgo("failed-old-3", "Benchmark the cold start", 41),
+    ];
   }
 
   return shells;

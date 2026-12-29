@@ -4,6 +4,7 @@ import { Rolldown } from "vite-plus/pack";
 
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { BUNDLE_MINIFY } from "../../scripts/lib/bundle-minify.ts";
 
 const repoEnv = loadRepoEnv();
 
@@ -15,6 +16,8 @@ const repoEnv = loadRepoEnv();
 const isMainProcessExternal = (id: string) =>
   id === "electron" || id.startsWith("electron/") || isDesktopRuntimeExternalDependency(id);
 const shouldLaunchElectronAfterPack = process.env.STUDIO_DESKTOP_DEV === "1";
+// Every entry is minified with names kept (scripts/lib/bundle-minify.ts); the dev loop is not.
+const minify = shouldLaunchElectronAfterPack ? "dce-only" : BUNDLE_MINIFY;
 const publicConfigDefine = {
   __STUDIO_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
     repoEnv.STUDIO_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
@@ -77,6 +80,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       outputOptions: { codeSplitting: false },
@@ -94,6 +98,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       entry: [
@@ -110,17 +115,50 @@ export default defineConfig({
       },
     },
     {
+      // The Linux screen service's prompt and banner (2018): boot.cjs loads it instead of main.cjs.
+      format: "cjs",
+      outDir: "dist-electron",
+      dts: false,
+      sourcemap: true,
+      minify,
+      outExtensions: () => ({ js: ".cjs" }),
+      entry: ["src/screenShare/linux/screenShareWindowsProgram.ts"],
+      clean: false,
+      deps: {
+        alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
+        neverBundle: isMainProcessExternal,
+        onlyBundle: false,
+      },
+    },
+    {
+      // The Linux screen service (2018): one file for plain Node, with everything inside.
+      format: "cjs",
+      outDir: "dist-electron",
+      dts: false,
+      sourcemap: true,
+      minify,
+      outExtensions: () => ({ js: ".cjs" }),
+      outputOptions: { codeSplitting: false },
+      entry: { "screen-host": "src/screenShare/linux/screenHostMain.ts" },
+      clean: false,
+      deps: { alwaysBundle: (id) => !id.startsWith("node:"), onlyBundle: false },
+    },
+    {
       // boot.cjs requires the others at runtime, so they all stay separate files.
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/boot.ts", "src/compileCache.ts", "src/linuxCleanRestart.ts"],
       clean: false,
       deps: {
         neverBundle: (id) =>
-          id === "./main.cjs" || id === "./compileCache.cjs" || id === "./linuxCleanRestart.cjs",
+          id === "./main.cjs" ||
+          id === "./compileCache.cjs" ||
+          id === "./linuxCleanRestart.cjs" ||
+          id === "./screenShareWindowsProgram.cjs",
       },
     },
     {
@@ -128,14 +166,19 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       entry: ["src/preload.ts"],
       deps: {
         // Sandboxed Electron preloads cannot reliably resolve package imports
         // from inside the packaged ASAR. Bundle Clerk's preload bridge into the
-        // preload artifact instead of leaving a runtime require() behind.
-        alwaysBundle: (id) => id === "@clerk/electron" || id.startsWith("@clerk/electron/"),
+        // preload artifact instead of leaving a runtime require() behind. The same holds for
+        // the shared workspace package (the Persi Jarvis build switch).
+        alwaysBundle: (id) =>
+          id === "@clerk/electron" ||
+          id.startsWith("@clerk/electron/") ||
+          id.startsWith("@specweave-studio/shared/"),
       },
     },
     {
@@ -143,6 +186,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/preview-pick-preload.ts"],
       plugins: [pageWorldFunction()],
@@ -155,6 +199,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/preview-pip-preload.ts"],
     },
@@ -164,6 +209,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/mac-permission-preload.ts"],
     },
@@ -173,8 +219,19 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/screen-share-preload.ts"],
+    },
+    {
+      // The hidden Persi Jarvis voice window: self-contained, like the one above.
+      format: "cjs",
+      outDir: "dist-electron",
+      dts: false,
+      sourcemap: true,
+      minify,
+      outExtensions: () => ({ js: ".cjs" }),
+      entry: ["src/live-agent-voice-preload.ts"],
     },
   ],
   test: {

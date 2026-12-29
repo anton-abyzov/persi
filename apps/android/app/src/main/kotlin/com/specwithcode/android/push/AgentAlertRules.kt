@@ -1,5 +1,7 @@
 package com.specwithcode.android.push
 
+import com.specwithcode.sync.DeliveredNotifications
+import com.specwithcode.sync.ThreadRef
 import java.net.URLDecoder
 import java.security.MessageDigest
 import kotlin.math.abs
@@ -14,7 +16,9 @@ data class AgentAlert(
     val thread: AlertThread?,
 )
 
-data class AlertThread(val environmentId: String, val threadId: String)
+data class AlertThread(val environmentId: String, val threadId: String) {
+    val ref: ThreadRef get() = ThreadRef(environmentId, threadId)
+}
 
 /**
  * Decides whether a push the relay sent is an alert for this phone and this account, and what it
@@ -69,6 +73,17 @@ object AgentAlertRules {
         val thread = decode(parts[2]) ?: return null
         return AlertThread(env, thread)
     }
+
+    /**
+     * The notification tag an alert is posted with. A thread's alert carries its thread, so a
+     * newer alert for that thread replaces the older one (as an iPhone collapse id does) and
+     * the thread's alerts can be found and cleared. An alert about several threads keeps its own
+     * id and stays separate.
+     */
+    fun tag(alert: AgentAlert): String =
+        alert.thread?.let { DeliveredNotifications.tag(it.ref) } ?: "$ALERT_TAG_PREFIX${alert.id}"
+
+    private const val ALERT_TAG_PREFIX = "alert:"
 
     /** The remembered ids with [id] added, oldest dropped past [HISTORY]. */
     fun remember(seen: List<String>, id: String): List<String> = (seen.filterNot { it == id } + id).takeLast(HISTORY)

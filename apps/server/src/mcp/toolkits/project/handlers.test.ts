@@ -195,6 +195,7 @@ it.effect("binds a launched thread to the increment it names, and refuses a bad 
         capabilities: new Set(["orchestration" as const]),
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
+        listProjectThreads: () => Effect.succeed([]),
         getThreadShell: () => Effect.succeed({ ...caller, worktreePath: callerWorktree }),
       }),
       Layer.mock(ThreadLaunch.ThreadLaunchService)({
@@ -230,9 +231,10 @@ it.effect("binds a launched thread to the increment it names, and refuses a bad 
           useWorktrees
             ? {
                 ...DEFAULT_SERVER_SETTINGS,
+                threadModelMode: "model" as const,
                 projectSettingsOverrides: { [projectId]: { defaultThreadEnvMode: "worktree" } },
               }
-            : DEFAULT_SERVER_SETTINGS,
+            : { ...DEFAULT_SERVER_SETTINGS, threadModelMode: "model" as const },
         ),
       }),
       Layer.mock(GitVcsDriver.GitVcsDriver)({}),
@@ -383,6 +385,7 @@ it.effect("a coordinator's launch falls back to the host's worker model like del
           capabilities: new Set(["orchestration" as const]),
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
+          listProjectThreads: () => Effect.succeed([]),
           getThreadShell: () => Effect.succeed(caller),
         }),
         Layer.mock(ThreadLaunch.ThreadLaunchService)({
@@ -790,7 +793,7 @@ it.effect("starts a project from just a title when workspaceRoot is omitted", ()
     expect(kinds).toEqual([undefined]);
 
     // A personal one keeps its kind, so this machine's assistant is returned, not a code project.
-    yield* handle({ title: "Second Percy", kind: "personal" });
+    yield* handle({ title: "Second Persi", kind: "personal" });
     expect(kinds).toEqual([undefined, "personal"]);
     named.pop();
 

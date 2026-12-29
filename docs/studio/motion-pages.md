@@ -1,6 +1,6 @@
 # Motion pages
 
-A motion page is a presentation or animation that an agent publishes with `html_render`: WebGL scenes, kinetic type, a loading bar and synthesized sound, in one HTML file that runs offline. SpecWithCode shows it as a **stage page**: it gets the whole viewer instead of a measured box in the thread.
+A motion page is a presentation or animation that an agent publishes with `html_render`: WebGL scenes, kinetic type, a loading bar and synthesized sound, in one HTML file that runs offline. Persi shows it as a **stage page**: it gets the whole viewer instead of a measured box in the thread.
 
 The example is [`examples/motion-deck/demo.html`](../../examples/motion-deck/demo.html), an original five-scene deck: a dawn valley, a city of agents at night, a twilight sea, a blue-hour review board and a sea of clouds, each joined by a different transition.
 
@@ -12,13 +12,13 @@ A page opts in with one tag in its head:
 <meta name="specwithcode-page" content="stage" />
 ```
 
-Put it early in the head, before any text or body element. SpecWithCode reads the head the way a browser does, and a page it cannot read with certainty, such as one with a `<template>` or a script containing `<!--` before the tag, is shown as a report.
+Put it early in the head, before any text or body element. Persi reads the head the way a browser does, and a page it cannot read with certainty, such as one with a `<template>` or a script containing `<!--` before the tag, is shown as a report.
 
 Then:
 
 | Where               | What the reader gets                                                                                                                                            |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Thread              | A card with Play and Install as app. The page does not run in the timeline.                                                                                     |
+| Thread              | A card with Play, Share… and, in the desktop app, Install as app. The page does not run in the timeline.                                                        |
 | Reader (after Play) | The page fills the viewer, has keyboard focus, and its frame allows `autoplay; fullscreen`. Closing the reader unloads it, which stops sound and frees the GPU. |
 | Installed window    | The page fills the window, never scrolls, and has focus.                                                                                                        |
 | Publishing          | The page is not measured; size it to the viewport (`100vw` / `100vh`).                                                                                          |
@@ -35,7 +35,7 @@ A page's own URL fragment survives the theme bootstrap, so `#scene-2` deep links
 
 ## Libraries
 
-Pages name SpecWithCode's own libraries with a `specwithcode:` script source. Publishing replaces each with the library's code, once per page, so the page needs no network:
+Pages name Persi's own libraries with a `specwithcode:` script source. Publishing replaces each with the library's code, once per page, so the page needs no network:
 
 ```html
 <script src="specwithcode:three"></script>
@@ -44,7 +44,7 @@ Pages name SpecWithCode's own libraries with a `specwithcode:` script source. Pu
 <!-- window.SpecWithCodeDeck -->
 ```
 
-An unknown name fails the publish with the list of known names. Remote `https://` scripts still load as written, but a stage page should not need them.
+An unknown name fails the publish with the list of known names. A plain script tag that loads mermaid 11 from jsDelivr, unpkg or cdnjs is replaced with Persi's own copy, so diagrams work offline. Other remote `https://` scripts still load as written, but a stage page should not need them.
 
 ## The deck runtime
 
@@ -202,17 +202,17 @@ Everything is synthesized; there are no audio files. `bed({notes, color, level})
 
 ### Keys
 
-| Key                                            | Action                                                                        |
-| ---------------------------------------------- | ----------------------------------------------------------------------------- |
-| → ↓ Space PageDown Enter, click, swipe left    | Next beat                                                                     |
-| ← ↑ PageUp Backspace, right-click, swipe right | Back (during a transition, undoes it)                                         |
-| Home / End                                     | First / last scene                                                            |
-| F                                              | Fullscreen                                                                    |
-| M                                              | Sound on or off                                                               |
-| N                                              | Speaker notes                                                                 |
-| A                                              | Play by itself                                                                |
-| ?                                              | Key help                                                                      |
-| Escape                                         | Closes help or notes; otherwise goes to SpecWithCode, which closes the reader |
+| Key                                            | Action                                                                 |
+| ---------------------------------------------- | ---------------------------------------------------------------------- |
+| → ↓ Space PageDown Enter, click, swipe left    | Next beat                                                              |
+| ← ↑ PageUp Backspace, right-click, swipe right | Back (during a transition, undoes it)                                  |
+| Home / End                                     | First / last scene                                                     |
+| F                                              | Fullscreen                                                             |
+| M                                              | Sound on or off                                                        |
+| N                                              | Speaker notes                                                          |
+| A                                              | Play by itself                                                         |
+| ?                                              | Key help                                                               |
+| Escape                                         | Closes help or notes; otherwise goes to Persi, which closes the reader |
 
 With reduced motion requested, beats complete at once and scenes cut instead of transitioning.
 

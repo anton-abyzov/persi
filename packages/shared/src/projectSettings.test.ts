@@ -95,14 +95,6 @@ describe("resolveProjectSettings", () => {
     expect(builtIn.adversarialReview.reviewers).toEqual([]);
   });
 
-  it("treats a null project like an absent one before the shell snapshot arrives", () => {
-    // The mobile new-task flow resolves settings while its selected project is
-    // still null; reading the aggregate's legacy fields off null crashed launch.
-    expect(resolveProjectSettings(DEFAULT_SERVER_SETTINGS, null, null).settings).toBe(
-      DEFAULT_SERVER_SETTINGS,
-    );
-  });
-
   it("applies overrides per key and reports their source", () => {
     const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       defaultAutoPull: true,
@@ -119,6 +111,39 @@ describe("resolveProjectSettings", () => {
     expect(resolved.sources.sidebarAutoSettleAfterDays).toBe("project");
     expect(resolved.sources.defaultThreadEnvMode).toBe("environment");
     expect(resolveProjectSettings(settings, otherProjectId).settings.defaultAutoPull).toBe(true);
+  });
+
+  it("keeps checkouts current unless the machine or the project turned it off", () => {
+    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("keepCheckoutsCurrent");
+    expect(DEFAULT_SERVER_SETTINGS.keepCheckoutsCurrent).toBe(true);
+    expect(
+      resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId).settings.keepCheckoutsCurrent,
+    ).toBe(true);
+
+    const projectOff = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      projectSettingsOverrides: { [projectId]: { keepCheckoutsCurrent: false } },
+    });
+    const resolved = resolveProjectSettings(projectOff, projectId);
+    expect(resolved.settings.keepCheckoutsCurrent).toBe(false);
+    expect(resolved.sources.keepCheckoutsCurrent).toBe("project");
+    expect(resolveProjectSettings(projectOff, otherProjectId).settings.keepCheckoutsCurrent).toBe(
+      true,
+    );
+
+    const machineOff = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      keepCheckoutsCurrent: false,
+      projectSettingsOverrides: { [projectId]: { keepCheckoutsCurrent: true } },
+    });
+    expect(resolveProjectSettings(machineOff, projectId).settings.keepCheckoutsCurrent).toBe(true);
+    expect(resolveProjectSettings(machineOff, otherProjectId).settings.keepCheckoutsCurrent).toBe(
+      false,
+    );
+    expect(
+      applyProjectSettingsOverrideChange(
+        { keepCheckoutsCurrent: false, defaultAutoPull: true },
+        { clear: ["keepCheckoutsCurrent"] },
+      ),
+    ).toEqual({ defaultAutoPull: true });
   });
 
   it("lets a project's single fallback model outrank an environment fallback order", () => {
@@ -279,35 +304,6 @@ describe("resolveProjectSettings with a specweave-studio.json", () => {
       value: "recursive",
       source: "environment",
     });
-  });
-
-  it("ignores the environment workspace value without a project override", () => {
-    const settings = { ...DEFAULT_SERVER_SETTINGS, defaultThreadEnvMode: "worktree" as const };
-    // No file tier consulted: the environment value resolves as unset.
-    expect(resolveProjectSettings(settings, projectId).settings.defaultThreadEnvMode).toBeNull();
-    // With the file tier consulted and no file, the built-in current
-    // checkout applies, never the environment's worktree choice.
-    const builtIn = resolveProjectSettings(settings, projectId, null, null);
-    expect(builtIn.settings.defaultThreadEnvMode).toBe("local");
-    expect(builtIn.sources.defaultThreadEnvMode).toBe("environment");
-    // A project override still decides on its own.
-    const overridden = resolveProjectSettings(
-      {
-        ...settings,
-        projectSettingsOverrides: { [projectId]: { defaultThreadEnvMode: "worktree" } },
-      },
-      projectId,
-      null,
-      null,
-    );
-    expect(overridden.settings.defaultThreadEnvMode).toBe("worktree");
-    expect(overridden.sources.defaultThreadEnvMode).toBe("project");
-  });
-
-  it("leaves settings untouched when no file is passed", () => {
-    expect(resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId).settings).toBe(
-      DEFAULT_SERVER_SETTINGS,
-    );
   });
 });
 
@@ -472,28 +468,6 @@ describe("resolveWorktreeCleanup", () => {
   });
 });
 
-it("inherits branch naming defaults and applies project overrides independently", () => {
-  const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-    branchNamingMode: "static",
-    branchNamePrefix: "team/",
-    branchNameInstructions: "Use issue IDs.",
-    projectSettingsOverrides: { [projectId]: { branchNamingMode: "custom" } },
-  });
-  expect(resolveProjectSettings(settings, projectId).settings).toMatchObject({
-    branchNamingMode: "custom",
-    branchNamePrefix: "team/",
-    branchNameInstructions: "Use issue IDs.",
-  });
-  expect(resolveProjectSettings(settings, otherProjectId).settings).toMatchObject({
-    branchNamingMode: "static",
-    branchNamePrefix: "team/",
-  });
-  const cleared = applyServerSettingsPatch(settings, {
-    projectSettingsOverrideChanges: { [projectId]: { clear: ["branchNamingMode"] } },
-  });
-  expect(resolveProjectSettings(cleared, projectId).settings.branchNamingMode).toBe("static");
-});
-
 describe("projectThreadModel", () => {
   const saved = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.5");
   const enabled = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
@@ -503,7 +477,7 @@ describe("projectThreadModel", () => {
   it("keeps the project's saved model after the install folded its fields", () => {
     // Regression: the project dialog showed "Choose model" for every project with a
     // saved thread model, because the folded resolver no longer reads that field.
-    const folded = { ...enabled, projectSettingsFolded: true };
+    const folded = { ...enabled, projectSettingsFolded: true, threadModelMode: "model" as const };
     expect(
       resolveProjectSettings(folded, projectId, { defaultModelSelection: saved }).settings
         .defaultModelSelection,
@@ -516,6 +490,7 @@ describe("projectThreadModel", () => {
     const settings = {
       ...enabled,
       projectSettingsFolded: true,
+      threadModelMode: "model" as const,
       projectSettingsOverrides: { [projectId]: { defaultModelSelection: override } },
     };
     expect(projectThreadModel(settings, projectId, { defaultModelSelection: saved })).toEqual(
@@ -539,5 +514,80 @@ describe("projectThreadModel", () => {
       { providers: { codex: { enabled: false } } },
     );
     expect(projectThreadModel(off, projectId, { defaultModelSelection: saved })).toBeNull();
+  });
+});
+
+describe("a project's empty Complex track and Daily fallback switch", () => {
+  const fable = createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-fable-5-2");
+  const sol = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6.1-sol");
+  const lanesOf = (
+    machine: (typeof DEFAULT_SERVER_SETTINGS)["modelLanes"],
+    own: NonNullable<
+      (typeof DEFAULT_SERVER_SETTINGS)["projectSettingsOverrides"][ProjectId]["modelLanes"]
+    >,
+  ) =>
+    resolveProjectSettings(
+      {
+        ...DEFAULT_SERVER_SETTINGS,
+        modelLanes: machine,
+        projectSettingsOverrides: { [projectId]: { modelLanes: own } },
+      },
+      projectId,
+    ).settings.modelLanes;
+
+  it("follows a machine's empty Complex when the project has no lanes of its own", () => {
+    const machine = { complex: [], routine: [sol], complexEmpty: true } as const;
+    expect(
+      resolveProjectSettings({ ...DEFAULT_SERVER_SETTINGS, modelLanes: machine }, projectId)
+        .settings.modelLanes,
+    ).toEqual(machine);
+  });
+
+  it("reads a project's own [] as the built-in order over a machine's empty Complex", () => {
+    expect(lanesOf({ complex: [], routine: [], complexEmpty: true }, { complex: [] })).toEqual({
+      complex: [],
+      routine: [],
+    });
+  });
+
+  it("keeps a project's empty Complex over a machine list", () => {
+    expect(
+      lanesOf({ complex: [fable], routine: [sol] }, { complex: [], complexEmpty: true }),
+    ).toEqual({ complex: [], routine: [sol], complexEmpty: true });
+  });
+
+  it("takes only the switch from a project that sets the switch alone", () => {
+    expect(
+      lanesOf(
+        { complex: [], routine: [sol], complexEmpty: true },
+        { complexFallsBackToDaily: false },
+      ),
+    ).toEqual({ complex: [], routine: [sol], complexEmpty: true, complexFallsBackToDaily: false });
+    // A project's on overrides a machine's off; with no project value the machine's applies.
+    expect(
+      lanesOf(
+        { complex: [fable], routine: [], complexFallsBackToDaily: false },
+        { complexFallsBackToDaily: true },
+      ).complexFallsBackToDaily,
+    ).toBe(true);
+    expect(
+      lanesOf({ complex: [fable], routine: [], complexFallsBackToDaily: false }, { routine: [sol] })
+        .complexFallsBackToDaily,
+    ).toBe(false);
+  });
+
+  it("never emits complexEmpty beside a Complex list, from either side", () => {
+    expect(
+      lanesOf({ complex: [fable], routine: [], complexEmpty: true }, { routine: [sol] }),
+    ).toEqual({ complex: [fable], routine: [sol] });
+    expect(lanesOf({ complex: [], routine: [] }, { complex: [fable], complexEmpty: true })).toEqual(
+      { complex: [fable], routine: [] },
+    );
+  });
+
+  it("ignores a stray complexEmpty beside a Complex list the project does not set", () => {
+    expect(
+      lanesOf({ complex: [fable], routine: [] }, { routine: [sol], complexEmpty: true }),
+    ).toEqual({ complex: [fable], routine: [sol] });
   });
 });

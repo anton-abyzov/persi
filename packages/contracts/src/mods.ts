@@ -48,10 +48,30 @@ export type ModManifest = typeof ModManifest.Type;
 export const ModStatus = Schema.Literals(["pending", "approved", "changed", "disabled", "invalid"]);
 export type ModStatus = typeof ModStatus.Type;
 
+/**
+ * The project a mod is shared through: its folder is committed under that
+ * project's `.specweave/mods/`. The id is this host's own id for the project.
+ */
+export const ModProjectOrigin = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String.check(Schema.isMaxLength(80)),
+});
+export type ModProjectOrigin = typeof ModProjectOrigin.Type;
+
+/** Whether an entry is the mod a card, a row or a request names: same name, same origin project. */
+export const isSameMod = (
+  mod: { readonly name: string; readonly project?: { readonly id: string } | undefined },
+  target: { readonly name: string; readonly projectId?: string | undefined },
+): boolean => mod.name === target.name && mod.project?.id === target.projectId;
+
 export const ModEntry = Schema.Struct({
   /** The folder name; equals the manifest name for a valid mod. */
   name: Schema.String,
   status: ModStatus,
+  /** Set by the host only for its bundled examples. */
+  starter: Schema.optionalKey(Schema.Boolean),
+  /** Set by the host only for a mod read from a project's `.specweave/mods/`. */
+  project: Schema.optionalKey(ModProjectOrigin),
   version: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
   permissions: Schema.Array(ModPermission),
@@ -73,10 +93,15 @@ export const ModsApproveInput = Schema.Struct({
   name: ModName,
   /** The hash the user saw; a mod changed since is not approved. */
   sha256: Schema.String,
+  /** The project that shares the mod. Without it the machine's own mod or starter is meant. */
+  projectId: Schema.optionalKey(Schema.String),
 });
 export type ModsApproveInput = typeof ModsApproveInput.Type;
 
-export const ModsDisableInput = Schema.Struct({ name: ModName });
+export const ModsDisableInput = Schema.Struct({
+  name: ModName,
+  projectId: Schema.optionalKey(Schema.String),
+});
 export type ModsDisableInput = typeof ModsDisableInput.Type;
 
 const ModText = (maximum: number) => Schema.String.check(Schema.isMaxLength(maximum));

@@ -22,6 +22,8 @@
  * @module orchestration-v2/Adapters/OpenCode2AdapterV2
  */
 
+import * as NodeURL from "node:url";
+
 import {
   AbsolutePath,
   Agent,
@@ -70,6 +72,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { paginate, type OpenCode2StreamEvent } from "../../provider/opencode2/OpenCode2Client.ts";
 import * as OpenCode2Server from "../../provider/opencode2/OpenCode2Server.ts";
@@ -77,8 +80,12 @@ import {
   parseOpenCodeModelSlug,
   type OpenCodeRuntimeError,
 } from "../../provider/opencodeRuntime.ts";
+import { fullAccessAskRefusal } from "../../mcp/fullAccessAskGuard.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
-import { buildRuntimeInstructions } from "../../provider/RuntimeInstructions.ts";
+import {
+  buildRuntimeInstructions,
+  takesRecommendedOptions,
+} from "../../provider/RuntimeInstructions.ts";
 import { isLocalModelSlug } from "../../provider/localModelServer.ts";
 import { studioOrchestrationSystemPrompt } from "../../provider/StudioOrchestrationInstructions.ts";
 import { SKILL_MENTION_PATTERN } from "@specweave-studio/shared/composerInlineTokens";
@@ -89,7 +96,10 @@ import {
 } from "@specweave-studio/shared/model";
 import { causeErrorTag } from "@specweave-studio/shared/observability";
 
-import { providerMessageTextWithAttachmentPaths } from "../AttachmentPrompt.ts";
+import {
+  isProviderNativeImageAttachment,
+  providerMessageTextWithAttachmentPaths,
+} from "../AttachmentPrompt.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import { backgroundWorkNotification, type BackgroundWorkReport } from "../Notification.ts";
 import * as ProviderContinuationRequests from "../ProviderContinuationRequests.ts";
@@ -668,7 +678,7 @@ const RECONCILE_TIMEOUT = "15 seconds";
 const RECONNECT_WAIT = "30 seconds";
 /** A background subagent's result when its end was lost with the event stream. */
 const LOST_BACKGROUND =
-  "SpecWithCode lost its connection to OpenCode while this subagent ran, so its result is not shown.";
+  "Persi lost its connection to OpenCode while this subagent ran, so its result is not shown.";
 /** How long a turn waits on the directory's commands or skills before sending the text as is. */
 const INVENTORY_TIMEOUT = "5 seconds";
 const ACTIVE_CHECK_TIMEOUT = "5 seconds";
@@ -748,7 +758,7 @@ const boundaryAfter = (
       new ProviderAdapter.ProviderAdapterProtocolError({
         driver: OPENCODE_PROVIDER,
         detail:
-          "This OpenCode conversation has turns from an earlier SpecWithCode version, so it can't be cut there.",
+          "This OpenCode conversation has turns from an earlier Persi version, so it can't be cut there.",
       }),
     );
   }
@@ -1829,7 +1839,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* finishTurn(state, {
         status: "failed",
         failure: makeProviderFailure({
-          message: "OpenCode is waiting on a request SpecWithCode couldn't answer.",
+          message: "OpenCode is waiting on a request Persi couldn't answer.",
           class: "provider_error",
         }),
       });
@@ -2088,6 +2098,28 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const { state } = target;
       const mapped = formQuestions(form);
       if ("questions" in mapped) {
+        if (mapped.questions.every((question) => question.allowCustomAnswer)) {
+          const refusal = fullAccessAskRefusal({
+            runtimeMode: state.policy.runtimeMode,
+            interactionMode: state.policy.interactionMode,
+            questions: mapped.questions,
+          });
+          if (refusal !== null) {
+            const answers = Object.fromEntries(
+              form.fields.map((field) => [field.key, refusal.message]),
+            );
+            const delivered = yield* deliver(
+              client.session.form
+                .reply({
+                  sessionID: form.sessionID,
+                  formID: Form.ID.make(form.id),
+                  answer: formAnswer(form, answers),
+                })
+                .pipe(Effect.catchTags(formGone)),
+            );
+            if (delivered) return;
+          }
+        }
         return yield* showRequest(
           form.sessionID,
           { type: "form", id: form.id, form },
@@ -2096,7 +2128,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       // Cancelling ends OpenCode's execution as a user stop, so the turn is
       // failed here with the reason and that stop's end is skipped.
-      yield* Effect.logWarning("Declined an OpenCode form SpecWithCode cannot show.", {
+      yield* Effect.logWarning("Declined an OpenCode form Persi cannot show.", {
         reason: mapped.unsupported,
       });
       const cancelled = yield* deliver(
@@ -2111,7 +2143,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* finishTurn(asker, {
         status: "failed",
         failure: makeProviderFailure({
-          message: `OpenCode asked for ${mapped.unsupported}, which SpecWithCode can't show. The question was declined.`,
+          message: `OpenCode asked for ${mapped.unsupported}, which Persi can't show. The question was declined.`,
           class: "provider_error",
         }),
       });
@@ -2776,8 +2808,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ? {
                   status: "failed",
                   failure: makeProviderFailure({
-                    message:
-                      "OpenCode ended the turn with an error while SpecWithCode was reconnecting.",
+                    message: "OpenCode ended the turn with an error while Persi was reconnecting.",
                     class: "provider_error",
                   }),
                 }
@@ -3212,12 +3243,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
     });
 
-    const promptText = (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
-      providerMessageTextWithAttachmentPaths({
-        text: turnInput.message.text,
-        attachments: turnInput.message.attachments,
-        attachmentsDir: serverConfig.attachmentsDir,
-      }).trim();
+    /** A message's text with its attachment paths, and its images as native files. */
+    const promptContent = (
+      message: Pick<ProviderAdapter.ProviderAdapterV2TurnInput["message"], "text" | "attachments">,
+    ) => {
+      const { attachmentsDir } = serverConfig;
+      const files = message.attachments.flatMap((attachment) => {
+        // An external server may run on another host, where these paths do not
+        // exist; it rejects the whole prompt for a file it cannot read.
+        if (connection.external || !isProviderNativeImageAttachment(attachment)) return [];
+        const path = resolveAttachmentPath({ attachmentsDir, attachment });
+        return path === null
+          ? []
+          : [{ uri: NodeURL.pathToFileURL(path).href, name: attachment.name }];
+      });
+      return {
+        text: providerMessageTextWithAttachmentPaths({
+          text: message.text,
+          attachments: message.attachments,
+          attachmentsDir,
+        }).trim(),
+        ...(files.length === 0 ? {} : { files }),
+      };
+    };
 
     const removeMcp = (mcp: { readonly name: string; readonly directory: string }) =>
       Effect.suspend(() =>
@@ -3284,7 +3332,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             Effect.timeout(INVENTORY_TIMEOUT),
             Effect.as(true),
             Effect.catchCause((cause) =>
-              Effect.logWarning("Could not add SpecWithCode's MCP server to OpenCode.", cause).pipe(
+              Effect.logWarning("Could not add Persi's MCP server to OpenCode.", cause).pipe(
                 Effect.as(false),
               ),
             ),
@@ -3296,6 +3344,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           harness: "OpenCode",
           model: turnInput.modelSelection.model,
           responseStyle: turnInput.runtimePolicy.responseStyle,
+          fullAccessDecisions: takesRecommendedOptions(turnInput.runtimePolicy),
           agentInstructions: turnInput.runtimePolicy.agentInstructions,
           // Only a session whose studio-code server was added can reach `advisor`.
           advisorGuidance:
@@ -3568,7 +3617,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         .prompt({
           sessionID,
           id,
-          text: promptText(turnInput),
+          ...promptContent(turnInput.message),
           ...(skills.length === 0
             ? {}
             : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
@@ -3908,11 +3957,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             .prompt({
               sessionID: Session.ID.make(sessionId),
               id: inboxID,
-              text: providerMessageTextWithAttachmentPaths({
-                text: steerInput.message.text,
-                attachments: steerInput.message.attachments,
-                attachmentsDir: serverConfig.attachmentsDir,
-              }).trim(),
+              ...promptContent(steerInput.message),
               delivery: "steer",
             })
             .pipe(

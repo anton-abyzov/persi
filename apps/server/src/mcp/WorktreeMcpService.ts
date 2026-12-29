@@ -21,17 +21,28 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 
+import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as DiskSpaceMonitor from "../observability/DiskSpaceMonitor.ts";
+import {
+  missingFolderHandoffRefusal,
+  missingProjectFolderFact,
+} from "../orchestration-v2/ThreadLaunchFolder.ts";
 import { projectRepositoryCheckouts } from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { describeMissingProjectFolder } from "../project/ProjectRunFolder.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import { NARROW_PROJECT_WORKTREE_MESSAGE } from "../project/assistantAccess.ts";
+import { projectKeepsConversationsNarrow } from "../project/assistantNarrowMode.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as DeclaredRepositories from "../project/DeclaredRepositories.ts";
 import { addRepositoryToThread } from "../project/ThreadRepositories.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { projectUsesWorktrees } from "./toolkits/project/launchWorkspace.ts";
+import { removeWorktreeOrigin } from "../worktreeOrigin.ts";
+import { recordWorktreeOrigin } from "../worktreeOriginRecord.ts";
 
 export class WorktreeMcpService extends Context.Service<
   WorktreeMcpService,
@@ -76,8 +87,16 @@ const make = Effect.gen(function* () {
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const setupScriptRunner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+  const declared = yield* DeclaredRepositories.DeclaredRepositories;
   const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
   const diskSpace = yield* Effect.serviceOption(DiskSpaceMonitor.DiskSpaceMonitor);
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+
+  // As for turns, a layer built without the app's data folder leaves the root unchecked.
+  const missingFolderOf = (project: { readonly workspaceRoot: string }) =>
+    Option.isNone(serverConfig)
+      ? Effect.succeed(undefined)
+      : Effect.promise(() => missingProjectFolderFact(project.workspaceRoot));
 
   // Serializes handoffs per thread: two concurrent calls could otherwise both
   // pass the worktreePath === null check and each create a worktree, leaving
@@ -90,7 +109,7 @@ const make = Effect.gen(function* () {
       ? Effect.fail(
           failure(
             "thread_credential_required",
-            "Worktree handoff and status act as the calling SpecWithCode thread, so they need an agent running inside SpecWithCode.",
+            "Worktree handoff and status act as the calling Persi thread, so they need an agent running inside Persi.",
           ),
         )
       : Effect.succeed(scope as McpThreadInvocationScope);
@@ -189,6 +208,10 @@ const make = Effect.gen(function* () {
     }
 
     const project = yield* loadProject(scope, projection.thread.projectId);
+    // A handoff runs setup scripts on this machine's shell and rebinds the
+    // thread's folder, the narrow mode's writable root (1687 AC-05).
+    if (projectKeepsConversationsNarrow(project))
+      return yield* failure("capability_denied", NARROW_PROJECT_WORKTREE_MESSAGE);
     const projectCwd = project.workspaceRoot;
 
     // The project's Use worktrees switch is the user's say on new checkouts;
@@ -199,7 +222,7 @@ const make = Effect.gen(function* () {
     if (!projectUsesWorktrees(resolveProjectSettings(settings, project.id, project))) {
       return yield* failure(
         "invalid_request",
-        "Use worktrees is off for this project, so this thread cannot move into a new worktree. Keep working in the project folder and create or switch to your branch there; for a separate worktree the user can turn on Use worktrees in the project's settings (in SpecWithCode, with the one-click button the thread shows), then call this again.",
+        "Use worktrees is off for this project, so this thread cannot move into a new worktree. Keep working in the project folder and create or switch to your branch there; for a separate worktree the user can turn on Use worktrees in the project's settings (in Persi, with the one-click button the thread shows), then call this again.",
       );
     }
 
@@ -209,6 +232,10 @@ const make = Effect.gen(function* () {
         `path must be an absolute filesystem path, got '${input.path}'. A relative path would be created relative to the project workspace but stored verbatim as the thread's worktree binding.`,
       );
     }
+
+    const missingFolder = yield* missingFolderOf(project);
+    if (missingFolder !== undefined)
+      return yield* failure("invalid_request", missingFolderHandoffRefusal(missingFolder));
 
     // The repo check runs regardless of whether baseRef was supplied, so a
     // non-repository workspace fails with an actionable error instead of an
@@ -316,6 +343,23 @@ const make = Effect.gen(function* () {
             .pipe(asOperationFailed("Unable to create the worktree")),
         );
         const worktreePath = worktree.worktree.path;
+        // Which repository a folder in Persi's worktrees directory came from,
+        // for restore after it is gone; a path the caller chose is its own.
+        if (input.path === undefined && Option.isSome(fileSystem))
+          yield* fileSystem.value.exists(worktreePath).pipe(
+            Effect.flatMap((made) =>
+              made
+                ? recordWorktreeOrigin(
+                    worktreePath,
+                    { repository: projectCwd, branch: worktree.worktree.refName, baseRef },
+                    { replace: true },
+                  )
+                : Effect.void,
+            ),
+            Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+            Effect.provideService(Path.Path, path),
+            Effect.ignore,
+          );
 
         // Shared shape for "the handoff already succeeded, so report the failure
         // in the result instead of failing the call" (continuation, setup script).
@@ -342,6 +386,15 @@ const make = Effect.gen(function* () {
                   force: true,
                 }),
               ),
+            ),
+            Effect.andThen(
+              Option.isSome(fileSystem)
+                ? removeWorktreeOrigin(worktreePath).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+                    Effect.provideService(Path.Path, path),
+                    Effect.ignore,
+                  )
+                : Effect.void,
             ),
           ),
         ).pipe(Effect.ignoreCause({ log: true }));
@@ -551,12 +604,18 @@ const make = Effect.gen(function* () {
     const projection = yield* loadThread(scope);
     const { worktreePath, branch } = projection.thread;
     const project = yield* loadProject(scope, projection.thread.projectId);
+    // Adding a checkout changes what the thread's folder holds and runs git on
+    // this machine, outside the narrow mode's writable root (1687 AC-05).
+    if (projectKeepsConversationsNarrow(project))
+      return yield* failure("capability_denied", NARROW_PROJECT_WORKTREE_MESSAGE);
     const settings = yield* serverSettings.getSettings.pipe(
       asOperationFailed("Unable to read server settings"),
     );
     const resolved = resolveProjectSettings(settings, project.id, project);
     if (Option.isNone(fileSystem))
       return yield* failure("operation_failed", "This server cannot reach its file system.");
+    // A repository kept elsewhere can still be added; one in the missing folder cannot.
+    const missingFolder = yield* missingFolderOf(project);
     const storage = Option.isNone(diskSpace)
       ? null
       : Option.getOrNull(yield* diskSpace.value.current);
@@ -572,11 +631,20 @@ const make = Effect.gen(function* () {
       submodules: resolved.settings.worktreeSubmodules,
       storage,
       addedBy: "agent",
+      declared,
+      projectId: project.id,
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem.value),
       Effect.provideService(Path.Path, path),
       Effect.provideService(GitWorkflowService.GitWorkflowService, gitWorkflow),
-      Effect.mapError((refusal) => failure(refusal.code, refusal.message)),
+      Effect.mapError((refusal) =>
+        failure(
+          refusal.code,
+          missingFolder === undefined || refusal.code !== "invalid_request"
+            ? refusal.message
+            : `${describeMissingProjectFolder(missingFolder)} ${refusal.message}`,
+        ),
+      ),
     );
     yield* vcsStatusBroadcaster
       .refreshStatus(added.repositoryPath)
@@ -614,6 +682,7 @@ export const layer: Layer.Layer<
   WorktreeMcpService,
   never,
   | Crypto.Crypto
+  | DeclaredRepositories.DeclaredRepositories
   | Path.Path
   | ThreadManagementService.ThreadManagementService
   | ProjectService.ProjectService

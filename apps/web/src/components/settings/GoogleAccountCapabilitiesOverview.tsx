@@ -1,29 +1,40 @@
 /**
  * Visual capability overview, security boundaries, and 3-gate permission model
- * for Settings > Google account.
+ * for Settings > Persi > Google account.
  *
  * Keeps Google OAuth scopes separate from app-enforced guardrails so users can
- * immediately see what Google grants vs what SpecWithCode blocks.
+ * immediately see what Google grants vs what Persi blocks.
  *
  * @module GoogleAccountCapabilitiesOverview
  */
-import type { GoogleService } from "@specweave-studio/contracts";
+import type { GoogleScopeSet, GoogleService } from "@specweave-studio/contracts";
 import { LayersIcon, ShieldCheckIcon } from "lucide-react";
 
 import { useTx } from "../../i18n";
 import { Badge } from "../ui/badge";
-import { GOOGLE_CAPABILITY_LIST, GOOGLE_SECURITY_BOUNDARIES } from "./googleAccountCapabilities";
+import {
+  GOOGLE_SECURITY_BOUNDARIES,
+  GOOGLE_SHARED_SECURITY_NOTE,
+  capabilityOf,
+  servicesOfScopeSet,
+} from "./googleAccountCapabilities";
 
 export interface GoogleAccountCapabilitiesOverviewProps {
   /** Whether at least one Google account is currently connected. */
   readonly connected: boolean;
   /** Capabilities granted by Google on the selected (or primary) connected account. */
   readonly grantedServices: ReadonlyArray<GoogleService>;
+  /** `shared` for Persi's shared client: no mail reading, chosen Drive files, send only. */
+  readonly scopeSet?: GoogleScopeSet | undefined;
 }
 
 export function GoogleAccountCapabilitiesOverview(props: GoogleAccountCapabilitiesOverviewProps) {
   const tx = useTx();
   const { connected, grantedServices } = props;
+  const scopeSet = props.scopeSet ?? "full";
+  const capabilities = servicesOfScopeSet(scopeSet).map((service) =>
+    capabilityOf(service, scopeSet),
+  );
 
   return (
     <div
@@ -31,18 +42,20 @@ export function GoogleAccountCapabilitiesOverview(props: GoogleAccountCapabiliti
       data-testid="google-capabilities-overview"
     >
       <div className="flex flex-col gap-0.5">
-        <h3 className="font-medium text-foreground text-sm">
-          {tx("What Google lets SpecWithCode do")}
-        </h3>
+        <h3 className="font-medium text-foreground text-sm">{tx("What Google lets Persi do")}</h3>
         <p className="text-muted-foreground text-xs">
-          {tx(
-            "Each capability maps to a separate Google permission. Read mail and Draft replies are separate on purpose.",
-          )}
+          {scopeSet === "shared"
+            ? tx(
+                "Persi's shared client asks only for these permissions. Reading mail and searching all of Drive need your own OAuth client.",
+              )
+            : tx(
+                "Each capability maps to a separate Google permission. Read mail and Draft replies are separate on purpose.",
+              )}
         </p>
       </div>
 
       <div className="grid gap-2 sm:grid-cols-2">
-        {GOOGLE_CAPABILITY_LIST.map((capability) => {
+        {capabilities.map((capability) => {
           const isGranted = connected && grantedServices.includes(capability.id);
           return (
             <div
@@ -99,8 +112,12 @@ export function GoogleAccountCapabilitiesOverview(props: GoogleAccountCapabiliti
             {tx(GOOGLE_SECURITY_BOUNDARIES.notGrantedByGoogle)}
           </li>
           <li>
-            <span className="font-medium text-foreground">{tx("SpecWithCode blocks:")}</span>{" "}
-            {tx(GOOGLE_SECURITY_BOUNDARIES.blockedByApp)}
+            <span className="font-medium text-foreground">{tx("Persi blocks:")}</span>{" "}
+            {tx(
+              scopeSet === "shared"
+                ? GOOGLE_SHARED_SECURITY_NOTE
+                : GOOGLE_SECURITY_BOUNDARIES.blockedByApp,
+            )}
           </li>
           <li>
             <span className="font-medium text-foreground">{tx("Stays on this machine:")}</span>{" "}
@@ -123,7 +140,7 @@ export function GoogleAccountCapabilitiesOverview(props: GoogleAccountCapabiliti
             {tx("what Google allows this machine to request.")}
           </li>
           <li>
-            <span className="font-medium text-foreground">2. {tx("Percy or project switch")}</span>{" "}
+            <span className="font-medium text-foreground">2. {tx("Persi or project switch")}</span>{" "}
             — {tx("which workspaces on this machine may use it.")}
           </li>
           <li>

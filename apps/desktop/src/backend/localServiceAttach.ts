@@ -17,7 +17,25 @@ export interface RunningServerRuntimeState {
   readonly port: number;
   readonly origin: string;
   readonly serviceManaged: boolean;
+  /** When the server wrote the record, in epoch milliseconds. */
+  readonly startedAt?: number;
+  /**
+   * `accountHomes` of the server that wrote the record (2005): at least
+   * `ACCOUNT_HOMES_REQUIRED` leaves the other accounts' processes and homes alone. Absent for
+   * a server older than that.
+   */
+  readonly accountHomes?: number;
 }
+
+/**
+ * The `accountHomes` an attached main server needs before extra accounts may run beside it:
+ * `ACCOUNT_HOMES_SUPPORT` in apps/server/src/serverRuntimeState.ts.
+ */
+export const ACCOUNT_HOMES_REQUIRED = 1;
+
+/** Whether the server that wrote `runtime` may run beside extra accounts. */
+export const supportsAccountHomes = (runtime: RunningServerRuntimeState): boolean =>
+  (runtime.accountHomes ?? 0) >= ACCOUNT_HOMES_REQUIRED;
 
 /** Parses the `server-runtime.json` a live server writes next to its database. */
 export function parseServerRuntimeState(text: string): RunningServerRuntimeState | null {
@@ -47,7 +65,45 @@ export function parseServerRuntimeState(text: string): RunningServerRuntimeState
     return null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  return { pid, port, origin: url.origin, serviceManaged: record.serviceManaged === true };
+  const startedAt = typeof record.startedAt === "string" ? Date.parse(record.startedAt) : NaN;
+  const accountHomes =
+    typeof record.accountHomes === "number" && Number.isInteger(record.accountHomes)
+      ? record.accountHomes
+      : undefined;
+  return {
+    pid,
+    port,
+    origin: url.origin,
+    serviceManaged: record.serviceManaged === true,
+    ...(Number.isNaN(startedAt) ? {} : { startedAt }),
+    ...(accountHomes === undefined ? {} : { accountHomes }),
+  };
+}
+
+// A clock corrected after boot moves the boot time a little.
+const BOOT_TIME_TOLERANCE_MS = 60_000;
+
+/**
+ * Whether the record is from before the computer last started. A hard restart
+ * leaves it behind, and process ids start over, so its pid may now be any
+ * other program. Ask only once its server did not answer.
+ */
+export function recordedBeforeBoot(
+  runtime: RunningServerRuntimeState,
+  bootedAtMs: number,
+): boolean {
+  return runtime.startedAt !== undefined && runtime.startedAt < bootedAtMs - BOOT_TIME_TOLERANCE_MS;
+}
+
+/** The launch agent `persi service install` writes (apps/server/src/cloud/bootService.ts). */
+export const BOOT_SERVICE_LAUNCHD_LABEL = "com.specweave.studio.service";
+
+/** The Studio home a `persi service install` launch agent runs, read from its plist. */
+export function bootServicePlistHome(plist: string): string | null {
+  const home = /<key>STUDIO_HOME<\/key>\s*<string>([^<]*)<\/string>/.exec(plist)?.[1];
+  return home === undefined || home.length === 0
+    ? null
+    : home.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 }
 
 /**
@@ -167,15 +223,15 @@ export function embeddedBackendRefusal(input: {
 }): string | null {
   const samePort = input.services.find((service) => service.port === input.port);
   if (samePort !== undefined) {
-    return `port ${input.port} belongs to the installed SpecWithCode service for ${samePort.stateDir}`;
+    return `port ${input.port} belongs to the installed Persi service for ${samePort.stateDir}`;
   }
   const sameHome = input.services.find((service) => service.stateDir === input.stateDir);
   if (sameHome !== undefined) {
-    return `the installed SpecWithCode service owns ${sameHome.stateDir}; a second server would write the same store`;
+    return `the installed Persi service owns ${sameHome.stateDir}; a second server would write the same store`;
   }
   const elsewhere = input.defaultHome ? input.services[0] : undefined;
   if (elsewhere !== undefined) {
-    return `the installed SpecWithCode service keeps your projects in ${elsewhere.stateDir}; a server on ${input.stateDir} would show none of them`;
+    return `the installed Persi service keeps your projects in ${elsewhere.stateDir}; a server on ${input.stateDir} would show none of them`;
   }
   return null;
 }
@@ -251,10 +307,20 @@ export function resolveServiceCliCommand(input: {
   const executable = input.executable ?? argv[0];
   if (!executable || !input.exists(executable)) return null;
 
+  // A packaged Electron server is named after the app. Its first script
+  // can be a --require preload, which is not a CLI entry point.
+  const entry = argv
+    .slice(1)
+    .find((arg) => /[\\/]apps[\\/]server[\\/]dist[\\/]bin\.mjs$/.test(arg));
+  if (entry) {
+    return input.exists(entry) ? { command: executable, args: [entry], viaRuntime: true } : null;
+  }
   if (NODE_LIKE.test(executable)) {
     const script = argv.slice(1).find((arg) => SCRIPT_ENTRY.test(arg) && input.exists(arg));
     return script ? { command: executable, args: [script], viaRuntime: true } : null;
   }
+  // Never run an unidentified GUI executable with bare "pair" arguments.
+  if (!/(?:^|[\\/])specweave-studio(?:\.exe)?$/i.test(executable)) return null;
   return { command: executable, args: [], viaRuntime: false };
 }
 

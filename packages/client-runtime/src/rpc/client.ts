@@ -83,13 +83,17 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeDeviceState
   | typeof WS_METHODS.computerUseHost
   | typeof WS_METHODS.subscribeResourceTelemetry
+  | typeof WS_METHODS.serverSubscribeMachineResources
   | typeof WS_METHODS.pullRequestsSubscribeRefreshes
+  | typeof WS_METHODS.modsSubscribeChanges
   | typeof WS_METHODS.subscribeVcsStatus
   | typeof WS_METHODS.subscribeWorktreeSetup
   | typeof WS_METHODS.subscribeProjectClones
+  | typeof WS_METHODS.subscribeSkillEvalRuns
   | typeof WS_METHODS.terminalAttach
   | typeof WS_METHODS.terminalObserve
   | typeof WS_METHODS.designWatch
+  | typeof WS_METHODS.projectsWatchFile
   | typeof DOCUMENT_SESSION_RPC_METHODS.documentSessionOpen;
 
 export type EnvironmentStreamCommandRpcTag =
@@ -214,6 +218,21 @@ const authorizeRequest = Effect.fn("EnvironmentRpc.authorize")(function* (
   yield* guard.authorize(supervisor.target.environmentId, method, input);
 });
 
+// The memory, plan and coordinator loops each wait for a pass to finish before
+// starting another. A live socket can keep carrying events without ever answering
+// one of these calls. Leave sends, long operations and streams on their own clocks.
+const linkedSyncMethods: ReadonlySet<EnvironmentUnaryRpcTag> = new Set([
+  WS_METHODS.projectLinkSyncStatus,
+  WS_METHODS.projectLinkDigest,
+  WS_METHODS.projectLinkPreview,
+  WS_METHODS.projectLinkReplicate,
+  WS_METHODS.projectLinkSyncMembers,
+  WS_METHODS.projectLinkMemoryExport,
+  WS_METHODS.projectLinkMemoryMerge,
+  WS_METHODS.projectLinkPlanExport,
+  WS_METHODS.projectLinkPlanMerge,
+]);
+
 export const requestGuarded = Effect.fn("EnvironmentRpc.request")(function* <
   TTag extends EnvironmentUnaryRpcTag,
 >(tag: TTag, input: EnvironmentRpcInput<TTag>) {
@@ -232,7 +251,25 @@ export const requestGuarded = Effect.fn("EnvironmentRpc.request")(function* <
     environmentId: supervisor.target.environmentId,
     method: tag,
   });
-  return yield* method(input).pipe(Effect.ensuring(completeObservation));
+  const call = method(input);
+  // A timed-out write may have landed. End just this wait and let the next pass
+  // compare the two copies afresh, without retrying or resetting the session.
+  const result = linkedSyncMethods.has(tag)
+    ? call.pipe(
+        Effect.timeoutOrElse({
+          duration: "30 seconds",
+          orElse: () =>
+            Effect.fail(
+              new EnvironmentRpcUnavailableError({
+                environmentId: supervisor.target.environmentId,
+                ...(supervisor.thisMachine ? { thisMachine: true as const } : {}),
+                message: `${supervisor.target.label} did not answer the project sync request within 30 seconds.`,
+              }),
+            ),
+        }),
+      )
+    : call;
+  return yield* result.pipe(Effect.ensuring(completeObservation));
 });
 
 export function runStreamGuarded<TTag extends EnvironmentStreamCommandRpcTag>(

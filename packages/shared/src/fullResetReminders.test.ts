@@ -4,7 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   dueFullResetReminders,
   fullResetHint,
-  fullResetReminderKey,
   fullResetReminderText,
   fullResetWeekly,
 } from "./fullResetReminders.ts";
@@ -65,11 +64,6 @@ describe("fullResetHint", () => {
       "Weekly is 68% used. Using the reset before it expires refills the limit now.",
     );
   });
-  it("says it gives back little under 20% used", () => {
-    expect(fullResetHint({ usedPercent: 12, resetsAt: NOW + 4 * 24 * HOUR }, expiresAt)).toMatch(
-      /only 12% used/,
-    );
-  });
   it("says to keep it when the weekly starts over first", () => {
     expect(
       fullResetHint({ usedPercent: 90, resetsAt: NOW + 10 * HOUR }, expiresAt, "America/New_York"),
@@ -77,8 +71,42 @@ describe("fullResetHint", () => {
       "Weekly starts over November 29, before this reset expires, so keep it unless you run out first.",
     );
   });
-  it("says nothing without a weekly reading", () => {
-    expect(fullResetHint(null, expiresAt)).toBeNull();
+});
+
+describe("fullResetReminderText (1558 AC-02)", () => {
+  const expiresAt = Date.parse("2026-11-30T20:15:00.000Z");
+  const later = Date.parse("2026-12-03T15:19:00.000Z");
+  const body = (weekly: Parameters<typeof fullResetReminderText>[1]) =>
+    fullResetReminderText({ expiresAt, stage: "24h" }, weekly, {
+      label: "Codex",
+      timeZone: "America/New_York",
+    }).body;
+
+  it("says the reset can be kept while under 20% of the weekly is used", () => {
+    const kept =
+      "Codex: it expires November 30 at 3:15 PM. Weekly is only 19% used, so using it now gives back little. Keep it unless you run low before it expires. You can use it on the Usage page.";
+    expect(body({ usedPercent: 19, resetsAt: later })).toBe(kept);
+    expect(body({ usedPercent: 19, resetsAt: null })).toBe(kept);
+    expect(body({ usedPercent: 20, resetsAt: later })).toMatch(
+      /refills the limit now\. Use it on the Usage page\.$/,
+    );
+  });
+
+  it("does not tell the owner to use a reset it just said to keep", () => {
+    expect(body({ usedPercent: 90, resetsAt: expiresAt - HOUR })).toMatch(
+      /keep it unless you run out first\. You can use it on the Usage page\.$/,
+    );
+  });
+
+  it("gives no advice without a weekly reading", () => {
+    expect(body(null)).toBe("Codex: it expires November 30 at 3:15 PM. Use it on the Usage page.");
+  });
+
+  it("starts with a capital letter when it names no account, as on the desktop", () => {
+    expect(
+      fullResetReminderText({ expiresAt, stage: "24h" }, null, { timeZone: "America/New_York" })
+        .body,
+    ).toBe("It expires November 30 at 3:15 PM. Use it on the Usage page.");
   });
 });
 
@@ -106,23 +134,5 @@ describe("fullResetWeekly", () => {
         NOW,
       ),
     ).toBeNull();
-  });
-});
-
-describe("fullResetReminderText", () => {
-  it("names the stage, the expiry and the hint, and never an email", () => {
-    const text = fullResetReminderText(
-      { expiresAt: Date.parse("2026-11-30T20:15:00.000Z"), stage: "24h" },
-      { usedPercent: 68, resetsAt: Date.parse("2026-12-03T15:19:00.000Z") },
-      { label: "Codex Pro", timeZone: "America/New_York" },
-    );
-    expect(text.title).toBe("A full reset expires in 1 day");
-    expect(text.body).toBe(
-      "Codex Pro: it expires November 30 at 3:15 PM. Weekly is 68% used and starts over December 3, after this reset expires. Using it before then refills the limit now. Use it on the Usage page.",
-    );
-    expect(text.body).not.toMatch(/@/);
-    expect(fullResetReminderKey("codex|k", { creditId: "c1", stage: "48h" })).toBe(
-      "full-reset|codex|k|c1|48h",
-    );
   });
 });

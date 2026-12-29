@@ -12,17 +12,21 @@
  * Every request names its source; a remote request arrives with the source's
  * work grant, and a project joins only through an explicit link (0948).
  */
+import { checkLocalNeeds, requiredNeeds } from "../fleet/thisMachinePlatform.ts";
 import {
   teamRulesArrivingCarried,
   teamRulesClampToCarried,
   teamRulesClampMode,
 } from "@specweave-studio/shared/teamRules";
+import type { McpClientSession } from "../auth/EnvironmentAuth.ts";
 import { teamRulesForFolder } from "../teamRules/TeamRules.ts";
 import { FLEET_ORIGIN_APP_LABEL } from "../mcp/threadOrigin.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePathLayer from "@effect/platform-node/NodePath";
+import { recordWorktreeOrigin } from "../worktreeOriginRecord.ts";
 
 import {
   appendThreadExecutionHistory,
@@ -69,20 +73,19 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import {
-  applyBundle,
   applyCheckpointInPlace,
   applyCheckpointToWorktree,
   availableBranch,
   BundleError,
   copyRequiredFiles,
   incomingRef,
-  knownCommits,
   missingFiles,
-  pinCommit,
   refCommit,
   resolveRepositoryPath,
 } from "./bundleGit.ts";
+import { makeBundleReceiver } from "./handoffBundleReceiver.ts";
 import { refComponent } from "./checkpointGit.ts";
+import { makePullLimits } from "./handoffPullLimits.ts";
 import { HandoffMode } from "./HandoffMode.ts";
 import * as HandoffTransferStore from "./HandoffTransferStore.ts";
 import { makeSetReceiver } from "./HandoffSetReceiver.ts";
@@ -94,14 +97,13 @@ import {
   recordedRefusal,
 } from "./handoffTransferStatus.ts";
 import {
-  HANDOFF_CONTINUE_TEXT,
-  handoffSeed,
-  HANDOFF_SEED_MAX_CHARS,
   NOT_LINKED_HERE,
   NO_FOLDER_HERE,
   preflightFailures,
   shouldResume,
 } from "./handoffPreflight.ts";
+import { openContinuation } from "./HandoffContextStore.ts";
+import { hasUnsettledChild, UNKNOWN_CHILD_REFUSAL } from "./handoffResume.ts";
 import {
   makeAccountRefusal,
   makePeerCheck,
@@ -129,6 +131,8 @@ import {
   upsertIncoming,
 } from "./handoffState.ts";
 import type {
+  BundlePartMeta,
+  BundlePartResponse,
   HeartbeatOperation,
   HeartbeatRequest,
   HeartbeatResponse,
@@ -150,6 +154,8 @@ import {
   capabilityFailure,
   HANDOFF_APP_VERSION,
   HANDOFF_PROTOCOL_VERSION,
+  HANDOFF_TRANSCRIPT_MAX_MESSAGES,
+  HANDOFF_TRANSCRIPT_MESSAGE_MAX_CHARS,
   versionFailure,
 } from "./handoffWire.ts";
 
@@ -176,6 +182,8 @@ export class HandoffRefusal extends Data.TaggedError("HandoffRefusal")<{
   readonly uncertain?: boolean | undefined;
   /** No answer at all: the route sends none of the refusal fields (1390 AC-36). */
   readonly inDoubt?: boolean | undefined;
+  /** For a removed personal seat: when it was removed, so it can tell an old removal (1448 AC-07). */
+  readonly removedAt?: string | undefined;
 }> {}
 
 /**
@@ -195,11 +203,16 @@ export const refusalAnswer = (
           code: error.code,
           ...(error.check === undefined ? {} : { check: error.check }),
           ...(error.uncertain === true ? { uncertain: true } : {}),
+          ...(error.removedAt === undefined ? {} : { removedAt: error.removedAt }),
         },
       };
 
 /** Who is asking. `grant` is null for a request this machine makes of itself. */
 export interface ReceiverCaller {
+  /** Verified at the route and retained only to recheck this same request
+   * at publication. No token, proof or caller-supplied body field is used. */
+  readonly continuationClient?: McpClientSession;
+  readonly continuationTeamRulesFingerprint?: string | undefined;
   readonly sourceEnvironmentId: EnvironmentId;
   readonly grant: EffectiveWorkGrant | null;
   /**
@@ -208,7 +221,7 @@ export interface ReceiverCaller {
    */
   readonly runtimeCeiling?: RuntimeMode | null;
   /**
-   * Verified SpecWithCode Connect cloud user ID for the calling machine, when
+   * Verified Persi Connect cloud user ID for the calling machine, when
    * known. Required by `personalSyncAccess` for linked personal assistant sync.
    */
   readonly cloudUserId?: string | null;
@@ -227,18 +240,6 @@ const inDoubt = (message: string) =>
 /** A failure after this machine may have acted: the source keeps its hold and asks again. */
 const uncertainOf = (message: string) =>
   new HandoffRefusal({ status: 503, code: "failed", message, uncertain: true });
-
-/**
- * The seed an idle continuation keeps for its first turn: the same note and
- * transcript, framed as context for the user's message rather than an order
- * to resume.
- */
-export const idleSeed = (seed: string) =>
-  `Context from the handoff (the user's message follows):${
-    seed.startsWith(HANDOFF_CONTINUE_TEXT)
-      ? seed.slice(HANDOFF_CONTINUE_TEXT.length)
-      : `\n\n${seed}`
-  }`;
 
 const describe = (cause: unknown) =>
   (cause instanceof Error ? cause.message : String(cause)).slice(0, 500);
@@ -289,6 +290,12 @@ export class HandoffReceiver extends Context.Service<
       caller: ReceiverCaller,
       request: NegotiateRequest,
     ) => Effect.Effect<NegotiateResponse, HandoffRefusal>;
+    /** One part of a bundle too large for one frame; the replicate that follows names the upload. */
+    readonly bundlePart: (
+      caller: ReceiverCaller,
+      meta: BundlePartMeta,
+      bytes: Uint8Array,
+    ) => Effect.Effect<BundlePartResponse, HandoffRefusal>;
     /** `bundle` null or empty: the checkpoint commit must already be here. */
     readonly replicate: (
       caller: ReceiverCaller,
@@ -329,6 +336,7 @@ export class HandoffReceiver extends Context.Service<
       sourceEnvironmentId: EnvironmentId,
       sourceThreadId: string,
     ) => Effect.Effect<ContinuationEvidence>;
+    readonly withPullLimits?: ReturnType<typeof makePullLimits>["withLimits"];
   }
 >()("specweave-studio/handoff/HandoffReceiver") {}
 
@@ -342,11 +350,13 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const grants = yield* WorkGrants.WorkGrants;
   const sets = makeSetReceiver(config, handoff.document, (cause) => fromBundleError(label, cause));
+  const bundles = makeBundleReceiver(config, (cause) => fromBundleError(label, cause));
   const locks = yield* KeyedLock.make<string>();
   const transfers = yield* HandoffTransferStore.fromContext;
   // Read where the server provides it; without it a thread's existence is unknown.
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   let pullHandler: TransferPullHandler | null = null;
+  const pullLimits = makePullLimits();
   const label = handoff.machineLabel;
   const at = (message: string) => `${label}: ${message}`;
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
@@ -426,43 +436,28 @@ export const make = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* sameSource(caller, request.sourceEnvironmentId);
       const project = yield* requireProject(caller, request.sourceProjectId);
-      const root = yield* repositoryRoot(project.workspaceRoot, request.repositoryPath);
-      const known = yield* Effect.tryPromise({
-        try: () => knownCommits(root, request.candidates),
-        catch: (cause) => fromBundleError(label, cause),
-      });
-      return { known } satisfies NegotiateResponse;
+      return yield* bundles.negotiate(project.workspaceRoot, request);
     });
 
-  const replicate = (caller: ReceiverCaller, sent: ReplicateMeta, bundle: Uint8Array | null) =>
+  const bundlePart = (caller: ReceiverCaller, part: BundlePartMeta, bytes: Uint8Array) =>
+    Effect.gen(function* () {
+      yield* sameSource(caller, part.sourceEnvironmentId);
+      // Only a source this machine would take the thread from may leave bytes here.
+      yield* requireProject(caller, part.sourceProjectId);
+      return yield* bundles.part(part, bytes);
+    });
+
+  const replicate = (caller: ReceiverCaller, sent: ReplicateMeta, framed: Uint8Array | null) =>
     Effect.gen(function* () {
       yield* sameSource(caller, sent.sourceEnvironmentId);
+      const bundle = yield* bundles.incoming(sent, framed);
       const linked = requireProject(caller, sent.sourceProjectId);
       const { meta, landed, project } = yield* sets.take(caller, linked, sent, bundle);
       if (meta === null) return { sequence: sent.checkpoint.sequence };
       const root = yield* repositoryRoot(project.workspaceRoot, meta.repositoryPath);
       const targetRef = incomingRef(meta.sourceEnvironmentId, meta.sourceThreadId);
       const commit = meta.checkpoint.commit;
-      yield* Effect.tryPromise({
-        try: async () => {
-          if (landed) return;
-          if (bundle === null || bundle.byteLength === 0) {
-            await pinCommit({ root, commit, targetRef });
-            return;
-          }
-          const scratch = await NodeFSP.mkdtemp(
-            NodePath.join(NodeOS.tmpdir(), "swc-handoff-incoming-"),
-          );
-          try {
-            const bundlePath = NodePath.join(scratch, "checkpoint.bundle");
-            await NodeFSP.writeFile(bundlePath, bundle, { mode: 0o600 });
-            await applyBundle({ root, bundlePath, commit, targetRef });
-          } finally {
-            await NodeFSP.rm(scratch, { recursive: true, force: true });
-          }
-        },
-        catch: (cause) => fromBundleError(label, cause),
-      });
+      if (!landed) yield* bundles.land({ root, bundle, commit, targetRef });
       const now = yield* nowIso;
       const verdict = yield* updateDocument((current) => {
         const result = upsertIncoming(current, {
@@ -508,6 +503,23 @@ export const make = Effect.gen(function* () {
         sourceLabel: replica.sourceLabel,
         now: yield* nowIso,
       });
+    });
+
+  const replicaNeeds = (title: string, detail: HandoffIncomingDetail) =>
+    Effect.gen(function* () {
+      if (detail.machineNeeds !== undefined) return detail.machineNeeds ?? undefined;
+      // Older sources sent only a bounded tail. A later message cannot stand
+      // in for the opening request when the tail may have lost it.
+      const opening = detail.transcript.find((message) => message.role === "user")?.text;
+      if (
+        detail.transcript.length >= HANDOFF_TRANSCRIPT_MAX_MESSAGES ||
+        (opening?.length === HANDOFF_TRANSCRIPT_MESSAGE_MAX_CHARS && opening.endsWith("…"))
+      )
+        return yield* Effect.fail({
+          message:
+            "Cannot verify machine requirements from a partial transcript. Update Persi on the source machine and send a new checkpoint.",
+        });
+      return yield* requiredNeeds(undefined, title, opening);
     });
 
   /** Every failing check for one thread, worded for the user. */
@@ -577,6 +589,19 @@ export const make = Effect.gen(function* () {
               modelSelection.instanceId,
             );
       if (account !== null) failures.push({ check: "grant", message: account });
+      if (replica !== undefined && hasUnsettledChild(replica.checkpoint)) {
+        failures.push({ check: "checkpoint", message: at(UNKNOWN_CHILD_REFUSAL) });
+      }
+      // Shared by migration, automatic takeover and Continue here. Re-read at
+      // takeover, before any acceptance or lease is recorded.
+      if (replica && detail && project && inGrant(caller, project)) {
+        const fit = yield* replicaNeeds(replica.title, detail).pipe(
+          Effect.flatMap(checkLocalNeeds),
+          Effect.result,
+        );
+        if (fit._tag === "Failure")
+          failures.push({ check: "checkpoint", message: at(fit.failure.message).slice(0, 500) });
+      }
       if (replica?.continuedThreadId != null) {
         failures.push({ check: "lease", message: at("already continues this thread") });
       }
@@ -904,32 +929,9 @@ export const make = Effect.gen(function* () {
       const project = yield* requireProject(caller, detail.sourceProjectId);
       const root = yield* repositoryRoot(project.workspaceRoot, detail.repositoryPath);
       const checkpoint = replica.checkpoint;
-      if (checkpoint.children?.some((child) => child.disposition === "unknown")) {
-        return yield* refuse(
-          409,
-          "invalid",
-          at(
-            "A child still has unknown execution ownership. Reconcile it on its owning host before takeover.",
-          ),
-          "checkpoint",
-        );
-      }
-      const seed = handoffSeed({
-        sourceLabel: replica.sourceLabel,
-        reason: request.reason,
-        checkpoint,
-        lastMessages: detail.transcript,
-      });
-      if (seed.length > HANDOFF_SEED_MAX_CHARS) {
-        return yield* refuse(
-          409,
-          "invalid",
-          at(
-            "The child context and irreversible-effect receipts exceed the handoff envelope. Keep the source paused and reduce optional context before retrying.",
-          ),
-          "checkpoint",
-        );
-      }
+      const machineNeeds = yield* replicaNeeds(replica.title, detail).pipe(
+        Effect.mapError((error) => refuse(409, "invalid", at(error.message), "checkpoint")),
+      );
       const held = yield* Effect.promise(() =>
         refCommit(root, incomingRef(caller.sourceEnvironmentId, request.sourceThreadId)),
       );
@@ -941,6 +943,20 @@ export const make = Effect.gen(function* () {
       if (arrival.kind === "refuse") {
         return yield* refuse(409, "invalid", at(REVISION_MISMATCH), "checkpoint");
       }
+      const threadId = continuationThreadId(
+        caller.sourceEnvironmentId,
+        request.sourceThreadId,
+        request.epoch,
+      );
+      const resume = arrival.resume;
+      // What the opening message leaves out is on disk, and reads back, before anything else is.
+      const latest = yield* document;
+      const opening = yield* Effect.tryPromise({
+        try: () =>
+          openContinuation(config.stateDir, latest, { replica, detail, request, threadId, resume }),
+        catch: (cause) =>
+          refuse(500, "failed", at(`could not save the handoff record: ${describe(cause)}`)),
+      });
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() =>
           refuse(500, "failed", at("could not read destination worktree settings")),
@@ -1005,7 +1021,17 @@ export const make = Effect.gen(function* () {
               baseCommit: checkpoint.baseCommit,
               commit: checkpoint.commit,
               requiredFiles: checkpoint.requiredSecretPaths ?? [],
-            });
+            }).pipe(
+              // Which repository the folder came from, for restore after it is
+              // gone. Git just added it there, so that replaces an older record.
+              Effect.tap((made) =>
+                recordWorktreeOrigin(
+                  made.worktreePath,
+                  { repository: root, branch: made.branch },
+                  { replace: true },
+                ).pipe(Effect.provide([NodeFileSystem.layer, NodePathLayer.layer])),
+              ),
+            );
       const workspaceNotice =
         inPlace === null
           ? null
@@ -1018,11 +1044,6 @@ export const make = Effect.gen(function* () {
             : `Use worktrees is off for this project, but the project folder ${
                 IN_PLACE_REFUSAL[inPlace.reason]
               }, so the work is in its own worktree at ${workspace?.worktreePath}.`;
-      const threadId = continuationThreadId(
-        caller.sourceEnvironmentId,
-        request.sourceThreadId,
-        request.epoch,
-      );
       const now = yield* nowIso;
       // And once more now that the workspace is ready: this is the answer the launch runs on.
       const review = sentAsReview(
@@ -1035,7 +1056,6 @@ export const make = Effect.gen(function* () {
         review.kind === "locked"
           ? review.modelSelection
           : (request.modelSelection ?? detail.modelSelection);
-      const resume = arrival.resume;
       const ceiling = caller.runtimeCeiling ?? null;
       const clamped =
         ceiling === null
@@ -1052,6 +1072,8 @@ export const make = Effect.gen(function* () {
         ),
         carried,
       );
+      const pullRefusal = pullLimits.check(caller, request, runtimeMode, detail);
+      if (pullRefusal) return yield* refuse(409, "invalid", pullRefusal);
       const loweredFrom =
         runtimeMode !== detail.runtimeMode
           ? detail.runtimeMode
@@ -1158,8 +1180,11 @@ export const make = Effect.gen(function* () {
             },
             sideEffects: [...checkpoint.sideEffects],
             resumeTurnKey: checkpoint.turnKey,
+            // A turn an earlier stay here still owed ran on elsewhere since.
+            resumeOwed: null,
             // An idle continuation starts no run; its first turn carries the note and transcript.
-            pendingSeed: resume ? null : idleSeed(seed),
+            pendingSeed: resume ? null : opening.seed,
+            ...opening.saved,
             // Who waits for the result, so a later move from here stays in its reach.
             ...(request.launcher === undefined ? {} : { launcher: request.launcher }),
           };
@@ -1175,6 +1200,7 @@ export const make = Effect.gen(function* () {
             threadId,
             projectId: project.id,
             title: replica.title,
+            ...(machineNeeds ? { machineNeeds } : {}),
             modelSelection,
             runtimeMode,
             interactionMode: detail.interactionMode,
@@ -1186,7 +1212,7 @@ export const make = Effect.gen(function* () {
                     worktreePath: workspace.worktreePath,
                     branch: workspace.branch,
                   },
-            ...(resume ? { initialMessage: { text: seed, attachments: [] } } : {}),
+            ...(resume ? { initialMessage: { text: opening.seed, attachments: [] } } : {}),
             createdBy: "system",
             creationSource: "server",
             ...(review.kind === "locked" ? { routing: review.routing } : {}),
@@ -1485,6 +1511,7 @@ export const make = Effect.gen(function* () {
 
   return HandoffReceiver.of({
     negotiate,
+    bundlePart,
     replicate,
     preflight,
     check,
@@ -1494,6 +1521,7 @@ export const make = Effect.gen(function* () {
     transferPull,
     attachPull: (handler) => Effect.sync(() => void (pullHandler = handler)),
     continuation,
+    withPullLimits: pullLimits.withLimits,
   });
 });
 

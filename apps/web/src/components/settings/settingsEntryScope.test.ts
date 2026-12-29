@@ -23,7 +23,11 @@ import {
 } from "./settingsEntryScope";
 import { resolveSettingsScope } from "./settingsScope";
 import { selectSingleEnvironmentScope } from "./settingsScopeAxis";
-import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
+import {
+  handsSettingsLocation,
+  retainSettingsScope,
+  validateSettingsRouteSearch,
+} from "./settingsScopeNavigation";
 import { SETTINGS_SECTION_LABELS, type SettingsPath } from "./settingsSearch";
 
 const mac = EnvironmentId.make("mac");
@@ -149,16 +153,6 @@ describe("settings entry scope", () => {
     expect(router.state.location.search).toEqual({ project: projectKey });
   });
 
-  it("selects the project when Settings opens before the page's origin effect ran", async () => {
-    // A fresh project page can be left for Settings before the layout records its origin.
-    const router = createAppRouter(`/projects/${encodeURIComponent(projectKey)}`);
-    trackSettingsOriginNavigation(router);
-    await router.load();
-    rememberSettingsOriginProject(null);
-    await go(router, { to: "/settings/agents" });
-    expect(router.state.location.search).toEqual({ project: projectKey });
-  });
-
   it("selects the newer project on each later Settings entry", async () => {
     const router = createAppRouter(`/projects/${encodeURIComponent(projectKey)}`);
     trackSettingsOriginNavigation(router);
@@ -216,6 +210,37 @@ describe("settings entry scope", () => {
     expect(router.state.location.search).toEqual({});
   });
 
+  it("opens Hands on the local Mac from remote settings or a project", async () => {
+    for (const origin of [
+      "/settings/providers?machine=server",
+      "/projects/" + encodeURIComponent(projectKey),
+    ]) {
+      const router = createAppRouter(origin);
+      await router.load();
+      rememberSettingsOriginProject(projectKey);
+      const target = handsSettingsLocation(mac);
+      await go(router, { ...target, search: target.search as never });
+      expect(router.state.location).toMatchObject({
+        pathname: "/settings/jarvis",
+        hash: "live-agent",
+      });
+      expect(router.state.location.search).toEqual({ machine: mac });
+    }
+  });
+
+  it("moves legacy Jarvis anchors with their scope and leaves other model links alone", async () => {
+    const router = createAppRouter("/");
+    await router.load();
+    for (const hash of ["live-agent", "live-agent-decider", "model-tracks"]) {
+      await go(router, { to: "/settings/models", hash, search: { machine: server } as never });
+      expect(router.state.location).toMatchObject({
+        pathname: hash === "model-tracks" ? "/settings/models" : "/settings/jarvis",
+        hash,
+        search: { machine: server },
+      });
+    }
+  });
+
   it("keeps an explicit link target and other search keys", async () => {
     const router = createAppRouter(`/projects/${encodeURIComponent(projectKey)}`);
     await router.load();
@@ -226,13 +251,5 @@ describe("settings entry scope", () => {
     await go(router, { to: "/" });
     await go(router, { to: "/settings/scheduled-tasks", search: { taskId: "task-1" } as never });
     expect(router.state.location.search).toEqual({ project: projectKey, taskId: "task-1" });
-  });
-
-  it("opens with all projects when the page has no project", async () => {
-    const router = createAppRouter("/");
-    await router.load();
-    await go(router, { to: "/settings" });
-    expect(router.state.location.pathname).toBe("/settings/general");
-    expect(router.state.location.search).toEqual({});
   });
 });

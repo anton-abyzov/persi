@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- this module is the CLI boundary.
 import { teamRulesTurnRefusal } from "@specweave-studio/shared/teamRules";
+import { currentCliName } from "../../cli/cliName.ts";
 import { readMachineTeamRules } from "../../teamRules/TeamRules.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as Effect from "effect/Effect";
@@ -18,15 +19,15 @@ import {
 class ManagedAgentsCliArgumentError extends Error {}
 const isConfigurationError = Schema.is(ManagedAgentsConfigurationError);
 
-const help = `SpecWithCode Managed Agents beta (Anthropic API, text workflows)
-  specweave-studio managed-agents status [--config <file>]
-  specweave-studio managed-agents run --beta --config <file> --prompt-file <file> [--receipt <file>]
+const help = `Persi Managed Agents beta (Anthropic API, text workflows)
+  ${currentCliName()} managed-agents status [--config <file>]
+  ${currentCliName()} managed-agents run --beta --config <file> --prompt-file <file> [--receipt <file>]
 
 Requires ANTHROPIC_API_KEY separately from Claude Code subscription login.
 Config requires enabled, environmentId, model, maxCostCents, timeoutSeconds.
 Optional globalInstructions and projectInstructions are added to both lead and worker systems.
 Optional responseStyle is "concise" (default) or "detailed".
-Only supplied text is sent; no repository, local credential folder or SpecWithCode store is uploaded.
+Only supplied text is sent; no repository, local credential folder or Persi store is uploaded.
 Runs archive their exact newly-created session and agents. Existing environments are reused.
 `;
 

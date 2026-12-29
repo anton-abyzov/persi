@@ -45,6 +45,7 @@ import kotlin.reflect.KClass
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -235,6 +236,9 @@ class ThreadControlsTest {
             assertNotNull(ProviderMarks.drawable(brand), brand)
         }
         assertNull(ProviderMarks.drawable("unknown"))
+        assertNotNull(ProviderMarks.drawable("qwen", dark = true))
+        assertNotEquals(ProviderMarks.drawable("qwen"), ProviderMarks.drawable("qwen", dark = true))
+        assertEquals(ProviderMarks.drawable("claude"), ProviderMarks.drawable("claude", dark = true))
         for (choice in choices) choice.brand?.let { assertNotNull(ProviderMarks.drawable(it), it) }
         assertEquals("Standby copy ready", handoffBadgeTitle("ready"))
         assertEquals("Handoff status unavailable", handoffBadgeTitle("odd"))
@@ -263,22 +267,30 @@ class ThreadControlsTest {
         assertNull(vm.ui.value.composer, "A coordinator chat has no thread model picker")
         assertNotNull(chat.coordinatorModel)
         assertTrue(chat.canEditCoordinatorModel)
-        val settings = assertNotNull(vm.coordinatorSettings())
-        val other = settings.coordinatorChoices.first { it != settings.selectedCoordinator }
-        vm.setCoordinatorModel(settings, other)
+        vm.openCoordinatorEdit()
         advanceUntilIdle()
+        val settings = assertNotNull(vm.coordinatorEdit.value.draft)
+        val other = settings.coordinatorChoices.first { it != settings.selectedCoordinator }
+        vm.pickCoordinatorModel(other)
+        assertTrue(vm.coordinatorEdit.value.dirty, "A pick waits for Save")
+        assertEquals(settings.selectedCoordinator, model.engine.loadProjectSettings(project).savedCoordinator, "Nothing is saved before Save")
+        val savesBefore = vm.coordinatorSaves.value
+        vm.saveCoordinator()
+        advanceUntilIdle()
+        // The sheet closes on the count moving on, whichever screen shows it by then.
+        assertEquals(savesBefore + 1, vm.coordinatorSaves.value)
         assertEquals(other, model.engine.loadProjectSettings(project).savedCoordinator)
-        assertEquals(other.label, vm.ui.value.chat.coordinatorModel)
+        assertEquals(other.name, vm.ui.value.chat.coordinatorModel)
     }
 
     @Test fun percySetupIsOfferedOnlyOnceEveryMachineHasAnsweredWithoutPercy() = runTest(dispatcher) {
         val model = fixtureModel()
         advanceUntilIdle()
         val loaded = model.value.copy(isLoading = false, allShellsLoaded = true)
-        assertFalse(com.specwithcode.android.ui.home.offersPercySetup(loaded), "Percy already exists")
+        assertFalse(com.specwithcode.android.ui.home.offersPercySetup(loaded), "Persi already exists")
         val none = loaded.copy(aide = null)
         assertTrue(com.specwithcode.android.ui.home.offersPercySetup(none))
-        assertFalse(com.specwithcode.android.ui.home.offersPercySetup(none.copy(allShellsLoaded = false)), "A machine may still hold Percy")
-        assertFalse(com.specwithcode.android.ui.home.offersPercySetup(none.copy(aideEnabled = false)), "Percy is switched off")
+        assertFalse(com.specwithcode.android.ui.home.offersPercySetup(none.copy(allShellsLoaded = false)), "A machine may still hold Persi")
+        assertFalse(com.specwithcode.android.ui.home.offersPercySetup(none.copy(aideEnabled = false)), "Persi is switched off")
     }
 }

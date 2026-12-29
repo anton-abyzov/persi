@@ -1,9 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off - one test reads this package's own sources.
 /**
- * 1448 T-13: the owner's switch "Use my Percy on this machine", the account's
+ * 1448 T-13: the owner's switch "Use my Persi on this machine", the account's
  * link id, and who may turn the switch (AC-03, AC-15, AC-16).
  */
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
@@ -29,6 +30,7 @@ import * as Option from "effect/Option";
 
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import * as CloudLink from "../cloud/CloudLink.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as FleetTargets from "../fleet/FleetTargets.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -36,6 +38,12 @@ import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import { personalLinkIdForAccount } from "./personalLinkId.ts";
 import { PersonalLinkSnapshot } from "./personalLinkSnapshot.ts";
 import * as PersonalLinkService from "./PersonalLinkService.ts";
+import {
+  makePersonalRemovalNotes,
+  notePersonalRemoval,
+  pendingPersonalRemovals,
+  readPersonalRemovals,
+} from "./personalRemovalNotes.ts";
 import * as PersonalRestorePoint from "./personalRestorePoint.ts";
 import * as PersonalShare from "./PersonalShare.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -63,7 +71,7 @@ const personalProject = (
   members?: ReadonlyArray<LogicalProjectMember>,
 ): Project => ({
   id,
-  title: "Percy",
+  title: "Persi",
   workspaceRoot: `/tmp/personal/${id}`,
   defaultModelSelection: null,
   scripts: [],
@@ -81,7 +89,7 @@ const personalProject = (
       : {
           logicalProject: {
             id: personalLinkIdForAccount(ACCOUNT),
-            title: "Percy",
+            title: "Persi",
             coordinatorId: members[0]!.coordinatorThreadId,
             members: [...members],
           },
@@ -98,6 +106,8 @@ interface HarnessOptions {
   readonly shared?: PersonalAssistantShared;
   readonly peerStates?: ReadonlyMap<EnvironmentId, PersonalShare.PersonalSharePeerState>;
   readonly points?: ReadonlyArray<PersonalRestorePoint.PersonalRestorePointSummary>;
+  /** This server's folder, for the notes a removal leaves. */
+  readonly stateDir?: string;
 }
 
 const makeHarness = (options: HarnessOptions = {}) => {
@@ -230,6 +240,11 @@ const makeHarness = (options: HarnessOptions = {}) => {
   );
 
   const layer = PersonalShare.layer.pipe(
+    Layer.provide(
+      options.stateDir === undefined
+        ? Layer.empty
+        : Layer.succeed(ServerConfig.ServerConfig, { stateDir: options.stateDir } as never),
+    ),
     Layer.provideMerge(
       Layer.mergeAll(
         environmentLayer,
@@ -286,7 +301,7 @@ describe("PersonalShare status", () => {
         connectLinked: true,
         linkId: personalLinkIdForAccount(ACCOUNT),
         projectId: percyLaptop,
-        assistantName: "Percy",
+        assistantName: "Persi",
         linked: false,
         members: [],
         routineOwner: true,
@@ -356,7 +371,7 @@ describe("PersonalShare status", () => {
       projects: [personalProject(percyLaptop)],
       shared: { enabled: true, machines: [desktop, studio] },
       peerStates: new Map<EnvironmentId, PersonalShare.PersonalSharePeerState>([
-        [desktop, { state: "switch_off", detail: "Turn Percy on there." }],
+        [desktop, { state: "switch_off", detail: "Turn Persi on there." }],
         [server, { state: "not_confirmed", lastSyncedAt: "2026-11-20T10:00:00.000Z" }],
       ]),
     });
@@ -367,7 +382,7 @@ describe("PersonalShare status", () => {
           environmentId: desktop,
           label: "Desktop",
           state: "switch_off",
-          detail: "Turn Percy on there.",
+          detail: "Turn Persi on there.",
         },
         { environmentId: studio, label: "Studio", state: "waiting" },
         {
@@ -390,7 +405,7 @@ describe("PersonalShare.setShared on", () => {
         .setShared({ enabled: true, machines: [desktop] })
         .pipe(Effect.flip);
       assert.strictEqual(refused.code, "not_connected");
-      assert.strictEqual(refused.message, PersonalShare.PERSONAL_SHARE_NOT_CONNECTED_MESSAGE);
+      assert.strictEqual(refused.message, PersonalShare.personalShareNotConnectedMessage());
       assert.deepStrictEqual(yield* storedSwitch, { enabled: false, machines: [] });
       assert.deepStrictEqual(harness.created, []);
       assert.deepStrictEqual(harness.writes, []);
@@ -409,7 +424,7 @@ describe("PersonalShare.setShared on", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 
-  it.effect("makes this machine's Percy when it has none, then stores the switch", () => {
+  it.effect("makes this machine's Persi when it has none, then stores the switch", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
       const share = yield* PersonalShare.PersonalShare;
@@ -418,7 +433,7 @@ describe("PersonalShare.setShared on", () => {
         // This machine's own id and a repeat are never stored.
         machines: [desktop, laptop, studio, desktop],
         start: true,
-        name: "Percy",
+        name: "Persi",
       });
       assert.deepStrictEqual(harness.created, [
         { name: DEFAULT_PERSONAL_ASSISTANT_NAME, kind: "personal" },
@@ -427,7 +442,7 @@ describe("PersonalShare.setShared on", () => {
         enabled: true,
         machines: [desktop, studio],
         start: true,
-        name: "Percy",
+        name: "Persi",
         // When the owner turned it on: it clears an older removal of this machine.
         enabledAt: SWITCHED_ON,
       });
@@ -470,7 +485,7 @@ describe("PersonalShare.setShared on", () => {
     () => {
       const harness = makeHarness({
         projects: [personalProject(percyLaptop)],
-        shared: { enabled: false, machines: [desktop], start: true, name: "Percy" },
+        shared: { enabled: false, machines: [desktop], start: true, name: "Persi" },
       });
       return Effect.gen(function* () {
         const share = yield* PersonalShare.PersonalShare;
@@ -479,7 +494,7 @@ describe("PersonalShare.setShared on", () => {
           enabled: true,
           machines: [desktop],
           start: true,
-          name: "Percy",
+          name: "Persi",
           enabledAt: SWITCHED_ON,
         });
         // An empty list and `start: false` are choices, not omissions.
@@ -487,7 +502,7 @@ describe("PersonalShare.setShared on", () => {
         assert.deepStrictEqual(yield* storedSwitch, {
           enabled: true,
           machines: [],
-          name: "Percy",
+          name: "Persi",
           enabledAt: SWITCHED_ON,
         });
       }).pipe(Effect.provide(harness.layer));
@@ -509,7 +524,7 @@ describe("PersonalShare.setShared on", () => {
 });
 
 describe("PersonalShare.setShared off", () => {
-  it.effect("stores the switch off and leaves the link; this machine keeps its Percy", () => {
+  it.effect("stores the switch off and leaves the link; this machine keeps its Persi", () => {
     const harness = makeHarness({
       projects: [
         personalProject(percyLaptop, [
@@ -544,7 +559,7 @@ describe("PersonalShare.setShared off", () => {
   });
 
   it.effect(
-    "can always be turned off: without Connect, with the assistant off, with no Percy",
+    "can always be turned off: without Connect, with the assistant off, with no Persi",
     () => {
       const harness = makeHarness({
         cloudUserId: null,
@@ -692,13 +707,13 @@ describe("PersonalShare.undo", () => {
       const share = yield* PersonalShare.PersonalShare;
       const refused = yield* share.undo({}).pipe(Effect.flip);
       assert.strictEqual(refused.code, "no_restore_point");
-      assert.include(refused.message, "no saved copy of Percy");
+      assert.include(refused.message, "no saved copy of Persi");
       assert.deepStrictEqual(harness.writes, []);
     }).pipe(Effect.provide(harness.layer));
   });
 });
 
-describe("only the owner turns the Percy switch (1448 AC-15)", () => {
+describe("only the owner turns the Persi switch (1448 AC-15)", () => {
   const coordinator = {
     kind: "coordinator" as const,
     environmentId: EnvironmentId.make("env-other-machine"),
@@ -791,4 +806,184 @@ describe("only the owner turns the Percy switch (1448 AC-15)", () => {
       assert.strictEqual((yield* (yield* PersonalShare.PersonalShare).status).enabled, false);
     }).pipe(Effect.provide(harness.layer));
   });
+});
+
+describe("PersonalShare.forgetRemoved: a machine removed from this one's list (1448 AC-07)", () => {
+  const folder = Effect.acquireRelease(
+    Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "persi-removal-"))),
+    (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+  );
+  const REMOVED_AT = "2026-11-25T08:00:00.000Z";
+  const note = (dir: string, id: EnvironmentId) =>
+    Effect.promise(() => notePersonalRemoval(dir, id, REMOVED_AT));
+  const remembered = (dir: string) => Effect.promise(() => readPersonalRemovals(dir));
+  const waiting = (dir: string) =>
+    Effect.promise(() => pendingPersonalRemovals(dir)).pipe(Effect.map((ids) => [...ids]));
+  const pair = [memberOf(laptop, percyLaptop), memberOf(desktop, percyDesktop)];
+  const trio = [...pair, memberOf(studio, ProjectId.make("proj-percy-studio"))];
+  const membersOf = (harness: ReturnType<typeof makeHarness>) =>
+    harness.store
+      .get(percyLaptop)!
+      .workspaceSettings!.logicalProject!.members.map((member) => member.environmentId);
+  const removedOf = (harness: ReturnType<typeof makeHarness>) =>
+    (
+      harness.store.get(percyLaptop)!.workspaceSettings!.coordinatorBinding?.removedMembers ?? []
+    ).map((entry) => entry.environmentId);
+
+  it.effect("takes it out of the confirmed list and the link, for two machines and for three", () =>
+    Effect.gen(function* () {
+      for (const members of [pair, trio]) {
+        const stateDir = yield* folder;
+        const harness = makeHarness({
+          projects: [personalProject(percyLaptop, members)],
+          shared: { enabled: true, machines: [desktop, studio] },
+          stateDir,
+        });
+        yield* note(stateDir, desktop);
+        yield* Effect.gen(function* () {
+          const share = yield* PersonalShare.PersonalShare;
+          yield* share.forgetRemoved;
+          assert.deepStrictEqual((yield* storedSwitch).machines, [studio]);
+          assert.isTrue((yield* storedSwitch).enabled);
+          assert.notInclude(membersOf(harness), desktop);
+          assert.deepStrictEqual(removedOf(harness), [desktop]);
+          assert.deepStrictEqual(yield* waiting(stateDir), []);
+          // Done, but remembered with its time: no other member's list brings it back.
+          assert.deepStrictEqual(yield* remembered(stateDir), [
+            { environmentId: desktop, removedAt: REMOVED_AT, waiting: false },
+          ]);
+          // A second call changes nothing.
+          const written = harness.ownership.length;
+          yield* share.forgetRemoved;
+          assert.strictEqual(harness.ownership.length, written);
+        }).pipe(Effect.provide(harness.layer));
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does it while Persi is off here too, and for a machine only confirmed", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* folder;
+      const harness = makeHarness({
+        projects: [personalProject(percyLaptop)],
+        shared: { enabled: false, machines: [desktop, studio] },
+        stateDir,
+      });
+      yield* note(stateDir, desktop);
+      yield* Effect.gen(function* () {
+        yield* (yield* PersonalShare.PersonalShare).forgetRemoved;
+        assert.deepStrictEqual((yield* storedSwitch).machines, [studio]);
+        assert.deepStrictEqual(harness.ownership, []);
+        assert.deepStrictEqual(yield* waiting(stateDir), []);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a machine removed again waits again, and an older drop never takes that away", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* folder;
+      const notes = makePersonalRemovalNotes(stateDir);
+      yield* note(stateDir, desktop);
+      const [first] = yield* notes.all;
+      yield* notes.settle(first!);
+      assert.strictEqual((yield* notes.pending).size, 0);
+      yield* Effect.promise(() =>
+        notePersonalRemoval(stateDir, desktop, "2026-11-26T08:00:00.000Z"),
+      );
+      assert.deepStrictEqual(yield* waiting(stateDir), [desktop]);
+      // The owner's switch call read the first removal; the second came while it ran.
+      yield* notes.drop(first!);
+      assert.deepStrictEqual(yield* waiting(stateDir), [desktop]);
+      const [second] = yield* notes.all;
+      yield* notes.drop(second!);
+      assert.deepStrictEqual(yield* notes.all, []);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a machine confirmed while Persi is off is let in once Persi is on", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* folder;
+      const harness = makeHarness({
+        projects: [personalProject(percyLaptop)],
+        shared: { enabled: true, machines: [desktop] },
+        stateDir,
+      });
+      yield* note(stateDir, desktop);
+      yield* Effect.gen(function* () {
+        const share = yield* PersonalShare.PersonalShare;
+        yield* share.forgetRemoved;
+        // Also the state a server leaves that stops between storing the word and the note.
+        yield* share.setShared({ enabled: false, machines: [desktop] });
+        yield* share.setShared({ enabled: true });
+        assert.deepStrictEqual((yield* storedSwitch).machines, [desktop]);
+        assert.deepStrictEqual(yield* remembered(stateDir), []);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a refused switch call leaves a waiting removal as it was", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* folder;
+      const harness = makeHarness({
+        projects: [personalProject(percyLaptop)],
+        shared: { enabled: true, machines: [desktop, studio] },
+        cloudUserId: null,
+        stateDir,
+      });
+      yield* note(stateDir, desktop);
+      yield* Effect.gen(function* () {
+        const share = yield* PersonalShare.PersonalShare;
+        const refused = yield* share
+          .setShared({ enabled: true, machines: [desktop, studio] })
+          .pipe(Effect.flip);
+        assert.strictEqual(refused.code, "not_connected");
+        assert.deepStrictEqual((yield* storedSwitch).machines, [studio]);
+        assert.deepStrictEqual(
+          (yield* remembered(stateDir)).map((entry) => entry.environmentId),
+          [desktop],
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a waiting removal never undoes the owner confirming the machine again", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* folder;
+      const harness = makeHarness({
+        projects: [personalProject(percyLaptop, pair)],
+        shared: { enabled: true, machines: [desktop, studio] },
+        stateDir,
+      });
+      yield* note(stateDir, studio);
+      yield* Effect.gen(function* () {
+        const share = yield* PersonalShare.PersonalShare;
+        yield* share.forgetRemoved;
+        yield* share.setShared({ enabled: true, machines: [desktop, studio] });
+        assert.deepStrictEqual(yield* remembered(stateDir), []);
+        yield* share.forgetRemoved;
+        assert.deepStrictEqual((yield* storedSwitch).machines, [desktop, studio]);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("turning Persi off never waits for a removal", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* folder;
+      // The notes cannot be read: a file sits where their folder goes.
+      NodeFS.writeFileSync(NodePath.join(stateDir, "personal-removals"), "a file");
+      const harness = makeHarness({
+        projects: [personalProject(percyLaptop, pair)],
+        shared: { enabled: true, machines: [desktop] },
+        stateDir,
+      });
+      yield* Effect.gen(function* () {
+        const share = yield* PersonalShare.PersonalShare;
+        const refused = yield* share.setShared({ enabled: true }).pipe(Effect.flip);
+        assert.strictEqual(refused.code, "storage_failed");
+        yield* share.setShared({ enabled: false });
+        assert.isFalse((yield* storedSwitch).enabled);
+        assert.deepStrictEqual(membersOf(harness), [laptop]);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.scoped),
+  );
 });

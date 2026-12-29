@@ -17,7 +17,7 @@ import { useState } from "react";
 
 import { useEnvironmentSettings, useProjectOverrideWriteMode } from "../../../hooks/useSettings";
 import { projectSettingsOverrideChangesPatch } from "@specweave-studio/shared/projectSettings";
-import type { ProviderInstanceEntry } from "../../../providerInstances";
+import type { ProviderLabel } from "../../../providerInstances";
 import { useEnvironments } from "../../../state/environments";
 import { serverEnvironment } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
@@ -33,7 +33,7 @@ const BILLING_LABELS: Record<TaskRoutingModelBilling, string> = {
   unknown: "Billing unknown",
 };
 
-type Entries = ReadonlyMap<string, ProviderInstanceEntry> | undefined;
+type Entries = ReadonlyMap<string, ProviderLabel> | undefined;
 
 function selectionLabel(entries: Entries, selection: TaskRoutingDecision["selection"]): string {
   return modelLabel(
