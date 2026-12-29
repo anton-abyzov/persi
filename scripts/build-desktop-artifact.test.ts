@@ -828,6 +828,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ],
         iconSize: 120,
         iconTextSize: 12,
+        format: "ULFO",
       });
       // A Linux AppImage build also emits the .deb from the same run.
       assert.deepStrictEqual((linux.linux as Record<string, unknown>).target, ["AppImage", "deb"]);
@@ -2698,6 +2699,7 @@ it.effect(
       assert.isTrue(macLocalSpeechBuildEnabled(true, {}));
       const build = (localSpeech: boolean) => {
         const swiftc: string[][] = [];
+        const strips: string[][] = [];
         const downloads: string[] = [];
         const spawner = Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
@@ -2706,7 +2708,10 @@ it.effect(
               if (command._tag !== "StandardCommand") return mockProcess(1);
               if (command.args.includes("--show-sdk-version")) return mockProcess(0, "26.0\n");
               if (command.args.includes("swiftc")) swiftc.push([...command.args]);
-              const output = command.args[command.args.indexOf("-o") + 1];
+              if (command.args[0] === "strip") strips.push([...command.args]);
+              const output = command.args.includes("-o")
+                ? command.args[command.args.indexOf("-o") + 1]
+                : undefined;
               if (output) yield* fs.writeFileString(output, "helper");
               return mockProcess(0);
             }),
@@ -2726,8 +2731,8 @@ it.effect(
           },
         }).pipe(
           Effect.provide(spawner),
-          Effect.map(() => ({ swiftc, downloads })),
-          Effect.mapError((error) => ({ error, swiftc, downloads })),
+          Effect.map(() => ({ swiftc, strips, downloads })),
+          Effect.mapError((error) => ({ error, swiftc, strips, downloads })),
         );
       };
       const override = process.env.PERSI_LOCAL_SPEECH_BUILD;
@@ -2736,6 +2741,14 @@ it.effect(
       assert.deepStrictEqual(off.downloads, []);
       assert.strictEqual(off.swiftc.length, 3);
       assert.ok(off.swiftc.every((args) => !args.includes("LIVE_LOCAL_SPEECH")));
+      // Both Jarvis helpers lose their local symbols in the stage, before anything signs them.
+      assert.deepStrictEqual(
+        off.strips.map((args) => [args[1], path.basename(args[2]!)]),
+        [
+          ["-x", "persi-live-control"],
+          ["-x", "persi-jarvis2-control"],
+        ],
+      );
       // Both Jarvis helpers would link the engine when it is staged; the plain voice helper never.
       assert.isTrue(macHelperLinksLocalSpeech("persi-live-control"));
       assert.isTrue(macHelperLinksLocalSpeech("persi-jarvis2-control"));

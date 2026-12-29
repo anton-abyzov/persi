@@ -68,6 +68,7 @@ import {
   macLocalSpeechFlags,
   macVoicePrograms,
 } from "./lib/mac-live-control.ts";
+import { MAC_DMG_FORMAT, macVoiceHelperStripArgs } from "./lib/mac-artifact-trim.ts";
 import {
   stageMacLocalSpeech,
   type MacLocalSpeechRunner,
@@ -2785,6 +2786,13 @@ export const stageMacVoiceHelper = Effect.fn("stageMacVoiceHelper")(function* (i
           verbose: input.verbose,
         },
       );
+    // Before any signature: electron-builder signs the stripped file.
+    const stripArgs = macVoiceHelperStripArgs(name, destination);
+    if (stripArgs)
+      yield* runCommand(ChildProcess.make("xcrun", [...stripArgs]), {
+        label: `strip ${name}`,
+        verbose: input.verbose,
+      });
     yield* fs.chmod(destination, 0o755);
   }
   yield* fs.remove(buildDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
@@ -3621,6 +3629,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ],
       iconSize: 120,
       iconTextSize: 12,
+      format: MAC_DMG_FORMAT,
     };
   }
 
