@@ -146,9 +146,14 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
    * Read again under the lease, right before a removal: why the folder now
    * holds files of its own, or null. The late measurement dates no file
    * inside a cache or install folder, so a file written there after
-   * `inspect` is seen only here.
+   * `inspect` is seen only here. `checkouts` are the ones `inspect` verified;
+   * `unchangedSince` is the newest change the late measurement saw, so any
+   * later change in them (a file, a commit, a stash) keeps the folder.
    */
-  readonly ownFilesNow?: (path: string) => Effect.Effect<string | null>;
+  readonly ownFilesNow?: (
+    path: string,
+    checks: { readonly checkouts: ReadonlyArray<string>; readonly unchangedSince: number },
+  ) => Effect.Effect<string | null>;
   readonly report?: ScratchPassReport;
 }) {
   const removed: Array<ScratchRemoval> = [];
@@ -176,10 +181,17 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
     | { readonly _tag: "removed" };
   /**
    * Under the lease: still the same plain folder, old enough by its last
-   * measurement `late`, unused and unowned, then gone. Only cheap reads run
-   * here: a turn start in the folder waits for them.
+   * measurement `late`, unused and unowned, then gone. A turn start in the
+   * folder waits for these reads, so no Git command and no measurement runs
+   * here. `ownFilesNow` is the longest: a synchronous walk of at most
+   * `CONTENT_WALK_LIMIT` folders and `CHANGE_CHECK_LIMIT` timestamps
+   * (`rebuildableContent.ts`), on the event loop.
    */
-  const lastChecksAndRemove = (late: WalkChild, folder: string) =>
+  const lastChecksAndRemove = (
+    late: WalkChild,
+    folder: string,
+    checks: { readonly checkouts: ReadonlyArray<string>; readonly unchangedSince: number },
+  ) =>
     Effect.gen(function* () {
       const kept = (reason: string): LastOutcome => ({ _tag: "kept", reason });
       if ((yield* input.realPath(folder)) !== folder)
@@ -191,7 +203,7 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
         return kept(decision?.reason ?? "it is gone");
       const keep = yield* input.keepReason(folder);
       if (keep !== null) return kept(keep);
-      const own = input.ownFilesNow === undefined ? null : yield* input.ownFilesNow(folder);
+      const own = input.ownFilesNow === undefined ? null : yield* input.ownFilesNow(folder, checks);
       if (own !== null) return kept(own);
       // Owners last, right before removal.
       if (yield* input.isOwned(folder))
@@ -300,7 +312,13 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
     }
     // The last checks and the removal hold the lease: a turn that starts
     // before is seen by them, and one that starts after waits for the removal.
-    const outcome = yield* input.lease(recheck.path, lastChecksAndRemove(late, recheck.path));
+    const outcome = yield* input.lease(
+      recheck.path,
+      lastChecksAndRemove(late, recheck.path, {
+        checkouts: inspection.checkouts,
+        unchangedSince: late.newestMs,
+      }),
+    );
     if (outcome._tag === "kept") {
       yield* keptOld(recheck.path, outcome.reason);
       continue;

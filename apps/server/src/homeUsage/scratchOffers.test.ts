@@ -55,6 +55,15 @@ const git = (cwd: string, ...args: ReadonlyArray<string>) =>
     { cwd, stdio: "pipe", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" } },
   );
 
+let stamps = 0;
+/** The newest change time the file system gives a file written in `dir` now. */
+const changeStamp = (dir: string): number => {
+  const probe = NodePath.join(dir, "clock-probe");
+  NodeFS.writeFileSync(probe, String((stamps += 1)));
+  const stat = NodeFS.lstatSync(probe, { bigint: true });
+  return Number(stat.mtimeMs > stat.ctimeMs ? stat.mtimeMs : stat.ctimeMs);
+};
+
 /**
  * `<tmp>/.specwithcode/desk/scratch` holding one old folder per case, and a
  * seed repository outside it that the clones treat as their remote.
@@ -486,11 +495,94 @@ describe("scratch offers", () => {
       const target = NodePath.join(folder.scratch, "late");
       NodeFS.mkdirSync(NodePath.join(target, "node_modules", "pkg"), { recursive: true });
       NodeFS.mkdirSync(NodePath.join(target, ".cache", "sub"), { recursive: true });
-      expect(yield* scratchOwnFilesNow(target)).toBeNull();
+      const checks = { checkouts: [], unchangedSince: changeStamp(folder.user) };
+      expect(yield* scratchOwnFilesNow(target, checks)).toBeNull();
       NodeFS.writeFileSync(NodePath.join(target, ".cache", "sub", "notes.md"), "x");
-      expect(yield* scratchOwnFilesNow(target)).toContain(
+      expect(yield* scratchOwnFilesNow(target, checks)).toContain(
         NodePath.join(".cache", "sub", "notes.md"),
       );
     }),
+  );
+  EffectVitest.it.effect(
+    "right before a removal passes over only the checkouts the checks verified, while unchanged",
+    () =>
+      Effect.gen(function* () {
+        const folder = scratchFolder();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const pushed = NodePath.join(folder.scratch, "pushed");
+        const inspection = yield* inspectScratchFolderForRemoval(driver, pushed);
+        expect(inspection.reasons).toEqual([]);
+        expect(inspection.checkouts).toEqual([pushed]);
+        // Folders the checks found work in verify no checkout.
+        expect(
+          (yield* inspectScratchFolderForRemoval(driver, NodePath.join(folder.scratch, "stashed")))
+            .checkouts,
+        ).toEqual([]);
+        // An installs-only folder that gains a repository and a note after its checks.
+        const deps = NodePath.join(folder.scratch, "deps");
+        NodeFS.mkdirSync(NodePath.join(deps, "node_modules", "pkg"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(deps, "node_modules", "pkg", "index.js"), "x");
+        const depsInspection = yield* inspectScratchFolderForRemoval(driver, deps);
+        expect(depsInspection.reasons).toEqual([]);
+        expect(depsInspection.checkouts).toEqual([]);
+        const since = changeStamp(folder.user);
+        const depsChecks = { checkouts: depsInspection.checkouts, unchangedSince: since };
+        expect(yield* scratchOwnFilesNow(deps, depsChecks)).toBeNull();
+        git(deps, "init", "-q");
+        NodeFS.writeFileSync(NodePath.join(deps, "notes.md"), "x");
+        expect(yield* scratchOwnFilesNow(deps, depsChecks)).not.toBeNull();
+        // A local commit in the clean, pushed clone after its checks.
+        const checks = { checkouts: inspection.checkouts, unchangedSince: since };
+        expect(yield* scratchOwnFilesNow(pushed, checks)).toBeNull();
+        while (changeStamp(folder.user) <= since) {
+          // The commit must come after the stamp by the file system's clock.
+        }
+        NodeFS.writeFileSync(NodePath.join(pushed, "README.md"), "local\n");
+        git(pushed, "commit", "-q", "-am", "local only");
+        expect(yield* scratchOwnFilesNow(pushed, checks)).toContain("since its checks");
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  EffectVitest.it.effect(
+    "offers a clone whose unpushed commit only a tag or a removed submodule's Git folder keeps",
+    () =>
+      Effect.gen(function* () {
+        const folder = scratchFolder();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const seed = NodePath.join(folder.user, "seed");
+        // A tag on a local commit after the branch went back to the remote's.
+        git(folder.scratch, "clone", "-q", seed, "tagged");
+        const tagged = NodePath.join(folder.scratch, "tagged");
+        NodeFS.writeFileSync(NodePath.join(tagged, "README.md"), "local\n");
+        git(tagged, "commit", "-q", "-am", "local only");
+        git(tagged, "tag", "keep");
+        git(tagged, "reset", "-q", "--hard", "HEAD~1");
+        const taggedInspection = yield* inspectScratchFolder(driver, tagged);
+        expect(taggedInspection.reasons).toEqual(["git-work"]);
+        expect(taggedInspection.checkouts).toEqual([]);
+        // A submodule with a local commit, then removed with `git submodule deinit`.
+        const lib = NodePath.join(folder.user, "lib");
+        NodeFS.mkdirSync(lib);
+        git(lib, "init", "-q");
+        NodeFS.writeFileSync(NodePath.join(lib, "lib.txt"), "lib\n");
+        git(lib, "add", "lib.txt");
+        git(lib, "commit", "-q", "-m", "lib");
+        const fileAllowed = ["-c", "protocol.file.allow=always"];
+        git(seed, ...fileAllowed, "submodule", "add", "-q", lib, "lib");
+        git(seed, "commit", "-q", "-m", "add lib");
+        git(folder.scratch, ...fileAllowed, "clone", "-q", "--recurse-submodules", seed, "parent");
+        const parent = NodePath.join(folder.scratch, "parent");
+        expect((yield* inspectScratchFolder(driver, parent)).reasons).toEqual([]);
+        const checkout = NodePath.join(parent, "lib");
+        NodeFS.writeFileSync(NodePath.join(checkout, "new.txt"), "only here\n");
+        git(checkout, "add", "new.txt");
+        git(checkout, "commit", "-q", "-m", "local only");
+        git(parent, "submodule", "deinit", "-q", "-f", "lib");
+        expect(NodeFS.readdirSync(checkout)).toEqual([]);
+        const parentInspection = yield* inspectScratchFolder(driver, parent);
+        expect(parentInspection.reasons).toEqual(["git-work"]);
+        expect(parentInspection.detail).toContain(NodePath.join("modules", "lib"));
+        expect(parentInspection.checkouts).toEqual([]);
+      }).pipe(Effect.provide(testLayer)),
   );
 });
