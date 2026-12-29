@@ -211,8 +211,10 @@ function parseBrowserCallback(url: string, redirectUrl: string) {
     nonce !== null &&
     /^[A-Za-z0-9._~+/=-]+$/.test(nonce) &&
     ((params.size === 2 && status === null) || (params.size === 3 && status === "verified"));
+  // clerk-js supplies a generic failure when Clerk omits the error code.
   const failure =
-    params.size === 3 && status === "failed" && error !== null && /^[a-z0-9_]+$/.test(error);
+    status === "failed" &&
+    (error === null ? params.size === 2 : params.size === 3 && /^[a-z0-9_]+$/.test(error));
   if (!stateOnly && !success && !failure) return null;
   params.delete("persi_state");
   return { state, callbackUrl: callback.href };

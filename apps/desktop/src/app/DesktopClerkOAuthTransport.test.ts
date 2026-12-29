@@ -700,6 +700,7 @@ describe("the browser return page (1453)", () => {
       const failure = "__clerk_status=failed&__clerk_error_code=oauth_access_denied";
       for (const link of [
         REDIRECT_URL + "?" + failure,
+        REDIRECT_URL + "?__clerk_status=failed",
         REDIRECT_URL,
         CALLBACK_URL,
         url.href,
@@ -709,6 +710,9 @@ describe("the browser return page (1453)", () => {
         bound + "&rotating_token_nonce=",
         bound + "&rotating_token_nonce=one&rotating_token_nonce=two",
         bound + "&__clerk_status=verified",
+        bound + "&__clerk_status=failed&__clerk_error_code=",
+        bound + "&__clerk_status=failed&__clerk_status=failed",
+        bound + "&__clerk_status=failed&rotating_token_nonce=unexpected",
         bound + "&" + failure + "&rotating_token_nonce=unexpected",
         bound + "#fragment",
         bound.replace("app/", "user@app/"),
@@ -750,26 +754,35 @@ describe("the browser return page (1453)", () => {
     expect(request.current).toEqual({ status: "resolved", value: { callbackUrl: REDIRECT_URL } });
   });
 
-  it("ignores the replaced attempt and passes a matching failure to Clerk", async () => {
-    const { app, redirect, open } = install(CONNECT_BROWSER_RETURN_URL);
-    const sender = makeSender();
-    const first = await redirect(sender);
-    const replaced = open(sender);
-    const second = await redirect(sender);
-    const current = open(sender);
-    expect(second.search).not.toBe(first.search);
-    const failure = "__clerk_status=failed&__clerk_error_code=external_account_not_found";
-    app.emit("open-url", { preventDefault: vi.fn() }, REDIRECT_URL + first.search + "&" + failure);
-    await flush();
-    expect(replaced.current.status).toBe("rejected");
-    expect(current.current.status).toBe("pending");
-    app.emit("second-instance", {}, [REDIRECT_URL, REDIRECT_URL + second.search + "&" + failure]);
-    await flush();
-    expect(current.current).toEqual({
-      status: "resolved",
-      value: { callbackUrl: REDIRECT_URL + "?" + failure },
-    });
-  });
+  it.each([
+    "__clerk_status=failed",
+    "__clerk_status=failed&__clerk_error_code=external_account_not_found",
+  ])(
+    "ignores the replaced attempt and passes a matching failure to Clerk (%s)",
+    async (failure) => {
+      const { app, redirect, open } = install(CONNECT_BROWSER_RETURN_URL);
+      const sender = makeSender();
+      const first = await redirect(sender);
+      const replaced = open(sender);
+      const second = await redirect(sender);
+      const current = open(sender);
+      expect(second.search).not.toBe(first.search);
+      app.emit(
+        "open-url",
+        { preventDefault: vi.fn() },
+        REDIRECT_URL + first.search + "&" + failure,
+      );
+      await flush();
+      expect(replaced.current.status).toBe("rejected");
+      expect(current.current.status).toBe("pending");
+      app.emit("second-instance", {}, [REDIRECT_URL, REDIRECT_URL + second.search + "&" + failure]);
+      await flush();
+      expect(current.current).toEqual({
+        status: "resolved",
+        value: { callbackUrl: REDIRECT_URL + "?" + failure },
+      });
+    },
+  );
 
   it("keeps the original deadline after ignoring a callback", async () => {
     const { app, redirect, open } = install(CONNECT_BROWSER_RETURN_URL);
