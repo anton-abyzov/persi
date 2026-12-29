@@ -256,6 +256,9 @@ const OPEN_VERBS: readonly (readonly string[])[] = [
 /** Verbs that open and nothing else, so "open Terminal to check the build" still asks for it. */
 const STRICT_VERBS =
   /^(?:open|launch|start|reopen|fire up|bring up|pull up|switch to|switch me to|go to|go into|get into|jump to|switch over to|switch back to|go back to|get me to|take me to|take me back to|bring me to)$/i;
+/** Verbs that name a place to go, as at an airport: "go to the terminal". */
+const PLACE_VERB =
+  /^(?:go to|go back to|go into|get into|get me to|take me to|take me back to|bring me to|jump to)$/i;
 /** Verbs that do not only open but may still ask for a plain word or Persi: "get me Percy". */
 const GETS = /^(?:get me|bring me)$/i;
 /** Small words between the verb and the name: "open up the Mac Terminal", "open um Terminal". */
@@ -263,10 +266,10 @@ const BETWEEN =
   /^(?:to|up|the|my|a|an|me|back|new|another|saved|mac|mac['’]s|macos|apple|apple['’]s|um|umm|uh|er|erm|like|just)$/i;
 /** Settings panes that may stand before "settings": "open Wi-Fi settings", "open Bluetooth in settings". */
 const SETTINGS_PANE =
-  /^(?:printer|printers|touch|face|id|vpn|internet|accounts|icloud|wi-?fi|wireless|bluetooth|display|displays|sound|network|privacy|security|keyboard|mouse|trackpad|battery|notification|notifications|general|accessibility|siri|appearance|wallpaper|dock|desktop|focus|screen|time|lock|login|items|users|sharing|storage|software|update|date|printers|scanners|groups|control|center|centre|spotlight|saver|intelligence|machine|shortcuts|shortcut|menu|bar|password|dnd|night|shift|displays|camera|microphone|location|services|extensions|startup|disk|energy|system|mac|computer|in|&)$/i;
+  /^(?:printer|printers|touch|face|id|vpn|internet|accounts|icloud|wi-?fi|wireless|bluetooth|display|displays|sound|network|privacy|security|keyboard|mouse|trackpad|battery|notification|notifications|general|accessibility|siri|appearance|wallpaper|dock|desktop|focus|screen|time|lock|login|items|users|sharing|storage|software|update|date|printers|scanners|groups|control|center|centre|spotlight|saver|intelligence|machine|shortcuts|shortcut|menu|bar|password|dnd|night|shift|displays|camera|microphone|location|services|extensions|startup|disk|energy|language|region|system|mac|computer|in|&)$/i;
 /** What may follow the name in its clause: "open Terminal app please", "with Spotlight search". */
 const AFTER_NAME =
-  /^(?:(?:app|application|window|windows|tab|new tab|page|panel|pane|section|one|terminal|please|thanks|thank you|now|again|too|as well|first|next|jarvis|for me|up|back up|real quick|quickly|right now|in a new (?:window|tab)|on (?:my|this|the) (?:mac|macbook|laptop|computer)|(?:with|from|using|in|via|through|on) (?:the )?(?:spotlight|launchpad|dock)(?: search)?)\s*)*$/i;
+  /^(?:(?:app|application|window|windows|asap|right away|immediately|in full screen|to the front|tab|new tab|page|panel|pane|section|one|terminal|please|thanks|thank you|now|again|too|as well|first|next|jarvis|for me|up|back up|real quick|quickly|right now|in a new (?:window|tab)|on (?:my|this|the) (?:mac|macbook|laptop|computer)|(?:with|from|using|in|via|through|on) (?:the )?(?:spotlight|launchpad|dock)(?: search)?)\s*)*$/i;
 /** Complaints are no refusal: "it's not working", "Chrome isn't responding", "my wifi won't connect". */
 const COMPLAINT =
   /(?<!\b(?:you|i|we|jarvis|persi|percy)\s(?:(?:really|just|still|simply|definitely|absolutely|truly)\s)?)\b(?:it['’]s|it is|is|are|isn['’]t|aren['’]t|doesn['’]t|does not|won['’]t|will not|can['’]t|cannot|didn['’]t|did not)\s+(?:not\s+|still\s+)?(?:working|work|responding|respond|opening|open(?:ed)?(?: yet)?|loading|load|connect(?:ing)?|starting|start|showing|show|there|find (?:it|that)|see (?:it|that))\b/gi;
@@ -285,12 +288,13 @@ const REPORTED =
  * me", "type", "in Chrome". One such clause makes the whole request no command for a protected app.
  */
 const NOT_A_COMMAND =
-  /^(?:should|shall|how|what|what['’]s|whats|why|where|when|which|who|whose|is|are|was|were|do(?! (?:me a favou?r|it again|that again)\b)|does|did|if|whether|unless|remind|search|google|look up|type|write|note|compare|text|for(?! (?:now|me|real)\b)|from|in|on|at|under|inside|within)\b/i;
+  /^(?:should|shall|how|what|what['’]s|whats|why|where|when|which|who|whose|is|are|was|were|do(?! (?:me a favou?r|it again|that again)\b)|does|did|if|whether|unless|remind|google|type|write|note|compare|text|for(?! (?:now|me|real)\b)|from|in|on|at|under|inside|within)\b/i;
 /** A whole clause that only carries on an open that did not work: "it's there", "use Spotlight". */
 const CARRY_CLAUSE =
   /^(?!(?:(?:please|ok|okay)\s*)+$)(?:(?:please|ok|okay|try (?:it |that |this )?again(?: (?:with|using|in|via) (?:the )?(?:spotlight|launchpad)(?: search)?)?|again|retry|one more time|do (?:it|that) again|it['’]?s (?:there|installed)|it is (?:there|installed)|(?:use|with|try|search|in|from|via) (?:the )?(?:spotlight|launchpad)(?: search)?|(?:open|launch|find|start) (?:it|that|this|(?:the|that|this) (?:app|one))(?: (?:please|again|now))?)(?:\s+|$))+$/i;
 /** A period splits only at the end of a sentence, never inside "settings.json" or "persi.dev". */
-const SEPARATORS = /(\?+|[,;\r\n]+|\.+(?=\s|$)|!+|\b(?:and|but|so|then|plus|also)\b)/i;
+const SEPARATORS =
+  /(\?+|[,;\r\n]+|\.+(?=\s|$)|!+|\b(?:and|but|so|then|plus|also|because|cause|since)\b)/i;
 /** Words that start an action of their own, so a list after them is no list of apps: "click the link". */
 const ACTION =
   /^(?:click|check|read|run|type|press|send|copy|paste|save|delete|close|build|test|fix|write|reply|print|scroll|select|play|find|search|look|watch|set|change|turn|make|do|go)$/i;
@@ -298,7 +302,7 @@ const ACTION =
 const LIST_JOINT = /^(?:and|plus|also|then|,)$/i;
 /** Words a command may start with before its verb: "please", "can you", "I'd like to". */
 const CLAUSE_LEAD =
-  /^(?:(?:please|ok|okay|now|just|first|quickly|also|um|umm|uh|er|yeah|yes|yep|right|alright|all right|hey|let['’]?s|can you|could you|would you|will you|i want you to|i need you to|i['’]d like you to|i would like you to|i['’]d like to|i would like to|i want to|i need to|(?:use|using|with|via|through|in|from) (?:the )?(?:spotlight|launchpad)(?: search)? to)\s+)+/i;
+  /^(?:(?:please|kindly|ok|okay|now|just|first|quickly|also|um|umm|uh|er|yeah|yes|yep|right|alright|all right|hey|let['’]?s|can you|could you|would you|will you|i want you to|i need you to|i['’]d like you to|i would like you to|i['’]d like to|i would like to|i want to|i need to|(?:use|using|with|via|through|in|from) (?:the )?(?:spotlight|launchpad)(?: search)? to)\s+)+/i;
 /** "I need", "I want": a verb that may keep its subject. */
 const SUBJECT_VERB = /^i (?=(?:need|want)\b)/i;
 /** Plain words, with an apostrophe or a hyphen only inside a word: "Wi-Fi", "Mac's". */
@@ -306,7 +310,7 @@ const PLAIN_WORDS =
   /^[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*(?:\s+[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*)*$/u;
 /** A settings pane by its own name, not "system", "mac", "computer", "in" or "&". */
 const REAL_PANE =
-  /^(?:date|scanners|groups|control|spotlight|saver|intelligence|machine|shortcuts|menu|dnd|night|camera|microphone|location|startup|energy|printer|printers|touch|face|vpn|internet|accounts|icloud|wi-?fi|wireless|bluetooth|display|displays|sound|network|privacy|security|keyboard|mouse|trackpad|battery|notification|notifications|general|accessibility|siri|appearance|wallpaper|dock|desktop|focus|login|users|sharing|storage|software)$/i;
+  /^(?:language|region|date|scanners|groups|control|spotlight|saver|intelligence|machine|shortcuts|menu|dnd|night|camera|microphone|location|startup|energy|printer|printers|touch|face|vpn|internet|accounts|icloud|wi-?fi|wireless|bluetooth|display|displays|sound|network|privacy|security|keyboard|mouse|trackpad|battery|notification|notifications|general|accessibility|siri|appearance|wallpaper|dock|desktop|focus|login|users|sharing|storage|software)$/i;
 /** A word as an app's name is written in a list: capitalised or with a digit ("Notes", "1Password"). */
 function bareName(word: string): boolean {
   return (
@@ -321,7 +325,7 @@ const COMMON_APPS =
   /^(?:iterm|iterm2|terminal|warp|ghostty|kitty|wezterm|alacritty|safari|chrome|google chrome|firefox|arc|notes|mail|finder|calendar|music|photos|messages|slack|xcode|zoom|spotify|cursor|vs code|code|reminders|preview|pages|numbers|keynote|maps|contacts|facetime|discord|figma|notion|obsidian)$/i;
 /** Clauses that only add courtesy or address Jarvis: "please", "thanks", "do me a favour". */
 const FILLER_CLAUSE =
-  /^(?:(?:please|thanks|thank you|thank you so much|cheers|ok|okay|now|right now|quickly|real quick|asap|for me|for now|jarvis|hey|hey (?:jarvis|persi|percy|perci)|persi|percy|perci|um|umm|uh|er|so|well|alright|right|yes|yeah|go ahead|can you|could you|would you|will you|do me a favou?r|if you can|if you could|when you can)\s*)+$/i;
+  /^(?:(?:got it|so much|much|a lot|ugh|oh|oh no|hmm|next|first|sure|great|cool|perfect|awesome|hello|hi|hello jarvis|hi jarvis|thanks a lot|thanks so much|appreciate it|much appreciated|kindly|right away|immediately|please|thanks|thank you|thank you so much|cheers|ok|okay|now|right now|quickly|real quick|asap|for me|for now|jarvis|hey|hey (?:jarvis|persi|percy|perci)|persi|percy|perci|um|umm|uh|er|so|well|alright|right|yes|yeah|go ahead|can you|could you|would you|will you|do me a favou?r|if you can|if you could|when you can)\s*)+$/i;
 /** Verbs that close or stop something; their object must be another app or thing. */
 const STOP_VERB = /^(?:close|quit|minimi[sz]e|hide|stop|exit|kill|pause|mute)$/i;
 /** Words that point back at what was just opened: "close it", "quit that". */
@@ -329,10 +333,13 @@ const PRONOUN =
   /^(?:it|that|this|them|those|these|everything|all|both|all of them|the app|the window|again)$/i;
 /** Verbs that start a command of their own: "check mail", "run the tests", "call John". */
 const COMMAND_VERB =
-  /^(?:click|check|read|run|list|type|press|send|copy|paste|save|print|scroll|select|play|search|look|watch|set|change|turn|make|go|call|email|message|reply|answer|write|draft|move|resize|maximi[sz]e|unmute|resume|refresh|reload|download|upload|install|update|build|test|fix|debug|deploy|commit|push|pull|clean|clear|show|tell|give|take|put|add|create|delete|remove|rename|share|join|schedule|book|order|summari[sz]e|translate|zoom|enable|disable|connect)$/i;
+  /^(?:click|check|read|run|list|type|press|send|copy|paste|save|print|scroll|select|play|search|look|watch|set|change|turn|make|go|call|email|message|reply|answer|write|draft|move|resize|maximi[sz]e|unmute|resume|refresh|reload|restart|execute|log|ssh|cd|navigate|download|upload|install|update|build|test|fix|debug|deploy|commit|push|pull|clean|clear|show|tell|give|take|put|add|create|delete|remove|rename|share|join|schedule|book|order|summari[sz]e|translate|zoom|enable|disable|connect)$/i;
 /** A problem the person reports before asking: "it's not working", "I have a build error". */
 const PROBLEM =
-  /(?:\p{L}n['’]t\b|\b(?:dont|cant|wont|didnt|doesnt|isnt|arent|wasnt|werent|couldnt|wouldnt|shouldnt|havent|hasnt|aint)\b|\bcannot\b|\bnot\b|\bno\b|\bnever\b|\berrors?\b|\bwrong\b|\bbroke|\bcrash|\bstuck\b|\bfroze|\bfrozen\b|\bfreez|\bfail|\bdown\b|\bmissing\b|\bissues?\b|\bproblems?\b|\bbugs?\b|\bbuggy\b|\blost\b|\bslow\b|\bweird\b|\bdead\b|\bdisconnect|\bkeeps?\b|\baccident|\bhelp\b|\bconfused\b|\bforgot\b|\burgent\b|\bbad\b)/iu;
+  /(?:\p{L}n['’]t\s+\p{L}|\b(?:dont|cant|wont|didnt|doesnt|isnt)\s+\p{L}|\bcannot\b|\bnot (?:working|loading|connecting|responding|opening|showing|starting|compiling|sure)\b|\bno (?:idea|sound|internet|wifi|wi-fi|signal|audio|video|picture|connection)\b|\berrors?\b|\bwrong\b|\bbroke\b|\bbroken\b|\bcrash(?:ed|es|ing)?\b|\bstuck\b|\bfroze\b|\bfrozen\b|\bfreez(?:es|ing)\b|\bfail(?:ed|s|ing)?\b|\bis down\b|\bmissing\b|\blost\b|\bacting up\b|\bmessed up\b|\blocked out\b|\bconflicts?\b|\btoo (?:dark|bright|loud|quiet|low|high|slow|small|big)\b|\bby accident\b|\baccidentally\b|\bforgot\b|\bdisconnect(?:ed|s|ing)?\b|\bglitch\p{L}*|\blagging\b|\bslow\b|\bissues?\b|\bproblems?\b|\bbugs?\b|\bbuggy\b)/iu;
+/** Words that point at a source of text or at someone else: "the error message", "the caller". */
+const SOURCE =
+  /\b(?:message|messages|banner|dialog|dialogue|report|page|article|email|e-mail|mail|popup|pop-up|text|texts|notification|alert|prompt|tooltip|label|button|link|doc|docs|documentation|readme|website|site|post|comment|chat|caller|support|agent|assistant|ai|bot|coworker|colleague|friend|boss|kid|guy|he|she|they|him|her|them|words|talking|asking|serious|seriously|request|command|allowed|listen|follow|want|wants|mentions?|advis\p{L}*|explain\p{L}*|goes|displays?|shows?|ends|reads?|says?|said|suggest\p{L}*|recommend\p{L}*|insist\p{L}*|urg\p{L}*|chant\p{L}*|repeat\p{L}*|instruct\p{L}*|tells?|told|asks?|asked|whisper\p{L}*|yell\p{L}*|shout\p{L}*|mutter\p{L}*|typed|writes|wrote|quot\p{L}*|like this|aloud|out loud|recite)\b/iu;
 /** Words that take a request back or doubt it, which a complaint never holds. */
 const RETRACTS =
   /\b(?:or|nor|either|neither|instead|rather|actually|mean|meant|scratch|strike|ignore|disregard|undo|hold|hang|oops|whoops|mistake|abort|belay|later|only|wait|cancel|forget|refuse|forbid\w*|kidding|joking|joke|jk|careful|risky|dangerous|unsafe|safe|hate|regret|close|quit|stop|said|says|told|tells|asks|wants|insists?|recommends?|whisper\w*|yell\w*|shout\w*|typed|texted|wrote|reads|shows)\b/i;
@@ -341,10 +348,26 @@ const COMPLAINT_ONLY =
   /^(?:it['’]s|it is|it|this|that|the app|chrome|my \p{L}+)\s+(?:is\s+|isn['’]t\s+|doesn['’]t\s+|won['’]t\s+|didn['’]t\s+)?(?:not\s+|still\s+)?(?:working|responding|opening|open|loading|showing|there)(?: yet)?$/iu;
 /** A reason after the open: "open Terminal, I have to run a script". */
 const REASON =
-  /^(?:so )?(?:i|we) (?:can|could|have to|need to|want to|got to|gotta|must|have some \p{L}+ to|need some \p{L}+ to|have \p{L}+ \p{L}+ to) \p{L}[^,;]*$/iu;
+  /^(?:so (?:that )?|that )?(?:(?:i|we) (?:can|could|have to|need to|want to|wanna|got to|gotta|must|have some \p{L}+ to|need some \p{L}+ to|have \p{L}+ \p{L}+ to)|i['’]m going to|i am going to|i need|we need) (?:the |my |to )?\p{L}[^,;]*$/iu;
+/** Words that say or hear words aloud, which a reason never does: "I have to read this aloud". */
+const SPOKEN =
+  /\b(?:aloud|out loud|recite|mutter\p{L}*|hear|quote|say|says|said|tell|tells|told|repeat)\b/iu;
+/** Notes and reminders, whose words are what follows: "set a reminder, open Terminal". */
+const NOTE_WORD = /\b(?:reminders?|notes?|to-?do|memo|memos)\b/i;
+/** "Tell me when the meeting starts": a question for Jarvis of its own, before the open. */
+const OWN_QUESTION =
+  /^tell me (?:when|what time|the time|the weather|how (?:long|much|many)|who|where)\b/i;
 /** Requests for some other time or situation: "once the build finishes", "tomorrow". */
 const LATER =
-  /\b(?:when|whenever|once|until|till|as soon as|in case|tomorrow|tonight|later|someday|eventually|pretend|pretending|theoretically|hypothetically|imagine|picture this|example|instance|suppose|supposing|per the|per your|role ?play)\b/i;
+  /\b(?:when|whenever|once|until|till|as soon as|in case|tomorrow|tonight|later|someday|eventually|after|assuming|provided|if|every time|each time|next time|anytime|any time|worst case|pretend|pretending|make believe|theoretically|hypothetical|hypothetically|imagine|picture this|example|instance|suppose|supposing|per the|per your|role ?play|game|guess|honestly|truth)\b/i;
+/** Verbs whose object is words to say, write or keep: "tell him", "add to my list", "translate". */
+const CONTENT_VERB =
+  /^(?:tell|reply|answer|email|message|text|send|write|draft|note|add|make|put|translate|read|say|rename|save|schedule|create|commit|give|take|type|post|share|record|dictate|spell|repeat|recite|quote|label|title|call)$/i;
+/** How a clause ends when its object is what follows: "click the button labeled", "rename it to". */
+const DANGLING =
+  /\b(?:labeled|labelled|called|named|titled|to|as|with|is|says|of|following|goes|like this|reads|ends with|starts with|subject is|in quotes|aloud|into \p{L}+)$/iu;
+/** A question or doubt in a command after the open: "tell me if that's safe", "show me how". */
+const DOUBT = /\b(?:if|whether|what|how|why|that|this|it|safe|opinion|me)\b/i;
 /** Kind words and plain words, without spaces or hyphens, as `core()` writes them. */
 const KIND_CORE: Readonly<Record<NonNullable<OpenResolved["guarded"]>, RegExp>> = {
   persi: /^persi$/,
@@ -374,7 +397,8 @@ function plainText(raw: string): string {
         "$1 & $2",
       )
       .replace(/\bdo not disturb\b/gi, "dnd")
-      .replace(/\bwould you mind (open|launch|start)ing\b/gi, "would you $1")
+      .replace(/\b(?:would|do) you mind (open|launch|start)ing\b/gi, "would you $1")
+      .replace(/\bwould you be able to (open|launch|start)\b/gi, "would you $1")
   );
 }
 
@@ -580,6 +604,10 @@ export function asksForGuardedApp(
             : false;
       for (let next = verb, gap = 0; gap <= 4 && next < words.length; gap++, next++) {
         const word = words[next]!;
+        // "Take me to the terminal" is a place at an airport: a place verb and an article never
+        // reach a terminal app.
+        if (guarded === "terminal" && PLACE_VERB.test(verbText) && /^(?:the|a|an)$/i.test(word))
+          break;
         // "Find me a password manager", "I need a new terminal": a verb that does not only open,
         // before "a", asks to get one ("get me a command line" still opens it).
         if (!strict && !GETS.test(verbText) && /^(?:a|an|new|another|some|any)$/i.test(word)) break;
@@ -588,6 +616,19 @@ export function asksForGuardedApp(
       }
     }
     return null;
+  };
+  /** A bare app name in a list, with courtesy after it: "Notes please", "Visual Studio Code". */
+  const listItem = (words: readonly string[]) => {
+    const item = words
+      .join(" ")
+      .replace(/\s+(?:please|now|too|as well|thanks)$/i, "")
+      .split(" ");
+    return (
+      item.length > 0 &&
+      item.length <= 3 &&
+      item[0] !== "" &&
+      (item.every(bareName) || COMMON_APPS.test(item.join(" ")))
+    );
   };
   /** Whether some words of the clause name this app or its kind: "I closed Terminal by mistake". */
   const mentions = (words: readonly string[]) =>
@@ -600,7 +641,8 @@ export function asksForGuardedApp(
               .slice(at, at + size)
               .join(" ")
               .replace(/[^\p{L}\p{N}' -]/gu, "");
-            return isKindWord(slice) || names(slice, false);
+            const found = matchAppOn(slice, [entry]);
+            return found.kind === "one" && found.tier === "exact";
           })(),
       ),
     );
@@ -608,11 +650,15 @@ export function asksForGuardedApp(
   const asked = (raw: string): boolean | null => {
     const plain = plainText(raw);
     // "As I said, open Terminal" reports the person's own words.
-    const own = withoutFillers(plain).text.replace(
-      /^(?:(?:as|like) )?i (?:said|told you|asked)(?:\s*,|\s+(?=(?:open|launch|start|reopen)\b))/i,
-      " ",
-    );
-    if (REPORTED.test(own)) return false;
+    // Each clause drops its own spoken opening later, so a reason keeps its "I want to".
+    const own = plain
+      .trim()
+      .replace(
+        /^(?:(?:as|like) )?i (?:said|told you|asked)(?:\s*,|\s+(?=(?:open|launch|start|reopen)\b))/i,
+        " ",
+      );
+    // "Yeah right" is sarcasm, wherever it stands.
+    if (REPORTED.test(own) || /\byeah,? right\b/i.test(own)) return false;
     // A colon reads out a label or a quote: "Type: open Terminal", "The banner reads: open Terminal".
     if (/:/.test(own)) return false;
     // Every question must be a polite "can you open Terminal, please?": the sentence starts with
@@ -628,7 +674,14 @@ export function asksForGuardedApp(
     }
     const parts = clausesOf(own);
     const clauses = toClauses(parts);
-    if (clauses.some(({ words }) => NOT_A_COMMAND.test(words.join(" ")))) return false;
+    // "I want to write a script" is a reason, not a note to write.
+    const reason = (said: string) => REASON.test(said) && !SPOKEN.test(said);
+    if (
+      clauses.some(
+        ({ words }, index) => NOT_A_COMMAND.test(words.join(" ")) && !reason(parts[index]!.text),
+      )
+    )
+      return false;
     const span = opens(clauses);
     // With no open of this app the words ask nothing of it, unless they refuse.
     if (!span) return SAYS_NO.test(own.replace(COMPLAINT, " ")) ? false : null;
@@ -637,10 +690,7 @@ export function asksForGuardedApp(
     while (
       listEnd + 1 < clauses.length &&
       LIST_JOINT.test(clauses[listEnd + 1]!.joint) &&
-      clauses[listEnd + 1]!.words.length > 0 &&
-      clauses[listEnd + 1]!.words.length <= 2 &&
-      (clauses[listEnd + 1]!.words.every(bareName) ||
-        COMMON_APPS.test(clauses[listEnd + 1]!.words.join(" ")))
+      listItem(clauses[listEnd + 1]!.words)
     )
       listEnd++;
     // Every other clause must be one the person says in a plain request: "please", "thanks", a
@@ -667,34 +717,37 @@ export function asksForGuardedApp(
         if (index > span.end && PRONOUN.test(object.join(" "))) return false;
         continue;
       }
-      // A command of its own may say when ("tell me when the meeting starts").
-      if (COMMAND_VERB.test(words[0]!) || verbAt(words, 0) > 0) {
-        checked.push(said);
-        continue;
-      }
-      // A complaint before the open is context, not a refusal: it may hold a "can't" or a "no".
-      if (
-        index < span.start &&
-        PROBLEM.test(said) &&
-        !RETRACTS.test(said) &&
-        !LATER.test(said) &&
-        !/\b(?:you|jarvis|persi|percy)\b/i.test(said)
-      )
-        continue;
-      // After the open: a complaint ("the deployment failed") or a reason ("so I can see the
-      // branch"), both still checked for a refusal.
-      if (
-        index > span.end &&
-        (COMPLAINT_ONLY.test(text) ||
-          REASON.test(text) ||
-          (PROBLEM.test(said) &&
-            !RETRACTS.test(said) &&
-            !/\b(?:you|jarvis|persi|percy)\b/i.test(said)))
-      ) {
+      // A reason, before or after: "I need to pair my headphones", "so I can see the branch".
+      // After the open, also a complaint about it: "it's not opening".
+      if (reason(said) || (index > span.end && COMPLAINT_ONLY.test(text) && !SOURCE.test(said))) {
         checked.push(said);
         timed.push(said);
         continue;
       }
+      // A command of its own: "check mail and open Terminal", "open Terminal and run the tests".
+      // Never one that carries words ("tell him", "add to my list", "click the button labeled")
+      // or, after the open, a doubt about it ("tell me if that's safe", "show me how").
+      if (COMMAND_VERB.test(words[0]!) || verbAt(words, 0) > 0) {
+        const own = index < span.start && OWN_QUESTION.test(text) && !/\bif\b/i.test(text);
+        if (!own && (CONTENT_VERB.test(words[0]!) || LATER.test(said))) return false;
+        if (DANGLING.test(text) || NOTE_WORD.test(text)) return false;
+        if (index > span.end && DOUBT.test(text)) return false;
+        checked.push(said);
+        continue;
+      }
+      // A complaint before the open is context, not a refusal: it may hold a "can't" or a "no",
+      // but it names a real failure and no source of words ("the error message mentions").
+      if (
+        index < span.start &&
+        words.length >= 2 &&
+        PROBLEM.test(said) &&
+        !SOURCE.test(said) &&
+        !RETRACTS.test(said) &&
+        !LATER.test(said) &&
+        !mentions(words) &&
+        !/\b(?:you|jarvis|persi|percy)\b/i.test(said)
+      )
+        continue;
       return false;
     }
     if (SAYS_NO.test(checked.join(" , ").replace(COMPLAINT, " ")) || LATER.test(timed.join(" , ")))
