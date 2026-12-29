@@ -152,3 +152,22 @@ it("opens the file in the panel only after the overlay is out of the way", async
   await act(async () => item!.props.onClick());
   expect(calls).toEqual(["step out", "open file", "close"]);
 });
+
+it("previews an incoming reply above unsaved video work without claiming the overlay", async () => {
+  vi.stubGlobal("document", {
+    activeElement: null,
+    querySelector: (selector: string) =>
+      selector === "[data-viewer-overlay-content] [data-unsaved-video]" ? {} : null,
+  });
+  const reply = {
+    index: 0,
+    images: [{ name: "new-cut.webm", src: "https://host.test/new.webm", type: "video" as const }],
+  };
+  await act(async () => {
+    renderer = create(
+      <ExpandedImageDialog preview={reply} onClose={vi.fn()} threadRef={threadRef} />,
+    );
+  });
+  expect(overlay.last).toBeNull();
+  expect(renderer!.root.findByType("video").props.src).toBe(reply.images[0]!.src);
+});
