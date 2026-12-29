@@ -1064,8 +1064,17 @@ describe("the worktree sweep", () => {
                 f.path.join(folder, "packages", "app", "node_modules", "pkg", "index.js"),
                 "module.exports = 2;\n",
               );
+              // Installed long before the test clock's three days.
+              yield* f.setFilesChangedAt(f.path.join(folder, "node_modules"));
+              yield* f.setFilesChangedAt(f.path.join(folder, "packages", "app", "node_modules"));
               yield* f.fs.writeFileString(f.path.join(folder, ".env"), "SECRET=keep\n");
               yield* f.fs.writeFileString(f.path.join(folder, "notes.txt"), "untracked\n");
+              // Last edited long before the test clock's three days.
+              yield* f.fs.utimes(
+                f.path.join(folder, "notes.txt"),
+                (NOW_MS - 30 * DAY_MS) / 1000,
+                (NOW_MS - 30 * DAY_MS) / 1000,
+              );
             });
 
           // Kept resolved chat quiet >= 72h (unpushed commit + .env + untracked): dependencies prune.
@@ -1159,12 +1168,49 @@ describe("the worktree sweep", () => {
             shell: { latestRunCompletedAt: at(-72 * HOUR_MS) },
           });
 
+          // A file edited two days ago restarts the three days, chat or no chat.
+          const editedChat = yield* f.addWorktree("dep-prune-edited");
+          yield* f.commit(editedChat, "local.txt");
+          yield* seedDeps(editedChat);
+          yield* f.fs.utimes(
+            f.path.join(editedChat, "notes.txt"),
+            (NOW_MS - 2 * DAY_MS) / 1000,
+            (NOW_MS - 2 * DAY_MS) / 1000,
+          );
+          yield* f.addChat({
+            id: "dep-prune-edited",
+            folder: editedChat,
+            branch: "dep-prune-edited",
+            state: "settled",
+            shell: { latestRunCompletedAt: at(-73 * HOUR_MS) },
+          });
+
+          // So does a commit, a checkout or a staged file: HEAD and the index moved.
+          const committedChat = yield* f.addWorktree("dep-prune-committed");
+          yield* f.commit(committedChat, "local.txt");
+          yield* seedDeps(committedChat);
+          yield* f.setGitActivity(committedChat, NOW_MS - 2 * DAY_MS);
+          yield* f.addChat({
+            id: "dep-prune-committed",
+            folder: committedChat,
+            branch: "dep-prune-committed",
+            state: "settled",
+            shell: { latestRunCompletedAt: at(-73 * HOUR_MS) },
+          });
+
           // Plan mode is strictly read-only; it says what apply would prune.
           const planned = yield* f.sweep("plan");
           expect(yield* f.fs.exists(f.path.join(oldKept, "node_modules"))).toBe(true);
           expect(f.itemOf(planned.items, oldKept)?.dependencyBytes).toBeGreaterThan(0);
           expect(f.itemOf(planned.items, openChat)?.dependencyBytes).toBeGreaterThan(0);
-          for (const none of [recentKept, busyChat, terminalChat, offProject])
+          for (const none of [
+            recentKept,
+            busyChat,
+            terminalChat,
+            offProject,
+            editedChat,
+            committedChat,
+          ])
             expect(f.itemOf(planned.items, none)?.dependencyBytes).toBeUndefined();
 
           const applied = yield* f.sweep("apply");
@@ -1203,7 +1249,14 @@ describe("the worktree sweep", () => {
             );
           }
           // All others kept their node_modules untouched.
-          for (const untouched of [recentKept, busyChat, terminalChat, offProject]) {
+          for (const untouched of [
+            recentKept,
+            busyChat,
+            terminalChat,
+            offProject,
+            editedChat,
+            committedChat,
+          ]) {
             expect(yield* f.fs.exists(f.path.join(untouched, "node_modules"))).toBe(true);
             expect(
               yield* f.fs.exists(f.path.join(untouched, "packages", "app", "node_modules")),

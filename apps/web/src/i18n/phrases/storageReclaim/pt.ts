@@ -26,4 +26,11 @@ export const storageReclaimPt: PhraseCatalog = {
   "Unsaved Git work": "Trabalho no Git não salvo",
   "What each kind of data holds and what can go now. Each button removes only what is safe at the moment you press it.":
     "O que cada tipo de dado ocupa e o que pode sair agora. Cada botão remove só o que é seguro no momento em que você o pressiona.",
+  "Leftover worktree folders": "Pastas de worktrees restantes",
+  "Unreal Engine build caches": "Caches de build do Unreal Engine",
+  "A chat still records it": "Um chat ainda a registra",
+  "No Git worktree left": "Nenhuma worktree do Git restante",
+  "Unreal Engine rebuilds it; a rebuild can take hours":
+    "O Unreal Engine a recria; isso pode levar horas",
+  "Nothing to decide on right now.": "Nada para decidir agora.",
 };

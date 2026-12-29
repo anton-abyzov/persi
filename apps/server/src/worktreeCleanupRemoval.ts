@@ -20,6 +20,7 @@ import * as Random from "effect/Random";
 import type * as GitManager from "./git/GitManager.ts";
 import { checkWorktreeRegistration } from "./git/worktreeRegistration.ts";
 import { dependencyInstallPaths } from "./orphanWorktrees.ts";
+import { idleGeneratedKind, pruneStagedGeneratedFolders } from "./stagedGeneratedPrune.ts";
 import { keepWorktreeOwnerRecord } from "./worktreeOriginRecord.ts";
 import type * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import {
@@ -1050,9 +1051,11 @@ export function makeRemoval(deps: {
     return { stopped: null, member: "", gone, failure: null };
   });
 
-  const listMemberDependencyInstalls = Effect.fn(
-    "WorktreeCleanupSweep.listMemberDependencyInstalls",
-  )(
+  /**
+   * What an idle prune may take from one member: its gitignored `node_modules`
+   * folders and the generated output on the idle list (stagedGeneratedPrune.ts).
+   */
+  const listMemberRebuildable = Effect.fn("WorktreeCleanupSweep.listMemberRebuildable")(
     function* (state: MemberState) {
       const listed = yield* git.execute({
         operation: "WorktreeCleanupSweep.listIgnoredForDepPrune",
@@ -1070,18 +1073,28 @@ export function makeRemoval(deps: {
           state.inside,
         ),
       );
-      return dependencyInstallPaths(outside.join("\0"));
+      return {
+        installs: dependencyInstallPaths(outside.join("\0")),
+        generated: outside.flatMap((entry) => {
+          const media = idleGeneratedKind(entry);
+          return media === null ? [] : [{ relative: entry.replace(/\/$/, ""), media }];
+        }),
+      };
     },
     Effect.orElseSucceed(() => null),
   );
 
-  /** Fast check before acquiring the workspace lease: any gitignored `node_modules` candidate. */
+  /**
+   * Fast check before acquiring the workspace lease: any gitignored
+   * `node_modules` candidate, or with `generated` any generated output.
+   */
   const hasPrunableDependencies = Effect.fn("WorktreeCleanupSweep.hasPrunableDependencies")(
-    function* (assessment: Assessment) {
+    function* (assessment: Assessment, generated = false) {
       for (const state of assessment.members) {
         if (!(yield* memberRegistrationVerified(assessment, state))) continue;
-        const installs = yield* listMemberDependencyInstalls(state);
-        if (installs !== null && installs.length > 0) return true;
+        const listed = yield* listMemberRebuildable(state);
+        if (listed === null) continue;
+        if (listed.installs.length > 0 || (generated && listed.generated.length > 0)) return true;
       }
       return false;
     },
@@ -1093,13 +1106,17 @@ export function makeRemoval(deps: {
    * absolute paths, for the plan's size; null when any member's could not be listed.
    */
   const dependencyInstallFolders = Effect.fn("WorktreeCleanupSweep.dependencyInstallFolders")(
-    function* (assessment: Assessment) {
+    function* (assessment: Assessment, generated = false) {
       const folders: Array<string> = [];
       for (const state of assessment.members) {
         if (!(yield* memberRegistrationVerified(assessment, state))) continue;
-        const installs = yield* listMemberDependencyInstalls(state);
-        if (installs === null) return null;
-        for (const install of installs) folders.push(path.join(state.path, ...install.split("/")));
+        const listed = yield* listMemberRebuildable(state);
+        if (listed === null) return null;
+        for (const relative of [
+          ...listed.installs,
+          ...(generated ? listed.generated.map((folder) => folder.relative) : []),
+        ])
+          folders.push(path.join(state.path, ...relative.split("/")));
       }
       return folders;
     },
@@ -1108,13 +1125,20 @@ export function makeRemoval(deps: {
 
   /**
    * Prunes strictly gitignored, non-symlink, nested-repo-free and secret-free
-   * `node_modules` directories inside a kept finished chat worktree, leaving
-   * the worktree registration and every other file untouched.
+   * `node_modules` directories inside a kept chat worktree and, with
+   * `generated`, the generated output on the idle list, leaving the worktree
+   * registration and every other file untouched.
    */
   const pruneIdleDependencies = Effect.fn("WorktreeCleanupSweep.pruneIdleDependencies")(function* (
     assessment: Assessment,
     stillFree: Effect.Effect<boolean>,
     onSkip?: (why: string) => void,
+    /**
+     * Also remove generated output on the idle list, each folder on its own,
+     * while this reads true. It is read again before each removal, so a
+     * switch turned off on the way stops the rest.
+     */
+    generated: Effect.Effect<boolean> | false = false,
   ) {
     const depth = (state: MemberState) =>
       state.member.relativePath === "" ? 0 : state.member.relativePath.split(path.sep).length;
@@ -1130,21 +1154,38 @@ export function makeRemoval(deps: {
       }
       const realMember = yield* realOrNull(state.path);
       if (realMember === null) continue;
-      const installs = yield* listMemberDependencyInstalls(state);
-      if (installs === null || installs.length === 0) continue;
-      pruned += yield* pruneStagedDependencyInstalls({
-        realMember,
-        installs,
-        fs,
-        path,
-        platform: deps.platform,
-        inside,
-        stillSafe: Effect.gen(function* () {
-          if (!(yield* stillFree)) return false;
-          return yield* memberRegistrationVerified(assessment, state);
-        }),
-        ...(onSkip === undefined ? {} : { onSkip }),
+      const listed = yield* listMemberRebuildable(state);
+      if (listed === null) continue;
+      const stillSafe = Effect.gen(function* () {
+        if (!(yield* stillFree)) return false;
+        return yield* memberRegistrationVerified(assessment, state);
       });
+      if (listed.installs.length > 0)
+        pruned += yield* pruneStagedDependencyInstalls({
+          realMember,
+          installs: listed.installs,
+          fs,
+          path,
+          platform: deps.platform,
+          inside,
+          stillSafe,
+          ...(onSkip === undefined ? {} : { onSkip }),
+        });
+      const generatedOn = generated;
+      if (generatedOn !== false && listed.generated.length > 0)
+        pruned += (yield* pruneStagedGeneratedFolders({
+          realMember,
+          folders: listed.generated,
+          fs,
+          platform: deps.platform,
+          stillSafe: Effect.gen(function* () {
+            if (!(yield* generatedOn)) return false;
+            return yield* stillSafe;
+          }),
+          ...(onSkip === undefined
+            ? {}
+            : { onSkip: (relative: string, why: string) => onSkip(`${relative}: ${why}`) }),
+        })).length;
     }
     return pruned;
   });

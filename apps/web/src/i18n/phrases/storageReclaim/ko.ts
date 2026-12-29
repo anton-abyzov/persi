@@ -27,4 +27,11 @@ export const storageReclaimKo: PhraseCatalog = {
   "Unsaved Git work": "저장되지 않은 Git 작업",
   "What each kind of data holds and what can go now. Each button removes only what is safe at the moment you press it.":
     "데이터 종류별로 차지하는 공간과 지금 지울 수 있는 양입니다. 각 버튼은 누르는 순간 안전한 것만 지웁니다.",
+  "Leftover worktree folders": "남은 워크트리 폴더",
+  "Unreal Engine build caches": "Unreal Engine 빌드 캐시",
+  "A chat still records it": "채팅이 아직 기록하고 있습니다",
+  "No Git worktree left": "남은 Git 워크트리 없음",
+  "Unreal Engine rebuilds it; a rebuild can take hours":
+    "Unreal Engine이 다시 만듭니다. 몇 시간이 걸릴 수 있습니다",
+  "Nothing to decide on right now.": "지금은 결정할 항목이 없습니다.",
 };

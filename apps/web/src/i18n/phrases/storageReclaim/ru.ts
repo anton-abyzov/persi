@@ -27,4 +27,11 @@ export const storageReclaimRu: PhraseCatalog = {
   "Unsaved Git work": "Несохранённая работа в Git",
   "What each kind of data holds and what can go now. Each button removes only what is safe at the moment you press it.":
     "Сколько занимает каждый вид данных и что можно удалить сейчас. Каждая кнопка удаляет только то, что безопасно в момент нажатия.",
+  "Leftover worktree folders": "Оставшиеся папки рабочих копий",
+  "Unreal Engine build caches": "Кэши сборки Unreal Engine",
+  "A chat still records it": "Чат всё ещё ссылается на неё",
+  "No Git worktree left": "Рабочей копии Git не осталось",
+  "Unreal Engine rebuilds it; a rebuild can take hours":
+    "Unreal Engine создаст её заново; это может занять часы",
+  "Nothing to decide on right now.": "Сейчас решать нечего.",
 };

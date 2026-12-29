@@ -8,8 +8,12 @@
  * chat worktrees through the sweep with removals only, dependency installs
  * through it with prunes only, database copies through the backup pruner, and
  * one offered scratch folder by the path the offers file lists, after the
- * automatic pass's guards run again. Every check and removal runs on the
- * storage cleanup's single worker, so it never overlaps a sweep or a plan.
+ * automatic pass's guards run again. Leftover worktree folders and Unreal
+ * Engine build caches (increment 2102) are only ever offered: one goes when a
+ * person names it, after reclaimLeftoverOffers.ts checks it again, and each
+ * such removal is recorded for the freed-space total. Every check and removal
+ * runs on the storage cleanup's single worker, so it never overlaps a sweep or
+ * a plan.
  *
  * @module storageReclaim
  */
@@ -20,6 +24,8 @@ import type {
   StorageReclaim,
   StorageReclaimCategory,
   StorageReclaimCategoryKey,
+  StorageReclaimOfferCategory,
+  StorageReclaimOfferCategoryKey,
   StorageReclaimRunInput,
   StorageReclaimRunResult,
 } from "@specweave-studio/contracts";
@@ -32,6 +38,12 @@ import type * as Scope from "effect/Scope";
 
 import type { BackupPruneResult, BackupRetention } from "./homeUsage/backupRetention.ts";
 import type { RemoveOfferedResult, ScratchOffersRead } from "./homeUsage/scratchOffers.ts";
+import type {
+  ReclaimOfferKind,
+  ReclaimOffersRead,
+  ReclaimRemoveResult,
+} from "./reclaimLeftoverOffers.ts";
+import type { CleanupRemoval } from "./storageCleanupState.ts";
 import type { WorktreeSweepOptions, WorktreeSweepResult } from "./worktreeCleanupSweep.ts";
 
 /** `E1` to `E3`: what reading settings, a worktree pass and an offered removal may fail with. */
@@ -60,7 +72,26 @@ export interface StorageReclaimDeps<E1, E2, E3> {
     readonly scratchOffers: Effect.Effect<ScratchOffersRead>;
     readonly removeOffered: (path: string) => Effect.Effect<RemoveOfferedResult, E3>;
   };
+  /** Leftover worktree folders and Unreal caches (reclaimLeftoverOffers.ts); absent lists none. */
+  readonly reclaimOffers?: {
+    readonly read: Effect.Effect<ReclaimOffersRead>;
+    readonly removeOffered: (
+      kind: ReclaimOfferKind,
+      path: string,
+    ) => Effect.Effect<ReclaimRemoveResult>;
+  };
+  /** Records what a run removed in the freed-space total. Never fails. */
+  readonly recordRemovals?: (
+    removals: ReadonlyArray<CleanupRemoval>,
+    now: number,
+  ) => Effect.Effect<void>;
 }
+
+/** The offer kind each offer category holds. */
+const OFFER_KINDS: Readonly<Record<StorageReclaimOfferCategoryKey, ReclaimOfferKind>> = {
+  "leftover-worktrees": "leftover-worktree",
+  "build-caches": "build-cache",
+};
 
 const OTHER_INSTANCE =
   "Another copy of the app keeps its chats in this folder, so no worktree is checked or removed here.";
@@ -74,6 +105,9 @@ const SCRATCH_UNCHECKED = "No scratch check has finished yet; it runs every six 
 const SCRATCH_OTHER_INSTANCE =
   "Another copy of the app keeps its chats in this folder, so no scratch folder is offered or removed here.";
 const SCRATCH_OFF = "Deleting old scratch folders is off in settings.";
+const OFFERS_UNCHECKED = "No check has finished yet; it runs every six hours.";
+const LEFTOVER_OTHER_INSTANCE =
+  "Another copy of the app keeps its chats in this folder, so no leftover worktree folder is offered or removed here.";
 const CHECK_STOPPED = "The check stopped before it finished; nothing was removed.";
 const RUN_STOPPED = "The run stopped before it finished; check again to see what is left.";
 const RUN_FAILED = "Removing stopped on an error; the server log has the details.";
@@ -103,6 +137,22 @@ const category = (
   available: true,
   ...fields,
 });
+
+const offerCategory = (
+  key: StorageReclaimOfferCategoryKey,
+  fields: Partial<Omit<StorageReclaimOfferCategory, "key">>,
+): StorageReclaimOfferCategory => ({
+  key,
+  heldBytes: null,
+  safeBytes: 0,
+  safeCount: 0,
+  offered: [],
+  note: null,
+  available: true,
+  ...fields,
+});
+
+const folderLabel = (path: string) => path.split(/[\\/]/).findLast((part) => part !== "") ?? path;
 
 const removableWorktrees = (items: ReadonlyArray<StorageCleanupPlanItem>) =>
   items.filter((item) => item.kind === "worktree" && item.action === "remove");
@@ -207,7 +257,7 @@ export const makeStorageReclaim = <E1, E2, E3>(
           // and every old folder of a machine scratch folder, wait for a person.
           offered: read.offers.map((offer) => ({
             path: offer.path,
-            label: offer.path.split(/[\\/]/).findLast((part) => part !== "") ?? offer.path,
+            label: folderLabel(offer.path),
             bytes: offer.bytes,
             reasons: [...offer.reasons],
             detail: offer.detail,
@@ -222,8 +272,42 @@ export const makeStorageReclaim = <E1, E2, E3>(
         ),
       );
 
+    /**
+     * Leftover worktree folders and Unreal caches, as the last pass recorded
+     * them. Leftovers wait while another instance shares the folder: its chats
+     * are not in this database. Null without the offers service.
+     */
+    const offerCategories = Effect.gen(function* () {
+      const offers = deps.reclaimOffers;
+      if (offers === undefined) return null;
+      const read = yield* offers.read;
+      const otherInstance = (yield* deps.anotherInstance) !== null;
+      const unchecked = read.checkedAt === null ? OFFERS_UNCHECKED : null;
+      return (["leftover-worktrees", "build-caches"] as const).map((key) => {
+        const blocked = key === "leftover-worktrees" && otherInstance;
+        return offerCategory(key, {
+          offered: blocked
+            ? []
+            : read.offers
+                .filter((offer) => offer.kind === OFFER_KINDS[key])
+                .map((offer) => ({
+                  path: offer.path,
+                  label: offer.label === "" ? folderLabel(offer.path) : offer.label,
+                  bytes: offer.bytes,
+                  reasons: [...offer.reasons],
+                  detail: offer.detail,
+                })),
+          note: blocked ? LEFTOVER_OTHER_INSTANCE : unchecked,
+        });
+      });
+    });
+
     /** The whole view as it stands; `notes` replace a category's note (a run's outcome). */
-    const collect = (notes: Partial<Record<StorageReclaimCategoryKey, string>> = {}) =>
+    const collect = (
+      notes: Partial<
+        Record<StorageReclaimCategoryKey | StorageReclaimOfferCategoryKey, string>
+      > = {},
+    ) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const usage = yield* deps.homeUsage.lastUsage.pipe(Effect.orElseSucceed(() => null));
@@ -249,9 +333,14 @@ export const makeStorageReclaim = <E1, E2, E3>(
           const note = notes[entry.key];
           return note === undefined ? entry : { ...entry, note };
         });
+        const offered = (yield* offerCategories)?.map((entry) => {
+          const note = notes[entry.key];
+          return note === undefined ? entry : { ...entry, note };
+        });
         return {
           checkedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
           categories,
+          ...(offered === undefined ? {} : { offerCategories: offered }),
         } satisfies StorageReclaim;
       });
 
@@ -259,6 +348,8 @@ export const makeStorageReclaim = <E1, E2, E3>(
       readonly count: number;
       readonly bytes: number;
       readonly note?: string;
+      /** What went, for the freed-space record; only offered folders report it. */
+      readonly removals?: ReadonlyArray<CleanupRemoval>;
     }
     const NOTHING: Removed = { count: 0, bytes: 0 };
 
@@ -338,6 +429,29 @@ export const makeStorageReclaim = <E1, E2, E3>(
             return removed;
           });
         }
+        case "leftover-worktrees":
+        case "build-caches": {
+          // Only ever one named folder: nothing here is removed by a rule.
+          const requested = input.offeredPath;
+          const offers = deps.reclaimOffers;
+          if (requested === undefined || offers === undefined) return Effect.succeed(NOTHING);
+          return offers.removeOffered(OFFER_KINDS[input.category], requested).pipe(
+            Effect.map((result): Removed =>
+              result.removed
+                ? {
+                    count: 1,
+                    bytes: result.bytes,
+                    ...(result.removal === undefined ? {} : { removals: [result.removal] }),
+                  }
+                : {
+                    ...NOTHING,
+                    note: sentence(
+                      `That folder was not removed: ${result.reason ?? "it could not be checked"}`,
+                    ),
+                  },
+            ),
+          );
+        }
       }
     };
 
@@ -356,6 +470,8 @@ export const makeStorageReclaim = <E1, E2, E3>(
           removed.note === undefined ? {} : { [input.category]: removed.note },
         );
         const { count, bytes } = removed;
+        if (removed.removals !== undefined && deps.recordRemovals !== undefined)
+          yield* deps.recordRemovals(removed.removals, yield* Clock.currentTimeMillis);
         yield* Effect.logInfo("storage reclaim ran", {
           category: input.category,
           removedCount: count,

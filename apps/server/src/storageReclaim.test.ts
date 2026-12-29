@@ -24,6 +24,8 @@ import {
   type ScratchOffer,
   writeScratchOffers,
 } from "./homeUsage/scratchOffers.ts";
+import type { ReclaimOffer } from "./reclaimLeftoverOffers.ts";
+import type { CleanupRemoval } from "./storageCleanupState.ts";
 import { makeStorageReclaim } from "./storageReclaim.ts";
 import {
   at,
@@ -94,6 +96,8 @@ const reclaimFixture = (
     yield* f.commit(kept, "local.txt");
     yield* f.fs.makeDirectory(f.path.join(kept, "node_modules", "dep"), { recursive: true });
     yield* f.fs.writeFileString(f.path.join(kept, "node_modules", "dep", "index.js"), "x\n");
+    // The install is old: one made inside the three days keeps the folder.
+    yield* f.setFilesChangedAt(f.path.join(kept, "node_modules"));
     yield* f.addChat({
       id: "reclaim-kept",
       folder: kept,
@@ -358,4 +362,78 @@ it.effect("a dependencies run counts only the folders the sweep says it pruned",
     const result = yield* reclaim.run({ category: "dependencies" });
     expect([result.removedCount, result.removedBytes]).toEqual([0, 0]);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "offered leftovers and Unreal caches are listed by kind, removed one by name and recorded",
+  () =>
+    Effect.gen(function* () {
+      const offer = (kind: ReclaimOffer["kind"], path: string): ReclaimOffer => ({
+        kind,
+        path,
+        label: path.split("/").at(-1)!,
+        root: "/data/worktrees",
+        bytes: 3 * GB,
+        newestMs: 0,
+        reasons: kind === "build-cache" ? ["slow-rebuild"] : ["git-work", "no-worktree"],
+        detail: "Detail.",
+      });
+      const leftover = offer("leftover-worktree", "/data/worktrees/demo/old-chat");
+      const cache = offer("build-cache", "/data/m9/game/Intermediate");
+      const asked: Array<[string, string]> = [];
+      const recorded: Array<ReadonlyArray<CleanupRemoval>> = [];
+      let anotherInstance: string | null = null;
+      const reclaim = yield* makeStorageReclaim({
+        enqueue: (job) => job,
+        settings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        anotherInstance: Effect.sync(() => anotherInstance),
+        worktreeRulesOn: () => false,
+        worktreeSweep: () => Effect.die("not reached"),
+        backups: Option.none(),
+        homeUsage: {
+          lastUsage: Effect.succeed(null),
+          scratchOffers: Effect.succeed({ checkedAt: null, offers: [] }),
+          removeOffered: () => Effect.die("not reached"),
+        },
+        reclaimOffers: {
+          read: Effect.succeed({ checkedAt: USAGE.checkedAt, offers: [leftover, cache] }),
+          removeOffered: (kind, path) =>
+            Effect.sync(() => {
+              asked.push([kind, path]);
+              return {
+                removed: true,
+                bytes: 3 * GB,
+                removal: { rule: "reclaim-build-cache", path, apparentBytes: 3 * GB },
+              };
+            }),
+        },
+        recordRemovals: (removals) => Effect.sync(() => void recorded.push(removals)),
+      });
+      const offered = Object.fromEntries(
+        ((yield* reclaim.get).offerCategories ?? []).map((entry) => [
+          entry.key,
+          entry.offered.map((each) => each.path),
+        ]),
+      );
+      expect(offered).toEqual({
+        "leftover-worktrees": [leftover.path],
+        "build-caches": [cache.path],
+      });
+
+      // Without a named folder nothing is asked for: no rule removes these.
+      expect((yield* reclaim.run({ category: "build-caches" })).removedCount).toBe(0);
+      const result = yield* reclaim.run({ category: "build-caches", offeredPath: cache.path });
+      expect([result.removedCount, result.removedBytes]).toEqual([1, 3 * GB]);
+      expect(asked).toEqual([["build-cache", cache.path]]);
+      expect(recorded).toEqual([
+        [{ rule: "reclaim-build-cache", path: cache.path, apparentBytes: 3 * GB }],
+      ]);
+
+      // Another instance's chats are not in this database: no leftover is offered.
+      anotherInstance = "/other/state.sqlite";
+      const shared = (yield* reclaim.get).offerCategories?.find(
+        (entry) => entry.key === "leftover-worktrees",
+      );
+      expect(shared?.offered).toEqual([]);
+    }).pipe(Effect.scoped),
 );

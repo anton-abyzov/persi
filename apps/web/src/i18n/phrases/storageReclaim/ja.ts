@@ -26,4 +26,11 @@ export const storageReclaimJa: PhraseCatalog = {
   "Unsaved Git work": "保存されていない Git の作業",
   "What each kind of data holds and what can go now. Each button removes only what is safe at the moment you press it.":
     "データの種類ごとの使用量と、今削除できる量です。各ボタンは、押した時点で安全なものだけを削除します。",
+  "Leftover worktree folders": "残ったワークツリーフォルダ",
+  "Unreal Engine build caches": "Unreal Engine のビルドキャッシュ",
+  "A chat still records it": "チャットがまだ記録しています",
+  "No Git worktree left": "Git のワークツリーは残っていません",
+  "Unreal Engine rebuilds it; a rebuild can take hours":
+    "Unreal Engine が再生成します。数時間かかることがあります",
+  "Nothing to decide on right now.": "今は判断が必要なものはありません。",
 };
