@@ -81,8 +81,10 @@ export class PersonalSharePeers extends Context.Service<
      * so a switch change or an undo never runs while a join writes the link.
      */
     readonly changing: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
-    /** The machines each linked member last listed (`PersonalShareStates.vouches`). */
-    readonly vouches?: Effect.Effect<ReadonlyMap<EnvironmentId, ReadonlySet<string>>>;
+    /** The machines each linked member listed, from members heard after `since` (epoch ms). */
+    readonly vouchedSince?: (
+      since: number,
+    ) => Effect.Effect<ReadonlyMap<EnvironmentId, ReadonlySet<string>>>;
   }
 >()("specweave-studio/project/PersonalShare/PersonalSharePeers") {}
 
@@ -186,6 +188,8 @@ const make = Effect.gen(function* () {
   // interleave, and the switch never goes off while a join writes the link (1448 D-12).
   const changes = peers.changing;
   const removals = yield* personalRemovalNotes;
+  /** When this server first tried each waiting removal: what members said before proves nothing. */
+  const firstTried = new Map<EnvironmentId, number>();
 
   const readSettings = settings.getSettings.pipe(
     Effect.mapError((cause) =>
@@ -335,9 +339,22 @@ const make = Effect.gen(function* () {
   const notesFailed = (cause: { readonly message: string }) =>
     refuse("storage_failed", cause.message);
 
-  /** One removed machine out of the confirmed list and the link; its note goes last. */
+  const dropNote = (environmentId: EnvironmentId) =>
+    removals.drop(environmentId).pipe(
+      Effect.mapError(notesFailed),
+      Effect.tap(() => Effect.sync(() => firstTried.delete(environmentId))),
+    );
+
+  /**
+   * One removed machine out of the confirmed list and the link. Its note goes last, and
+   * only once nothing can list the machine here again without the owner: the link
+   * remembers it as removed, every other member has said since that it does not list it,
+   * or Persi is off here, so that turning it on is the owner's newer word.
+   */
   const forgetOne = (environmentId: EnvironmentId) =>
     Effect.gen(function* () {
+      const since = firstTried.get(environmentId) ?? (yield* Clock.currentTimeMillis);
+      firstTried.set(environmentId, since);
       const shared = (yield* readSettings).personalAssistantShared;
       yield* store(shared, {
         ...shared,
@@ -345,19 +362,32 @@ const make = Effect.gen(function* () {
       });
       const assistant = yield* readAssistant;
       const members = assistant?.workspaceSettings?.logicalProject?.members ?? [];
-      if (assistant !== undefined && members.length > 1) {
-        const listed = members.some((member) => member.environmentId === environmentId);
-        if (listed)
-          yield* link.leave({ projectId: assistant.id, removeEnvironmentId: environmentId });
-        else {
-          // Another member still lists it, so this seat would list it again: the note stays,
-          // and keeps it out here, until it is on this list to be removed, or on no other.
-          const vouches = yield* peers.vouches ?? Effect.succeed(new Map());
-          if (members.some((member) => vouches.get(member.environmentId)?.has(environmentId)))
+      const listed =
+        members.length > 1 && members.some((member) => member.environmentId === environmentId);
+      if (assistant !== undefined && listed)
+        yield* link.leave({ projectId: assistant.id, removeEnvironmentId: environmentId });
+      if (shared.enabled) {
+        const self = yield* environment.getEnvironmentId;
+        const others = members.filter(
+          (member) => member.environmentId !== self && member.environmentId !== environmentId,
+        );
+        // On no link with others: the one it joins next may list the machine.
+        if (others.length === 0) return;
+        const remembered =
+          listed ||
+          (assistant?.workspaceSettings?.coordinatorBinding?.removedMembers ?? []).some(
+            (entry) => entry.environmentId === environmentId,
+          );
+        if (!remembered) {
+          const said = yield* (
+            peers.vouchedSince?.(since) ??
+              Effect.succeed(new Map<EnvironmentId, ReadonlySet<string>>())
+          );
+          if (others.some((member) => said.get(member.environmentId)?.has(environmentId) !== false))
             return;
         }
       }
-      yield* removals.drop(environmentId).pipe(Effect.mapError(notesFailed));
+      yield* dropNote(environmentId);
     });
 
   /** The waiting removals, each on its own: one that fails never holds back another. */
@@ -380,10 +410,6 @@ const make = Effect.gen(function* () {
         const self = yield* environment.getEnvironmentId;
         const current = yield* readSettings;
         const stored = current.personalAssistantShared;
-        // Confirming a removed machine again is the owner's newer word: its removal ends.
-        if (input.enabled)
-          for (const id of (input.machines ?? []).filter((id) => !stored.machines.includes(id)))
-            yield* removals.drop(id).pipe(Effect.mapError(notesFailed));
         const machines = confirmedMachines(input.machines ?? stored.machines, self);
         if (machines.length > PERSONAL_ASSISTANT_SHARED_MAX_MACHINES)
           return yield* refuse(
@@ -412,6 +438,10 @@ const make = Effect.gen(function* () {
             return yield* refuse("assistant_off", PERSONAL_SHARE_ASSISTANT_OFF_MESSAGE);
           yield* ensureAssistant;
           yield* store(stored, next);
+          // Confirming a removed machine again is the owner's newer word: its removal ends,
+          // but only once that word is stored.
+          for (const id of machines.filter((id) => !stored.machines.includes(id)))
+            yield* dropNote(id);
         } else {
           // Off first, so nothing links this seat again while it leaves.
           yield* store(stored, next);

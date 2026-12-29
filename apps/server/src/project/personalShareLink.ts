@@ -321,7 +321,8 @@ const membersWith = (
  * Whether a seat runs the routines once it is on `identity` (1448 AC-09). A copied
  * `userdata` folder gives two members one project id and the same routines, so only one of
  * them may run them: the seat the owner starts the link from. A copy that joins rests,
- * unless it comes back to a link it left as the runner. Every other seat keeps its setting.
+ * unless it comes back to a link it left as the runner; one that left before that was
+ * recorded runs, as it did until now. Every other seat keeps its setting.
  */
 const runsRoutines = (
   binding: ProjectCoordinatorBinding | undefined,
@@ -344,7 +345,7 @@ const runsRoutines = (
   const left = (binding?.formerLinks ?? []).find(
     (entry) => entry.logicalProjectId === identity.id && listsCopy(entry.members),
   );
-  return left?.routineOwner ?? part.start;
+  return left === undefined ? part.start : (left.routineOwner ?? true);
 };
 
 /** Writes `identity` on a seat in no link with others (join-as-member), last of every step. */
@@ -568,6 +569,8 @@ export const adoptMembers = (
     readonly project: Project;
     readonly peer: PersonalShareContent;
     readonly nowIso: string;
+    /** Machines the owner removed here that the link does not remember as removed yet. */
+    readonly removing: ReadonlySet<string>;
   },
 ) =>
   Effect.gen(function* () {
@@ -576,11 +579,12 @@ export const adoptMembers = (
     const link = input.peer.link;
     if (identity === undefined || link === null || link.id !== identity.id) return false;
     const listed = new Set(identity.members.map((member) => member.environmentId as string));
-    const removed = new Set(
-      (settings.coordinatorBinding?.removedMembers ?? []).map(
+    const removed = new Set([
+      ...input.removing,
+      ...(settings.coordinatorBinding?.removedMembers ?? []).map(
         (entry) => entry.environmentId as string,
       ),
-    );
+    ]);
     const added = dedupe(
       link.members.filter(
         (member) => !listed.has(member.environmentId) && !removed.has(member.environmentId),

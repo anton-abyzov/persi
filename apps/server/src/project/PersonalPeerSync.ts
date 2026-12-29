@@ -291,7 +291,8 @@ export const settingsRetrySlot = (nowMs: number) => Math.floor(nowMs / REFUSED_S
 /**
  * The shared-settings time a write leaves (1448 AC-05). All of the peer's changes take the
  * peer's time. A part of them takes a time just before it, so the peer's stay newer and
- * the refused field is tried again; when this seat's own time is already that one, it stays.
+ * the refused field is tried again; when this seat's own time is already that one, it stays,
+ * and the peer's time only lets the server refuse the write after a newer edit here.
  */
 const stampOf = (project: Project, patch: PersonalSettingsPatch, whole: boolean) => {
   if (whole) return { sharedSettingsStamp: patch.stamp };
@@ -299,7 +300,7 @@ const stampOf = (project: Project, patch: PersonalSettingsPatch, whole: boolean)
   const own = parseSettingsStamp(project.workspaceSettings?.sharedSettingsUpdatedAt);
   return own === null || before > own
     ? { sharedSettingsStamp: DateTime.formatIso(DateTime.makeUnsafe(before)) }
-    : { sharedStampMode: "suppress" as const };
+    : { sharedSettingsStamp: patch.stamp, sharedStampMode: "suppress" as const };
 };
 
 /** The `projects.update` input that writes `fields` of `patch` onto `project`. */

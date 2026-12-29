@@ -61,6 +61,7 @@ import {
   savePersonalContinuationDraft,
   validatePersonalContinuationDraft,
 } from "./personalContinuationDraft.ts";
+import { personalRemovalNotes, removalPending } from "./personalRemovalNotes.ts";
 import { commitCopy, targetId, type CopyStore } from "./personalContinuationCommit.ts";
 import { changed, readSnapshot, type ConversationRecords } from "./personalContinuationSnapshot.ts";
 
@@ -350,6 +351,7 @@ export const layer = Layer.effect(
     const events = yield* EventStoreV2;
     const receipts = yield* CommandReceiptStoreV2;
     const sink = yield* EventSinkV2;
+    const removals = yield* personalRemovalNotes;
     return makeContinuation({
       auth,
       admission,
@@ -380,7 +382,11 @@ export const layer = Layer.effect(
             assistant,
             account: cloudUserIdOf(yield* account),
             ownership: yield* continuationOwnership(grants, auth, peer),
-            enabled: current.aideEnabled && current.personalAssistantShared.enabled,
+            // A machine the owner removed is on no link here, though its removal may wait.
+            enabled:
+              current.aideEnabled &&
+              current.personalAssistantShared.enabled &&
+              !(yield* removalPending(removals, peer)),
           });
         }),
       store: {

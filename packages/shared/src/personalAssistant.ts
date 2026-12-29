@@ -102,12 +102,12 @@ const QUOTED_SECRET_FIELD = new RegExp(
 );
 /** A line, list item or table row that gives a secret's name and then its value. */
 const SECRET_LINE = new RegExp(
-  `^[ \\t]*(?:[-*+>|][ \\t]+)?[*_\`]{0,3}[A-Za-z0-9_-]{0,40}?${SECRET_NAME}[*_\`]{0,3}[ \\t]*[:=|][*_]{0,2}[ \\t]*["'\`]?([^\\s"'\`|#]{12,512})`,
+  `^[ \\t]*(?:[-*+>][ \\t]+|\\|[ \\t]*)?[*_\`]{0,3}[A-Za-z0-9_ -]{0,40}?${SECRET_NAME}[*_\`]{0,3}[ \\t]*[:=|][*_]{0,2}[ \\t]*["'\`]?([^\\s"'\`|]{12,512})`,
   "gim",
 );
 /** The password in a URL such as `postgres://user:password@host`. */
 const URL_PASSWORD =
-  /\b[a-z][a-z0-9+.-]{1,20}:\/\/[A-Za-z0-9._%+~-]{0,64}:([^\s@/]{6,256})@[^\s/]/gi;
+  /\b[a-z][a-z0-9+.-]{1,20}:\/\/[A-Za-z0-9._%+~-]{0,64}:([^\s@/?#]{6,256})@[^\s/]/gi;
 
 /** A link, a path, a date or a template in a secret's place is not the secret. */
 const NOT_A_VALUE = /^(?:[a-z][a-z0-9+.-]*:\/\/|[~.]?\/|\d{4}-\d{2}-\d{2}|[<{$%*[(])/i;

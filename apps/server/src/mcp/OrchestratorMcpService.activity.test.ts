@@ -300,6 +300,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
   ];
   const foreignProjectId = ProjectId.make("project-mcp-orchestrator-foreign");
   let foreignPaused = false;
+  let foreignDeleted = false;
   let sourcePersonal = false;
   let targetPersonal = false;
   let sends = 0;
@@ -403,17 +404,19 @@ it("readThread and sendToThread reach threads in other projects", async () => {
           getProviders: Effect.succeed([]),
         } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
         Layer.mock(ProjectService.ProjectService)({
-          getById: (id) =>
+          getById: (id, options) =>
             Effect.succeed(
-              Option.some({
-                workspaceSettings: {
-                  paused: id === foreignProjectId && foreignPaused,
-                  archived: false,
-                  kind: (id === foreignProjectId ? targetPersonal : sourcePersonal)
-                    ? "personal"
-                    : "code",
-                },
-              } as never),
+              id === foreignProjectId && foreignDeleted && options?.includeDeleted !== true
+                ? Option.none()
+                : Option.some({
+                    workspaceSettings: {
+                      paused: id === foreignProjectId && foreignPaused,
+                      archived: false,
+                      kind: (id === foreignProjectId ? targetPersonal : sourcePersonal)
+                        ? "personal"
+                        : "code",
+                    },
+                  } as never),
             ),
         }),
         Layer.mock(SecretRequests.SecretRequests)({}),
@@ -505,6 +508,13 @@ it("readThread and sendToThread reach threads in other projects", async () => {
       // Persi's routines are as private as its chats (1448 AC-01); Persi itself still reads others.
       expect(routines.tasks).toHaveLength(direction === "incoming" ? 0 : 1);
       expect(routines.tasks[0]?.webhookUrl).toBeUndefined();
+      // A deleted Persi's routines stay as private, and Persi reaches no deleted project.
+      foreignDeleted = true;
+      const ofDeleted = yield* service.listScheduledTasks(makeScope(), {
+        projectId: foreignProjectId,
+      });
+      expect(ofDeleted.tasks).toHaveLength(0);
+      foreignDeleted = false;
       const actions: ReadonlyArray<Effect.Effect<void, OrchestratorMcpFailure>> = [
         service.stopAllThreads(makeScope(), { projectId: foreignProjectId }).pipe(Effect.asVoid),
         service

@@ -548,8 +548,20 @@ describe("personalPeerSyncDeps", () => {
           peerSettings: peerSettings({ title: "Taken", instructions: "Answer in Russian." }),
         });
         assert.strictEqual(updates.length, 1);
-        assert.isUndefined(updates[0]!.sharedSettingsStamp);
         assert.strictEqual(updates[0]!.sharedStampMode, "suppress");
+        const stampAt = (own: string) =>
+          resolveSharedSettingsStamp(
+            project,
+            { ...project.workspaceSettings!, sharedSettingsUpdatedAt: own },
+            updates[0]! as never,
+            "2026-11-23T12:30:00.000Z",
+          );
+        assert.deepStrictEqual(stampAt("2026-11-22T10:59:59.999Z"), {
+          refused: false,
+          stamp: undefined,
+        });
+        // The owner edited here after this copy was read: the peer's older value is refused.
+        assert.deepStrictEqual(stampAt("2026-11-22T11:00:00.000Z"), { refused: true });
       }),
   );
 

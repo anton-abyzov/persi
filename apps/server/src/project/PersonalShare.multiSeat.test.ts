@@ -274,6 +274,50 @@ describe("PersonalShare: a copied userdata folder on two machines", () => {
   );
 });
 
+describe("PersonalShare: a copy that left its link before the runner was recorded", () => {
+  it.effect("runs again as before when it comes back, so the pair never rests both", () =>
+    Effect.gen(function* () {
+      const network: Network = new Map();
+      const desktop = yield* makeShareSeat(network, "desktop", "Desktop");
+      const clone = yield* makeShareSeat(network, "clone", "Clone", { copiedFrom: "desktop" });
+      const tower = yield* makeShareSeat(network, "tower", "Tower");
+      const all = [clone, desktop, tower];
+      pairUp(desktop, clone);
+      pairUp(desktop, tower);
+      pairUp(clone, tower);
+      const others = (seat: ShareSeat) =>
+        all.filter((other) => other !== seat).map((other) => other.environmentId);
+      for (const seat of all) seat.switchOn(others(seat), seat === desktop ? { start: true } : {});
+      yield* serverRounds(all, 6);
+      desktop.switchOff();
+      yield* desktop.unlink;
+      yield* serverRounds(all, 3);
+      // As a version from before the record left it: the former link does not say who ran.
+      const settings = desktop.current().workspaceSettings!;
+      yield* desktop.projects.update({
+        projectId: desktop.projectId,
+        workspaceSettings: {
+          expectedRevision: settings.revision,
+          coordinatorBinding: {
+            ...settings.coordinatorBinding!,
+            formerLinks: settings.coordinatorBinding!.formerLinks!.map(
+              ({ routineOwner: _unrecorded, ...entry }) => entry,
+            ),
+          },
+        },
+      } as never);
+      // It is no longer the seat the owner starts from.
+      desktop.switchOn(others(desktop), { enabledAt: yield* laterThanNow });
+      yield* serverRounds(all, 6);
+      assert.include(desktop.members(), "env-clone");
+      assert.strictEqual(
+        desktop.current().workspaceSettings?.coordinatorBinding?.routineOwner,
+        true,
+      );
+    }),
+  );
+});
+
 describe("PersonalShare: a machine the owner removed (1448 AC-07)", () => {
   const two = Effect.gen(function* () {
     const network: Network = new Map();
@@ -302,6 +346,28 @@ describe("PersonalShare: a machine the owner removed (1448 AC-07)", () => {
         yield* serverRounds(all, 4);
         assert.deepStrictEqual(desktop.members(), ["env-desktop", "env-laptop"]);
       }),
+  );
+
+  it.effect("is not listed again through a third machine while its removal waits", () =>
+    Effect.gen(function* () {
+      const network: Network = new Map();
+      const desktop = yield* makeShareSeat(network, "desktop", "Desktop");
+      const laptop = yield* makeShareSeat(network, "laptop", "Laptop");
+      const tower = yield* makeShareSeat(network, "tower", "Tower");
+      const all = [desktop, laptop, tower];
+      pairUp(desktop, laptop);
+      pairUp(desktop, tower);
+      pairUp(laptop, tower);
+      desktop.switchOn([tower.environmentId], { start: true });
+      tower.switchOn([desktop.environmentId, laptop.environmentId]);
+      desktop.setRemoving([laptop.environmentId]);
+      yield* serverRounds([desktop, tower], 4);
+      assert.deepStrictEqual(desktop.members(), ["env-desktop", "env-tower"]);
+      laptop.switchOn([tower.environmentId]);
+      yield* serverRounds(all, 6);
+      assert.include(tower.members(), "env-laptop");
+      assert.deepStrictEqual(desktop.members(), ["env-desktop", "env-tower"]);
+    }),
   );
 
   it.effect("stays out of a two-machine link until its own switch is turned on again", () =>

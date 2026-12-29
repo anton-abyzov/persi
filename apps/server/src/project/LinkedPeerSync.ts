@@ -113,7 +113,7 @@ import {
   personalPairRoles,
   personalPassHolds,
 } from "./personalPairDrivers.ts";
-import { personalRemovalNotes, reachUnlessRemoved } from "./personalRemovalNotes.ts";
+import * as RemovalNotes from "./personalRemovalNotes.ts";
 import { PersonalShareEngine } from "./PersonalShareEngine.ts";
 import { PersonalShareReconciler } from "./PersonalShareReconciler.ts";
 
@@ -178,6 +178,8 @@ export interface LinkedPeerSyncDeps {
    * is off, this machine's personal seats pair with no one, even when still linked.
    */
   readonly personalSwitchOn?: Effect.Effect<boolean>;
+  /** The machines the owner removed here whose removal is not finished (1448 AC-07). */
+  readonly personalRemoving?: RemovalNotes.PersonalRemovalNotes["pending"];
   readonly memory: Pick<LinkedMemorySync["Service"], "memoryExport" | "memoryMerge">;
   readonly plans: Pick<ProjectPlanService["Service"], "exportLinked" | "mergeLinked">;
   readonly peers: Pick<
@@ -1317,6 +1319,7 @@ export const make = Effect.gen(function* () {
   const hold = yield* ServiceUpdateHold.optional;
   const guard = yield* Effect.serviceOption(CoordinatorReleaseGuard);
   const share = yield* PersonalShareEngine;
+  const removals = yield* RemovalNotes.personalRemovalNotes;
   // Member sync needs the peer route, which ProjectLink itself does not hold.
   yield* link.registerMembersSync({
     refresh: refreshMembersFrom({
@@ -1376,7 +1379,8 @@ export const make = Effect.gen(function* () {
     adoptMembers: link.adoptMembers,
     addPredecessorMembers: link.addPredecessorMembers,
     ...personalPeerSyncDeps(projects, environment, yield* WorkGrants.WorkGrants),
-    personalReach: reachUnlessRemoved(yield* personalRemovalNotes, share.reach),
+    personalReach: RemovalNotes.reachUnlessRemoved(removals, share.reach),
+    personalRemoving: removals.pending,
     personalSwitchOn: share.switchOn,
     memory,
     plans,

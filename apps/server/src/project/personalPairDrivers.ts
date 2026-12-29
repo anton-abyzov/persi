@@ -57,7 +57,7 @@ export const personalPairRoles = (
  * Whether a personal memory pass begun on link `logicalProjectId` may still
  * move this seat's memory (1448 D-12): the owner's switch is still on here,
  * and the seat is still a member of that same link, and so is `peer`, the
- * seat the pass moves memory with. Read again after each outbound page and
+ * seat the pass moves memory with, which the owner has not removed here. Read again after each outbound page and
  * before each send, so memory written after Persi was turned off, after the
  * seat left, or after the peer was removed, never leaves this machine.
  */
@@ -66,6 +66,7 @@ export const personalPassHolds = (
     readonly selfEnvironmentId: EnvironmentId;
     readonly listProjects: Effect.Effect<ReadonlyArray<Project>>;
     readonly personalSwitchOn?: Effect.Effect<boolean> | undefined;
+    readonly personalRemoving?: Effect.Effect<ReadonlySet<EnvironmentId>, unknown> | undefined;
   },
   self: { readonly projectId: ProjectId },
   logicalProjectId: string,
@@ -73,6 +74,11 @@ export const personalPassHolds = (
 ): Effect.Effect<boolean> =>
   Effect.gen(function* () {
     if (deps.personalSwitchOn !== undefined && !(yield* deps.personalSwitchOn)) return false;
+    if (deps.personalRemoving !== undefined && peer !== undefined) {
+      // Unreadable counts as removed.
+      const removing = yield* deps.personalRemoving.pipe(Effect.orElseSucceed(() => null));
+      if (removing === null || removing.has(peer.environmentId)) return false;
+    }
     const project = (yield* deps.listProjects).find((entry) => entry.id === self.projectId);
     const identity = project?.workspaceSettings?.logicalProject;
     return (

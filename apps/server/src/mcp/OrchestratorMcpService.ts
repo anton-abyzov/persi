@@ -2919,7 +2919,7 @@ const make = Effect.gen(function* () {
   const mayReadRoutinesOf = (caller: RoutineReader, projectId: ProjectId) =>
     !caller.remoteCoordinator && (caller.projectId === undefined || caller.projectId === projectId)
       ? Effect.succeed(true)
-      : projects.getById(projectId).pipe(
+      : projects.getById(projectId, { includeDeleted: true }).pipe(
           Effect.map((found) => Option.isNone(found) || !isPersonalAssistantProject(found.value)),
           Effect.orElseSucceed(() => false),
         );

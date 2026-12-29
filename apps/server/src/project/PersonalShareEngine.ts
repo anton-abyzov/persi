@@ -422,6 +422,7 @@ export const makePersonalShareEngine = (deps: PersonalShareEngineDeps) =>
                   project: fresh,
                   peer: peerContent,
                   nowIso: now,
+                  removing: view.removed,
                 }).pipe(Effect.ignore);
                 return yield* record(peer, "joined", undefined, true);
               }
