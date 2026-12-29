@@ -1683,6 +1683,11 @@ describe("a turn on an open Codex session", () => {
     await expect(admit(() => Effect.succeed(false), true)).rejects.toThrow(/effective Codex route/);
   });
 
+  it("stops waiting for an open process that hangs and asks a fresh one", async () => {
+    await expect(admit(() => Effect.never, true)).resolves.toBeUndefined();
+    await expect(admit(() => Effect.never, false)).rejects.toThrow(/effective Codex route/);
+  }, 30_000);
+
   it("asks a fresh process when the open one cannot answer, and never admits on a failure", async () => {
     await expect(admit(cannotAnswer, true)).resolves.toBeUndefined();
     await expect(admit(cannotAnswer, false)).rejects.toThrow(/effective Codex route/);

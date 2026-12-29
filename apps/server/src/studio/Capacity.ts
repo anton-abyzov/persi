@@ -361,6 +361,8 @@ export type NativeRouteRead = (
   cwd: string,
 ) => Effect.Effect<boolean, CodexNativeRouteCheckError>;
 
+const LIVE_ROUTE_READ_TIMEOUT = "10 seconds";
+
 export interface NativeCreditStartOptions {
   readonly allowCredits: true;
   readonly expectedQuotaPoolId: string;
@@ -700,6 +702,11 @@ const make = Effect.gen(function* () {
         liveRoute === undefined
           ? freshRoute
           : Effect.suspend(() => liveRoute(cwd ?? process.cwd())).pipe(
+              // A busy process answers in milliseconds; a hung one must leave the fresh read its time.
+              Effect.timeoutOrElse({
+                duration: LIVE_ROUTE_READ_TIMEOUT,
+                orElse: () => Effect.fail(new CodexNativeRouteCheckError({ reason: "timeout" })),
+              }),
               Effect.catch(() => freshRoute),
             );
       if (
