@@ -12819,7 +12819,7 @@ describe("opening by name and the progress rule (t80)", () => {
   it.each([
     // Newest request first; the first that names the app decides.
     ["Terminal", "com.apple.Terminal", ["open the terminal"], true],
-    ["Terminal", "com.apple.Terminal", ["get me a command line"], true],
+    ["Terminal", "com.apple.Terminal", ["get me a command line"], false],
     ["Terminal", "com.apple.Terminal", ["please don't open the terminal"], false],
     ["Terminal", "com.apple.Terminal", ["never open Terminal", "open Terminal"], false],
     ["Terminal", "com.apple.Terminal", ["it's there, use Spotlight", "open Terminal"], true],
@@ -12842,11 +12842,11 @@ describe("opening by name and the progress rule (t80)", () => {
     ["Terminal", "com.apple.Terminal", ["open it", "read the terminal output"], false],
     ["Terminal", "com.apple.Terminal", ["try again", "open Terminal"], true],
     ["Terminal", "com.apple.Terminal", ["try again", "zoom in", "open Terminal"], false],
-    ["System Settings", "com.apple.systempreferences", ["I need the settings"], true],
+    ["System Settings", "com.apple.systempreferences", ["I need the settings"], false],
     ["System Settings", "com.apple.systempreferences", ["what is on my screen"], false],
     ["Passwords", "com.apple.Passwords", ["reset my password on this site"], false],
     ["1Password", "com.1password.1password", ["bring me 1Password"], true],
-    ["1Password", "com.1password.1password", ["show my password manager"], true],
+    ["1Password", "com.1password.1password", ["show my password manager"], false],
     // 2077 closing reviews and probe rounds. The whole request must be a plain open of the app:
     // an open verb, the name and courtesy. Anything next to it keeps the app shut.
     // The wake name and other vocatives address Jarvis; they never ask for Persi.
