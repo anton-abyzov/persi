@@ -333,4 +333,29 @@ struct PersiSeatReturnTests {
     router.settleAideSeat(in: model)
     #expect(router.openThreadCoordinator(in: model) == .aide(bravo))
   }
+
+  /// With no seat stored at the root (its thread was deleted, or the launch is
+  /// still loading), the seat on screen when the app left the front stays.
+  @Test(arguments: [false, true]) func aChatWithNoStoredSeatStaysInTheBackground(launching: Bool) throws {
+    let seats = [alpha, bravo, zulu]
+    let fleet = try chosen(seats)
+    let router = fleet.router, model = fleet.model
+    router.root = nil
+    if launching { router.pendingRestore = LastOpened(root: .aide(alpha), thread: nil) }
+    model.isLoading = launching
+    #expect(router.landing(in: model) == .aide(alpha))
+
+    router.setAppActive(false, in: model)
+    try publish(fleet, seats: seats, offline: [alpha])
+    model.isLoading = launching
+    #expect(router.landing(in: model) == .aide(alpha))
+    // The launch ends in the background: the restored chat is that seat too.
+    model.isLoading = false
+    #expect(router.applyRestore(in: model))
+    #expect(router.landing(in: model) == .aide(alpha))
+    // In front again: the machine that answers takes over.
+    router.setAppActive(true, in: model)
+    router.settleAideSeat(in: model)
+    #expect(router.root == .aide(bravo))
+  }
 }

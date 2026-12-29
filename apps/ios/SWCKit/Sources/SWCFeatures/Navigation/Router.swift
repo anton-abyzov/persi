@@ -228,6 +228,9 @@ final class AppRouter {
   /// or voice session keeps them open. Observed, so the chat is drawn again
   /// when the app is back in front.
   var isAppActive = true
+  /// Persi's seat on screen when the app left the front. It covers a chat with
+  /// no seat stored at the root yet: at launch, or once its thread is deleted.
+  @ObservationIgnored private var seatOnLeaving: ProjectRef?
   /// Sends on their way out of each chat's composer; see `beginSend`.
   private(set) var sendsInFlight: [ChatTarget: Int] = [:]
   /// How long after a send is through its chat still counts as in use.
@@ -454,23 +457,41 @@ final class AppRouter {
       if let chosen = chosenCoordinator, model.project(ref)?.contains(chosen) == true { return .project(chosen) }
       return target
     case let .aide(ref):
-      return model.project(ref).map { aideChat(of: $0) } ?? target
+      return model.project(ref).map { aideChat(of: $0, in: model) } ?? target
     }
   }
 
   /// Persi's chat for a row: the seat already at the root when it is one of
   /// the row's and still reachable, else the seat the phone talks to.
-  private func aideChat(of row: ProjectSummary) -> ChatTarget {
+  private func aideChat(of row: ProjectSummary, in model: AppModel) -> ChatTarget {
     // A seat viewed from the switcher beside a thread stays beside it.
     if let chosen = chosenCoordinator, row.contains(chosen) { return .aide(shownSeat(chosen, of: row)) }
     if case let .aide(shown)? = root, row.contains(shown) { return .aide(shownSeat(shown, of: row)) }
-    return .aide(row.ref)
+    return keepingSeat(.aide(row.ref), in: model)
   }
 
   /// The seat to draw for a chat on `shown`: that seat itself while the app is
   /// not in front, whatever its machine does (1989).
   private func shownSeat(_ shown: ProjectRef, of row: ProjectSummary) -> ProjectRef {
     isAppActive ? row.aideSeat(showing: shown) : shown
+  }
+
+  /// The app came to the front or left it. Settle the seat after coming back.
+  func setAppActive(_ active: Bool, in model: AppModel) {
+    if active {
+      seatOnLeaving = nil
+    } else if isAppActive, case let .aide(shown)? = landing(in: model) {
+      seatOnLeaving = shown
+    }
+    isAppActive = active
+  }
+
+  /// A Persi chat about to follow the seat the phone talks to. While the app
+  /// is not in front it keeps the seat that was on screen instead.
+  private func keepingSeat(_ target: ChatTarget, in model: AppModel) -> ChatTarget {
+    guard !isAppActive, let seatOnLeaving, case let .aide(ref) = target,
+          model.project(ref)?.contains(seatOnLeaving) == true else { return target }
+    return .aide(seatOnLeaving)
   }
 
   /// Whether Persi's row is the chat at the root, on whichever of its seats.
@@ -487,7 +508,7 @@ final class AppRouter {
     guard let projectRef = model.thread(ref)?.projectRef,
           let project = model.project(projectRef),
           !project.archived else { return nil }
-    if model.isAideSeat(project.ref) { return aideChat(of: project) }
+    if model.isAideSeat(project.ref) { return aideChat(of: project, in: model) }
     if let chosen = chosenCoordinator, project.contains(chosen) { return .project(chosen) }
     if case let .project(chosen)? = root, project.contains(chosen) { return .project(chosen) }
     if let pick = defaultCoordinator(for: project) { return .project(pick) }
@@ -698,9 +719,9 @@ final class AppRouter {
     // until then the screen shows loading, not Persi.
     if let saved = pendingRestore, model.isLoading {
       if case let .thread(ref) = saved.root { return model.thread(ref) != nil ? saved.root : nil }
-      return Self.isValid(saved.root, in: model) ? Self.onTalkSeat(saved.root, in: model) : nil
+      return Self.isValid(saved.root, in: model) ? keepingSeat(Self.onTalkSeat(saved.root, in: model), in: model) : nil
     }
-    return Self.defaultLanding(aide: model.aide, projects: model.projects).map(remembered)
+    return Self.defaultLanding(aide: model.aide, projects: model.projects).map { keepingSeat(remembered($0), in: model) }
   }
 
   /// A linked Persi's open chat stays on the seat it shows while that machine
@@ -989,7 +1010,8 @@ final class AppRouter {
       pendingRestore = nil
       return true
     }
-    if root != Self.onTalkSeat(saved.root, in: model) {
+    let restored = keepingSeat(Self.onTalkSeat(saved.root, in: model), in: model)
+    if root != restored {
       switch Self.restoreState(of: saved.root, in: model) {
       case .waiting:
         return false
@@ -1000,7 +1022,7 @@ final class AppRouter {
         return true
       case .ready:
         isRestoring = true
-        openExact(Self.onTalkSeat(saved.root, in: model))
+        openExact(restored)
         isRestoring = false
       }
     }
