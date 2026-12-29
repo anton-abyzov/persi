@@ -578,6 +578,187 @@ describe("pools", () => {
     expect(offline?.limits.resetCredits?.availableCount).toBe(0);
   });
 
+  describe("reset balances from machines and hubs", () => {
+    const email = "same@example.com";
+    const codex = ProviderDriverKind.make("codex");
+    type Limits = NonNullable<ServerProvider["usageLimits"]>;
+    const early = "2026-09-03T10:00:00.000Z";
+    const late = "2026-09-03T11:30:00.000Z";
+    const read = (readAt: string, availableCount: number, extra: Partial<Limits> = {}): Limits => ({
+      checkedAt: readAt,
+      windows: [window],
+      resetCredits: { availableCount },
+      ...extra,
+    });
+    const machine = (name: string, usageLimits: Limits, connected = true) =>
+      [
+        EnvironmentId.make(name),
+        {
+          ...laptop,
+          connection: { phase: connected ? "connected" : "disconnected" },
+          serverConfig: {
+            providers: [provider({ auth: { status: "authenticated", email }, usageLimits })],
+          },
+        },
+      ] as const;
+    const hub = (name: string, usageLimits: Limits, connected = true) =>
+      [
+        EnvironmentId.make(name),
+        {
+          ...laptop,
+          connection: { phase: connected ? "connected" : "disconnected" },
+          serverConfig: {
+            providers: [],
+            usageLimitSources: [
+              {
+                ...source,
+                id: UsageLimitSourceId.make(name),
+                accounts: [
+                  {
+                    id: "same.json",
+                    driver: codex,
+                    email,
+                    usageLimits: {
+                      ...usageLimits,
+                      ...(usageLimits.resetCredits
+                        ? {
+                            resetCredits: {
+                              ...usageLimits.resetCredits,
+                              nextCreditId: `${name}-credit`,
+                            },
+                          }
+                        : {}),
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ] as const;
+    type Host = ReturnType<typeof machine> | ReturnType<typeof hub>;
+    const collect = (...hosts: Host[]) => {
+      const accounts = collectLimitAccounts(new Map<Host[0], Host[1]>(hosts));
+      expect(accounts).toHaveLength(1);
+      return accounts[0]!;
+    };
+    const eitherWay = (one: Host, other: Host) => [collect(one, other), collect(other, one)];
+
+    it("never lets a reading without a readable time hide one that has it", () => {
+      const pairs = [
+        eitherWay(machine("bad", read("unknown", 3)), machine("good", read(early, 1))),
+        eitherWay(machine("bad", read("unknown", 3)), hub("good", read(early, 1))),
+        eitherWay(hub("bad", read("unknown", 3)), machine("good", read(early, 1))),
+        // The usage is newer, but when its balance was read is not known.
+        eitherWay(
+          machine("bad", read(late, 3, { resetCreditsObservedAt: "unknown" })),
+          machine("good", read(early, 1)),
+        ),
+      ];
+      for (const account of pairs.flat()) {
+        expect(account.limits.resetCredits?.availableCount).toBe(1);
+        expect(account.creditsCheckedAt).toBe(early);
+      }
+      // The usage bars follow the same order.
+      for (const account of pairs.slice(0, 3).flat()) expect(account.limits.checkedAt).toBe(early);
+    });
+
+    it("redeems through the hub whose time can be read", () => {
+      for (const account of eitherWay(
+        hub("bad", read("unknown", 3)),
+        hub("good", read(early, 1)),
+      )) {
+        expect(account.limits.resetCredits?.availableCount).toBe(1);
+        expect(account.redeem).toEqual({
+          environmentId: "good",
+          input: { sourceId: "good", accountId: "same.json", creditId: "good-credit" },
+        });
+      }
+    });
+
+    it("still prefers a connected machine when its time cannot be read", () => {
+      for (const account of eitherWay(
+        machine("bad", read("unknown", 1)),
+        machine("away", read(late, 3), false),
+      )) {
+        expect(account.limits.resetCredits?.availableCount).toBe(1);
+        expect(account.redeem?.environmentId).toBe("bad");
+      }
+    });
+
+    it("takes the balance of a hub reading without usage windows, and only the balance", () => {
+      for (const account of eitherWay(
+        machine("native", read(early, 3)),
+        hub("hub", read(late, 1, { windows: [] })),
+      )) {
+        expect(account.limits.resetCredits?.availableCount).toBe(1);
+        expect(account.creditsCheckedAt).toBe(late);
+        expect(account.limits.windows).toEqual([window]);
+        expect(account.limits.checkedAt).toBe(early);
+        expect(account.environments.map(({ environmentId }) => environmentId)).toEqual(["native"]);
+        expect(account.redeem?.input).toEqual({
+          sourceId: "hub",
+          accountId: "same.json",
+          creditId: "hub-credit",
+        });
+      }
+      // The same between two hubs, whichever is listed first.
+      for (const account of eitherWay(
+        hub("windows", read(early, 3)),
+        hub("balance", read(late, 1, { windows: [] })),
+      )) {
+        expect(account.limits.resetCredits?.availableCount).toBe(1);
+        expect(account.limits.windows).toEqual([window]);
+        expect(account.redeem?.environmentId).toBe("balance");
+      }
+    });
+
+    it("keeps a better balance over a hub reading without windows", () => {
+      const native = machine("native", read(early, 3));
+      const failed = { reason: "probeFailed" as const };
+      const worse = [
+        hub("hub", read("2026-09-03T09:00:00.000Z", 1, { windows: [] })),
+        hub("hub", read(late, 1, { windows: [] }), false),
+        hub("hub", read(late, 1, { windows: [], unavailable: failed })),
+      ];
+      for (const other of worse) {
+        expect(collect(native, other).limits.resetCredits?.availableCount).toBe(3);
+      }
+      // An offline machine's usage stays marked as a kept reading.
+      const away = machine("native", read(early, 3), false);
+      expect(collect(away, hub("hub", read(late, 1, { windows: [] }))).offline).toBe(true);
+      // A balance alone is not an account with usage to draw.
+      expect(collectLimitAccounts(new Map([hub("hub", read(late, 1, { windows: [] }))]))).toEqual(
+        [],
+      );
+    });
+
+    it("applies the same rules to the composer's report", () => {
+      const report = (native: Limits, ...hubs: Limits[]) => {
+        const selected = provider({ auth: { status: "authenticated", email }, usageLimits: native });
+        const sources = hubs.flatMap(
+          (limits, index) => hub(`hub-${index}`, limits)[1].serverConfig.usageLimitSources,
+        );
+        const account = collectProviderUsageLimits(
+          selected.instanceId,
+          [selected],
+          sources,
+          now,
+        )?.accounts[0];
+        const input = account?.resetCreditInput;
+        return [
+          account?.limits.resetCredits?.availableCount,
+          input && "sourceId" in input ? input.sourceId : null,
+        ];
+      };
+      expect(report(read("unknown", 3), read(early, 1))).toEqual([1, "hub-0"]);
+      expect(report(read(early, 3), read("unknown", 2), read(late, 1))).toEqual([1, "hub-1"]);
+      expect(report(read(early, 3), read(late, 1), read("unknown", 2))).toEqual([1, "hub-0"]);
+      expect(report(read(early, 3), read("unknown", 2), read("unknown", 1))).toEqual([3, "hub-0"]);
+      expect(report(read(early, 3), read(late, 1, { windows: [] }))).toEqual([1, "hub-0"]);
+    });
+  });
+
   it("names an environment once however many of its instances share the account", () => {
     const shared = provider({
       auth: { status: "authenticated", email: "same@example.com" },
