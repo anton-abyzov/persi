@@ -4599,13 +4599,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       Effect.gen(function* () {
         const harness = yield* makeWakeHarness;
         const now = yield* DateTime.now;
-        const turn = (ordinal: number, effort: string) =>
+        const turn = (ordinal: number, effort: string, text = `Request ${ordinal}`) =>
           makeClaudeTestTurnInput({
             threadId: harness.threadId,
             providerThread: harness.providerThread,
             now,
             attemptId: RunAttemptId.make(`attempt-keyword-waits:${ordinal}`),
-            text: `Request ${ordinal}`,
+            text,
             attachments: [],
             providerTurnOrdinal: ordinal,
             modelSelection: {
@@ -4631,10 +4631,18 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* harness.offerAndWait(turnOneResult);
         yield* Queue.take(harness.terminalReceipts);
 
-        yield* harness.offerAndWait(wakeNotification);
-        yield* harness.runtime.startTurn(turn(3, "ultrathink"));
-        assert.notStrictEqual(harness.getOpenedOptions(), originalOptions);
+        // A keyword in the message is for that message: it goes at once, while
+        // the saved effort still waits.
+        yield* harness.runtime.startTurn(turn(3, "xhigh", "Ultrathink:\nRequest 3"));
+        assert.strictEqual(harness.getOpenedOptions(), originalOptions);
         assert.include(prompt(2), "Ultrathink:");
+        yield* harness.offerAndWait(turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+
+        yield* harness.offerAndWait(wakeNotification);
+        yield* harness.runtime.startTurn(turn(4, "ultrathink"));
+        assert.notStrictEqual(harness.getOpenedOptions(), originalOptions);
+        assert.include(prompt(3), "Ultrathink:");
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
     ),
   );

@@ -28,13 +28,14 @@ import { BundleViewer } from "./BundleViewer";
 const calls = vi.hoisted(() => ({
   get: vi.fn(),
   open: vi.fn(),
+  navigate: vi.fn(),
   origin: "received",
   write: true,
   access: "granted",
   phase: "connected",
   session: { httpBaseUrl: "https://example.test" },
 }));
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => calls.navigate }));
 vi.mock("./ImportBundleDialog", () => ({ SenderNotice: () => null }));
 vi.mock("./AddToProjectDialog", () => ({ AddToProjectDialog: () => null }));
 vi.mock("../../state/environments", () => ({
@@ -96,6 +97,50 @@ it("starts each received viewing with scripts disabled", async () => {
   await render(null);
   await render(viewer);
   expect(calls.open.mock.calls.map(([v]) => v.input.runScripts)).toEqual([false, true, false]);
+});
+it.each(["received", "own"])("opens no link a %s page posts", async (origin) => {
+  document.body.append(host);
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const openExternal = vi.fn();
+  vi.stubGlobal("desktopBridge", { openExternal });
+  calls.origin = origin;
+  await render(viewer);
+  if (origin === "received") await click("Run scripts");
+  const frame = host.querySelector("iframe")!;
+  const before = { src: frame.src, href: location.href, html: host.innerHTML };
+  frame.focus();
+  const url = "https://elsewhere.test/";
+  const page = document.createElement("iframe");
+  document.body.append(page);
+  // The requests the app honours from its own renders and project files, sent by
+  // the wrapper frame and by a frame inside it.
+  for (const source of [frame.contentWindow, page.contentWindow])
+    for (const data of [
+      { jsonrpc: "2.0", id: 1, method: "ui/open-link", params: { url } },
+      { jsonrpc: "2.0", id: "studio-file-link-1", method: "ui/open-link", params: { url } },
+      {
+        jsonrpc: "2.0",
+        id: "studio-file-link-2",
+        method: "specwithcode/open-file-link",
+        params: { href: "other.html" },
+      },
+      { jsonrpc: "2.0", id: 2, method: "specwithcode/open-file", params: { path: "/tmp/a" } },
+      { type: "open", url },
+      url,
+    ])
+      await act(async () => {
+        window.dispatchEvent(new MessageEvent("message", { data, source, origin: "null" }));
+      });
+  expect(open).not.toHaveBeenCalled();
+  expect(openExternal).not.toHaveBeenCalled();
+  expect(clicked).not.toHaveBeenCalled();
+  expect(calls.navigate).not.toHaveBeenCalled();
+  expect({ src: frame.src, href: location.href, html: host.innerHTML }).toEqual(before);
+  page.remove();
+  host.remove();
+  open.mockRestore();
+  clicked.mockRestore();
 });
 it("runs the owner's scripts without prompting", async () => {
   calls.origin = "own";

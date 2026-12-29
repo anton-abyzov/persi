@@ -29,7 +29,7 @@ import {
   type SourceOperationRecord,
   type SourceSummary,
 } from "./folderTransfer/sourceService.ts";
-import type { SentSecret } from "./folderTransfer/secrets.ts";
+import { SECRETS_CHANGED, type SentSecret } from "./folderTransfer/secrets.ts";
 import type { UndoPreview, UndoResult } from "./folderTransfer/undo.ts";
 import { copiedProjectFolder } from "./folderCopyScope.ts";
 import { handoffRef, safeRelativePath } from "./handoffGitTypes.ts";
@@ -110,6 +110,8 @@ export function folderCopyError(failure: unknown): FolderCopyError {
       });
     if (cause.status === 400)
       return new FolderCopyError({ code: "invalid", detail: text(cause.message, 3000) });
+    if (cause.code === SECRETS_CHANGED)
+      return new FolderCopyError({ code: "refused", detail: cause.message });
     if (cause.status === 409)
       return new FolderCopyError({ code: "refused", detail: `The copy is ${cause.code}.` });
     return new FolderCopyError({ code: "copy_failed", detail: text(cause.code, 200) });

@@ -16,7 +16,7 @@ struct SpecWithCodeWatchApp: App {
       if fixture == .reply { settings.speaksReplies = false }
       store = WatchStore(link: FixtureLink(fixture: fixture), speaker: SilentSpeaker(holds: fixture == .talking), settings: settings, listensByItself: false, isStill: fixture != .demo)
     } else {
-      store = WatchStore(link: LivePhoneLink(), speaker: SystemSpeaker(), settings: WatchSettings(), recorder: MicrophoneRecorder(), listensByItself: launch.say == nil && launch.sayAudio == nil)
+      store = WatchStore(link: LivePhoneLink(), speaker: SystemSpeaker.overPhone(), settings: WatchSettings(), recorder: MicrophoneRecorder(), listensByItself: launch.say == nil && launch.sayAudio == nil)
     }
     _store = State(initialValue: store)
   }

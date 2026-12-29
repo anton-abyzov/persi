@@ -39,6 +39,8 @@ let package = Package(
     .testTarget(name: "SWCTransportTests", dependencies: ["SWCTransport"]),
     .testTarget(name: "SWCLiveAudioTests", dependencies: ["SWCLiveAudio"]),
     .testTarget(name: "SWCWatchCoreTests", dependencies: ["SWCWatchCore"]),
+    // Its own process: starting Apple's audio objects holds the main thread, which the timed tests above cannot spare.
+    .testTarget(name: "SWCWatchSpeakerTests", dependencies: ["SWCWatchCore"]),
     .testTarget(name: "SWCSyncTests", dependencies: ["SWCSync", "Weave"]),
     .testTarget(name: "SWCVoiceTests", dependencies: ["SWCVoice", "SWCSync", "SWCWatchCore"]),
     .testTarget(name: "SWCFeaturesTests", dependencies: ["SWCFeatures", "SWCSync"]),

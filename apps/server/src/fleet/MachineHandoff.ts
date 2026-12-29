@@ -257,7 +257,10 @@ export class MachineHandoff extends Context.Service<
     readonly copySecretsSealedTo: (
       input: FolderCopySecretsInput,
       sealTo: string,
+      ticket: number,
     ) => Effect.Effect<FolderCopySourceStatus, FolderCopyError>;
+    /** Source: a secrets request's place in line, taken before it waits for the key. */
+    readonly secretsTicket: Effect.Effect<number>;
     /** Source: the environment id of the machine this copy was offered to. */
     readonly copyDestination: (operationId: string) => Effect.Effect<string, FolderCopyError>;
     /** Destination: this copy's receiving key, for the machine that offered it. */
@@ -833,13 +836,18 @@ const make = Effect.gen(function* () {
         destinationLabel: input.destinationLabel,
       }),
     ).pipe(Effect.map(sourceStatus));
-  const copySecretsSealedTo: MachineHandoff["Service"]["copySecretsSealedTo"] = (input, sealTo) =>
+  const copySecretsSealedTo: MachineHandoff["Service"]["copySecretsSealedTo"] = (
+    input,
+    sealTo,
+    ticket,
+  ) =>
     attempt(() =>
       sources.approveSecrets({
         operationId: input.operationId,
         paths: input.paths,
         destinationLabel: input.destinationLabel,
         sealTo,
+        ticket,
       }),
     ).pipe(Effect.map(sourceStatus));
   const copyDestination: MachineHandoff["Service"]["copyDestination"] = (operationId) =>
@@ -1769,6 +1777,7 @@ const make = Effect.gen(function* () {
     copyCancel,
     copySecrets,
     copySecretsSealedTo,
+    secretsTicket: Effect.sync(() => sources.secretsTicket()),
     copyDestination,
     copySecretsKey,
     copyLanCheck: (caller, body) =>
@@ -1832,7 +1841,12 @@ export const layerFolderCopyRpcHandlers = WsFolderCopyRpcGroup.middleware(
       [WS_METHODS.machineHandoffCopySecretsRoute]: (input) =>
         secretsPeer.route(input.destinationEnvironmentId),
       [WS_METHODS.machineHandoffCopySealedSecrets]: (input) =>
-        unlessUpdating(stageSealedSecrets(handoff, secretsPeer, input)),
+        // The ticket comes before the update gate, which reads the disk: a withdrawal made
+        // meanwhile must win. Taking secrets back is never held for an update.
+        Effect.flatMap(handoff.secretsTicket, (ticket) => {
+          const staged = stageSealedSecrets(handoff, secretsPeer, input, ticket);
+          return input.paths.length === 0 ? staged : unlessUpdating(staged);
+        }),
       [WS_METHODS.machineHandoffSentSecrets]: handoff.sentSecrets,
       [WS_METHODS.machineHandoffReadiness]: handoff.readiness,
       [WS_METHODS.machineHandoffPrivacyAccess]: () => Effect.promise(() => checkPrivacyAccess()),

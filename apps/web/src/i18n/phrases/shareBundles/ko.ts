@@ -252,4 +252,11 @@ export const shareBundlesKo = {
   "Undo the last change": "마지막 변경 취소",
   "Turning Web links on also resumes paused links on this machine.":
     "웹 링크를 켜면 이 컴퓨터에서 일시 중지된 링크도 다시 작동합니다.",
+  "This bundle already has an active link. Revoke it in Sharing before creating another.":
+    "이 번들에는 이미 활성 링크가 있습니다. 다른 링크를 만들기 전에 공유에서 취소하세요.",
+  "The download took too long. Try again later.":
+    "다운로드가 너무 오래 걸렸습니다. 나중에 다시 시도하세요.",
+  "Received from {host}": "{host}에서 받음",
+  "Another link to this bundle stays active. Revoke it too to stop all access.":
+    "이 번들의 다른 링크는 계속 활성 상태입니다. 모든 접근을 막으려면 그 링크도 취소하세요.",
 };

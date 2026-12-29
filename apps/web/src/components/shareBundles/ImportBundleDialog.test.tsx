@@ -61,7 +61,7 @@ it("uses the desktop path, reports changed signer and opens only on demand", asy
     _tag: "Success",
     value: {
       manifest: { id: "test", title: "Example" },
-      local: { origin: "received", signerFingerprint: "0123abcd" },
+      local: { origin: "received", signerFingerprint: "0123abcd", host: "sender.example.test" },
       senderKeyChanged: true,
     },
   });
@@ -78,6 +78,7 @@ it("uses the desktop path, reports changed signer and opens only on demand", asy
     input: { path: "/fixture/demo.zip" },
   });
   expect(host.textContent).toContain("0123-ABCD");
+  expect(host.textContent).toContain("Received from sender.example.test");
   expect(host.textContent).toContain("key changed");
   expect(host.textContent).toContain("does not prove");
   expect(onImported).toHaveBeenCalledOnce();

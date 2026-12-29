@@ -13,6 +13,7 @@ import { bundleType } from "./bundleTypes.ts";
 const wrapper = "https://example.org/s/token";
 const files = wrapper + "/u/unlock";
 const view: Viewing = { wrapper, files, origin: "own", runScripts: false, permission: "view" };
+const framed = { dest: "iframe", mode: "navigate" };
 const common = {
   "cache-control": "private, no-store, no-transform",
   "x-robots-tag": "noindex, nofollow",
@@ -21,6 +22,7 @@ const common = {
   "x-content-type-options": "nosniff",
   "x-dns-prefetch-control": "off",
   "referrer-policy": "no-referrer",
+  "cross-origin-resource-policy": "same-origin",
 };
 it("pins every source to the unlocked folder and grants null CORS only on entries", () => {
   const f = files + "/f/";
@@ -31,20 +33,65 @@ it("pins every source to the unlocked folder and grants null CORS only on entrie
   });
   const base = {
     ...common,
+    vary: "Sec-Fetch-Dest, Sec-Fetch-Mode",
     "access-control-allow-origin": "null",
     "content-disposition": "inline",
   };
-  expect(entryHeaders(view, bundleType("a.html", true, "view"), "a.html")).toEqual({
+  expect(entryHeaders(view, bundleType("a.html", true, "view"), "a.html", framed)).toEqual({
     ...base,
     "content-type": "text/html; charset=utf-8",
     "content-security-policy": `sandbox allow-scripts; default-src 'none'; script-src ${f} 'unsafe-inline'; style-src ${f} 'unsafe-inline'; img-src ${f} data: blob:; media-src ${f} data: blob:; font-src ${f} data: blob:; connect-src ${f}; form-action 'none'; base-uri 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; frame-ancestors 'self'`,
   });
-  expect(entryHeaders(view, bundleType("a.svg", true, "view"), "a.svg")).toEqual({
+  expect(entryHeaders(view, bundleType("a.svg", true, "view"), "a.svg", framed)).toEqual({
     ...base,
     "content-type": "image/svg+xml",
     "content-security-policy":
       "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
   });
+});
+it("drops the same-origin resource policy only for a page's own no-cors files", () => {
+  const policy = (path: string, dest?: string, mode?: string) => {
+    const headers: Record<string, string> = entryHeaders(
+      view,
+      bundleType(path, true, "copy"),
+      path,
+      { dest, mode },
+    );
+    expect(headers.vary).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode");
+    return headers["cross-origin-resource-policy"];
+  };
+  for (const [path, dest] of [
+    ["a.png", "image"],
+    ["a.svg", "image"],
+    ["a.js", "script"],
+    ["a.css", "style"],
+    ["a.mp4", "video"],
+    ["a.mp4", "audio"],
+    ["a.mp3", "audio"],
+    ["a.mp3", "video"],
+  ] as const) {
+    expect(policy(path, dest, "no-cors"), path + " " + dest).toBeUndefined();
+    for (const [d, mode] of [
+      [dest, "cors"],
+      [dest, undefined],
+      ["iframe", "navigate"],
+      ["empty", "no-cors"],
+      [undefined, "no-cors"],
+    ] as const)
+      expect(policy(path, d, mode), [path, d, mode].join(" ")).toBe("same-origin");
+  }
+  // A page, a document or a file of another type stays closed whatever the request claims.
+  for (const path of ["a.html", "a.pdf", "a.json", "a.txt", "a.bin", "a.wasm", "a.woff2"])
+    for (const dest of ["image", "script", "style", "video", "audio", "font"])
+      expect(policy(path, dest, "no-cors"), path + " " + dest).toBe("same-origin");
+  expect(policy("a.png", "script", "no-cors")).toBe("same-origin");
+});
+it("says on a link, and only there, that the page was shared from Persi", () => {
+  const page = (v: Viewing) =>
+    [...wrapperDocument(v, "T", [{ path: "a.html" }], "a.html")].join("");
+  expect(page(view)).toContain("<p>Shared from Persi</p>");
+  expect(page({ ...view, permission: "copy" })).toContain("<p>Shared from Persi</p>");
+  expect(page({ ...view, appAncestors: "'self'" })).not.toContain("Shared from Persi");
 });
 it("keeps unlock out of links and escapes titles, groups and paths", () => {
   const path = "a&b/100% #'.html";
@@ -130,9 +177,11 @@ it("pins the app wrapper and each script mode to the app ancestors", () => {
         { ...app, origin, runScripts },
         bundleType("a.html", runScripts, "view"),
         "a.html",
+        framed,
       ),
     ).toEqual({
       ...common,
+      vary: "Sec-Fetch-Dest, Sec-Fetch-Mode",
       "access-control-allow-origin": "null",
       "content-type": "text/html; charset=utf-8",
       "content-disposition": "inline",

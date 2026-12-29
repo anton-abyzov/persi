@@ -18,6 +18,7 @@ import { linkSigner } from "./linkSigning.ts";
 import { makeStreamGate } from "./streamGate.ts";
 import migrate from "../persistence/Migrations/082_ShareGrantsAndEvents.ts";
 import * as NodeCrypto from "node:crypto";
+import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeZlib from "node:zlib";
@@ -27,6 +28,7 @@ import { vi } from "vite-plus/test";
 import {
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
+  EnvironmentId,
   ProjectId,
   ShareBundleId,
   type ShareBundleManifest,
@@ -39,6 +41,11 @@ import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as Fiber from "effect/Fiber";
+import {
+  type AnswerSession,
+  classifyAnswerSession,
+  systemAnswerProvenance,
+} from "../auth/answerProvenance.ts";
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import {
   RpcInstrumentation,
@@ -58,6 +65,11 @@ import { receiveLink } from "./ReceiveLink.ts";
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof NodeFSP>();
   return { ...fs, open: vi.fn(fs.open) };
+});
+
+vi.mock("node:dns/promises", async (original) => {
+  const dns = await original<typeof NodeDnsPromises>();
+  return { ...dns, lookup: vi.fn(dns.lookup) };
 });
 
 const host = "sender.example.test";
@@ -119,13 +131,13 @@ const fixture = (mode: string) =>
       isProtectedFileIdentity: async () => false,
       matchesProtectedIdentity: async () => false,
     };
-    const publish = vi.fn(({ path }: { path: string }) =>
-      importZip(path, { home, stateDir, guard }, store),
+    const publish = vi.fn(({ path }: { path: string }, from?: string) =>
+      importZip(path, { home, stateDir, guard }, store, from),
     );
     const { archive, etag } = yield* Effect.promise(() =>
       sample(
         mode.startsWith("gateway") ||
-          ["drop", "changed", "whole", "total", "private"].includes(mode)
+          ["drop", "changed", "whole", "total", "private", "laterHtml"].includes(mode)
           ? block
           : 123,
       ),
@@ -211,7 +223,11 @@ const fixture = (mode: string) =>
                 return;
               }
               if (mode === "midbody") {
-                res.writeHead(206, { "content-range": "bytes 0-9/10", etag });
+                res.writeHead(206, {
+                  "content-type": "application/zip",
+                  "content-range": "bytes 0-9/10",
+                  etag,
+                });
                 res.write("a", () => waiting.resolve());
                 return;
               }
@@ -283,8 +299,15 @@ const fixture = (mode: string) =>
                   : archive.length + (mode === "total" && start ? 1 : 0);
               const first = mode === "shifted" ? start + 1 : start;
               const final = mode === "short" ? end - 2 : end - 1;
+              const type =
+                mode === "html" || (mode === "laterHtml" && start)
+                  ? "text/html"
+                  : mode === "zipLike"
+                    ? "application/zipx"
+                    : "Application/Zip; charset=binary";
               res.writeHead(206, {
                 "content-length": end - start,
+                ...(mode === "noType" ? {} : { "content-type": type }),
                 ...(mode === "missingRange"
                   ? {}
                   : { "content-range": "bytes " + first + "-" + final + "/" + total }),
@@ -362,12 +385,17 @@ it.effect.each(["public", "private", "drop", "busy"])(
   "imports a verified received bundle over %s",
   (mode) =>
     Effect.gen(function* () {
-      const { requests, fetch, clean, pause, etag } = yield* fixture(mode);
+      const { requests, fetch, clean, pause, etag, store } = yield* fixture(mode);
       vi.mocked(NodeFSP.open).mockClear();
       const result = yield* fetch(mode === "private" ? passcode : undefined);
       expect(result).toMatchObject({
-        local: { origin: "received", signerFingerprint: expect.any(String) },
+        local: { origin: "received", signerFingerprint: expect.any(String), host },
       });
+      // The host is on disk, and only in the record that never leaves this machine.
+      const [saved] = yield* store.list;
+      const kept = yield* store.get(saved!.id);
+      expect(kept.local).toMatchObject({ host });
+      expect(JSON.stringify(kept.manifest)).not.toContain(host);
       expect(NodeFSP.open).toHaveBeenCalledWith(expect.stringContaining("bundle.zip"), "wx", 0o600);
       if (mode === "private") {
         expect(requests.map((r) => [r.method, r.url, r.headers.cookie, r.headers.host])).toEqual([
@@ -405,6 +433,10 @@ it.effect.each([
   "huge",
   "broken",
   "corrupt",
+  "html",
+  "noType",
+  "zipLike",
+  "laterHtml",
 ])("refuses %s without leaking secrets or partial files", (mode) =>
   Effect.gen(function* () {
     const { requests, fetch, clean, store } = yield* fixture(mode);
@@ -416,7 +448,10 @@ it.effect.each([
     if (mode === "huge") expect(error.code).toBe("too_large");
     if (["changed", "whole", "total"].includes(mode)) expect(requests).toHaveLength(2);
     if (mode === "broken") expect(requests).toHaveLength(3);
-    if (["host", "path", "redirect", "wrong", "forbidden"].includes(mode))
+    if (mode === "laterHtml") expect(requests).toHaveLength(2);
+    if (
+      ["host", "path", "redirect", "wrong", "forbidden", "html", "noType", "zipLike"].includes(mode)
+    )
       expect(requests).toHaveLength(1);
     for (const value of [passcode, cookie, path, "incorrect"])
       expect(String(error)).not.toContain(value);
@@ -570,6 +605,116 @@ it.effect("records the list RPC span but no receiveLink application span", () =>
       expect(spans.filter((name) => !/^Rpc(Server|Client)\./.test(name))).toEqual([]);
     }).pipe(Effect.withTracer(tracer));
   }),
+);
+it.effect.each(["hang", "midbody", "later", "passcode"])(
+  "ends the whole download at one deadline and imports nothing: %s",
+  (mode) =>
+    Effect.gen(function* () {
+      const {
+        options: shared,
+        publish,
+        store,
+        clean,
+        requests,
+      } = yield* fixture(mode === "passcode" ? "hang" : mode === "later" ? "alwaysBusy" : mode);
+      // Keep the real wait here: a sender's Retry-After must not outlast the deadline either.
+      const { client, temp } = shared;
+      const limits: number[] = [];
+      const error = yield* receiveLink(
+        { ...input, ...(mode === "passcode" ? { passcode } : {}) },
+        publish,
+        {
+          client,
+          temp,
+          deadline: (milliseconds) => {
+            limits.push(milliseconds);
+            return AbortSignal.timeout(100);
+          },
+        },
+      ).pipe(Effect.flip);
+      expect(error).toMatchObject({
+        code: "failed",
+        message: "The download took too long. Try again later.",
+      });
+      expect(limits).toEqual([600000]);
+      expect(requests).toHaveLength(1);
+      expect(publish).not.toHaveBeenCalled();
+      expect(yield* store.list).toEqual([]);
+      yield* clean;
+    }).pipe(Effect.provide(config)),
+);
+it.effect("extends the deadline once, by the archive size, and keeps it for later ranges", () =>
+  Effect.gen(function* () {
+    const { options, publish, clean, requests } = yield* fixture("drop");
+    const limits: { milliseconds: number; end: AbortController }[] = [];
+    const download = (stop: boolean) =>
+      receiveLink(input, publish, {
+        ...options,
+        client: async (...args) => {
+          if (stop && limits.length === 2) limits[1]!.end.abort();
+          return options.client(...args);
+        },
+        deadline: (milliseconds) => {
+          const end = new AbortController();
+          limits.push({ milliseconds, end });
+          return end.signal;
+        },
+      });
+    yield* download(false);
+    expect(limits).toHaveLength(2);
+    const size = Number(requests.at(-1)!.headers.range!.split("-")[1]) + 1;
+    const most = 600000 + (size / (512 * 1024)) * 1000;
+    expect(limits[1]!.milliseconds).toBeLessThanOrEqual(Math.ceil(most));
+    expect(limits[1]!.milliseconds).toBeGreaterThan(most - 60000);
+    limits.length = 0;
+    publish.mockClear();
+    expect((yield* download(true).pipe(Effect.flip)).message).toBe(
+      "The download took too long. Try again later.",
+    );
+    expect(publish).not.toHaveBeenCalled();
+    yield* clean;
+  }).pipe(Effect.provide(config)),
+);
+it.effect("refuses an agent, the command line and other machines before any request", () =>
+  Effect.gen(function* () {
+    const importZip = vi.fn(() => Effect.die("unexpected import"));
+    const dns = vi.mocked(NodeDnsPromises.lookup);
+    dns.mockClear();
+    const scopes = [AuthFilesystemReadScope, AuthFilesystemWriteScope];
+    const session = (overrides: Partial<AnswerSession>) =>
+      classifyAnswerSession(
+        { subject: "desktop-bootstrap", scopes, arrivedFromThisMachine: true, ...overrides },
+        { approvedDevice: () => Effect.succeed(null), devMode: false },
+      );
+    for (const [name, by] of [
+      ["agent", session({ subject: "mcp-client" })],
+      ["command line", session({ subject: "local-cli-owner" })],
+      [
+        "coordinator key",
+        session({
+          principal: { kind: "coordinator", environmentId: EnvironmentId.make("another") },
+        }),
+      ],
+      ["system", Effect.succeed(systemAnswerProvenance())],
+      ["no provenance", Effect.sync(() => undefined)],
+    ] as const) {
+      const client = yield* RpcTest.makeClient(WsShareBundlesRpcGroup).pipe(
+        Effect.provide(
+          Layer.mergeAll(layerRpcHandlers(by), RpcAuthorization.layer(scopes)).pipe(
+            Layer.provide(rpcInstrumentationLayer),
+            Layer.provide(Layer.mock(BundleService)({ importZip })),
+          ),
+        ),
+      );
+      for (const request of [{ step: "look", link } as const, { ...input, passcode }])
+        expect(
+          yield* client[WS_METHODS.shareBundlesReceiveLink](request).pipe(Effect.flip),
+          name + " " + request.step,
+        ).toMatchObject({ code: "person_only" });
+    }
+    expect(dns).not.toHaveBeenCalled();
+    expect(importZip).not.toHaveBeenCalled();
+  }).pipe(Effect.scoped),
 );
 it.effect("allows only a person in the own app with filesystem write access", () =>
   Effect.gen(function* () {

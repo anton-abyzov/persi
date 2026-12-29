@@ -410,6 +410,8 @@ export const ShareBundleLocalRecord = Schema.Union([
     origin: Schema.Literal("received"),
     signerFingerprint: Schema.String,
     importedAt: IsoDateTime,
+    /** The host a link download came from. Absent for an imported zip. */
+    host: Schema.optional(Schema.String),
   }),
 ]);
 export type ShareBundleLocalRecord = typeof ShareBundleLocalRecord.Type;
@@ -557,6 +559,11 @@ export type ShareAddToProjectResult = typeof ShareAddToProjectResult.Type;
 
 export const ShareChannel = Schema.Literals(["file", "private-link", "public-link", "account"]);
 export type ShareChannel = typeof ShareChannel.Type;
+/**
+ * A second link on a bundle is refused as `invalid` with this message. It is not a
+ * code of its own, which an app from before the limit could not decode.
+ */
+export const SHARE_ACTIVE_LINK_MESSAGE = "This bundle already has an active link.";
 const GrantId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/));
 const Permission = Schema.Literals(["view", "copy"]);
 const target = {

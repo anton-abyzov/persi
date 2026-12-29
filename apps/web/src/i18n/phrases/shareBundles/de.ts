@@ -255,4 +255,11 @@ export const shareBundlesDe = {
   "Undo the last change": "Letzte Änderung rückgängig machen",
   "Turning Web links on also resumes paused links on this machine.":
     "Wenn du Weblinks aktivierst, funktionieren auch pausierte Links auf diesem Rechner wieder.",
+  "This bundle already has an active link. Revoke it in Sharing before creating another.":
+    "Dieses Paket hat bereits einen aktiven Link. Widerrufe ihn unter „Freigabe“, bevor du einen weiteren erstellst.",
+  "The download took too long. Try again later.":
+    "Der Download hat zu lange gedauert. Versuche es später erneut.",
+  "Received from {host}": "Empfangen von {host}",
+  "Another link to this bundle stays active. Revoke it too to stop all access.":
+    "Ein weiterer Link zu diesem Paket bleibt aktiv. Widerrufe auch ihn, um jeden Zugriff zu beenden.",
 };

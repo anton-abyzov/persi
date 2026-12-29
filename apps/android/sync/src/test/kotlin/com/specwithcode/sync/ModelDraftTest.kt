@@ -85,6 +85,21 @@ class ModelDraftTest {
     }
 
     @Test
+    fun ultrathinkGoesWithOneMessageAndIsNotRepeated() {
+        val fast = ModelOption("fastMode", ModelOption.Value.Flag(true))
+        val pick = ModelSelection(sonnet.instanceId, sonnet.slug, listOf(ModelOption("effort", ModelOption.Value.Text("ultrathink")), fast))
+        val send = composer(ModelDraft(pick = pick)).sending(1)
+        assertEquals(pick, send.selection)
+        val next = assertNotNull(composer(send.draft).sending(2).selection)
+        assertEquals(sonnet.slug, next.model)
+        assertEquals(listOf(fast), next.options)
+
+        // Picked on a selection that has an effort, later messages go back to that one.
+        val low = ModelOption("effort", ModelOption.Value.Text("low"))
+        assertEquals(listOf(low, fast), ModelTraits.repeating(pick, pick.copy(options = listOf(low))).options)
+    }
+
+    @Test
     fun aSentModelIsSpentOnceARunStartsOrTheThreadChanges() {
         val send = composer(composer().settingModel(sonnet)).sending(1)
         assertNotNull(composer(send.draft).sentModel)

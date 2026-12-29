@@ -243,4 +243,10 @@ export const shareBundlesZh = {
   "Undo the last change": "撤销上次更改",
   "Turning Web links on also resumes paused links on this machine.":
     "开启网页链接后，此设备上已暂停的链接也会恢复。",
+  "This bundle already has an active link. Revoke it in Sharing before creating another.":
+    "此文件包已有一个有效链接。请先在“共享”中撤销它，再创建新链接。",
+  "The download took too long. Try again later.": "下载耗时过长。请稍后再试。",
+  "Received from {host}": "接收自 {host}",
+  "Another link to this bundle stays active. Revoke it too to stop all access.":
+    "此文件包的另一个链接仍然有效。如需停止所有访问，请一并撤销。",
 };

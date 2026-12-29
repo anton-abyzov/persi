@@ -860,6 +860,51 @@ it("stops at the review when a one-click copy promised secrets and the source ha
 });
 
 it.each([
+  { how: "a one-click copy", saved: { auto: true } },
+  { how: "a Replace all left running", saved: reviewedReplacement() },
+])(
+  "leaves $how to the person when the sealed way goes while the source is read",
+  async ({ saved }) => {
+    vi.useFakeTimers();
+    try {
+      resetSealedRoutes();
+      state.sourceAccess = "granted";
+      pointer({ ...saved, secrets: { included: true, out: [] } });
+      const replace = "replaceAll" in saved;
+      state.handlers.copyStatus = () =>
+        previewed([
+          replace
+            ? row({ status: "diverged", choices: ["take-theirs"], decision: "take-theirs" })
+            : row(),
+        ]);
+      state.handlers.copySecretsRoute = () => ({ sealed: false, reason: "not_allowed" });
+      let reads = 0;
+      state.handlers.copySourceStatus = () => {
+        reads += 1;
+        state.sourceAccess = "denied";
+        return detected([".env"]);
+      };
+      const seen = recordSecrets();
+      await renderWatcher();
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      expect(reads).toBeGreaterThan(0);
+      expect(seen.sent.flat()).toEqual([]);
+      // Never "without secrets" unseen: the person was told they go along.
+      expect(seen.approvals).toEqual([]);
+      expect(state.toasts).toMatchObject([
+        {
+          title: replace
+            ? "Copy to M3 would replace 1 repository. Open Move Project to review."
+            : "Copy to M3 is ready to review.",
+        },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it.each([
   { staged: true, does: "takes staged ones off" },
   { staged: false, does: "sends nothing" },
 ])("from a window that may not send secrets, $does before approving", async ({ staged }) => {

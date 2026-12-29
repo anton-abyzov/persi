@@ -46,6 +46,8 @@ The line under the buttons in **Share files** names what is missing: **Web links
 4. For a public link, type the bundle title exactly as shown. **Anyone with the public link can open it without a passcode.**
 5. Choose **Create link**, then **Copy link**. For a private link, choose **Copy passcode** right away. Persi shows the six-word passcode only once. The receipt closes if you sign out or lose access to the machine. Send the passcode separately from the link.
 
+A bundle can have one active link at a time. To change its access, its expiry or its kind, revoke the link under **Sharing**, then create another. Two links on the same bundle that were made before this limit both keep working until you revoke them or they expire. The revoke dialog says when another link stays active.
+
 If you lose the passcode, revoke the link and create a new one. If the connection drops while Persi creates the link, you may see this warning.
 
 > Connection lost. Check Sharing before trying again. The link may already exist.
@@ -64,6 +66,8 @@ This does not send anything to a named Persi account, and it does not limit the 
 
 Open the link in a browser. For a private link, enter the passcode and choose **Open bundle**. Use the file list to switch between pages, images, videos and other files. Persi does not save progress on interactive pages or quizzes between visits.
 
+Every page a link shows says **Shared from Persi**. The files themselves come from the sender, not from Persi.
+
 PDF viewing was verified in Chrome and the Mac desktop app. Other browsers may show their own fallback. The built-in PDF viewer runs outside the HTML sandbox. A link inside a PDF can open an external site. Check the destination before clicking a PDF link.
 
 If the sender allows copies, choose **Download zip** to save the signed ZIP or **Open in Persi** to review the download in the desktop app.
@@ -74,11 +78,12 @@ You need a link that allows copies. If you have a view-only link, ask the sender
 
 1. Choose **Open in Persi** in the browser. Or, in the desktop app on your local machine, open **Settings > Integrations > Sharing**, choose **Receive from a link**, paste the link and choose **Check host**.
 2. Check the host under **Download from**. If you do not recognize it, confirm it with the sender before continuing. For a private link, enter the passcode even if you already entered it in your browser.
-3. Choose **Download bundle**. Persi verifies the ZIP and adds the bundle to **Received**. Compare the signing key fingerprint with the sender as described below, then choose **Open bundle**. Imported copies open with scripts off.
+3. Choose **Download bundle**. Persi verifies the ZIP and adds the bundle to **Received**. The bundle keeps the host it came from. Compare the signing key fingerprint with the sender as described below, then choose **Open bundle**. Imported copies open with scripts off.
 
 ### If a link stops working
 
 - **This share is busy. Try again later.** Too many people may be using the link at once. The desktop app can retry twice, with a short wait each time. If the message remains, try again later.
+- **The download took too long. Try again later.** Persi stops a download that has not finished in time: 10 minutes, plus time for the size of the bundle at 512 KiB per second. A 1 GiB bundle has about 44 minutes. Nothing is kept. Try again on a faster connection, or ask the sender for the ZIP.
 - **Pages or downloads stop loading.** Everyone using the link shares a daily limit of 5 GiB for browsing and downloads combined. When the link reaches the limit, pages or downloads stop loading without a message from Persi in the browser. The desktop app shows the busy message. The limit resets at midnight UTC.
 - **Too many attempts. Try again later.** Check the passcode with the sender. On each private link, 5 wrong attempts from the same network block new attempts from that network for 15 minutes. At 100 wrong attempts across all networks, no one can unlock that link for 15 minutes.
 

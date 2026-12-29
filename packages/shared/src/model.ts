@@ -588,3 +588,57 @@ export function applyClaudePromptEffortPrefix(
   }
   return `Ultrathink:\n${trimmed}`;
 }
+
+const ULTRATHINK_EFFORT = "ultrathink";
+
+/** Ultrathink is a word for one message; a client that has no text for it sends it as the effort. */
+function hasUltrathinkEffort(selection: ModelSelection | null | undefined): boolean {
+  return (
+    selection?.options?.some(
+      (option) => option.id === "effort" && option.value === ULTRATHINK_EFFORT,
+    ) ?? false
+  );
+}
+
+/**
+ * A person's Ultrathink applies to the message it was picked for and never
+ * becomes the saved effort. The web composer writes the word into the text;
+ * the phone apps send it as the message's effort, so here it moves into the
+ * text and the effort goes back to the one `saved` for that model, or to the
+ * model's default. An Ultrathink an agent asked for, or one already saved for
+ * the model (which every later message repeats), stays as it is.
+ */
+export function ultrathinkForOneMessage<
+  T extends {
+    readonly text: string;
+    readonly modelSelection?: ModelSelection | undefined;
+    readonly createdBy: string;
+    readonly creationSource: string;
+  },
+>(message: T, saved: ModelSelection | null): T {
+  const picked = message.modelSelection;
+  if (
+    picked === undefined ||
+    message.createdBy !== "user" ||
+    (message.creationSource !== "mobile" && message.creationSource !== "web") ||
+    !hasUltrathinkEffort(picked)
+  ) {
+    return message;
+  }
+  const savedForModel =
+    saved?.instanceId === picked.instanceId && saved.model === picked.model ? saved : null;
+  if (hasUltrathinkEffort(savedForModel)) return message;
+  const effort = savedForModel?.options?.find((option) => option.id === "effort");
+  return {
+    ...message,
+    // A picture sent without words still carries the keyword.
+    text: applyClaudePromptEffortPrefix(message.text, ULTRATHINK_EFFORT) || "Ultrathink:",
+    modelSelection: createModelSelection(
+      picked.instanceId,
+      picked.model,
+      picked.options?.flatMap((option) =>
+        option.id !== "effort" ? [option] : effort === undefined ? [] : [effort],
+      ),
+    ),
+  };
+}
