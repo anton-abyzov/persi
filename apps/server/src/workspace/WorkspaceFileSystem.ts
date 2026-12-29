@@ -23,6 +23,7 @@ import { WHITEBOARD_LIMITS, isWhiteboardPath } from "@specweave-studio/shared/of
 import { writeSheetFileCompareAndSet } from "../project/OfficeArtifacts.ts";
 import {
   isOfficeArtifactPath,
+  officeWriteRefusal as officeWriteRefusalText,
   OfficeWriteRefusedError,
   OfficeWriteRoots,
 } from "./OfficeWriteRoots.ts";
@@ -174,6 +175,15 @@ export class WorkspaceFileSystem extends Context.Service<
       ProjectWriteFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
+    /**
+     * Why `writeFile` would refuse an Office file there however often it is asked: a
+     * protected place, outside the folder, a folder no project owns, or a file or folder this user may not
+     * write. Null when a save may go ahead, also when it could fail for a passing reason.
+     */
+    readonly officeWriteRefusal: (input: {
+      readonly cwd: string;
+      readonly relativePath: string;
+    }) => Effect.Effect<string | null>;
   }
 >()("specweave-studio/workspace/WorkspaceFileSystem") {}
 
@@ -749,9 +759,12 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
-    "WorkspaceFileSystem.writeFile",
-  )(function* (input, options) {
+  /** Where a write would land; `destination` is null where that is a protected place. */
+  const checkWriteTarget = Effect.fn("WorkspaceFileSystem.checkWriteTarget")(function* (input: {
+    readonly cwd: string;
+    readonly relativePath: string;
+  }) {
+    const statCache: WorkspaceSensitivePaths.IdentityStatCache = new Map();
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
       workspaceRoot: input.cwd,
       relativePath: input.relativePath,
@@ -761,7 +774,7 @@ export const make = Effect.gen(function* () {
     // and where it would really be written, through symlinked folders or a
     // symlinked (even dangling) file.
     if (sensitivePaths.isDenied(target.absolutePath, "write")) {
-      return yield* sensitivePathError(input, target.absolutePath, "write-file");
+      return { target, destination: null, statCache };
     }
     // Write-only locations (login items, launchers, provider config files) are
     // checked by identity too, through the destination and every folder above it.
@@ -769,14 +782,57 @@ export const make = Effect.gen(function* () {
     const destination = yield* Effect.promise(() =>
       resolveWriteDestination(target.absolutePath, realpath),
     );
-    const statCache: WorkspaceSensitivePaths.IdentityStatCache = new Map();
-    if (
+    const denied =
       destination === null ||
       sensitivePaths.isDenied(destination, "write") ||
       (yield* Effect.promise(() =>
         sensitivePaths.matchesProtectedIdentity(destination, statCache, "write"),
-      ))
-    ) {
+      ));
+    return { target, destination: denied ? null : destination, statCache };
+  });
+
+  const officeWriteRefusal: WorkspaceFileSystem["Service"]["officeWriteRefusal"] = Effect.fn(
+    "WorkspaceFileSystem.officeWriteRefusal",
+  )(
+    function* (input) {
+      const { destination } = yield* checkWriteTarget(input);
+      if (destination === null) {
+        return "This file is protected on its machine and cannot be saved from here.";
+      }
+      return yield* Effect.promise(async () => {
+        const folder = await NodeFSP.realpath(input.cwd).catch(() => null);
+        const inside = folder === null ? ".." : NodePath.relative(folder, destination);
+        if (
+          folder === null ||
+          inside === ".." ||
+          inside.startsWith(`..${NodePath.sep}`) ||
+          NodePath.isAbsolute(inside) ||
+          (Option.isSome(officeWriteRoots) &&
+            !(await officeWriteRoots.value.isProjectFolder(folder)))
+        ) {
+          return officeWriteRefusalText(input.cwd);
+        }
+        // A save puts a new file in the place of the old one, so it needs both.
+        for (const path of [destination, NodePath.dirname(destination)]) {
+          const code = await NodeFSP.access(path, NodeFS.constants.W_OK).then(
+            () => null,
+            (error: NodeJS.ErrnoException) => error.code,
+          );
+          if (code === "EACCES" || code === "EPERM" || code === "EROFS") {
+            return "This file is read-only on its machine and cannot be saved.";
+          }
+        }
+        return null;
+      });
+    },
+    (effect) => effect.pipe(Effect.catch((error) => Effect.succeed(error.message))),
+  );
+
+  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
+    "WorkspaceFileSystem.writeFile",
+  )(function* (input, options) {
+    const { target, destination, statCache } = yield* checkWriteTarget(input);
+    if (destination === null) {
       return yield* sensitivePathError(input, target.absolutePath, "write-file");
     }
     // Saving makes missing folders on the way, and never the project folder itself: an
@@ -959,7 +1015,7 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  return WorkspaceFileSystem.of({ readFile, writeFile });
+  return WorkspaceFileSystem.of({ readFile, writeFile, officeWriteRefusal });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

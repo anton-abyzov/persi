@@ -21,6 +21,8 @@ import {
   encodeSheetStateVector,
   onSheetUpdate,
   readSheetYDoc,
+  restartSheetYDoc,
+  sheetContinues,
   sheetUpdateFromBase64,
   sheetUpdateToBase64,
   sheetYDocFrom,
@@ -411,5 +413,36 @@ describe("sheet as a Yjs document", () => {
     expect(sheetUpdateFromBase64("not base64 !!")).toBeNull();
     expect(encodeSheetMissing(doc, encodeSheetStateVector(doc))).toBeNull();
     expect(readSheetYDoc(doc).document.title).toBe("Q3 budget");
+  });
+});
+
+describe("telling a save of a workbook from another workbook", () => {
+  it("goes by what it holds, and knows an empty one only by another empty one", () => {
+    const empty = sheet({ title: "Empty", tabs: [{ name: "Plan", cells: {} }] });
+    expect(sheetContinues(BUDGET, setCells(BUDGET, 0, [[{ col: 1, row: 1 }, 7]]))).toBe(true);
+    expect(sheetContinues(BUDGET, empty)).toBe(false);
+    expect(sheetContinues(empty, BUDGET)).toBe(false);
+    expect(sheetContinues(empty, empty)).toBe(true);
+  });
+});
+
+describe("a document started over without its history", () => {
+  it("reads the same and keeps every tab's id, also of tabs not saved yet", () => {
+    const doc = sheetYDocFrom(BUDGET);
+    const saved = readSheetYDoc(doc);
+    const edited = setCells(BUDGET, 0, [[{ col: 0, row: 5 }, "New"]]);
+    writeSheetChange(doc, saved, addTab(edited).document, "me");
+    const added = readSheetYDoc(doc);
+    // A tab renamed and another in front of it: paired by id, not by name or place.
+    const tabs = [added.document.tabs.at(-1)!, ...added.document.tabs.slice(0, -1)].map((tab) =>
+      tab.name === "Plan" ? { ...tab, name: "Costs" } : tab,
+    );
+    writeSheetChange(doc, added, { ...added.document, tabs }, "me");
+    const current = readSheetYDoc(doc);
+    const { doc: restarted, savedState } = restartSheetYDoc(saved, current, "file");
+    expect(readSheetYDoc(restarted)).toEqual(current);
+    const before = createSheetYDoc();
+    applySheetUpdate(before, savedState, "file");
+    expect(readSheetYDoc(before)).toEqual(saved);
   });
 });

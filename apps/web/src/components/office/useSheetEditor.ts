@@ -81,6 +81,8 @@ export interface SheetEditingState {
   readonly typing: boolean;
   /** Where the caret is: the cell or the formula bar. */
   readonly origin: "cell" | "bar";
+  /** What the cell held when the edit was opened on it. */
+  readonly opened: string;
 }
 
 const DELTA: Readonly<Record<SheetDirection, CellAddress>> = {
@@ -276,11 +278,12 @@ export function useSheetEditor(input: {
     origin: "cell" | "bar" = "cell",
   ) => {
     if (!input.editable || !tab) return;
-    const initial = text ?? cellInputText(tab.cells[cellName(address)]);
+    const opened = cellInputText(tab.cells[cellName(address)]);
+    const initial = text ?? opened;
     store.set({ text: initial, caret: initial.length, pointed: null });
     pointAnchor.current = null;
     setSelection({ anchor: address, focus: address });
-    setEditing({ address, tabIndex, tabKey: input.tabKeys?.[tabIndex], typing, origin });
+    setEditing({ address, tabIndex, tabKey: input.tabKeys?.[tabIndex], typing, origin, opened });
   };
 
   const commitEdit = (move: SheetDirection | null) => {
@@ -296,7 +299,10 @@ export function useSheetEditor(input: {
     const text = store.get().text;
     const name = cellName(current.address);
     const before = cellInputText(document?.tabs[current.tabIndex]?.cells[name]);
-    if (text !== before) {
+    // An editor opened and left as it was changes nothing, also when someone else changed the
+    // cell meanwhile: their value stays.
+    const untouched = !current.typing && text === current.opened;
+    if (text !== before && !untouched) {
       const parsed = parseCellInput(text);
       const hasFormat = grid?.formatOf(current.address) !== undefined;
       commit((doc) => {

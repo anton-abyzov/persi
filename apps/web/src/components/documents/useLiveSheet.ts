@@ -67,7 +67,12 @@ function newSessionKey(): string {
 
 function sendResult(failure: unknown): LiveSheetSendResult {
   const code = (failure as { code?: unknown } | null)?.code;
-  return code === "view_only" || code === "refused" || code === "not_open" ? code : "failed";
+  return code === "view_only" ||
+    code === "refused" ||
+    code === "not_open" ||
+    code === "started_over"
+    ? code
+    : "failed";
 }
 
 export function useLiveSheet(input: {
@@ -113,7 +118,7 @@ export function useLiveSheet(input: {
     void relativePath;
     return new LiveSheetStore(
       {
-        update: async (update) => {
+        update: async (update, epoch) => {
           const now = latest.current;
           if (now.relativePath === null) return "failed";
           const result = await now.sendUpdate({
@@ -122,6 +127,7 @@ export function useLiveSheet(input: {
               cwd: now.cwd,
               relativePath: now.relativePath,
               sessionKey: now.sessionKey,
+              ...(epoch === null ? {} : { epoch }),
               update,
             },
           });
