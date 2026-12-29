@@ -542,6 +542,95 @@ describe("CursorAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, IdAllocator.layer))),
   );
 
+  // The first count is a recorded run whose prompt was almost fully cached.
+  it.effect.each([
+    {
+      name: "input already holds the cache reads",
+      status: "finished",
+      usages: [
+        { inputTokens: 11667, outputTokens: 21, cacheReadTokens: 11616, cacheWriteTokens: 0 },
+      ],
+      expected: {
+        usageStatus: "complete",
+        inputTokens: 11667,
+        cachedInputTokens: 11616,
+        cacheCreationTokens: 0,
+        outputTokens: 21,
+      },
+    },
+    {
+      name: "several ended turns add up",
+      status: "finished",
+      usages: [
+        { inputTokens: 100, outputTokens: 10, cacheReadTokens: 60, cacheWriteTokens: 5 },
+        { inputTokens: 200, outputTokens: 20, cacheReadTokens: 90, cacheWriteTokens: 0 },
+      ],
+      expected: {
+        usageStatus: "complete",
+        inputTokens: 300,
+        cachedInputTokens: 150,
+        cacheCreationTokens: 5,
+        outputTokens: 30,
+      },
+    },
+    {
+      name: "an ended turn without usage leaves the sum partial",
+      status: "finished",
+      usages: [
+        { inputTokens: 9, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0 },
+        undefined,
+      ],
+      expected: {
+        usageStatus: "partial",
+        inputTokens: 9,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+        outputTokens: 5,
+      },
+    },
+    {
+      name: "a run without any report stays unavailable, not zero",
+      status: "cancelled",
+      usages: [],
+      expected: { usageStatus: "unavailable" },
+    },
+  ] as const)("records Cursor token usage: $name", ({ status, usages, expected }) =>
+    Effect.gen(function* () {
+      const { runtime, startTurn } = yield* makeFailureRuntime({
+        send: (input) =>
+          Effect.gen(function* () {
+            for (const usage of usages) {
+              yield* input.onDelta!({
+                type: "turn-ended",
+                ...(usage === undefined ? {} : { usage }),
+              }).pipe(Effect.orDie);
+            }
+            return {
+              agentId: "native-cursor-failure",
+              runId: "native-cursor-run",
+              wait: Effect.succeed({ id: "native-cursor-run", status }),
+              cancel: Effect.void,
+            };
+          }),
+      });
+      yield* startTurn;
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+      );
+      const turns = events.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn] : [],
+      );
+      assert.equal(turns[0]?.status, "running");
+      assert.isUndefined(turns[0]?.turnTokenUsage);
+      assert.deepEqual(turns.at(-1)?.turnTokenUsage, {
+        usageScope: "main_agent",
+        hasSubagents: false,
+        ...expected,
+      });
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, IdAllocator.layer))),
+  );
+
   it.effect("names the model when Cursor rejects it at turn start", () =>
     Effect.gen(function* () {
       const { startTurn } = yield* makeFailureRuntime({
