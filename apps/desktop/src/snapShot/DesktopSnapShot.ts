@@ -1598,9 +1598,7 @@ export const make = Effect.gen(function* () {
         ),
         Effect.ignore,
         // Here as well as on every listing, so captures expire even if no window asks for them.
-        Effect.andThen(
-          captureFileNames.pipe(Effect.flatMap(removeExpiredCaptures), Effect.ignore),
-        ),
+        Effect.andThen(captureFileNames.pipe(Effect.flatMap(removeExpiredCaptures), Effect.ignore)),
       ),
     ),
     configure,

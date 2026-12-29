@@ -8,6 +8,7 @@ import {
 } from "@specweave-studio/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Crypto from "effect/Crypto";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -519,12 +520,12 @@ const layerTest = (
             revealSnapShotWindow: () => Effect.sync(activateWindowMock),
             // The window that asked: the focused one, else the first open one.
             snapShotOwner: () =>
-              Effect.sync(() =>
-                Option.fromNullishOr(
-                  focusedWindowMock() ??
-                    allWindowsMock().find((window: Electron.BrowserWindow) => !window.isDestroyed()),
-                ),
-              ),
+              Effect.sync(() => {
+                const open = allWindowsMock() as ReadonlyArray<Electron.BrowserWindow> | undefined;
+                return Option.fromNullishOr<Electron.BrowserWindow | undefined>(
+                  focusedWindowMock() ?? open?.find((window) => !window.isDestroyed()),
+                );
+              }),
             prepareCaptureReveal: Effect.sync(prepareCaptureRevealMock),
             dispatchMenuAction: () => Effect.void,
             dispatchSnapShotEvent: () => Effect.void,
@@ -879,7 +880,7 @@ it.effect("removes waiting captures after 7 days, image and text together", () =
       const id = (digit: number) => `${digit}`.repeat(8) + "-1234-1234-1234-123456789abc";
       const write = Effect.fnUntraced(function* (name: string, ageDays: number) {
         const file = `${captureDirectory}/${name}`;
-        const time = new Date(now - ageDays * day);
+        const time = DateTime.toDate(DateTime.makeUnsafe(now - ageDays * day));
         yield* fileSystem.writeFileString(
           file,
           name.endsWith(".json")

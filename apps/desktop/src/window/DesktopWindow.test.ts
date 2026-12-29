@@ -2592,7 +2592,9 @@ describe("DesktopWindow", () => {
         assert.deepEqual(yield* listPendingSnapShots.handler(undefined, project.event), []);
         assert(Exit.isFailure(yield* Effect.exit(readSnapShot.handler(captureOne, project.event))));
         assert(
-          Exit.isFailure(yield* Effect.exit(acknowledgeSnapShot.handler(captureOne, project.event))),
+          Exit.isFailure(
+            yield* Effect.exit(acknowledgeSnapShot.handler(captureOne, project.event)),
+          ),
         );
 
         const recovered = [{ ...capture, recovered: true }];
@@ -2612,37 +2614,41 @@ describe("DesktopWindow", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("keeps a capture's files when its window closes, then offers it to the main window", () =>
-    Effect.gen(function* () {
-      const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
-      const main = makeAppWindow(1);
-      const project = makeAppWindow(2);
-      const layer = yield* snapShotSession(stateDir, [main.window, project.window]);
-      yield* Effect.gen(function* () {
-        const service = yield* DesktopWindow.DesktopWindow;
-        yield* service.dispatchSnapShotEvent({ type: "requested", id: captureOne });
-        const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne);
-        yield* service.dispatchSnapShotEvent({ type: "ready", id: captureOne });
+  it.effect(
+    "keeps a capture's files when its window closes, then offers it to the main window",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+        const main = makeAppWindow(1);
+        const project = makeAppWindow(2);
+        const layer = yield* snapShotSession(stateDir, [main.window, project.window]);
+        yield* Effect.gen(function* () {
+          const service = yield* DesktopWindow.DesktopWindow;
+          yield* service.dispatchSnapShotEvent({ type: "requested", id: captureOne });
+          const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne);
+          yield* service.dispatchSnapShotEvent({ type: "ready", id: captureOne });
 
-        // While its window is open the capture is that window's alone.
-        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, project.event), [capture]);
-        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), []);
-        assert(Exit.isFailure(yield* Effect.exit(readSnapShot.handler(captureOne, main.event))));
-        assert(
-          Exit.isFailure(yield* Effect.exit(acknowledgeSnapShot.handler(captureOne, main.event))),
-        );
+          // While its window is open the capture is that window's alone.
+          assert.deepEqual(yield* listPendingSnapShots.handler(undefined, project.event), [
+            capture,
+          ]);
+          assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), []);
+          assert(Exit.isFailure(yield* Effect.exit(readSnapShot.handler(captureOne, main.event))));
+          assert(
+            Exit.isFailure(yield* Effect.exit(acknowledgeSnapShot.handler(captureOne, main.event))),
+          );
 
-        project.isDestroyed.mockReturnValue(true);
-        assert.deepEqual(yield* files, [`${captureOne}.json`, `${captureOne}.png`]);
-        // Not even the main window reads it before it has been recovered.
-        assert(Exit.isFailure(yield* Effect.exit(readSnapShot.handler(captureOne, main.event))));
-        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), [
-          { ...capture, recovered: true },
-        ]);
-        yield* acknowledgeSnapShot.handler(captureOne, main.event);
-        assert.deepEqual(yield* files, []);
-      }).pipe(Effect.provide(layer));
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+          project.isDestroyed.mockReturnValue(true);
+          assert.deepEqual(yield* files, [`${captureOne}.json`, `${captureOne}.png`]);
+          // Not even the main window reads it before it has been recovered.
+          assert(Exit.isFailure(yield* Effect.exit(readSnapShot.handler(captureOne, main.event))));
+          assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), [
+            { ...capture, recovered: true },
+          ]);
+          yield* acknowledgeSnapShot.handler(captureOne, main.event);
+          assert.deepEqual(yield* files, []);
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("reveals only the window that asked for the capture", () =>
