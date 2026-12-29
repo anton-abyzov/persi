@@ -69,6 +69,28 @@ export const es: Messages = {
   "Ready while away": "Preparado para ausencias",
   "Remote unlock from {device} works until {date}":
     "El desbloqueo remoto desde {device} funciona hasta {date}",
+  "Restart before you leave if the system is waiting to restart.":
+    "Reinicia antes de irte si el sistema está esperando un reinicio.",
+  "Connect a display and keep it connected.": "Conecta una pantalla y mantenla conectada.",
+  "Turn on Can sign in at the login screen for {device}.":
+    "Activa «Can sign in at the login screen» para {device}.",
+  "Lock this computer and test unlocking from {device}.":
+    "Bloquea este equipo y prueba a desbloquearlo desde {device}.",
+  "Make Persi’s services start before anyone signs in.":
+    "Haz que los servicios de Persi se inicien antes de que alguien inicie sesión.",
+  "Make the network connect before anyone signs in.":
+    "Haz que la red se conecte antes de que alguien inicie sesión.",
+  "Keep this computer plugged in.": "Mantén este equipo conectado a la corriente.",
+  "Turn off automatic suspend on AC power in your session.":
+    "Desactiva la suspensión automática con corriente en tu sesión.",
+  "Turn off automatic suspend on AC power at the login screen.":
+    "Desactiva la suspensión automática con corriente en la pantalla de inicio de sesión.",
+  "Keep the lid open if this computer has one.": "Si este equipo tiene tapa, déjala abierta.",
+  "Plan for someone to type the disk passphrase after a restart.":
+    "Prevé que alguien escriba la frase de contraseña del disco tras un reinicio.",
+  "On {machine}: {step}": "En {machine}: {step}",
+  "On this computer: {step}": "En este equipo: {step}",
+  "Version {version}": "Versión {version}",
   "On this Mac: {step}": "En este Mac: {step}",
   "Since {date}": "Desde {date}",
   "Last unlocked {date}": "Último desbloqueo: {date}",
