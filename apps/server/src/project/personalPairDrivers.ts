@@ -12,6 +12,8 @@ import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAss
 import { drivesPair, type PairReach, pairDriver } from "@specweave-studio/shared/linkedPairSync";
 import * as Effect from "effect/Effect";
 
+import type { PersonalRemovalNotes } from "./personalRemovalNotes.ts";
+
 /** What this side does in one personal pair: drive it, only read the peer, or skip it. */
 export type PersonalPairRole = "drive" | "read" | null;
 
@@ -66,7 +68,7 @@ export const personalPassHolds = (
     readonly selfEnvironmentId: EnvironmentId;
     readonly listProjects: Effect.Effect<ReadonlyArray<Project>>;
     readonly personalSwitchOn?: Effect.Effect<boolean> | undefined;
-    readonly personalRemoving?: Effect.Effect<ReadonlySet<EnvironmentId>, unknown> | undefined;
+    readonly personalRemoving?: PersonalRemovalNotes["pending"] | undefined;
   },
   self: { readonly projectId: ProjectId },
   logicalProjectId: string,

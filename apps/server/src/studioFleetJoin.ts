@@ -9,6 +9,7 @@ import { readMachineTeamRules } from "./teamRules/TeamRules.ts";
 import * as NodeFSP from "node:fs/promises";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - a random temp name keeps two writers from sharing one file.
 import * as NodeCrypto from "node:crypto";
+import * as DateTime from "effect/DateTime";
 import {
   AuthAccessWriteScope,
   AuthSessionId,
@@ -667,7 +668,7 @@ export async function removeFleetMachineEverywhere(input: {
     await notePersonalRemoval(
       input.stateDir ?? join(input.baseDir, "userdata"),
       target.environmentId,
-      new Date().toISOString(),
+      DateTime.formatIso(DateTime.nowUnsafe()),
     ).catch(() => {
       throw new FleetJoinError("write");
     });
