@@ -8,7 +8,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import { act, createElement } from "react";
+import { Toast } from "@base-ui/react/toast";
+import { act, createElement, Fragment } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
 import { getProjectCoordinatorComposer } from "../../studio/projectCoordinatorComposer";
 import type { DesktopSnapShotBridge } from "../../lib/desktopSnapShot";
@@ -723,7 +724,10 @@ it("does not acknowledge a journal that retained pixels but lost the captured co
 });
 
 /** Mounts the coordinator over a desktop bridge whose waiting captures the test controls. */
-async function mountCoordinator(waiting: Array<DesktopPendingSnapShot & { recovered?: boolean }>) {
+async function mountCoordinator(
+  waiting: Array<DesktopPendingSnapShot & { recovered?: boolean }>,
+  toasts: ReturnType<typeof createElement> | null = null,
+) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const readSnapShot = vi.fn(async (id: string) => ({ ...routedCapture, id }));
   const acknowledgeSnapShot = vi.fn(async (id: string) => {
@@ -755,9 +759,17 @@ async function mountCoordinator(waiting: Array<DesktopPendingSnapShot & { recove
   const addToast = vi.spyOn(toastManager, "add");
   const closeToast = vi.spyOn(toastManager, "close");
   const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
+  const tree = () => createElement(Fragment, null, toasts, createElement(SnapShotCoordinator));
+  // A toast element whose exit animation never ends while the test looks.
+  const toastNode = Object.assign(new EventTarget(), {
+    style: {},
+    offsetHeight: 40,
+    hasAttribute: () => false,
+    getAnimations: () => [{ finished: new Promise(() => undefined) }],
+  });
   let renderer!: ReactTestRenderer;
   await act(async () => {
-    renderer = create(createElement(SnapShotCoordinator));
+    renderer = create(tree(), { createNodeMock: () => toastNode });
     await settle();
   });
   return {
@@ -773,7 +785,7 @@ async function mountCoordinator(waiting: Array<DesktopPendingSnapShot & { recove
         step();
         await settle();
       }),
-    render: () => act(() => renderer.update(createElement(SnapShotCoordinator))),
+    render: () => act(() => renderer.update(tree())),
     unmount: () => act(() => renderer.unmount()),
   };
 }
@@ -876,6 +888,81 @@ describe("captures recovered from a closed window", () => {
       await app.unmount();
     }
   });
+
+  it("reports an accepted capture that is gone and forgets the choice", async () => {
+    const waiting = [{ ...routedCapture, recovered: true }];
+    const app = await mountCoordinator(waiting);
+    try {
+      waiting.length = 0;
+      await app.run(() => press(app.offers()[0]?.actionProps));
+      expect(app.errors()).toHaveLength(1);
+      expect(app.errors()[0]?.title).toBe("Snapshot could not be attached");
+      expect(attached()).toEqual([]);
+      await app.run(() => window.dispatchEvent(new Event("focus")));
+      expect(app.errors()).toHaveLength(1);
+
+      // Nothing remembers the old choice: the same id is offered again and goes to the chat
+      // that is open now, not to the one that was open then.
+      const later = scopeThreadRef(environmentId, ThreadId.make("later-thread"));
+      routing.routeThreadRef = later;
+      routing.location = { href: "/env/later-thread", pathname: "/env/later-thread" };
+      await app.render();
+      waiting.push({ ...routedCapture, recovered: true });
+      await app.run(() => window.dispatchEvent(new Event("focus")));
+      expect(app.readSnapShot).not.toHaveBeenCalled();
+      expect(app.offers()).toHaveLength(2);
+      await app.run(() => press(app.offers()[1]?.actionProps));
+      expect(attached()).toEqual([]);
+      expect(
+        useComposerDraftStore
+          .getState()
+          .getComposerDraft(later)
+          ?.images.map((image) => image.id),
+      ).toEqual([routedCapture.id]);
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it.each(["Attach", "Delete"])(
+    "shows the new offer when %s fails while the old one is still leaving",
+    async (action) => {
+      // The real toast list: a card stays in its off-screen "starting" state until it mounts.
+      let shown: ReadonlyArray<{
+        type?: string | undefined;
+        transitionStatus?: string | undefined;
+      }> = [];
+      function Cards() {
+        const { toasts } = Toast.useToastManager();
+        shown = toasts;
+        return createElement(
+          Fragment,
+          null,
+          toasts.map((toast) => createElement(Toast.Root, { key: toast.id, toast })),
+        );
+      }
+      const app = await mountCoordinator(
+        [{ ...routedCapture, recovered: true }],
+        createElement(Toast.Provider, { toastManager }, createElement(Cards)),
+      );
+      const visibleOffers = () =>
+        shown.filter((toast) => toast.type === "info" && toast.transitionStatus === undefined);
+      try {
+        expect(visibleOffers()).toHaveLength(1);
+        app.readSnapShot.mockRejectedValueOnce(new Error("Could not read the snapshot."));
+        app.acknowledgeSnapShot.mockRejectedValueOnce(new Error("Could not remove it."));
+        const offer = app.offers()[0];
+        await app.run(() =>
+          press(action === "Attach" ? offer?.actionProps : offer?.data?.secondaryActionProps),
+        );
+        expect(app.errors()).toHaveLength(1);
+        expect(app.offers()).toHaveLength(2);
+        expect(visibleOffers()).toHaveLength(1);
+      } finally {
+        await app.unmount();
+      }
+    },
+  );
 
   it("opens the conversation it attached to when another page is showing", async () => {
     const app = await mountCoordinator([{ ...routedCapture, recovered: true }]);
