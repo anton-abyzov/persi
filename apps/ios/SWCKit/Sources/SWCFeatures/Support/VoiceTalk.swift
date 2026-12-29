@@ -470,7 +470,7 @@ public final class VoiceTalk {
   /// Another of Persi's linked machines that serves live voice when Persi's
   /// own cannot (an older app there, 1719). Found by `pickVoiceMachine`, and
   /// kept across launches so a locked phone reaches the same machine.
-  @ObservationIgnored public private(set) var voiceMachineId: String? =
+  @ObservationIgnored public internal(set) var voiceMachineId: String? =
     UserDefaults.standard.string(forKey: VoiceTalk.voiceMachineKey) {
     didSet { UserDefaults.standard.set(voiceMachineId, forKey: Self.voiceMachineKey) }
   }
@@ -558,6 +558,13 @@ public final class VoiceTalk {
   public static func machineRoute(_ model: AppModel) -> (any VoiceRpc)? {
     guard let engine = model.engine as? LiveEngine, let environmentId = voiceEnvironment(model) else { return nil }
     return engine.voiceRpc(environmentId)
+  }
+
+  /// The machine that speaks Persi's written replies, and so the one whose key
+  /// and voice Settings edits: Persi's own, never the one picked for live talk.
+  static func replyRoute(_ model: AppModel) -> (any VoiceRpc)? {
+    guard let engine = model.engine as? LiveEngine, let own = model.aide?.ref.environmentId else { return nil }
+    return engine.voiceRpc(own)
   }
 
   static func machineLockedRoute(_ model: AppModel) -> (any VoiceRpc)? {

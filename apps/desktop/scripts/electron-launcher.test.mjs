@@ -49,6 +49,13 @@ describe("electron development launcher", () => {
     assert.notInclude(environmentScript, "\nexport VITE_DEV_SERVER_URL=");
   });
 
+  it("says why the macOS app reads the Documents folder", () => {
+    assert.match(
+      resolveMacBundleInfoPlistStrings("Persi (Dev) Launcher").NSDocumentsFolderUsageDescription,
+      /reads project files you open/,
+    );
+  });
+
   // The launcher is a macOS shell script; Windows has no execute mode bits.
   it.skipIf(hostPlatform === "win32")(
     "restores execute permissions on an unchanged launcher",

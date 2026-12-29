@@ -99,6 +99,12 @@ describe("the Codex row at first run, with the Codex CLI's own sign-in", () => {
     expect(text()).not.toContain("Sign in with ChatGPT");
   });
 
+  it("moves to the app's ChatGPT sign-in on Use another account", async () => {
+    await show(codex());
+    await act(async () => button("Use another account").click());
+    expect(onModeChange).toHaveBeenCalledExactlyOnceWith("managed");
+  });
+
   it("has one button, Sign in with ChatGPT, when the CLI is not signed in", async () => {
     await show(codex({ status: "error", auth: { status: "unauthenticated" } }));
     expect(buttons()).toEqual(["Sign in with ChatGPT"]);

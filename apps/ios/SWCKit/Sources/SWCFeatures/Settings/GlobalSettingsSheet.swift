@@ -459,7 +459,7 @@ struct VoiceSettingsCard: View {
 
   private var replyRpc: (any VoiceRpc)? {
     if let sample = model.engine as? FixtureEngine, sample.scenario == .providers { return sampleReplyRpc }
-    return VoiceTalk.machineRoute(model)
+    return VoiceTalk.replyRoute(model)
   }
 }
 

@@ -38,6 +38,13 @@ const SYSTEM = {
 describe("tokens.css", () => {
   const css = buildTokensCss(SYSTEM);
 
+  it("starts with a comment saying it is generated", () => {
+    expect(css.split("\n")[0]).toBe(
+      '/* Generated from the design system "Acme * / brand" (revision 4). */',
+    );
+    expect(css).toContain("Do not edit");
+  });
+
   it("puts the first mode on :root and each other mode under its data-theme", () => {
     expect(css).toContain(
       [

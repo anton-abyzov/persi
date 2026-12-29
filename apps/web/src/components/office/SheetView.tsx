@@ -9,6 +9,7 @@ import {
   addChart,
   cellInputText,
   cellName,
+  parseCellAddress,
   parseCellRange,
   chartFromSelection,
   columnLetters,
@@ -52,6 +53,8 @@ import { SheetColumnsPanel, SheetConflictBanner, SheetInsertChartForm } from "./
 import {
   type ColumnSortState,
   type Selection,
+  SHEET_VIEW_COLUMNS,
+  SHEET_VIEW_ROWS,
   chartOverrideKey,
   normalize,
   sheetGridModel,
@@ -262,7 +265,19 @@ export function SheetView(props: {
     return { ...tab, widths: { ...tab.widths, ...localWidths } };
   }, [localWidths, tab]);
 
-  const reach = selection?.focus;
+  // Drawn as far as this window's own cell and the cells the others are on, so their flags show.
+  const liveOthers = live?.others;
+  const liveTab = liveTabIds?.[activeIndex];
+  const reach = useMemo(() => {
+    let far = selection?.focus;
+    for (const other of liveOthers ?? []) {
+      const at =
+        other.cell === undefined || other.tab !== liveTab ? null : parseCellAddress(other.cell);
+      if (at === null || at.row >= SHEET_VIEW_ROWS || at.col >= SHEET_VIEW_COLUMNS) continue;
+      far = { row: Math.max(far?.row ?? 0, at.row), col: Math.max(far?.col ?? 0, at.col) };
+    }
+    return far;
+  }, [liveOthers, liveTab, selection?.focus]);
   const grid = useMemo(() => {
     if (!effectiveTab || !document || !evaluation) return null;
     return sheetGridModel({
@@ -362,7 +377,13 @@ export function SheetView(props: {
           if (drawn > PRESENCE_RANGE_CELLS) break;
         }
       }
-      marks.set(other.cell, { name: other.name, color: other.color, focus: true });
+      const there = marks.get(other.cell);
+      marks.set(
+        other.cell,
+        there?.focus === true
+          ? { ...there, name: `${there.name}, ${other.name}` }
+          : { name: other.name, color: other.color, focus: true },
+      );
     }
     return marks;
   }, [others, placeTab]);

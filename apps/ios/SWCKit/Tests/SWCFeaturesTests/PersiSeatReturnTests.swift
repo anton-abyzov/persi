@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import SWCFeatures
 @testable import SWCSync
+import SWCTransport
 import SWCWire
 
 /// A linked Persi goes back to the machine chosen on this phone (1989). The
@@ -84,6 +85,23 @@ struct PersiSeatReturnTests {
     fleet.router.openExact(.aide(alpha))
     #expect(fleet.router.root == .aide(alpha))
     return fleet
+  }
+
+  /// 1707 AC-03: the ElevenLabs key goes to the machine Settings names, also
+  /// while live talk was moved to another of Persi's machines.
+  @Test func theReplyVoiceKeyGoesToPersisOwnMachineNotTheOnePickedForLiveTalk() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("machines-\(UUID().uuidString).json")
+    let live = AppModel(engine: LiveEngine(registry: MachineRegistry(fileURL: file), credentials: InMemoryCredentialStore()))
+    let own = try publish(Fleet(), seats: [alpha, bravo])
+    live.aide = own
+    let picked = try #require([alpha, bravo].first { $0 != own.ref })
+    let before = VoiceTalk.shared.voiceMachineId
+    defer { VoiceTalk.shared.voiceMachineId = before }
+    VoiceTalk.shared.voiceMachineId = picked.environmentId
+    let talk = try #require(VoiceTalk.machineRoute(live) as? MachineVoiceRpc)
+    #expect(talk.environmentId == picked.environmentId)
+    let reply = try #require(VoiceTalk.replyRoute(live) as? MachineVoiceRpc)
+    #expect(reply.environmentId == own.ref.environmentId)
   }
 
   @Test func theChosenMachineSleepsAndWakes() throws {

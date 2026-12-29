@@ -49,7 +49,7 @@ const folderWithSheet = Effect.gen(function* () {
 });
 
 it.layer(layerTest, { excludeTestServices: true })("a sheet outside every project", (it) => {
-  it.effect("opens to view, and is refused for editing before anything is kept beside it", () =>
+  it.effect("opens to view, and says why, before anything is kept beside it", () =>
     Effect.gen(function* () {
       const sessions = yield* DocumentSession.DocumentSession;
       const roots = yield* OfficeWriteRoots.OfficeWriteRoots;
@@ -61,8 +61,12 @@ it.layer(layerTest, { excludeTestServices: true })("a sheet outside every projec
           .open({ cwd, relativePath: RELATIVE, sessionKey: `window-${access}`, access })
           .pipe(Stream.take(1), Stream.runCollect, Effect.scoped);
 
-      const refused = yield* first(elsewhere, "edit").pipe(Effect.flip);
-      expect(refused.detail).toContain("is not part of a project on this machine");
+      const refused = yield* first(elsewhere, "edit");
+      expect(Array.from(refused)[0]).toMatchObject({
+        type: "snapshot",
+        access: "view",
+        unsaved: expect.stringContaining("is not part of a project on this machine"),
+      });
       expect(NodeFS.readdirSync(elsewhere)).toEqual([RELATIVE]);
 
       const viewed = yield* first(elsewhere, "view");

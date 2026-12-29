@@ -171,6 +171,51 @@ describe("a sheet edited live", () => {
     expect(cell(inst.root, "A1").props["data-presence"]).toBeUndefined();
   });
 
+  it("names everyone on one cell, and draws far enough to show who is past the data", () => {
+    const inst = render(
+      binding({
+        others: [
+          { id: "w2", name: "Window 2", color: 1, tab: "t1", cell: "B2" },
+          { id: "a1", name: "Planner", color: 2, tab: "t1", cell: "B2" },
+          { id: "w3", name: "Window 3", color: 3, tab: "t1", cell: "M90" },
+          { id: "w4", name: "Window 4", color: 4, tab: "t1", cell: "A90000" },
+        ],
+      }),
+    );
+    expect(inst.root.findAllByProps({ "data-presence-flag": "Window 2, Planner" })).toHaveLength(1);
+    expect(cell(inst.root, "M90").props["data-presence"]).toBe("focus");
+    // Past what the grid ever draws, and not a reason to draw all of it.
+    expect(inst.root.findAllByProps({ "data-cell": "A200" })).toHaveLength(0);
+  });
+
+  it("leaves someone else's value when an editor was opened and not typed in", () => {
+    const commits: unknown[] = [];
+    const commit = (next: unknown) => {
+      commits.push(next);
+      return true;
+    };
+    const inst = render(binding({ commit }));
+    const editor = () =>
+      inst.root.findAll(
+        (node) => typeof node.props.onAction === "function" && node.props.store !== undefined,
+      )[0]!;
+    const theirs = setCells(DOCUMENT, 0, [[{ col: 1, row: 0 }, 42]]);
+    act(() => cell(inst.root, "B1").props.onMouseDown({ shiftKey: false }));
+    act(() => cell(inst.root, "B1").props.onDoubleClick());
+    act(() => {
+      inst.update(
+        <SheetView text="not a sheet" mode="light" live={binding({ commit, document: theirs })} />,
+      );
+    });
+    act(() => editor().props.onAction({ type: "commit", move: null }));
+    expect(commits).toHaveLength(0);
+    // Typed in, it is this window's edit.
+    act(() => cell(inst.root, "B1").props.onDoubleClick());
+    act(() => editor().props.store.set({ text: "7", caret: 1, pointed: null }));
+    act(() => editor().props.onAction({ type: "commit", move: null }));
+    expect(commits).toHaveLength(1);
+  });
+
   it("tells the others where this window is", () => {
     const live = binding();
     const inst = render(live);
