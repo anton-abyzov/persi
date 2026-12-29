@@ -30,11 +30,13 @@ import { workerClientName } from "../fleet/workerGrantMint.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as Outbox from "../project/CoordinatorMessageOutbox.ts";
+import { membershipOf } from "../project/CoordinatorMessageFrame.ts";
 import * as Receiver from "../project/CoordinatorMessageReceiver.ts";
 import {
   body,
   LINUX,
   M5,
+  outgoing,
   PROJECT,
   projectOf,
 } from "../project/CoordinatorMessageReceiver.testkit.ts";
@@ -59,6 +61,23 @@ const projectsWith = (project: ReturnType<typeof projectOf>) =>
   Layer.mock(ProjectService)({
     getById: (id) => Effect.succeed(id === project.id ? Option.some(project) : Option.none()),
   });
+
+/** A finding M5 sent linux-mini, naming one report on M5. */
+const REPORT = ".specweave/increments/0001-release/reports/notes.md";
+const reportFromM5 = outgoing("finding-from-m5", "finding", {
+  direction: "incoming",
+  peerEnvironmentId: M5,
+  projectId: LINUX_PROJECT,
+  outgoingMembership: undefined,
+  refs: [{ kind: "report", environmentId: M5, path: REPORT, bytes: 10 }],
+  admittedUnder: {
+    grantStamp: "grant",
+    operate: false,
+    capabilities: ["coordinator-message.v1"],
+    sessionId: "session",
+    membership: membershipOf(projectOf(LINUX_PROJECT), M5, LINUX)!,
+  },
+});
 
 /** M5 with one linux-mini sign-in, and linux-mini's outbox pointed at it. */
 const pair = Effect.gen(function* () {
@@ -175,7 +194,7 @@ const pair = Effect.gen(function* () {
           projectsWith(projectOf(LINUX_PROJECT)),
         ),
       ),
-      Layer.provideMerge(Store.layerMemory()),
+      Layer.provideMerge(Store.layerMemory([reportFromM5])),
     ),
   );
   const outbox = Context.get(linux, Outbox.CoordinatorMessageOutbox);
@@ -194,6 +213,13 @@ const pair = Effect.gen(function* () {
         clientRequestId,
         message: body({ refs: [], userStep: undefined }),
       }),
+    read: outbox.read({
+      projectId: LINUX_PROJECT,
+      threadId: ThreadId.make(`project-coordinator:${LINUX_PROJECT}`),
+      messageId: reportFromM5.id,
+      path: REPORT,
+      offset: 0,
+    }),
   };
 });
 
@@ -212,6 +238,32 @@ describe("a coordinator message M5 refuses, as linux-mini's agent reads it (1427
     }).pipe(Effect.scoped),
   );
 
+  it.live("names both machines when a revoked linux-mini reads a report M5 named", () =>
+    Effect.gen(function* () {
+      const { grants, answers, read } = yield* pair;
+      yield* grants.revoke(LINUX);
+      expect((yield* Effect.flip(read)).message).toBe(
+        "M5 no longer lets linux-mini read its reports. The user can allow it on M5 in Settings > Machines.",
+      );
+      expect(answers).toEqual([401]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("names both machines when linux-mini's own Team rules hold its messages", () =>
+    Effect.gen(function* () {
+      const { answers, read, send } = yield* pair;
+      const held = {
+        current: Effect.succeed({ status: "hold", source: "machine", issues: [] } as never),
+        forFolder: () => Effect.succeed({ status: "none" } as never),
+      } satisfies TeamRulesShape;
+      const page = yield* Effect.flip(read).pipe(Effect.provideService(TeamRules, held));
+      expect(page.message).toMatch(/^linux-mini could not read this report on M5: /);
+      const sent = yield* Effect.flip(send("held")).pipe(Effect.provideService(TeamRules, held));
+      expect(sent.message).toMatch(/^linux-mini could not send M5 this message: /);
+      expect(answers).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
   it.live("names both machines when linux-mini's access ran out or was never given", () =>
     Effect.gen(function* () {
       const { lose, send } = yield* pair;
@@ -226,18 +278,18 @@ describe("a coordinator message M5 refuses, as linux-mini's agent reads it (1427
 
   it.live("names both machines when M5's Team rules turn linux-mini away", () =>
     Effect.gen(function* () {
-      const { answers, rule, send } = yield* pair;
+      const { answers, read, rule, send } = yield* pair;
       rule({
         status: "active",
         source: "machine",
         fingerprint: "f".repeat(64),
         rules: { reach: { machines: "none" } },
       } as never);
+      const refused = (yield* Effect.flip(read)).message;
       const { message } = yield* Effect.flip(send("ruled"));
-      expect(message).toMatch(
-        /^M5 refused linux-mini's message: .*turn off working across machines/,
-      );
-      expect(answers).toEqual([403]);
+      expect(message).toMatch(/^M5 refused linux-mini: .*turn off working across machines/);
+      expect(refused).toBe(message);
+      expect(answers).toEqual([403, 403]);
     }).pipe(Effect.scoped),
   );
 });

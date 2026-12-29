@@ -1,6 +1,6 @@
 import * as Data from "effect/Data";
 import { stringifyJson } from "../json.ts";
-import { endedAccessMessage } from "./coordinatorMessageRefusals.ts";
+import { failedCallMessage, type MessageCall } from "./coordinatorMessageRefusals.ts";
 import type { ProjectServiceError } from "./ProjectService.ts";
 import type { CoordinatorMessageStoreError } from "./CoordinatorMessageStore.ts";
 /** Durable outgoing messages. A retry keeps both ids, including after a lost reply. */
@@ -404,14 +404,13 @@ export const layer = Layer.effect(
     const self = yield* environment.getEnvironmentId;
     // The fleet list and nicknames as this layer was built with them, as on the receiver.
     const context = yield* Effect.context<never>();
-    /** An ended access said with both machines' names (AC-12); any other failure as it came. */
+    /** Every failed call to another machine, said with both machines' names (AC-12). */
     const namingBoth =
-      (peer: EnvironmentId) =>
+      (peer: EnvironmentId, asked: MessageCall) =>
       <A>(call: Effect.Effect<A, HandoffPeerError>) =>
         call.pipe(
           Effect.catch((error) =>
             Effect.gen(function* () {
-              if (error.grant === undefined) return yield* error;
               const labels = yield* labelsOf.pipe(
                 Effect.provideContext(context),
                 Effect.orElseSucceed(() => new Map<string, string>()),
@@ -428,7 +427,7 @@ export const layer = Layer.effect(
                 "the other machine";
               return yield* new HandoffPeerError({
                 ...error,
-                message: endedAccessMessage(error, receiver, own) ?? error.message,
+                message: failedCallMessage(error, asked, receiver, own),
               });
             }),
           ),
@@ -475,7 +474,7 @@ export const layer = Layer.effect(
       deliver: (row, request) =>
         peers
           .coordinatorMessage(row.peerEnvironmentId, request)
-          .pipe(namingBoth(row.peerEnvironmentId)),
+          .pipe(namingBoth(row.peerEnvironmentId, "send")),
       receipt: (row) =>
         Effect.gen(function* () {
           const member = yield* destination(
@@ -770,7 +769,7 @@ export const layer = Layer.effect(
             path: input.path,
             offset: input.offset,
           })
-          .pipe(namingBoth(row.peerEnvironmentId));
+          .pipe(namingBoth(row.peerEnvironmentId, "read"));
         const currentMember = yield* destination(
           row.projectId,
           row.peerEnvironmentId,

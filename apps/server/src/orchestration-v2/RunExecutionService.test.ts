@@ -3842,8 +3842,13 @@ it.effect("offers a start-only turn no second time once its deadline passed duri
       }),
     );
     yield* TestClock.adjust("30 seconds");
-    yield* Fiber.join(fiber);
+    const { observed, written } = yield* Fiber.join(fiber);
     assert.equal(yield* Ref.get(attempts), 1);
+    assert.equal(observed[0], "run:failed");
+    const error = written.find((item) => item.type === "error");
+    // It ended on the deadline, not on the first offer's failed status check.
+    assert.isDefined(error);
+    assert.notInclude(error?.failure.message ?? "", "status check");
   }),
 );
 

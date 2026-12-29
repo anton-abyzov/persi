@@ -24,17 +24,33 @@ export const ungrantedMessageRefusal = (receiver: string, sender: string) =>
 
 /** The receiver's Team rules turn the sender away; `reason` is the rule's own sentence. */
 export const ruledMessageRefusal = (receiver: string, sender: string, reason: string) =>
-  needsGrant(`${receiver} refused ${sender}'s message: ${reason}`);
+  needsGrant(`${receiver} refused ${sender}: ${reason}`);
+
+/** What the sender asked of the receiver: to take a message, or a page of a report it named. */
+export type MessageCall = "send" | "read";
 
 /**
- * What the sender tells its agent when its access to the receiver ended. A
- * revoke ends the sign-in too, so the receiver answers a bare 401 and cannot
- * say who it refused; the sender knows both names. Undefined for any other
- * failure, whose own sentence stands.
+ * What the sender tells its agent when a call to the receiver failed, always
+ * with both names. A revoke ends the sign-in too, so the receiver answers a
+ * bare 401 and cannot say who it refused; the sender knows both names. Any
+ * other failure keeps its own sentence, led by the names it leaves out.
  */
-export const endedAccessMessage = (error: HandoffPeerError, receiver: string, sender: string) =>
-  error.grant === "revoked" || error.grant === "expired"
-    ? revokedMessageRefusal(receiver, sender).message
-    : error.grant === "none"
+export const failedCallMessage = (
+  error: Pick<HandoffPeerError, "grant" | "message">,
+  call: MessageCall,
+  receiver: string,
+  sender: string,
+) => {
+  if (error.grant === "revoked" || error.grant === "expired")
+    return call === "send"
+      ? revokedMessageRefusal(receiver, sender).message
+      : `${receiver} no longer lets ${sender} read its reports. The user can allow it on ${receiver} in Settings > Machines.`;
+  if (error.grant === "none")
+    return call === "send"
       ? `${receiver} takes no messages from ${sender}: ${sender} has no grant on ${receiver}.`
-      : undefined;
+      : `${receiver} lets ${sender} read no reports: ${sender} has no grant on ${receiver}.`;
+  if (error.message.includes(receiver) && error.message.includes(sender)) return error.message;
+  return call === "send"
+    ? `${sender} could not send ${receiver} this message: ${error.message}`
+    : `${sender} could not read this report on ${receiver}: ${error.message}`;
+};
