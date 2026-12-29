@@ -1,13 +1,22 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { AcpRegistrySettings } from "@specweave-studio/contracts";
 import { AcpRequestError } from "@specweave-studio/effect-acp/errors";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import { ChildProcessSpawner } from "effect/process";
+import * as TestClock from "effect/testing/TestClock";
 import {
   acknowledgeCopilotStartupModel,
   negotiateCopilotStartupModel,
   confirmCopilotStartupModel,
+  COPILOT_STARTUP_PROBE_TTL_MS,
   isCopilotStartupModelCandidate,
+  prepareCopilotStartupModel,
   resetCopilotStartupModel,
   supportsCopilotStartupModel,
 } from "./CopilotStartupModel.ts";
@@ -415,5 +424,136 @@ describe("Copilot startup model", () => {
       });
       expect(calls).toEqual(["legacy:denied"]);
     }),
+  );
+});
+
+const probeFixture = Effect.fn("copilotStartupProbeFixture")(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const folder = yield* fileSystem.makeTempDirectoryScoped({ prefix: "copilot-startup-probe-" });
+  const binary = path.join(folder, "copilot");
+  yield* fileSystem.writeFileString(binary, "one");
+  const cli = { version: "1.0.97", exitCode: 0, spawns: 0 };
+  const spawner = ChildProcessSpawner.make((command) =>
+    Effect.sync(() => {
+      cli.spawns += 1;
+      const help = command._tag === "StandardCommand" && command.args.includes("--help");
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(cli.exitCode)),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout: Stream.make(new TextEncoder().encode(help ? "  --model <model>" : cli.version)),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      });
+    }),
+  );
+  const prepare = (
+    environment: NodeJS.ProcessEnv = {},
+    model = selected,
+    instanceId = "copilot-one",
+  ) =>
+    prepareCopilotStartupModel({
+      settings,
+      resolved: { ...resolved, spawn: { ...resolved.spawn, command: binary, cwd: folder } },
+      model,
+      spawner,
+      probeReuse: { fileSystem, instanceId, environment: { HOME: folder, ...environment } },
+    });
+  return { binary, cli, fileSystem, folder, path, prepare };
+});
+
+const withFiles = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+describe("Copilot startup probe reuse", () => {
+  it.effect("starts no extra process for the same binary and account within the window", () =>
+    withFiles(
+      Effect.gen(function* () {
+        const { cli, prepare } = yield* probeFixture();
+        expect((yield* prepare())?.spawn.args).toContain(`--model=${selected}`);
+        expect(cli.spawns).toBe(2);
+        yield* TestClock.adjust(COPILOT_STARTUP_PROBE_TTL_MS - 1);
+        expect((yield* prepare({}, "other-model"))?.spawn.args).toContain("--model=other-model");
+        expect(cli.spawns).toBe(2);
+        yield* TestClock.adjust(1);
+        yield* prepare();
+        expect(cli.spawns).toBe(4);
+      }),
+    ),
+  );
+
+  it.effect("remembers a version that keeps its own model selection", () =>
+    withFiles(
+      Effect.gen(function* () {
+        const { cli, prepare } = yield* probeFixture();
+        cli.version = "1.0.98";
+        expect(yield* prepare()).toBeUndefined();
+        expect(yield* prepare()).toBeUndefined();
+        expect(cli.spawns).toBe(1);
+      }),
+    ),
+  );
+
+  it.effect("reads again for another binary, home, account or instance", () =>
+    withFiles(
+      Effect.gen(function* () {
+        const { binary, cli, fileSystem, folder, path, prepare } = yield* probeFixture();
+        yield* prepare();
+        yield* fileSystem.writeFileString(binary, "changed size");
+        yield* prepare();
+        expect(cli.spawns).toBe(4);
+        yield* prepare({ COPILOT_HOME: path.join(folder, "other-home") });
+        expect(cli.spawns).toBe(6);
+        yield* prepare({ GH_TOKEN: "fixture-token" });
+        expect(cli.spawns).toBe(8);
+        yield* prepare({}, selected, "copilot-two");
+        expect(cli.spawns).toBe(10);
+        yield* fileSystem.makeDirectory(path.join(folder, ".copilot"));
+        yield* fileSystem.writeFileString(
+          path.join(folder, ".copilot", "config.json"),
+          JSON.stringify({ lastLoggedInUser: { host: "https://github.com", login: "octocat" } }),
+        );
+        yield* prepare();
+        expect(cli.spawns).toBe(12);
+      }),
+    ),
+  );
+
+  it.effect("never remembers a failed read", () =>
+    withFiles(
+      Effect.gen(function* () {
+        const { cli, prepare } = yield* probeFixture();
+        cli.exitCode = 1;
+        expect((yield* prepare().pipe(Effect.result))._tag).toBe("Failure");
+        expect(cli.spawns).toBe(1);
+        cli.exitCode = 0;
+        cli.version = "";
+        expect(yield* prepare()).toBeUndefined();
+        expect(cli.spawns).toBe(2);
+        cli.version = "1.0.97";
+        expect(yield* prepare()).toBeDefined();
+        expect(cli.spawns).toBe(4);
+      }),
+    ),
+  );
+
+  it.effect("reads again after a session did not start with the model", () =>
+    withFiles(
+      Effect.gen(function* () {
+        const { cli, prepare } = yield* probeFixture();
+        const prepared = yield* prepare();
+        const { runtime } = nativeRuntime(started("other-model"));
+        const result = yield* prepared!.acknowledge(runtime).start().pipe(Effect.result);
+        expect(result._tag).toBe("Failure");
+        yield* prepare();
+        expect(cli.spawns).toBe(4);
+      }),
+    ),
   );
 });

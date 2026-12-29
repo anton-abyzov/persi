@@ -5,6 +5,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -290,6 +291,36 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
         });
       }),
   );
+
+  it.effect("records one span per request, named by its method, ended with the reply", () => {
+    const spans: Array<Tracer.NativeSpan> = [];
+    return Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({ stdio });
+      const pending = yield* transport
+        .request("config/read", { cwd: "/w" })
+        .pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+      const open = spans.filter((span) => span.name === "codex-app-server.request");
+      assert.equal(open.length, 1);
+      assert.equal(open[0]?.attributes.get("rpc.method"), "config/read");
+      assert.equal(open[0]?.status._tag, "Started");
+      yield* Queue.offer(input, encodeJsonl({ id: 1, result: { config: {} } }));
+      yield* Fiber.join(pending);
+      assert.equal(open[0]?.status._tag, "Ended");
+    }).pipe(
+      Effect.provideService(
+        Tracer.Tracer,
+        Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            spans.push(span);
+            return span;
+          },
+        }),
+      ),
+    );
+  });
 
   it.effect("routes a large notification fragmented across thousands of input chunks", () =>
     Effect.gen(function* () {
