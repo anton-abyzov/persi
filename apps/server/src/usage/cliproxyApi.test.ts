@@ -154,6 +154,35 @@ describe("CLIProxyAPI built-in management API", () => {
       }),
   );
 
+  it.effect("keeps every account when a reset has an unusual date or a blank id", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1788710400000);
+      const test = fixture({
+        upstream: (request) => ({
+          status: 200,
+          body: request.url?.endsWith("rate-limit-reset-credits")
+            ? {
+                credits: [
+                  credit(" "),
+                  credit(" spaced ", "Sun, 01 Feb 2099 00:00:00 UTC"),
+                  credit("undated", "soon"),
+                ],
+              }
+            : { rate_limit: { primary_window: { used_percent: 12 } } },
+        }),
+      });
+      const api = yield* test.api;
+      const result = yield* api.readAccounts(config);
+      expect(result.map((account) => account.usageLimits.resetCredits)).toEqual(
+        [1, 2].map(() => ({
+          availableCount: 2,
+          nextExpiresAt: "2099-01-01T00:00:00.000Z",
+          fullResetExpiries: [{ id: "spaced", expiresAt: "2099-02-01T00:00:00.000Z" }],
+        })),
+      );
+    }),
+  );
+
   it.effect("keeps usage when the credits endpoint fails", () =>
     Effect.gen(function* () {
       const test = fixture({
