@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, describe, expect, it, vi } from "@effect/vitest";
-import { HostProcessEnvironment } from "@specweave-studio/shared/hostProcess";
+import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { symlinksSupported } from "@specweave-studio/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -2410,7 +2410,7 @@ describe("makeSensitivePathGuard", () => {
       withBusyHome(async ({ busyDir, ordinary, newGuard }) => {
         const ordinaryStat = await NodeFS.promises.stat(ordinary, { bigint: true });
         const { state } = churn(busyDir);
-        for (const platform of [NodeOS.platform(), "linux"] as const) {
+        for (const platform of [HostProcessPlatform.defaultValue(), "linux"] as const) {
           const before = state.listings;
           const guard = newGuard(platform);
           expect(await guard.matchesProtectedIdentity(ordinary)).toBe(false);
