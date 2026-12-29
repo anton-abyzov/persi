@@ -3542,7 +3542,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       name: "keeping-goal",
       userAgent: "SpecWeave Studio/0.177.3 (Mac OS 27.2.1; arm64)",
       sent: true,
-      goal: true,
+      goal: "before" as const,
+    },
+    // The goal starts after the compaction, in the same turn.
+    {
+      name: "keeping-late-goal",
+      userAgent: "SpecWeave Studio/0.177.3 (Mac OS 27.2.1; arm64)",
+      sent: true,
+      goal: "after" as const,
     },
   ])(
     "sends the project snapshot again after a compaction only when Codex dropped it ($name)",
@@ -3568,6 +3575,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             createdAt: 1782622440,
             updatedAt: 1782622450,
           };
+          const goalActiveEntry = {
+            type: "emit_inbound" as const,
+            label: "goal active",
+            frame: {
+              method: "thread/goal/updated",
+              params: { threadId: nativeThreadId, turnId: nativeTurnId, goal: activeGoal },
+            },
+          };
           const transcript = makeCodexReplayTranscript({
             scenario: `compaction-context-${name}`,
             entries: [
@@ -3586,22 +3601,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 },
               },
               ...first.slice(2),
-              ...(goal
-                ? [
-                    {
-                      type: "emit_inbound" as const,
-                      label: "goal active",
-                      frame: {
-                        method: "thread/goal/updated",
-                        params: {
-                          threadId: nativeThreadId,
-                          turnId: nativeTurnId,
-                          goal: activeGoal,
-                        },
-                      },
-                    },
-                  ]
-                : []),
+              ...(goal === "before" ? [goalActiveEntry] : []),
               {
                 type: "emit_inbound",
                 label: "compacted",
@@ -3614,6 +3614,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   },
                 },
               },
+              ...(goal === "after" ? [goalActiveEntry] : []),
               {
                 type: "emit_inbound",
                 label: "done",
