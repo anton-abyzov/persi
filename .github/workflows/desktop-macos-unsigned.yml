@@ -74,6 +74,29 @@ jobs:
       - name: Install desktop dependencies
         run: vp install --filter=@specweave-studio/desktop... --filter=specweave-studio... --filter=@specweave-studio/web... --filter=@specweave-studio/scripts...
 
+      - name: Select Xcode 26
+        shell: bash
+        run: |
+          set -euo pipefail
+          major() { DEVELOPER_DIR="$1" xcodebuild -version 2> /dev/null | sed -n '1s/^Xcode \([0-9][0-9]*\).*/\1/p' || true; }
+          current="$(major "${DEVELOPER_DIR:-$(xcode-select -p)}")"
+          if [ -n "$current" ] && [ "$current" -ge 26 ]; then
+            xcodebuild -version
+            exit 0
+          fi
+          xcode=""
+          for app in $(ls -d /Applications/Xcode*.app 2> /dev/null | sort -V); do
+            v="$(major "$app/Contents/Developer")"
+            if [ -n "$v" ] && [ "$v" -ge 26 ]; then xcode="$app"; fi
+          done
+          if [ -z "$xcode" ]; then
+            echo "No Xcode 26 or later on this runner; installed:" >&2
+            ls -d /Applications/Xcode*.app >&2 || true
+            exit 1
+          fi
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$xcode/Contents/Developer" xcodebuild -version
+
       - name: Build unsigned zip with Connect
         env:
           STUDIO_CLERK_PUBLISHABLE_KEY: ${{ vars.STUDIO_CLERK_PUBLISHABLE_KEY }}
@@ -82,7 +105,11 @@ jobs:
           STUDIO_RELAY_URL: ${{ vars.STUDIO_RELAY_URL }}
           STUDIO_ENABLE_HOSTED_SERVICES: "true"
           VITE_STUDIO_ENABLE_HOSTED_SERVICES: "true"
-        run: node scripts/build-desktop-artifact.ts --platform mac --target zip --arch arm64
+        run: |
+          set -euo pipefail
+          # Only this production host enables the HTTPS callback. Never print a key.
+          test "$STUDIO_CLERK_PUBLISHABLE_KEY" = "pk_live_$(printf '%s' 'clerk.spec-weave.com$' | base64)"
+          node scripts/build-desktop-artifact.ts --platform mac --target zip --arch arm64
 
       - name: Check the packaged app and smoke test it offscreen
         run: |
@@ -91,9 +118,14 @@ jobs:
           mkdir -p "$dir"
           ditto -x -k release/*-arm64.zip "$dir"
           app="$dir/Persi.app/Contents"
-          for marker in 'persi_state' 'no matching sign-in' 'ElectronManagedAuthShell' 'resolveDesktopClerkFrontendApiHostname("pk_live_'; do
+          key="pk_live_$(printf '%s' 'clerk.spec-weave.com$' | base64)"
+          for marker in 'persi_state' 'no matching sign-in' 'ElectronManagedAuthShell' \
+            "resolveDesktopClerkFrontendApiHostname(\"$key\")" \
+            "buildTimeClerkPublishableKey = readBuildTimeValue(\"$key\")" \
+            'buildDefault: "true"' 'buildTimeRelayUrl = normalizeSecureRelayUrl("https://'; do
             LC_ALL=C grep -aFq "$marker" "$app/Resources/app.asar"
           done
+          LC_ALL=C grep -aEq 'buildTimeClerkCliOAuthClientId = readBuildTimeValue\("[^"]+"' "$app/Resources/app.asar"
           STUDIO_SMOKE_EXECUTABLE="$app/MacOS/Persi" STUDIO_SMOKE_RESULT="$RUNNER_TEMP/connect-1453.json" \
             node apps/desktop/scripts/smoke-test.mjs
 
