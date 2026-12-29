@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { DEFAULT_APPROVAL_OPTIONS, orderApprovalOptions } from "./pendingApprovalPresentation";
+import {
+  approvalKindTitle,
+  DEFAULT_APPROVAL_OPTIONS,
+  orderApprovalOptions,
+} from "./pendingApprovalPresentation";
+
+describe("approvalKindTitle", () => {
+  it("names every request kind in words", () => {
+    expect(approvalKindTitle("command")).toBe("Command approval");
+    expect(approvalKindTitle("file-change")).toBe("File change approval");
+    expect(approvalKindTitle("file-read")).toBe("File read approval");
+    expect(approvalKindTitle("permission")).toBe("App permission approval");
+    expect(approvalKindTitle("mcp-elicitation")).toBe("App access approval");
+  });
+});
 
 describe("orderApprovalOptions", () => {
   it("puts accept first, decline after the allows and splits cancel out", () => {

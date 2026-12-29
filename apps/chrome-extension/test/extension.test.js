@@ -274,6 +274,14 @@ describe("extensionVersion.generated.ts", () => {
 });
 
 describe("pairing page and popup words", () => {
+  it("tells an already paired profile what pairing again replaces", async () => {
+    const { replacesText } = await import("../src/pair.js");
+    expect(replacesText({ phase: "connected", machine: "MacBook Pro" })).toBe(
+      "This profile is paired with MacBook Pro. Pairing here replaces that.",
+    );
+    expect(replacesText({ phase: "not_paired", machine: "MacBook Pro" })).toBe("");
+  });
+
   it("ships the pairing page in the store package", () => {
     expect(packageFiles()).toEqual(expect.arrayContaining(["src/pair.html", "src/pair.js"]));
   });

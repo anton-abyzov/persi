@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { signedOutBanner, type SignedOutBannerMachine } from "./signedOutBannerModel";
+import {
+  sessionEndingBanner,
+  signedOutBanner,
+  type SignedOutBannerMachine,
+} from "./signedOutBannerModel";
 
 const machine = (
   name: string,
@@ -59,5 +63,20 @@ describe("signedOutBanner", () => {
         machines: [machine("m4", { needsSignIn: true, isThisMachine: true })],
       }),
     ).toBeNull();
+  });
+});
+
+describe("sessionEndingBanner (1417, AC-11)", () => {
+  it("says when the sign-in ends and which machines it keeps reaching", () => {
+    expect(
+      sessionEndingBanner({ endsAt: "2:43 PM", machines: ["Office Mac", "Mac mini"] }),
+    ).toEqual({
+      title: "Your Connect sign-in ends at 2:43 PM",
+      body: "Sign in again to keep reaching Office Mac and Mac mini from this window.",
+    });
+  });
+
+  it("shows nothing when no saved machine depends on the sign-in", () => {
+    expect(sessionEndingBanner({ endsAt: "2:43 PM", machines: [] })).toBeNull();
   });
 });

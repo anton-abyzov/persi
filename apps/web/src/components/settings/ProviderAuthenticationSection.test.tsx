@@ -321,6 +321,29 @@ describe("provider device consent", () => {
     });
   });
 
+  it("sends sign-in terminal input to its own flow, and none when read-only", async () => {
+    const type = async (tree: unknown) => {
+      const terminal = visitElements(
+        tree,
+        (element) => typeof element.props.onResponse === "function",
+      )!;
+      (terminal.props.onResponse as (response: unknown) => void)({ type: "terminal", data: "y\r" });
+      await flush();
+    };
+    await type(render({ readOnly: true }));
+    expect(state.command).not.toHaveBeenCalled();
+    await type(render());
+    expect(state.command).toHaveBeenCalledExactlyOnceWith("respond", {
+      environmentId: "m1",
+      input: {
+        instanceId: "copilot-m1",
+        flowId: "flow-m1",
+        interactionId: "pty-m1",
+        response: { type: "terminal", data: "y\r" },
+      },
+    });
+  });
+
   it("does not show an old copy completion on a replacement flow", async () => {
     let finish!: () => void;
     state.copy.mockImplementationOnce(
