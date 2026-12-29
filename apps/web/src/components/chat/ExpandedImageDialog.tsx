@@ -34,6 +34,7 @@ import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
 import { OpenMediaLink } from "../media/OpenMediaLink";
 import { MediaActions, type MediaActionSource, useMediaActions } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
+import type { VideoEdit } from "../media/videoEdits";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import {
@@ -70,7 +71,7 @@ interface ExpandedImageDialogProps {
    */
   threadRef?: ScopedThreadRef | null | undefined;
   /** A saved video edit to continue. Its thread may be archived or gone. */
-  savedEdit?: string | undefined;
+  savedEdit?: VideoEdit | undefined;
 }
 
 const EXPANDED_MEDIA_STATE_CLASS_NAME =
@@ -125,7 +126,7 @@ function ExpandedVideo({
   canRead = true,
 }: {
   readonly item: ExpandedImageItem;
-  readonly savedEdit?: string | undefined;
+  readonly savedEdit?: VideoEdit | undefined;
   readonly editing?: boolean;
   readonly canRead?: boolean;
 }) {
@@ -222,7 +223,7 @@ function ExpandedMediaOverlay({
   readonly preview: ExpandedImagePreview;
   readonly onClose: () => void;
   readonly threadRef: ScopedThreadRef | null;
-  readonly savedEdit?: string | undefined;
+  readonly savedEdit?: VideoEdit | undefined;
 }) {
   const tx = useTx();
   const [editing, setEditing] = useState(savedEdit !== undefined);

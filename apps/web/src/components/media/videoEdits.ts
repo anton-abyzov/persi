@@ -38,8 +38,8 @@ export interface VideoEditContent {
 }
 export interface VideoEdit extends VideoEditContent {
   readonly id: string;
-  /** The video it edits; edits of the same one are brought together. */
-  readonly source: string;
+  /** Everything that names the video it edits; edits of the same one are brought together. */
+  readonly sources: ReadonlyArray<string>;
   /** The editor that wrote it last. Another editor's copy is never overwritten. */
   readonly writer: string;
   /** Still true after a restart when the app went away around an open editor. */
@@ -47,10 +47,13 @@ export interface VideoEdit extends VideoEditContent {
   readonly updatedAt: number;
 }
 
-export interface VideoEditStorage {
-  /** Reads every edit and applies the change in one step. */
-  change: (
-    run: (edits: ReadonlyArray<VideoEdit>) => {
+interface VideoEditStorage {
+  /** Reads every edit and which files are stored, and applies the change in one step. */
+  readonly change: (
+    run: (
+      edits: ReadonlyArray<VideoEdit>,
+      stored: ReadonlySet<string>,
+    ) => {
       readonly put?: ReadonlyArray<VideoEdit>;
       readonly remove?: ReadonlyArray<string>;
     },
@@ -104,8 +107,10 @@ function createIndexedDbStorage(factory: IDBFactory): VideoEditStorage {
         const edits = transaction.objectStore("edits");
         const files = transaction.objectStore("files");
         const all = edits.getAll() as IDBRequest<VideoEdit[]>;
-        all.onsuccess = () => {
-          const { put = [], remove = [] } = run(all.result);
+        const keys = files.getAllKeys();
+        keys.onsuccess = () => {
+          const stored = new Set(keys.result.map(String));
+          const { put = [], remove = [] } = run(all.result, stored);
           for (const id of remove) edits.delete(id);
           for (const edit of put) edits.put(edit);
           // An edit is written before its files, so an unnamed file has no owner.
@@ -113,10 +118,7 @@ function createIndexedDbStorage(factory: IDBFactory): VideoEditStorage {
           for (const id of remove) kept.delete(id);
           for (const edit of put) kept.set(edit.id, edit);
           const named = new Set([...kept.values()].flatMap(filesOf));
-          const keys = files.getAllKeys();
-          keys.onsuccess = () => {
-            for (const key of keys.result) if (!named.has(String(key))) files.delete(key);
-          };
+          for (const file of stored) if (!named.has(file)) files.delete(file);
         };
       });
     },
@@ -139,17 +141,27 @@ function currentStorage(): VideoEditStorage | null {
     storage = typeof indexedDB === "undefined" ? null : createIndexedDbStorage(indexedDB);
   return storage;
 }
-/** Tests put their own storage here; `undefined` returns to the browser's. */
-export function setVideoEditStorage(next: VideoEditStorage | null | undefined) {
-  storage = next;
+/** Tests put their own database here; `undefined` returns to the browser's. */
+export function setVideoEditDatabase(factory: IDBFactory | undefined) {
+  storage = factory && createIndexedDbStorage(factory);
 }
 export const canKeepVideoEdits = () => currentStorage() !== null;
 
-/** What names the video itself. A signed asset URL changes; what it was made for does not. */
-export function videoEditSource(item: ExpandedImageItem): string {
+/** An attachment by its id alone, so it is the same video in the composer and once sent. */
+export const attachmentEditKey = (environmentId: string, attachmentId: string) =>
+  JSON.stringify([environmentId, "attachment", attachmentId]);
+
+/** What names the video itself. A signed or `blob:` address changes; what it was made for does not. */
+export function videoEditSources(item: ExpandedImageItem): ReadonlyArray<string> {
+  if (item.editKeys?.length) return item.editKeys;
   const asset = item.actionsSource?.asset;
-  if (asset) return JSON.stringify([asset.environmentId, asset.resource]);
-  return item.originalUrl ?? item.src?.split("#")[0] ?? item.name;
+  if (asset)
+    return [
+      asset.resource._tag === "attachment"
+        ? attachmentEditKey(asset.environmentId, asset.resource.attachmentId)
+        : JSON.stringify([asset.environmentId, asset.resource]),
+    ];
+  return [item.originalUrl ?? item.src?.split("#")[0] ?? item.name];
 }
 
 /** The item without its callbacks and without links that will have expired. */
@@ -178,9 +190,17 @@ function joinText(older: string, newer: string, between: string) {
 /**
  * Two edits of one video become one that holds everything in both. The newer
  * one keeps its choices; a second insert or export stays as a cut of its own.
+ * `stored` tells which files are on disk: a real copy wins over a lost one.
  */
-export function mergeVideoEdits(older: VideoEdit, newer: VideoEdit): VideoEdit {
+function mergeVideoEdits(
+  older: VideoEdit,
+  newer: VideoEdit,
+  stored: ReadonlySet<string>,
+): VideoEdit {
   const cuts = [...newer.cuts];
+  const renamed = new Map<string, string>();
+  const better = (mine: string | null, theirs: string | null) =>
+    mine && (stored.has(mine) || !theirs || !stored.has(theirs)) ? mine : theirs;
   const add = (cut: SavedCut) => {
     const at = cuts.findIndex(
       (kept) => kept.id === cut.id || (cut.file !== null && kept.file === cut.file),
@@ -190,10 +210,11 @@ export function mergeVideoEdits(older: VideoEdit, newer: VideoEdit): VideoEdit {
       return;
     }
     const kept = cuts[at]!;
+    renamed.set(cut.id, kept.id);
     const known = new Set(kept.notes.map((note) => note.id));
     cuts[at] = {
       ...kept,
-      file: kept.file ?? cut.file,
+      file: better(kept.file, cut.file),
       prompt: joinText(cut.prompt, kept.prompt, "\n"),
       notes: [...kept.notes, ...cut.notes.filter((note) => !known.has(note.id))].sort(
         (a, b) => a.time - b.time,
@@ -201,36 +222,50 @@ export function mergeVideoEdits(older: VideoEdit, newer: VideoEdit): VideoEdit {
     };
   };
   older.cuts.forEach(add);
+  const nameNow = (cut: string) => renamed.get(cut) ?? cut;
   const drafts: Record<string, string> = { ...newer.drafts };
   for (const [cut, text] of Object.entries(older.drafts))
-    drafts[cut] = joinText(text, drafts[cut] ?? "", " · ");
-  if (older.insert && newer.insert && older.insert.cut.file !== newer.insert.cut.file)
-    add(older.insert.cut);
-  if (older.output && newer.output && older.output !== newer.output)
-    add({
-      id: older.output,
-      name: "Earlier export.webm",
-      file: older.output,
-      duration: 0,
-      size: "",
-      prompt: "",
-      notes: [],
-    });
+    drafts[nameNow(cut)] = joinText(text, drafts[nameNow(cut)] ?? "", " · ");
+  const inserts = [
+    newer.insert,
+    older.insert && { ...older.insert, owner: nameNow(older.insert.owner) },
+  ].filter((one) => one !== null);
+  const insertFile = better(inserts[0]?.cut.file ?? null, inserts[1]?.cut.file ?? null);
+  const insert = inserts.find((one) => one.cut.file === insertFile) ?? inserts[0] ?? null;
+  for (const one of inserts) if (one.cut.file !== insert?.cut.file) add(one.cut);
+  const output = better(newer.output, older.output);
+  for (const file of [newer.output, older.output])
+    if (file && file !== output)
+      add({
+        id: file,
+        name: "Earlier export.webm",
+        file,
+        duration: 0,
+        size: "",
+        prompt: "",
+        notes: [],
+      });
   return {
     ...newer,
+    sources: [...new Set([...newer.sources, ...older.sources])],
     cuts,
     drafts,
     brief: joinText(older.brief, newer.brief, "\n"),
-    insert: newer.insert ?? older.insert,
-    output: newer.output ?? older.output,
+    insert,
+    output,
   };
 }
 
-export type VideoEditState = "empty" | "saving" | "saved" | "partial" | "failed";
+/**
+ * `partial`: a video in this window is not on disk, so leaving loses it.
+ * `missing`: a video was lost before, and there is nothing here to put back.
+ */
+export type VideoEditState = "empty" | "saving" | "saved" | "partial" | "missing" | "failed";
 
 /** One open editor's hold on its edit. */
 export interface VideoEditHandle {
   readonly restored: VideoEdit | null;
+  readonly sources: ReadonlyArray<string>;
   readonly files: ReadonlyMap<string, Blob>;
   /** Writes the edit as it now is; null when nothing is left to keep. */
   readonly save: (content: VideoEditContent | null, files: ReadonlyMap<string, Blob>) => void;
@@ -238,50 +273,61 @@ export interface VideoEditHandle {
   readonly settled: () => Promise<boolean>;
   readonly state: () => VideoEditState;
   readonly watch: (listener: (state: VideoEditState) => void) => () => void;
-  /** Ends this editor's hold and says which edit stays, if any. */
-  readonly close: () => Promise<VideoEdit | null>;
+  /** Deletes the edit, unless another window changed it since. */
+  readonly remove: () => Promise<"deleted" | "changed" | "failed">;
+  /**
+   * Ends this editor's hold and says which edit stays, if any. An edit that lost
+   * its editor without the user leaving it is offered again at the next start.
+   */
+  readonly close: (left?: boolean) => Promise<VideoEdit | null>;
 }
 
-const liveWriters = new Set<string>();
+const liveEditors = new Map<string, ReadonlyArray<string>>();
 const lockName = (writer: string) => "persi:video-edit:" + writer;
+const sameVideo = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
+  a.some((source) => b.includes(source));
+export const isVideoEditOpen = (edit: VideoEdit) =>
+  [...liveEditors.values()].some((sources) => sameVideo(sources, edit.sources));
 
 /** Marks the editor as running, so another window does not offer to recover it. */
-function announce(writer: string) {
-  liveWriters.add(writer);
+function announce(writer: string, sources: ReadonlyArray<string>) {
+  liveEditors.set(writer, sources);
   let release = () => {};
   if (typeof navigator !== "undefined" && navigator.locks)
     void navigator.locks
       .request(lockName(writer), () => new Promise<void>((resolve) => (release = resolve)))
       .catch(() => undefined);
   return () => {
-    liveWriters.delete(writer);
+    liveEditors.delete(writer);
     release();
   };
 }
 
 /** Opens the edit of a video, bringing together every one saved for it. */
-export async function openVideoEdit(source: string, id?: string): Promise<VideoEditHandle> {
+export async function openVideoEdit(sources: ReadonlyArray<string>): Promise<VideoEditHandle> {
   const target = currentStorage();
   const writer = randomUUID();
+  const retire = target ? announce(writer, sources) : () => {};
   let restored: VideoEdit | null = null;
   const files = new Map<string, Blob>();
   if (target) {
     try {
-      await target.change((all) => {
+      await target.change((all, stored) => {
         const found = all
-          .filter((edit) => edit.id === id || edit.source === source)
+          .filter((edit) => sameVideo(edit.sources, sources))
           .sort((a, b) => a.updatedAt - b.updatedAt);
         if (!found.length) return {};
+        const joined = found.reduce((older, newer) => mergeVideoEdits(older, newer, stored));
         restored = {
-          ...found.reduce(mergeVideoEdits),
+          ...joined,
+          sources: [...new Set([...joined.sources, ...sources])],
           writer,
           open: true,
           updatedAt: Date.now(),
         };
-        const kept = restored.id;
         return {
           put: [restored],
-          remove: found.map((edit) => edit.id).filter((other) => other !== kept),
+          remove: found.map((edit) => edit.id).filter((other) => other !== joined.id),
         };
       });
       if (restored)
@@ -294,71 +340,84 @@ export async function openVideoEdit(source: string, id?: string): Promise<VideoE
       restored = null;
     }
   }
-  return createHandle(target, writer, source, restored, files);
+  return createHandle(target, writer, sources, restored, files, retire);
 }
 
 /** An editor with nowhere to save, as in a browser with storage turned off. */
-export const unsavedVideoEdit = () => createHandle(null, randomUUID(), "", null, new Map());
+export const unsavedVideoEdit = () =>
+  createHandle(null, randomUUID(), [], null, new Map(), () => {});
+
+/** A file the disk had no room for is tried again after this long, not on every keystroke. */
+const RETRY_FILE_MS = 30_000;
 
 function createHandle(
   target: VideoEditStorage | null,
   writer: string,
-  source: string,
+  opened: ReadonlyArray<string>,
   restored: VideoEdit | null,
   files: ReadonlyMap<string, Blob>,
+  retire: () => void,
 ): VideoEditHandle {
-  const retire = target ? announce(writer) : () => {};
+  const sources = restored?.sources ?? opened;
   let id = restored?.id ?? randomUUID();
   let last: VideoEdit | null = restored;
   let want: { content: VideoEditContent | null; files: ReadonlyMap<string, Blob> } | null = null;
   let open = true;
+  let removed = false;
   let running: Promise<void> | null = null;
-  let state: VideoEditState = restored ? "saved" : "empty";
-  const stored = new Set(files.keys());
-  // A file the disk had no room for is not copied again on every keystroke.
-  const refused = new Set<string>();
+  let state: VideoEditState = !restored
+    ? "empty"
+    : filesOf(restored).every((file) => files.has(file))
+      ? "saved"
+      : "missing";
+  const refused = new Map<string, number>();
   const listeners = new Set<(state: VideoEditState) => void>();
   const report = (next: VideoEditState) => {
     if (next === state) return;
     state = next;
     for (const listener of listeners) listener(next);
   };
+  const put = async (
+    storage: VideoEditStorage,
+    content: VideoEditContent | null,
+    blobs: ReadonlyMap<string, Blob>,
+  ): Promise<VideoEditState> => {
+    // Another window can take the edit over or drop its files between two steps,
+    // so what is on disk is read with every write and never remembered.
+    for (let round = 0; ; round++) {
+      let absent: string[] = [];
+      await storage.change((all, stored) => {
+        const found = all.find((edit) => edit.id === id);
+        // Another window took this edit over. Keep both; the next open joins them.
+        if (found && found.writer !== writer) id = randomUUID();
+        last = content ? { ...content, id, sources, writer, open, updatedAt: Date.now() } : null;
+        absent = content ? filesOf(content).filter((file) => !stored.has(file)) : [];
+        return last ? { put: [last] } : { remove: [id] };
+      });
+      const lost = absent.filter((file) => blobs.has(file));
+      const due = lost.filter(
+        (file) => Date.now() - (refused.get(file) ?? -Infinity) > RETRY_FILE_MS,
+      );
+      if (!due.length || round === 3)
+        return !content ? "empty" : lost.length ? "partial" : absent.length ? "missing" : "saved";
+      for (const file of due)
+        await storage.putFile(file, blobs.get(file)!).then(
+          () => refused.delete(file),
+          () => refused.set(file, Date.now()),
+        );
+    }
+  };
   const write = async () => {
     while (want) {
       const { content, files: blobs } = want;
       want = null;
-      if (!target) {
-        report(content ? "failed" : "empty");
-        continue;
-      }
-      if (content) report("saving");
-      try {
-        await target.change((all) => {
-          const found = all.find((edit) => edit.id === id);
-          // Another window took this edit over. Keep both; the next open joins them.
-          if (found && found.writer !== writer) id = randomUUID();
-          last = content ? { ...content, id, source, writer, open, updatedAt: Date.now() } : null;
-          return last ? { put: [last] } : { remove: [id] };
-        });
-        let whole = true;
-        for (const file of content ? filesOf(content) : []) {
-          const blob = blobs.get(file);
-          if (stored.has(file) || !blob) continue;
-          if (!refused.has(file)) {
-            try {
-              await target.putFile(file, blob);
-              stored.add(file);
-              continue;
-            } catch {
-              refused.add(file);
-            }
-          }
-          whole = false;
-        }
-        if (!want) report(content ? (whole ? "saved" : "partial") : "empty");
-      } catch {
-        if (!want) report("failed");
-      }
+      if (content && target) report("saving");
+      const next = target
+        ? await put(target, content, blobs).catch(() => "failed" as const)
+        : content
+          ? "failed"
+          : "empty";
+      if (!want) report(next);
     }
   };
   const start = () => {
@@ -369,34 +428,54 @@ function createHandle(
     });
     return running;
   };
-  const settled = async () => {
+  const finish = async () => {
     while (running) await running;
-    return state === "saved" || state === "empty";
   };
   return {
     restored,
+    sources,
     files,
     save: (content, blobs) => {
-      if (!content && !last && !want && !running) return;
+      if (removed || (!content && !last && !want && !running)) return;
       want = { content, files: blobs };
       if (content && target) report("saving");
       void start();
     },
-    settled,
+    settled: async () => {
+      await finish();
+      return isKept(state);
+    },
     state: () => state,
     watch: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    close: async () => {
-      open = false;
-      await settled();
+    remove: async () => {
+      await finish();
+      let changed = false;
+      try {
+        await target?.change((all) => {
+          changed = all.some((edit) => edit.id === id && edit.writer !== writer);
+          return changed ? {} : { remove: [id] };
+        });
+      } catch {
+        return "failed";
+      }
+      if (changed) return "changed";
+      removed = true;
+      last = null;
+      report("empty");
+      return "deleted";
+    },
+    close: async (left = true) => {
+      open = !left;
+      await finish();
       if (target && last) {
         const closing = last;
         await target
           .change((all) =>
             all.some((edit) => edit.id === closing.id && edit.writer === writer)
-              ? { put: [{ ...closing, open: false }] }
+              ? { put: [{ ...closing, open }] }
               : {},
           )
           .catch(() => undefined);
@@ -406,6 +485,9 @@ function createHandle(
     },
   };
 }
+/** Whether leaving now loses nothing this window still holds. */
+const isKept = (state: VideoEditState) =>
+  state === "saved" || state === "empty" || state === "missing";
 
 /** Every saved edit, the latest first. */
 export async function savedVideoEdits(): Promise<ReadonlyArray<VideoEdit>> {
@@ -429,29 +511,40 @@ export async function interruptedVideoEdits(): Promise<ReadonlyArray<VideoEdit>>
       : [];
   const running = new Set(held.map((lock) => lock.name));
   return open.filter(
-    (edit) => !liveWriters.has(edit.writer) && !running.has(lockName(edit.writer)),
+    (edit) => !liveEditors.has(edit.writer) && !running.has(lockName(edit.writer)),
   );
 }
 
 /** The saved edit to show in the viewer, away from the thread it was made in. */
 export const useResumedVideoEdit = create<{
   readonly edit: VideoEdit | null;
+  /** Counts the times one was opened, so Resume works again on the edit in view. */
+  readonly visit: number;
   readonly resume: (edit: VideoEdit | null) => void;
-}>()((set) => ({ edit: null, resume: (edit) => set({ edit }) }));
+}>()((set) => ({
+  edit: null,
+  visit: 0,
+  resume: (edit) => set((state) => ({ edit, visit: state.visit + 1 })),
+}));
 
+interface OpenEditor {
+  readonly handle: VideoEditHandle;
+  readonly exporting: () => boolean;
+  /** The user chose to leave it. Without this it was taken away. */
+  left: boolean;
+  /** The user was told that something is not saved, and left. */
+  abandoned: boolean;
+}
 /** The open editors, so whatever is about to remove one can save it first. */
-const editors = new WeakMap<
-  Element,
-  { readonly handle: VideoEditHandle; readonly exporting: () => boolean; abandoned: boolean }
->();
+const editors = new WeakMap<Element, OpenEditor>();
 export function registerVideoEditor(
   element: Element,
   handle: VideoEditHandle,
   exporting: () => boolean,
-) {
-  const entry = { handle, exporting, abandoned: false };
-  editors.set(element, entry);
-  return () => entry.abandoned;
+): Readonly<OpenEditor> {
+  const editor = { handle, exporting, left: false, abandoned: false };
+  editors.set(element, editor);
+  return editor;
 }
 /** Why leaving this editor would lose something, or null once all of it is on disk. */
 export async function whyVideoEditStays(element: Element): Promise<"unsaved" | "exporting" | null> {
@@ -459,12 +552,12 @@ export async function whyVideoEditStays(element: Element): Promise<"unsaved" | "
   if (!editor || !(await editor.handle.settled())) return "unsaved";
   return editor.exporting() ? "exporting" : null;
 }
-/** Whether the page can go away now without losing a change. */
-export function isVideoEditWritten(element: Element): boolean {
-  const state = editors.get(element)?.handle.state();
-  return state === "saved" || state === "empty";
-}
-export function abandonVideoEdit(element: Element) {
+/** Whether the page can go away now without losing a change or a running export. */
+export function mayUnloadVideoEdit(element: Element): boolean {
   const editor = editors.get(element);
-  if (editor) editor.abandoned = true;
+  return Boolean(editor && isKept(editor.handle.state()) && !editor.exporting());
+}
+export function leaveVideoEdit(element: Element, abandoned: boolean) {
+  const editor = editors.get(element);
+  if (editor) Object.assign(editor, { left: true, abandoned });
 }

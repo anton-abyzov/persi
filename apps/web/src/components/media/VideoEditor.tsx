@@ -13,10 +13,12 @@ import {
 import { randomUUID } from "~/lib/utils";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { toastManager } from "../ui/toast";
+import { resumeVideoEdit } from "./protectVideoSession";
 import type { ExpandedImageItem } from "../chat/ExpandedImagePreview";
 import { connectAudio, dissolve, follow, recordCut, timecode } from "./videoCut";
 import {
   canKeepVideoEdits,
+  isVideoEditOpen,
   openVideoEdit,
   portableVideoItem,
   registerVideoEditor,
@@ -24,11 +26,10 @@ import {
   savedVideoEdits,
   type SavedNote,
   unsavedVideoEdit,
-  useResumedVideoEdit,
   type VideoEdit,
   type VideoEditContent,
   type VideoEditHandle,
-  videoEditSource,
+  videoEditSources,
   type VideoEditState,
 } from "./videoEdits";
 import "./videoEditor.css";
@@ -75,11 +76,14 @@ function fromSaved(cut: SavedCut, urls: ReadonlyMap<string, string>): Clip {
   };
 }
 
-const SAVE_STATE: Record<VideoEditState, string> = {
+const SAVE_STATE: Record<VideoEditState | "copying" | "linked", string> = {
   empty: "",
   saving: "Saving…",
   saved: "Saved on this device",
   partial: "Notes saved. A video did not fit on this device.",
+  missing: "Notes saved. A video is missing on this device.",
+  copying: "Notes saved. Copying the video…",
+  linked: "Notes saved. The video itself is not copied.",
   failed: "Not saved on this device",
 };
 
@@ -115,23 +119,24 @@ export default function VideoEditor(props: {
   src: string | null;
   name: string;
   item?: ExpandedImageItem;
-  savedEdit?: string | undefined;
+  savedEdit?: VideoEdit | undefined;
 }) {
   const { src, name, savedEdit } = props;
   const item = props.item ?? { src, name, type: "video" as const };
-  const source = videoEditSource(item);
+  // As text, so the same video named by a new object is still the same.
+  const sources = JSON.stringify(savedEdit?.sources ?? videoEditSources(item));
   const [opened, setOpened] = useState<OpenEdit | null>(() =>
     canKeepVideoEdits() ? null : { handle: unsavedVideoEdit(), urls: new Map() },
   );
   const [generation, setGeneration] = useState(0);
-  const abandoned = useRef<() => boolean>(() => false);
-  const deleted = useRef(false);
+  const editor = useRef<ReturnType<typeof registerVideoEditor> | null>(null);
+  const quiet = useRef(false);
   useEffect(() => {
     if (!canKeepVideoEdits()) return;
     let gone = false;
     let edit: OpenEdit | null = null;
-    deleted.current = false;
-    void openVideoEdit(source, savedEdit).then((handle) => {
+    quiet.current = false;
+    void openVideoEdit(JSON.parse(sources) as string[]).then((handle) => {
       if (gone) {
         void handle.close();
         return;
@@ -146,24 +151,24 @@ export default function VideoEditor(props: {
       if (!edit) return;
       const { handle, urls } = edit;
       urls.forEach((url) => URL.revokeObjectURL(url));
-      const leftOnPurpose = abandoned.current();
-      const wasDeleted = deleted.current;
-      void handle.close().then((kept) => {
-        if (wasDeleted) return;
+      const { left = false, abandoned = false } = editor.current ?? {};
+      const wasQuiet = quiet.current;
+      void handle.close(left || wasQuiet).then((kept) => {
+        if (wasQuiet || (kept && isVideoEditOpen(kept))) return;
         if (kept) {
+          const whole = handle.state() !== "partial";
           const notice = toastManager.add({
-            type: "success",
-            title: "Video edit saved",
+            type: whole ? "success" : "warning",
+            title: whole ? "Video edit saved" : "Video edit saved without one of its videos",
             description: name,
+            // One that was taken away, as when its thread is deleted, waits to be noticed.
+            ...(left ? {} : { timeout: 0 }),
             actionProps: {
               children: "Resume",
-              onClick: () => {
-                toastManager.close(notice);
-                useResumedVideoEdit.getState().resume(kept);
-              },
+              onClick: () => resumeVideoEdit(kept, () => toastManager.close(notice)),
             },
           });
-        } else if (handle.state() === "failed" && !leftOnPurpose)
+        } else if (handle.state() === "failed" && !abandoned)
           toastManager.add({
             type: "error",
             title: "Could not save the video edit",
@@ -171,7 +176,7 @@ export default function VideoEditor(props: {
           });
       });
     };
-  }, [source, savedEdit, generation, name]);
+  }, [sources, generation, name]);
   if (!opened) return "Opening editor…";
   return (
     <VideoEditorSession
@@ -179,9 +184,9 @@ export default function VideoEditor(props: {
       name={name}
       item={item}
       opened={opened}
-      onRegister={(isAbandoned) => (abandoned.current = isAbandoned)}
-      onDeleted={() => {
-        deleted.current = true;
+      onRegister={(registered) => (editor.current = registered)}
+      onReload={() => {
+        quiet.current = true;
         setGeneration((value) => value + 1);
       }}
     />
@@ -194,24 +199,34 @@ function VideoEditorSession({
   item,
   opened: { handle, urls: savedUrls },
   onRegister,
-  onDeleted,
+  onReload,
 }: {
   src: string | null;
   name: string;
   item: ExpandedImageItem;
   opened: OpenEdit;
-  onRegister: (abandoned: () => boolean) => void;
-  onDeleted: () => void;
+  onRegister: (editor: ReturnType<typeof registerVideoEditor>) => void;
+  onReload: () => void;
 }) {
   const restored = handle.restored;
   const [cuts, setCuts] = useState(() => {
     const list = restored?.cuts.map((cut) => fromSaved(cut, savedUrls)) ?? [
       clip("", name, SOURCE, null),
     ];
-    return linked ? list.map((cut, i) => (i ? cut : { ...cut, src: linked, duration: 0 })) : list;
+    // A copy that is not on disk after all is made again.
+    return list.map((cut, i) =>
+      i
+        ? cut
+        : {
+            ...cut,
+            file: cut.file && savedUrls.has(cut.file) ? cut.file : null,
+            ...(linked ? { src: linked, duration: 0 } : {}),
+          },
+    );
   });
   // The original when it can be read, else the copy kept with the edit.
-  const src = linked ?? savedUrls.get(restored?.cuts[0]?.file ?? "") ?? null;
+  const [copySrc, setCopySrc] = useState<string | null>(null);
+  const src = copySrc ?? linked ?? savedUrls.get(restored?.cuts[0]?.file ?? "") ?? null;
   const [selected, select] = useState(() =>
     Math.max(0, restored?.cuts.findIndex((cut) => cut.id === restored.selected) ?? 0),
   );
@@ -320,29 +335,43 @@ function VideoEditorSession({
   }, [handle, changed, brief, cuts, drafts, insert, output, selected]);
   // Keep a copy of the source with the edit, so both survive its thread.
   const needsCopy = changed && Boolean(linked) && !cuts[0]!.file;
+  const [copyFailed, setCopyFailed] = useState(false);
   useEffect(() => {
     if (!needsCopy || !linked || !canKeepVideoEdits()) return;
     const stop = new AbortController();
+    setCopyFailed(false);
     void (async () => {
       const response = await fetch(linked, { signal: stop.signal });
       const size = Number(response.headers.get("content-length") ?? 0);
-      if (!response.ok || size > SOURCE_COPY_LIMIT) return stop.abort();
-      const copy = await response.blob();
-      if (stop.signal.aborted || !copy.size || copy.size > SOURCE_COPY_LIMIT) return;
+      const copy = response.ok && size <= SOURCE_COPY_LIMIT ? await response.blob() : null;
+      if (stop.signal.aborted) return;
+      if (!copy?.size || copy.size > SOURCE_COPY_LIMIT) throw new Error("No copy kept");
       const file = randomUUID();
       files.current.set(file, copy);
       setCuts((list) => list.map((item, i) => (i ? item : { ...item, file })));
-    })().catch(() => undefined);
+    })().catch(() => {
+      if (stop.signal.aborted) return;
+      stop.abort();
+      setCopyFailed(true);
+    });
     return () => stop.abort();
   }, [needsCopy, linked]);
   const [others, setOthers] = useState<ReadonlyArray<VideoEdit>>([]);
   const listOthers = useCallback(
     () =>
       void savedVideoEdits().then((edits) =>
-        setOthers(edits.filter((edit) => edit.source !== videoEditSource(item))),
+        setOthers(
+          edits.filter((edit) => !edit.sources.some((source) => handle.sources.includes(source))),
+        ),
       ),
     [handle],
   );
+  const saving =
+    saveState !== "saved" || cuts[0]!.file
+      ? saveState
+      : linked && !copyFailed
+        ? "copying"
+        : "linked";
   const layer = insert?.owner === selected ? insert : null;
   const start = layer?.at ?? 0;
   const end = Math.min(cut.duration, start + (layer?.clip.duration ?? 0));
@@ -591,7 +620,7 @@ function VideoEditorSession({
           <strong>
             <Scissors /> Edit video
           </strong>
-          {changed && <small data-video-save={saveState}>{SAVE_STATE[saveState]}</small>}
+          {changed && <small data-video-save={saving}>{SAVE_STATE[saving]}</small>}
           <button
             type="button"
             aria-pressed={compare}
@@ -709,6 +738,12 @@ function VideoEditorSession({
                     // A public video can allow normal viewing but deny canvas and Web Audio.
                     // Retry only the original remote URL, never a selected local file.
                     const video = event.currentTarget;
+                    const copy = files.current.get(item.file ?? "");
+                    if (i === 0 && src === linked && copy) {
+                      if (selected === 0) run.current?.cancel();
+                      setCopySrc(own(copy));
+                      return;
+                    }
                     if (
                       i === 0 &&
                       src &&
@@ -1013,8 +1048,18 @@ function VideoEditorSession({
                   );
                   if (!confirmed) return;
                   run.current?.cancel();
-                  handle.save(null, new Map());
-                  if (await handle.settled()) onDeleted();
+                  const result = await handle.remove();
+                  if (result === "failed") {
+                    setStatus("Could not delete this edit.");
+                    return;
+                  }
+                  if (result === "changed")
+                    toastManager.add({
+                      type: "warning",
+                      title: "Video edit not deleted",
+                      description: "Another window changed it. This is what it holds now.",
+                    });
+                  onReload();
                 }}
               >
                 Delete edit
@@ -1032,11 +1077,7 @@ function VideoEditorSession({
             <div className="ve-row" aria-label="Other saved edits" role="group">
               <small>Other saved edits</small>
               {others.map((edit) => (
-                <button
-                  key={edit.id}
-                  disabled={exporting}
-                  onClick={() => useResumedVideoEdit.getState().resume(edit)}
-                >
+                <button key={edit.id} disabled={exporting} onClick={() => resumeVideoEdit(edit)}>
                   {edit.item.name}
                 </button>
               ))}

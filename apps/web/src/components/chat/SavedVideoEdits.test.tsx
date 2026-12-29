@@ -8,8 +8,15 @@ import { ViewerOverlayHost } from "../ViewerOverlayHost";
 import { ToastProvider } from "../ui/toast";
 import { useMediaPreviews } from "./useMediaPreviews";
 import { SavedVideoEdits } from "../media/SavedVideoEdits";
-import { setVideoEditStorage } from "../media/videoEdits";
-import { memoryVideoEditStorage } from "../media/videoEditStorage.testing";
+import { resumeVideoEdit } from "../media/protectVideoSession";
+import {
+  interruptedVideoEdits,
+  openVideoEdit,
+  savedVideoEdits,
+  setVideoEditDatabase,
+} from "../media/videoEdits";
+import { fakeVideoEditDisk } from "../media/videoEditStorage.testing";
+import { buildExpandedImagePreview } from "./ExpandedImagePreview";
 
 vi.mock("@tanstack/react-router", () => ({ useParams: () => ({}) }));
 const discard = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
@@ -45,6 +52,15 @@ vi.mock("../../assets/assetUrls", () => ({
 
 const threadRef = { environmentId: "env" as EnvironmentId, threadId: "thread" as ThreadId };
 const names = ["intro.mp4", "other.mp4"];
+/** Two videos attached in the composer. They share a file name and have no lasting address. */
+const attached = ["1", "2"].map((id) => ({
+  type: "file" as const,
+  id,
+  name: "clip.mp4",
+  mimeType: "video/mp4",
+  sizeBytes: 4,
+  file: new File(["clip " + id], "clip.mp4", { type: "video/mp4" }),
+}));
 function Conversation() {
   const { dialogs, setExpandedImage } = useMediaPreviews(threadRef);
   return (
@@ -69,6 +85,14 @@ function Conversation() {
           {name}
         </button>
       ))}
+      {attached.map((file) => (
+        <button
+          key={file.id}
+          onClick={() => setExpandedImage(buildExpandedImagePreview([file], file.id)!)}
+        >
+          {"attachment " + file.id}
+        </button>
+      ))}
       {dialogs}
     </>
   );
@@ -82,14 +106,14 @@ const App = ({ thread }: { thread: boolean }) => (
   </ToastProvider>
 );
 
-let disk: ReturnType<typeof memoryVideoEditStorage>;
+let disk: ReturnType<typeof fakeVideoEditDisk>;
 let close: () => Promise<void>;
 let show: (thread: boolean) => Promise<void>;
 const scroll = Element.prototype.scrollIntoView;
 beforeEach(async () => {
   discard.mockReset();
-  disk = memoryVideoEditStorage();
-  setVideoEditStorage(disk.storage);
+  disk = fakeVideoEditDisk();
+  setVideoEditDatabase(disk.factory);
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal(
@@ -117,7 +141,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await close();
   Element.prototype.scrollIntoView = scroll;
-  setVideoEditStorage(undefined);
+  setVideoEditDatabase(undefined);
   vi.unstubAllGlobals();
 });
 
@@ -176,6 +200,117 @@ it("keeps an edit when its thread is deleted elsewhere and opens it again withou
   expect(cutNames()).toEqual(["1 · intro.mp4", "2 · alternate.mp4"]);
   expect(useViewerOverlayStore.getState().active?.threadRef).toBeNull();
   expect(discard).not.toHaveBeenCalled();
+  // The original can no longer be read, so the copy kept with the edit plays.
+  const video = () => document.querySelector<HTMLVideoElement>(".ve-cut video")!;
+  expect(video().getAttribute("src")).toBe("/intro.mp4");
+  await act(async () => void video().dispatchEvent(new Event("error")));
+  expect(video().getAttribute("src")).toMatch(/^blob:/);
+});
+
+it("brings back the insert and the last export", async () => {
+  const cut = (id: string, file: string | null) => ({
+    ...{ id, file, name: id + ".webm", duration: 2, size: "", prompt: "", notes: [] },
+  });
+  const earlier = await openVideoEdit(["/intro.mp4"]);
+  earlier.save(
+    {
+      item: { name: "intro.mp4", src: "/intro.mp4", type: "video" },
+      ...{ brief: "", cuts: [cut("source", null)], drafts: {}, selected: "source", time: 0 },
+      insert: { cut: cut("title", "title"), at: 1, owner: "source" },
+      output: "export",
+    },
+    new Map(["title", "export"].map((file) => [file, new Blob([file])])),
+  );
+  await earlier.close();
+  await edit("intro.mp4");
+  expect(document.querySelector(".ve-layer")?.getAttribute("src")).toMatch(/^blob:/);
+  expect(document.querySelector('[aria-label="Export preview"]')?.getAttribute("src")).toMatch(
+    /^blob:/,
+  );
+  await saved();
+  expect(disk.edits()[0]).toMatchObject({ output: "export", insert: { at: 1 } });
+});
+
+it("offers an edit again at the next start when its thread took the editor away", async () => {
+  await edit("intro.mp4");
+  await type("Seen tomorrow");
+  await saved();
+  await show(false);
+  await vi.waitFor(async () => expect(await interruptedVideoEdits()).toHaveLength(1));
+  await show(true);
+  await edit("intro.mp4");
+  await click("Close editor");
+  await vi.waitFor(async () => expect(await interruptedVideoEdits()).toEqual([]));
+});
+
+it("keeps the edits of two attachments with one name apart, and continues each", async () => {
+  for (const id of ["1", "2"]) {
+    await edit("attachment " + id);
+    await type("note " + id);
+    await saved();
+    await click("Close");
+  }
+  await edit("attachment 1");
+  expect(note()!.value).toBe("note 1");
+  // From here on only the notices lead to the other edit.
+  await show(false);
+  await click("Resume");
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(note()).not.toBeNull();
+  });
+  await click("Close editor");
+  expect(note()).toBeNull();
+  await click("Resume");
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(note()).not.toBeNull();
+  });
+  expect(disk.edits().map((edit) => Object.values(edit.drafts))).toEqual(
+    expect.arrayContaining([["note 1"], ["note 2"]]),
+  );
+  const videos = await Promise.all([...disk.files.values()].map((file) => file.size));
+  expect(videos).toHaveLength(2);
+});
+
+it("asks before another resumed edit takes the place of one that is not saved", async () => {
+  for (const name of names) {
+    await edit(name);
+    await type("first " + name);
+    await saved();
+    await click("Close");
+  }
+  await show(false);
+  const [other, intro] = await savedVideoEdits();
+  const settle = () =>
+    vi.waitFor(async () => {
+      await act(async () => {});
+      expect(note()).not.toBeNull();
+    });
+  await act(async () => resumeVideoEdit(intro!));
+  await settle();
+  disk.full = "edits";
+  await type("An hour of notes");
+  discard.mockResolvedValueOnce(false);
+  const opened = vi.fn();
+  await act(async () => resumeVideoEdit(other!, opened));
+  await vi.waitFor(() => expect(discard).toHaveBeenCalledTimes(1));
+  await act(async () => {});
+  expect(opened).not.toHaveBeenCalled();
+  expect(note()!.value).toBe("An hour of notes");
+  disk.full = null;
+});
+
+it("does not call an edit saved while its only video is still being copied", async () => {
+  vi.stubGlobal("fetch", () => new Promise(() => {}));
+  await edit("attachment 1");
+  await type("Too early");
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(document.querySelector("[data-video-save]")?.textContent).toBe(
+      "Notes saved. Copying the video…",
+    );
+  });
 });
 
 it("closes without a discard question and continues where it was left", async () => {
@@ -200,8 +335,7 @@ it("closes without a discard question and continues where it was left", async ()
 
 it("still asks before leaving something that could not be saved", async () => {
   await edit("intro.mp4");
-  setVideoEditStorage(undefined);
-  disk.storage.change = () => Promise.reject(new Error("Disk full"));
+  disk.full = "edits";
   await type("Not on disk");
   discard.mockResolvedValueOnce(false);
   await click("Close editor");

@@ -35,6 +35,10 @@ vi.mock("./ui/tooltip", async () => {
     TooltipPopup: () => null,
   };
 });
+vi.mock("../state/query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../state/query")>()),
+  useEnvironmentQuery: () => ({ data: null, error: null, isPending: false, refresh: vi.fn() }),
+}));
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => mint }));
 vi.mock("../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 vi.mock("../state/session", async (importOriginal) => ({
@@ -64,6 +68,7 @@ vi.mock("~/lib/openPullRequestLink", () => ({
 }));
 
 import ChatMarkdown from "./ChatMarkdown";
+import { ConversationMedia } from "./chat/conversationMedia";
 
 function openedInViewer(renderer: ReactTestRenderer) {
   return renderer.root
@@ -103,6 +108,36 @@ it("opens host media in the viewer overlay before the client grant loads", async
     // The overlay streams it from the host through the server.
     expect(openedInViewer(renderer!)).toEqual(["/tmp/image.png"]);
     expect(onImageExpand).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => renderer?.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("opens a card's media in the conversation, which outlives the card", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const openMedia = vi.fn();
+  const threadRef = {
+    environmentId: EnvironmentId.make("media-environment"),
+    threadId: ThreadId.make("media-thread"),
+  };
+  let renderer: ReactTestRenderer | undefined;
+  try {
+    await act(async () => {
+      renderer = create(
+        <ConversationMedia value={openMedia}>
+          <ChatMarkdown
+            cwd="/repo"
+            threadRef={threadRef}
+            text="![Take](https://media.test/take.png)"
+          />
+        </ConversationMedia>,
+      );
+    });
+    const media = renderer!.root.findAll((node) => node.props.onImageExpand !== undefined);
+    const preview = { images: [{ src: "https://media.test/take.mp4", name: "Take" }], index: 0 };
+    await act(async () => media[0]!.props.onImageExpand(preview));
+    expect(openMedia).toHaveBeenCalledWith(preview);
   } finally {
     await act(async () => renderer?.unmount());
     vi.unstubAllGlobals();

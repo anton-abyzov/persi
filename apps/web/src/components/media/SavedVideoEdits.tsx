@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect } from "react";
 import { toastManager } from "../ui/toast";
+import { resumeVideoEdit } from "./protectVideoSession";
 import { interruptedVideoEdits, useResumedVideoEdit } from "./videoEdits";
 
 const ExpandedImageDialog = lazy(() =>
@@ -13,6 +14,7 @@ const ExpandedImageDialog = lazy(() =>
  */
 export function SavedVideoEdits() {
   const edit = useResumedVideoEdit((state) => state.edit);
+  const visit = useResumedVideoEdit((state) => state.visit);
   const resume = useResumedVideoEdit((state) => state.resume);
   const close = useCallback(() => resume(null), [resume]);
   useEffect(() => {
@@ -27,10 +29,7 @@ export function SavedVideoEdits() {
           timeout: 0,
           actionProps: {
             children: "Resume",
-            onClick: () => {
-              toastManager.close(offer);
-              resume(found);
-            },
+            onClick: () => resumeVideoEdit(found, () => toastManager.close(offer)),
           },
         });
       }
@@ -38,14 +37,14 @@ export function SavedVideoEdits() {
     return () => {
       gone = true;
     };
-  }, [resume]);
+  }, []);
   if (!edit) return null;
   return (
     <Suspense fallback={null}>
       <ExpandedImageDialog
-        key={edit.id}
+        key={visit}
         preview={{ images: [edit.item], index: 0 }}
-        savedEdit={edit.id}
+        savedEdit={edit}
         onClose={close}
       />
     </Suspense>

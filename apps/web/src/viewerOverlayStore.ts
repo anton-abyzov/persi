@@ -11,7 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { create } from "zustand";
 import { requestConfirmDialog } from "./confirmDialog";
-import { abandonVideoEdit, whyVideoEditStays } from "./components/media/videoEdits";
+import { leaveVideoEdit, whyVideoEditStays } from "./components/media/videoEdits";
 
 /** One level of the header's trail: what it is and its name. */
 export interface ViewerCrumb {
@@ -362,9 +362,12 @@ export async function mayDiscardVideo(key: string, editor: Element) {
           variant: "destructive",
         },
       ));
-    if (confirmed && reason === "unsaved") abandonVideoEdit(editor);
     const current = useViewerOverlayStore.getState();
-    return Boolean(confirmed && current.active?.key === key && current.slot?.contains(editor));
+    const leaving = Boolean(
+      confirmed && current.active?.key === key && current.slot?.contains(editor),
+    );
+    if (leaving) leaveVideoEdit(editor, reason === "unsaved");
+    return leaving;
   } finally {
     asking.delete(editor);
   }
