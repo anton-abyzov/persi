@@ -410,10 +410,7 @@ it.effect("starts a Tracks worker at Medium when its Daily entry names no effort
       },
     };
     assert.isUndefined(routedTarget(bare, undefined)?.effort);
-    assert.strictEqual(
-      routedTarget(bare, { effort: "persistent" } as never)?.effort,
-      "persistent",
-    );
+    assert.strictEqual(routedTarget(bare, { effort: "persistent" } as never)?.effort, "persistent");
   }),
 );
 

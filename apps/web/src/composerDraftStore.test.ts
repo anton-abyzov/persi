@@ -2175,9 +2175,9 @@ describe("composerDraftStore modelSelection", () => {
     const sticky = useComposerDraftStore.getState().stickyModelSelectionByProvider[CODEX_INSTANCE];
     expect(sticky?.options).toContainEqual({ id: "reasoningEffort", value: "high" });
     expect(sticky?.options).toContainEqual({ id: "fastMode", value: true });
-    expect(JSON.stringify(useComposerDraftStore.getState().stickyOptionsByModelByProvider)).not.toContain(
-      "persistent",
-    );
+    expect(
+      JSON.stringify(useComposerDraftStore.getState().stickyOptionsByModelByProvider),
+    ).not.toContain("persistent");
   });
 
   it("marks trait edits as explicit model intent", () => {

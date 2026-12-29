@@ -1164,10 +1164,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const inheritedLaunchSelection =
           inheritedSelection == null ? undefined : withoutLongRunningEffort(inheritedSelection);
         const modelSelection =
-          namedSelection ??
-          (appPicks
-            ? workerSelection
-            : inheritedLaunchSelection) ?? undefined;
+          namedSelection ?? (appPicks ? workerSelection : inheritedLaunchSelection) ?? undefined;
         // The model the thread stands in for: the worker model the room check
         // moved it off, else, on the caller's own model, what the caller stands in for.
         const standsInFor =
