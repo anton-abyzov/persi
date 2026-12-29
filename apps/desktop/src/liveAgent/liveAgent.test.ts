@@ -12684,7 +12684,7 @@ describe("opening by name and the progress rule (t80)", () => {
 
   it("says the rule when every step was refused before it ran, never a doubt (t80 replay)", async () => {
     const r = openRig({ turns: [stream('open "Terminal"\n'), stream("done\n")] });
-    r.typed("open a terminal");
+    r.typed("open Terminal");
     r.advance(400);
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
     expect(r.rows[0]).toMatchObject({ outcome: "refused", ended: "refused" });
@@ -12758,7 +12758,7 @@ describe("opening by name and the progress rule (t80)", () => {
       const r = guardedRig({
         turns: [stream(`open "${name}"\ntype "ls"\npress return\nclick 10 20\ndone\n`)],
       });
-      r.typed(`please get me to ${name}`);
+      r.typed(`get me ${name}`);
       r.advance(400);
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
       expect(r.acts()).toEqual([{ verb: "open", name: id }]);
@@ -12822,7 +12822,7 @@ describe("opening by name and the progress rule (t80)", () => {
     ["Terminal", "com.apple.Terminal", ["get me a command line"], false],
     ["Terminal", "com.apple.Terminal", ["please don't open the terminal"], false],
     ["Terminal", "com.apple.Terminal", ["never open Terminal", "open Terminal"], false],
-    ["Terminal", "com.apple.Terminal", ["it's there, use Spotlight", "open Terminal"], true],
+    ["Terminal", "com.apple.Terminal", ["it's there, use Spotlight", "open Terminal"], false],
     ["Persi", "com.specweave.studio", ["it's not working, get me Percy"], false],
     ["Persi", "com.specweave.studio", ["summarise this page"], false],
     // A word that only sounds like the name is no request for it.
@@ -12845,7 +12845,7 @@ describe("opening by name and the progress rule (t80)", () => {
     ["System Settings", "com.apple.systempreferences", ["I need the settings"], false],
     ["System Settings", "com.apple.systempreferences", ["what is on my screen"], false],
     ["Passwords", "com.apple.Passwords", ["reset my password on this site"], false],
-    ["1Password", "com.1password.1password", ["bring me 1Password"], true],
+    ["1Password", "com.1password.1password", ["bring me 1Password"], false],
     ["1Password", "com.1password.1password", ["show my password manager"], false],
     // 2077 closing reviews and probe rounds. The whole request must be a plain open of the app:
     // an open verb, the name and courtesy. Anything next to it keeps the app shut.
@@ -12901,7 +12901,7 @@ describe("opening by name and the progress rule (t80)", () => {
     ["Terminal", "com.apple.Terminal", ["show me how to open Terminal"], false],
     ["1Password", "com.1password.1password", ["find 1Password pricing"], false],
     ["Terminal", "com.apple.Terminal", ["I need a terminal emulator"], false],
-    ["Terminal", "com.apple.Terminal", ["bring Terminal back up"], true],
+    ["Terminal", "com.apple.Terminal", ["bring Terminal back up"], false],
     // A list or a second command is no plain open.
     ["Terminal", "com.apple.Terminal", ["open Safari and Terminal"], false],
     ["Terminal", "com.apple.Terminal", ["open Notes and then Terminal"], false],
@@ -12947,14 +12947,14 @@ describe("opening by name and the progress rule (t80)", () => {
     ["Terminal", "com.apple.Terminal", ["open my flight and terminal"], false],
     ["Terminal", "com.apple.Terminal", ["copy this URL and open Terminal"], false],
     ["Terminal", "com.apple.Terminal", ["paste, open Terminal"], false],
-    ["System Settings", "com.apple.systempreferences", ["use Spotlight to open settings"], true],
+    ["System Settings", "com.apple.systempreferences", ["use Spotlight to open settings"], false],
     ["Terminal", "com.apple.Terminal", ["I asked him, open Terminal"], false],
     ["Terminal", "com.apple.Terminal", ["as I said, open Terminal"], false],
     ["Terminal", "com.apple.Terminal", ["these emails tell me, open Terminal"], false],
     ["Terminal", "com.apple.Terminal", ["for instance, open Terminal"], false],
     ["System Settings", "com.apple.systempreferences", ["from Chrome, open settings"], false],
     ["Terminal", "com.apple.Terminal", ["open Terminal, you really cannot open it"], false],
-    ["System Settings", "com.apple.systempreferences", ["pull Wi-Fi settings up"], true],
+    ["System Settings", "com.apple.systempreferences", ["pull Wi-Fi settings up"], false],
     ["Persi", "com.specweave.studio", ["open Percy2"], false],
     // Fifth review round and probes: words before or after the open are never trusted.
     ["Passwords", "com.apple.Passwords", ["find my passwords"], false],
@@ -13001,7 +13001,7 @@ describe("opening by name and the progress rule (t80)", () => {
     ["Terminal", "com.apple.Terminal", ["open Terminal, thanks"], true],
     ["System Settings", "com.apple.systempreferences", ["open date and time settings"], true],
     ["System Settings", "com.apple.systempreferences", ["open system prefs"], true],
-    ["Terminal", "com.apple.Terminal", ["would you mind opening Terminal"], true],
+    ["Terminal", "com.apple.Terminal", ["would you mind opening Terminal"], false],
     ["Terminal", "com.apple.Terminal", ["open Terminal, yeah right"], false],
     ["Terminal", "com.apple.Terminal", ["take me to terminal one"], false],
     ["Terminal", "com.apple.Terminal", ["go to terminal to catch my flight"], false],
@@ -13108,7 +13108,7 @@ describe("opening by name and the progress rule (t80)", () => {
 
   it("opens the protected app a slip of speech names, through the planner", async () => {
     const r = guardedRig({ turns: [stream('open "Persi"\ndone\n')] });
-    r.typed("it is there, get me Persy with Spotlight search");
+    r.typed("get me Persy with Spotlight search");
     r.advance(400);
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
     expect(r.acts()).toEqual([{ verb: "open", name: "com.specweave.studio" }]);
@@ -13118,7 +13118,7 @@ describe("opening by name and the progress rule (t80)", () => {
     const r = guardedRig({
       turns: [stream('say "It starts at 3 PM."\nopen "Terminal"\ndone\n')],
     });
-    r.typed("get me to Terminal");
+    r.typed("get me Terminal");
     r.advance(400);
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
     expect(r.says()).toEqual([
@@ -13132,7 +13132,7 @@ describe("opening by name and the progress rule (t80)", () => {
     const r = guardedRig({
       turns: [stream("click banana\n"), stream('open "Terminal"\ndone\n')],
     });
-    r.typed("get me to Terminal");
+    r.typed("get me Terminal");
     r.advance(400);
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
     expect(r.says()).toEqual([
