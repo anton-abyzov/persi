@@ -1154,10 +1154,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 review: input.taskClass === "review",
               })
             : null;
-        const workerSelection =
+        const pickedWorkerSelection =
           workerLaunch === null
             ? (preferredWorker ?? (tracks ? undefined : project?.defaultModelSelection))
             : workerLaunch.selection;
+        const workerSelection =
+          pickedWorkerSelection == null
+            ? pickedWorkerSelection
+            : withoutLongRunningEffort(pickedWorkerSelection);
         // A long-running effort stays with the thread that chose it; input.effort can name it.
         const inheritedSelection =
           caller?.modelSelection ?? (tracks ? undefined : project?.defaultModelSelection);

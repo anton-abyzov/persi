@@ -32,6 +32,7 @@ import {
   sanitizeComposerContextLabel,
   replaceComposerContextReferences,
 } from "@specweave-studio/shared/composerContextReferences";
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { imageMimeType } from "@specweave-studio/shared/image";
 import { videoMimeType } from "@specweave-studio/shared/video";
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
@@ -1287,7 +1288,11 @@ function updateComposerDrafts(
 }
 
 export function setStickyComposerModelSelection(modelSelection: ModelSelection): void {
-  appAtomRegistry.set(stickyComposerModelSelectionAtom, modelSelection);
+  // A long-running effort stays with the thread that chose it.
+  appAtomRegistry.set(
+    stickyComposerModelSelectionAtom,
+    withoutLongRunningEffort(modelSelection),
+  );
   schedulePersistComposerState();
 }
 

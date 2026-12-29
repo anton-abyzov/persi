@@ -19,6 +19,7 @@ import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
 } from "@specweave-studio/shared/projectSettings";
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { modelLine, reviewOnlyModel } from "@specweave-studio/shared/regularTrack";
 import { familyOfModelId } from "@specweave-studio/shared/reviewPolicy";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -555,7 +556,7 @@ export function scheduledTaskDefaultModel(
           entry.models.find((model) => model.slug === selection.model)?.isLegacy !== true,
       )
     )
-      return selection;
+      return withoutLongRunningEffort(selection);
   }
   // A guessed default is regular work: never a Review-only model, even when a
   // provider marks one its default (Muse lists Wonder Full as its default).

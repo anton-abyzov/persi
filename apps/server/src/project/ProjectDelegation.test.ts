@@ -301,3 +301,27 @@ describe("quota boost", () => {
     expect(projectLimitRule(settings, project).defaultModelSelection).toEqual(saved);
   });
 });
+
+it("does not hand a default's long-running effort to a worker", () => {
+  const coordinator = ThreadId.make("coordinator");
+  const project = {
+    workspaceSettings: { ...DEFAULT_PROJECT_WORKSPACE_SETTINGS, coordinatorThreadId: coordinator },
+    defaultModelSelection: {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5",
+      options: [
+        { id: "reasoningEffort", value: "persistent" },
+        { id: "fastMode", value: true },
+      ],
+    },
+  };
+  expect(projectDelegationTarget(project, ThreadId.make("worker"), undefined)).toEqual({
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5",
+    options: [{ id: "fastMode", value: true }],
+  });
+  // Naming it on the call still works.
+  expect(
+    projectDelegationTarget(project, ThreadId.make("worker"), { effort: "persistent" }),
+  ).toMatchObject({ effort: "persistent" });
+});

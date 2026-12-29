@@ -17,7 +17,10 @@ import {
   COORDINATOR_EFFORT_CAP_LABEL,
   coordinatorEffortIsCapped,
 } from "@specweave-studio/shared/coordinatorDefault";
-import { modelSelectionEffortValue } from "@specweave-studio/shared/effortLevel";
+import {
+  modelSelectionEffortValue,
+  withoutLongRunningEffortModels,
+} from "@specweave-studio/shared/effortLevel";
 import { trackEntryUltracode } from "@specweave-studio/shared/modelTracks";
 import { createModelSelection } from "@specweave-studio/shared/model";
 import { ChevronRightIcon, Code2Icon, ZapIcon } from "lucide-react";
@@ -158,7 +161,8 @@ export function ProjectModelsPopover(props: {
       ? {
           provider: threadEntry.driverKind,
           instanceId: thread.instanceId,
-          models: threadEntry.models,
+          // A project default starts every new thread, so the long-running level is not offered.
+          models: withoutLongRunningEffortModels(threadEntry.models),
           model: thread.model,
           prompt: "",
           onPromptChange: () => {},

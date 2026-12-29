@@ -8,6 +8,7 @@ import {
   withEffortForModel,
   withEffortSelection,
   withoutLongRunningEffort,
+  withoutLongRunningEffortModels,
 } from "./effortLevel.ts";
 
 const select = (id: string, label: string, levels: ReadonlyArray<string>, currentValue?: string) =>
@@ -169,5 +170,16 @@ describe("the long-running level", () => {
     // A non-effort option that happens to hold the same word is not an effort.
     const other = { options: [{ id: "mode", value: "persistent" }] };
     expect(withoutLongRunningEffort(other)).toBe(other);
+  });
+  it("is left out of the models a default picker offers", () => {
+    const models = [{ slug: "a", capabilities: { optionDescriptors: astra } }, { slug: "b" }];
+    const offered = withoutLongRunningEffortModels(models);
+    expect(JSON.stringify(offered)).not.toContain("persistent");
+    expect(offered[0]?.capabilities?.optionDescriptors?.[0]).toMatchObject({
+      options: [{ id: "low" }, { id: "medium" }, { id: "ultra" }],
+    });
+    expect(offered[1]).toBe(models[1]);
+    const plain = [{ slug: "c", capabilities: { optionDescriptors: copilot } }];
+    expect(withoutLongRunningEffortModels(plain)).toBe(plain);
   });
 });

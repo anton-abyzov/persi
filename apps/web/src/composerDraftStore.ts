@@ -848,9 +848,10 @@ function compactStickyOptionsByModel(
   const result: Record<string, Record<string, ReadonlyArray<ProviderOptionSelection>>> = {};
   for (const [instanceId, optionsByModel] of Object.entries(optionsByModelByProvider)) {
     for (const [modelSlug, options] of Object.entries(optionsByModel ?? {})) {
-      if (options === undefined || options.length === 0) continue;
+      const kept = withoutLongRunningEffortOptions(options ?? []);
+      if (kept.length === 0) continue;
       result[instanceId] ??= {};
-      result[instanceId][modelSlug] = options;
+      result[instanceId][modelSlug] = kept;
     }
   }
   return result as NonNullable<PersistedComposerDraftStoreState["stickyOptionsByModelByProvider"]>;
@@ -873,7 +874,8 @@ function seedStickyOptionsByModel(
     ) {
       continue;
     }
-    result[instanceId] = { [selection.model]: selection.options };
+    const kept = withoutLongRunningEffortOptions(selection.options);
+    if (kept.length > 0) result[instanceId] = { [selection.model]: kept };
   }
   return result as NonNullable<PersistedComposerDraftStoreState["stickyOptionsByModelByProvider"]>;
 }
@@ -3123,7 +3125,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           });
         },
         setStickyModelSelection: (modelSelection) => {
-          const normalized = normalizeModelSelection(modelSelection);
+          const given = normalizeModelSelection(modelSelection);
+          // What later threads start on never keeps a long-running effort.
+          const normalized = given ? withoutLongRunningEffort(given) : given;
           set((state) => {
             if (!normalized) {
               return state;
@@ -3420,7 +3424,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                     [rememberedModel]: stickyOpts,
                   },
                 };
-              } else if (!providerOpts && (stickyBase.options?.length ?? 0) > 0) {
+              } else if (
+                (stickyBase.options?.length ?? 0) > 0 ||
+                state.stickyOptionsByModelByProvider[instanceKey]?.[rememberedModel] !== undefined
+              ) {
+                // Nothing left to remember, also when only a long-running effort remained.
                 const { options: _, ...rest } = stickyBase;
                 nextStickyMap[instanceKey] = rest as ModelSelection;
                 const rememberedByModel = {

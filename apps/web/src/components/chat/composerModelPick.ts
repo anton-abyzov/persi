@@ -4,6 +4,7 @@ import type {
   ProviderOptionSelection,
   ServerProvider,
 } from "@specweave-studio/contracts";
+import { withoutLongRunningEffortOptions } from "@specweave-studio/shared/effortLevel";
 import { withTrackEffort } from "@specweave-studio/shared/modelTracks";
 
 /**
@@ -18,7 +19,9 @@ export function composerPickSelection(input: {
   readonly remembered: ReadonlyArray<ProviderOptionSelection> | undefined;
   readonly providers: ReadonlyArray<ServerProvider>;
 }): ModelSelection {
-  const { instanceId, model, remembered } = input;
+  const { instanceId, model } = input;
+  // Storage written before the long-running level stayed per thread may still hold it.
+  const remembered = input.remembered && withoutLongRunningEffortOptions(input.remembered);
   return remembered !== undefined && remembered.length > 0
     ? { instanceId, model, options: [...remembered] }
     : withTrackEffort({ instanceId, model }, input.providers);

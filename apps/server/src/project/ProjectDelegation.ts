@@ -7,6 +7,7 @@ import type {
   ThreadId,
 } from "@specweave-studio/contracts";
 import { isProjectCoordinatorThreadId } from "@specweave-studio/contracts";
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { isHeldSource, withTrackRowOptions } from "@specweave-studio/shared/modelTracks";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import { liveQuotaBoosts } from "@specweave-studio/shared/quotaBoost";
@@ -253,7 +254,8 @@ export function projectDelegationTarget(
 ): OrchestratorMcpTarget | undefined {
   const preferred = callerWorkerModel(project, callerThreadId, hostDefault);
   if (!preferred || namesModel(target)) return target;
-  const selected = launchSelection ?? preferred;
+  // A long-running effort saved on a default stays out; `target.effort` can name it.
+  const selected = withoutLongRunningEffort(launchSelection ?? preferred);
   return {
     providerInstanceId: selected.instanceId,
     model: selected.model,

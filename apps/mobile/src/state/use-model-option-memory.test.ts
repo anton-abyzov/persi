@@ -32,6 +32,19 @@ describe("model option memory state", () => {
   });
 });
 
+describe("a long-running effort", () => {
+  it("is not remembered for later threads", () => {
+    rememberModelOptions("codex", "gpt-5.4", [...HIGH]);
+    rememberModelOptions("codex", "gpt-5.4", [{ id: "reasoningEffort", value: "persistent" }]);
+    expect(rememberedModelOptions("codex", "gpt-5.4")).toEqual(HIGH);
+    rememberModelOptions("codex", "gpt-5.4", [
+      { id: "reasoningEffort", value: "persistent" },
+      { id: "fastMode", value: true },
+    ]);
+    expect(rememberedModelOptions("codex", "gpt-5.4")).toEqual([{ id: "fastMode", value: true }]);
+  });
+});
+
 describe("withRememberedModelOptions", () => {
   it("restores the remembered options over descriptor defaults", () => {
     rememberModelOptions("codex", "gpt-5.3-codex", [...XHIGH]);

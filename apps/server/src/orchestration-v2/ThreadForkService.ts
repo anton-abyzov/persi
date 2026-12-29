@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import {
   ContextTransferId,
   OrchestrationV2Actor,
@@ -89,6 +90,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           input.sourceProjection.thread;
         const targetThread: OrchestrationV2AppThread = {
           ...sourceThread,
+          // A long-running effort stays with the thread that chose it.
+          modelSelection: withoutLongRunningEffort(sourceThread.modelSelection),
           createdBy: input.createdBy,
           creationSource: input.creationSource,
           id: input.targetThreadId,

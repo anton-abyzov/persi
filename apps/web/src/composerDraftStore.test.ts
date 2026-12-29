@@ -2180,6 +2180,41 @@ describe("composerDraftStore modelSelection", () => {
     ).not.toContain("persistent");
   });
 
+  it("forgets an option turned off while the thread is on a long-running effort", () => {
+    const store = useComposerDraftStore.getState();
+    store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.4"));
+    store.setProviderModelOptions(threadRef, CODEX_DRIVER, toSelections({ fastMode: true }), {
+      persistSticky: true,
+    });
+    store.setProviderModelOptions(
+      threadRef,
+      CODEX_DRIVER,
+      toSelections({ reasoningEffort: "persistent", fastMode: true }),
+      { persistSticky: true },
+    );
+    store.setProviderModelOptions(
+      threadRef,
+      CODEX_DRIVER,
+      toSelections({ reasoningEffort: "persistent" }),
+      { persistSticky: true },
+    );
+
+    const state = useComposerDraftStore.getState();
+    expect(state.stickyModelSelectionByProvider[CODEX_INSTANCE]?.options).toBeUndefined();
+    expect(state.stickyOptionsByModelByProvider[CODEX_INSTANCE]?.["gpt-5.4"]).toBeUndefined();
+  });
+
+  it("does not make a long-running effort the sticky selection", () => {
+    useComposerDraftStore
+      .getState()
+      .setStickyModelSelection(
+        modelSelection(CODEX_DRIVER, "gpt-5.4", { reasoningEffort: "persistent", fastMode: true }),
+      );
+    expect(
+      useComposerDraftStore.getState().stickyModelSelectionByProvider[CODEX_INSTANCE],
+    ).toEqual(modelSelection(CODEX_DRIVER, "gpt-5.4", { fastMode: true }));
+  });
+
   it("marks trait edits as explicit model intent", () => {
     const store = useComposerDraftStore.getState();
     store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.4"));

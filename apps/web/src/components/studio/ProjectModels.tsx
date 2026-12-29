@@ -10,6 +10,7 @@ import {
   coordinatorEffortIsCapped,
   coordinatorEffortModel,
 } from "@specweave-studio/shared/coordinatorDefault";
+import { withoutLongRunningEffortModels } from "@specweave-studio/shared/effortLevel";
 import { createModelSelection } from "@specweave-studio/shared/model";
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -126,7 +127,7 @@ export function ProjectModels({
             {...(title ? { title } : {})}
             onInstanceModelChange={pickModel}
           />
-          {coordinator ? null : traits(active.models, value.options ?? [])}
+          {coordinator ? null : traits(withoutLongRunningEffortModels(active.models), value.options ?? [])}
         </div>
       ) : firstAvailable ? (
         // Nothing chosen yet: the same list as everywhere else, opened on the first usable provider.

@@ -249,6 +249,27 @@ export function withoutLongRunningEffortChoice(
   );
 }
 
+/** Models whose effort picker leaves out the long-running choice; the same array when none offers it. */
+export function withoutLongRunningEffortModels<
+  M extends {
+    readonly capabilities?:
+      | { readonly optionDescriptors?: ReadonlyArray<ProviderOptionDescriptor> | undefined }
+      | null
+      | undefined;
+  },
+>(models: ReadonlyArray<M>): ReadonlyArray<M> {
+  let changed = false;
+  const next = models.map((model) => {
+    const descriptors = model.capabilities?.optionDescriptors;
+    if (!descriptors) return model;
+    const kept = withoutLongRunningEffortChoice(descriptors);
+    if (kept === descriptors) return model;
+    changed = true;
+    return { ...model, capabilities: { ...model.capabilities, optionDescriptors: kept } };
+  });
+  return changed ? next : models;
+}
+
 export function isLongRunningEffortSelection(option: ProviderOptionSelection): boolean {
   return isEffortSelection(option) && isLongRunningEffort(option.value);
 }

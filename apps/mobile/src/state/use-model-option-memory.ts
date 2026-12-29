@@ -1,4 +1,5 @@
 import type { ProviderOptionSelection } from "@specweave-studio/contracts";
+import { withoutLongRunningEffortOptions } from "@specweave-studio/shared/effortLevel";
 import { appAtomRegistry } from "./atom-registry";
 import {
   modelOptionMemoryAtom,
@@ -11,8 +12,10 @@ function recordModelOptionsInState(
   state: ModelOptionMemoryState,
   instanceId: string,
   model: string,
-  options: ReadonlyArray<ProviderOptionSelection>,
+  picked: ReadonlyArray<ProviderOptionSelection>,
 ): ModelOptionMemoryState {
+  // A long-running effort stays with the thread that chose it.
+  const options = withoutLongRunningEffortOptions(picked);
   if (options.length === 0) {
     return state;
   }
@@ -31,7 +34,8 @@ function lookupModelOptionsInState(
   instanceId: string,
   model: string,
 ): ReadonlyArray<ProviderOptionSelection> | undefined {
-  return state[instanceId]?.[model];
+  const options = state[instanceId]?.[model];
+  return options && withoutLongRunningEffortOptions(options);
 }
 
 /** Records an explicitly chosen option set for one instance and model. */
