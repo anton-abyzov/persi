@@ -7,6 +7,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   ProjectId,
   ProviderInstanceId,
@@ -15,6 +16,7 @@ import {
   TurnItemId,
 } from "@specweave-studio/contracts";
 import { TRANSPORT_TRUNCATION_MARKER } from "@specweave-studio/shared/toolOutput";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -593,5 +595,231 @@ it.effect("names the sending thread's live run on a message it sends", () =>
       null,
       senderRunId,
     ]);
+  }),
+);
+
+/** One thread whose requests, cards, run and report the test changes while a wait is open. */
+const askWorld = Effect.gen(function* () {
+  const projectId = ProjectId.make("project:thread-management:asks");
+  const threadId = ThreadId.make("thread:thread-management:asks");
+  const runId = RunId.make("run:thread-management:asks");
+  const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+  const subscribed = yield* Deferred.make<void>();
+  let sequence = 0;
+  const world = {
+    runs: [{ id: runId, status: "running", rootNodeId: null }] as Array<object>,
+    runtimeRequests: [] as Array<object>,
+    turnItems: [] as Array<object>,
+    reportedBlocker: null as string | null,
+    streamFails: false,
+  };
+  const at = Effect.map(Clock.currentTimeMillis, DateTime.makeUnsafe);
+  const emit = (event: object) =>
+    Queue.offer(events, {
+      sequence: ++sequence,
+      event: { threadId, ...event },
+    } as unknown as OrchestrationV2StoredEvent);
+  const request = (id: string, kind = "user_input", status = "pending") =>
+    Effect.map(at, (createdAt) => ({
+      id,
+      kind,
+      status,
+      nodeId: `node:${id}`,
+      createdAt,
+      resolvedAt: status === "pending" ? null : createdAt,
+      responseCapability: { type: "live" },
+    }));
+  const layerTest = ThreadManagementService.layer.pipe(
+    Layer.provide(
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        getThreadEventSequence: () => Effect.succeed(0),
+        streamStoredEventsFrom: (input) =>
+          input?.eventType !== "runtime-request.updated"
+            ? Stream.never
+            : Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                Stream.drain,
+                Stream.concat(
+                  world.streamFails
+                    ? Stream.fail(
+                        new Orchestrator.OrchestratorProjectionError({
+                          threadId,
+                          cause: "The live event buffer is full.",
+                        }),
+                      )
+                    : Stream.fromQueue(events),
+                ),
+              ),
+        getThreadRecords: () =>
+          Effect.sync(
+            () =>
+              ({
+                thread: { id: threadId, projectId, deletedAt: null },
+                runs: world.runs,
+                nodes: [],
+                runtimeRequests: world.runtimeRequests,
+                turnItems: world.turnItems,
+              }) as unknown as OrchestrationV2ThreadProjection,
+          ),
+        getThreadShell: () =>
+          Effect.sync(
+            () =>
+              ({
+                id: threadId,
+                projectId,
+                activeRunId: null,
+                latestRunId: runId,
+                reportedBlocker: world.reportedBlocker,
+                lineage: { parentThreadId: null, relationshipToParent: null },
+              }) as unknown as OrchestrationV2ThreadShell,
+          ),
+      }),
+    ),
+  );
+  const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+    Effect.provide(layerTest),
+  );
+  const wait = (knownAskIds?: ReadonlyArray<string>, timeoutMs = 120_000) =>
+    service
+      .waitForThread({
+        projectId,
+        threadId,
+        runId,
+        timeoutMs,
+        ...(knownAskIds === undefined ? {} : { knownAskIds }),
+      })
+      .pipe(Effect.forkChild);
+  return { world, runId, projectId, subscribed, emit, request, wait };
+});
+
+const settle = Effect.repeat(Effect.yieldNow, { times: 50 });
+
+it.effect("waitForThread returns for a new ask once it has been open for 5 seconds", () =>
+  Effect.gen(function* () {
+    const { world, runId, projectId, subscribed, emit, request, wait } = yield* askWorld;
+    const fiber = yield* wait([]);
+    yield* Deferred.await(subscribed);
+    yield* TestClock.adjust("20 seconds");
+    world.runtimeRequests = [yield* request("ask-1", "command")];
+    yield* emit({ type: "runtime-request.updated", payload: { id: "ask-1" } });
+    yield* settle;
+    yield* TestClock.adjust("4 seconds");
+    expect(fiber.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust("1 second");
+    expect(yield* Fiber.join(fiber)).toMatchObject({
+      timedOut: false,
+      run: { id: runId, status: "running" },
+      asks: { projectId, requests: [{ id: "ask-1", kind: "command" }], decision: null },
+    });
+  }),
+);
+
+it.effect("waitForThread returns for an ask opened just before the wait, with no later event", () =>
+  Effect.gen(function* () {
+    const { world, subscribed, request, wait } = yield* askWorld;
+    yield* TestClock.adjust("10 seconds");
+    world.runtimeRequests = [yield* request("ask-1")];
+    yield* TestClock.adjust("2 seconds");
+    const fiber = yield* wait([]);
+    yield* Deferred.await(subscribed);
+    yield* settle;
+    yield* TestClock.adjust("2 seconds");
+    expect(fiber.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust("1 second");
+    expect((yield* Fiber.join(fiber)).asks?.requests).toEqual([
+      { id: "ask-1", kind: "user_input" },
+    ]);
+  }),
+);
+
+it.effect("waitForThread keeps waiting for an approval answered within 5 seconds", () =>
+  Effect.gen(function* () {
+    const { world, subscribed, emit, request, wait } = yield* askWorld;
+    const fiber = yield* wait([]);
+    yield* Deferred.await(subscribed);
+    world.runtimeRequests = [yield* request("ask-1", "command")];
+    yield* emit({ type: "runtime-request.updated", payload: { id: "ask-1" } });
+    yield* settle;
+    yield* TestClock.adjust("3 seconds");
+    world.runtimeRequests = [yield* request("ask-1", "command", "resolved")];
+    yield* emit({ type: "runtime-request.updated", payload: { id: "ask-1" } });
+    yield* settle;
+    yield* TestClock.adjust("60 seconds");
+    expect(fiber.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust("60 seconds");
+    expect(yield* Fiber.join(fiber)).toMatchObject({ timedOut: true, asks: { requests: [] } });
+  }),
+);
+
+it.effect("waitForThread returns at once when a known ask is answered", () =>
+  Effect.gen(function* () {
+    const { world, subscribed, emit, request, wait } = yield* askWorld;
+    world.runtimeRequests = [yield* request("ask-1"), yield* request("ask-2")];
+    const fiber = yield* wait(["ask-1", "ask-2"]);
+    yield* Deferred.await(subscribed);
+    yield* settle;
+    yield* TestClock.adjust("30 seconds");
+    expect(fiber.pollUnsafe()).toBeUndefined();
+    world.runtimeRequests = [
+      yield* request("ask-1", "user_input", "resolved"),
+      world.runtimeRequests[1]!,
+    ];
+    yield* emit({ type: "runtime-request.updated", payload: { id: "ask-1" } });
+    expect(yield* Fiber.join(fiber)).toMatchObject({
+      timedOut: false,
+      asks: { requests: [{ id: "ask-2", kind: "user_input" }] },
+    });
+  }),
+);
+
+it.effect("waitForThread reports secret and access cards, and never a tool call", () =>
+  Effect.gen(function* () {
+    const { world, runId, request, wait } = yield* askWorld;
+    const startedAt = DateTime.makeUnsafe(0);
+    const card = (id: string, type: string) => ({
+      id,
+      type,
+      runId,
+      nodeId: "node:root",
+      status: "waiting",
+      startedAt,
+      updatedAt: startedAt,
+    });
+    world.turnItems = [card("card-1", "secret_request"), card("card-2", "access_request")];
+    world.runtimeRequests = [yield* request("tool-1", "dynamic_tool_call")];
+    yield* TestClock.adjust("5 seconds");
+    const waited = yield* Fiber.join(yield* wait([]));
+    expect(waited.asks?.requests).toEqual([
+      { id: "card-1", kind: "user_input" },
+      { id: "card-2", kind: "permission" },
+    ]);
+  }),
+);
+
+it.effect("waitForThread carries a finished run's open decision", () =>
+  Effect.gen(function* () {
+    const { world, runId, projectId, wait } = yield* askWorld;
+    world.runs = [{ id: runId, status: "completed", rootNodeId: null }];
+    world.reportedBlocker = "Which region should this run in?";
+    expect((yield* Fiber.join(yield* wait([]))).asks).toEqual({
+      projectId,
+      requests: [],
+      decision: { text: "Which region should this run in?", runId },
+    });
+    world.reportedBlocker = null;
+    expect((yield* Fiber.join(yield* wait([]))).asks?.decision).toBeNull();
+    // A caller that does not ask for it gets the answer it always got.
+    expect(yield* Fiber.join(yield* wait())).not.toHaveProperty("asks");
+  }),
+);
+
+it.effect("waitForThread hands the wait back when its event stream breaks", () =>
+  Effect.gen(function* () {
+    const { world, wait } = yield* askWorld;
+    world.streamFails = true;
+    expect(yield* Fiber.join(yield* wait([]))).toMatchObject({
+      timedOut: true,
+      run: { status: "running" },
+      asks: { requests: [] },
+    });
   }),
 );
