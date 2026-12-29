@@ -13,7 +13,8 @@
  *   (`{"token":"value"}`) with such a name, and of a bare `password: value`;
  * - any token that starts with a known secret prefix (`ghp_`, `gho_`, `ghs_`,
  *   `github_pat_`, `sk-`, `xoxb-`, `AIza` and a few relatives);
- * - the user and password of a URL (`https://user:pass@host`).
+ * - the user and password of a URL (`https://user:pass@host`), and the
+ *   password in `-u name:password`.
  *
  * A value ends where the shell would end it, so its quotes, escapes and
  * `$(...)` never leave a tail behind. Every rule reads the original text and
@@ -46,6 +47,14 @@ function isSecretFlag(flag: string): boolean {
   if (parts[0] === "no" || parts[0] === "skip") return false;
   return LAST_WORDS.has(parts.at(-1)!) || parts.some((part) => STRONG_WORDS.has(part));
 }
+
+/**
+ * What reads as the next flag after a secret one, so the secret flag took no
+ * value: `-v`, `--`, `--verbose`, `--maxWorkers=2`. Any other text with a `-`
+ * in front, such as `-s3cret`, is the value.
+ */
+const NEXT_FLAG = String.raw`(?:-[A-Za-z-]?|--[a-z]+(?:[A-Z][a-z]+)*(?:-[a-z]+)*(?:=\S*)?)(?![^\s"'])`;
+const IS_NEXT_FLAG = new RegExp(`^${NEXT_FLAG}`);
 
 /** `X-Api-Key`, `password`, but not `auth: rejects expired`, a test title. */
 const isSecretLabel = (name: string) => {
@@ -286,16 +295,38 @@ const BARE_FIELD = new RegExp(
   String.raw`(?<![A-Za-z0-9_.-])([A-Za-z_][A-Za-z0-9_.-]*):[ \t]+${SCHEME}`,
   "gi",
 );
-/** `--flag ` before its value; group 1 is the flag. */
-const FLAG = /(?<![^\s"'])(-{1,2}[A-Za-z][A-Za-z0-9_-]*)\s+(?!-)/g;
+/** `--flag ` before its value, on the next line after a `\` or not; group 1 is the flag. */
+const FLAG = new RegExp(
+  String.raw`(?<![^\s"'])(-{1,2}[A-Za-z][A-Za-z0-9_-]*)(?:\s|\\\r?\n)+(?!${NEXT_FLAG})`,
+  "g",
+);
+/** `-u name:` or `--user=name:` before its password; not `-u 1000:1000`, a user and group. */
+const USER_FLAG =
+  /(?<=(?<![^\s"'])(?:-u|--user)[ \t=]{0,8}\\?["']?)(?!\d+:\d+(?![^\s"']))[^\s:"'/\\]*:(?![\s/])/g;
+
+/** The script in `bash -c "TOKEN=x pnpm test"`, whose first word ends at a space. */
+const SCRIPT_BEFORE = /(?:^|\s)-[A-Za-z]{0,8}c\s+$/;
+
+/** Where the quote closes that opens right before the match, as in `-e "NAME=a b"`; else 0. */
+function quotedArgumentEnds(text: string): (match: RegExpExecArray, start: number) => number {
+  const quoteClose = innerQuoteCloses(text);
+  return ({ index }, start) => {
+    if (!/["']/.test(text[index - 1] ?? "")) return 0;
+    const open = index - (text[index - 2] === "\\" ? 2 : 1);
+    if (SCRIPT_BEFORE.test(text.slice(Math.max(0, open - 16), open))) return 0;
+    const close = quoteClose(start);
+    return close < text.length ? close : 0;
+  };
+}
 
 /** Redacts the secrets inside one argument or command text. */
 export function redactCommandText(text: string): string {
   const shown = text.replace(URL_CREDENTIALS, `$1${REDACTED}@`);
   const wordsAfter = (head: RegExp, isSecret: (name: string) => boolean) => {
     const wordEnd = wordEnds(shown);
+    const argumentEnd = quotedArgumentEnds(shown);
     return valuesAfter(shown, head, (match, start) =>
-      isSecret(match[1]!) ? wordEnd(start) : null,
+      isSecret(match[1]!) ? Math.max(wordEnd(start), argumentEnd(match, start)) : null,
     );
   };
   const headerWordEnd = wordEnds(shown);
@@ -323,6 +354,7 @@ export function redactCommandText(text: string): string {
     ...wordsAfter(BARE_FIELD, isSecretLabel),
     ...wordsAfter(ASSIGNMENT, (name) => SECRET_NAME.test(name)),
     ...wordsAfter(FLAG, isSecretFlag),
+    ...wordsAfter(USER_FLAG, () => true),
   ];
   return hide(shown, hidden).replace(SECRET_PREFIX, REDACTED);
 }
@@ -350,7 +382,9 @@ const SHELL_TEXT_FLAG = /^-[A-Za-z]*c$/;
 export function redactArgv(argv: ReadonlyArray<string>): Array<string> {
   return argv.map((arg, index) => {
     const previous = index > 0 ? argv[index - 1]! : "";
-    if (isSecretFlag(previous) && !arg.startsWith("-")) return REDACTED;
+    if (isSecretFlag(previous) && !IS_NEXT_FLAG.test(arg)) return REDACTED;
+    const user = /^(?:-u|--user)$/.test(previous) ? /^([^\s:/]*:)(?!\d+$)./.exec(arg) : null;
+    if (user !== null) return `${user[1]}${REDACTED}`;
     const header = WHOLE_HEADER.exec(arg);
     if (
       header !== null &&

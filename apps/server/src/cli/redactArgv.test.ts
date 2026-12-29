@@ -286,6 +286,21 @@ describe("redactArgv", () => {
       ["-c", `curl -d '{"url":"https://x.dev?token=plain", "args":"--api-key plain", "a":1}'`],
       `curl -d '{"url":"https://x.dev?token=${REDACTED}", "args":"--api-key ${REDACTED}", "a":1}'`,
     ],
+    // A value that starts with a hyphen, or stands on the next line.
+    [["tool", "--token", "-s3plain"], REDACTED],
+    [["tool", "--password", "--aB3plain"], REDACTED],
+    [["tool", "--password", "-my plain"], REDACTED],
+    [["-c", "tool --token -s3plain run"], `tool --token ${REDACTED} run`],
+    [["-c", "tool --password '-my plain' run"], `tool --password ${REDACTED} run`],
+    [["-c", "tool --token \\\n  plain run"], `tool --token \\\n  ${REDACTED} run`],
+    // A quoted `NAME=value` with a space in it; a script keeps its command.
+    [["-c", 'docker run -e "API_KEY=my plain" img'], `docker run -e "API_KEY=${REDACTED}" img`],
+    [["-c", "env 'TOKEN=my plain' pnpm"], `env 'TOKEN=${REDACTED}' pnpm`],
+    [["-c", 'bash -lc "TOKEN=plain pnpm test"'], `bash -lc "TOKEN=${REDACTED} pnpm test"`],
+    // The password of `-u name:password`.
+    [["curl", "-u", "me:my plain"], `me:${REDACTED}`],
+    [["-c", 'curl -u "me:my plain" x'], `curl -u "me:${REDACTED}" x`],
+    [["-c", "curl --user=me:plain x"], `curl --user=me:${REDACTED} x`],
     [["-c", 'env "TOKEN=$(echo "my plain")" pnpm'], `env "TOKEN=${REDACTED}" pnpm`],
     [["-c", 'TOKEN="$(echo "my plain")" pnpm'], `TOKEN=${REDACTED} pnpm`],
     [["-c", 'curl -H "Cookie: sid=plain; b=plain" x'], `curl -H "Cookie: ${REDACTED}" x`],
@@ -300,11 +315,24 @@ describe("redactArgv", () => {
       ["tool", "--no-auth-check", "pnpm", "test"],
       ["tool", "--skip-auth-tests", "pnpm"],
       ["tool", "--authProvider", "github"],
+      ["tool", "--auth", "-v"],
+      ["tool", "--auth", "--", "pnpm"],
+      ["tool", "--auth", "--maxWorkers=2"],
+      ["tool", "--auth", "--no-file-parallelism"],
+      ["docker", "run", "-u", "1000:1000", "img"],
+      ["git", "push", "-u", "origin", "HEAD:main"],
       ["vitest", "run", "-t", "auth: rejects expired"],
       ["--label", "author: Anton"],
       ["--label", "keyboard: tests"],
     ])
       assert.deepStrictEqual(redactArgv(argv), argv);
+    for (const plain of [
+      "tool --auth -v",
+      "tool --auth -- pnpm",
+      "tool --auth --maxWorkers=2 --no-file-parallelism",
+      "docker run -u 1000:1000 img && git push -u origin HEAD:main",
+    ])
+      assert.strictEqual(redactCommandText(plain), plain);
     assert.strictEqual(
       redactCommandText("curl -H Authorization: Bearer plain https://x.dev && pnpm test"),
       `curl -H Authorization: Bearer ${REDACTED} https://x.dev && pnpm test`,
@@ -323,6 +351,10 @@ describe("redactArgv", () => {
       `"${"TOKEN=a ".repeat(20_000)}"`,
       `don't ${"TOKEN=a ".repeat(20_000)}`,
       '"TOKEN=$(" '.repeat(20_000),
+      '"TOKEN=a '.repeat(20_000),
+      '-u "a:b '.repeat(20_000),
+      `--token ${"\\\n".repeat(50_000)}`,
+      `--token --${"a-".repeat(50_000)}`,
       'TOKEN="$(" '.repeat(20_000),
       `TOKEN="$(echo ${'" "'.repeat(50_000)})"`,
       "TOKEN=".repeat(20_000),
