@@ -188,6 +188,8 @@ export function useProjectThreadInventory(
   loadedProjects: readonly EnvironmentProject[] = NO_PROJECTS,
   /** The view needs archived rows now, such as for a thread named in the address. */
   archiveNow = false,
+  /** The coordinator whose history the view opens; the archive read waits for it. */
+  archiveCoordinatorId: ThreadId | null = mainCoordinatorId,
 ) {
   // A string, so an unrelated project's update keeps the scopes as they are.
   const departedKey = useMemo(
@@ -206,10 +208,10 @@ export function useProjectThreadInventory(
   );
   const coordinatorRef = useMemo(
     () =>
-      mainCoordinatorId === null
+      archiveCoordinatorId === null
         ? null
-        : { environmentId: project.environmentId, threadId: mainCoordinatorId },
-    [project.environmentId, mainCoordinatorId],
+        : { environmentId: project.environmentId, threadId: archiveCoordinatorId },
+    [project.environmentId, archiveCoordinatorId],
   );
   const archiveReady = useArchiveReadReady(archiveEnvironments, coordinatorRef, archiveNow);
   const asked = useArchivedThreadSnapshots(archiveReady ? archiveEnvironments : NO_ENVIRONMENTS);

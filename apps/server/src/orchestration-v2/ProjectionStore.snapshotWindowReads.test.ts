@@ -418,7 +418,9 @@ it.layer(layerTest)("bounded snapshot reads", (it) => {
         }
       }
 
-      // No read walks a whole thread's rows of these tables through its thread index.
+      // No read walks a whole thread's rows of these tables through its thread index, also
+      // with the statistics a long-lived database has.
+      yield* sql.unsafe("ANALYZE");
       const cohort = cohorts()[1]!;
       const t = THREAD as string;
       const plans = [
@@ -453,6 +455,18 @@ it.layer(layerTest)("bounded snapshot reads", (it) => {
           cohort.nodes,
         ])),
       ];
+      assert.isFalse(
+        plans.some(
+          (line) =>
+            line.includes(
+              "USING INDEX orchestration_v2_projection_runs_thread_ordinal_idx (thread_id=?)",
+            ) ||
+            line.includes(
+              "USING INDEX orchestration_v2_projection_messages_thread_created_idx (thread_id=?)",
+            ),
+        ),
+        `runs and messages are read by seeks:\n${plans.join("\n")}`,
+      );
       for (const table of ["run_attempts", "subagents", "provider_turns", "checkpoints"]) {
         // The thread indexes that walk every row of a thread for these tables.
         assert.isFalse(
