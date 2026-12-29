@@ -198,7 +198,10 @@ function continues(before: SheetTab, after: SheetTab): boolean {
   return most === 0 || kept * 2 >= most;
 }
 
-/** Whether a workbook still holds at least half of what another had, in tabs of the same names. */
+/**
+ * Whether a workbook still holds at least half of what another had, in tabs of the same names.
+ * An empty one has nothing to be known by, so only another empty one continues it.
+ */
 export function sheetContinues(before: SheetDocument, after: SheetDocument): boolean {
   const named = new Map(after.tabs.map((tab) => [tab.name.trim().toLowerCase(), tab]));
   let held = 0;
@@ -210,7 +213,9 @@ export function sheetContinues(before: SheetDocument, after: SheetDocument): boo
       if (now !== undefined && same(value, now.cells[key])) kept += 1;
     }
   }
-  return kept * 2 >= held;
+  return held === 0
+    ? after.tabs.every((tab) => Object.keys(tab.cells).length === 0)
+    : kept * 2 >= held;
 }
 
 /**

@@ -580,7 +580,8 @@ const make = Effect.gen(function* () {
         session.held.gone() && sheetContinues(session.saved.document, read.file.document);
       if (
         replaced &&
-        (read.file.revision === session.fileRevision || (session.dirty && !savedOver))
+        !savedOver &&
+        (session.dirty || read.file.revision === session.fileRevision)
       ) {
         // Another sheet under the name: it reads as this one last did, or there are edits here
         // it has not got while this one went elsewhere or reads unlike it. Nothing made in this
@@ -954,7 +955,7 @@ const make = Effect.gen(function* () {
       update,
       participants: participantsOf(session),
       activity: session.activity,
-      ...(unsaved === null ? {} : { unsaved }),
+      ...(unsaved === null ? {} : { unsaved: unsaved.slice(0, 400) }),
     });
   };
 

@@ -788,6 +788,11 @@ it.layer(layerTest, { excludeTestServices: true })("DocumentSession", (it) => {
           yield* sessions.settleAll;
           expect(cells()).toMatchObject({ [mine]: "Unsaved", [theirs]: 2000 });
         }
+        // Saved with nothing changed, it is still this sheet.
+        yield* window.send(put("A7", "Still here"));
+        replace(sheet(JSON.parse(read())));
+        yield* sessions.settleAll;
+        expect(cells().A7).toBe("Still here");
         // A workbook that reads unlike this one is not a save of it.
         yield* window.send(put("A6", "Not theirs"));
         const other = replace(

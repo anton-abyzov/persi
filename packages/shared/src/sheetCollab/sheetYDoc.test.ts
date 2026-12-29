@@ -22,6 +22,7 @@ import {
   onSheetUpdate,
   readSheetYDoc,
   restartSheetYDoc,
+  sheetContinues,
   sheetUpdateFromBase64,
   sheetUpdateToBase64,
   sheetYDocFrom,
@@ -412,6 +413,16 @@ describe("sheet as a Yjs document", () => {
     expect(sheetUpdateFromBase64("not base64 !!")).toBeNull();
     expect(encodeSheetMissing(doc, encodeSheetStateVector(doc))).toBeNull();
     expect(readSheetYDoc(doc).document.title).toBe("Q3 budget");
+  });
+});
+
+describe("telling a save of a workbook from another workbook", () => {
+  it("goes by what it holds, and knows an empty one only by another empty one", () => {
+    const empty = sheet({ title: "Empty", tabs: [{ name: "Plan", cells: {} }] });
+    expect(sheetContinues(BUDGET, setCells(BUDGET, 0, [[{ col: 1, row: 1 }, 7]]))).toBe(true);
+    expect(sheetContinues(BUDGET, empty)).toBe(false);
+    expect(sheetContinues(empty, BUDGET)).toBe(false);
+    expect(sheetContinues(empty, empty)).toBe(true);
   });
 });
 
