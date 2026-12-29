@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { createPortal } from "react-dom";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
@@ -147,28 +147,22 @@ it("keeps a video draft when a rendered artifact is cancelled and opens it only 
   Element.prototype.scrollIntoView = vi.fn();
   try {
     function Session() {
-      const slot = useViewerOverlayStore((state) => state.slot);
+      const [open, setOpen] = useState(true);
+      const slots = useViewerOverlay({
+        open,
+        title: "base.webm",
+        kind: "Video",
+        threadRef: { environmentId: "env" as EnvironmentId, threadId: "thread" as ThreadId },
+        onClose: () => setOpen(false),
+      });
       return (
         <ToastProvider>
           <ViewerOverlayHost renderThread={() => null} />
-          {slot && createPortal(<VideoEditor src="/base.webm" name="base.webm" />, slot)}
+          {slots && createPortal(<VideoEditor src="/base.webm" name="base.webm" />, slots.content)}
         </ToastProvider>
       );
     }
     await act(() => root.render(<Session />));
-    await act(() =>
-      useViewerOverlayStore.getState().open({
-        key: "video",
-        title: "base.webm",
-        kind: "Video",
-        badge: null,
-        detail: null,
-        threadRef: { environmentId: "env" as EnvironmentId, threadId: "thread" as ThreadId },
-        origin: null,
-        trail: [],
-        onBack: null,
-      }),
-    );
     const draft = document.querySelector<HTMLInputElement>('[aria-label="Timed comment"]')!;
     await act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
@@ -186,6 +180,7 @@ it("keeps a video draft when a rendered artifact is cancelled and opens it only 
     expect(draft.value).toBe("Keep this shot");
     await act(async () => open());
     expect(document.querySelector("[data-picked]")).not.toBeNull();
+    expect(draft.isConnected).toBe(false);
   } finally {
     Element.prototype.scrollIntoView = scroll;
   }
