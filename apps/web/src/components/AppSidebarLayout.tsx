@@ -53,6 +53,7 @@ import { useThreadVisitedMigration } from "../hooks/useThreadVisitedMigration";
 const LegacyThreadSidebar = lazy(() => import("./LegacySidebar"));
 const ThreadSidebar = lazy(() => import("./Sidebar"));
 import { DeferredViewerOverlayHost } from "./DeferredViewerOverlayHost";
+import { SavedVideoEdits } from "./media/SavedVideoEdits";
 import { ViewerOverlayRouteGuard } from "./ViewerOverlayRouteGuard";
 import { LowDiskSpaceBanner } from "./LowDiskSpaceBanner";
 import { ScreenShareReminder } from "./screenShare/ScreenShareReminder";
@@ -520,6 +521,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
           </div>
           <FolderCopyWatchers />
           <DeferredViewerOverlayHost />
+          <SavedVideoEdits />
           <ViewerOverlayRouteGuard />
           <NavigationHistoryShortcuts />
           <NextNeedsYouShortcut />

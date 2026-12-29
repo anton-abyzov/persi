@@ -196,7 +196,7 @@ it.each([
       players[0]!.currentTime = 7;
       await toggle("Hide thread");
       expect(note()).toBe(draft);
-      expect(document.querySelector("aside[hidden]")).not.toBeNull();
+      expect(document.querySelector("aside[inert]")).not.toBeNull();
       await toggle("Show thread");
       expect(note()).toBe(draft);
       expect(draft.value).toBe("Keep this shot");

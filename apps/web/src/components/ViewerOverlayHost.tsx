@@ -529,6 +529,7 @@ function ViewerOverlayDialog(props: {
   const linkedHistory = useViewerOverlayStore((state) => state.linkedHistory);
   const closeLinked = useViewerOverlayStore((state) => state.closeLinked);
   const popLinkedTo = useViewerOverlayStore((state) => state.popLinkedTo);
+  const clearLinked = useViewerOverlayStore((state) => state.clearLinked);
   const [linkedActions, setLinkedActions] = useState<HTMLElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const open = active !== null;
@@ -609,14 +610,15 @@ function ViewerOverlayDialog(props: {
             hidden={linked !== null}
           />
           {linked ? <ViewerLinkedPane target={linked} actionsSlot={linkedActions} /> : null}
-          {/* A dialog opened from the side conversation portals its video into
-              the main slot. Unmounting the conversation destroys that editor. */}
-          {hasThread ? (
+          {/* Folded, the conversation stays only when it owns what is open: its
+              dialog portals into the main slot and would go with it. It keeps its
+              size out of sight, so its list keeps its place and its few rows. */}
+          {hasThread && (!collapsed || active?.beside) ? (
             <aside
               className="viewer-overlay-thread"
               aria-label="Thread"
-              hidden={collapsed}
-              style={collapsed ? { display: "none" } : undefined}
+              data-folded={collapsed}
+              inert={collapsed}
             >
               <InViewerOverlay value>
                 <ThreadArtifactStrip
@@ -643,6 +645,7 @@ function ViewerOverlayDialog(props: {
                     }
                     // The picked artifact replaces whatever a link opened in front.
                     if (!active || !artifact) return;
+                    clearLinked();
                     setPicked(key);
                   }}
                 />

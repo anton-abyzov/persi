@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -10,23 +10,78 @@ import {
   Download,
   Scissors,
 } from "lucide-react";
-import { connectAudio, dissolve, recordCut, timecode } from "./videoCut";
+import { randomUUID } from "~/lib/utils";
+import { requestConfirmDialog } from "../../confirmDialog";
+import { toastManager } from "../ui/toast";
+import type { ExpandedImageItem } from "../chat/ExpandedImagePreview";
+import { connectAudio, dissolve, follow, recordCut, timecode } from "./videoCut";
+import {
+  canKeepVideoEdits,
+  openVideoEdit,
+  portableVideoItem,
+  registerVideoEditor,
+  type SavedCut,
+  savedVideoEdits,
+  type SavedNote,
+  unsavedVideoEdit,
+  useResumedVideoEdit,
+  type VideoEdit,
+  type VideoEditContent,
+  type VideoEditHandle,
+  videoEditSource,
+  type VideoEditState,
+} from "./videoEdits";
 import "./videoEditor.css";
 
-type Note = { time: number; text: string };
+/** The cut every edit starts from. One name for it lets two edits of a video join. */
+const SOURCE = "source";
+/** A copy of the source up to this size keeps an edit whole when its thread's folder goes. */
+const SOURCE_COPY_LIMIT = 512 * 1024 * 1024;
+
 type Clip = {
+  id: string;
+  /** Its stored copy. */
+  file: string | null;
   src: string;
   name: string;
   duration: number;
   size: string;
   prompt: string;
-  notes: Note[];
+  notes: ReadonlyArray<SavedNote>;
   failed: boolean;
   playbackOnly?: boolean;
 };
-function clip(src: string, name: string): Clip {
-  return { src, name, duration: 0, size: "", prompt: "", notes: [], failed: false };
+function clip(src: string, name: string, id: string, file: string | null): Clip {
+  return { id, file, src, name, duration: 0, size: "", prompt: "", notes: [], failed: false };
 }
+const toSaved = ({ id, name, file, duration, size, prompt, notes }: Clip): SavedCut => ({
+  id,
+  name,
+  file,
+  duration,
+  size,
+  prompt,
+  notes,
+});
+/** A stored video is measured again as it loads; one that is missing keeps what was known. */
+function fromSaved(cut: SavedCut, urls: ReadonlyMap<string, string>): Clip {
+  const src = cut.file ? urls.get(cut.file) : undefined;
+  return {
+    ...cut,
+    src: src ?? "",
+    duration: src ? 0 : cut.duration,
+    size: src ? "" : cut.size,
+    failed: !src && cut.id !== SOURCE,
+  };
+}
+
+const SAVE_STATE: Record<VideoEditState, string> = {
+  empty: "",
+  saving: "Saving…",
+  saved: "Saved on this device",
+  partial: "Notes saved. A video did not fit on this device.",
+  failed: "Not saved on this device",
+};
 
 function meter(analyser: AnalyserNode, bar: HTMLMeterElement) {
   const samples = new Float32Array(analyser.fftSize);
@@ -46,29 +101,151 @@ function meter(analyser: AnalyserNode, bar: HTMLMeterElement) {
   };
 }
 
-export default function VideoEditor({ src, name }: { src: string | null; name: string }) {
-  const [cuts, setCuts] = useState(() => [clip(src ?? "", name)]);
-  const [selected, select] = useState(0);
+interface OpenEdit {
+  readonly handle: VideoEditHandle;
+  /** Object URLs for the stored files. */
+  readonly urls: ReadonlyMap<string, string>;
+}
+
+/**
+ * The editor over its saved edit. Closing it, leaving the page or losing the
+ * thread keeps the edit, and opening the same video again continues it.
+ */
+export default function VideoEditor(props: {
+  src: string | null;
+  name: string;
+  item?: ExpandedImageItem;
+  savedEdit?: string | undefined;
+}) {
+  const { src, name, savedEdit } = props;
+  const item = props.item ?? { src, name, type: "video" as const };
+  const source = videoEditSource(item);
+  const [opened, setOpened] = useState<OpenEdit | null>(() =>
+    canKeepVideoEdits() ? null : { handle: unsavedVideoEdit(), urls: new Map() },
+  );
+  const [generation, setGeneration] = useState(0);
+  const abandoned = useRef<() => boolean>(() => false);
+  const deleted = useRef(false);
+  useEffect(() => {
+    if (!canKeepVideoEdits()) return;
+    let gone = false;
+    let edit: OpenEdit | null = null;
+    deleted.current = false;
+    void openVideoEdit(source, savedEdit).then((handle) => {
+      if (gone) {
+        void handle.close();
+        return;
+      }
+      const urls = new Map([...handle.files].map(([id, file]) => [id, URL.createObjectURL(file)]));
+      edit = { handle, urls };
+      setOpened(edit);
+    });
+    return () => {
+      gone = true;
+      setOpened(null);
+      if (!edit) return;
+      const { handle, urls } = edit;
+      urls.forEach((url) => URL.revokeObjectURL(url));
+      const leftOnPurpose = abandoned.current();
+      const wasDeleted = deleted.current;
+      void handle.close().then((kept) => {
+        if (wasDeleted) return;
+        if (kept) {
+          const notice = toastManager.add({
+            type: "success",
+            title: "Video edit saved",
+            description: name,
+            actionProps: {
+              children: "Resume",
+              onClick: () => {
+                toastManager.close(notice);
+                useResumedVideoEdit.getState().resume(kept);
+              },
+            },
+          });
+        } else if (handle.state() === "failed" && !leftOnPurpose)
+          toastManager.add({
+            type: "error",
+            title: "Could not save the video edit",
+            description: name,
+          });
+      });
+    };
+  }, [source, savedEdit, generation, name]);
+  if (!opened) return "Opening editor…";
+  return (
+    <VideoEditorSession
+      src={src}
+      name={name}
+      item={item}
+      opened={opened}
+      onRegister={(isAbandoned) => (abandoned.current = isAbandoned)}
+      onDeleted={() => {
+        deleted.current = true;
+        setGeneration((value) => value + 1);
+      }}
+    />
+  );
+}
+
+function VideoEditorSession({
+  src: linked,
+  name,
+  item,
+  opened: { handle, urls: savedUrls },
+  onRegister,
+  onDeleted,
+}: {
+  src: string | null;
+  name: string;
+  item: ExpandedImageItem;
+  opened: OpenEdit;
+  onRegister: (abandoned: () => boolean) => void;
+  onDeleted: () => void;
+}) {
+  const restored = handle.restored;
+  const [cuts, setCuts] = useState(() => {
+    const list = restored?.cuts.map((cut) => fromSaved(cut, savedUrls)) ?? [
+      clip("", name, SOURCE, null),
+    ];
+    return linked ? list.map((cut, i) => (i ? cut : { ...cut, src: linked, duration: 0 })) : list;
+  });
+  // The original when it can be read, else the copy kept with the edit.
+  const src = linked ?? savedUrls.get(restored?.cuts[0]?.file ?? "") ?? null;
+  const [selected, select] = useState(() =>
+    Math.max(0, restored?.cuts.findIndex((cut) => cut.id === restored.selected) ?? 0),
+  );
+  const files = useRef(new Map(handle.files));
   const [compare, setCompare] = useState(true);
   const stage = useRef<HTMLDivElement>(null);
   useEffect(() => {
     stage.current?.children[selected]?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [selected, compare]);
-  const [time, setTime] = useState(0);
+  const [time, setTime] = useState(restored?.time ?? 0);
   const [fps, setFps] = useState(30);
-  const [drafts, setDrafts] = useState<Record<number, string>>({});
-  const note = drafts[selected] ?? "";
-  const setNote = (value: string) => setDrafts((old) => ({ ...old, [selected]: value }));
-  const [insert, setInsert] = useState<{ clip: Clip; at: number; owner: number } | null>(null);
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(restored?.drafts ?? {});
+  const cut = cuts[selected]!;
+  const note = drafts[cut.id] ?? "";
+  const setNote = (value: string) => setDrafts((old) => ({ ...old, [cut.id]: value }));
+  const [insert, setInsert] = useState<{ clip: Clip; at: number; owner: number } | null>(() => {
+    const saved = restored?.insert;
+    const owner = restored?.cuts.findIndex((item) => item.id === saved?.owner) ?? -1;
+    return saved && owner >= 0
+      ? { clip: fromSaved(saved.cut, savedUrls), at: saved.at, owner }
+      : null;
+  });
   const [playing, setPlaying] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [output, setOutput] = useState("");
-  const [status, setStatus] = useState("");
+  const [output, setOutput] = useState(() => ({
+    file: restored?.output ?? null,
+    src: savedUrls.get(restored?.output ?? "") ?? "",
+  }));
+  const [status, setStatus] = useState(restored ? "Continuing your saved edit" : "");
   const initialBrief =
     "Use " +
     name +
     ". Edit the same intro independently with Astra, Claude and Gemini. Use the same footage and prior approved edits. Save three separate cuts and keep the originals.";
-  const [brief, setBrief] = useState(initialBrief);
+  const [brief, setBrief] = useState(restored?.brief || initialBrief);
   const graphs = useRef(new Map<HTMLVideoElement, ReturnType<typeof connectAudio>>());
   const active = useRef(false);
   const urls = useRef(new Set<string>());
@@ -77,7 +254,6 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
   const overlay = useRef<HTMLVideoElement>(null);
   const level = useRef<HTMLMeterElement>(null);
   const run = useRef<{ cancel: (byUser?: boolean) => void } | null>(null);
-  const cut = cuts[selected]!;
   // Keep active playback pinned while a signed capability is refreshed.
   useEffect(() => {
     if (!src) {
@@ -89,10 +265,84 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
       list[0]?.src === src
         ? list
         : list.map((item, i) =>
-            i === 0 ? { ...item, src, failed: false, playbackOnly: false } : item,
+            i === 0
+              ? {
+                  ...item,
+                  src,
+                  duration: item.src ? item.duration : 0,
+                  failed: false,
+                  playbackOnly: false,
+                }
+              : item,
           ),
     );
   }, [src, playing, exporting, selected]);
+  const section = useRef<HTMLElement>(null);
+  const isExporting = useRef(false);
+  isExporting.current = exporting;
+  useEffect(() => {
+    onRegister(registerVideoEditor(section.current!, handle, () => isExporting.current));
+    // The registration belongs to this section for as long as it is mounted.
+  }, [handle]);
+  const [saveState, setSaveState] = useState(handle.state);
+  useEffect(() => {
+    setSaveState(handle.state());
+    return handle.watch(setSaveState);
+  }, [handle]);
+  const changed =
+    cuts.length > 1 ||
+    insert !== null ||
+    output.src !== "" ||
+    cuts.some((item) => item.notes.length > 0 || item.prompt !== "") ||
+    Object.values(drafts).some((text) => text !== "") ||
+    brief !== initialBrief;
+  const content: VideoEditContent | null = changed
+    ? {
+        item: portableVideoItem(item),
+        brief: brief === initialBrief ? "" : brief,
+        cuts: cuts.map(toSaved),
+        drafts,
+        insert: insert && {
+          cut: toSaved(insert.clip),
+          at: insert.at,
+          owner: cuts[insert.owner]!.id,
+        },
+        output: output.file,
+        selected: cut.id,
+        time,
+      }
+    : null;
+  const latest = useRef(content);
+  latest.current = content;
+  // The playhead alone does not write: it moves with every frame.
+  useEffect(() => {
+    handle.save(latest.current, new Map(files.current));
+  }, [handle, changed, brief, cuts, drafts, insert, output, selected]);
+  // Keep a copy of the source with the edit, so both survive its thread.
+  const needsCopy = changed && Boolean(linked) && !cuts[0]!.file;
+  useEffect(() => {
+    if (!needsCopy || !linked || !canKeepVideoEdits()) return;
+    const stop = new AbortController();
+    void (async () => {
+      const response = await fetch(linked, { signal: stop.signal });
+      const size = Number(response.headers.get("content-length") ?? 0);
+      if (!response.ok || size > SOURCE_COPY_LIMIT) return stop.abort();
+      const copy = await response.blob();
+      if (stop.signal.aborted || !copy.size || copy.size > SOURCE_COPY_LIMIT) return;
+      const file = randomUUID();
+      files.current.set(file, copy);
+      setCuts((list) => list.map((item, i) => (i ? item : { ...item, file })));
+    })().catch(() => undefined);
+    return () => stop.abort();
+  }, [needsCopy, linked]);
+  const [others, setOthers] = useState<ReadonlyArray<VideoEdit>>([]);
+  const listOthers = useCallback(
+    () =>
+      void savedVideoEdits().then((edits) =>
+        setOthers(edits.filter((edit) => edit.source !== videoEditSource(item))),
+      ),
+    [handle],
+  );
   const layer = insert?.owner === selected ? insert : null;
   const start = layer?.at ?? 0;
   const end = Math.min(cut.duration, start + (layer?.clip.duration ?? 0));
@@ -122,6 +372,11 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
       owned.forEach((url) => URL.revokeObjectURL(url));
     };
   }, []);
+  function store(blob: Blob) {
+    const file = randomUUID();
+    files.current.set(file, blob);
+    return { file, src: own(blob) };
+  }
   function own(blob: Blob) {
     const url = URL.createObjectURL(blob);
     urls.current.add(url);
@@ -187,21 +442,12 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
     setPlaying(true);
     setExporting(render);
     setStatus(render ? "Exporting in real time · keep this view open" : "");
-    function sync(v: HTMLVideoElement, position: number) {
-      if (!Number.isFinite(v.duration) || v.error) return;
-      if (position >= v.duration) {
-        v.pause();
-        return;
-      }
-      if (Math.abs(v.currentTime - position) > 0.09) v.currentTime = position;
-      if (v.paused)
-        void v.play().catch(() => {
-          if (!stopped) {
-            stop();
-            setStatus("Could not start synchronized playback.");
-          }
-        });
-    }
+    const sync = (v: HTMLVideoElement, position: number) =>
+      follow(v, position, () => {
+        if (stopped) return;
+        stop();
+        setStatus("Could not start synchronized playback.");
+      });
     const tick = () => {
       if (stopped) return;
       const t = base.currentTime;
@@ -268,12 +514,12 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
               );
               return;
             }
-            const url = own(file);
-            if (output) {
-              URL.revokeObjectURL(output);
-              urls.current.delete(output);
+            const next = store(file);
+            if (output.src) {
+              URL.revokeObjectURL(output.src);
+              urls.current.delete(output.src);
             }
-            setOutput(url);
+            setOutput(next);
             setStatus("Export ready · preview below");
           });
         }
@@ -333,18 +579,8 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
   ].join("\n");
   return (
     <section
-      data-unsaved-video={
-        cuts.length > 1 ||
-        insert ||
-        output ||
-        exporting ||
-        cut.notes.length ||
-        cut.prompt ||
-        note ||
-        brief !== initialBrief
-          ? ""
-          : undefined
-      }
+      ref={section}
+      data-unsaved-video={changed || exporting ? "" : undefined}
       data-viewer-escape="own"
       className="ve"
       aria-label="Video editor"
@@ -355,6 +591,7 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
           <strong>
             <Scissors /> Edit video
           </strong>
+          {changed && <small data-video-save={saveState}>{SAVE_STATE[saveState]}</small>}
           <button
             type="button"
             aria-pressed={compare}
@@ -375,15 +612,18 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
               multiple
               accept="video/*"
               onChange={(e) => {
-                const files = Array.from(e.target.files ?? []);
-                if (files.length + cuts.length > 8) {
+                const picked = Array.from(e.target.files ?? []);
+                if (picked.length + cuts.length > 8) {
                   setStatus("Compare up to eight videos at a time.");
                   e.target.value = "";
                   return;
                 }
                 e.target.value = "";
                 seek(time);
-                const added = files.map((file) => clip(own(file), file.name));
+                const added = picked.map((file) => {
+                  const stored = store(file);
+                  return clip(stored.src, file.name, randomUUID(), stored.file);
+                });
                 setCuts((list) => [...list, ...added]);
                 setCompare(true);
               }}
@@ -414,7 +654,7 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
         <div ref={stage} className="ve-stage" data-solo={!compare}>
           {cuts.map((item, i) => (
             <button
-              key={i}
+              key={item.id}
               disabled={exporting}
               className="ve-cut"
               aria-pressed={selected === i}
@@ -601,9 +841,9 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
             )}
           </div>
           {cut.duration > 0 &&
-            cut.notes.map((n, index) => (
+            cut.notes.map((n) => (
               <span
-                key={index}
+                key={n.id}
                 className="ve-marker"
                 style={{ left: (n.time / cut.duration) * 100 + "%" }}
               />
@@ -638,7 +878,12 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
                   URL.revokeObjectURL(insert.clip.src);
                   urls.current.delete(insert.clip.src);
                 }
-                setInsert({ clip: clip(own(file), file.name), at: time, owner: selected });
+                const stored = store(file);
+                setInsert({
+                  clip: clip(stored.src, file.name, randomUUID(), stored.file),
+                  at: time,
+                  owner: selected,
+                });
               }}
             />
           </label>
@@ -687,7 +932,9 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
           onSubmit={(e) => {
             e.preventDefault();
             if (!note.trim() || !ready || exporting) return;
-            patch(selected, { notes: [...cut.notes, { time, text: note.trim() }] });
+            patch(selected, {
+              notes: [...cut.notes, { id: randomUUID(), time, text: note.trim() }],
+            });
             setNote("");
           }}
         >
@@ -706,15 +953,15 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
             <Copy /> Copy request
           </button>
         </form>
-        {cut.notes.map((n, i) => (
-          <div className="ve-row" key={i}>
+        {cut.notes.map((n) => (
+          <div className="ve-row" key={n.id}>
             <button disabled={exporting} onClick={() => seek(n.time)}>
               {timecode(n.time)}
             </button>
             <span>{n.text}</span>
             <button
               onClick={() =>
-                patch(selected, { notes: cut.notes.filter((_, index) => index !== i) })
+                patch(selected, { notes: cut.notes.filter((other) => other.id !== n.id) })
               }
             >
               Delete
@@ -722,7 +969,7 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
           </div>
         ))}
         <div role="status">{status}</div>
-        {output && (
+        {output.src && (
           <div className="ve-row">
             <video
               ref={preview}
@@ -730,15 +977,15 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
               controls
               playsInline
               aria-label="Export preview"
-              src={output}
+              src={output.src}
             />
-            <a download="persi-cut.webm" href={output}>
+            <a download="persi-cut.webm" href={output.src}>
               Save last export
             </a>
           </div>
         )}
-        <details>
-          <summary>Brief and version history · copy before closing</summary>
+        <details onToggle={(e) => e.currentTarget.open && listOthers()}>
+          <summary>Brief and version history</summary>
           <textarea
             aria-label="Shared brief"
             value={brief}
@@ -756,6 +1003,23 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
             >
               Save review
             </button>
+            {changed && saveState !== "failed" && (
+              <button
+                disabled={exporting}
+                onClick={async () => {
+                  const confirmed = await requestConfirmDialog(
+                    "Delete this video edit? Its notes, added cuts and export are removed from this device. The original video stays.",
+                    { confirmLabel: "Delete edit", variant: "destructive" },
+                  );
+                  if (!confirmed) return;
+                  run.current?.cancel();
+                  handle.save(null, new Map());
+                  if (await handle.settled()) onDeleted();
+                }}
+              >
+                Delete edit
+              </button>
+            )}
           </div>
           <textarea
             aria-label="Version prompt"
@@ -764,6 +1028,20 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
             onChange={(e) => patch(selected, { prompt: e.target.value })}
           />
           <pre>{request}</pre>
+          {others.length > 0 && (
+            <div className="ve-row" aria-label="Other saved edits" role="group">
+              <small>Other saved edits</small>
+              {others.map((edit) => (
+                <button
+                  key={edit.id}
+                  disabled={exporting}
+                  onClick={() => useResumedVideoEdit.getState().resume(edit)}
+                >
+                  {edit.item.name}
+                </button>
+              ))}
+            </div>
+          )}
         </details>
       </div>
     </section>

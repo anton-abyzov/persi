@@ -224,7 +224,9 @@ function LinkedFile(props: {
             size="xs"
             variant="ghost"
             onClick={async () => {
-              if (!(await stepOutOfViewerOverlay())) return;
+              const left = stepOutOfViewerOverlay();
+              // Wait only for a save: a keyboard pick counts as one while it is handled.
+              if (left !== true && !(await left)) return;
               useRightPanelStore.getState().openFile(threadRef, target.path, target.line);
             }}
           >

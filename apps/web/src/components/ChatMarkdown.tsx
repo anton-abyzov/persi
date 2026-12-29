@@ -238,6 +238,7 @@ import { useRemoteOpenResolution, type RemoteOpenMode } from "../remoteOpen";
 import { useRightPanelStore } from "../rightPanelStore";
 import { openFileInFront, stepOutOfViewerOverlay, viewerOverlayInFront } from "~/lib/openInFront";
 import { InViewerOverlay, type ViewerFileTarget } from "~/viewerOverlayStore";
+import { ConversationMedia } from "./chat/conversationMedia";
 import { readThreadShell, useProjects } from "../state/entities";
 import { useServerConfigFacts } from "../state/presentation";
 import { shellEnvironment } from "../state/shell";
@@ -1954,7 +1955,9 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       ? {
           onOpenFile: async () => {
             // The side panel is behind the viewer overlay; step out so it shows.
-            if (!(await stepOutOfViewerOverlay())) return;
+            const left = stepOutOfViewerOverlay();
+            // Wait only for a save: a keyboard pick counts as one while it is handled.
+            if (left !== true && !(await left)) return;
             useRightPanelStore
               .getState()
               .openFile(
@@ -2711,12 +2714,19 @@ function useChatMarkdownState({
   // lightbox over it: taking the overlay would close that document, and the
   // preview with it.
   const [localMediaInViewer, setLocalMediaInViewer] = useState(false);
-  const openLocalMedia = useCallback((preview: ExpandedImagePreview | null) => {
-    setLocalMediaInViewer(
-      markdownRef.current?.closest('[data-viewer-overlay-content="true"]') != null,
-    );
-    setLocalMediaPreview(preview);
-  }, []);
+  const openConversationMedia = use(ConversationMedia);
+  const openLocalMedia = useCallback(
+    (preview: ExpandedImagePreview | null) => {
+      const inViewer = markdownRef.current?.closest('[data-viewer-overlay-content="true"]') != null;
+      if (preview && !inViewer && openConversationMedia) {
+        openConversationMedia(preview);
+        return;
+      }
+      setLocalMediaInViewer(inViewer);
+      setLocalMediaPreview(preview);
+    },
+    [openConversationMedia],
+  );
   const expandMedia = onImageExpand ?? openLocalMedia;
   const mediaRequestId = useRef(0);
   useEffect(() => {
@@ -3289,7 +3299,9 @@ function useChatMarkdownState({
                     // Both rendered Markdown readers lack source lines. The file
                     // panel reveals a line even when rendered view is preferred.
                     claimWorkspaceBasenameLookup();
-                    if (!(await stepOutOfViewerOverlay())) return;
+                    const left = stepOutOfViewerOverlay();
+                    // Wait only for a save: a keyboard pick counts as one while it is handled.
+                    if (left !== true && !(await left)) return;
                     useRightPanelStore
                       .getState()
                       .openFile(

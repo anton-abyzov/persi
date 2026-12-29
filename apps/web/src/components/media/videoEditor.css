@@ -67,7 +67,7 @@
   position: relative;
   overflow: hidden;
 }
-.ve-button input {
+.ve .ve-button input[type="file"] {
   position: absolute;
   inset: 0;
   width: 100%;

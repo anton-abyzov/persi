@@ -186,3 +186,33 @@ it("keeps a video draft when a rendered artifact is cancelled and opens it only 
     Element.prototype.scrollIntoView = scroll;
   }
 });
+
+it("folds the thread away unless it owns what is open, and a tile replaces a linked file", async () => {
+  const threadRef = { environmentId: "env" as EnvironmentId, threadId: "thread" as ThreadId };
+  const { open, setThreadCollapsed, showLinked } = useViewerOverlayStore.getState();
+  const entry = { title: "Report", kind: "Report", badge: null, detail: null, threadRef };
+  const rest = { origin: null, trail: [], onBack: null };
+  await act(() => root.render(<ViewerOverlayHost renderThread={() => <p data-side />} />));
+  await act(() => open({ key: "report", ...entry, ...rest }));
+  const side = () => document.querySelector("[data-side]");
+  expect(side()).not.toBeNull();
+  await act(() => setThreadCollapsed(true));
+  expect(side()).toBeNull();
+  await act(() => setThreadCollapsed(false));
+  await act(() => open({ key: "video", ...entry, ...rest, beside: true }));
+  const owner = side();
+  await act(() => setThreadCollapsed(true));
+  expect(side()).toBe(owner);
+  expect(owner!.closest("aside")!.hasAttribute("inert")).toBe(true);
+  await act(() => setThreadCollapsed(false));
+
+  const tile = () =>
+    act(async () => document.querySelector<HTMLButtonElement>("[data-render]")!.click());
+  await tile();
+  expect(document.querySelector("[data-picked]")).not.toBeNull();
+  const file = { environmentId: threadRef.environmentId, threadRef, cwd: "/", path: "notes.md" };
+  await act(() => showLinked({ kind: "file", file } as never));
+  expect(document.querySelector("[data-mock-linked]")).not.toBeNull();
+  await tile();
+  expect(document.querySelector("[data-mock-linked]")).toBeNull();
+});

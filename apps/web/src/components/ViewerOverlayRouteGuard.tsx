@@ -1,6 +1,7 @@
 import { useBlocker, useLocation } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
+import { isVideoEditWritten } from "./media/videoEdits";
 import { mayDiscardVideo, useViewerOverlayStore } from "~/viewerOverlayStore";
 
 // The search keys that name what a page shows: the project pane's thread, the
@@ -48,12 +49,14 @@ export function ViewerOverlayRouteGuard() {
   return video ? <VideoNavigationGuard /> : null;
 }
 
-// The thread page owns the editor. Wait before the router unmounts that page.
-// A post-navigation confirmation cannot restore its files or draft notes.
+// The thread page owns the editor. Its edit is saved before the router
+// unmounts that page; a closing window only waits for a write still under way.
 function VideoNavigationGuard() {
   useBlocker({
-    enableBeforeUnload: () =>
-      Boolean(useViewerOverlayStore.getState().slot?.querySelector("[data-unsaved-video]")),
+    enableBeforeUnload: () => {
+      const draft = useViewerOverlayStore.getState().slot?.querySelector("[data-unsaved-video]");
+      return Boolean(draft && !isVideoEditWritten(draft));
+    },
     shouldBlockFn: ({ current, next }) => {
       if (viewerRouteIdentity(current) === viewerRouteIdentity(next)) return false;
       const { active, slot } = useViewerOverlayStore.getState();
