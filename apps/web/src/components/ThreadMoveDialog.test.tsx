@@ -39,7 +39,7 @@ const state = vi.hoisted(() => ({
     id: ThreadId;
     projectId: ProjectId;
     title: string;
-    movedTo: null | { title: string };
+    movedTo: null | { title: string; threadId?: unknown };
     leftProject: null | { projectId: ProjectId; title: string };
     runtime: null | { status: "running" | "queued" | "idle" };
   },
@@ -56,6 +56,7 @@ const state = vi.hoisted(() => ({
     value: { sequence: 42 },
   }),
   waitOutcome: "kept" as "kept" | "restarted" | null,
+  waitGate: null as Promise<void> | null,
   waitCalls: [] as Array<Record<string, unknown>>,
   toasts: [] as Array<Record<string, unknown>>,
   navigations: [] as Array<Record<string, unknown>>,
@@ -106,6 +107,7 @@ vi.mock("../state/entities", () => ({
     ]),
   waitForThreadMoveOutcome: async (input: Record<string, unknown>) => {
     state.waitCalls.push(input);
+    if (state.waitGate !== null) await state.waitGate;
     return state.waitOutcome;
   },
 }));
@@ -306,6 +308,7 @@ beforeEach(() => {
     value: { sequence: 42 },
   });
   state.waitOutcome = "kept";
+  state.waitGate = null;
   state.waitCalls = [];
   state.toasts = [];
   state.navigations = [];
@@ -1246,5 +1249,155 @@ describe("ThreadMoveDialog", () => {
     expect(state.moveCalls[1]?.input.commandId).not.toBe(state.moveCalls[0]?.input.commandId);
     expect(state.moveCalls[1]?.input.listing).toBe("chats");
     expect(getSearchInput()).toBeNull();
+  });
+
+  const syncThread = async (thread: typeof state.thread) => {
+    await act(async () => {
+      state.thread = thread;
+      for (const listener of state.threadListeners) listener();
+    });
+  };
+
+  // A restart move to SpecWeave whose first try fails after the server marked the source as moved.
+  const failRestartAfterRecording = async () => {
+    state.thread = { ...state.thread!, projectId: easychampId };
+    state.waitOutcome = "restarted";
+    let attempts = 0;
+    state.moveImpl = async () => {
+      attempts += 1;
+      return attempts === 1
+        ? {
+            _tag: "Failure",
+            cause: {
+              _tag: "Fail",
+              error: new Error("This thread was moved but could not be stopped. Stop it."),
+            },
+          }
+        : { _tag: "Success", value: { sequence: 61 } };
+    };
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+    await act(async () => {
+      getOptions()[0]?.click();
+    });
+    await act(async () => {
+      getButton(/^Move to SpecWeave$/)?.click();
+    });
+    expect(state.moveCalls).toHaveLength(1);
+  };
+
+  it("sends Retry again after a restart move failed once the source was marked as moved", async () => {
+    await failRestartAfterRecording();
+    const first = state.moveCalls[0]!.input;
+    await syncThread({
+      ...state.thread!,
+      movedTo: { title: "SpecWeave", threadId: first.targetThreadId },
+    });
+
+    await act(async () => {
+      getButton(/^Retry move to SpecWeave$/)?.click();
+    });
+
+    expect(state.moveCalls).toHaveLength(2);
+    expect(state.moveCalls[1]?.input).toEqual(first);
+    expect(getSearchInput()).toBeNull();
+  });
+
+  it.each(["marked as moved", "archived out of the thread list"])(
+    "keeps the first ids and listing when Chats is toggled before the source is %s",
+    async (synced) => {
+      await failRestartAfterRecording();
+      const first = state.moveCalls[0]!.input;
+
+      // Toggled before the shell syncs: the retry must still finish the first move.
+      const findChatsCheckbox = () =>
+        Array.from(document.querySelectorAll<HTMLLabelElement>("label"))
+          .find((label) => label.textContent?.includes("Also keep it in Chats"))
+          ?.querySelector<HTMLElement>("[role='checkbox']");
+      await act(async () => {
+        findChatsCheckbox()?.click();
+      });
+      await syncThread(
+        synced === "marked as moved"
+          ? { ...state.thread!, movedTo: { title: "SpecWeave", threadId: first.targetThreadId } }
+          : null,
+      );
+      expect(findChatsCheckbox()?.getAttribute("aria-disabled")).toBe("true");
+      expect(findChatsCheckbox()?.getAttribute("aria-checked")).toBe("false");
+
+      await act(async () => {
+        getButton(/^Retry move to SpecWeave$/)?.click();
+      });
+
+      expect(state.moveCalls).toHaveLength(2);
+      expect(state.moveCalls[1]?.input).toEqual(first);
+      expect(getSearchInput()).toBeNull();
+      expect(state.toasts[0]?.title).toBe("Moved to SpecWeave");
+      expect(state.navigations).toHaveLength(1);
+    },
+  );
+
+  it("does not retry a failed restart move when the thread moved somewhere else meanwhile", async () => {
+    await failRestartAfterRecording();
+    await syncThread({
+      ...state.thread!,
+      movedTo: { title: "Northstar Docs", threadId: "thread-from-another-client" },
+    });
+
+    await act(async () => {
+      getButton(/^Retry move to SpecWeave$/)?.click();
+    });
+
+    expect(state.moveCalls).toHaveLength(1);
+    expect(document.querySelector("[role='alert']")?.textContent).toContain(
+      'Already moved to "Northstar Docs"',
+    );
+  });
+
+  it("shows the slow-move notice and allows closing while the moved thread is still syncing", async () => {
+    vi.useFakeTimers();
+    state.thread = { ...state.thread!, projectId: easychampId };
+    state.waitOutcome = "restarted";
+    let releaseWait!: () => void;
+    state.waitGate = new Promise<void>((resolve) => {
+      releaseWait = resolve;
+    });
+    await act(async () => {
+      root.render(<ThreadMoveDialogHost />);
+    });
+    await act(async () => {
+      void requestThreadMove(threadRef);
+    });
+    await act(async () => {
+      getOptions()[0]?.click();
+    });
+    await act(async () => {
+      getButton(/^Move to SpecWeave$/)?.click();
+    });
+    expect(state.waitCalls).toHaveLength(1);
+    expect(getButton(/^Cancel$/)?.disabled).toBe(true);
+
+    await act(async () => {
+      vi.advanceTimersByTime(2_600);
+    });
+    expect(document.querySelector("[role='status']")?.textContent).toContain(
+      "Still moving to SpecWeave",
+    );
+    await act(async () => {
+      getButton(/^Close$/)?.click();
+    });
+    expect(getSearchInput()).toBeNull();
+
+    await act(async () => {
+      releaseWait();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(state.toasts).toHaveLength(1);
+    expect(state.navigations).toHaveLength(0);
   });
 });
