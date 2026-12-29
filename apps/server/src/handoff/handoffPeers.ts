@@ -247,6 +247,8 @@ export class HandoffPeerError extends Data.TaggedError("HandoffPeerError")<{
   readonly answered?: boolean | undefined;
   /** The destination runs a version from before this call existed. */
   readonly needsUpdate?: boolean | undefined;
+  /** When the destination removed this machine's personal seat, on a refusal that says so. */
+  readonly removedAt?: string | undefined;
 }> {}
 
 const unreachable = (label: string, uncertain: boolean, local = false) =>
@@ -476,6 +478,7 @@ export const refusedAnswer = (label: string, status: number, json: unknown): Han
       check: refusal.value.check,
       // The machine says it may have acted: no "no" to release a hold on.
       uncertain: refusal.value.uncertain === true,
+      ...(refusal.value.removedAt === undefined ? {} : { removedAt: refusal.value.removedAt }),
     });
   }
   return status >= 500

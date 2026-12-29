@@ -380,6 +380,8 @@ describe("a seat that left (C1)", () => {
 const hooks = (input: {
   readonly project: Project;
   readonly refuse?: (update: ProjectUpdateInput) => boolean;
+  /** When the owner last turned Persi on here. */
+  readonly switchedOnAt?: string | undefined | null;
 }) => {
   const updates: ProjectUpdateInput[] = [];
   const deps = personalPeerSyncDeps(
@@ -393,6 +395,8 @@ const hooks = (input: {
             }),
     },
     { getEnvironmentId: Effect.succeed(SELF) },
+    undefined,
+    Effect.succeed(input.switchedOnAt),
   );
   return { deps, updates };
 };
@@ -445,6 +449,43 @@ describe("personalPeerSyncDeps", () => {
         "unlinked",
       );
       assert.strictEqual(updates[0]!.ownership?.mode, "unlink");
+    }),
+  );
+
+  it.effect("on a REMOVED answer stays once its owner turned Persi on after that removal", () =>
+    Effect.gen(function* () {
+      const ON = "2026-11-24T10:00:00.000Z";
+      const OLDER = "2026-11-23T10:00:00.000Z";
+      const NEWER = "2026-11-25T10:00:00.000Z";
+      const project = linked([selfSeat, peerSeat, thirdSeat]);
+      const told = (
+        removedAt: string | undefined,
+        options: { readonly on?: string | null; readonly peer?: LogicalProjectMember } = {},
+      ) => {
+        const { deps, updates } = hooks({ project, switchedOnAt: options.on });
+        return deps
+          .personalPeerFenced(
+            project,
+            options.peer ?? peerSeat,
+            PERSONAL_SEAT_REMOVED_MESSAGE,
+            removedAt,
+          )
+          .pipe(Effect.map((reaction) => ({ reaction, writes: updates.length })));
+      };
+      const stays = { reaction: null, writes: 0 };
+      const leaves = { reaction: "unlinked" as const, writes: 1 };
+      assert.deepStrictEqual(yield* told(OLDER, { on: ON }), stays);
+      assert.deepStrictEqual(yield* told(NEWER, { on: ON }), leaves);
+      assert.deepStrictEqual(yield* told(ON, { on: ON }), leaves);
+      // Its own setting cannot be read now: it decides on a later pass.
+      assert.deepStrictEqual(yield* told(NEWER, { on: null }), stays);
+      // Nothing shows that a removal is over: it stands.
+      assert.deepStrictEqual(yield* told(undefined, { on: ON }), leaves);
+      assert.deepStrictEqual(yield* told(OLDER), leaves);
+      // A seat this one does not list on its link may not say it, nor may this seat itself.
+      const stranger = { ...peerSeat, projectId: ProjectId.make("other") };
+      assert.deepStrictEqual(yield* told(NEWER, { on: ON, peer: stranger }), stays);
+      assert.deepStrictEqual(yield* told(NEWER, { on: ON, peer: selfSeat }), stays);
     }),
   );
 

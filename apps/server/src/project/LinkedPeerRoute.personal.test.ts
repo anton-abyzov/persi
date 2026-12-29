@@ -10,7 +10,12 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
 import type { EffectiveWorkGrant } from "../fleet/workGrantPolicy.ts";
-import type { HandoffRefusal, ReceiverCaller } from "../handoff/HandoffReceiver.ts";
+import {
+  type HandoffRefusal,
+  type ReceiverCaller,
+  refusalAnswer,
+} from "../handoff/HandoffReceiver.ts";
+import { refusedAnswer } from "../handoff/handoffPeers.ts";
 import { personalLinkIdForAccount } from "./personalLinkId.ts";
 import {
   linkedCopyFor,
@@ -214,6 +219,41 @@ describe("linkedCopyFor: linked personal assistant", () => {
           check: "project-link",
           message: PERSONAL_SEAT_REMOVED_MESSAGE,
         });
+      }),
+    );
+
+    it.effect("says when it was removed, by its newest removal, over the wire too", () =>
+      Effect.gen(function* () {
+        const base = removedPeer();
+        const removedOn = (times: ReadonlyArray<string | undefined>) =>
+          ({
+            ...base,
+            workspaceSettings: {
+              ...base.workspaceSettings!,
+              coordinatorBinding: {
+                ...base.workspaceSettings!.coordinatorBinding!,
+                removedMembers: times.map((removedAt) => ({
+                  environmentId: PEER,
+                  projectId: PEER_SEAT,
+                  ...(removedAt === undefined ? {} : { removedAt }),
+                })),
+              },
+            },
+          }) as Project;
+        const told = (project: Project) =>
+          refusalOf(project, ownCaller(), PEER_SEAT).pipe(
+            Effect.map((refusal) => {
+              const answer = refusalAnswer(refusal);
+              return refusedAnswer("Peer", answer.status, JSON.parse(JSON.stringify(answer.body)));
+            }),
+          );
+        const newest = "2026-11-22T10:00:00.000Z";
+        expect(
+          yield* told(removedOn(["2026-11-20T10:00:00.000Z", newest, undefined])),
+        ).toMatchObject({ code: "fenced", removedAt: newest });
+        const undated = yield* told(removedOn([undefined]));
+        expect(undated.message).toBe(PERSONAL_SEAT_REMOVED_MESSAGE);
+        expect(undated.removedAt).toBeUndefined();
       }),
     );
 
