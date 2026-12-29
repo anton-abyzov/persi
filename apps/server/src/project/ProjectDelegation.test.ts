@@ -314,7 +314,11 @@ it("keeps a saved long-running effort out of the model a limited thread falls ba
     ],
   };
   const kept = { instanceId: codex, model: "gpt-5", options: [{ id: "fastMode", value: true }] };
-  const settings = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    threadModelMode: "model" as const,
+    projectSettingsFolded: true,
+  };
   const project = { id, defaultModelSelection: saved };
   expect(projectWorkerModel(settings, project)).toEqual(kept);
   expect(projectLimitRule(settings, project).defaultModelSelection).toEqual(kept);
