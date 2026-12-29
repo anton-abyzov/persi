@@ -519,41 +519,45 @@ const makeEventStore = Effect.gen(function* () {
     Effect.forEach(
       input.events,
       (event) =>
-        // One savepoint per event: its payload parts and its row commit or roll back together.
-        Effect.gen(function* () {
-          const encoded = yield* encodeV2EventJson(event);
-          const subagent =
-            encoded.type === "subagent.updated"
-              ? encoded.payload
-              : encoded.type === "turn-item.updated" && encoded.payload.type === "subagent"
+        // A handoff event's payload parts and its row commit or roll back together.
+        // Every other event is appended as before, with no transaction of its own.
+        (event.type === CONTEXT_HANDOFF_EVENT_TYPE
+          ? sql.withTransaction
+          : <A, E, R>(effect: Effect.Effect<A, E, R>) => effect)(
+          Effect.gen(function* () {
+            const encoded = yield* encodeV2EventJson(event);
+            const subagent =
+              encoded.type === "subagent.updated"
                 ? encoded.payload
+                : encoded.type === "turn-item.updated" && encoded.payload.type === "subagent"
+                  ? encoded.payload
+                  : undefined;
+            const promptKey =
+              subagent === undefined
+                ? undefined
+                : promptAnchorKey([event.threadId, event.type, subagent.id]);
+            const anchor = promptKey === undefined ? undefined : promptAnchors.get(promptKey);
+            const payloadJson = yield* encodeJson(encoded.payload);
+            const handoff =
+              encoded.type === CONTEXT_HANDOFF_EVENT_TYPE
+                ? splitHandoffPayload(encoded.payload)
                 : undefined;
-          const promptKey =
-            subagent === undefined
-              ? undefined
-              : promptAnchorKey([event.threadId, event.type, subagent.id]);
-          const anchor = promptKey === undefined ? undefined : promptAnchors.get(promptKey);
-          const payloadJson = yield* encodeJson(encoded.payload);
-          const handoff =
-            encoded.type === CONTEXT_HANDOFF_EVENT_TYPE
-              ? splitHandoffPayload(encoded.payload)
-              : undefined;
-          for (const part of handoff?.parts ?? []) {
-            yield* sql`
+            for (const part of handoff?.parts ?? []) {
+              yield* sql`
               INSERT INTO context_handoff_payload_parts (hash, body, byte_length)
               VALUES (${part.hash}, ${part.body}, ${part.byteLength})
               ON CONFLICT (hash) DO NOTHING
             `;
-          }
-          // Validate the hint inside the insert: a rolled-back transaction may have reused its sequence.
-          const storedPayload =
-            handoff !== undefined
-              ? sql`(SELECT CASE WHEN ${storedOnceGuard} = stored_once.original
+            }
+            // Validate the hint inside the insert: a rolled-back transaction may have reused its sequence.
+            const storedPayload =
+              handoff !== undefined
+                ? sql`(SELECT CASE WHEN ${storedOnceGuard} = stored_once.original
                   THEN stored_once.stored ELSE stored_once.original END
                 FROM (SELECT ${handoff.storedJson} AS stored, ${payloadJson} AS original) AS stored_once)`
-              : anchor === undefined || subagent === undefined
-                ? sql`${payloadJson}`
-                : sql`CASE WHEN EXISTS (
+                : anchor === undefined || subagent === undefined
+                  ? sql`${payloadJson}`
+                  : sql`CASE WHEN EXISTS (
                 SELECT 1 FROM orchestration_events
                 WHERE sequence = ${anchor} AND application_event_version = 2
                   AND event_type = ${event.type} AND stream_id = ${event.threadId}
@@ -562,7 +566,7 @@ const makeEventStore = Effect.gen(function* () {
                   AND json_extract(payload_json, '$.prompt') = ${subagent.prompt}
               ) THEN json_set(${payloadJson}, '$.prompt', '', '$.promptSequence', CAST(${anchor} AS INTEGER))
               ELSE ${payloadJson} END`;
-          const rows = yield* sql<{ readonly sequence: number; readonly full_prompt: number }>`
+            const rows = yield* sql<{ readonly sequence: number; readonly full_prompt: number }>`
             INSERT INTO orchestration_events (
               event_id,
               aggregate_kind,
@@ -602,24 +606,25 @@ const makeEventStore = Effect.gen(function* () {
             )
             RETURNING sequence, json_type(payload_json, '$.promptSequence') IS NULL AS full_prompt
           `;
-          const row = rows[0];
-          if (promptKey !== undefined && row !== undefined) {
-            promptAnchors.delete(promptKey);
-            promptAnchors.set(
-              promptKey,
-              anchor === undefined || row.full_prompt === 1 ? row.sequence : anchor,
-            );
-            if (promptAnchors.size > 4096) {
-              const oldest = promptAnchors.keys().next().value;
-              if (oldest !== undefined) promptAnchors.delete(oldest);
+            const row = rows[0];
+            if (promptKey !== undefined && row !== undefined) {
+              promptAnchors.delete(promptKey);
+              promptAnchors.set(
+                promptKey,
+                anchor === undefined || row.full_prompt === 1 ? row.sequence : anchor,
+              );
+              if (promptAnchors.size > 4096) {
+                const oldest = promptAnchors.keys().next().value;
+                if (oldest !== undefined) promptAnchors.delete(oldest);
+              }
             }
-          }
-          return yield* decodeV2StoredEvent({
-            sequence: rows[0]?.sequence,
-            commandId: input.commandId ?? null,
-            event,
-          });
-        }).pipe(sql.withTransaction),
+            return yield* decodeV2StoredEvent({
+              sequence: rows[0]?.sequence,
+              commandId: input.commandId ?? null,
+              event,
+            });
+          }),
+        ),
       { concurrency: 1 },
     ).pipe(
       Effect.mapError(
