@@ -1,6 +1,8 @@
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import {
+  lazy,
+  Suspense,
   memo,
   useCallback,
   useEffect,
@@ -52,6 +54,8 @@ import {
   useViewerOverlay,
   viewerExtensionBadge,
 } from "~/viewerOverlayStore";
+
+const VideoEditor = lazy(() => import("../media/VideoEditor"));
 
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
@@ -110,7 +114,13 @@ function MediaFilePath({ path }: { readonly path: string }) {
   );
 }
 
-function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
+function ExpandedVideo({
+  item,
+  editing,
+}: {
+  readonly item: ExpandedImageItem;
+  readonly editing?: boolean;
+}) {
   const asset = item.actionsSource?.asset;
   const assetUrl = useAssetUrlState(asset?.environmentId ?? null, asset?.resource ?? null);
   const refreshAssetUrl = useAssetUrlRefresh(asset?.environmentId ?? null, asset?.resource ?? null);
@@ -119,6 +129,12 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
       ? assetUrl.url + (item.srcFragment ?? "")
       : null
     : item.src;
+  if (editing && src)
+    return (
+      <Suspense fallback="Opening editor…">
+        <VideoEditor src={src} name={item.name} />
+      </Suspense>
+    );
   return (
     <MediaVideoPlayer
       src={src}
@@ -186,6 +202,7 @@ function ExpandedMediaOverlay({
   readonly threadRef: ScopedThreadRef;
 }) {
   const tx = useTx();
+  const [editing, setEditing] = useState(false);
   const [imageOffset, setImageOffset] = useState(0);
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
@@ -215,7 +232,7 @@ function ExpandedMediaOverlay({
     setImageOffset((current) => current + by);
   };
   const onKeys = (event: globalThis.KeyboardEvent) => {
-    if (event.defaultPrevented || isContextMenuOpen()) return;
+    if (editing || event.defaultPrevented || isContextMenuOpen()) return;
     if (zoomableImageRef.current?.pan(event.key)) {
       event.preventDefault();
       return;
@@ -261,7 +278,12 @@ function ExpandedMediaOverlay({
           />
         </Button>
       ) : null}
-      {imageCount > 1 ? (
+      {item.type === "video" && !unavailable ? (
+        <Button size="sm" variant="ghost" onClick={() => setEditing(!editing)}>
+          {editing ? "Close editor" : "Edit video"}
+        </Button>
+      ) : null}
+      {!editing && imageCount > 1 ? (
         <>
           <span
             className="px-1 text-muted-foreground text-xs tabular-nums"
@@ -369,8 +391,16 @@ function ExpandedMediaOverlay({
       {slots.actions ? createPortal(actions, slots.actions) : null}
       <div className="artifact-viewer-stage" data-artifact-stage="true">
         {item.type === "video" ? (
-          <div className="viewer-media-video">
-            <ExpandedVideo key={index} item={item} />
+          <div className={editing ? "flex min-h-0 flex-1 flex-col" : "viewer-media-video"}>
+            <ExpandedVideo
+              key={JSON.stringify([
+                index,
+                item.name,
+                item.actionsSource?.asset?.resource ?? item.src,
+              ])}
+              item={item}
+              editing={editing && !unavailable}
+            />
           </div>
         ) : showingAccessibilityDetails && accessibilityDetails ? (
           <div className="m-auto flex min-h-0 w-full max-w-3xl flex-1 p-6">
