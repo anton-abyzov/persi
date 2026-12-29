@@ -190,6 +190,21 @@ describe("New device approved notices on other devices", () => {
 });
 
 describe("approval notices when storage cannot save", () => {
+  it("shows each notice once per session when localStorage refuses to save", () => {
+    const storage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    const take = makeSeenNotices(() => storage);
+    const notice = { id: "n1", at: "2026-11-13T15:00:00.000Z", message: "New device approved" };
+    expect(take("env-1", [notice])).toEqual([notice]);
+    // The next poll returns the same notice: it is not shown again.
+    expect(take("env-1", [notice])).toEqual([]);
+    expect(take("env-2", [notice])).toEqual([notice]);
+  });
+
   it("keeps seen notices across reloads when storage works", () => {
     const saved = new Map<string, string>();
     const storage = {

@@ -32,6 +32,18 @@ const route = {
   ),
 };
 describe("connection path identity", () => {
+  it("separates the destination from a forwarding host without inventing its topology", () => {
+    const html = renderToStaticMarkup(
+      <ConnectionPathDetails route={route} destinationLabel="M1" position={2} inUse={false} />,
+    );
+    expect(html).toContain("Destination: M1");
+    expect(html).toContain("Address: https://m4.example.ts.net:8443/");
+    expect(html).toContain("Saved alternative");
+    expect(html).toContain("Identity checked when connecting");
+    expect(html).not.toContain("Identity verified");
+    expect(html).not.toContain("Connected to: m4");
+  });
+
   it("only calls the active session verified", () => {
     const html = renderToStaticMarkup(
       <ConnectionPathDetails route={route} destinationLabel="M1" position={1} inUse />,

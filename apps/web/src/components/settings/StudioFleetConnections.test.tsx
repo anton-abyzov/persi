@@ -147,6 +147,7 @@ import {
   type FleetMachineCardExtras,
   StudioFleetConnections,
   StudioFleetRoster,
+  StudioListenerRow,
 } from "./StudioFleetConnections";
 import { appKey, beginMachineAction, workKey } from "./machineAction";
 const m4 = EnvironmentId.make("env-m4"),
@@ -631,6 +632,14 @@ describe("private machine roster", () => {
         }),
       ),
     ).toBeNull();
+  });
+
+  it("does not misrepresent loopback as having no remote access or expose a disabled network toggle", () => {
+    const row = StudioListenerRow({ policy: "loopback-browser", desktop: false });
+    expect(row.props.description).toContain(
+      "Private HTTPS and SSH tunnels can still provide remote access",
+    );
+    expect(row.props.control).toBeUndefined();
   });
 });
 
