@@ -21,6 +21,7 @@ import * as Stream from "effect/Stream";
 import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../../config.ts";
 import { nodePath as NodePath } from "../../../nodePath.ts";
+import * as MachineHandoff from "../../../fleet/MachineHandoff.ts";
 import * as RemoteWorkers from "../../../fleet/RemoteWorkers.ts";
 import * as WorkGrants from "../../../fleet/WorkGrants.ts";
 import { workerClientName } from "../../../fleet/workerGrantMint.ts";
@@ -270,6 +271,13 @@ const setup = (input: {
           ) as never,
       }),
       Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+      Layer.mock(MachineHandoff.MachineHandoff)({
+        copySecretsKey: ({ operationId, sourceEnvironmentId }) =>
+          Effect.sync(() => {
+            reached.push(`secretsKey:${operationId}:${sourceEnvironmentId}`);
+            return "made-up-public-key";
+          }),
+      }),
       Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
       Layer.succeed(RemoteWorkers.RemoteWorkers, {
         ...(RemoteWorkers.RemoteWorkers.defaultValue() as RemoteWorkers.RemoteWorkersShape),
@@ -557,6 +565,64 @@ describe("work started here by another machine", () => {
       });
       expect(create).toMatchObject({ code: "outside_grant_scope" });
       expect(String(create.message)).toContain("cannot add projects here");
+    }).pipe(Effect.provide(world.layer));
+  });
+
+  it.live("gives a copy's receiving key only to the owner's own machine with full access", () => {
+    const world = setup({ prefix: "studio-work-grant-secrets-key-" });
+    const operationId = "00000000-0000-4000-8000-000000001365";
+    const ask = (scope: McpInvocationContext.McpInvocationScope) =>
+      Effect.gen(function* () {
+        const key = yield* world.call("studio_folder_copy_receive", scope, {
+          action: "secretsKey",
+          operationId,
+        });
+        const check = yield* world.call("studio_folder_copy_receive", scope, {
+          action: "secretsCheck",
+        });
+        return { key, check };
+      });
+    const refused = (answer: { key: unknown; check: unknown }, code: string) => {
+      expect(answer.key).toMatchObject({ code });
+      expect(answer.check).toMatchObject({ code });
+      expect(world.reached).toEqual([]);
+    };
+    const grant = (patch: Partial<Parameters<WorkGrants.WorkGrantsShape["update"]>[0]>) =>
+      world.workGrants((grants) => grants.update({ coordinatorEnvironmentId: M4, ...patch }));
+    return Effect.gen(function* () {
+      const full = world.clientScope(M4);
+      // Linked projects only, as a machine allowed now starts.
+      refused(yield* ask(full), "outside_grant_scope");
+      yield* grant({ owner: "self" });
+      refused(yield* ask(full), "outside_grant_scope");
+      // Every project, but another person's machine.
+      yield* grant({ projects: { kind: "all" }, owner: "other" });
+      refused(yield* ask(full), "capability_denied");
+      // The owner's own machine, but its sign-in here stops short of full access.
+      yield* grant({ projects: { kind: "all" }, owner: "self" });
+      for (const access of ["approval-required", "auto-accept-edits"] as const)
+        refused(yield* ask({ ...full, client: { ...full.client!, access } }), "capability_denied");
+      // An agent's thread here is not that machine.
+      const started = yield* world.launch(full, {
+        title: "Fix",
+        projectId: linkedProject,
+        message: "go",
+        delegation: { path: [M4], hops: 1 },
+      });
+      const thread = ThreadId.make(String(started.threadId));
+      world.addThread(thread, linkedProject, codex);
+      refused(yield* ask(world.threadScope(thread)), "capability_denied");
+
+      const allowed = yield* ask(full);
+      expect(allowed.key).toEqual({ secretsKey: "made-up-public-key" });
+      expect(allowed.check).toEqual({ sealedSecrets: true });
+      expect(world.reached.splice(0)).toEqual([`secretsKey:${operationId}:${M4}`]);
+
+      yield* world.workGrants((grants) => grants.revoke(M4));
+      const after = yield* ask(full);
+      expect(after.key).toHaveProperty("code");
+      expect(after.check).toHaveProperty("code");
+      expect(world.reached).toEqual([]);
     }).pipe(Effect.provide(world.layer));
   });
 

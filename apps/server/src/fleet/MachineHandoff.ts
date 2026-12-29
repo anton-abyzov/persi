@@ -1841,7 +1841,12 @@ export const layerFolderCopyRpcHandlers = WsFolderCopyRpcGroup.middleware(
       [WS_METHODS.machineHandoffCopySecretsRoute]: (input) =>
         secretsPeer.route(input.destinationEnvironmentId),
       [WS_METHODS.machineHandoffCopySealedSecrets]: (input) =>
-        unlessUpdating(stageSealedSecrets(handoff, secretsPeer, input)),
+        // The ticket comes before the update gate, which reads the disk: a withdrawal made
+        // meanwhile must win. Taking secrets back is never held for an update.
+        Effect.flatMap(handoff.secretsTicket, (ticket) => {
+          const staged = stageSealedSecrets(handoff, secretsPeer, input, ticket);
+          return input.paths.length === 0 ? staged : unlessUpdating(staged);
+        }),
       [WS_METHODS.machineHandoffSentSecrets]: handoff.sentSecrets,
       [WS_METHODS.machineHandoffReadiness]: handoff.readiness,
       [WS_METHODS.machineHandoffPrivacyAccess]: () => Effect.promise(() => checkPrivacyAccess()),

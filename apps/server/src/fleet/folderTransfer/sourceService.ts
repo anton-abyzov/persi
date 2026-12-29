@@ -223,6 +223,15 @@ interface Hooks {
   readonly home?: () => string;
 }
 
+interface SecretsRequest {
+  readonly operationId: string;
+  readonly paths: ReadonlyArray<string>;
+  readonly destinationLabel: string;
+  readonly sealTo?: string;
+  /** From `secretsTicket`, when the request waited on something before this call. */
+  readonly ticket?: number;
+}
+
 interface ChunkPlace {
   readonly path: string;
   readonly offset: number;
@@ -336,6 +345,8 @@ export class SourceTransfers {
   private readonly now: () => number;
   private closed = false;
   private secretsTickets = 0;
+  /** Withdrawals not on disk yet; `close` waits for them. */
+  private readonly withdrawals = new Set<Promise<unknown>>();
 
   readonly stateRoot: string;
   readonly sentSecrets: SentSecretsLedger;
@@ -480,6 +491,8 @@ export class SourceTransfers {
     clearTimeout(timer);
     this.closed = true;
     await Promise.all(loaded.map((item) => item.saving));
+    // One may still be reading its copy's record: a restart must not serve what it took back.
+    await Promise.allSettled(this.withdrawals);
     return pending.filter((item): item is PendingAtClose => item !== null);
   }
 
@@ -518,15 +531,19 @@ export class SourceTransfers {
       patch = { snapshotCleanupPending: true, ...patch };
     loaded.record = { ...loaded.record, ...patch };
     if (this.closed && !durable && !persistsAfterClose(patch)) return;
-    const record = loaded.record;
-    const saved = loaded.saving.then(() =>
-      writeJson(NodePath.join(this.directory(record.operationId), "operation.json"), record),
-    );
+    const { operationId } = loaded.record;
+    // The record as it stands when its turn comes, so a queued write never brings back
+    // what a later change took away.
+    const saved = loaded.saving.then(() => writeJson(this.recordFile(operationId), loaded.record));
     loaded.saving = saved.catch(() => undefined);
     await saved;
     // The end state or the denial is on disk first; only then do the generation's sockets close.
     if ((patch.state !== undefined && TERMINAL.has(patch.state)) || patch.grant?.revokedAt)
-      this.lan?.ended(record.operationId, "terminal");
+      this.lan?.ended(operationId, "terminal");
+  }
+
+  private recordFile(operationId: string) {
+    return NodePath.join(this.directory(operationId), "operation.json");
   }
 
   private async load(operationId: string): Promise<Loaded | null> {
@@ -1518,15 +1535,20 @@ export class SourceTransfers {
    * The last request made wins, not the last one to finish: an approval that waited for
    * the destination's key or the disk is refused once a later withdrawal or list landed.
    */
-  async approveSecrets(input: {
-    readonly operationId: string;
-    readonly paths: ReadonlyArray<string>;
-    readonly destinationLabel: string;
-    readonly sealTo?: string;
-    /** From `secretsTicket`, when the request waited on something before this call. */
-    readonly ticket?: number;
-  }): Promise<SourceOperationRecord> {
-    const ticket = input.ticket ?? this.secretsTicket();
+  approveSecrets(input: SecretsRequest): Promise<SourceOperationRecord> {
+    const result = this.stageSecrets(input, input.ticket ?? this.secretsTicket());
+    if (input.paths.length === 0) {
+      this.withdrawals.add(result);
+      const settled = () => void this.withdrawals.delete(result);
+      result.then(settled, settled);
+    }
+    return result;
+  }
+
+  private async stageSecrets(
+    input: SecretsRequest,
+    ticket: number,
+  ): Promise<SourceOperationRecord> {
     // A list accepted while the service stops is never written: refuse it instead.
     this.assertOpen();
     const loaded = await this.load(input.operationId);
@@ -1556,23 +1578,51 @@ export class SourceTransfers {
         throw new SourceTransferError(400, cause.code, cause.message);
       throw cause;
     }
-    // Checked again after the disk reads above, in the same step as the approval.
-    this.assertOpen();
-    if (TERMINAL.has(loaded.record.state)) throw new SourceTransferError(409, loaded.record.state);
-    this.landSecrets(loaded, ticket);
     const secrets: SecretApproval = {
       files,
       approvedAt: this.now(),
       destinationLabel: input.destinationLabel.slice(0, 200),
       ...(input.sealTo !== undefined ? { sealTo: input.sealTo } : {}),
     };
-    try {
-      await this.save(loaded, { secrets });
-    } catch (cause) {
-      // The window hears that this failed, so nothing may be served from it.
-      if (loaded.record.secrets === secrets) loaded.record = { ...loaded.record, secrets: null };
-      throw cause;
+    // Checked again after the disk reads above, in the same step.
+    const stillOpen = () => {
+      this.assertOpen();
+      if (TERMINAL.has(loaded.record.state))
+        throw new SourceTransferError(409, loaded.record.state);
+      this.landSecrets(loaded, ticket);
+    };
+    stillOpen();
+    // What the new list leaves out, or seals another way, stops at once, also on disk.
+    const held = loaded.record.secrets;
+    if (held) {
+      const kept =
+        held.sealTo === secrets.sealTo
+          ? held.files.filter((file) => input.paths.includes(file.path))
+          : [];
+      if (kept.length < held.files.length)
+        await this.save(
+          loaded,
+          { secrets: kept.length > 0 ? { ...held, files: kept } : null },
+          true,
+        );
     }
+    // On disk first, and only then served: the window hears of a failed save as a refusal.
+    const saved = loaded.saving.then(async () => {
+      stillOpen();
+      await writeJson(this.recordFile(input.operationId), { ...loaded.record, secrets });
+      try {
+        if (TERMINAL.has(loaded.record.state))
+          throw new SourceTransferError(409, loaded.record.state);
+        this.landSecrets(loaded, ticket);
+      } catch (cause) {
+        // Overtaken or ended during the write: never served, so not left on disk either.
+        await writeJson(this.recordFile(input.operationId), loaded.record);
+        throw cause;
+      }
+      loaded.record = { ...loaded.record, secrets };
+    });
+    loaded.saving = saved.catch(() => undefined);
+    await saved;
     return loaded.record;
   }
 

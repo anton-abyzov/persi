@@ -30,6 +30,29 @@ import { serveSource } from "./sourceTestServer.testkit.ts";
 import type { TransferRefusal } from "./transferAuthority.ts";
 import { SEALED_SECRET_CONTENT_TYPE } from "./wire.ts";
 
+/** Runs once, while a copy's record is being saved: just before the write, or just after it. */
+const saving = vi.hoisted(() => ({
+  before: null as (() => Promise<unknown>) | null,
+  after: null as (() => Promise<unknown>) | null,
+}));
+vi.mock("./durable.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./durable.ts")>();
+  const once = async (step: "before" | "after") => {
+    const run = saving[step];
+    saving[step] = null;
+    await run?.();
+  };
+  return {
+    ...original,
+    writeJson: async (...args: Parameters<typeof original.writeJson>) => {
+      if (!args[0].endsWith("operation.json")) return original.writeJson(...args);
+      await once("before");
+      await original.writeJson(...args);
+      await once("after");
+    },
+  };
+});
+
 const SOURCE = "env-source";
 const DESTINATION = "env-destination";
 const FILES = [".env", "apps/.env", "services/api/.env"];
@@ -69,6 +92,8 @@ afterAll(async () => {
 
 beforeEach(() => {
   duringRead = null;
+  saving.before = null;
+  saving.after = null;
   authority = async () => null;
 });
 
@@ -205,7 +230,6 @@ describe("a source whose secrets approval is withdrawn", () => {
 describe("an approval that arrives after a withdrawal", () => {
   /** The copy service's half of the sealed path, over the real source. */
   const source: SealedSecretsSource = {
-    secretsTicket: Effect.sync(() => transfers.secretsTicket()),
     copyDestination: () => Effect.succeed(DESTINATION),
     copySecrets: (input) =>
       attempt(() => transfers.approveSecrets(input)).pipe(Effect.map(sourceStatus)),
@@ -214,6 +238,11 @@ describe("an approval that arrives after a withdrawal", () => {
         Effect.map(sourceStatus),
       ),
   };
+
+  const stage = (
+    peer: Parameters<typeof stageSealedSecrets>[1],
+    input: Parameters<typeof stageSealedSecrets>[2],
+  ) => Effect.suspend(() => stageSealedSecrets(source, peer, input, transfers.secretsTicket()));
 
   effectIt.effect("stages nothing when the destination's key comes back after the withdrawal", () =>
     Effect.gen(function* () {
@@ -226,12 +255,12 @@ describe("an approval that arrives after a withdrawal", () => {
           Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(key))),
       };
       const input = { operationId: copy.operationId, destinationLabel: "M3" };
-      const late = yield* stageSealedSecrets(source, peer, { ...input, paths: FILES }).pipe(
+      const late = yield* stage(peer, { ...input, paths: FILES }).pipe(
         Effect.exit,
         Effect.forkChild,
       );
       yield* Deferred.await(asked);
-      yield* stageSealedSecrets(source, peer, { ...input, paths: [] });
+      yield* stage(peer, { ...input, paths: [] });
       yield* Deferred.succeed(key, newReceivingKey().publicKey);
       const exit = yield* Fiber.join(late);
       expect(Exit.isFailure(exit)).toBe(true);
@@ -240,7 +269,7 @@ describe("an approval that arrives after a withdrawal", () => {
       expect(stored?.secrets).toBeNull();
       for (const path of FILES) expectNothingSent(yield* Effect.promise(() => copy.pull(path)));
       // Ticked again afterwards, it is a new approval and goes sealed.
-      yield* stageSealedSecrets(source, peer, { ...input, paths: FILES });
+      yield* stage(peer, { ...input, paths: FILES });
       const again = yield* Effect.promise(() => copy.pull(".env"));
       expect(again.contentType).toBe(SEALED_SECRET_CONTENT_TYPE);
     }),
@@ -270,15 +299,17 @@ describe("an approval that arrives after a withdrawal", () => {
     await first.close();
     // Started again, it stops while the withdrawal is still reading the copy's record.
     const second = new SourceTransfers(state, { home: () => base });
-    const [withdrawn] = await Promise.all([
-      second.approveSecrets({ ...input, paths: [] }),
-      second.close(),
-    ]);
-    expect(withdrawn.secrets).toBeNull();
-    const saved = await readJson<SourceOperationRecord>(
-      NodePath.join(state, "folder-sources", copy.operationId, "operation.json"),
-    );
-    expect(saved?.secrets).toBeNull();
+    const withdrawn = second.approveSecrets({ ...input, paths: [] });
+    await second.close();
+    // The process may end here, before anyone waited for the withdrawal itself.
+    const saved = JSON.parse(
+      NodeFS.readFileSync(
+        NodePath.join(state, "folder-sources", copy.operationId, "operation.json"),
+        "utf8",
+      ),
+    ) as SourceOperationRecord;
+    expect(saved.secrets).toBeNull();
+    expect((await withdrawn).secrets).toBeNull();
   });
 
   it("serves nothing from an approval that could not be saved", async () => {
@@ -292,8 +323,70 @@ describe("an approval that arrives after a withdrawal", () => {
     );
     NodeFS.rmSync(file);
     NodeFS.mkdirSync(NodePath.join(file, "blocked"), { recursive: true });
+    const whileSaving = vi.fn(async () => expectNothingSent(await copy.pull(".env")));
+    saving.before = whileSaving;
     await expect(approve(copy.operationId, FILES, newReceivingKey().publicKey)).rejects.toThrow();
+    expect(whileSaving).toHaveBeenCalledOnce();
     expectNothingSent(await copy.pull(".env"));
+    // The next save of this copy does not write the failed approval either.
+    NodeFS.rmSync(file, { recursive: true });
+    await approve(copy.operationId, []);
+    expect((await readJson<SourceOperationRecord>(file))?.secrets).toBeNull();
+  });
+
+  it("serves an approval only once it is on disk, and never one withdrawn during its write", async () => {
+    const copy = await offer();
+    const file = NodePath.join(
+      base,
+      "source-state",
+      "folder-sources",
+      copy.operationId,
+      "operation.json",
+    );
+    const onDisk = () =>
+      (JSON.parse(NodeFS.readFileSync(file, "utf8")) as SourceOperationRecord).secrets ?? null;
+    const key = newReceivingKey().publicKey;
+    const whileSaving = vi.fn(async () => {
+      expect(onDisk()).toBeNull();
+      expectNothingSent(await copy.pull(".env"));
+    });
+    saving.before = whileSaving;
+    await approve(copy.operationId, FILES, key);
+    expect(whileSaving).toHaveBeenCalledOnce();
+    expect(onDisk()?.files).toHaveLength(FILES.length);
+    expect((await copy.pull(".env")).contentType).toBe(SEALED_SECRET_CONTENT_TYPE);
+    await approve(copy.operationId, []);
+
+    // Its write is done but it is not served yet when the withdrawal arrives.
+    let withdrawn: Promise<unknown> = Promise.resolve();
+    saving.after = async () => {
+      expect(onDisk()?.files).toHaveLength(FILES.length);
+      withdrawn = approve(copy.operationId, []);
+    };
+    await expect(approve(copy.operationId, FILES, key)).rejects.toThrow("changed while");
+    // Taken off the disk by the refused approval itself, before the withdrawal's own save.
+    expect(onDisk()).toBeNull();
+    await withdrawn;
+    expect(onDisk()).toBeNull();
+    for (const path of FILES) expectNothingSent(await copy.pull(path));
+  });
+
+  it("stops a file the newer list leaves out, also when that list cannot be saved", async () => {
+    const copy = await offer();
+    const key = newReceivingKey().publicKey;
+    await approve(copy.operationId, FILES, key);
+    const file = NodePath.join(
+      base,
+      "source-state",
+      "folder-sources",
+      copy.operationId,
+      "operation.json",
+    );
+    NodeFS.rmSync(file);
+    NodeFS.mkdirSync(NodePath.join(file, "blocked"), { recursive: true });
+    await expect(approve(copy.operationId, [".env"], key)).rejects.toThrow();
+    expectNothingSent(await copy.pull("apps/.env"));
+    expect((await copy.pull(".env")).contentType).toBe(SEALED_SECRET_CONTENT_TYPE);
   });
 });
 
@@ -411,6 +504,23 @@ describe("the destination of a copy whose secrets approval is withdrawn", () => 
     expect(copy.arrived()).toEqual([]);
     expect(copy.answers).toHaveLength(1);
     expectNothingSent(copy.answers[0]!);
+    await copy.copies.close();
+  });
+
+  it("counts every file the copy was approved with, not only those still offered", async () => {
+    const copy = await begin("narrowed");
+    await approve(
+      copy.operationId,
+      [".env"],
+      await copy.copies.secretsKey(copy.operationId, SOURCE),
+    );
+    duringRead = () => {
+      void approve(copy.operationId, []);
+    };
+    await copy.copies.approve(copy.operationId, { expectedSecrets: FILES });
+    expectRefused(await copy.until("applied", "failed"), 3);
+    expect(copy.arrived()).toEqual([]);
+    for (const answer of copy.answers) expectNothingSent(answer);
     await copy.copies.close();
   });
 

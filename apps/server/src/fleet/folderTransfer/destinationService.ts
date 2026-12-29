@@ -1499,7 +1499,8 @@ export class DestinationCopies {
         if (!(cause instanceof SourceClientError) || cause.message !== SECRET_NOT_APPROVED)
           throw cause;
         const here = new Set((current.secrets ?? []).map((item) => item.path));
-        const missing = offered.filter((item) => !here.has(item.path)).length;
+        const wanted = [...offered.map((item) => item.path), ...(current.secretsExpected ?? [])];
+        const missing = new Set(wanted.filter((path) => !here.has(path))).size;
         throw new CopyError("refused", Messages.secretsNotOfferedMessage(current, missing), {
           missingSecrets: missing,
         });
