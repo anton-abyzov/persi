@@ -27,11 +27,14 @@ const negated = /\b(?:not|no|never|avoid|without|don't|doesn't|isn't|cannot|can'
 // not a function call like randomBytes(32), IPv4 address, Blender 3D, a count,
 // or a bare 8-digit YYYYMMDD date.
 const releaseSuffix =
-  /^(?:\s+[@:(]?|\s*[@:])\s*(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*)?(?:[<>=~^]+\s*)?v?(?!\d+\.\d+\.\d+\.\d+\b)\d{1,4}(?:\.(?:\d+|x))*\b(?!\s*(?:times?|runs?|copies|files?|frames?|clips?|videos?|seconds?|minutes?)\b)/iu;
+  /^(?:\s+[@:(]?|\s*[@:]|(?=[<>=~^]))\s*(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*)?(?:[<>=~^]+\s*)?v?(?!\d+\.\d+\.\d+\.\d+\b)\d{1,4}(?:\.(?:\d+|x))*\b(?!\s*(?:times?|runs?|copies|files?|frames?|clips?|videos?|seconds?|minutes?)\b)/iu;
+// Catalog programs and OS names also allow parenthesized versions without a space (Blender(4.2), macOS(15)).
+const knownReleaseSuffix =
+  /^\s*[@:(]?\s*(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*)?(?:[<>=~^]+\s*)?v?(?!\d+\.\d+\.\d+\.\d+\b)\d{1,4}(?:\.(?:\d+|x))*\b(?!\s*(?:times?|runs?|copies|files?|frames?|clips?|videos?|seconds?|minutes?)\b)/iu;
 const explicitVersionSuffix =
-  /^(?:\s+[@:(]?|\s*[@:])\s*(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*v?\d+(?:\.(?:\d+|x))*|(?:[<>=~^]+\s*v?|v)\d+(?:\.(?:\d+|x))*)\b/iu;
+  /^(?:\s+[@:(]?|\s*[@:]|(?=[<>=~^]))\s*(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*v?\d+(?:\.(?:\d+|x))*|(?:[<>=~^]+\s*v?|v)\d+(?:\.(?:\d+|x))*)\b/iu;
 const cliFileOrIpArg =
-  /^\s*(?:0\d\b|\d+-[a-z0-9_-]*\.(?:sh|bash|zsh|py|mjs|cjs|js|ts|rb|pl|txt|json|ya?ml|md|csv|log)\b|\d+\.\d+\.\d+\.\d+\b)/iu;
+  /^\s*(?:0\d\b|\d+(?:[-.][a-z0-9_-]+)*\.(?:sh|bash|zsh|py|mjs|cjs|js|ts|rb|pl|txt|json|ya?ml|md|csv|log)\b|\d+(?:-[a-z0-9_-]+)*\/[a-z_]|\d{4}-\d{2}-\d{2}\b|\d+\.\d+\.\d+\.\d+\b)/iu;
 const namedRelease = /\b(?:macOS|Mac OS X)\s+(?:Sonoma|Sequoia|Ventura|Tahoe|Monterey|Big Sur)\b/iu;
 const releaseFirst =
   /\b(?:(?:latest|newest|current|specific|exact|minimum)\s+(?:version of )?|version\s+v?\d[\w.+-]*\s+of\s+)(?:ffmpeg|blender|skydive|xcode|macos|windows|linux|ios simulator)\b/iu;
@@ -40,7 +43,7 @@ function versionRequested(clause: string) {
   for (const match of clause.matchAll(
     /\b(?:skydive|ffmpeg|blender|xcode(?:build)?|ios simulator|macos|windows|linux)\b/giu,
   )) {
-    if (releaseSuffix.test(clause.slice(match.index + match[0].length))) return true;
+    if (knownReleaseSuffix.test(clause.slice(match.index + match[0].length))) return true;
   }
   return false;
 }
@@ -528,6 +531,8 @@ const normalize = (token: string) => token.toLowerCase().replace(/\.app$/u, "");
 // ("First run X") and agent subjects ("Have the agent run X") are excluded.
 const nounRunBefore =
   /(?:^|\s)(?:the|a|an|this|that|these|those|its|my|our|your|their|same|another|such)\s+(?:(?:scheduled|manual|normal|quiet|idle|daily|hourly|weekly|monthly|first|second|third|final|next|last|latest|previous|prior|failed|successful|recent|current|earlier|later|live|active|short|long|dry|full|single|test|routine|ci|audit|check|monitor)\s+){0,3}$/iu;
+const pronounBeforeRun =
+  /\b(?:do|after|for|done|from|with|to|about|like|into|onto|over|under|by)\s+(?:this|that)\s+$/iu;
 const nounUseBefore =
   /(?:^|\s)(?:the|a|an|this|that|its|my|our|your|their|normal|screen|daily|continuous|heavy|light|actual|real|cpu|memory|disk|token|tool|computer|in|for|of|during|under|with)\s+$/iu;
 // Advisory recommendations directing a human role (not an agent) to open or use something.
@@ -722,8 +727,8 @@ export function resolveNeeds(
           /^\s+(?:(?:desktop|local)\s+)?(?:app|application|executable|binary)\b/iu.test(rest);
         const cliFlag = /^\s+--?[\w-]+\b/iu.test(rest);
         const executable = explicitApp || cliFlag;
-        const hasVersion = releaseSuffix.test(rest);
         const known = programId(name) ?? osName(name);
+        const hasVersion = known ? knownReleaseSuffix.test(rest) : releaseSuffix.test(rest);
 
         if (
           /^run$/iu.test(action) &&
@@ -731,7 +736,8 @@ export function resolveNeeds(
           !known &&
           !named &&
           !installedPrefix &&
-          !explicitApp
+          !explicitApp &&
+          (!pronounBeforeRun.test(beforeAction) || (!cliFlag && !namedProduct(token)))
         )
           continue;
         if (
@@ -740,7 +746,9 @@ export function resolveNeeds(
           !known &&
           !named &&
           !installedPrefix &&
-          !explicitApp
+          !explicitApp &&
+          !cliFlag &&
+          !namedProduct(token)
         )
           continue;
 
@@ -823,7 +831,7 @@ export function resolveNeeds(
               uncertain ??=
                 "Cannot verify alternative programs. Specify the required program in needs.";
             else record(next);
-            if (releaseSuffix.test(afterNext)) uncertain ??= versionReason;
+            if (knownReleaseSuffix.test(afterNext)) uncertain ??= versionReason;
             tail = afterNext;
             continue;
           }

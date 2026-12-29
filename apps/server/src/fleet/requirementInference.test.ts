@@ -68,6 +68,12 @@ it.each([
   "Tell Codex to open Photoshop",
   "Ask subagents to use WidgetMaker",
   "Use openSCAD",
+  // Review round 3 regressions: pronouns/prepositions before use/run
+  "To do this use Photoshop",
+  "For this use Photoshop",
+  "For that use OBS",
+  "On the computer use Photoshop",
+  "After that run WidgetMaker --export",
 ])("surfaces unfamiliar software in %s", (message) => {
   expect(resolve(message).unknown).toBeTruthy();
 });
@@ -113,6 +119,20 @@ it.effect.each([
   "Requires Node >=22.x",
   "Use Python 3.x",
   "Use Node 22-alpine",
+  // Review round 3 regressions: tight operators, parenthesized known versions, slash range
+  "Requires FFmpeg>=7.1",
+  "Requires Blender>=4.2",
+  "Requires Xcode>=26",
+  "Requires macOS>=15",
+  "Use FFmpeg<8",
+  "Use FFmpeg=7.1",
+  "Use Node>=22",
+  "Requires Python>=3.12",
+  "Requires Python~=3.12",
+  "Requires WidgetMaker>=3",
+  "Use Blender(4.2)",
+  "Requires macOS(15)",
+  "Use Node 22/24",
   "Use Blender 4",
   "Use WidgetMaker v3",
   "Use FFmpeg. Minimum version 7.",
@@ -233,6 +253,14 @@ it.each([
   "Use setTimeout(100)",
   "Use Math.max(3)",
   "Use Array(10)",
+  // Review round 3 regressions: numeric filenames, paths, and ISO dates as CLI args
+  "run python3 1.py",
+  "run node 3.test.js",
+  "run node 22/index.js",
+  "run python3 2026/report.py",
+  "run bash 2026-12-29/run.sh",
+  "run bash 10-setup/install.sh",
+  "run git 2026-12-29",
 ])("leaves ordinary work unconstrained in %s", (message) => {
   expect(resolve(message)).toEqual({ needs: [], unknown: undefined });
 });
