@@ -54,7 +54,8 @@ public final class ComputerVoiceSpeaker: NSObject, VoiceSpeaking, AVAudioPlayerD
     }
     timer = Task { [weak self] in
       do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-      guard let self, request == id else { return }
+      // A sleep that already ended does not throw when cancelled: the answer may have settled this request.
+      guard let self, request == id, !Task.isCancelled else { return }
       lookup?.cancel()
       speakLocally(text, id: id)
     }

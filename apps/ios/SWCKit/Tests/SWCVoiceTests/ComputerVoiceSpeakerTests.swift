@@ -156,4 +156,30 @@ import SWCWire
     await Task.yield()
     #expect(local.words == ["reply"])
   }
+
+  /// A voice that keeps speaking, as the system voice does for a real reply.
+  final class Speaking: VoiceSpeaking {
+    var onFinish: (() -> Void)?
+    var onStop: (() -> Void)?
+    var words: [String] = []
+    func speak(_ text: String) { words.append(text) }
+    func stop() {}
+  }
+
+  /// The answer and the timeout come due together: the timer has already woken
+  /// and waits for the main actor when the answer settles the request.
+  @Test func answerThatBeatsAnAlreadyWokenTimerSpeaksOnce() async throws {
+    let local = Speaking()
+    let speaker = ComputerVoiceSpeaker(timeout: .milliseconds(200), makeFallback: { local }) { _ in
+      // Lets the timer start its sleep, then holds the main actor until past the deadline.
+      try? await Task.sleep(for: .milliseconds(20))
+      Self.holdMainActor(for: 0.4)
+      return nil
+    }
+    speaker.speak("reply")
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(local.words == ["reply"])
+  }
+
+  private static func holdMainActor(for seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
 }
