@@ -208,6 +208,8 @@ export interface ScreenShareSettingsViewProps {
   place: "here" | "elsewhere";
   /** Null until the app answered. */
   state: ScreenShareLocalState | null;
+  /** This computer's name, for the steps of its readiness card. */
+  machine?: string | undefined;
   /** A change is under way: the system may be asking for Touch ID or the password. */
   busy: boolean;
   onSetEnabled: (enabled: boolean) => void;
@@ -501,6 +503,7 @@ function GrantSwitch({
 export function ScreenShareSettingsView({
   place,
   state,
+  machine,
   busy,
   onSetEnabled,
   onRemoveGrant,
@@ -771,10 +774,14 @@ export function ScreenShareSettingsView({
               )}
             </div>
 
-            {!linux &&
-              state.away &&
+            {state.away &&
               state.controlGrants?.map((grant) => (
-                <ScreenShareAwayCard key={grant.thumbprint} state={state} grant={grant} />
+                <ScreenShareAwayCard
+                  key={grant.thumbprint}
+                  state={state}
+                  grant={grant}
+                  machine={machine}
+                />
               ))}
 
             <div className={`space-y-2 ${ROW}`} data-screen-share-sessions="">
@@ -817,7 +824,13 @@ export function ScreenShareSettingsView({
                               ? tx(", and controlled")
                               : null}
                           </span>
-                          {reason ? (
+                          {entry.takenBackBy !== undefined ? (
+                            <span className="text-xs text-muted-foreground">
+                              {tx("Access taken back by {device}", {
+                                device: `${entry.takenBackBy.label} (${entry.takenBackBy.shortId})`,
+                              })}
+                            </span>
+                          ) : reason ? (
                             <span className="text-xs text-muted-foreground">{tx(reason)}</span>
                           ) : null}
                           {lock ? (
@@ -871,7 +884,14 @@ export function ScreenShareSettingsView({
  * where to go, and so does an app window whose page is about another machine:
  * the switch would act on the Mac the window is on, not the one being read about.
  */
-export function ScreenShareSettings({ otherMachine = false }: { readonly otherMachine?: boolean }) {
+export function ScreenShareSettings({
+  otherMachine = false,
+  machine,
+}: {
+  readonly otherMachine?: boolean;
+  /** This computer's name, as its card shows it. */
+  readonly machine?: string | undefined;
+}) {
   const bridge =
     typeof window === "undefined" || otherMachine ? undefined : window.desktopBridge?.screenShare;
   const [state, setState] = useState<ScreenShareLocalState | null>(null);
@@ -945,6 +965,7 @@ export function ScreenShareSettings({ otherMachine = false }: { readonly otherMa
     <ScreenShareSettingsView
       place="here"
       state={state}
+      machine={machine}
       busy={busy}
       // The app's main process asks the system for Touch ID or the password; the answer says what is true afterwards.
       onSetEnabled={(enabled) => change(bridge.setEnabled(enabled))}

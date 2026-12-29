@@ -7,8 +7,13 @@ import {
   SCREEN_SHARE_ASK_SETUP_PATH,
   SCREEN_SHARE_READINESS_PATH,
   SCREEN_SHARE_VIEW_PATH,
+  SCREEN_SHARE_ACCESS_PATH,
+  SCREEN_SHARE_ACCESS_WAIT_MS,
+  SCREEN_SHARE_TAKE_BACK_PATH,
+  ScreenShareAccess,
   ScreenShareAskSetupResult,
   ScreenShareMachineReadiness,
+  ScreenShareTakeBackResult,
   type EnvironmentId,
   type ScreenShareRoute,
   type ScreenShareViewerAnnounce,
@@ -47,6 +52,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { environmentSession, readPreparedConnection } from "../../state/session";
 import type { ScreenViewerDeps, ScreenViewerSocket } from "./screenShareClient";
+import type { ScreenAccessAnswer, TakeBackAnswer } from "./screenAccess.logic";
 import type { AskSetupAnswer, MachineReadinessAnswer } from "./screenShareReadiness.logic";
 import { screenShareMachineKeyStorageKey } from "./screenViewer.logic";
 import {
@@ -368,4 +374,46 @@ export const askMachineToSetUp = async (
   if (answer.status === 401 || answer.status === 403) return "refused";
   if (answer.status !== 200) return "unreachable";
   return Option.getOrElse(decodeAsk(answer.body), () => "unreachable" as const);
+};
+
+const decodeAccess = Schema.decodeUnknownOption(ScreenShareAccess);
+const decodeTakenBack = Schema.decodeUnknownOption(ScreenShareTakeBackResult);
+/** The machine waits for its own app first, so this waits longer. */
+const ACCESS_TIMEOUT_MS = SCREEN_SHARE_ACCESS_WAIT_MS + 7_000;
+
+/** 2101: which devices that machine lets in without asking. `old`: it cannot say. */
+export const readScreenAccess = async (
+  environmentId: EnvironmentId,
+): Promise<ScreenAccessAnswer> => {
+  const answer = await requestMachine(
+    environmentId,
+    SCREEN_SHARE_ACCESS_PATH,
+    {},
+    undefined,
+    ACCESS_TIMEOUT_MS,
+  );
+  if (answer.status === "unreachable") return "unreachable";
+  if (answer.status === 401 || answer.status === 403) return "refused";
+  if (answer.status !== 200) return answer.status >= 500 ? "unreachable" : "old";
+  return Option.getOrElse(decodeAccess(answer.body), () => "unreachable" as const);
+};
+
+/**
+ * 2101: takes back all that one device was allowed on that machine's screen. Only an answer that
+ * reads counts: anything else is `unreachable`, which says nothing was confirmed.
+ */
+export const takeScreenAccessBack = async (
+  environmentId: EnvironmentId,
+  thumbprint: string,
+): Promise<TakeBackAnswer> => {
+  const answer = await requestMachine(
+    environmentId,
+    SCREEN_SHARE_TAKE_BACK_PATH,
+    { thumbprint },
+    undefined,
+    ACCESS_TIMEOUT_MS,
+  );
+  if (answer.status === 401 || answer.status === 403) return "refused";
+  if (answer.status !== 200) return "unreachable";
+  return Option.getOrElse(decodeTakenBack(answer.body), () => "unreachable" as const);
 };

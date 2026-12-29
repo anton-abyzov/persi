@@ -23,6 +23,12 @@ Turning it off needs no authentication and ends a session that is running.
 
 ## Before you travel
 
+Do this for each computer you leave behind. Then read
+[On the device you take with you](#on-the-device-you-take-with-you) and
+[If you lose a device](#if-you-lose-a-device).
+
+### A Mac you leave behind
+
 Set up each device while someone is at the Mac. In the installed Persi app, verify the machine link, then request a view. At the unlocked Mac, choose **Always allow** and complete the code check. Request control from that same device. At the Mac, choose **Always allow** with **Can unlock** checked and authenticate. If control is already allowed, you can enable **Can unlock** for that device in Settings > Machines > Screen sharing. If control expired, request it again while the Mac is unlocked.
 
 Open **Ready while away** under that device on the Mac. The checks are read-only and stay on the Mac. An unknown result means Persi could not verify the setting. Check it locally before leaving.
@@ -33,7 +39,76 @@ Open **Ready while away** under that device on the Mac. The checks are read-only
 - **Last unlock.** Lock the Mac and use the other device’s Unlock panel. Enter the Mac login password there. Persi does not save it. Confirm you can control the desktop, end the session and check that the Mac locks again. Repeat after changing grants.
 - **Updates.** Check the app and service separately. Resolve failures or holds and let pending work finish if an update is waiting for quiet. Test again after installation.
 - **Power and sleep.** Connect AC power, keep the lid open on a laptop and prevent automatic system sleep on AC. Check that Persi opens at sign-in and that automatic logout will not end the session. The display can sleep. Require the password immediately after locking.
-- **Restarts.** Check when automatic macOS installs could restart the Mac. Arrange local help after a restart. Persi cannot unlock FileVault before startup, sign in at the login window or switch users. Leave FileVault enabled.
+- **Restarts.** Check when automatic macOS installs could restart the Mac. Arrange local help after a restart. Persi cannot unlock FileVault before startup, sign in at the login window or switch users. Leave FileVault enabled. The card also has a row for a restart that macOS is waiting for. Persi cannot read that on a Mac, so the row always says **Unknown**: look in System Settings > General > Software Update yourself.
+
+### A Linux computer you leave behind
+
+Set up each device as in [Turn it on (Linux)](#turn-it-on-linux), with **Always allow** for viewing.
+Then allow control from the same device. **Can unlock this computer** lets it past the lock screen.
+**Can sign in at the login screen** lets it in after a restart, when nobody is signed in.
+
+Open Settings > Machines > Screen sharing in Persi on that computer. **Ready while away** is there for
+each device that may control it. The checks run as you, without `sudo` or a dialog. They change
+nothing and stay on the computer. Each row says **Pass**, **Review**, **Failed** or **Unknown**, with
+a step that starts with the computer's name. **Unknown** means Persi could not read the value. Check
+it yourself.
+
+- **Sharing, display and link.** Sharing is on, its settings can be read and saved, a display is
+  connected and the device is linked. Keep the display connected.
+- **Permissions and dates.** The end dates for viewing, control, unlocking and the login screen. A
+  warning appears with less than 7 days left. Without the login screen permission the row says
+  **Review**, because you need it only after a restart.
+- **Last unlock.** Lock the computer and unlock it from the other device. Do it again after any
+  change to that device's permissions: an unlock from before the change does not count.
+- **Updates.** The installed version and state of the app and of the background service. A service of
+  another version than the app says **Held**.
+- **Before anyone signs in.** Persi's screen service and its
+  [background service](../user/background-service.md) must start with the computer, and the network
+  must connect without a person. A Wi-Fi password kept in your own keyring waits for you to sign in.
+- **Power and sleep.** AC power, automatic suspend in your session and at the login screen, and the
+  lid. Persi reads automatic suspend for GNOME and its login screen. On other desktops these rows usually
+  say **Unknown**.
+- **Restarts.** Whether the system is waiting for a restart, and whether a disk asks for a passphrase
+  before startup. If it does, the row says **Review** and a restart needs a person there. If
+  Persi cannot see how an encrypted disk is opened, for example by a security chip, it says
+  **Unknown**.
+
+### On the device you take with you
+
+- **A sign-in lasts 7 days.** Persi ends every sign-in after 7 days, and using the app does not
+  extend it. The app warns only in the last 24 hours: the account button shows the time left, and a
+  banner follows 2 hours before the end. Choose **Sign in again now** and use the same account. That
+  keeps your saved machines. The choice appears only in those 24 hours, so on a longer trip it comes
+  up while you are away: take what you need to sign in with you. Do not use the ordinary sign-out to
+  start the 7 days again, because it removes the machines you reach through Persi.
+- **A Mac asks who you are at each open.** Before the Mac app opens another machine's screen, it asks
+  for Touch ID, Apple Watch or the account password. This covers a Mac you left unlocked. It does
+  not cover other viewers: the app on Windows and Linux, any browser tab and an older Mac app open the
+  screen without asking. Lock those devices. See
+  [The check on the Mac you view from](#the-check-on-the-mac-you-view-from).
+
+### If you lose a device
+
+Do both steps for every machine the device could reach. One alone is not enough.
+
+1. **Take its screen access back.** From another approved device, open the machine's card in
+   Settings > Machines, open **Devices that may open this screen** and press **Take back**. At the machine
+   itself, press **Remove** for the device under Settings > Machines > Screen sharing. This deletes
+   its permissions, but the device is still approved to use Persi there. See
+   [Take a device's access back](#take-a-devices-access-back).
+2. **Remove it from the approved devices.** In Persi on that machine, open Settings > Machines >
+   **Devices that can use this machine**, open **Allowed** and press **Remove**. This ends its
+   sessions, but leaves its screen permissions stored. The list of another machine is not on its card.
+   If you are away, open that machine's screen from a device you still have and press **Remove**
+   there.
+
+A device you removed can ask to be let in again. Deny it.
+
+### Remote access set up outside Persi
+
+Remote access that you turned on in the operating system, such as Apple Screen Sharing or GNOME Remote
+Login, is not governed by Persi. Persi's end dates, **Remove**, **Take back** and session list do not
+apply to it. If you lose a device that could use it, change it in the system's own settings.
 
 ## Set up a Mac from another device
 
@@ -122,6 +197,22 @@ button offers "View in this window", which shows the screen over the app's windo
 already shown somewhere is brought forward rather than opened twice, because a machine shows its
 screen to one viewer at a time. In a browser tab the screen shows over the page.
 
+### The check on the Mac you view from
+
+In the Mac app, every open of another machine's screen starts with the system's own dialog. It names
+the machine and asks for Touch ID, Apple Watch or the account password. This holds for the screen's
+own window, for "View in this window", for **View again** and for **Take over**.
+
+- Until you pass, no screen-sharing connection is opened and the other machine is told nothing.
+- If you cancel, nothing is opened. The viewer says so and offers **View again**.
+- One pass is good for one view. A page that reloads while the dialog is up gets no view from it.
+- **Only the Mac app asks.** Persi on Windows and Linux and a browser tab, also one on a Mac, open the
+  screen without this check. So does a Mac app from before this check.
+- **The other machine cannot verify it.** The check protects a Mac you left unlocked. What a device
+  may see is still decided at the machine being viewed.
+
+### What happens at the machine
+
 What happens at the machine being viewed:
 
 - A prompt appears: "Work laptop (ID 7F3A) wants to view this Mac's screen", with Deny, Allow once
@@ -141,11 +232,59 @@ after a person here was asked, is not asked about again for 10 minutes.
 
 "Always allow this device" lets that device in later without a prompt. Such a grant ends 30 days
 after its last use, and you can remove it on the machine's card at any time. Removing it also makes
-the next view a first time again, code included.
+the next view a first time again, code included. Another of your approved devices can
+[take it back](#take-a-devices-access-back) too.
 
 A session ends after 2 hours, when you press Stop or End, when the viewing device goes quiet for
 2 minutes, when the device is removed from the approved list, when its sign-in ends, when sharing
 is turned off, or when the app quits. One device views at a time.
+
+It can end well before 2 hours. The viewing device's session on that machine normally lasts 1 hour,
+and a view does not extend it. The viewer shows the time left, as "Ends in", until whichever comes
+first. It counts on its own clock, so a wrong clock on either side does not change it. An older
+version on the viewing device or the machine shows the 2-hour limit only. When a view ends this way,
+press **View again**.
+
+### Take a device's access back
+
+Any of your approved devices can see who may open another machine's screen without asking, and end
+that, on a Mac and on a Linux computer. It can only take away. Nothing here turns sharing on or gives
+a permission.
+
+1. Open the machine's card in Settings > Machines and open **Devices that may open this screen**. Each
+   device is listed with what it may do: View, Control, Unlock and, on Linux, Login screen.
+2. Press **Take back** and confirm. All of that device's permissions go at once, and a view it has
+   open ends. There is no way to take back only one of them from here.
+
+After that, a person at the machine must allow the device again, with the 6-digit code. This holds
+for the device in your hand too: if you take back its own access, you are locked out until somebody
+is there. The machine lists it under **Recent sessions**, with the device that did it.
+
+| What you see            | What it means                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------ |
+| Access taken back       | The machine deleted the permissions and saved that                                               |
+| Refused from now on     | Its server refuses the device at once. The permissions are deleted later                         |
+| Not taken back for good | The server could not save the refusal, so a restart there may let the device in again. Try again |
+| Not confirmed           | The machine did not answer, so the device may still have access. Try again                       |
+| Nothing was taken back  | The machine did not accept the device you are using                                              |
+
+- **The app there is closed or too old.** The machine's server refuses the device from that moment,
+  also after a restart of the server. The device stays in the list as "Refused. Waiting for Mac Studio
+  to delete its permissions." until the app, or the screen service on Linux, is back or updated. While
+  the machine cannot say which devices have access, the list shows its approved devices instead.
+- **The list of refused devices is damaged.** The server cannot tell whom it had to refuse, so nobody can
+  view the machine. A person there turns screen sharing off and on again, which starts a new list.
+  Check the devices under **Screen sharing** first: the damaged list may have held one to remove.
+- **The machine cannot be reached at all.** The device keeps its access until you reach the machine
+  and take it back then. Nothing is queued on the device you are using. Nobody can view a machine that
+  is off or offline, but the device can when it comes back.
+- **The server there is too old.** The card says to update Persi on that machine first.
+- **Sharing is off on a Linux computer.** Its card does not show the list, and no device can view it.
+  The stored permissions count again when somebody turns sharing on.
+
+Only a person's approved device can read the list or take access back. Agents, worker grants,
+management keys, pairing codes and the local command line are refused. A lost device that is still
+approved can do it too, which is one more reason to remove it from the approved devices.
 
 ## Unlock your Mac from another Mac
 
@@ -632,8 +771,9 @@ Choose **Mission Control**, move the pointer to the top of the remote picture an
   machine's screen-sharing key and the session list live in the desktop app's main process, in a
   file sealed with AES-256-GCM under a key that macOS keeps. The server on that machine only checks
   who is calling and passes bytes on. There is no RPC method, no MCP tool and no other HTTP route
-  for any of it, except the readiness and setup-ask routes, which answer only a person's approved
-  device, read states, and put a notification up at the Mac. `apps/server/src/screenShare/noAgentPath.test.ts` checks the MCP tools, the RPC
+  for any of it, except four routes that answer only a person's approved device: readiness, the
+  setup ask, the list of devices with access, and taking one device's access back. They read
+  states, put a notification up at the Mac, or take access away. None can give any. `apps/server/src/screenShare/noAgentPath.test.ts` checks the MCP tools, the RPC
   methods and the routes for screen sharing's names and paths; a path added under another name
   would pass it, so adding one is a review matter too.
 - **Only a person's approved device may view.** The viewing socket is refused for agent threads,
@@ -687,6 +827,9 @@ Choose **Mission Control**, move the pointer to the top of the remote picture an
 - **An older copy of the app's file put back by a local program.** A grant you removed could
   return that way. Sealing stops the file being edited by something that cannot run code as the
   app; it does not stop an earlier copy being put back.
+- **A viewer that does not ask who is there.** The Touch ID check runs only in the Mac app, on the
+  Mac you view from. The machine being viewed cannot tell whether it ran. A program that acts as the
+  app there is not stopped by it.
 - **What happens on the viewing device.** A viewer open in a browser tab cannot stop something
   else on that device from taking a screenshot of it.
 - **A browser-tab viewer whose code was changed on the way.** In a browser the viewer's code
@@ -724,6 +867,16 @@ Choose **Mission Control**, move the pointer to the top of the remote picture an
 - A Mac with no Touch ID sensor in reach (Mac mini, Mac Studio, a laptop with its lid closed).
   macOS should fall back to the account password there. If it does not, screen sharing cannot be
   turned on at that Mac until a password path is added.
+- Touch ID at each open: the dialog on an installed Mac app, and that a cancelled check opens nothing.
+  Without a sensor in reach, the password fallback above matters here too: if macOS does not offer
+  it, that Mac cannot open another machine's screen.
+- Taking a device's access back from another device, on a Mac and on a Linux computer.
+- **Ready while away** on a real Linux computer. Its rows were written from the systems' documented
+  settings and are checked with tests only.
+- A Linux computer reached again after a day locked with the display off, and after a network outage
+  longer than 5 minutes.
+- A view that ends when the time left in the viewer reaches zero, and a view after **Sign in again
+  now** without a new approval.
 
 ## For developers
 
@@ -736,6 +889,9 @@ Choose **Mission Control**, move the pointer to the top of the remote picture an
 | The session's rules at the machine        | `apps/desktop/src/screenShare/screenShareSession.logic.ts`                                            |
 | The sealed file                           | `apps/desktop/src/screenShare/ScreenShareStore.ts`, `apps/desktop/src/screenShare/screenShareSeal.ts` |
 | Capture, prompt and banner                | `apps/desktop/src/screenShare/ScreenCapture.ts`, `apps/desktop/src/screenShare/ScreenShareWindows.ts` |
+| Taking access back from another device    | `packages/contracts/src/screenShareTakeBack.ts`, `ScreenShareTakeBacks.ts` beside the relay           |
+| The check before a Mac opens a screen     | `apps/desktop/src/screenShare/viewerPersonCheck.ts`                                                   |
+| Ready while away                          | `apps/desktop/src/screenShare/screenShareAwayProbes.ts`, `screenShareAwayLinux.ts` beside it          |
 | Control rules and the input helper        | `apps/desktop/src/screenShare/screenControl.logic.ts`, `native/screen-control/main.swift`             |
 | Linux: capture, input, unlock, approval   | `native/linux-screen-broker/`                                                                         |
 | Linux: the service's rules and windows    | `apps/desktop/src/screenShare/linux/`                                                                 |

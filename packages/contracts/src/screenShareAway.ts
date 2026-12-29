@@ -29,6 +29,8 @@ const check = Schema.Literals(["pass", "warn", "fail", "unknown"]);
 const update = Schema.Struct({
   status: Schema.Literals(["current", "held", "failed", "waiting", "unknown"]),
   since: Schema.optionalKey(Schema.Number),
+  /** 2101: the installed version. */
+  version: Schema.optionalKey(Schema.String),
 });
 /** Local desktop IPC only. Never attach this to the network readiness endpoint. */
 export const ScreenShareAwayReadiness = Schema.Struct({
@@ -40,6 +42,24 @@ export const ScreenShareAwayReadiness = Schema.Struct({
   loginItem: Schema.optionalKey(check),
   autoLogout: Schema.optionalKey(check),
   clamshell: Schema.optionalKey(check),
+  /** 2101: `warn` while the system waits for a restart. */
+  restart: Schema.optionalKey(check),
+  /**
+   * 2101: what only a Linux computer has. There `power`, `sleep` (the session's automatic suspend),
+   * `clamshell` (the lid) and `restart` hold too, and the Mac's other rows say `unknown`.
+   */
+  linux: Schema.optionalKey(
+    Schema.Struct({
+      /** Persi's screen service and its background service start before anyone signs in. */
+      boot: check,
+      /** The network connects before anyone signs in. */
+      network: check,
+      /** Automatic suspend at the login screen. */
+      loginSleep: check,
+      /** `warn` when the disk asks for a passphrase before the system starts. */
+      disk: check,
+    }),
+  ),
   app: update,
   service: update,
   linked: Schema.optionalKey(Schema.Array(Schema.String)),

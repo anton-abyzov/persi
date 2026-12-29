@@ -120,6 +120,8 @@ public struct AccessRequestCard: View {
   let maxHeight: CGFloat?
   let waitingCount: Int
   let isElsewhere: Bool
+  /// False when Allow would lead nowhere on this device; the card then offers only Not now.
+  let canAllow: Bool
   /// The machine the agent runs on, which an Always grant covers.
   let machine: String?
   let onAnswer: (Answer) -> Void
@@ -140,8 +142,9 @@ public struct AccessRequestCard: View {
   ///   - maxHeight: The tallest the composer card may be; the reason and chips scroll past it.
   ///   - waitingCount: How many requests wait in this chat, this one included. Above one the card says "1 of N".
   ///   - isElsewhere: Inherited from a forked thread; it can only be answered in the thread that asked.
+  ///   - canAllow: False for a request only another device can allow; the buttons are then just Not now.
   ///   - machine: The machine the agent runs on, named on the Always button.
-  public init(title: String, headline: String, reason: String, subjects: [Subject], note: String, outcome: Outcome?, style: Style = .composer, isBusy: Bool = false, maxHeight: CGFloat? = nil, waitingCount: Int = 1, isElsewhere: Bool = false, machine: String? = nil, onAnswer: @escaping (Answer) -> Void) {
+  public init(title: String, headline: String, reason: String, subjects: [Subject], note: String, outcome: Outcome?, style: Style = .composer, isBusy: Bool = false, maxHeight: CGFloat? = nil, waitingCount: Int = 1, isElsewhere: Bool = false, canAllow: Bool = true, machine: String? = nil, onAnswer: @escaping (Answer) -> Void) {
     self.title = title
     self.headline = headline
     self.reason = reason
@@ -153,6 +156,7 @@ public struct AccessRequestCard: View {
     self.maxHeight = maxHeight
     self.waitingCount = waitingCount
     self.isElsewhere = isElsewhere
+    self.canAllow = canAllow
     self.machine = machine
     self.onAnswer = onAnswer
   }
@@ -284,26 +288,32 @@ public struct AccessRequestCard: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       // One left-aligned row; the link drops under the buttons when it does not fit.
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: WeaveSpacing.s2) {
-          denyButton
-          allowButton
-          alwaysButton
-          Spacer(minLength: 0)
-        }
-        VStack(alignment: .leading, spacing: 0) {
-          HStack(spacing: WeaveSpacing.s2) {
-            denyButton
-            allowButton
-            Spacer(minLength: 0)
+      Group {
+        if canAllow {
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: WeaveSpacing.s2) {
+              denyButton
+              allowButton
+              alwaysButton
+              Spacer(minLength: 0)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+              HStack(spacing: WeaveSpacing.s2) {
+                denyButton
+                allowButton
+                Spacer(minLength: 0)
+              }
+              alwaysButton
+            }
+            // Large type: one button per line.
+            VStack(alignment: .leading, spacing: WeaveSpacing.s2) {
+              allowButton
+              denyButton
+              alwaysButton
+            }
           }
-          alwaysButton
-        }
-        // Large type: one button per line.
-        VStack(alignment: .leading, spacing: WeaveSpacing.s2) {
-          allowButton
+        } else {
           denyButton
-          alwaysButton
         }
       }
       .disabled(isBusy)
@@ -387,7 +397,7 @@ public struct AccessRequestCard: View {
 
   private var denyButton: some View {
     Button { send(.deny) } label: {
-      pillLabel("Deny", loading: isBusy && pendingAnswer == .deny, foreground: Color.weave.ink)
+      pillLabel(canAllow ? "Deny" : "Not now", loading: isBusy && pendingAnswer == .deny, foreground: Color.weave.ink)
         .background(Capsule().fill(Color.weave.panel))
         .overlay(Capsule().strokeBorder(Color.weave.control, lineWidth: 1))
         .modifier(TapArea(height: WeaveSize.minTap))

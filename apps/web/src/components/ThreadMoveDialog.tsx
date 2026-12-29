@@ -125,6 +125,26 @@ const newMoveIds = () => ({
   messageId: newMessageId(),
 });
 
+type FailedRetry = {
+  readonly targetProjectId: ProjectId;
+  readonly frozenThread: EnvironmentThreadShell;
+  readonly keepsThread: boolean;
+  readonly ids: ReturnType<typeof newMoveIds>;
+  readonly alsoInChats: boolean;
+};
+
+/**
+ * Whether the failed move already took hold on the host, so only the same ids can finish it.
+ * In place, the chat is in the target project. A restart marked the source as moved to its own
+ * new thread, which also archives the source and can drop it from the live shells.
+ */
+function failedMoveLanded(retry: FailedRetry, live: EnvironmentThreadShell | null): boolean {
+  if (!retry.keepsThread) {
+    return live === null || live.movedTo?.threadId === retry.ids.targetThreadId;
+  }
+  return live !== null && live.projectId === retry.targetProjectId && live.movedTo == null;
+}
+
 function finish(options?: { readonly restoreFocus?: boolean }) {
   const request = useRequest.getState().request;
   useRequest.setState({ request: null });
@@ -177,28 +197,19 @@ function ThreadMoveDialog({
   const liveThreadShell = useThreadShell(threadRef);
   const [initialThread] = useState(() => liveThreadShell ?? readThreadShell(threadRef));
   const [submitting, setSubmitting] = useState(false);
-  // Freeze the displayed shell while our own submission is in flight (or when an in-place
-  // move already landed on the target project before reporting failure, so the user can
-  // retry with the exact same commandId to finish remaining server steps like access mode).
+  // Freeze the displayed shell while our own submission is in flight (or when a move already
+  // landed before reporting failure, so the user can retry with the exact same commandId to
+  // finish the remaining server steps, like access mode or stopping the source).
   const [frozenThread, setFrozenThread] = useState<ReturnType<typeof readThreadShell>>(null);
-  const [failedRetry, setFailedRetry] = useState<{
-    readonly targetProjectId: ProjectId;
-    readonly frozenThread: NonNullable<ReturnType<typeof readThreadShell>>;
-    readonly keepsThread: boolean;
-    readonly ids: ReturnType<typeof newMoveIds>;
-    readonly alsoInChats: boolean;
-  } | null>(null);
+  const [failedRetry, setFailedRetry] = useState<FailedRetry | null>(null);
   const [staleRaceThread, setStaleRaceThread] = useState<{
     readonly thread: NonNullable<ReturnType<typeof readThreadShell>>;
     readonly seenLive: ReturnType<typeof readThreadShell>;
   } | null>(null);
   const activeFailedRetry =
     failedRetry !== null &&
-    failedRetry.keepsThread &&
     failedRetry.targetProjectId === targetProjectId &&
-    liveThreadShell !== null &&
-    liveThreadShell.projectId === failedRetry.targetProjectId &&
-    liveThreadShell.movedTo == null
+    failedMoveLanded(failedRetry, liveThreadShell)
       ? failedRetry
       : null;
   const resolvedLiveThread =
@@ -335,29 +346,24 @@ function ThreadMoveDialog({
     }
     const isChangingTarget =
       overrideTarget !== undefined && overrideTarget.id !== effectiveTargetProjectId;
-    const liveThread = readThreadShell(threadRef) ?? thread;
-    const isRetryingLandedInPlace =
+    const liveShell = readThreadShell(threadRef);
+    const liveThread = liveShell ?? thread;
+    const isRetryingLanded =
       !isChangingTarget &&
       failedRetry !== null &&
-      failedRetry.keepsThread &&
       failedRetry.targetProjectId === chosenTarget.id &&
-      liveThread.projectId === chosenTarget.id &&
-      liveThread.movedTo == null;
-    const moveIds = isRetryingLandedInPlace
-      ? failedRetry.ids
-      : isChangingTarget
-        ? newMoveIds()
-        : ids;
-    const moveAlsoInChats = isRetryingLandedInPlace ? failedRetry.alsoInChats : alsoInChats;
+      failedMoveLanded(failedRetry, failedRetry.keepsThread ? liveThread : liveShell);
+    const moveIds = isRetryingLanded ? failedRetry.ids : isChangingTarget ? newMoveIds() : ids;
+    const moveAlsoInChats = isRetryingLanded ? failedRetry.alsoInChats : alsoInChats;
     if (isChangingTarget) {
       setIds(moveIds);
       setFailedRetry(null);
       setTargetProjectId(overrideTarget.id);
       setHighlightedId(overrideTarget.id);
-    } else if (isRetryingLandedInPlace && moveIds !== ids) {
+    } else if (isRetryingLanded && moveIds !== ids) {
       setIds(moveIds);
     }
-    const effectiveLiveThread = isRetryingLandedInPlace ? failedRetry.frozenThread : liveThread;
+    const effectiveLiveThread = isRetryingLanded ? failedRetry.frozenThread : liveThread;
     const liveSourceProject = findThreadSourceProject(
       effectiveLiveThread,
       threadRef.environmentId,
@@ -375,13 +381,13 @@ function ThreadMoveDialog({
       chosenTarget.id,
     );
     const chosenLabel = labels.get(chosenTarget.id)?.title ?? chosenTarget.title;
-    if (liveThread.movedTo != null) {
+    if (!isRetryingLanded && liveThread.movedTo != null) {
       setFailedRetry(null);
       setStaleRaceThread({ thread: liveThread, seenLive: liveThreadShell });
       setError(`Already moved to "${liveThread.movedTo.title}".`);
       return;
     }
-    if (!isRetryingLandedInPlace && liveThread.projectId === chosenTarget.id) {
+    if (!isRetryingLanded && liveThread.projectId === chosenTarget.id) {
       setFailedRetry(null);
       setStaleRaceThread({ thread: liveThread, seenLive: liveThreadShell });
       setTargetProjectId(null);
@@ -420,6 +426,13 @@ function ThreadMoveDialog({
       if (mountedRef.current) setSlowMove(true);
     }, SLOW_MOVE_NOTICE_MS);
 
+    // The notice also covers the wait for the host's shell below, so the dialog stays closable.
+    const clearSlowTimer = () => {
+      if (slowTimerRef.current === null) return;
+      globalThis.clearTimeout(slowTimerRef.current);
+      slowTimerRef.current = null;
+    };
+
     const result = await moveToProject({
       environmentId: threadRef.environmentId,
       input: {
@@ -434,11 +447,8 @@ function ThreadMoveDialog({
           : {}),
       },
     });
-    if (slowTimerRef.current !== null) {
-      globalThis.clearTimeout(slowTimerRef.current);
-      slowTimerRef.current = null;
-    }
     if (result._tag === "Failure") {
+      clearSlowTimer();
       if (isAtomCommandInterrupted(result)) {
         if (mountedRef.current) {
           setSubmitting(false);
@@ -486,6 +496,7 @@ function ThreadMoveDialog({
       minSequence: result.value.sequence,
       timeoutMs: moveKeepsThread ? 1_500 : 5_000,
     });
+    clearSlowTimer();
     const stillOpen = mountedRef.current;
     if (stillOpen) {
       setSubmitting(false);

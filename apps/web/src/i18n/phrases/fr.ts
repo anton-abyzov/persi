@@ -29,6 +29,7 @@ import { guidedAddFr } from "./guidedAdd/fr";
 import { newYearFr } from "./newYear/fr";
 import { starNoticeFr } from "./starNotice/fr";
 import { allowedDevicesFr } from "./allowedDevices/fr";
+import { screenAccessFr } from "./screenAccess/fr";
 import { phoneInstallsFr } from "./phoneInstalls/fr";
 import { featureLoadFr } from "./featureLoad/fr";
 import { connectAdminFiltersFr } from "./connectAdminFilters/fr";
@@ -58,6 +59,7 @@ export const fr: PhraseCatalog = {
   ...newYearFr,
   ...starNoticeFr,
   ...allowedDevicesFr,
+  ...screenAccessFr,
   ...phoneInstallsFr,
   ...featureLoadFr,
   ...connectAdminFiltersFr,
@@ -490,8 +492,8 @@ export const fr: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "Crée les worktrees de ce projet à partir de la dernière branche correspondante sur origin plutôt que de la branche locale.",
   "Current version of the application.": "Version actuelle de l’application.",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
-    "Supprimer les dossiers du dossier temporaire dans lesquels rien n’a changé depuis ce nombre de jours, 14 par défaut. Les dossiers utilisés par un fil, un projet, une session d’agent, un terminal ou un processus en cours sont toujours conservés. Un dossier contenant des médias, de gros fichiers ou du travail Git non sauvegardé n’est jamais supprimé automatiquement. Il apparaît sous « Libérer de l’espace » pour que vous décidiez. Les anciens dossiers du dossier temporaire propre à une machine ne sont jamais supprimés automatiquement non plus : ils y apparaissent aussi. Les dossiers supprimés ne sont copiés nulle part.",
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Only a folder that holds nothing but dependency installs, or a clean, pushed Git clone with its installs and build output, is deleted. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder with files of its own, such as scripts, notes, media or unsaved Git work, is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    "Supprimer les dossiers du dossier temporaire dans lesquels rien n’a changé depuis ce nombre de jours, 14 par défaut. Seul un dossier qui ne contient que des dépendances installées, ou un clone Git propre et poussé avec ses installations et ses sorties de compilation, est supprimé. Les dossiers utilisés par un fil, un projet, une session d’agent, un terminal ou un processus en cours sont toujours conservés. Un dossier contenant ses propres fichiers, comme des scripts, des notes, des médias ou du travail Git non sauvegardé, n’est jamais supprimé automatiquement. Il apparaît sous « Libérer de l’espace » pour que vous décidiez. Les anciens dossiers du dossier temporaire propre à une machine ne sont jamais supprimés automatiquement non plus : ils y apparaissent aussi. Les dossiers supprimés ne sont copiés nulle part.",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "Supprimer les journaux archivés inactifs après ce nombre de jours. Les journaux actuels sont conservés.",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":

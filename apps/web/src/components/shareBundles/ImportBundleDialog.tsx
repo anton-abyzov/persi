@@ -26,6 +26,11 @@ export function SenderNotice({ detail }: { detail: ShareBundleDetail }) {
           {tx("The sender’s key changed. This bundle is separate from the previous one.")}
         </p>
       )}
+      {detail.local.host && (
+        <p className="break-all">
+          <bdi>{tx("Received from {host}", { host: detail.local.host })}</bdi>
+        </p>
+      )}
       <p className="font-mono break-all">
         <bdi>{tx("From key {key}", { key: fingerprint(detail.local.signerFingerprint) })}</bdi>
       </p>

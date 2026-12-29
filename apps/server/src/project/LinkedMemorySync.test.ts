@@ -562,6 +562,46 @@ it.effect(
     ),
 );
 
+it.effect("takes no secret and no local-only file from a peer that sends them", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const household = yield* machine(alpha, "Example Household", undefined, "personal");
+      const b = yield* machine(beta, "Beta", undefined, "personal");
+      yield* household.write("kept-here.md", "mine");
+      Object.assign(household.project.workspaceSettings!, {
+        localOnlyMemoryFiles: ["kept-here.md"],
+      });
+      yield* b.write("from-beta.md", "dentist at 3pm");
+      yield* b.write("kept-here.md", "theirs");
+      yield* b.write("leak.md", "placeholder");
+      const honest = yield* b.exported;
+      // A peer from before the scan, or one that skips it, sends the secret itself.
+      const secret = `refresh_token: ${"Rt9xQ2mVb7"}LpZ4kW8nJd`;
+      const sent = {
+        ...honest,
+        files: honest.files.map((file) =>
+          file.name === "leak.md"
+            ? {
+                ...file,
+                content: secret,
+                contentSha256: LinkedMemoryHistory.memoryContentHash(secret),
+              }
+            : file,
+        ),
+      };
+      assert.include(
+        sent.files.map((file) => file.name),
+        "leak.md",
+      );
+      yield* household.merge(beta, sent);
+      assert.deepStrictEqual(yield* household.contents, {
+        "from-beta.md": "dentist at 3pm",
+        "kept-here.md": "mine",
+      });
+    }),
+  ),
+);
+
 it.effect("refuses a peer's memory while this copy moves to another machine", () =>
   Effect.scoped(
     Effect.gen(function* () {

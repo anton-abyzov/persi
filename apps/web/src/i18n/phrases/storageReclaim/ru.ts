@@ -5,6 +5,8 @@ export const storageReclaimRu: PhraseCatalog = {
   "Could not be checked": "Не удалось проверить",
   "Database copies made before updates": "Копии базы данных перед обновлениями",
   "Dependency installs in idle worktrees": "Установленные зависимости в неактивных рабочих копиях",
+  "Files of its own": "Собственные файлы",
+  "In a machine's scratch folder": "В черновой папке компьютера",
   "Finished worktrees": "Завершённые рабочие копии",
   "Holds media": "Есть медиафайлы",
   "Holds {size}.": "Занимает {size}.",

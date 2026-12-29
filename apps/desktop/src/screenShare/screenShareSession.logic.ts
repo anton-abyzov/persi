@@ -69,6 +69,7 @@ import {
   type ScreenShareHostStatus,
   type ScreenShareInputSource,
   type ScreenShareSessionState,
+  type ScreenShareTakenBackBy,
   type ScreenShareTypingBlock,
   type ScreenShareViewerDevice,
   type ScreenShareViewerMachine,
@@ -377,7 +378,12 @@ export class ScreenShareSessions {
     );
   }
 
-  opened(sid: string, environmentId: string, device: ScreenShareViewerDevice): void {
+  opened(
+    sid: string,
+    environmentId: string,
+    device: ScreenShareViewerDevice,
+    sessionLeftMs?: number,
+  ): void {
     const { store, platformSupported } = this.deps;
     const refuse = (reason: ScreenShareEndReason) => {
       if (store.storeHealthy)
@@ -396,7 +402,14 @@ export class ScreenShareSessions {
       const releaseViewer = this.deps.admitViewer ? this.deps.admitViewer() : () => undefined;
       if (releaseViewer === null) return this.deps.close(sid, "busy");
 
-      const session = newSession(sid, environmentId, device, this.deps.now(), releaseViewer);
+      const session = newSession(
+        sid,
+        environmentId,
+        device,
+        this.deps.now(),
+        releaseViewer,
+        sessionLeftMs,
+      );
       this.session = session;
       this.checkControl(session);
       session.cancelStage = this.deps.after(SCREEN_SHARE_HANDSHAKE_MS, () =>
@@ -416,7 +429,14 @@ export class ScreenShareSessions {
     for (const active of this.challengers.values()) {
       if (active.device.thumbprint === device.thumbprint) return this.deps.close(sid, "busy");
     }
-    const challenger = newSession(sid, environmentId, device, this.deps.now(), () => undefined);
+    const challenger = newSession(
+      sid,
+      environmentId,
+      device,
+      this.deps.now(),
+      () => undefined,
+      sessionLeftMs,
+    );
     this.challengers.set(sid, challenger);
     challenger.cancelStage = this.deps.after(SCREEN_SHARE_HANDSHAKE_MS, () =>
       this.endChallenger(challenger, "handshake_failed"),
@@ -520,7 +540,8 @@ export class ScreenShareSessions {
     return this.consent.setLoginGrant(thumbprint, on);
   }
 
-  removeGrant(thumbprint: string): void {
+  /** `by`, 2101: another device of the owner asked. True once it is gone from the file. */
+  removeGrant(thumbprint: string, by?: ScreenShareTakenBackBy): boolean {
     this.takeOvers.revokeDevice(thumbprint);
     for (const challenger of this.challengers.values()) {
       if (challenger.device.thumbprint === thumbprint) {
@@ -529,8 +550,9 @@ export class ScreenShareSessions {
     }
     if (this.promoting?.device.thumbprint === thumbprint)
       this.endChallenger(this.promoting, "grant_removed");
-    this.consent.removeGrant(thumbprint);
+    const saved = this.consent.removeGrant(thumbprint, by);
     this.lock.force(thumbprint);
+    return saved;
   }
 
   /** Stop on the banner. */
@@ -914,6 +936,14 @@ export class ScreenShareSessions {
       displays: session.displays,
       displayId: session.displayId,
       endsAt: session.startedAt! + SCREEN_SHARE_SESSION_MAX_MS,
+      // Counted from now each time: the approval and every later update take their own while.
+      endsInMs: Math.max(
+        0,
+        Math.min(
+          session.startedAt! + SCREEN_SHARE_SESSION_MAX_MS,
+          session.deviceEndsAt ?? Number.POSITIVE_INFINITY,
+        ) - this.deps.now(),
+      ),
       features,
       ...fields,
       ...awayFields(this.deps.store, session.device, !!session.lockAvailable),

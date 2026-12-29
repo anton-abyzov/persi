@@ -9,7 +9,7 @@ const isApproved = () => Effect.succeed(false);
 const writes = new Set<string>([AuthAccessWriteScope]);
 const headless = Effect.succeed(true);
 const withApp = Effect.succeed(false);
-const toApprove = { toApprove: true } as const;
+const toApprove = { toApprove: true, ownMachine: Effect.succeed(true) } as const;
 
 /** The session the managing machine holds here: its fleet key, from its invitation. */
 const fleetKey = {
@@ -34,6 +34,19 @@ it.effect("the managing machine's fleet key approves a code on a headless machin
       key: null,
     });
   }),
+);
+
+it.effect(
+  "a machine marked as someone else's approves nothing, so no device of its own (1296)",
+  () =>
+    Effect.gen(function* () {
+      for (const options of [
+        { toApprove: true, ownMachine: Effect.succeed(false) },
+        // Whose machine it is was not looked up: no.
+        { toApprove: true },
+      ])
+        expect(yield* deviceApprover(fleetKey, isApproved, headless, options)).toBeNull();
+    }),
 );
 
 it.effect("it may not approve where a desktop app is set up", () =>

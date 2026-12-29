@@ -25,6 +25,7 @@ export function entryDestination(dest: string | undefined) {
 export const commonHeaders = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
+  "cross-origin-resource-policy": "same-origin",
   "cache-control": "private, no-store, no-transform",
   "x-robots-tag": "noindex, nofollow",
   vary: "Sec-Fetch-Dest",
@@ -58,7 +59,23 @@ export const refusalHeaders = {
   ...commonHeaders,
   "content-security-policy": "sandbox; default-src 'none'",
 };
-export function entryHeaders(view: Viewing, type: ReturnType<typeof bundleType>, path: string) {
+// The sandbox gives a page an opaque origin, so the browser reads its own images,
+// media, scripts and styles as cross-origin and would block them under the
+// same-origin resource policy. Only those no-cors requests go without it, and only
+// when the file is of the kind asked for.
+function ownSubresource(contentType: string, dest: string | undefined, mode: string | undefined) {
+  if (mode !== "no-cors") return false;
+  if (dest === "image") return contentType.startsWith("image/");
+  if (dest === "audio" || dest === "video") return /^(?:audio|video)\//.test(contentType);
+  if (dest === "script") return contentType.startsWith("text/javascript");
+  return dest === "style" && contentType.startsWith("text/css");
+}
+export function entryHeaders(
+  view: Viewing,
+  type: ReturnType<typeof bundleType>,
+  path: string,
+  fetched: { dest: string | undefined; mode: string | undefined },
+) {
   const prefix = view.files + "/f/";
   const media = prefix + " data: blob:";
   const scripts = scriptsOn(view);
@@ -89,8 +106,13 @@ export function entryHeaders(view: Viewing, type: ReturnType<typeof bundleType>,
         "object-src 'none'",
         ancestors,
       ];
+  const { "cross-origin-resource-policy": policy, ...common } = commonHeaders;
   return {
-    ...commonHeaders,
+    ...common,
+    ...(ownSubresource(type.contentType, fetched.dest, fetched.mode)
+      ? {}
+      : { "cross-origin-resource-policy": policy }),
+    vary: "Sec-Fetch-Dest, Sec-Fetch-Mode",
     "content-security-policy": directives.join("; "),
     "access-control-allow-origin": "null",
     "content-type": type.contentType,
@@ -115,6 +137,8 @@ const label = (value: string) =>
     ),
   );
 
+/** Said on every page a link serves, so a visitor knows what made it. */
+export const sharedFrom = "Shared from Persi";
 /** Stream folder-ordered rows. Only the iframe ever sees the unlocked prefix. */
 export function* wrapperDocument(
   view: Viewing,
@@ -140,6 +164,7 @@ iframe{width:100%;height:100%;min-width:0;min-height:0;border:0}
   nav{border-right:0;border-bottom:1px solid #d8dee7;padding:8px 12px}
 }
 </style></head><body><nav><h1><bdi>${label(title)}</bdi></h1>`;
+  if (view.appAncestors === undefined) yield "<p>" + sharedFrom + "</p>";
   if (view.appAncestors === undefined && view.permission === "copy") {
     const link = view.wrapper + "/";
     yield `<p><a href="${escapeHtml(link + "zip")}">Download zip</a></p><p><a href="studio://app/share?link=${encodeURIComponent(link)}">Open in Persi</a></p>`;

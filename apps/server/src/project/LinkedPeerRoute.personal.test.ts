@@ -10,7 +10,13 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
 import type { EffectiveWorkGrant } from "../fleet/workGrantPolicy.ts";
-import type { HandoffRefusal, ReceiverCaller } from "../handoff/HandoffReceiver.ts";
+import {
+  type HandoffRefusal,
+  type ReceiverCaller,
+  refusalAnswer,
+} from "../handoff/HandoffReceiver.ts";
+import { refusedAnswer } from "../handoff/handoffPeers.ts";
+import { personalLinkIdForAccount } from "./personalLinkId.ts";
 import {
   linkedCopyFor,
   PERSONAL_SEAT_LEFT_MESSAGE,
@@ -216,6 +222,52 @@ describe("linkedCopyFor: linked personal assistant", () => {
       }),
     );
 
+    it.effect(
+      "says when it was removed, by the removal that keeps it out longest, over the wire too",
+      () =>
+        Effect.gen(function* () {
+          const base = removedPeer();
+          const removedOn = (times: ReadonlyArray<string | undefined>) =>
+            ({
+              ...base,
+              workspaceSettings: {
+                ...base.workspaceSettings!,
+                coordinatorBinding: {
+                  ...base.workspaceSettings!.coordinatorBinding!,
+                  removedMembers: times.map((removedAt) => ({
+                    environmentId: PEER,
+                    projectId: PEER_SEAT,
+                    ...(removedAt === undefined ? {} : { removedAt }),
+                  })),
+                },
+              },
+            }) as Project;
+          const told = (project: Project) =>
+            refusalOf(project, ownCaller(), PEER_SEAT).pipe(
+              Effect.map((refusal) => {
+                const answer = refusalAnswer(refusal);
+                return refusedAnswer(
+                  "Peer",
+                  answer.status,
+                  JSON.parse(JSON.stringify(answer.body)),
+                );
+              }),
+            );
+          const newest = "2026-11-22T10:00:00.000Z";
+          expect(
+            yield* told(
+              removedOn(["2026-11-20T10:00:00.000Z", newest, "2026-11-21T10:00:00.000Z"]),
+            ),
+          ).toMatchObject({ code: "fenced", removedAt: newest });
+          // One without a time never ends here, so no older or newer date may hide it.
+          for (const times of [[undefined], [newest, undefined], [undefined, newest]]) {
+            const undated = yield* told(removedOn(times));
+            expect(undated.message).toBe(PERSONAL_SEAT_REMOVED_MESSAGE);
+            expect(undated.removedAt).toBeUndefined();
+          }
+        }),
+    );
+
     it.effect("does not tell a seat linked again after its removal that it was removed", () =>
       Effect.gen(function* () {
         const base = removedPeer();
@@ -345,6 +397,44 @@ describe("linkedCopyFor: linked personal assistant", () => {
           message: PERSONAL_SEAT_LEFT_MESSAGE,
         });
         expect(PERSONAL_SEAT_LEFT_MESSAGE).not.toBe(PERSONAL_SEAT_REMOVED_MESSAGE);
+      }),
+    );
+
+    it.effect("tells every own machine that it left the account's link, and no one else", () =>
+      Effect.gen(function* () {
+        const link = personalLinkIdForAccount(USER);
+        const project = leftCopy();
+        const settings = project.workspaceSettings!;
+        const left = {
+          ...project,
+          workspaceSettings: {
+            ...settings,
+            coordinatorBinding: {
+              ...settings.coordinatorBinding!,
+              formerLinks: settings.coordinatorBinding!.formerLinks!.map((entry) => ({
+                ...entry,
+                logicalProjectId: link,
+                members: entry.members.filter((member) => member.environmentId === SELF),
+              })),
+            },
+          },
+        } as Project;
+        expect((yield* askOld(left, ownCaller(), PEER_SEAT, link)).message).toBe(
+          PERSONAL_SEAT_LEFT_MESSAGE,
+        );
+        for (const refusal of [
+          yield* askOld(
+            left,
+            ownCaller({ grant: grant({ kind: "team", owner: "member" }) }),
+            PEER_SEAT,
+            link,
+          ),
+          yield* askOld(left, ownCaller({ grant: grant({ legacy: true }) }), PEER_SEAT, link),
+          yield* askOld(left, ownCaller({ grant: null }), PEER_SEAT, link),
+          yield* askOld(left, ownCaller({ cloudUserId: "user_someone_else" }), PEER_SEAT, link),
+          yield* askOld(left, ownCaller(), null, link),
+        ])
+          expect(refusal.message).not.toBe(PERSONAL_SEAT_LEFT_MESSAGE);
       }),
     );
 

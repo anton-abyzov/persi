@@ -25,6 +25,7 @@ import { ChromeTools } from "../../../browserExtension/chromeTools.ts";
 import { connectFake, setup } from "../../../browserExtension/fakeChrome.testkit.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as RemoteWorkers from "../../../fleet/RemoteWorkers.ts";
+import { GUEST_SECRET_REFUSAL } from "../../../fleet/guestAccess.ts";
 import * as WorkGrants from "../../../fleet/WorkGrants.ts";
 import { workerClientName } from "../../../fleet/workerGrantMint.ts";
 import { prepareGuide } from "../../../orchestration-v2/jarvisHandoff.ts";
@@ -99,6 +100,14 @@ const allowGrant = (extension: BrowserExtension.BrowserExtensionShape) => {
   return extension.answerPeer("grant", true);
 };
 
+/** B's limits for other machines: none kept, so A is the owner's, unless marked otherwise. */
+const whose = (owner?: "self" | "other") =>
+  Layer.succeed(WorkGrants.WorkGrants, {
+    ...WorkGrants.WorkGrants.defaultValue(),
+    enabled: true,
+    peekPolicy: () => Effect.succeed(owner === undefined ? undefined : ({ owner } as never)),
+  });
+
 function machineB(allowed = true) {
   const { extension, token } = setup();
   const chrome = connectFake(extension, token, "Work");
@@ -108,6 +117,7 @@ function machineB(allowed = true) {
     Layer.succeed(McpInvocationContext.McpInvocationContext, peerScope(workerClientName(ENV_A))),
     environment(ENV_B, "Studio B"),
     threads,
+    whose(),
   );
   const calls: Array<{ readonly tool: string; readonly arguments: Record<string, unknown> }> = [];
   const answer = (args: Record<string, unknown>) =>
@@ -961,7 +971,11 @@ describe("Chrome on another machine", () => {
 });
 
 describe("chrome_peer", () => {
-  const call = (scope: McpInvocationContext.McpInvocationScope, environmentId = "env-a") => {
+  const call = (
+    scope: McpInvocationContext.McpInvocationScope,
+    environmentId = "env-a",
+    grants = whose(),
+  ) => {
     const { extension, token } = setup();
     connectFake(extension, token, "Work");
     void allowGrant(extension);
@@ -975,11 +989,22 @@ describe("chrome_peer", () => {
           Layer.mergeAll(
             Layer.succeed(BrowserExtension.BrowserExtension, extension),
             Layer.succeed(McpInvocationContext.McpInvocationContext, scope),
+            grants,
           ),
         ),
       ),
     );
   };
+
+  it.effect("refuses a machine marked as someone else's, also one allowed before", () =>
+    Effect.gen(function* () {
+      const scope = peerScope(workerClientName(ENV_A));
+      expect(Exit.isSuccess(yield* call(scope, "env-a", whose("self")))).toBe(true);
+      const guest = yield* call(scope, "env-a", whose("other"));
+      expect(Exit.isFailure(guest)).toBe(true);
+      expect(JSON.stringify(guest)).toContain(GUEST_SECRET_REFUSAL);
+    }),
+  );
 
   it.effect("answers the worker grant of the machine the caller names", () =>
     Effect.gen(function* () {

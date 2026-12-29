@@ -15,6 +15,7 @@ import {
   LIMIT_FALLBACK_MESSAGE_PREFIX,
   PROVIDER_FALLBACK_MESSAGE_PREFIX,
 } from "./providerOpenFailure.ts";
+import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { PROVIDER_RETRY_MESSAGE_PREFIX } from "./unopenableFallback.ts";
 
 /**
@@ -97,6 +98,28 @@ export function queuedRunStartSelection(
   return message !== undefined && followsThreadSelection(message)
     ? projection.thread.modelSelection
     : run.modelSelection;
+}
+
+/**
+ * The newest selection saved for `picked`'s model once the queue has run: that
+ * of the last queued run on the model, since each saves its selection on the
+ * thread when it starts, or the thread's own, which may be on another model.
+ */
+export function savedSelectionAfterQueue(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages" | "runs">,
+  picked: ModelSelection | undefined,
+): ModelSelection {
+  const last = queuedRunsInDeliveryOrder(projection).findLast((run) => {
+    if (
+      run.modelSelection.instanceId !== picked?.instanceId ||
+      run.modelSelection.model !== picked.model
+    ) {
+      return false;
+    }
+    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    return message === undefined || !followsThreadSelection(message);
+  });
+  return last?.modelSelection ?? projection.thread.modelSelection;
 }
 
 /**

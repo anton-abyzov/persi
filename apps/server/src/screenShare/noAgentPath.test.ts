@@ -11,6 +11,7 @@ import {
   ScreenShareHostInbound,
   ScreenShareHostOutbound,
   ScreenShareSetupAck,
+  ScreenShareTakenBackBy,
   WS_METHODS,
 } from "@specweave-studio/contracts";
 import * as DateTime from "effect/DateTime";
@@ -26,8 +27,11 @@ import {
 /**
  * Screen sharing has no path an agent can take (1490 AC-16): no RPC method, so
  * nothing a scope could unlock, no MCP tool, and no HTTP route but the two
- * guarded sockets and the two setup routes (1519). Those read state and put a
- * notice up at the machine, for a person's approved device only. These fail the day someone adds one without deciding to.
+ * guarded sockets, the two setup routes (1519) and the two access routes (2101).
+ * The setup routes read state and put a notice up at the machine. The access
+ * routes show and narrow what a person there allowed, and never give. All four
+ * are for a person's approved device only. These fail the day someone adds one
+ * without deciding to.
  */
 const SCREEN_SHARE = /screen[-_ ]?shar/i;
 const serverSource = NodePath.resolve(import.meta.dirname, "..");
@@ -159,6 +163,9 @@ describe("screen sharing has no agent path", () => {
       "closed",
       "setup_request",
       "challenge",
+      // 2101, decided: these two show and narrow what a person allowed, and never give.
+      "access_request",
+      "take_back",
     ]);
     expect(tags(ScreenShareHostOutbound)).toEqual([
       "hello",
@@ -167,6 +174,9 @@ describe("screen sharing has no agent path", () => {
       "setup_ack",
       "system_hello",
       "system_proof",
+      // 2101: the host's answers to those two.
+      "access",
+      "taken_back",
     ]);
     // An ask carries a device and an id, and no word the app could act on.
     const ask = ScreenShareHostInbound.members[3] as { fields: Record<string, unknown> };
@@ -183,6 +193,29 @@ describe("screen sharing has no agent path", () => {
     expect(acked.length).toBeGreaterThan(100);
     expect(acked).not.toMatch(/status|enabled|grant/);
     expect(relay.match(/host\.status = /g)).toHaveLength(1);
+  });
+
+  it("the access messages can only show and narrow what a person allowed (2101)", () => {
+    const fieldsOf = (index: number) =>
+      (ScreenShareHostInbound.members[index] as { fields: Record<string, unknown> }).fields;
+    // A question carries an id. A take-back names one device and who took it back: no word in it
+    // says what the device may do, so none can give, widen or extend a grant.
+    expect(Object.keys(fieldsOf(5)).toSorted()).toEqual(["id", "t"]);
+    expect(Object.keys(fieldsOf(6)).toSorted()).toEqual(["by", "id", "t", "thumbprint"]);
+    expect(Object.keys(ScreenShareTakenBackBy.fields).toSorted()).toEqual(["label", "shortId"]);
+    // The relay sends each from one place, and the host's answer never writes the host's status.
+    const relay = NodeFS.readFileSync(
+      NodePath.join(serverSource, "screenShare", "ScreenShareRelay.ts"),
+      "utf8",
+    );
+    expect(relay.match(/t: "access_request"/g)).toHaveLength(1);
+    expect(relay.match(/t: "take_back"/g)).toHaveLength(1);
+    const answered = relay.slice(
+      relay.indexOf("private answered("),
+      relay.indexOf("hostStanding(): "),
+    );
+    expect(answered.length).toBeGreaterThan(100);
+    expect(answered).not.toMatch(/status|enabled|grant/);
   });
 
   it("only the two socket routes and the guard touch the relay", () => {

@@ -59,6 +59,25 @@ export const zh: Messages = {
   Review: "需检查",
   "Ready while away": "外出准备",
   "Remote unlock from {device} works until {date}": "从 {device} 远程解锁的有效期至 {date}",
+  "Restart before you leave if the system is waiting to restart.":
+    "如果系统正在等待重启，请在离开前重启。",
+  "Connect a display and keep it connected.": "连接显示器并保持连接。",
+  "Turn on Can sign in at the login screen for {device}.":
+    "为 {device} 开启“Can sign in at the login screen”。",
+  "Lock this computer and test unlocking from {device}.":
+    "锁定此计算机，然后尝试从 {device} 解锁。",
+  "Make Persi’s services start before anyone signs in.": "让 Persi 的服务在任何人登录之前启动。",
+  "Make the network connect before anyone signs in.": "让网络在任何人登录之前连接。",
+  "Keep this computer plugged in.": "让此计算机保持接通电源。",
+  "Turn off automatic suspend on AC power in your session.":
+    "在您的会话中关闭接通电源时的自动挂起。",
+  "Turn off automatic suspend on AC power at the login screen.":
+    "在登录屏幕关闭接通电源时的自动挂起。",
+  "Keep the lid open if this computer has one.": "如果是笔记本电脑，请保持机盖打开。",
+  "Plan for someone to type the disk passphrase after a restart.": "安排好重启后由谁输入磁盘密码。",
+  "On {machine}: {step}": "在 {machine} 上：{step}",
+  "On this computer: {step}": "在此计算机上：{step}",
+  "Version {version}": "版本 {version}",
   "On this Mac: {step}": "在此 Mac 上：{step}",
   "Since {date}": "自 {date} 起",
   "Last unlocked {date}": "上次解锁：{date}",

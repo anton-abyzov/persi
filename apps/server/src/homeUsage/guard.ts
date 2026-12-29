@@ -44,9 +44,11 @@ import { oldRuntimeVersionDirsSync } from "../cloud/runtimeVersionRetention.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
   inspectScratchFolder,
+  inspectScratchFolderForRemoval,
   machineScratchOfferDetail,
   readScratchOffers,
   removeOfferedScratch,
+  scratchOwnFilesNow,
   type ScratchOffersRead,
   writeScratchOffers,
 } from "./scratchOffers.ts";
@@ -302,6 +304,10 @@ export const makeHomeUsageGuard = <E>(input: {
           // An empty root has nothing to decide: evaluated, with no offers.
           if (children.length === 0) continue;
           const report: ScratchPassReport = { evaluated: false, offers: [] };
+          // Only a primary root outside any machine folder loses whole
+          // folders. Every other root's are offered, the primary one too
+          // when it really sits in a machine folder (`<home>/m5/scratch`).
+          const removesFolders = root.primary && scratchRootMachine(root) === null;
           const removed = yield* runScratchRetention({
             scratchRoots: root.spellings,
             children,
@@ -316,15 +322,15 @@ export const makeHomeUsageGuard = <E>(input: {
             remove: removeFolder,
             lease: leaseScratch(root.spellings),
             realPath: (folder) => fs.realPath(folder).pipe(Effect.orElseSucceed(() => null)),
-            inspect: (folder) => inspectScratchFolder(git, folder),
+            // Where folders go, any file of the folder's own keeps it; elsewhere
+            // every old folder is offered anyway.
+            inspect: (folder) =>
+              removesFolders
+                ? inspectScratchFolderForRemoval(git, folder)
+                : inspectScratchFolder(git, folder),
             keepReason: keepReason(root),
-            // Only a primary root outside any machine folder loses whole
-            // folders. Every other root's are offered, the primary one too
-            // when it really sits in a machine folder (`<home>/m5/scratch`).
-            offerOnly:
-              root.primary && scratchRootMachine(root) === null
-                ? null
-                : machineScratchOfferDetail(scratchRootMachine(root)),
+            offerOnly: removesFolders ? null : machineScratchOfferDetail(scratchRootMachine(root)),
+            ...(removesFolders ? { ownFilesNow: scratchOwnFilesNow } : {}),
             report,
           });
           evaluated &&= report.evaluated;

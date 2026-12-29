@@ -29,6 +29,7 @@ import { guidedAddDe } from "./guidedAdd/de";
 import { newYearDe } from "./newYear/de";
 import { starNoticeDe } from "./starNotice/de";
 import { allowedDevicesDe } from "./allowedDevices/de";
+import { screenAccessDe } from "./screenAccess/de";
 import { phoneInstallsDe } from "./phoneInstalls/de";
 import { featureLoadDe } from "./featureLoad/de";
 import { connectAdminFiltersDe } from "./connectAdminFilters/de";
@@ -58,6 +59,7 @@ export const de: PhraseCatalog = {
   ...newYearDe,
   ...starNoticeDe,
   ...allowedDevicesDe,
+  ...screenAccessDe,
   ...phoneInstallsDe,
   ...featureLoadDe,
   ...connectAdminFiltersDe,
@@ -493,8 +495,8 @@ export const de: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "Erstellt die Worktrees dieses Projekts vom neuesten passenden Branch auf origin statt vom lokalen Branch.",
   "Current version of the application.": "Aktuelle Version der Anwendung.",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
-    "Ordner im Arbeitsordner löschen, in denen sich so viele Tage nichts geändert hat, standardmäßig 14. Ordner, die ein Thread, Projekt, eine Agentensitzung, ein Terminal oder ein laufender Prozess nutzt, bleiben immer erhalten. Ein Ordner mit Medien, großen Dateien oder ungesicherter Git-Arbeit wird nie automatisch gelöscht. Er erscheint unter „Speicherplatz freigeben“, und du entscheidest. Alte Ordner im eigenen Arbeitsordner eines Rechners werden ebenfalls nie automatisch gelöscht: Sie erscheinen dort auch. Gelöschte Ordner werden nirgendwohin kopiert.",
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Only a folder that holds nothing but dependency installs, or a clean, pushed Git clone with its installs and build output, is deleted. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder with files of its own, such as scripts, notes, media or unsaved Git work, is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    "Ordner im Arbeitsordner löschen, in denen sich so viele Tage nichts geändert hat, standardmäßig 14. Gelöscht wird nur ein Ordner, der nichts als installierte Abhängigkeiten enthält, oder ein sauberer, gepushter Git-Klon mit seinen Installationen und Build-Ausgaben. Ordner, die ein Thread, Projekt, eine Agentensitzung, ein Terminal oder ein laufender Prozess nutzt, bleiben immer erhalten. Ein Ordner mit eigenen Dateien, etwa Skripten, Notizen, Medien oder ungesicherter Git-Arbeit, wird nie automatisch gelöscht. Er erscheint unter „Speicherplatz freigeben“, und du entscheidest. Alte Ordner im eigenen Arbeitsordner eines Rechners werden ebenfalls nie automatisch gelöscht: Sie erscheinen dort auch. Gelöschte Ordner werden nirgendwohin kopiert.",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "Inaktive rotierte Logdateien nach so vielen Tagen löschen. Aktuelle Logs bleiben erhalten.",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":

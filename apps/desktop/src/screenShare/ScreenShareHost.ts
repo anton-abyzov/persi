@@ -18,6 +18,7 @@ import {
   SCREEN_SHARE_ASK_ID_PATTERN,
   SCREEN_SHARE_CLOSE_REFUSED,
   SCREEN_SHARE_HOST_PROOF_RENEW_MS,
+  SCREEN_SHARE_THUMBPRINT_PATTERN,
   type ScreenShareEndReason,
   type ScreenShareHostLink,
   type ScreenShareHostOutbound,
@@ -26,6 +27,8 @@ import {
   type ScreenShareSetupAck,
   type ScreenShareViewerDevice,
 } from "@specweave-studio/contracts";
+
+import type { ScreenShareHostAccess } from "./screenShareTakeBack.logic.ts";
 
 import { parseViewerMachine } from "./screenShareViewerName.logic.ts";
 
@@ -53,7 +56,13 @@ export interface ScreenShareHostDeps {
   readonly after: (ms: number, run: () => void) => () => void;
   readonly sessions: {
     readonly status: () => ScreenShareHostStatus;
-    readonly opened: (sid: string, environmentId: string, device: ScreenShareViewerDevice) => void;
+    readonly opened: (
+      sid: string,
+      environmentId: string,
+      device: ScreenShareViewerDevice,
+      /** 2101: how long the device's session on this machine still lasts, when the server said. */
+      sessionLeftMs?: number,
+    ) => void;
     readonly received: (sid: string, payload: Uint8Array) => void;
     readonly closed: (sid: string, reason?: ScreenShareEndReason) => void;
     readonly disconnected: () => void;
@@ -72,6 +81,11 @@ export interface ScreenShareHostDeps {
     device: ScreenShareViewerDevice,
     id: string,
   ) => ScreenShareSetupAck | undefined;
+  /**
+   * 2101: the devices let in without asking, and taking one's access back for another device of the
+   * owner. With this given, the status says that both are answered.
+   */
+  readonly access?: ScreenShareHostAccess;
   /** 2081: the server took this link, each time, after the status went out. */
   readonly onAttached?: () => void;
 }
@@ -225,6 +239,7 @@ export class ScreenShareHost {
         ...(readiness === undefined ? {} : { readiness }),
         ...(this.deps.onSetupRequest === undefined ? {} : { answersAsks: true }),
         arbitrates: true,
+        ...(this.deps.access === undefined ? {} : { takesBack: true }),
       },
     });
   }
@@ -234,6 +249,33 @@ export class ScreenShareHost {
     if (!this.attached || this.socket === null) return false;
     this.tell({ t: "setup_ack", id, state });
     return true;
+  }
+
+  /** 2101. A take-back that does not read, or fails, is answered as not saved: never as done. */
+  private askedAboutAccess(message: Record<string, unknown>): void {
+    const { access } = this.deps;
+    const { id, thumbprint } = message;
+    if (access === undefined || typeof id !== "string") return;
+    if (message.t === "access_request")
+      return this.tell({ t: "access", id, devices: access.list() });
+    const by = (message.by ?? {}) as Record<string, unknown>;
+    let saved = false;
+    if (
+      typeof thumbprint === "string" &&
+      SCREEN_SHARE_THUMBPRINT_PATTERN.test(thumbprint) &&
+      typeof by.label === "string" &&
+      typeof by.shortId === "string"
+    ) {
+      try {
+        saved = access.takeBack(thumbprint, {
+          label: by.label.slice(0, 512),
+          shortId: by.shortId.slice(0, 32),
+        });
+      } catch {
+        // Not saved: the server goes on refusing the device and asks again.
+      }
+    }
+    this.tell({ t: "taken_back", id, saved });
   }
 
   private tell(message: ScreenShareHostOutbound): void {
@@ -349,10 +391,19 @@ export class ScreenShareHost {
       if (named !== null && state !== undefined) this.ackSetup(named, state);
       return;
     }
+    if (message.t === "access_request" || message.t === "take_back")
+      return this.askedAboutAccess(message);
     if (typeof message.sid !== "string" || !isScreenShareSessionId(message.sid)) return;
     if (message.t === "closed") return sessions.closed(message.sid, endReasonOf(message.reason));
     if (message.t !== "open" || typeof message.environmentId !== "string") return;
     const device = deviceOf(message.device);
-    if (device !== null) sessions.opened(message.sid, message.environmentId, device);
+    if (device === null) return;
+    const left = message.sessionLeftMs;
+    sessions.opened(
+      message.sid,
+      message.environmentId,
+      device,
+      typeof left === "number" && Number.isFinite(left) && left >= 0 ? left : undefined,
+    );
   }
 }

@@ -71,6 +71,29 @@ export const ru: Messages = {
   "Ready while away": "Готовность к отъезду",
   "Remote unlock from {device} works until {date}":
     "Удалённая разблокировка с устройства {device} доступна до {date}",
+  "Restart before you leave if the system is waiting to restart.":
+    "Перезагрузите перед отъездом, если система ждёт перезагрузки.",
+  "Connect a display and keep it connected.": "Подключите дисплей и не отключайте его.",
+  "Turn on Can sign in at the login screen for {device}.":
+    "Включите «Can sign in at the login screen» для устройства {device}.",
+  "Lock this computer and test unlocking from {device}.":
+    "Заблокируйте этот компьютер и проверьте разблокировку с устройства {device}.",
+  "Make Persi’s services start before anyone signs in.":
+    "Настройте запуск служб Persi до входа в систему.",
+  "Make the network connect before anyone signs in.":
+    "Настройте подключение к сети до входа в систему.",
+  "Keep this computer plugged in.": "Не отключайте этот компьютер от электросети.",
+  "Turn off automatic suspend on AC power in your session.":
+    "Отключите автоматический ждущий режим при питании от сети в своём сеансе.",
+  "Turn off automatic suspend on AC power at the login screen.":
+    "Отключите автоматический ждущий режим при питании от сети на экране входа.",
+  "Keep the lid open if this computer has one.":
+    "Если у этого компьютера есть крышка, оставьте её открытой.",
+  "Plan for someone to type the disk passphrase after a restart.":
+    "Предусмотрите, кто введёт пароль диска после перезагрузки.",
+  "On {machine}: {step}": "На {machine}: {step}",
+  "On this computer: {step}": "На этом компьютере: {step}",
+  "Version {version}": "Версия {version}",
   "On this Mac: {step}": "На этом Mac: {step}",
   "Since {date}": "С {date}",
   "Last unlocked {date}": "Последняя разблокировка: {date}",

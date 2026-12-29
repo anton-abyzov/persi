@@ -29,6 +29,7 @@ import { guidedAddPt } from "./guidedAdd/pt";
 import { newYearPt } from "./newYear/pt";
 import { starNoticePt } from "./starNotice/pt";
 import { allowedDevicesPt } from "./allowedDevices/pt";
+import { screenAccessPt } from "./screenAccess/pt";
 import { phoneInstallsPt } from "./phoneInstalls/pt";
 import { featureLoadPt } from "./featureLoad/pt";
 import { connectAdminFiltersPt } from "./connectAdminFilters/pt";
@@ -58,6 +59,7 @@ export const pt: PhraseCatalog = {
   ...newYearPt,
   ...starNoticePt,
   ...allowedDevicesPt,
+  ...screenAccessPt,
   ...phoneInstallsPt,
   ...featureLoadPt,
   ...connectAdminFiltersPt,
@@ -490,8 +492,8 @@ export const pt: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "Cria as worktrees deste projeto a partir da branch correspondente mais recente no origin, em vez da branch local.",
   "Current version of the application.": "Versão atual do aplicativo.",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
-    'Excluir as pastas da pasta temporária que não mudaram por esta quantidade de dias, 14 por padrão. Pastas usadas por uma thread, projeto, sessão de agente, terminal ou processo em execução são sempre mantidas. Uma pasta com mídia, arquivos grandes ou trabalho do Git não salvo nunca é excluída automaticamente. Ela aparece em "Liberar espaço" para você decidir. As pastas antigas na pasta temporária da própria máquina também nunca são excluídas automaticamente: elas também aparecem ali. As pastas excluídas não são copiadas para lugar nenhum.',
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Only a folder that holds nothing but dependency installs, or a clean, pushed Git clone with its installs and build output, is deleted. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder with files of its own, such as scripts, notes, media or unsaved Git work, is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    'Excluir as pastas da pasta temporária que não mudaram por esta quantidade de dias, 14 por padrão. Só é excluída uma pasta que contém apenas dependências instaladas, ou um clone do Git limpo e enviado com suas instalações e saída de build. Pastas usadas por uma thread, projeto, sessão de agente, terminal ou processo em execução são sempre mantidas. Uma pasta com arquivos próprios, como scripts, notas, mídia ou trabalho do Git não salvo, nunca é excluída automaticamente. Ela aparece em "Liberar espaço" para você decidir. As pastas antigas na pasta temporária da própria máquina também nunca são excluídas automaticamente: elas também aparecem ali. As pastas excluídas não são copiadas para lugar nenhum.',
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "Excluir arquivos de log rotacionados inativos após esta quantidade de dias. Os logs atuais são mantidos.",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":

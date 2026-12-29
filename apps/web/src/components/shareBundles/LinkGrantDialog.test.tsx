@@ -2,7 +2,7 @@
 import { act, createContext, useContext, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@specweave-studio/contracts";
+import { EnvironmentId, SHARE_ACTIVE_LINK_MESSAGE } from "@specweave-studio/contracts";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { setConnectAccountState } from "../../cloud/connectAccountState";
 const access = vi.hoisted(() => ({
@@ -395,6 +395,10 @@ it.each(["off", "offline"])(
 );
 it.each([
   [{ code: "not_found" }, "no longer exists"],
+  [
+    { code: "invalid", message: SHARE_ACTIVE_LINK_MESSAGE },
+    "This bundle already has an active link. Revoke it in Sharing before creating another.",
+  ],
   [new Error("Socket is not connected"), "Check Sharing before trying again"],
 ])("explains grant failure %s", async (error, text) => {
   run.mockRejectedValueOnce(error);
@@ -402,6 +406,9 @@ it.each([
   await click("Private link");
   await click("Create link");
   expect(host.textContent).toContain(text);
+  // A link made elsewhere has to show up in the list, or nobody can revoke it.
+  if ("message" in error && error.message === SHARE_ACTIVE_LINK_MESSAGE)
+    expect(props.onCreated).toHaveBeenCalledOnce();
 });
 
 import { ReceiveLinkDialog } from "./ReceiveLinkDialog";

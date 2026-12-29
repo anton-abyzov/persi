@@ -199,9 +199,9 @@
   },
   "update-timing.yml": {
     "purpose": "Times a real update for the Windows installer, the x64 AppImage and the arm64 .deb; a manual run can also time a .deb install with xz and zstd",
-    "runs": "after each Release Windows and Linux run, manual",
+    "runs": "started by each Release Windows and Linux run after its attach, manual",
     "verdict": "keep",
-    "reason": "The only update timing for these packages (increment 2102); nothing waits for it and it reads the release run's artifacts instead of building."
+    "reason": "The only update timing for these packages (increment 2102); nothing waits for it and it reads the published release instead of building."
   },
   "usage-rules-age.yml": {
     "purpose": "Opens an issue when a usage-window note is over 90 days old",

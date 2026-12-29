@@ -252,4 +252,11 @@ export const shareBundlesRu = {
   "Undo the last change": "Отменить последнее изменение",
   "Turning Web links on also resumes paused links on this machine.":
     "При включении веб-ссылок снова заработают и приостановленные ссылки на этом компьютере.",
+  "This bundle already has an active link. Revoke it in Sharing before creating another.":
+    "У этого пакета уже есть действующая ссылка. Отзовите её в разделе «Обмен файлами», прежде чем создавать новую.",
+  "The download took too long. Try again later.":
+    "Загрузка заняла слишком много времени. Повторите попытку позже.",
+  "Received from {host}": "Получено с {host}",
+  "Another link to this bundle stays active. Revoke it too to stop all access.":
+    "Другая ссылка на этот пакет продолжит работать. Отзовите и её, чтобы полностью закрыть доступ.",
 };

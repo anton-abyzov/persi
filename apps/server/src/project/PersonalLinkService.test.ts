@@ -272,15 +272,60 @@ describe("PersonalLinkService", () => {
         assert.isFalse(keys.includes("workspaceRoot"));
         assert.isFalse(keys.includes("fingerprint"));
         assert.isFalse(keys.includes("threads"));
-        // The clash review gets names and hashes of syncable files, never content.
-        assert.deepStrictEqual(
-          result.memoryFiles?.map((file) => file.name),
-          ["MEMORY.md", "user_prefs.md"],
-        );
+        // Exactly these fields (AC-04): a new one is a decision, not an accident.
+        assert.deepStrictEqual(keys.toSorted(), [
+          "assistantName",
+          "icon",
+          "logicalProjectId",
+          "machineLabel",
+          "members",
+          "memoryDigest",
+          "memoryFileCount",
+          "memoryFileNames",
+          "projectId",
+          "protocolVersion",
+          "routineOwner",
+          "self",
+          "settingsRevision",
+        ]);
         assert.isFalse(JSON.stringify(result).includes("Prefers short replies"));
         assert.strictEqual(result.self?.projectId, projM5);
         assert.strictEqual(result.settingsRevision, 1);
         assert.match(result.memoryDigest ?? "", /^[0-9a-f]{64}$/);
+      }),
+  );
+
+  it.effect(
+    "preview of a linked seat never tells who else is on the link or who runs routines",
+    () =>
+      Effect.gen(function* () {
+        const project = makeProject({ id: projM5 });
+        const seat = (environmentId: string, projectId: ProjectId) => ({
+          environmentId: EnvironmentId.make(environmentId),
+          projectId,
+          coordinatorThreadId: ThreadId.make(`project-coordinator:${projectId}`),
+        });
+        const { layer } = makeHarness([
+          {
+            ...project,
+            workspaceSettings: {
+              ...project.workspaceSettings!,
+              logicalProject: {
+                id: "logical:secret-link",
+                title: "Persi",
+                coordinatorId: ThreadId.make("project-coordinator:any"),
+                members: [seat("env-m5", projM5), seat("env-other", ProjectId.make("proj-other"))],
+              },
+              coordinatorBinding: { epoch: 0, state: "active" as const, routineOwner: false },
+            },
+          },
+        ]);
+        const result = yield* previewOf(layer, projM5);
+        assert.isNull(result.logicalProjectId);
+        assert.deepStrictEqual(result.members, []);
+        assert.isTrue(result.routineOwner);
+        assert.notInclude(JSON.stringify(result), "env-other");
+        assert.notInclude(JSON.stringify(result), "logical:secret-link");
       }),
   );
 
@@ -802,6 +847,12 @@ describe("PersonalLinkService", () => {
       assert.isTrue(result.unlinked);
       const binding = store.get(projM5)!.workspaceSettings?.coordinatorBinding;
       assert.strictEqual(binding?.formerLinks?.[0]?.logicalProjectId, "logical:percy-pair");
+      // The removal is remembered here too, as with three machines (AC-07).
+      assert.deepStrictEqual(
+        binding?.removedMembers?.map((entry) => [entry.environmentId, entry.projectId]),
+        [[envM4, projM4]],
+      );
+      assert.isString(binding?.removedMembers?.[0]?.removedAt);
     }),
   );
 

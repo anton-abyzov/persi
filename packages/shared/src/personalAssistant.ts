@@ -89,7 +89,59 @@ const MEMORY_SECRET_PATTERNS: ReadonlyArray<RegExp> = [
   /[?&](?:token|access_token|id_token|refresh_token|auth_token|code|key|api_key|secret|sig|signature)=[A-Za-z0-9._~%-]{16,}/i,
 ];
 
+/** A Telegram bot token: the bot's number and a 35-character key. */
+const TELEGRAM_BOT_TOKEN = /\b\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/;
+
+/** The names a secret is written under, as words, snake, kebab or camel case. */
+const SECRET_NAME =
+  "(?:token|secret|pass(?:word|wd|phrase)|(?:api|private|access|secret|signing|encryption)[ _-]?key)";
+/** Quoted keys and values anywhere (JSON), so a bare "token" or "secret" counts too. */
+const QUOTED_SECRET_FIELD = new RegExp(
+  `["'][A-Za-z0-9_ -]{0,40}?${SECRET_NAME}["'][ \\t]*[:=][ \\t]*["']([^\\s"']{12,512})["']`,
+  "gi",
+);
+/** A line, list item or table row that gives a secret's name and then its value. */
+const SECRET_LINE = new RegExp(
+  `^[ \\t]*(?:[-*+>][ \\t]+|\\|[ \\t]*)?[*_\`]{0,3}[A-Za-z0-9_ -]{0,40}?${SECRET_NAME}[*_\`]{0,3}[ \\t]*[:=|][*_]{0,2}[ \\t]*["'\`]?([^\\s"'\`|]{12,512})`,
+  "gim",
+);
+/** The password in a URL such as `postgres://user:password@host`. */
+const URL_PASSWORD =
+  /\b[a-z][a-z0-9+.-]{1,20}:\/\/[A-Za-z0-9._%+~-]{0,64}:([^\s@/?#]{6,256})@[^\s/]/gi;
+
+/** A link, a path, a date or a template in a secret's place is not the secret. */
+const NOT_A_VALUE = /^(?:[a-z][a-z0-9+.-]*:\/\/|[~.]?\/|\d{4}-\d{2}-\d{2}|[<{$%*[(])/i;
+
+/**
+ * Whether a value under a secret's name looks random: letters with digits, or letters alone
+ * that change case as no word does. Words such as "placeholder" stay shared.
+ */
+const looksRandom = (value: string): boolean => {
+  if (NOT_A_VALUE.test(value)) return false;
+  if (/\d/.test(value)) return /[A-Za-z]/.test(value);
+  return (
+    value.length >= 20 &&
+    /^[A-Za-z._~-]+$/.test(value) &&
+    (value.match(/[a-z][A-Z]/g) ?? []).length >= 4
+  );
+};
+
+const anyValue = (pattern: RegExp, content: string, secret: (value: string) => boolean) => {
+  for (const match of content.matchAll(pattern)) if (secret(match[1]!)) return true;
+  return false;
+};
+
 /** Returns true when memory file content matches a known secret pattern. */
 export function containsMemorySecret(content: string): boolean {
-  return MEMORY_SECRET_PATTERNS.some((pattern) => pattern.test(content));
+  return (
+    MEMORY_SECRET_PATTERNS.some((pattern) => pattern.test(content)) ||
+    TELEGRAM_BOT_TOKEN.test(content) ||
+    anyValue(QUOTED_SECRET_FIELD, content, looksRandom) ||
+    anyValue(SECRET_LINE, content, looksRandom) ||
+    anyValue(
+      URL_PASSWORD,
+      content,
+      (value) => !NOT_A_VALUE.test(value) && !/^(?:password|passwd|x{3,}|\.{3,})$/i.test(value),
+    )
+  );
 }

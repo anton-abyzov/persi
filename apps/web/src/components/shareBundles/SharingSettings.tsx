@@ -479,6 +479,21 @@ export function BundleList({ environmentId }: { environmentId: EnvironmentId }) 
                 <bdi>{titles.get(revoke.bundleId)}</bdi> · {channel(revoke)}
               </p>
               <p>{tx("Expires {date}", { date: stamp.format(revoke.expiresAt) })}</p>
+              {revoke.channel.endsWith("-link") &&
+                byBundle
+                  .get(revoke.bundleId)
+                  ?.some(
+                    (g) =>
+                      g.grantId !== revoke.grantId &&
+                      g.channel.endsWith("-link") &&
+                      grantState(g, now) === "active",
+                  ) && (
+                  <p>
+                    {tx(
+                      "Another link to this bundle stays active. Revoke it too to stop all access.",
+                    )}
+                  </p>
+                )}
               {revokeFailed && <p role="alert">{tx("Could not revoke access.")}</p>}
             </DialogPanel>
             <DialogFooter>

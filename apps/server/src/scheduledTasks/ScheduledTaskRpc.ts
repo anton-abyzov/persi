@@ -2,10 +2,12 @@ import {
   AuthOrchestrationOperateScope,
   type AuthEnvironmentScope,
   type CardAnswerProvenance,
+  type ScheduledTask,
   type ScheduledTaskDeleteInput,
   type ScheduledTaskGetWebhookDeliveryInput,
   type ScheduledTaskListResult,
   type ScheduledTaskListWebhookDeliveriesInput,
+  type ScheduledTaskMutationResult,
   type ScheduledTaskRotateWebhookTokenInput,
   type ScheduledTaskRunNowInput,
   type ScheduledTaskSetEnabledInput,
@@ -33,26 +35,40 @@ const annotated = <A, E, R>(id: string, effect: Effect.Effect<A, E, R>) =>
  *
  * `session` is who this connection is (1550 AC-10): a save and a run carry it,
  * so code cannot raise a routine's existing thread to Full access.
+ *
+ * `mayReceiveSecrets` is false for a machine marked as someone else's: a webhook URL
+ * holds its token and outlives that machine's access, so it is left out (1296).
  */
 export const layerRpcHandlers = (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   session: Effect.Effect<CardAnswerProvenance>,
+  mayReceiveSecrets: Effect.Effect<boolean>,
 ) => {
-  const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
-    scopes.includes(AuthOrchestrationOperateScope)
-      ? result
-      : { tasks: result.tasks.map(({ webhook: _webhook, ...task }) => task) };
+  const withoutWebhookUrl = ({ webhook: _webhook, ...task }: ScheduledTask): ScheduledTask => task;
+  const withVisibleWebhookUrls = (result: ScheduledTaskListResult) =>
+    Effect.map(mayReceiveSecrets, (allowed): ScheduledTaskListResult =>
+      allowed && scopes.includes(AuthOrchestrationOperateScope)
+        ? result
+        : { tasks: result.tasks.map(withoutWebhookUrl) },
+    );
+  const withVisibleWebhookUrl = (result: ScheduledTaskMutationResult) =>
+    Effect.map(mayReceiveSecrets, (allowed): ScheduledTaskMutationResult =>
+      allowed ? result : { ...result, task: withoutWebhookUrl(result.task) },
+    );
   const service = Effect.service(ScheduledTaskService);
   return Layer.mergeAll(
     ScheduledTaskRpcGroup.toLayerHandler(
       WS_METHODS.scheduledTasksList,
-      Effect.map(service, (tasks) => () => tasks.list().pipe(Effect.map(withVisibleWebhookUrls))),
+      Effect.map(
+        service,
+        (tasks) => () => tasks.list().pipe(Effect.flatMap(withVisibleWebhookUrls)),
+      ),
     ),
     ScheduledTaskRpcGroup.toLayerHandler(
       WS_METHODS.scheduledTasksSubscribe,
       Effect.map(
         service,
-        (tasks) => () => tasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
+        (tasks) => () => tasks.subscribeList().pipe(Stream.mapEffect(withVisibleWebhookUrls)),
       ),
     ),
     ScheduledTaskRpcGroup.toLayerHandler(
@@ -60,7 +76,9 @@ export const layerRpcHandlers = (
       Effect.map(
         service,
         (tasks) => (input: ScheduledTaskUpsertInput) =>
-          Effect.flatMap(session, (savedBy) => tasks.upsert(input, { savedBy })),
+          Effect.flatMap(session, (savedBy) => tasks.upsert(input, { savedBy })).pipe(
+            Effect.flatMap(withVisibleWebhookUrl),
+          ),
       ),
     ),
     ScheduledTaskRpcGroup.toLayerHandler(
@@ -68,7 +86,7 @@ export const layerRpcHandlers = (
       Effect.map(
         service,
         (tasks) => (input: ScheduledTaskSetEnabledInput) =>
-          annotated(input.id, tasks.setEnabled(input)),
+          annotated(input.id, tasks.setEnabled(input)).pipe(Effect.flatMap(withVisibleWebhookUrl)),
       ),
     ),
     ScheduledTaskRpcGroup.toLayerHandler(
@@ -86,7 +104,7 @@ export const layerRpcHandlers = (
           annotated(
             input.id,
             Effect.flatMap(session, (ranBy) => tasks.runNow(input, { ranBy })),
-          ),
+          ).pipe(Effect.flatMap(withVisibleWebhookUrl)),
       ),
     ),
     ScheduledTaskRpcGroup.toLayerHandler(
@@ -94,7 +112,9 @@ export const layerRpcHandlers = (
       Effect.map(
         service,
         (tasks) => (input: ScheduledTaskRotateWebhookTokenInput) =>
-          annotated(input.id, tasks.rotateWebhookToken(input)),
+          annotated(input.id, tasks.rotateWebhookToken(input)).pipe(
+            Effect.flatMap(withVisibleWebhookUrl),
+          ),
       ),
     ),
     ScheduledTaskRpcGroup.toLayerHandler(

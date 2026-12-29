@@ -18,6 +18,10 @@ export const MAX_SECRET_FILE_BYTES = 1024 * 1024;
 export const MAX_SECRET_TOTAL_BYTES = 16 * 1024 * 1024;
 export const MAX_SECRET_FILES = 500;
 export const SECRETS_SENT_FILE = "secrets-sent.ndjson";
+/** The source's refusal of a secret file whose approval does not stand (any more). */
+export const SECRET_NOT_APPROVED = "not_approved";
+/** The source's refusal of a secrets list that a later request overtook. */
+export const SECRETS_CHANGED = "secrets_changed";
 
 export interface SecretFile {
   readonly path: string;

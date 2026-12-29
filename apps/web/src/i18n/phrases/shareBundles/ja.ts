@@ -257,4 +257,11 @@ export const shareBundlesJa = {
   "Undo the last change": "直前の変更を取り消す",
   "Turning Web links on also resumes paused links on this machine.":
     "ウェブリンクをオンにすると、このマシンの一時停止中のリンクも再開されます。",
+  "This bundle already has an active link. Revoke it in Sharing before creating another.":
+    "このバンドルには有効なリンクがすでにあります。別のリンクを作成する前に「共有」で取り消してください。",
+  "The download took too long. Try again later.":
+    "ダウンロードに時間がかかりすぎました。時間をおいてからもう一度お試しください。",
+  "Received from {host}": "{host} から受信",
+  "Another link to this bundle stays active. Revoke it too to stop all access.":
+    "このバンドルへの別のリンクは有効なままです。すべてのアクセスを止めるには、そのリンクも取り消してください。",
 };

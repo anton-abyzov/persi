@@ -15,6 +15,7 @@ import { useTx, useT, useLocale } from "../../i18n";
 import { useServerConfigs } from "../../state/entities";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { MachineScreenAccess } from "./MachineScreenAccess";
 import { askMachineToSetUp } from "./screenShareBrowser";
 import {
   askSetupWords,
@@ -168,6 +169,14 @@ export function MachineScreenReadiness({
           readAt={readAt}
           asking={asking}
           onAsk={ask}
+        />
+      ) : null}
+      {/* 2101: also while that machine's app is closed: its server refuses the device then. */}
+      {connected && answer !== undefined && typeof answer !== "string" ? (
+        <MachineScreenAccess
+          key={`access:${environmentId}`}
+          environmentId={environmentId}
+          machine={name}
         />
       ) : null}
       {answer !== "refused" && (

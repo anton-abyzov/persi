@@ -36,6 +36,12 @@ import {
   SCREEN_SHARE_ASK_SETUP_EVERY_MS,
   SCREEN_SHARE_WIRE,
   SCREEN_SHARE_WORD_MAX,
+  SCREEN_SHARE_ACCESS_MAX,
+  SCREEN_SHARE_ACCESS_WAIT_MS,
+  SCREEN_SHARE_TAKE_BACKS_MAX,
+  ScreenShareAccessDevice,
+  type ScreenShareHostSilence,
+  type ScreenShareTakeBackResult,
   type ScreenShareAskSetupResult,
   type ScreenShareAskState,
   type ScreenShareEndReason,
@@ -50,6 +56,9 @@ import {
 } from "@specweave-studio/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - a synchronous random id; the relay is a plain class.
 import * as NodeCrypto from "node:crypto";
+import * as Schema from "effect/Schema";
+
+import { ScreenShareTakeBacks, type ScreenShareTakeBack } from "./ScreenShareTakeBacks.ts";
 
 /** The hello, the challenge and the proof must all have gone by inside this. */
 export const RELAY_HANDSHAKE_MS = SCREEN_SHARE_HANDSHAKE_MS + SCREEN_SHARE_RELAY_SLACK_MS;
@@ -187,7 +196,32 @@ interface Host<Standing> {
   status: ScreenShareHostStatus | null;
 }
 
+/** How long the relay leaves a host alone that could not save a take-back, before it asks again. */
+export const TAKE_BACK_RETRY_MS = 30_000;
+/** The most questions about access that may wait on a host at once: every take-back, and room for people's own. */
+const ACCESS_WAITS_MAX = SCREEN_SHARE_TAKE_BACKS_MAX + 32;
+
+const readAccessDevice = Schema.decodeUnknownOption(ScreenShareAccessDevice);
+
+/** The host's list, or null when any part of it does not read: a list with gaps is not shown. */
+const accessListOf = (value: unknown): ReadonlyArray<ScreenShareAccessDevice> | null => {
+  if (!Array.isArray(value) || value.length > SCREEN_SHARE_ACCESS_MAX) return null;
+  const devices = value.flatMap((item) => {
+    const device = readAccessDevice(item);
+    return device._tag === "Some" ? [device.value] : [];
+  });
+  return devices.length === value.length ? devices : null;
+};
+
+/** How a question to the host ended: its answer, or why there is none. */
+type AccessEnd =
+  | { readonly devices: unknown }
+  | { readonly saved: boolean }
+  | ScreenShareHostSilence;
+
 export interface ScreenShareRelayOptions {
+  /** 2101: the devices refused here until the host confirmed that their grants are gone. */
+  readonly takeBacks?: ScreenShareTakeBacks;
   readonly newSessionId?: () => string;
   readonly maxBufferBytes?: number;
   /** Runs `run` once after `ms`; the result cancels it. */
@@ -217,7 +251,20 @@ export class ScreenShareRelay<Standing = unknown> {
     { readonly device: ScreenShareViewerDevice; readonly at: number }
   >();
 
+  private readonly takeBacks: ScreenShareTakeBacks;
+  /** 2101: questions the attached host has not answered, by id. They end with its link. */
+  private readonly accessWaits = new Map<string, (end: AccessEnd) => void>();
+  /**
+   * 2101: the last take-back the attached host was told of, by device. An answer after the wait
+   * still counts; one to an earlier question about that device does not.
+   */
+  private readonly told = new Map<string, string>();
+  /** 2101: devices the attached host is asked about again after a while. One timer each. */
+  private readonly retries = new Map<string, () => void>();
+
   constructor(options: ScreenShareRelayOptions = {}) {
+    this.takeBacks =
+      options.takeBacks ?? new ScreenShareTakeBacks({ read: () => null, write: () => {} });
     this.newSessionId = options.newSessionId ?? (() => NodeCrypto.randomUUID());
     this.maxBufferBytes = options.maxBufferBytes ?? SCREEN_SHARE_MAX_BUFFER_BYTES;
     this.after =
@@ -410,6 +457,11 @@ export class ScreenShareRelay<Standing = unknown> {
 
   /** The app went: nobody waits on it any longer. What it queued it still has, so that is kept. */
   private hostGone(): void {
+    // The next link is told again of every take-back that was not confirmed on this one.
+    this.told.clear();
+    for (const cancel of this.retries.values()) cancel();
+    this.retries.clear();
+    for (const settle of this.accessWaits.values()) settle("not_running");
     for (const [thumbprint, ask] of this.sent) {
       if (ask.state === "sent" && ask.settle === null) this.sent.delete(thumbprint);
       ask.settle?.("gone");
@@ -427,6 +479,117 @@ export class ScreenShareRelay<Standing = unknown> {
       this.held.delete(thumbprint);
       if (!this.asks.has(thumbprint)) void this.send(host, held.device, now);
     }
+  }
+
+  /**
+   * 2101: the devices the host lets in without asking, or why it did not say. For a person's
+   * approved device only, as every caller of this class.
+   */
+  async access(): Promise<ReadonlyArray<ScreenShareAccessDevice> | ScreenShareHostSilence> {
+    const end = await this.askHost((id) => ({ t: "access_request", id }));
+    if (typeof end === "string") return end;
+    return ("devices" in end ? accessListOf(end.devices) : null) ?? "no_answer";
+  }
+
+  /** The devices refused here until the host confirms. */
+  waitingTakeBacks(): ReadonlyArray<ScreenShareTakeBack> {
+    return this.takeBacks.list();
+  }
+
+  /**
+   * 2101: takes back all that one device was allowed. It is refused here first, and its session
+   * ends; then the host deletes its grants. Only the host's word that it saved that lifts the
+   * refusal, and then a person there is asked about the device again.
+   */
+  async takeBack(entry: ScreenShareTakeBack): Promise<ScreenShareTakeBackResult> {
+    // With a full list it is not refused here, and only the host's own word can still do it.
+    const kept = this.takeBacks.add(entry);
+    // The host hears first, so its own list says why the session ended.
+    const answer = this.tellTakeBack(entry);
+    for (const session of this.sessions.values())
+      if (session.thumbprint === entry.thumbprint) this.end(session.sid, "grant_removed", true);
+    const end = await answer;
+    if (typeof end === "object" && "saved" in end && end.saved) return { state: "taken_back" };
+    const reason =
+      typeof end === "string" ? end : "saved" in end ? ("not_saved" as const) : "no_answer";
+    return { state: kept ? "waiting" : "failed", reason };
+  }
+
+  private async tellTakeBack({ thumbprint, by }: ScreenShareTakeBack): Promise<AccessEnd> {
+    let asked: string | undefined;
+    const end = await this.askHost((id) => {
+      asked = id;
+      // This question takes the place of an earlier one, and of a retry that waits.
+      this.stopRetry(thumbprint);
+      this.told.set(thumbprint, id);
+      return { t: "take_back", id, thumbprint, by };
+    });
+    if (end === "no_answer" && (asked === undefined || this.told.get(thumbprint) === asked))
+      this.tellAgain(thumbprint);
+    return end;
+  }
+
+  private stopRetry(thumbprint: string): void {
+    this.retries.get(thumbprint)?.();
+    this.retries.delete(thumbprint);
+  }
+
+  /** Asks the attached host once more after a while, unless it confirmed by then. */
+  private tellAgain(thumbprint: string): void {
+    if (this.host === null || this.retries.has(thumbprint)) return;
+    if (!this.takeBacks.has(thumbprint)) return;
+    const cancel = this.after(TAKE_BACK_RETRY_MS, () => {
+      this.retries.delete(thumbprint);
+      this.told.delete(thumbprint);
+      this.tellTakeBacks();
+    });
+    this.retries.set(thumbprint, cancel);
+  }
+
+  /** Every take-back this host was not told of on this link, or could not save. */
+  private tellTakeBacks(): void {
+    this.takeBacks.flush();
+    for (const entry of this.takeBacks.list())
+      if (!this.told.has(entry.thumbprint) && !this.retries.has(entry.thumbprint))
+        void this.tellTakeBack(entry);
+  }
+
+  private askHost(question: (id: string) => ScreenShareHostInbound): Promise<AccessEnd> {
+    const host = this.host;
+    if (host === null || host.status === null) return Promise.resolve("not_running");
+    if (host.status.takesBack !== true) return Promise.resolve("old_app");
+    if (this.accessWaits.size >= ACCESS_WAITS_MAX) return Promise.resolve("no_answer");
+    const id = NodeCrypto.randomUUID();
+    return new Promise((resolve) => {
+      const cancel = this.after(SCREEN_SHARE_ACCESS_WAIT_MS, () =>
+        this.accessWaits.get(id)?.("no_answer"),
+      );
+      this.accessWaits.set(id, (end) => {
+        this.accessWaits.delete(id);
+        cancel();
+        resolve(end);
+      });
+      host.peer.sendText(JSON.stringify(question(id)));
+    });
+  }
+
+  /** The attached host's answer to a question of this link. Anything else is dropped. */
+  private answered(envelope: Record<string, unknown>): void {
+    const { id } = envelope;
+    if (typeof id !== "string") return;
+    if (envelope.t === "access") {
+      this.accessWaits.get(id)?.({ devices: envelope.devices });
+      return;
+    }
+    const thumbprint = [...this.told].find(([, told]) => told === id)?.[0];
+    if (thumbprint === undefined) return;
+    this.told.delete(thumbprint);
+    const saved = envelope.saved === true;
+    if (saved) {
+      this.stopRetry(thumbprint);
+      this.takeBacks.clear(thumbprint);
+    } else this.tellAgain(thumbprint);
+    this.accessWaits.get(id)?.({ saved });
   }
 
   /** What the routes kept of the attached app's latest proof, for them to check again. */
@@ -515,7 +678,11 @@ export class ScreenShareRelay<Standing = unknown> {
             ...(readiness === undefined ? {} : { readiness }),
             ...(envelope.status.answersAsks === true ? { answersAsks: true } : {}),
             ...(envelope.status.arbitrates === true ? { arbitrates: true } : {}),
+            ...(envelope.status.takesBack === true ? { takesBack: true } : {}),
           };
+          // Only a person at the machine turns sharing off and on again.
+          if (!envelope.status.enabled) this.takeBacks.startAfresh();
+          if (host.status.takesBack === true) this.tellTakeBacks();
           // Turned off while a session runs: the app ends it too, this is the belt.
           if (!envelope.status.enabled) this.endAll("turned_off");
           // Nothing left to set up, or nothing setup could fix: an answered ask has nothing more
@@ -536,6 +703,8 @@ export class ScreenShareRelay<Standing = unknown> {
           isSetupAck(envelope.state)
         ) {
           this.acked(envelope.id, envelope.state);
+        } else if (envelope.t === "access" || envelope.t === "taken_back") {
+          this.answered(envelope);
         } else if (
           envelope.t === "close" &&
           typeof envelope.sid === "string" &&
@@ -579,6 +748,8 @@ export class ScreenShareRelay<Standing = unknown> {
     peer: ScreenSharePeer,
     device: ScreenShareViewerDevice,
     environmentId: string,
+    /** 2101: how long the device's session here still lasts. */
+    sessionLeftMs?: number,
   ):
     | { readonly refused: ScreenShareEndReason }
     | {
@@ -590,6 +761,10 @@ export class ScreenShareRelay<Standing = unknown> {
         readonly end: (reason: ScreenShareEndReason) => void;
         readonly closed: () => void;
       } {
+    // 2101: taken back from a distance, whether or not the host has heard of it yet.
+    if (this.takeBacks.has(device.thumbprint)) return { refused: "grant_removed" };
+    // The list did not read, so this device may have been on it. Nobody gets in on a guess.
+    if (!this.takeBacks.healthy) return { refused: "refusals_lost" };
     const host = this.host;
     // An app that attached a moment ago and has not said where it stands is not there yet.
     if (host === null || host.status === null) return { refused: "no_host" };
@@ -621,7 +796,13 @@ export class ScreenShareRelay<Standing = unknown> {
     this.sessions.set(sid, session);
     const opened: ScreenShareViewerOpened = { t: "open", sid, environmentId };
     peer.sendText(JSON.stringify(opened));
-    const inbound: ScreenShareHostInbound = { t: "open", sid, environmentId, device };
+    const inbound: ScreenShareHostInbound = {
+      t: "open",
+      sid,
+      environmentId,
+      device,
+      ...(sessionLeftMs === undefined ? {} : { sessionLeftMs }),
+    };
     host.peer.sendText(JSON.stringify(inbound));
     return {
       sid,

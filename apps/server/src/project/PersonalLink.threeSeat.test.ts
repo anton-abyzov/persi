@@ -299,6 +299,7 @@ const asPeerError = (error: unknown) =>
         code: error.code,
         message: error.message,
         check: error.check,
+        ...(error.removedAt === undefined ? {} : { removedAt: error.removedAt }),
         uncertain: false,
       })
     : new HandoffPeerError({ code: "failed", message: String(error), uncertain: false });

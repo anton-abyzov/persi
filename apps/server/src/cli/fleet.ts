@@ -497,6 +497,7 @@ const removeDirectly = (input: {
         stateDir: input.stateDir,
         machine: input.machine,
         fetcher: link,
+        leavePersi: true,
         revokeWorkerAccess: (target) =>
           revokeWorkerAccessByLabel(link, target, input.hubEnvironmentId),
         unlinkPhones: (target) =>

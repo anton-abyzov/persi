@@ -467,6 +467,38 @@ describe("who can run work on this Mac", () => {
     expect(selectedWhen(false)).toEqual([]);
   });
 
+  it("asks whose machine it is for every machine, also one that manages this one", () => {
+    const row = (over: Partial<StudioWorkGrant>, onChange = vi.fn()) =>
+      visitElements(
+        MachineWorkGrantRow({
+          grant: { ...grant, ...over },
+          snapshot,
+          canManage: true,
+          pending: false,
+          onChange,
+        }),
+        (element) => element.props.label === "Whose machine M4MAX is",
+      );
+    for (const over of [
+      { kind: "own" as const },
+      { kind: "own" as const, legacy: true },
+      // Joined with a line and never started work: only a new Allow brings a session.
+      { kind: "own" as const, status: "expired" as const, expiresAt: null },
+      { kind: "team" as const, owner: "other" as const },
+      {},
+    ]) {
+      const onChange = vi.fn();
+      const choice = row(over, onChange);
+      expect(choice?.props.value).toBe("owner" in over ? over.owner : "self");
+      expect(choice?.props.disabled).toBe(false);
+      (choice!.props.onChange as (owner: string) => void)("other");
+      expect(onChange).toHaveBeenCalledWith({
+        action: "update",
+        input: { coordinatorEnvironmentId: m4, owner: "other" },
+      });
+    }
+  });
+
   it("explains a grant from before scopes and locks a revoked or read-only row", () => {
     const legacy = MachineWorkGrantRow({
       grant: { ...grant, legacy: true, projects: { kind: "all" } },
@@ -593,22 +625,6 @@ describe("who can run work on this Mac", () => {
       onChange,
     });
     expect(visitElements(fine, (element) => children(element) === "Allow all projects")).toBeNull();
-  });
-
-  it("asks whose machine it is only for someone else's grant", () => {
-    const select = (value: StudioWorkGrant) =>
-      visitElements(
-        MachineWorkGrantRow({
-          grant: value,
-          snapshot,
-          canManage: true,
-          pending: false,
-          onChange: vi.fn(),
-        }),
-        (element) => element.props.label === "Whose machine M4MAX is",
-      );
-    expect(select({ ...grant, kind: "own" })).toBeNull();
-    expect(select({ ...grant, kind: "team" })).not.toBeNull();
   });
 
   it("searches sign-ins by name and account, keeping chosen ones in view", () => {

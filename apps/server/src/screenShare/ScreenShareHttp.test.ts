@@ -23,6 +23,7 @@ import {
   packScreenShareUnlock,
   decodeScreenShareHostFrame,
   MACHINE_COLOR_IDS,
+  SCREEN_SHARE_ACCESS_PATH,
   SCREEN_SHARE_CLOSE_ENDED,
   SCREEN_SHARE_CLOSE_REFUSED,
   SCREEN_SHARE_HOST_HELLO_MS,
@@ -34,6 +35,7 @@ import {
   SCREEN_SHARE_RECORD,
   SCREEN_SHARE_RELAY_OPENS,
   SCREEN_SHARE_ROUTE_PREFIX,
+  SCREEN_SHARE_TAKE_BACK_PATH,
   SCREEN_SHARE_VIEW_PATH,
   SCREEN_SHARE_WIRE,
 } from "@specweave-studio/contracts";
@@ -59,6 +61,7 @@ import {
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { signSystemHostProof } from "@specweave-studio/shared/systemHostProof";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -83,6 +86,15 @@ import { SystemHostKeyFile } from "./systemHostKey.ts";
 
 const SECRET = "launch-secret-for-this-test";
 const ON = { t: "status", status: { enabled: true, supported: true, busy: false } };
+/** 2101: the same from a host that takes access back when it is told to. */
+const TAKES_BACK = { t: "status", status: { ...ON.status, takesBack: true } };
+/** The routes a person's approved device may post to, and nobody else. */
+const PERSON_ROUTES = [
+  SCREEN_SHARE_READINESS_PATH,
+  SCREEN_SHARE_ASK_SETUP_PATH,
+  SCREEN_SHARE_ACCESS_PATH,
+  SCREEN_SHARE_TAKE_BACK_PATH,
+];
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -247,6 +259,7 @@ const startServer = (
         method: "dpop-access-token",
         proofKeyThumbprint: thumbprint,
         scopes: [AuthOrchestrationReadScope],
+        ttl: Duration.hours(1),
         client: { deviceType: "desktop", os: "macOS", browser: "Chrome", label: "Renamed laptop" },
       }),
       /** A paired browser: signed in, but no person's approved device. */
@@ -376,7 +389,7 @@ const upgradeStatus = (url: string, headers: ReadonlyArray<string> = []) =>
 type Server = Effect.Success<ReturnType<typeof startServer>>;
 
 /** This machine's app, attached with the right proof and saying sharing is on. */
-const attachedHost = (server: Server) =>
+const attachedHost = (server: Server, status: typeof ON = ON) =>
   Effect.gen(function* () {
     const host = yield* open(
       `${server.ws}${SCREEN_SHARE_HOST_PATH}?wsTicket=${yield* server.appTicket}`,
@@ -386,7 +399,7 @@ const attachedHost = (server: Server) =>
       JSON.stringify({ t: "hello", proof: currentScreenShareHostProof(SECRET, Date.now()) }),
     );
     yield* host.text("attached");
-    yield* host.send(JSON.stringify(ON));
+    yield* host.send(JSON.stringify(status));
     return host;
   });
 
@@ -886,6 +899,39 @@ describe("the viewer socket", () => {
   );
 });
 
+/** Posts to one of the server's routes and reads the answer. */
+const postTo = (server: Server) => (path: string, headers: Record<string, string>, body?: string) =>
+  Effect.promise(async () => {
+    const init = { method: "POST", headers, ...(body === undefined ? {} : { body }) };
+    const response = await fetch(`${server.http}${path}`, init);
+    return { status: response.status, body: await response.text() };
+  });
+
+/** The headers of a post to `path` by a device signed in through Connect with its own key. */
+const signedBy = (server: Server, by: Device, path: string) =>
+  Effect.gen(function* () {
+    const { token } = yield* server.issue({
+      subject: ConnectDeviceTrust.CONNECT_SUBJECT,
+      method: "dpop-access-token",
+      proofKeyThumbprint: by.thumbprint,
+      scopes: [AuthOrchestrationReadScope],
+      client: { deviceType: "desktop", os: "macOS", label: "Work laptop" },
+    });
+    const proof = yield* Effect.promise(() =>
+      by.jws(
+        { typ: "dpop+jwt" },
+        {
+          htm: "POST",
+          htu: `${server.http}${path}`,
+          jti: crypto.randomUUID(),
+          iat: Math.floor(Date.now() / 1000),
+          ath: computeDpopAccessTokenHash(token),
+        },
+      ),
+    );
+    return { authorization: `DPoP ${token}`, dpop: proof };
+  });
+
 /** What each kind of machine adds to "no app is attached": only Linux names itself and its service (2018). */
 const NO_HOST_ANSWERS = [
   { machine: "a Mac", platform: "darwin", service: false, adds: {} },
@@ -913,39 +959,12 @@ describe.each(NO_HOST_ANSWERS)("the readiness and setup-ask routes (1519) on $ma
           path: keyPath,
           platform: on.platform,
         });
-        const post = (path: string, headers: Record<string, string>) =>
-          Effect.promise(async () => {
-            const response = await fetch(`${server.http}${path}`, { method: "POST", headers });
-            const text = await response.text();
-            return { status: response.status, body: text };
-          });
+        const post = postTo(server);
         const bearer = (input: Parameters<typeof server.issue>[0]) =>
           server
             .issue(input)
             .pipe(Effect.map(({ token }) => ({ authorization: `Bearer ${token}` })));
-        const asDevice = (path: string, by: Device = device) =>
-          Effect.gen(function* () {
-            const { token } = yield* server.issue({
-              subject: ConnectDeviceTrust.CONNECT_SUBJECT,
-              method: "dpop-access-token",
-              proofKeyThumbprint: by.thumbprint,
-              scopes: [AuthOrchestrationReadScope],
-              client: { deviceType: "desktop", os: "macOS", label: "Work laptop" },
-            });
-            const proof = yield* Effect.promise(() =>
-              by.jws(
-                { typ: "dpop+jwt" },
-                {
-                  htm: "POST",
-                  htu: `${server.http}${path}`,
-                  jti: crypto.randomUUID(),
-                  iat: Math.floor(Date.now() / 1000),
-                  ath: computeDpopAccessTokenHash(token),
-                },
-              ),
-            );
-            return { authorization: `DPoP ${token}`, dpop: proof };
-          });
+        const asDevice = (path: string, by = device) => signedBy(server, by, path);
         const refused = [
           // No sign-in at all.
           {},
@@ -974,21 +993,33 @@ describe.each(NO_HOST_ANSWERS)("the readiness and setup-ask routes (1519) on $ma
         ];
         // A real device key, signed in through Connect, that no person approved here.
         const stranger = yield* makeDevice;
-        for (const path of [SCREEN_SHARE_READINESS_PATH, SCREEN_SHARE_ASK_SETUP_PATH]) {
-          const answer = yield* post(path, yield* asDevice(path, stranger));
+        // Each asks for what would work for the right caller: the approved device's access.
+        const wanted = JSON.stringify({ thumbprint: device.thumbprint });
+        for (const path of PERSON_ROUTES) {
+          const answer = yield* post(path, yield* asDevice(path, stranger), wanted);
           // Sign-in itself refuses a Connect key that is not approved here.
           assert.include([401, 403], answer.status, `${path} let an unapproved device in`);
           assert.notInclude(answer.body, "readiness");
+          assert.notInclude(answer.body, device.thumbprint);
         }
-        for (const path of [SCREEN_SHARE_READINESS_PATH, SCREEN_SHARE_ASK_SETUP_PATH])
+        for (const path of PERSON_ROUTES)
           for (const headers of refused) {
-            const answer = yield* post(path, headers);
+            const answer = yield* post(path, headers, wanted);
             assert.include([401, 403], answer.status, `${path} let a caller in`);
             assert.notInclude(answer.body, "readiness");
+            assert.notInclude(answer.body, device.thumbprint);
           }
+        // 2101: none of them took the device's access back.
+        const kept = yield* post(
+          SCREEN_SHARE_ACCESS_PATH,
+          yield* asDevice(SCREEN_SHARE_ACCESS_PATH),
+        );
+        assert.strictEqual(kept.status, 200);
+        assert.include(kept.body, device.thumbprint);
+        assert.notInclude(kept.body, "waiting");
         // Every refusal leaves a line naming its route, and nothing the request carried.
         refusalLines.length = 0;
-        for (const path of [SCREEN_SHARE_READINESS_PATH, SCREEN_SHARE_ASK_SETUP_PATH]) {
+        for (const path of PERSON_ROUTES) {
           const before = refusalLines.length;
           const answer = yield* post(`${path}?token=MARKER-SECRET`, {});
           assert.strictEqual(answer.status, 401);
@@ -1081,6 +1112,135 @@ describe.each(NO_HOST_ANSWERS)("the readiness and setup-ask routes (1519) on $ma
   );
 });
 
+describe("the access and take-back routes (2101)", () => {
+  /** A server, its approved device, and posts that device signs. */
+  const signedIn = Effect.gen(function* () {
+    const device = yield* makeDevice;
+    const server = yield* startServer(device.thumbprint);
+    const post = (path: string, body?: string) =>
+      signedBy(server, device, path).pipe(
+        Effect.flatMap((headers) => postTo(server)(path, headers, body)),
+      );
+    /** The approved list's device, as the routes name it. */
+    const named = {
+      thumbprint: device.thumbprint,
+      label: "Work laptop",
+      shortId: ConnectDeviceTrust.deviceShortIdOfKey(`jkt:${device.thumbprint}`),
+    };
+    return { device, server, post, named };
+  });
+
+  it.live("list the devices with access and take one's back, once the host saved it", () =>
+    live(
+      Effect.gen(function* () {
+        const { device, server, post, named } = yield* signedIn;
+        const by = { label: named.label, shortId: named.shortId };
+        // With no host, a device can still be refused, whether or not it is still approved.
+        const { thumbprint: gone } = yield* makeDevice;
+        const early = yield* post(
+          SCREEN_SHARE_TAKE_BACK_PATH,
+          JSON.stringify({ thumbprint: gone }),
+        );
+        assert.strictEqual(early.status, 200);
+        assert.deepStrictEqual(JSON.parse(early.body), { state: "waiting", reason: "not_running" });
+        const shortId = ConnectDeviceTrust.deviceShortIdOfKey(`jkt:${gone}`);
+        assert.deepStrictEqual(JSON.parse((yield* post(SCREEN_SHARE_ACCESS_PATH)).body), {
+          state: "not_running",
+          devices: [
+            named,
+            { thumbprint: gone, label: `Device ${shortId}`, shortId, waiting: true },
+          ],
+        });
+
+        // The host hears of it as soon as it is there.
+        const host = yield* attachedHost(server, TAKES_BACK);
+        const waited = yield* host.text("take_back");
+        assert.deepStrictEqual(waited, { t: "take_back", id: waited.id, thumbprint: gone, by });
+        yield* host.send(JSON.stringify({ t: "taken_back", id: waited.id, saved: true }));
+
+        const { viewer } = yield* openedViewer(server, device);
+        // The host is told how long the device's sign-in lasts, here one hour.
+        const { sessionLeftMs } = yield* host.text("open");
+        assert.isAtMost(Number(sessionLeftMs), 60 * 60_000);
+        assert.isAbove(Number(sessionLeftMs), 59 * 60_000);
+
+        const listing = yield* post(SCREEN_SHARE_ACCESS_PATH).pipe(Effect.forkChild);
+        const question = yield* host.text("access_request");
+        const grants = { view: true, control: true, unlock: false, login: false };
+        const devices = [{ ...named, grants }];
+        yield* host.send(JSON.stringify({ t: "access", id: question.id, devices }));
+        assert.deepStrictEqual(JSON.parse((yield* Fiber.join(listing)).body), {
+          state: "listed",
+          devices,
+        });
+
+        const taking = yield* post(
+          SCREEN_SHARE_TAKE_BACK_PATH,
+          JSON.stringify({ thumbprint: device.thumbprint }),
+        ).pipe(Effect.forkChild);
+        const told = yield* host.text("take_back");
+        assert.deepStrictEqual(told, {
+          t: "take_back",
+          id: told.id,
+          thumbprint: device.thumbprint,
+          by,
+        });
+        // The host has not answered yet: the view is over and the next one is refused.
+        assert.deepStrictEqual(yield* viewer.closed, {
+          code: SCREEN_SHARE_CLOSE_ENDED,
+          reason: "grant_removed",
+        });
+        assert.deepStrictEqual(yield* (yield* knockedViewer(server, device)).closed, {
+          code: SCREEN_SHARE_CLOSE_REFUSED,
+          reason: "grant_removed",
+        });
+        yield* host.send(JSON.stringify({ t: "taken_back", id: told.id, saved: true }));
+        assert.deepStrictEqual(JSON.parse((yield* Fiber.join(taking)).body), {
+          state: "taken_back",
+        });
+        // The device may knock again, and the host asks a person about it.
+        yield* openedViewer(server, device);
+      }),
+    ),
+  );
+
+  it.live("answer 400 to a take-back that does not name a device, and take nothing back", () =>
+    live(
+      Effect.gen(function* () {
+        const { post, named } = yield* signedIn;
+        const bodies = [
+          undefined,
+          "not json",
+          "{}",
+          JSON.stringify({ thumbprint: "short" }),
+          JSON.stringify([named.thumbprint]),
+        ];
+        for (const body of bodies)
+          assert.strictEqual((yield* post(SCREEN_SHARE_TAKE_BACK_PATH, body)).status, 400);
+        assert.deepStrictEqual(JSON.parse((yield* post(SCREEN_SHARE_ACCESS_PATH)).body), {
+          state: "not_running",
+          devices: [named],
+        });
+      }),
+    ),
+  );
+
+  it.live("answer 400 to a take-back that is too large, and take nothing back", () =>
+    live(
+      Effect.gen(function* () {
+        const { post, named } = yield* signedIn;
+        const large = JSON.stringify({ thumbprint: named.thumbprint, note: "x".repeat(2_000) });
+        const answer = yield* post(SCREEN_SHARE_TAKE_BACK_PATH, large);
+        assert.strictEqual(answer.status, 400);
+        assert.deepStrictEqual(JSON.parse((yield* post(SCREEN_SHARE_ACCESS_PATH)).body), {
+          state: "not_running",
+          devices: [named],
+        });
+      }),
+    ),
+  );
+});
+
 /** The key pair of a screen service: the public half where the server looks, as root would put it. */
 const serviceKey = Effect.acquireRelease(
   Effect.sync(() => {
@@ -1149,7 +1309,7 @@ describe.skipIf(process.getuid === undefined)("a Linux machine's screen service 
 
         const none = `${server.http}${SCREEN_SHARE_VIEW_PATH}`;
         assert.strictEqual(yield* upgradeStatus(none), 401);
-        for (const route of [SCREEN_SHARE_READINESS_PATH, SCREEN_SHARE_ASK_SETUP_PATH]) {
+        for (const route of PERSON_ROUTES) {
           const { status } = yield* Effect.promise(() =>
             fetch(`${server.http}${route}`, { method: "POST" }),
           );

@@ -1,4 +1,5 @@
 import * as ConnectDeviceTrust from "../fleet/ConnectDeviceTrust.ts";
+import { GUEST_SECRET_REFUSAL } from "../fleet/guestAccess.ts";
 import * as Context from "effect/Context";
 import { VoiceOnlyCaller } from "./voiceOnlyCaller.ts";
 import {
@@ -33,6 +34,8 @@ import {
   AuthVoiceConverseScope,
   type AuthEnvironmentScope,
   EnvironmentAuthorizationError,
+  GITHUB_CREDENTIAL_RPC_METHODS,
+  CLOUD_ENVIRONMENT_RPC_METHODS,
   LOOSE_FILE_REFUSAL,
   rpcAllowedByVoiceScope,
   RpcScopeAuthorization,
@@ -492,8 +495,10 @@ export const TEAM_USAGE_OWNER_RPC_METHODS: ReadonlyArray<string> = [
 
 /**
  * The sign-in view (1488): a person types a password into a Chrome tab here
- * from another device. Another machine's key that reached this socket never
- * opens, watches or types into it; the owner's own windows over Connect do.
+ * from another device. Only a person's session (`isPersonHere`: this machine's
+ * own app, or an approved device) opens, watches or types into it. An agent, a
+ * worker grant, another machine's key, the command line and a window paired
+ * with a one-time code are refused, whatever scopes they hold.
  */
 export const SIGN_IN_VIEW_RPC_METHODS: ReadonlyArray<string> = [
   WS_METHODS.browserSignInStart,
@@ -617,7 +622,7 @@ const ownerOnlyRpcMessage = (method: string) => {
               : ARTIFACT_SNAPSHOT_PERSON_RPC_METHODS.includes(method)
                 ? "Only a person using this machine can open, make, delete or copy a snapshot."
                 : SIGN_IN_VIEW_RPC_METHODS.includes(method)
-                  ? "Only this machine's owner can open or drive a sign-in view here."
+                  ? SIGN_IN_VIEW_REFUSAL
                   : TEAM_USAGE_OWNER_RPC_METHODS.includes(method)
                     ? "Only a person on this machine can change what it shares with a team."
                     : PERSONAL_DATA_RPC_METHODS.includes(method)
@@ -634,6 +639,51 @@ export const CanRetryCopilot = Context.Reference<boolean>(
 
 export const refusesOwnerOnlyRpc = (method: string, principal: AuthPrincipal | undefined) =>
   principal?.kind === "coordinator" && OWNER_ONLY_RPC_METHODS.has(method);
+
+export const SIGN_IN_VIEW_REFUSAL =
+  "Only a person can open or drive a sign-in view, from this machine's own app or a device approved on it.";
+
+/**
+ * Calls that hand one of the owner's secrets to the caller, or send it where the
+ * caller says. The owner's own machines may make them; a machine marked as someone
+ * else's may not, although a join line gave it the scopes (1296 AC-11, first slice).
+ */
+const OWNER_SECRET_RPC_METHODS: ReadonlySet<string> = new Set([
+  // Sends the saved GitHub token to a machine the caller names.
+  GITHUB_CREDENTIAL_RPC_METHODS.gitHubCredentialCopy,
+  // Opens a page that holds the owner's Google access token.
+  WS_METHODS.googleAccountDrivePicker,
+  // An offer returns the token that pulls the copy's approved secret files.
+  WS_METHODS.machineHandoffCopyOffer,
+  WS_METHODS.machineHandoffCopySecrets,
+  // A saved provider key stays beside the address, command or folder a patch changes.
+  WS_METHODS.serverUpdateSettings,
+  // Its agent keeps the key and is given the address.
+  WS_METHODS.serverSetAcpRegistryProvider,
+  // Allows a machine, itself too, to read pages in the owner's signed-in Chrome.
+  WS_METHODS.browserExtensionPeer,
+  // Return a token: the Chrome relay's, and a routine's webhook address.
+  WS_METHODS.browserExtensionPairing,
+  WS_METHODS.scheduledTasksRotateWebhookToken,
+  // Enrols a host the caller names in the owner's Persi account.
+  CLOUD_ENVIRONMENT_RPC_METHODS.sshRun,
+  // Send an enrolment code to the cloud account whose token is stored, which the caller can set.
+  CLOUD_ENVIRONMENT_RPC_METHODS.setToken,
+  CLOUD_ENVIRONMENT_RPC_METHODS.create,
+  CLOUD_ENVIRONMENT_RPC_METHODS.wake,
+  // Answer with the saved ChatGPT sign-in's ID token, the first inside its sign-in address.
+  WS_METHODS.providerAuthStart,
+  WS_METHODS.chatGptReconnectProfile,
+]);
+
+/** Whether `method` gives away one of the owner's secrets with this input. */
+export const givesOwnerSecret = (method: string, input: unknown): boolean => {
+  if (!OWNER_SECRET_RPC_METHODS.has(method)) return false;
+  if (method !== WS_METHODS.machineHandoffCopySecrets) return true;
+  // An empty list only takes the secret files back.
+  const paths = (input as { readonly paths?: unknown } | undefined)?.paths;
+  return !(Array.isArray(paths) && paths.length === 0);
+};
 
 const DOCUMENT_SESSION_METHODS: ReadonlySet<string> = new Set(
   Object.values(DOCUMENT_SESSION_RPC_METHODS),
@@ -772,6 +822,14 @@ export const layer = (
    */
   ownAppHere?: boolean,
   transferSession?: { readonly sessionId: string; readonly kind: "owner" | "worker" } | undefined,
+  /** `isPersonHere` for this connection's session (1488), asked on every sign-in view call. Absent means no. */
+  personHere?: Effect.Effect<boolean> | undefined,
+  /**
+   * Whether the machine behind this connection may be given the owner's secrets
+   * (`guestAccess.ts`), asked on each call so a new mark counts at once. Absent
+   * means no for another machine's key; other sessions are never asked.
+   */
+  mayReceiveSecrets: Effect.Effect<boolean> = Effect.succeed(false),
 ) =>
   Layer.succeed(RpcScopeAuthorization)((call, { rpc, payload }) => {
     const scoped =
@@ -827,6 +885,30 @@ export const layer = (
     const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
     const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
     if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
+    if (principal?.kind === "coordinator" && givesOwnerSecret(rpc._tag, payload)) {
+      return Effect.flatMap(mayReceiveSecrets, (allowed) =>
+        allowed
+          ? effect
+          : Effect.fail(
+              new EnvironmentAuthorizationError({
+                message: GUEST_SECRET_REFUSAL,
+                requiredScope: AuthAccessWriteScope,
+              }),
+            ),
+      );
+    }
+    if (SIGN_IN_VIEW_RPC_METHODS.includes(rpc._tag)) {
+      return Effect.flatMap(personHere ?? Effect.succeed(false), (person) =>
+        person
+          ? effect
+          : Effect.fail(
+              new EnvironmentAuthorizationError({
+                message: SIGN_IN_VIEW_REFUSAL,
+                requiredScope: AuthAccessWriteScope,
+              }),
+            ),
+      );
+    }
     return rpc._tag === WS_METHODS.mcpSignInStatus
       ? effect.pipe(Effect.provideService(CanRetryCopilot, canRetry))
       : effect;

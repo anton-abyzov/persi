@@ -5,6 +5,8 @@ export const storageReclaimPt: PhraseCatalog = {
   "Could not be checked": "Não foi possível verificar",
   "Database copies made before updates": "Cópias do banco de dados feitas antes de atualizações",
   "Dependency installs in idle worktrees": "Dependências instaladas em worktrees inativas",
+  "Files of its own": "Arquivos próprios",
+  "In a machine's scratch folder": "Na pasta temporária de uma máquina",
   "Finished worktrees": "Worktrees concluídas",
   "Holds media": "Contém mídia",
   "Holds {size}.": "Ocupa {size}.",

@@ -1422,6 +1422,29 @@ it.effect("keeps native maintenance commands out of steering and restart message
   }),
 );
 
+it.effect("starts a phone's Ultrathink thread with the keyword and no saved Ultrathink", () =>
+  Effect.gen(function* () {
+    const harness = makeHarness();
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch({
+        ...launchInput({
+          command: "command:launch:ultrathink",
+          thread: "thread:launch:ultrathink",
+          message: "Find the bug",
+        }),
+        modelSelection: { ...modelSelection, options: [{ id: "effort", value: "ultrathink" }] },
+        createdBy: "user",
+        creationSource: "mobile",
+      });
+      const projection = yield* threads.getThreadProjection(launched.threadId);
+      assert.deepEqual(projection.thread.modelSelection, modelSelection);
+      assert.equal(projection.messages[0]?.text, "Ultrathink:\nFind the bug");
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
 it.effect("arms durable title generation after accepting the first message", () =>
   Effect.gen(function* () {
     const harness = makeHarness({

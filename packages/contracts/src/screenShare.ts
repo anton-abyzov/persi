@@ -4,7 +4,13 @@ import {
   ScreenShareAwayReadiness,
   ScreenShareControlWhy,
 } from "./screenShareAway.ts";
+import {
+  screenShareAccessInbound,
+  screenShareAccessOutbound,
+  ScreenShareTakenBackBy,
+} from "./screenShareTakeBack.ts";
 export * from "./screenShareAway.ts";
+export * from "./screenShareTakeBack.ts";
 
 /**
  * Screen sharing (1490): the owner sees the screen of another of their
@@ -835,6 +841,8 @@ export const ScreenShareEndReason = Schema.Literals([
   "grant_removed",
   "host_refused",
   "host_replaced",
+  /** 2101: the server could not read whom it was told to refuse, so it lets nobody in. */
+  "refusals_lost",
 ]);
 export type ScreenShareEndReason = typeof ScreenShareEndReason.Type;
 
@@ -891,6 +899,8 @@ export const ScreenShareHostInbound = Schema.Union([
     sid: Schema.String,
     environmentId: Schema.String,
     device: ScreenShareViewerDevice,
+    /** 2101: how long the device's session on this machine still lasts. An older server omits it. */
+    sessionLeftMs: Schema.optionalKey(Schema.Number),
   }),
   Schema.Struct({
     t: Schema.Literal("closed"),
@@ -915,6 +925,7 @@ export const ScreenShareHostInbound = Schema.Union([
     t: Schema.Literal("challenge"),
     nonce: Schema.String.check(Schema.isPattern(SCREEN_SHARE_SYSTEM_NONCE_PATTERN)),
   }),
+  ...screenShareAccessInbound,
 ]);
 export type ScreenShareHostInbound = typeof ScreenShareHostInbound.Type;
 
@@ -964,6 +975,8 @@ export const ScreenShareHostStatus = Schema.Struct({
    * older hosts, which keep single-slot relay refusal on `busy`.
    */
   arbitrates: Schema.optionalKey(Schema.Boolean),
+  /** 2101: this host answers `access_request` and `take_back`. Absent from an older host. */
+  takesBack: Schema.optionalKey(Schema.Boolean),
 });
 export type ScreenShareHostStatus = typeof ScreenShareHostStatus.Type;
 
@@ -1004,6 +1017,7 @@ export const ScreenShareHostOutbound = Schema.Union([
     t: Schema.Literal("system_proof"),
     sig: Schema.String.check(Schema.isPattern(SCREEN_SHARE_SYSTEM_SIGNATURE_PATTERN)),
   }),
+  ...screenShareAccessOutbound,
 ]);
 export type ScreenShareHostOutbound = typeof ScreenShareHostOutbound.Type;
 
@@ -1128,6 +1142,11 @@ export const ScreenShareSessionState = Schema.Union([
     displayId: Schema.String,
     /** Epoch milliseconds at which the machine will end the session. */
     endsAt: Schema.Number,
+    /**
+     * 2101: milliseconds until the view ends, by the 2-hour limit or with the device's session,
+     * whichever is first. A duration, so the two clocks need not agree. An older machine omits it.
+     */
+    endsInMs: Schema.optionalKey(Schema.Number),
     /** 1519: what this machine supports beyond slice 1. A slice-1 viewer ignores it. */
     features: Schema.optionalKey(Schema.Array(Schema.String)),
     /**
@@ -1414,6 +1433,8 @@ export const ScreenShareAuditEntry = Schema.Struct({
   lock: Schema.optionalKey(
     Schema.Array(Schema.Struct({ event: ScreenShareAuditLockEvent, at: Schema.String })),
   ),
+  /** 2101: not a session: another device of the owner took this one's access back. */
+  takenBackBy: Schema.optionalKey(ScreenShareTakenBackBy),
 });
 export type ScreenShareAuditEntry = typeof ScreenShareAuditEntry.Type;
 
@@ -1562,6 +1583,8 @@ export const ScreenShareViewStart = Schema.Struct({
   environmentId: Schema.String,
   /** 1519: the picture setting the view starts with, for the receipt the app keeps from the start. */
   picture: Schema.optionalKey(ScreenSharePicture),
+  /** 2101: the machine's name as its card shows it, for this Mac's own dialog. */
+  name: Schema.optionalKey(Schema.String),
 });
 export type ScreenShareViewStart = typeof ScreenShareViewStart.Type;
 
@@ -1632,7 +1655,14 @@ export type ScreenShareViewReceipt = typeof ScreenShareViewReceipt.Type;
  * `elsewhere`: another window already shows that machine and was brought forward. `busy`: Persi
  * Hands is capturing this screen, so no other machine's picture opens on it (1884).
  */
-export const ScreenShareViewStartResult = Schema.Literals(["ok", "elsewhere", "invalid", "busy"]);
+/** `not_confirmed`, 2101: nobody passed this Mac's own Touch ID or password dialog. */
+export const ScreenShareViewStartResult = Schema.Literals([
+  "ok",
+  "elsewhere",
+  "invalid",
+  "busy",
+  "not_confirmed",
+]);
 export type ScreenShareViewStartResult = typeof ScreenShareViewStartResult.Type;
 
 export const ScreenShareOpenViewer = Schema.Struct({

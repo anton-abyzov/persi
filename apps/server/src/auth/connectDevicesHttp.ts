@@ -14,7 +14,9 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { currentCliName } from "../cli/cliName.ts";
 import * as ConnectDeviceTrust from "../fleet/ConnectDeviceTrust.ts";
+import { machineMayReceiveSecrets } from "../fleet/guestAccess.ts";
 import { linkedMachineOf, makeLinkedMachineResolver } from "../fleet/linkedMachineNames.ts";
+import * as WorkGrants from "../fleet/WorkGrants.ts";
 import { deviceApprover, type DeviceApprover } from "./deviceApprover.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 
@@ -64,6 +66,7 @@ export const layer = HttpApiBuilder.group(
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const trust = yield* ConnectDeviceTrust.ConnectDeviceTrust;
     const machines = yield* makeLinkedMachineResolver;
+    const workGrants = yield* WorkGrants.WorkGrants;
 
     const approver = Effect.gen(function* () {
       yield* noStore;
@@ -79,6 +82,7 @@ export const layer = HttpApiBuilder.group(
       const session = yield* EnvironmentAuthenticatedPrincipal;
       const caller = yield* deviceApprover(session, trust.isApproved, auth.startupLinkCounts, {
         toApprove: true,
+        ownMachine: machineMayReceiveSecrets(workGrants, session),
       });
       return caller === null ? yield* refused() : caller;
     });

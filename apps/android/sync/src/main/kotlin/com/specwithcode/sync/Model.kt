@@ -435,6 +435,9 @@ data class AccessRequestRow(
     /** Waiting for an answer in this chat; an inherited request waits in the original thread. */
     val awaitsAnswerHere: Boolean get() = isPending && !isInherited
 
+    /** False for a sign-in card: its Allow needs the live view, which this app does not have. */
+    val canAllowHere: Boolean get() = !AccessRequestCopy.isSignIn(copyNames)
+
     private val copyNames: List<AccessRequestCopy.SubjectName> get() = subjects.map { AccessRequestCopy.SubjectName(it.kind, it.label) }
 
     /** "Claude wants to use Notes"; "The agent wants ..." without a name. */

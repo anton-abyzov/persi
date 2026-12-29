@@ -154,3 +154,59 @@ describe("containsMemorySecret: provider token prefixes", () => {
     expect(containsMemorySecret("Task-ask-the-team")).toBe(false);
   });
 });
+
+describe("containsMemorySecret: formats the first scan missed (1448 AC-06)", () => {
+  const telegram = `${"12345678"}90:${"AAbbCCdd12".repeat(3)}EEfgh`;
+  const letters = "QwErTyUiOpAsDfGhJkLzXcVbNm";
+  const missed: ReadonlyArray<readonly [string, string]> = [
+    ["a bare token field", `{"token": "Rt9xQ2mVb7LpZ4kW8nJd"}`],
+    ["a bare secret field", `{"secret": "Cs4fG8hK2lM6nP0qR3tV"}`],
+    ["a Telegram bot token under a key", `bot_token: ${telegram}`],
+    ["a Telegram bot token in prose", `The bot uses ${telegram} for now.`],
+    ["a webhook secret", "webhook_secret: Wh7sK2lM9pQ4rT6v"],
+    ["a signing secret as a list item", "- signing-secret: 8f742231b10e88887520"],
+    ["a passphrase", "passphrase: Tr0ub4dor3xyzQ"],
+    ["a key name with a space", "api key: ak7Hd92KfLq0Zx3Vb8"],
+    ["a bold key name", "- **API key:** ak7Hd92KfLq0Zx3Vb8"],
+    ["a table cell", "| Service | API key |\n|---|---|\n| api key | ak7Hd92KfLq0Zx3Vb8 |"],
+    ["a value in backticks", "Password: `Tr0ub4dor3xyzQ`"],
+    ["a letters-only refresh token in mixed case", `refresh_token: ${letters}`],
+    ["a letters-only quoted token", `{"access_token": "${letters}"}`],
+    ["a service before the key name", "OpenAI api key: ak7Hd92KfLq0Zx3Vb8"],
+    ["a quoted key with a service", `{"OpenAI api key": "ak7Hd92KfLq0Zx3Vb8"}`],
+    ["a compact table row", "|token|ak7Hd92KfLq0Zx3Vb8|"],
+    ["a table row with a service", "| Database password | Tr0ub4dor3xyzQ |"],
+    ["a password with a hash sign", "password: Tr0ub4#dor3xyzQ"],
+    ["a password in a database URL", "postgres://app:s3cretPass@db.example.com:5432/app"],
+    ["a letters-only password in a URL", "mongodb+srv://app:hunterhunter@cluster.example.net/x"],
+  ];
+  it.each(missed)("flags %s", (_label, content) => {
+    expect(containsMemorySecret(content)).toBe(true);
+  });
+
+  const safe: ReadonlyArray<readonly [string, string]> = [
+    ["a token budget", "Token budget: 200000 per day"],
+    ["a word after token", "token: internationalization"],
+    ["prose about a secret", "The secret: start before breakfast and keep going"],
+    ["a table without a value", "| API key | in the vault |\n| Password | ask Anna |"],
+    ["a URL with a user and no password", "ssh://git@github.com/example/repository.git"],
+    ["a URL with a port", "http://localhost:3000/settings"],
+    ["a port and an address in a query", "https://example.com:8080?email=reader@example.org"],
+    ["a port and an address in a fragment", "https://example.com:8080#reader@example.org"],
+    ["a placeholder password in a URL", "postgres://user:<password>@localhost:5432/app"],
+    ["a variable in a URL", `postgres://user:${"$"}{DB_PASSWORD}@localhost:5432/app`],
+    ["a time range", "Meeting 10:30-11:45, room 12345678"],
+    ["a hash of a commit", "Fixed in 4f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39"],
+  ];
+  it.each(safe)("does not flag %s", (_label, content) => {
+    expect(containsMemorySecret(content)).toBe(false);
+  });
+
+  // A pattern that backtracks on these runs past the test's own time limit.
+  it.each(["token ", "api key: ", "://a:", "| secret ", "12345678:", "**secret", "a://b:c"])(
+    "finishes a long line of %s",
+    (unit) => {
+      expect(containsMemorySecret(unit.repeat(40_000))).toBe(false);
+    },
+  );
+});

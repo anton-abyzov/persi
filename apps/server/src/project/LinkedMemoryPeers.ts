@@ -27,6 +27,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { LinkedMemorySync } from "./LinkedMemorySync.ts";
 import { linkedCopyFor, personalSwitchGuard } from "./LinkedPeerRoute.ts";
 import { LinkedPeerSyncState } from "./LinkedPeerSyncState.ts";
+import { personalRemovalNotes } from "./personalRemovalNotes.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 export class LinkedMemoryPeerReceiver extends Context.Service<
@@ -67,6 +68,7 @@ export const makeReceiver = Effect.gen(function* () {
   // A linked Persi seat moves no memory while the owner's switch is off here (1448 D-12).
   const switchGuard = personalSwitchGuard(
     yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
+    yield* personalRemovalNotes,
   );
   // Read from the stored link: this service runs below CloudLink in the server's layers.
   const readAccount = yield* connectAccountReaderStored;
@@ -93,7 +95,7 @@ export const makeReceiver = Effect.gen(function* () {
       Effect.tap(() =>
         Option.isSome(state) ? state.value.peerSeen(caller.sourceEnvironmentId) : Effect.void,
       ),
-      Effect.flatMap(switchGuard),
+      Effect.flatMap((project) => switchGuard(project, caller.sourceEnvironmentId)),
     );
 
   return LinkedMemoryPeerReceiver.of({

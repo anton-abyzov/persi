@@ -203,10 +203,15 @@ public enum AccessRequestCopy {
     return "\(names.dropLast().joined(separator: ", ")) and \(names[names.count - 1])"
   }
 
+  /// A sign-in the person does themselves in a machine's Chrome (1488). Allow opens its live
+  /// view in the window that pressed it, and this app has none, so it offers only Not now.
+  public static func isSignIn(_ subjects: [SubjectName]) -> Bool { subjects.contains { $0.kind == "sign-in" } }
+
   /// "Claude wants to use Persi", "Codex wants to control iPhone 17 Pro".
   public static func headline(agentLabel: String?, subjects: [SubjectName]) -> String {
     let trimmed = agentLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let agent = trimmed.isEmpty ? "The agent" : trimmed
+    if isSignIn(subjects) { return "\(agent) needs you to sign in to \(joinNames(subjects.map(\.label)))" }
     let used = subjects.filter { $0.kind != "device" }.map(\.label)
     let controlled = subjects.filter { $0.kind == "device" }.map(\.label)
     var parts: [String] = []
@@ -217,10 +222,13 @@ public enum AccessRequestCopy {
   }
 
   /// The scope tag on each subject chip: what the agent may do with it.
-  public static func subjectTag(_ subject: SubjectName) -> String { "All" }
+  public static func subjectTag(_ subject: SubjectName) -> String { subject.kind == "sign-in" ? "You only" : "All" }
 
   /// The one plain line under the chips, saying what Allow lets the agent do.
   public static func note(_ subjects: [SubjectName]) -> String {
+    if isSignIn(subjects) {
+      return "You type the password yourself, in a view this phone cannot show. Open this thread in Persi on a computer to sign in."
+    }
     let apps = subjects.contains { $0.kind == "app" }
     let devices = subjects.contains { $0.kind == "device" }
     if apps && devices {

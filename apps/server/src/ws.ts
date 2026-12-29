@@ -5,7 +5,7 @@ import * as LooseFileGrants from "./project/LooseFileGrants.ts";
 import { SharedProjectPathResolver } from "./project/SharedProjectPathResolver.ts";
 import { bindContinuationSession } from "./project/personalContinuationSession.ts";
 import * as AuthSessions from "./persistence/AuthSessions.ts";
-import { approvedNameFrom, isOwnAppSession } from "./auth/personDevice.ts";
+import { approvedNameFrom, isOwnAppSession, isPersonHere } from "./auth/personDevice.ts";
 import * as OfficeWriteRoots from "./workspace/OfficeWriteRoots.ts";
 import { officeWriteRefusalOf } from "./workspace/OfficeWriteRoots.ts";
 import { forgetOfficeScans } from "./project/ProjectLibrary.ts";
@@ -28,7 +28,9 @@ import * as ProjectLink from "./project/ProjectLink.ts";
 import * as PersonalLinkService from "./project/PersonalLinkService.ts";
 import * as PersonalShare from "./project/PersonalShare.ts";
 import * as ProjectPlanRpc from "./project/ProjectPlanRpc.ts";
+import { sessionMayReceiveSecrets } from "./fleet/guestAccess.ts";
 import * as MachineHandoff from "./fleet/MachineHandoff.ts";
+import * as WorkGrants from "./fleet/WorkGrants.ts";
 import * as HandoffMode from "./handoff/HandoffMode.ts";
 import * as BrowserExtension from "./browserExtension/BrowserExtension.ts";
 import * as PullRequestCheckFailureLogRpc from "./pullRequest/PullRequestCheckFailureLogRpc.ts";
@@ -1709,6 +1711,10 @@ const layerWsRpc = (
   answeredBy: Effect.Effect<CardAnswerProvenance>,
   /** The files this connection has read, which are the ones it may follow for changes (1728). */
   fileWatches: ConnectionFileWatches,
+  /** Whether this connection may open a sign-in view (1488), so also whether it may allow one. */
+  personHere: Effect.Effect<boolean>,
+  /** Whether the machine behind this connection may be given the owner's secrets now (1296). */
+  mayReceiveSecrets: Effect.Effect<boolean>,
 ) =>
   ServerWsCoreRpcGroup.toLayer(
     Effect.gen(function* () {
@@ -2880,7 +2886,7 @@ const layerWsRpc = (
         [WS_METHODS.accessAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(answeredBy),
-            Effect.flatMap((provenance) => accessRequests.answer(input, provenance)),
+            Effect.flatMap((provenance) => accessRequests.answer(input, provenance, personHere)),
           ),
         [WS_METHODS.accessListGrants]: (_input) => accessRequests.listMachineGrants,
         [WS_METHODS.accessRevokeGrant]: (input) => accessRequests.revokeMachineGrant(input.key),
@@ -4117,7 +4123,9 @@ const layerWsRpc = (
       return handlers;
     }),
   ).pipe(
-    Layer.merge(ScheduledTaskRpc.layerRpcHandlers(currentSession.scopes, answeredBy)),
+    Layer.merge(
+      ScheduledTaskRpc.layerRpcHandlers(currentSession.scopes, answeredBy, mayReceiveSecrets),
+    ),
     Layer.merge(SnapshotRpc.layerRpcHandlers(answeredBy)),
     Layer.merge(BundleRpc.layerRpcHandlers(answeredBy)),
     Layer.merge(ProjectCopiesRpc.layerRpcHandlers(currentSession, answeredBy)),
@@ -4352,6 +4360,8 @@ const inferredWebSocketLayer = Layer.unwrap(
     const answerProvenanceOf = yield* CardAnswerIntake.makeAnswerProvenanceResolver;
     // The real device list, in context here as for card answers: voice-only calls check it (1690).
     const deviceTrust = yield* ConnectDeviceTrust.ConnectDeviceTrust;
+    // Whose machine a paired machine is, asked before a call hands out a secret (1296).
+    const workGrants = yield* WorkGrants.WorkGrants;
     const continuationSessions = yield* AuthSessions.make;
     // One list of project folders for the server (1728): the file writer asks it before a
     // sheet, whiteboard or form is saved, and `projects.resolvePath` answers from it.
@@ -4370,6 +4380,8 @@ const inferredWebSocketLayer = Layer.unwrap(
         const fileWatches = makeConnectionFileWatches(fileWatchDeps);
         // The desktop app's own session, straight from this machine: only it uses loose-file grants.
         const ownAppHere = isOwnAppSession(session) && client.arrivedFromThisMachine;
+        const personHere = isPersonHere(session, ownAppHere, approvedNameFrom(deviceTrust));
+        const mayReceiveSecrets = sessionMayReceiveSecrets(workGrants, session);
         return Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -4387,6 +4399,8 @@ const inferredWebSocketLayer = Layer.unwrap(
                     : session.subject === "mcp-client"
                       ? { kind: "worker", sessionId: session.sessionId }
                       : undefined,
+                  personHere,
+                  mayReceiveSecrets,
                 ),
                 rpcDeadlineLayer,
                 rpcInstrumentationLayer,
@@ -4408,6 +4422,8 @@ const inferredWebSocketLayer = Layer.unwrap(
               designLayers,
               answerProvenanceOf(session, client.arrivedFromThisMachine),
               fileWatches,
+              personHere,
+              mayReceiveSecrets,
             ).pipe(
               Layer.merge(ComposerDrafts.layerRpcHandlers),
               Layer.merge(Layer.merge(StatusMonitor.layerRpcHandlers, ModsRpc.layerRpcHandlers)),

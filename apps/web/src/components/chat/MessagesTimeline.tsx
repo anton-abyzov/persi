@@ -1163,9 +1163,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     [concise, rawRows],
   );
   const stableRows = useStableRows(presented, listIdentityKey);
+  // Recovering a saved position pages by itself, at most twice. The Results only
+  // batch would keep loading past that, so it waits until the position is settled.
+  const recoveringPosition =
+    restoringThreadPosition && rememberedPosition?.atEnd === false && stableRows.length > 0;
   const historyControls = useWorkerHistory(
     listIdentityKey,
-    concise && !threadDetailLoading && !citationRequest,
+    concise && !threadDetailLoading && !citationRequest && !recoveringPosition,
     stableRows,
     pageControls,
   );
@@ -1229,8 +1233,16 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       restoringThreadPosition && restoreRowIndex >= 0 ? { indices: [restoreRowIndex] } : undefined,
     [restoreRowIndex, restoringThreadPosition],
   );
+  const historyCursor = historyControls?.historyCursor ?? null;
+  const restorePage = useRef<{ key: string; cursor: string | null; attempts: number } | null>(null);
+  const [settledPage, setSettledPage] = useState<{ key: string } | null>(null);
+  const canLoadHistory = historyControls?.hasMoreHistory === true;
   useLayoutEffect(() => {
-    if (!restoringThreadPosition || waitingForPage || !hasRows) return;
+    if (!restoringThreadPosition) {
+      restorePage.current = null;
+      return;
+    }
+    if (waitingForPage || !hasRows) return;
     const list = listRef.current;
     if (!list) return;
     if (citationRequest !== null) {
@@ -1271,6 +1283,40 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     if (index >= 0) onManualNavigation();
     if (cancelPositionRestoreRef) cancelPositionRestoreRef.current = cancelRestoration;
     const restore = async () => {
+      // A large folded turn can span the first two pages. Only follow a
+      // changed cursor once, even if the saved row has disappeared.
+      if (position?.atEnd === false && index < 0) {
+        if (historyGapLoading) return;
+        const history = historyControlsRef.current;
+        const previous = restorePage.current?.key === listIdentityKey ? restorePage.current : null;
+        if (
+          (!previous ||
+            (previous === settledPage &&
+              previous.attempts < 2 &&
+              previous.cursor !== null &&
+              historyCursor !== null &&
+              previous.cursor !== historyCursor)) &&
+          canLoadHistory &&
+          history &&
+          historyGapError === null
+        ) {
+          const page = {
+            key: listIdentityKey,
+            cursor: historyCursor,
+            attempts: (previous?.attempts ?? 0) + 1,
+          };
+          restorePage.current = page;
+          // Re-evaluate against committed rows, not a captured index after
+          // an arbitrary animation frame. A superseded request cannot settle
+          // the next thread, even when navigating away and back.
+          const settle = () => {
+            if (restorePage.current === page) setSettledPage(page);
+          };
+          void Promise.resolve(history.onLoadEarlier()).then(settle, settle);
+        }
+        if (restorePage.current?.key === listIdentityKey && restorePage.current !== settledPage)
+          return;
+      }
       // An offset from a different history window has no meaning in this one.
       if (position?.atEnd !== false || index < 0) {
         await list.scrollToEnd({ animated: false });
@@ -1371,6 +1417,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     listRef,
     onManualNavigation,
     rememberedPosition,
+    historyControlsRef,
+    historyCursor,
+    historyGapLoading,
+    historyGapError,
+    canLoadHistory,
+    settledPage,
     restoreRowIndex,
     waitingForPage,
     onIsAtEndChange,
@@ -1985,7 +2037,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 initialScrollAtEnd={
                   citationRequest === null &&
                   (rememberedPosition?.atEnd !== false ||
-                    (restoringThreadPosition && restoreRowIndex < 0))
+                    (restoringThreadPosition && restoreRowIndex < 0 && !canLoadHistory))
                 }
                 // Legend needs a data refresh to mount new pins without a scroll event.
                 dataVersion={readyCitationRequest?.key ?? listIdentityKey}

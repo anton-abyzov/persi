@@ -33,6 +33,7 @@ const commonHeaders = {
   vary: "Sec-Fetch-Dest",
   "permissions-policy": "camera=(), microphone=(), geolocation=()",
   "x-content-type-options": "nosniff",
+  "cross-origin-resource-policy": "same-origin",
   "x-dns-prefetch-control": "off",
   "referrer-policy": "no-referrer",
 };
@@ -59,6 +60,7 @@ const entryFields = (base: string, mime: string, scripts = false, disposition = 
     "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self' studio://app studio-dev://app";
   return {
     ...commonHeaders,
+    vary: "Sec-Fetch-Dest, Sec-Fetch-Mode",
     "access-control-allow-origin": "null",
     "content-type": mime,
     "content-disposition": disposition,
@@ -518,6 +520,15 @@ it.live(
       });
       expect(await response.text()).toBe(path + payload);
     }
+    state.own = false;
+    const policy = async (path: string, dest: string, mode: string) =>
+      (
+        await request(enabled + "f/" + path, { "sec-fetch-dest": dest, "sec-fetch-mode": mode })
+      ).headers.get("cross-origin-resource-policy");
+    expect(await policy("a.png", "image", "no-cors")).toBeNull();
+    expect(await policy("a.png", "image", "cors")).toBe("same-origin");
+    expect(await policy("index.html", "image", "no-cors")).toBe("same-origin");
+    state.own = true;
     const wrapper = await request(own);
     expect(Object.fromEntries(wrapper.headers)).toEqual(wrapperFields(own));
     expect(await wrapper.text()).not.toContain("sandbox=");

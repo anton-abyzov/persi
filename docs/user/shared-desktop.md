@@ -25,6 +25,11 @@ Do this while you are at the computer you want to reach. Every permission is gra
 person, with a password or Touch ID. Persi has no supported way to give the first approval from a
 distance.
 
+A sign-in to Persi lasts 7 days. If your account button already shows when it ends, choose
+**Sign in again now** before a trip, with the same account. Your saved computers stay. Persi offers
+this only in the last 24 hours, so on a longer trip you do it on the way: take what you need to sign
+in with you.
+
 ### If it is a Mac
 
 You need a few minutes, both computers and the Mac's password.
@@ -102,8 +107,9 @@ choose **End (locks … again)**. Wait a minute and check that the computer real
 minutes at home tells you more than any status line.
 
 Then make sure the computer stays reachable: plug it in, stop it from sleeping, and keep Persi
-running. On a Mac, **Ready while away** under your device in **Screen sharing** checks these for
-you.
+running. **Ready while away** under your device in **Screen sharing** checks these for you, on a Mac
+and on a Linux computer. Open it in Persi on that computer, once your device may control it. A row
+that says **Unknown** could not be read, so check that one yourself.
 
 ## Use it
 
@@ -161,7 +167,11 @@ picture. While a device controls a Mac, agents on that Mac pause their own use o
   device, when, and whether it also had control.
 - **Permissions run out.** They end 30 days after the last use. Opening the screen renews viewing,
   from a browser too. Only the installed desktop app also renews control and unlock.
-- **Sessions end.** One device views at a time, for at most 2 hours.
+- **Sessions end.** One device views at a time, for at most 2 hours. A session can end sooner, often
+  within 1 hour. The viewer shows the time left.
+- **A Mac asks who you are.** Each time the Mac app opens another computer's screen, it asks for Touch
+  ID, Apple Watch or your password first. Windows, Linux and browser tabs do not ask, and neither does
+  an older Mac app. The computer you open cannot check this, so lock the device you carry.
 
 ![The banner on the Mac names the device and has a Stop button](../images/shared-desktop/banner.webp)
 
@@ -172,6 +182,23 @@ switch.
 ![Always allowed devices, with Remove and the Can unlock switch](../images/shared-desktop/allowed-devices.webp)
 
 A device you allow to control your desktop can do what you can do there. Allow only your own.
+
+### If you lose a device
+
+Do both steps for every computer it could open. One alone is not enough.
+
+1. **Take its screen access back.** On another of your devices, open **Settings > Machines** and the
+   computer's card. Open **Devices that may open this screen** and press **Take back**. At the computer
+   itself, press **Remove** under **Screen sharing**.
+2. **Remove it from the approved devices.** On that computer, open **Settings > Machines > Devices that
+   can use this machine**, open **Allowed** and press **Remove**. This ends its sessions. If you are
+   away, do it through **View screen** from a device you still have.
+
+**Refused from now on** means the device is locked out already, and its permissions are deleted when
+Persi there is open or updated. If the computer cannot be reached at all, nothing is taken back yet:
+try again when it is online. To let a device back in, a person at the computer must allow it again.
+
+[Taking access back](../studio/screen-sharing.md#take-a-devices-access-back) has the details.
 
 ## What it cannot do
 

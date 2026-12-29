@@ -137,7 +137,7 @@ import {
   type TurnItemId,
 } from "@specweave-studio/contracts";
 import { isReviewThread } from "@specweave-studio/shared/adversarialReview";
-import { modelSelectionsEqual } from "@specweave-studio/shared/model";
+import { modelSelectionsEqual, ultrathinkForOneMessage } from "@specweave-studio/shared/model";
 import {
   teamRulesCarriedRefusal,
   workerPickerCeiling,
@@ -245,6 +245,7 @@ import {
   isServerContinuation,
   queuedRunStartSelection,
   wakesLeftOnAnotherInstance,
+  savedSelectionAfterQueue,
 } from "./QueueFollowsThread.ts";
 import {
   failedRunBreakerRefusal,
@@ -6641,7 +6642,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: START_AUTHORITY_ENDED,
         });
-      const modelSelection = command.modelSelection ?? projection.thread.modelSelection;
       let dispatchMode = resolveMessageDispatchIntent(
         projection,
         command.dispatchMode,
@@ -6666,6 +6666,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           dispatchMode = { type: "start_immediately" };
         }
       }
+      // Behind a running turn everything but a steer or a restart queues, and then
+      // follows the selections queued before it.
+      const oneMessage = ultrathinkForOneMessage(
+        command,
+        projection.runs.some(isBlockingRun) &&
+          dispatchMode.type !== "steer_active" &&
+          dispatchMode.type !== "restart_active"
+          ? savedSelectionAfterQueue(projection, command.modelSelection)
+          : projection.thread.modelSelection,
+      );
+      const modelSelection = oneMessage.modelSelection ?? projection.thread.modelSelection;
       if (
         command.manualCodexCreditIntent !== undefined &&
         (!manualCreditDispatchAllowed({ ...command, dispatchMode: command.dispatchMode.type }) ||
@@ -6808,7 +6819,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
       // A resume the account change allowed says the limit is gone, and
       // repeats a message the limit kept from the provider.
-      const commandText = limitLiftedResumeText(command, projection) ?? command.text;
+      const commandText = limitLiftedResumeText(command, projection) ?? oneMessage.text;
       const dispatchText =
         delegatedCompletion === undefined
           ? `${handoffContext === null ? "" : `${handoffContext}\n\n---\n\n`}${commandText}${questionReminder}`

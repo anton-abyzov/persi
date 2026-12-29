@@ -108,10 +108,14 @@ export class AccessRequests extends Context.Service<
      * `answeredBy` is who answered, derived on this machine from the caller's
      * own session (1550). Only a person may Allow; anyone may deny. Missing
      * provenance counts as code, so it can deny but never allow.
+     *
+     * `mayOpenSignIn` is `isPersonHere` for the same session: a sign-in card
+     * (1488) is allowed only where its view may open. Absent means no.
      */
     readonly answer: (
       input: AccessRequestAnswerInput,
       answeredBy: CardAnswerProvenance | undefined,
+      mayOpenSignIn?: Effect.Effect<boolean>,
     ) => Effect.Effect<void, AccessRequestError>;
     /** Whether a subject key is allowed in this thread, by its own or a machine grant. */
     readonly isAllowed: (threadId: ThreadId, key: string) => Effect.Effect<boolean>;
@@ -258,7 +262,7 @@ const make = Effect.gen(function* () {
             ),
           );
 
-  const answer: AccessRequests["Service"]["answer"] = (input, answeredBy) =>
+  const answer: AccessRequests["Service"]["answer"] = (input, answeredBy, mayOpenSignIn) =>
     // The card is read inside the lock, so an answer that waited sees the one before it.
     answerLock
       .withPermits(1)(
@@ -300,6 +304,18 @@ const make = Effect.gen(function* () {
           // A macOS permission is granted in System Settings, never by a click on the card.
           if (allowed !== null && item.subjects.some((subject) => subject.kind === "permission")) {
             return yield* new AccessRequestError({ reason: "system_settings_only" });
+          }
+          // Allow opens the sign-in view in the window that pressed it (1488). One that may not
+          // open it would use up the card, so the card stays for a window that may.
+          if (
+            allowed !== null &&
+            item.subjects.some((subject) => subject.kind === "sign-in") &&
+            !(yield* mayOpenSignIn ?? Effect.succeed(false))
+          ) {
+            const machineLabel = yield* thisMachineLabel.pipe(
+              Effect.catchCause(() => Effect.succeed(undefined)),
+            );
+            return yield* AccessRequestError.personOnly(machineLabel);
           }
           // Grants first: the card says allowed only once they are written.
           const added =

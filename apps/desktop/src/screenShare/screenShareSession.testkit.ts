@@ -475,6 +475,8 @@ export async function connect(
     readonly onRecord?: boolean;
     /** 2090: takeover token to embed in the signed proof. */
     readonly takeOver?: string;
+    /** 2101: how long the server says the device's session still lasts. */
+    readonly sessionLeftMs?: number;
   },
 ) {
   const sid = options?.sid ?? SID;
@@ -482,7 +484,7 @@ export async function connect(
   if (options?.onRecord ?? knowsMachine) r.store.rememberDevice(device.device.thumbprint);
   const bucket = () => (r.sentBySid ? (r.sentBySid.get(sid) ?? []) : r.sent);
   const from = bucket().length;
-  r.sessions.opened(sid, ENV, device.device);
+  r.sessions.opened(sid, ENV, device.device, options?.sessionLeftMs);
   const start = startScreenShareViewer({ mode: "view", deviceJwk: device.jwk, knowsMachine });
   const wire = (type: number, body: Uint8Array) => new Uint8Array([type, ...body]);
   r.sessions.received(
@@ -563,8 +565,8 @@ export async function connect(
 }
 
 /** A viewer that already knows the machine, allowed once by a person who authenticated. */
-export async function live(r: Rig, device: Device) {
-  const viewer = (await connect(r, device))!;
+export async function live(r: Rig, device: Device, options?: Parameters<typeof connect>[2]) {
+  const viewer = (await connect(r, device, options))!;
   await r.sessions.answerPrompt(SID, "once");
   await viewer.drain();
   return viewer;

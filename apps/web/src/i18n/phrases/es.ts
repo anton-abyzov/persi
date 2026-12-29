@@ -29,6 +29,7 @@ import { guidedAddEs } from "./guidedAdd/es";
 import { newYearEs } from "./newYear/es";
 import { starNoticeEs } from "./starNotice/es";
 import { allowedDevicesEs } from "./allowedDevices/es";
+import { screenAccessEs } from "./screenAccess/es";
 import { phoneInstallsEs } from "./phoneInstalls/es";
 import { featureLoadEs } from "./featureLoad/es";
 import { connectAdminFiltersEs } from "./connectAdminFilters/es";
@@ -58,6 +59,7 @@ export const es: PhraseCatalog = {
   ...newYearEs,
   ...starNoticeEs,
   ...allowedDevicesEs,
+  ...screenAccessEs,
   ...phoneInstallsEs,
   ...featureLoadEs,
   ...connectAdminFiltersEs,
@@ -490,8 +492,8 @@ export const es: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "Crea los worktrees de este proyecto desde la rama coincidente más reciente en origin en lugar de la rama local.",
   "Current version of the application.": "Versión actual de la aplicación.",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
-    "Eliminar las carpetas de la carpeta temporal que no hayan cambiado en esta cantidad de días, 14 de forma predeterminada. Las carpetas que usa un hilo, proyecto, sesión de agente, terminal o proceso en ejecución se conservan siempre. Una carpeta con contenido multimedia, archivos grandes o trabajo de Git sin guardar nunca se elimina automáticamente. Aparece en «Liberar espacio» para que decidas tú. Las carpetas antiguas de la carpeta temporal propia de un equipo tampoco se eliminan nunca automáticamente: también aparecen ahí. Las carpetas eliminadas no se copian a ningún sitio.",
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Only a folder that holds nothing but dependency installs, or a clean, pushed Git clone with its installs and build output, is deleted. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder with files of its own, such as scripts, notes, media or unsaved Git work, is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    "Eliminar las carpetas de la carpeta temporal que no hayan cambiado en esta cantidad de días, 14 de forma predeterminada. Solo se elimina una carpeta que no contiene más que dependencias instaladas, o un clon de Git limpio y subido con sus instalaciones y su salida de compilación. Las carpetas que usa un hilo, proyecto, sesión de agente, terminal o proceso en ejecución se conservan siempre. Una carpeta con archivos propios, como scripts, notas, contenido multimedia o trabajo de Git sin guardar, nunca se elimina automáticamente. Aparece en «Liberar espacio» para que decidas tú. Las carpetas antiguas de la carpeta temporal propia de un equipo tampoco se eliminan nunca automáticamente: también aparecen ahí. Las carpetas eliminadas no se copian a ningún sitio.",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "Eliminar los archivos de registro rotados inactivos tras esta cantidad de días. Los registros actuales se conservan.",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":

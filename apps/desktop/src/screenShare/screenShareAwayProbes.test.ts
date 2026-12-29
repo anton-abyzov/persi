@@ -33,6 +33,7 @@ describe("away readiness on the host", () => {
       lockDelay: "pass",
       clamshell: "pass",
       autoLogout: "pass",
+      restart: "unknown",
     });
     expect(calls).toEqual([
       "/usr/bin/pmset -g batt",
@@ -69,6 +70,7 @@ describe("away readiness on the host", () => {
       lockDelay: "warn",
       clamshell: "unknown",
       autoLogout: "unknown",
+      restart: "unknown",
     });
   });
   it("flags AC sleep and disabled password checks", async () => {
@@ -81,6 +83,7 @@ describe("away readiness on the host", () => {
       lockDelay: "fail",
       clamshell: "unknown",
       autoLogout: "unknown",
+      restart: "unknown",
     });
   });
   it("flags lid closure and a positive automatic logout delay in either domain", async () => {

@@ -345,9 +345,16 @@ it("says what each worktree switch removes, without the two rows overlapping", (
   );
   expect(idle).not.toContain("node_modules");
   // Old folders in a machine's own scratch folder are listed, never deleted automatically.
-  expect(description("Delete old scratch folders")).toContain(
+  const scratch = description("Delete old scratch folders");
+  expect(scratch).toContain(
     "Old folders in a machine's own scratch folder are never deleted automatically either",
   );
+  // Only installs (and, in a clean, pushed clone, build output) go; files of a folder's own stay.
+  expect(scratch).toContain(
+    "Only a folder that holds nothing but dependency installs, or a clean, pushed Git clone with its installs and build output, is deleted.",
+  );
+  expect(scratch).toContain("A folder with files of its own, such as scripts, notes,");
+  expect(scratch).not.toContain("holds media, large files or unsaved Git work");
 });
 
 it("leaves the resolved-chats switch out of a project's settings", () => {
