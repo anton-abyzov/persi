@@ -111,8 +111,8 @@ final class FixtureLink: PhoneLinking {
       chat.replyId = "a-release"
       chat.reply = "The build is green. I need your OK to publish."
       chat.approval = WatchApproval(
-        requestId: "req-release", title: "Command approval on Mac mini", summary: "npm publish --tag next",
-        details: "npm publish --tag next\n\nPublishes field-notes 3.1.0 from the release branch at 4f2c91a to the npm registry under the next tag.",
+        requestId: "req-release", title: "Command approval on Mac mini", summary: "./release.sh --channel next",
+        details: "./release.sh --channel next\n\nPublishes field-notes 3.1.0 from the release branch at 4f2c91a to the next channel.",
         choices: [WatchChoice(decision: "approve", label: "Approve"), WatchChoice(decision: "approveForSession", label: "For session"), WatchChoice(decision: "deny", label: "Deny")]
       )
     case Self.access:
@@ -163,7 +163,7 @@ final class FixtureLink: PhoneLinking {
       answered.approval = nil
       answered.isRunning = true
       chats[target] = answered
-      finish(target, after: .milliseconds(900), with: decision == "deny" ? "Understood. I will not publish." : "Published 3.1.0 to the next tag.")
+      finish(target, after: .milliseconds(900), with: decision == "deny" ? "Understood. I will not publish." : "Published 3.1.0 to the next channel.")
       return WatchReply(ok: true, conversation: answered)
     }
   }

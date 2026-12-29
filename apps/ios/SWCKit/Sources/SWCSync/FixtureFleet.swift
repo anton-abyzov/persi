@@ -47,7 +47,7 @@ enum FixtureFleet {
   static let listedProject = ProjectSummary(
     ref: onM4,
     title: "SpecWeave",
-    icon: .symbol(name: "dna", color: "amber"),
+    icon: .symbol(name: "layers", color: "amber"),
     machineLabel: "M4",
     machineOnline: true,
     isPinned: true,

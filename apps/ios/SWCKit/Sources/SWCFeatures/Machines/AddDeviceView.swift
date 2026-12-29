@@ -86,7 +86,7 @@ struct AddDeviceView: View {
   }
 
   static func shownLink(_ kind: Kind) -> String {
-    kind == .phone ? "Opens the App Store or Google Play" : "persi.dev/download"
+    kind == .phone ? "A download link for the other phone" : "persi.dev/download"
   }
 
   static func label(_ kind: Kind) -> String {
@@ -96,7 +96,7 @@ struct AddDeviceView: View {
   static func steps(_ kind: Kind, account: String) -> [String] {
     switch kind {
     case .phone:
-      ["Get Persi from the App Store or Google Play.",
+      ["Get Persi on the other phone from the link below.",
        "Sign in as \(account).",
        "The same computers appear there by themselves."]
     case .computer:
@@ -107,6 +107,6 @@ struct AddDeviceView: View {
   }
 
   static func footer(_ kind: Kind) -> String {
-    kind == .phone ? "iPhone or Android." : "Mac, Windows or Linux. A new computer may ask for a short approval code once."
+    kind == .phone ? "The link opens the right store for that phone." : "Mac, Windows or Linux. A new computer may ask for a short approval code once."
   }
 }

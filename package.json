@@ -23,6 +23,7 @@
     "icons:check": "node scripts/export-brand-icons.ts --check",
     "licenses:sync": "node scripts/sync-third-party-license-notices.ts",
     "brand:audit": "node scripts/studio-brand-audit.mjs",
+    "listing:lint": "node scripts/app-store-listing.mjs",
     "icons:export:android": "node scripts/export-android-icons.ts",
     "brand:rollout": "python3 scripts/export-studio-icons.py && node scripts/export-android-icons.ts",
     "build": "vp run --filter './apps/*' build",

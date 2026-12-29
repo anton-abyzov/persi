@@ -5,7 +5,7 @@ SCHEME := SpecWithCode
 DESTINATION ?= generic/platform=iOS Simulator
 DERIVED_DATA ?= build/DerivedData
 
-.PHONY: watch-build watch-shots watch-roundtrip project build test-core test-app shots fault-shots sim sim-build sim-test sim-smoke sim-run sim-stop testflight
+.PHONY: watch-build watch-shots watch-roundtrip project build test-core test-app shots fault-shots sim sim-build sim-test sim-smoke sim-run sim-stop testflight submit
 
 # The device viewer's stream script is bundled from the shared transport first.
 # Local projects are iPhone-only by default. WATCH=1 includes the watch app
@@ -73,6 +73,14 @@ testflight:
 	  echo "usage: make testflight V=<version> B=<build> [NOTES=\"What to Test\"]" >&2; exit 2; \
 	fi
 	bash Tools/release.sh '$(V)' '$(B)' '$(subst ','\'',$(NOTES))'
+
+# Check a staged version and submit it to App Review; DRY=1 (any value) only checks.
+# BUILD is the build id `make testflight` prints, not the build number.
+submit:
+	@if [ -z "$(V)" ] || [ -z "$(BUILD)" ]; then \
+	  echo "usage: make submit V=<version> BUILD=<build id> [DRY=1]" >&2; exit 2; \
+	fi
+	bash Tools/submit.sh '$(V)' '$(BUILD)' $(if $(DRY),--dry-run)
 
 # The Apple Watch app in simulators; see Tools/watch.sh.
 watch-build:

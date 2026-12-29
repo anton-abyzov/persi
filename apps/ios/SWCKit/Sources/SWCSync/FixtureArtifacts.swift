@@ -40,7 +40,7 @@ public nonisolated enum FixtureArtifacts {
       ```mermaid
       sequenceDiagram
         participant Dev as Coordinator
-        participant CI as GitHub Actions
+        participant CI as Build checks
         participant ASC as App Store Connect
         Dev->>CI: Merge and tag
         CI-->>Dev: Checks passed
@@ -145,7 +145,7 @@ public nonisolated enum FixtureArtifacts {
   thread: "thread:sample-review-1498"
   threadTitle: "Review iPhone rendering"
   savedAt: "2026-11-27T14:05:00.000Z"
-  reviewer: Muse Wonder Full 1.0
+  reviewer: Review agent
   date: November 27, 2026
   status: ship
   areas: [Mermaid, Reports, Sheets, Whiteboards]

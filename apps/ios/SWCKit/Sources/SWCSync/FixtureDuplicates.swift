@@ -58,7 +58,7 @@ enum FixtureDuplicates {
   private static func thread(_ id: String, _ projectId: String, _ title: String, _ updatedAt: Date) -> ThreadShell {
     let json = """
     {"createdBy":"user","creationSource":"mobile","id":"\(id)","projectId":"\(projectId)","title":"\(title)",
-     "providerInstanceId":"claude","modelSelection":{"instanceId":"claude","model":"claude-opus-4-5"},
+     "providerInstanceId":"Coding agent","modelSelection":{"instanceId":"Coding agent","model":"Default"},
      "runtimeMode":"full-access","interactionMode":"default","branch":null,"worktreePath":null,
      "lineage":{"parentThreadId":null,"relationshipToParent":null,"rootThreadId":"\(id)"},
      "forkedFrom":null,"activeProviderThreadId":null,"latestRunId":null,"activeRunId":null,"status":"idle",

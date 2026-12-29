@@ -15,7 +15,8 @@ public enum FixtureScenario: String, Sendable, CaseIterable {
   /// Like `default`, but every opened chat is mid-run with one queued message.
   case running
   /// Like `default`, but every opened chat streams one long reply, for
-  /// checks of what stays put while the transcript keeps changing.
+  /// checks of what stays put while the transcript keeps changing. It has
+  /// the long model list of `providers`.
   case streaming
   /// Like `streaming`, but the run thinks and calls tools instead of
   /// replying: a reasoning row grows behind the "Working" fold while tool
@@ -36,8 +37,8 @@ public enum FixtureScenario: String, Sendable, CaseIterable {
   case checkOutput = "check-output"
   case readability
   case threadLists = "thread-lists"
-  /// A new install's first project: its imported Claude Code and Codex
-  /// sessions, resolved, and one thread the coordinator started.
+  /// A new install's first project: its imported agent sessions, resolved,
+  /// and one thread the coordinator started.
   case imported
   /// Duplicate project registrations on the same machine (e.g. trailing slash
   /// or re-registered folder), built from shells as the live engine does;
@@ -76,8 +77,13 @@ public enum FixtureScenario: String, Sendable, CaseIterable {
   /// sheet, a picture and a whiteboard, served from a temporary folder, for
   /// checks of how the phone shows what agents hand over.
   case artifacts
+  /// Like `default`, with real provider names, logos and a long model list,
+  /// for checks of the model picker. Never used for sample mode or store shots.
+  case providers
 
   var isFleet: Bool { self == .fleet || self == .m4Blip || self == .minisBlip }
+  /// Whether threads run on real providers instead of the neutral sample agents.
+  var usesProviders: Bool { self == .providers || self == .streaming }
   var isOnePercy: Bool { self == .onePercy || self == .onePercyAway }
 }
 
@@ -197,6 +203,7 @@ public final class FixtureEngine: AppEngine {
         model.machines[0].status = .offline
         lastSeen[FixtureFleet.m4] = now.addingTimeInterval(-1800)
       }
+      // listing-lint: off
       if ProcessInfo.processInfo.arguments.contains("-SWCSwitcherFixture") {
         let reached = ProcessInfo.processInfo.arguments.contains("-SWCLinuxReached")
         let id = "fixture-linux"
@@ -205,6 +212,7 @@ public final class FixtureEngine: AppEngine {
         member.isUnreached = !reached
         model.projects[0].members.append(member)
       }
+      // listing-lint: on
       model.threadsByProject = [FixtureFleet.onM4: FixtureFleet.threads(now: now)]
       runsOn = FixtureFleet.runsOn
       recompute()
@@ -235,6 +243,7 @@ public final class FixtureEngine: AppEngine {
       return
     }
     model.machines = FixtureSample.machines
+    // listing-lint: off
     if scenario == .waitingDeviceNotices {
       model.machines[0].displayName = "m3"
       model.machines[0].color = .teal
@@ -244,6 +253,7 @@ public final class FixtureEngine: AppEngine {
       let requestId = ProcessInfo.processInfo.environment["SWCNoticeRequestID"] ?? "request-tablet"
       waitingDevices = [WaitingDevice(id: requestId, label: "Spare iPad", shortId: "K3PX", expiresAt: nil)]
     }
+    // listing-lint: on
     if scenario == .teamRules {
       model.machines = FixtureTeamRules.apply(to: model.machines, limited: FixtureSample.studio, broken: FixtureSample.buildBox, refusing: FixtureSample.travel)
       machineSettings[FixtureSample.studio] = MachineSettings(defaultRuntimeMode: .fullAccess, defaultModel: nil)
@@ -253,7 +263,7 @@ public final class FixtureEngine: AppEngine {
     model.aide = aideEnabled ? FixtureSample.aide : nil
     model.aideSeats = aideEnabled ? [FixtureSample.aide, FixtureSample.buildBoxAide] : []
     model.projects = FixtureSample.projects
-    var threads = FixtureSample.threads(now: now)
+    var threads = FixtureSample.threads(now: now, providers: scenario.usesProviders)
     if scenario == .threadLists { threads = FixtureSample.threadLists(threads, now: now) }
     if scenario == .imported { threads = FixtureSample.importedThreads(now: now) }
     model.threadsByProject = Dictionary(grouping: threads) { $0.projectRef ?? FixtureSample.specweave }
@@ -473,13 +483,13 @@ public final class FixtureEngine: AppEngine {
       if !(transcripts[target]?.last.map(Self.isRunningTool) ?? false) {
         // The running turn from the November 7, 2026 Duo report: a command, a
         // thought and four MCP calls before the call still in flight.
-        transcripts[target, default: []].append(row("t", .tool(title: "Ran cd ~/scratch/ig-reel-replies && ls -t | head -2", detail: nil, symbol: "terminal", status: .completed)))
+        transcripts[target, default: []].append(row("t", .tool(title: "Ran cd ~/notes/draft-replies && ls -t | head -2", detail: nil, symbol: "terminal", status: .completed)))
         transcripts[target, default: []].append(row("t", .reasoning(text: "Check the newest comments next.", streaming: false, seconds: 2)))
-        for name in ["chrome_tabs", "chrome_navigate", "chrome_snapshot", "chrome_evaluate"] {
+        for name in ["browser_tabs", "browser_navigate", "browser_snapshot", "browser_evaluate"] {
           let title = ToolPresentation(name: "mcp__studio-code__\(name)", output: nil).title
           transcripts[target, default: []].append(row("t", .tool(title: title, detail: nil, symbol: "wrench.and.screwdriver", status: .completed)))
         }
-        transcripts[target, default: []].append(row("t", .tool(title: "Running npm test", detail: "vitest run --reporter dot", symbol: "terminal", status: .running)))
+        transcripts[target, default: []].append(row("t", .tool(title: "Running ./check.sh", detail: "--reporter dot", symbol: "terminal", status: .running)))
       }
     }
     if scenario == .streaming, replies[target] == nil, !running.contains(target) {
@@ -602,7 +612,7 @@ public final class FixtureEngine: AppEngine {
     advancePlan(in: target)
     touch(target, preview: "Publishing 3.1.0", activity: .working)
     running.insert(target)
-    startReply("Published **3.1.0** to the `next` tag. The release workflow is running; I'll open the release PR once it's green.", in: target)
+    startReply("Published **3.1.0** to the `next` channel. The release workflow is running; I'll open the release PR once it's green.", in: target)
   }
 
   public func answerAccess(_ request: AccessRequestRow, in target: ChatTarget, answer: AccessAnswer) async throws {
@@ -921,7 +931,7 @@ public final class FixtureEngine: AppEngine {
       coordinatorModel: "Default",
       revision: 1
     )
-    draft.coordinatorChoices = FixtureSample.modelChoices
+    draft.coordinatorChoices = scenario.usesProviders ? FixtureSample.providerChoices : FixtureSample.modelChoices
     if scenario.isFleet, let choice = draft.coordinatorChoices.first {
       draft.coordinatorModel = choice.name
       draft.savedCoordinatorSelection = choice.selection
@@ -1099,10 +1109,10 @@ public final class FixtureEngine: AppEngine {
         rows.append(row("t", .tool(title: thread.preview ?? "Working", detail: nil, symbol: "terminal", status: .running)))
         running.insert(target)
       case .failed:
-        rows.append(row("t", .tool(title: "Ran npm test", detail: "3 files failed · exit code 1", symbol: "terminal", status: .failed)))
+        rows.append(row("t", .tool(title: "Ran ./check.sh", detail: "3 files failed · exit code 1", symbol: "terminal", status: .failed)))
         rows.append(row("e", .error(message: thread.preview ?? "The run failed.")))
       case .needsYou:
-        rows.append(row("q", .approval(requestId: "req-\(ref.threadId)", prompt: "git push origin HEAD", resolved: false, kind: "command", options: [ApprovalChoice(decision: .approve, label: "Approve"), ApprovalChoice(decision: .deny, label: "Deny")])))
+        rows.append(row("q", .approval(requestId: "req-\(ref.threadId)", prompt: "./release.sh --channel next", resolved: false, kind: "command", options: [ApprovalChoice(decision: .approve, label: "Approve"), ApprovalChoice(decision: .deny, label: "Deny")])))
       case .idle:
         rows.append(row("a", .assistant(markdown: thread.preview ?? "Done.", streaming: false)))
       }
@@ -1120,66 +1130,6 @@ public final class FixtureEngine: AppEngine {
       "Got it. I'll fold that into the current work.\n\nNext I'll run the checks again and post the results here."
     }
   }
-
-  private static func chunks(of text: String) -> [String] {
-    var words: [String] = []
-    var current = ""
-    for character in text {
-      current.append(character)
-      if character == " " || character == "\n" {
-        words.append(current)
-        current = ""
-      }
-    }
-    if !current.isEmpty { words.append(current) }
-    return stride(from: 0, to: words.count, by: 2).map { words[$0..<min($0 + 2, words.count)].joined() }
-  }
-
-  private static func checklist(in rows: [TranscriptRow], running: Bool) -> [TodoStep] {
-    for row in rows.reversed() {
-      if case let .plan(steps) = row.kind, !steps.isEmpty {
-        return running || steps.contains { $0.status != .completed } ? steps : []
-      }
-    }
-    return []
-  }
-
-  private static func finished(_ row: TranscriptRow) -> TranscriptRow {
-    var row = row
-    switch row.kind {
-    case let .assistant(markdown, true): row.kind = .assistant(markdown: markdown, streaming: false)
-    case let .reasoning(text, true, seconds): row.kind = .reasoning(text: text, streaming: false, seconds: seconds)
-    case let .tool(title, detail, symbol, .running): row.kind = .tool(title: title, detail: detail, symbol: symbol, status: .failed)
-    default: break
-    }
-    return row
-  }
-
-  /// Stop holds the queue: queued messages wait until it is resumed.
-  private static func held(_ row: TranscriptRow) -> TranscriptRow {
-    var row = row
-    if case let .user(text, .queued, attachments) = row.kind { row.kind = .user(text: text, state: .held, attachments: attachments) }
-    return row
-  }
-
-  private static func isRunningTool(_ row: TranscriptRow) -> Bool {
-    if case .tool(_, _, _, .running) = row.kind { return true }
-    return false
-  }
-
-  private static func requestId(of row: TranscriptRow) -> String? {
-    switch row.kind {
-    case let .approval(id, _, _, _, _), let .question(id, _, _): id
-    default: nil
-    }
-  }
-
-  static func label(forHost host: String?) -> String {
-    guard let host, !host.isEmpty else { return "New machine" }
-    if host.allSatisfy({ $0.isNumber || $0 == "." || $0 == ":" }) { return "Machine at \(host)" }
-    let name = (host.split(separator: ".").first.map(String.init) ?? host).replacingOccurrences(of: "-", with: " ")
-    return name.prefix(1).uppercased() + name.dropFirst()
-  }
 }
 
 private struct FixtureFailure: LocalizedError {
@@ -1192,8 +1142,8 @@ private struct FixtureFailure: LocalizedError {
 
 /// Sample data for the fixtures; extended in the scenario files beside it.
 enum FixtureSample {
-  /// Opus's options as a machine lists them.
-  static let claudeOptions: [ProviderOptionDescriptor] = [
+  /// The options of the sample agent's models.
+  static let sampleOptions: [ProviderOptionDescriptor] = [
     ProviderOptionDescriptor(id: "contextWindow", label: "Context window", kind: .select([
       .init(id: "200k", label: "200K"), .init(id: "1m", label: "1M", isDefault: true),
     ])),
@@ -1201,19 +1151,43 @@ enum FixtureSample {
       .init(id: "low", label: "Low"), .init(id: "medium", label: "Medium"), .init(id: "high", label: "High", isDefault: true),
       .init(id: "xhigh", label: "Extra High"), .init(id: "max", label: "Max"),
     ])),
-    ProviderOptionDescriptor(id: "ultracode", label: "Ultracode", description: "Multi-agent workflows on every task, at any effort", kind: .boolean),
     ProviderOptionDescriptor(id: "thinking", label: "Thinking", kind: .boolean, currentValue: .bool(true)),
     ProviderOptionDescriptor(id: "fastMode", label: "Fast Mode", kind: .boolean),
   ]
 
-  /// The models a fixture thread can switch to: a machine with many
-  /// providers, several of them serving the same model. Only Claude Code's
-  /// models take options.
-  static let modelChoices: [ModelChoice] = {
+  /// The models a sample thread can switch to. Store visitors and App Review
+  /// see these, so they name no real provider or model and carry no logo.
+  static let modelChoices: [ModelChoice] = [
+    ModelChoice(instanceId: "coding-agent", provider: "Coding agent", slug: "default", name: "Default", descriptors: sampleOptions),
+    ModelChoice(instanceId: "coding-agent", provider: "Coding agent", slug: "fast", name: "Fast"),
+    ModelChoice(instanceId: "coding-agent", provider: "Coding agent", slug: "thorough", name: "Thorough", descriptors: sampleOptions),
+  ]
+
+  static let sampleSelection = ModelSelection(instanceId: "coding-agent", model: "default", options: [ModelOption(id: "effort", value: .string("high"))])
+
+  /// The agent a sample thread runs on. Without a brand the app draws its own glyph.
+  static func agent(for threadId: String) -> ThreadIdentity {
+    switch threadId {
+    case "t-handoff": ThreadIdentity(provider: "Docs agent", model: "Default")
+    case "t-ledger": ThreadIdentity(provider: "Review agent", model: "Default")
+    default: ThreadIdentity(provider: "Coding agent", model: "Default")
+    }
+  }
+
+  // Real provider names, for the scenarios in `FixtureScenario.usesProviders`
+  // only. Those open by launch argument or in tests, never in sample mode.
+  // listing-lint: off
+  static let providerOptions: [ProviderOptionDescriptor] = sampleOptions + [
+    ProviderOptionDescriptor(id: "ultracode", label: "Ultracode", description: "Multi-agent workflows on every task, at any effort", kind: .boolean),
+  ]
+
+  /// A machine with many providers, several of them serving the same model.
+  /// Only Claude Code's models take options.
+  static let providerChoices: [ModelChoice] = {
     func models(_ instanceId: String, _ provider: String, _ brand: String?, _ list: [(String, String)], descriptors: [ProviderOptionDescriptor] = []) -> [ModelChoice] {
       list.map { ModelChoice(instanceId: instanceId, provider: provider, brand: brand, slug: $0.0, name: $0.1, descriptors: descriptors) }
     }
-    return models("claudeAgent", "Claude Code", "claude", [("claude-fable-5-2", "Fable 5.2"), ("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5")], descriptors: claudeOptions)
+    return models("claudeAgent", "Claude Code", "claude", [("claude-fable-5-2", "Fable 5.2"), ("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5")], descriptors: providerOptions)
       + models("codex", "Codex", "openai", [("gpt-5.5", "GPT-5.5"), ("gpt-6.2-sol", "GPT-6.2 Sol"), ("gpt-6-astra", "GPT-6 Astra"), ("gpt-6-luna", "GPT-6 Luna")])
       + models("muse", "Muse Code", "meta", [("muse-wonder-full-1.0", "Wonder Full 1.0"), ("muse-wonder-1.0", "Wonder 1.0")])
       + models("cursor", "Cursor", "cursor", [("claude-opus-5-5", "Claude Opus 5.5"), ("claude-fable-5-2", "Claude Fable 5.2"), ("gemini-4-carbon", "Gemini 4 Carbon"), ("gpt-6.2-sol", "GPT-6.2 Sol"), ("grok-4.7", "Grok 4.7")])
@@ -1225,6 +1199,17 @@ enum FixtureSample {
       + models("gemini", "Gemini CLI (Vertex AI)", "gemini", [("gemini-4-carbon", "Gemini 4 Carbon"), ("gemini-4-neon", "Gemini 4 Neon"), ("gemini-4-flash", "Gemini 4 Flash")])
       + models("opencode", "OpenCode Go", "opencode", [("kimi-k3", "Kimi K3"), ("qwen-4-coder", "Qwen 4 Coder")])
   }()
+
+  static let providerSelection = ModelSelection(instanceId: "claudeAgent", model: "claude-opus-5-5", options: [ModelOption(id: "effort", value: .string("high"))])
+
+  static func providerAgent(for threadId: String) -> ThreadIdentity {
+    switch threadId {
+    case "t-handoff": ThreadIdentity(provider: "Codex", model: "GPT-6.1 Sol", providerBrand: "openai", modelBrand: "openai")
+    case "t-ledger": ThreadIdentity(provider: "GitHub Copilot", model: "Opus 5.5", providerBrand: "copilot", modelBrand: "claude")
+    default: ThreadIdentity(provider: "Claude Code", model: "Opus 5.5", providerBrand: "claude", modelBrand: "claude")
+    }
+  }
+  // listing-lint: on
 
   static let studio = "env-studio-mac"
   static let buildBox = "env-build-box"
@@ -1249,6 +1234,8 @@ enum FixtureSample {
     ]
   }
 
+  // Only the `devices` scenario, opened by launch argument, shows these.
+  // listing-lint: off
   static let devices: [String: MachineDevices] = [
     studio: MachineDevices(support: .available, sessions: [
       DeviceSessionSummary(environmentId: studio, hostId: "local", deviceId: "439CE36F-1D2B-4F0A-9C77-2B1E5A0D6C11", isAndroid: false, name: "iPhone 17 Pro", detail: "iOS 26.0 · Office Mac", threadIds: ["t-release"]),
@@ -1256,13 +1243,14 @@ enum FixtureSample {
     ]),
     buildBox: MachineDevices(support: .unavailable(MachineDevices.disabledMessage)),
   ]
+  // listing-lint: on
   static let verified = ProjectRef(environmentId: studio, projectId: "verified-skill")
   static let recipes = ProjectRef(environmentId: buildBox, projectId: "recipe-app")
   static let docs = ProjectRef(environmentId: travel, projectId: "docs-site")
 
   static let machines: [MachineSummary] = [
     MachineSummary(id: studio, label: "Office Mac", status: .connected, platform: "macOS · arm64", serverVersion: "0.42.1", address: "https://studio-mac.local:3773", tokenDaysLeft: 24),
-    MachineSummary(id: buildBox, label: "Build box", status: .connected, platform: "Linux · x64", serverVersion: "0.42.1", address: "https://build-box.local:3773", tokenDaysLeft: 3),
+    MachineSummary(id: buildBox, label: "Build box", status: .connected, platform: "macOS · x64", serverVersion: "0.42.1", address: "https://build-box.local:3773", tokenDaysLeft: 3),
     MachineSummary(id: travel, label: "Travel laptop", status: .offline, platform: "macOS · arm64", serverVersion: "0.41.0", address: "http://192.168.1.24:3773", tokenDaysLeft: 12),
   ]
 
@@ -1286,7 +1274,7 @@ enum FixtureSample {
   )
 
   static let projects: [ProjectSummary] = [
-    ProjectSummary(ref: specweave, title: "SpecWeave", icon: .symbol(name: "dna", color: "amber"), machineLabel: "Office Mac", machineOnline: true, isPinned: true),
+    ProjectSummary(ref: specweave, title: "SpecWeave", icon: .symbol(name: "layers", color: "amber"), machineLabel: "Office Mac", machineOnline: true, isPinned: true),
     // Linked across three machines, so rows show more than one.
     ProjectSummary(ref: verified, title: "Verified Skill", icon: .symbol(name: "shield-check", color: "green"), machineLabel: "Office Mac", machineOnline: true, isPinned: true, members: [
       ProjectMember(ref: verified, machineLabel: "Office Mac", machineOnline: true, isCoordinator: true),
@@ -1297,7 +1285,7 @@ enum FixtureSample {
     ProjectSummary(ref: docs, title: "Docs site", icon: .symbol(name: "book-open", color: "blue"), machineLabel: "Travel laptop", machineOnline: false),
   ]
 
-  static func threads(now: Date) -> [ThreadSummary] {
+  static func threads(now: Date, providers: Bool = false) -> [ThreadSummary] {
     func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
     func thread(_ id: String, _ project: ProjectRef, _ projectTitle: String, _ machine: String, _ title: String, _ activity: ThreadActivity, _ preview: String, updated: Double, started: Double? = nil, pinned: Bool = false, resolved: Bool = false, unread: Bool = false, plan: (Int, Int)? = nil) -> ThreadSummary {
       var summary = ThreadSummary(
@@ -1315,19 +1303,15 @@ enum FixtureSample {
         machineLabel: machine,
         machineOnline: project.environmentId != travel,
         planProgress: plan.map { PlanProgress(completed: $0.0, total: $0.1) },
-        identity: id == "t-handoff" ? ThreadIdentity(provider: "Codex", model: "GPT-6.1 Sol", providerBrand: "openai", modelBrand: "openai")
-          : id == "t-ledger" ? ThreadIdentity(provider: "GitHub Copilot", model: "Opus 5.5", providerBrand: "copilot", modelBrand: "claude")
-          : ThreadIdentity(provider: "Claude Code", model: "Opus 5.5", providerBrand: "claude", modelBrand: "claude")
+        identity: providers ? providerAgent(for: id) : agent(for: id)
       )
       summary.isDone = activity == .idle
       summary.runtimeMode = .fullAccess
       if id != "t-handoff", id != "t-ledger" {
-        summary.traits = ModelTraits(
-          selection: ModelSelection(instanceId: "claudeAgent", model: "claude-opus-5-5", options: [ModelOption(id: "effort", value: .string("high"))]),
-          descriptors: FixtureSample.claudeOptions
-        )
-        summary.modelChoices = FixtureSample.modelChoices
-        summary.modelSelection = summary.traits?.selection
+        let selection = providers ? providerSelection : sampleSelection
+        summary.modelChoices = providers ? providerChoices : modelChoices
+        summary.traits = summary.modelChoices.first { $0.matches(selection) }?.traits(for: selection)
+        summary.modelSelection = selection
       }
       // Handed to the build box, so the project's threads span two machines.
       if id == "t-flaky" { summary.placement.runsOn = "Build box" }
@@ -1335,10 +1319,10 @@ enum FixtureSample {
       return summary
     }
     return [
-      thread("t-release", specweave, "SpecWeave", "Office Mac", "Release 3.1 checklist", .needsYou, "Wants to run npm publish --tag next", updated: 1, started: 9, unread: true, plan: (3, 5)),
+      thread("t-release", specweave, "SpecWeave", "Office Mac", "Release 3.1 checklist", .needsYou, "Wants to run ./release.sh --channel next", updated: 1, started: 9, unread: true, plan: (3, 5)),
       thread("t-handoff", specweave, "SpecWeave", "Office Mac", "Write handoff docs for cross-tool pickup", .working, "Editing docs/handoff.md", updated: 0.5, started: 2, plan: (2, 5)),
       thread("t-ledger", specweave, "SpecWeave", "Office Mac", "Fix ledger merge conflicts", .working, "Running the ledger tests", updated: 3, started: 14, plan: (3, 4)),
-      thread("t-flaky", specweave, "SpecWeave", "Office Mac", "Investigate flaky end-to-end run", .failed, "npm test exited with code 1 in 3 files", updated: 40),
+      thread("t-flaky", specweave, "SpecWeave", "Office Mac", "Investigate flaky end-to-end run", .failed, "The checks exited with code 1 in 3 files", updated: 40),
       thread("t-verify-gate", specweave, "SpecWeave", "Office Mac", "Add verify gate to CI", .idle, "PR #42 open; waiting for checks", updated: 120, pinned: true),
       thread("t-changelog", specweave, "SpecWeave", "Office Mac", "Draft changelog for 3.0.24", .idle, "Changelog merged in #39", updated: 1440, resolved: true),
       thread("t-ranking", verified, "Verified Skill", "Office Mac", "Improve skill search ranking", .working, "Comparing ranking results", updated: 2, started: 6, plan: (1, 3)),
@@ -1356,7 +1340,7 @@ enum FixtureSample {
 
   static func goal(for projectId: String) -> String {
     switch projectId {
-    case "specweave": "Plan work in a spec, let any tool do it, and keep the record in git. Ship small releases often and keep the docs current."
+    case "specweave": "Plan work in a spec, let any tool do it, and keep the record beside the code. Ship small releases often and keep the docs current."
     case "verified-skill": "Make it easy to find skills that are safe to install, and show why each one can be trusted."
     case "recipe-app": "A recipe app that works offline and makes weekly meal planning quick."
     case "docs-site": "Clear, searchable docs for every release."
@@ -1379,7 +1363,7 @@ enum FixtureSample {
       Good morning. Here's where things stand across your machines.
 
       **Needs you**
-      - *Release 3.1 checklist* in SpecWeave wants approval to publish to npm.
+      - *Release 3.1 checklist* in SpecWeave wants approval to publish.
 
       **Working**
       - *Write handoff docs for cross-tool pickup* (2 of 5 tasks)
@@ -1411,7 +1395,7 @@ enum FixtureSample {
     var report = "## Ministorm report\n\n"
     for section in 1...24 {
       report += "### Step \(section)\n\nRoot `/home/dev/projects/fleet` on branch `feature/handoff`, HEAD `73b0efcc9a873ff24ad2490b5dfe20810d8929f3`. "
-      report += "Nested package `console-ui` verified with `npm run i18n-audit && vitest run`.\n\n- Checkpoint marker M4-CONTEXT-\(section)\n- No installs, builds or writes\n\n"
+      report += "Nested package `console-ui` verified with `./check.sh --locales && ./check.sh --unit`.\n\n- Checkpoint marker M4-CONTEXT-\(section)\n- No installs, builds or writes\n\n"
     }
     rows.append(.assistant(markdown: report, streaming: false))
     return rows
@@ -1452,18 +1436,18 @@ enum FixtureSample {
   ]
 
   static let releaseTranscript: [TranscriptRow.Kind] = [
-    .user(text: "Prepare the 3.1 release. Run the full checks, update the changelog and publish to the next tag when everything passes."),
+    .user(text: "Prepare the 3.1 release. Run the full checks, update the changelog and publish to the next channel when everything passes."),
     .reasoning(text: "The release script lives in scripts/release. Run the checks first, then bump the version and build the changelog from merged pull requests.", streaming: false, seconds: 14),
     .plan(steps: [
       TodoStep(id: "r1", text: "Run the full test suite", status: .completed),
       TodoStep(id: "r2", text: "Update CHANGELOG.md", status: .completed),
       TodoStep(id: "r3", text: "Bump the version to 3.1.0", status: .completed),
-      TodoStep(id: "r4", text: "Publish to npm with the next tag", status: .running),
+      TodoStep(id: "r4", text: "Publish to the next channel", status: .running),
       TodoStep(id: "r5", text: "Open the release pull request", status: .pending),
     ]),
-    .tool(title: "Ran npm test", detail: "1,482 passed · 0 failed · 41.2s", symbol: "terminal", status: .completed),
+    .tool(title: "Ran ./check.sh", detail: "1,482 passed · 0 failed · 41.2s", symbol: "terminal", status: .completed),
     .tool(title: "Edited CHANGELOG.md", detail: "+38 −2", symbol: "pencil", status: .completed),
-    .tool(title: "Ran npm version 3.1.0", detail: "--no-git-tag-version", symbol: "terminal", status: .completed),
+    .tool(title: "Ran ./release.sh --set-version 3.1.0", detail: "Updated 2 files", symbol: "terminal", status: .completed),
     .subagent(title: "Checked the docs for old version numbers", child: ThreadRef(environmentId: studio, threadId: "t-changelog")),
     .assistant(markdown: """
       ## Release 3.1 is ready to publish
@@ -1484,9 +1468,9 @@ enum FixtureSample {
       This is what runs next:
 
       ```bash
-      npm publish --tag next
-      git tag v3.1.0
-      git push origin v3.1.0
+      ./release.sh --channel next
+      ./release.sh --tag v3.1.0
+      ./release.sh --notes CHANGELOG.md
       ```
 
       The package is 1.8 MB with 214 files. Nothing from `.env` files or `.specweave/state` is included; I checked the tarball list.
@@ -1501,16 +1485,11 @@ enum FixtureSample {
 
       ### After publishing
       - Watch the release workflow until it's green.
-      - Move the `latest` tag after a day on `next`.
+      - Move it to the `latest` channel after a day on `next`.
       - Post the changelog link in the project notes.
 
       Say the word if you'd like a dry run first.
       """, streaming: false),
-    .approval(requestId: "req-publish", prompt: "npm publish --tag next", resolved: false, kind: "command", options: [ApprovalChoice(decision: .approve, label: "Approve"), ApprovalChoice(decision: .deny, label: "Deny")]),
+    .approval(requestId: "req-publish", prompt: "./release.sh --channel next", resolved: false, kind: "command", options: [ApprovalChoice(decision: .approve, label: "Approve"), ApprovalChoice(decision: .deny, label: "Deny")]),
   ]
-}
-
-extension FixtureEngine {
-  /// The sample threads' refs, for content search (FixtureSearch.swift).
-  static func sampleThreadRefs() -> [ThreadRef] { FixtureSample.threads(now: .now).map(\.ref) }
 }

@@ -43,8 +43,10 @@ extension FixtureSample {
   /// fix stored, to show how the row reads until that desktop updates.
   static func importedThreads(now: Date) -> [ThreadSummary] {
     func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+    // listing-lint: off
     let claude = ThreadIdentity(provider: "Claude Code", model: "Opus 5.5", providerBrand: "claude", modelBrand: "claude")
     let codex = ThreadIdentity(provider: "Codex", model: "GPT-5.5", providerBrand: "openai", modelBrand: "openai")
+    // listing-lint: on
     func thread(_ id: String, _ title: String, _ identity: ThreadIdentity, updated: Double, resolved: Bool = true) -> ThreadSummary {
       var summary = ThreadSummary(
         ref: ThreadRef(environmentId: studio, threadId: id),

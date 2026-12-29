@@ -1,17 +1,37 @@
 # App Store and TestFlight listing
 
-Listing copy and answers for Persi for iPhone and iPad. The App Store Connect app is `6824245458` (`com.specwithcode.ios`); 0.1.10 (60) is on the App Store (December 9, 2026). Releasing is under Release below.
+Listing copy and answers for Persi for iPhone and iPad. This file is the source: App Store Connect gets its text from here. `make submit` refuses a version whose review notes differ from it.
 
-| Field            | Value                                                                         |
-| ---------------- | ----------------------------------------------------------------------------- |
-| Bundle id        | `com.specwithcode.ios` (Release); Debug builds use `com.specwithcode.ios.dev` |
-| Version          | `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`            |
-| Platform         | iPhone and iPad (one Universal build), iOS and iPadOS 26.0 or later, every orientation on iPad |
-| Primary language | English (U.S.)                                                                |
-| Suggested SKU    | `specwithcode-ios`                                                            |
-| Copyright        | 2026 Anton Abyzov                                                             |
+The App Store Connect app is `6824245458`. Read the live version instead of trusting a number in a document:
 
-Character counts below are Unicode characters, counted with Python `len()` on the text inside each block.
+```sh
+asc versions list --app 6824245458 --platform IOS --limit 5 --output table
+```
+
+The live one is the highest version in state `READY_FOR_DISTRIBUTION`. A version you can still edit is in `PREPARE_FOR_SUBMISSION`.
+
+| Field            | Value                                                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ |
+| Bundle id        | `com.specwithcode.ios` (Release); Debug builds use `com.specwithcode.ios.dev`                                |
+| Version          | Set by `make testflight V=<version> B=<build>`. The numbers in `project.yml` are only for local builds       |
+| Platform, live   | Every version up to 1.0.5 is iPhone only, with an Apple Watch app                                             |
+| Platform, next   | Builds from `main` are Universal: iPhone and iPad, iOS and iPadOS 26.0 or later, with the Apple Watch app     |
+| Primary language | English (U.S.), the only locale                                                                              |
+| Copyright        | 2026 EasyChamp, Inc.                                                                                         |
+
+The text blocks below are written for the next Universal build. The live listing keeps its older text until that version is approved.
+
+Counts are Unicode characters, counted with Python `len()` on the text inside each block.
+
+## Rules for every listing
+
+1. No third-party product, company or model name, and no third-party logo, in the name, subtitle, promotional text, description, keywords, What's New, What to Test, any screenshot or any preview video. The only exception is written permission from the owner of the name.
+2. Say what the app does in general words: "your AI coding agents", "the AI tools you already use", "your own computers".
+3. The sample data in the app and every screenshot count as listing. App Review and store visitors see both.
+4. The App Review notes may name Tailscale, Google and GitHub, because App Review needs them to follow the steps. They name no other third party.
+5. Apple's own names are fine where they describe a feature: iPhone, iPad, Mac, Siri, Apple Watch, App Store, TestFlight, Sign in with Apple, Keychain. Apple rejects an app name that contains "iPhone".
+
+`node scripts/app-store-listing.mjs`, run from the repository root, checks the blocks in this file and the sample data. It reads text only. Nothing but a person can check a picture.
 
 ## App name
 
@@ -21,7 +41,7 @@ Limit 30. Count: 28.
 Persi: AI Agents & Assistant
 ```
 
-If App Store Connect says the name is taken, use `Persi: AI Assistant & Agents` (28). Apple rejects names that contain "iPhone".
+If App Store Connect says the name is taken, use `Persi: AI Assistant & Agents` (28).
 
 ## Subtitle
 
@@ -41,10 +61,10 @@ Your personal assistant and your coding agents, on the machines you already run.
 
 ## Description
 
-Limit 4000. Count: 2068.
+Limit 4000. Count: 2336.
 
 ```text
-Persi is one SI (super intelligence) for all your work: the models you already use, working as one. Persi for iPhone is the companion to Persi on your computers. Persi is a personal assistant and a software factory in one: it runs the AI coding tools you already use, on your own machines, and keeps every project moving. Pair your phone once, then follow and steer the work from wherever you are.
+Persi is one SI (super intelligence) for all your work: the models you already use, working as one. Persi for iPhone and iPad is the companion to Persi on your computers. Persi is a personal assistant and a software factory in one: it runs the AI coding tools you already use, on your own machines, and keeps every project moving. Connect once, then follow and steer the work from wherever you are.
 
 Ask Persi
 Persi is your personal assistant. Ask what needs you today, get a summary across all your machines, or ask it to remind you about something later.
@@ -53,7 +73,7 @@ Chat with each project's coordinator
 Every project opens as a chat with its coordinator. Ask for status, hand over a new task or change direction without opening a laptop.
 
 Follow threads on any machine
-See which threads need you, which are working and which are idle, grouped by project. Open a thread to read its progress and see how far its plan has come.
+See which threads need you, which failed, which are working and which are finished. Open a thread to read its progress and see how far its plan has come.
 
 Stay in control
 Send a message, or queue one to run after the current one. Stop a run. Approve or deny a command once or for the whole session. Pin, resolve, reopen and archive threads.
@@ -61,28 +81,41 @@ Send a message, or queue one to run after the current one. Stop a run. Approve o
 Change the settings that matter
 Edit a project's name, goal and instructions, pause its coordinator or archive it. Choose the machine and approval mode for new threads, name your phone, and pick a light or dark look.
 
-Pair in seconds
-On your computer, open Persi, go to Settings > Machines and choose Pair a phone. Scan the QR code or paste the pairing link. The phone then talks straight to each machine over your local network, a private VPN or an address you set up. A pairing lasts 30 days; pair again to renew it.
+Connect in seconds
+On your computer, open Persi, go to Settings > Machines, press Add a device or machine, choose A phone, then Show QR code. Scan the QR code or paste the connection link. The app then talks straight to that computer over your local network, a private VPN or an address you set up. This connection lasts 30 days; connect again to renew it.
+An account is optional. Sign in on your computers and in the app to reach them all from anywhere.
 
 Private by design
-The app has no ads, no analytics and no tracking. It talks only to your own machines, which pass your messages to the AI tools you set up there. Pairing tokens stay in the iOS Keychain on this phone.
+The app has no ads, no analytics and no tracking. Your messages go only to your own computers, which pass them to the AI tools you set up there. If you sign in, a sign-in service and a relay connect the app to your computers and send notifications. Connection tokens stay in the Keychain on this device.
 
-Try it before you pair
+Try it before you connect
 Tap Explore with sample data on the welcome screen to look around with made-up machines and projects.
 
 Requirements
-Persi running on at least one computer your phone can reach.
+Persi running on at least one computer your phone or iPad can reach.
 
 Learn more at persi.dev.
 ```
 
 ## Keywords
 
-Limit 100. Count: 93.
+Limit 100. Count: 89.
 
 ```text
-si,coding,agents,ai,assistant,remote,coordinator,developer,approval,spec,workflow,git,factory
+si,coding,agents,ai,assistant,remote,coordinator,developer,approval,spec,workflow,factory
 ```
+
+Decision: `git` is dropped, because it is a third-party name. The live listing still has it until the next version.
+
+## What's New
+
+Limit 4000. Count: 83.
+
+```text
+Chats, threads and connections to your computers are easier to use in this version.
+```
+
+This is a template. Write the real text for each version, from what changed since the last one in the store, and put it on the staged version. It follows the rules above and the lint reads it. `asc release stage --copy-metadata-from` carries the previous version's text forward, so an old or named text comes back unless you replace it. `make submit` refuses the template line and an empty field. It cannot tell that the text is the previous version's.
 
 ## Category
 
@@ -113,129 +146,199 @@ Content rights ("Does your app contain, show, or access third-party content?"): 
 
 ## URLs
 
-| Field              | URL                       |
-| ------------------ | ------------------------- |
-| Support URL        | https://persi.dev/support |
-| Marketing URL      | https://persi.dev         |
-| Privacy policy URL | https://persi.dev/privacy |
+| Field              | Use now                          | Later                       |
+| ------------------ | -------------------------------- | --------------------------- |
+| Marketing URL      | `https://persi.dev`              | no change                   |
+| Support URL        | `https://spec-weave.com/support` | `https://persi.dev/support` |
+| Privacy policy URL | `https://spec-weave.com/privacy` | `https://persi.dev/privacy` |
 
-Switch each field only once its URL answers 200 with its own page (stage 2 of the persi.dev move). Until then keep `https://spec-weave.com/support`, `https://spec-weave.com` and `https://spec-weave.com/privacy`. On December 24, 2026:
+Switch a field only once its new URL answers 200 with its own page. On December 29, 2026 the live listing already had `https://persi.dev`, the three URLs under "Use now" answered 200, and `https://persi.dev/support` and `https://persi.dev/privacy` answered 404. `make submit` opens all three URLs of the staged version.
 
-- Marketing URL: ready. `https://persi.dev` answers 200, and the listing still shows `https://spec-weave.com`. It changes with the next version (Release, step 4).
-- Support URL and Privacy policy URL: not ready. `https://persi.dev/support` and `https://persi.dev/privacy` answer 404.
-
-App Store Connect locks Support URL and Marketing URL on a version that is Ready for Distribution. Only Promotional Text, Copyright and the App Review information have an Edit button there, so these two URLs change only on a new version, before it is submitted.
-
-Both are live on spec-weave.com since 18 October 2026: the support page and the privacy policy's "Persi for iPhone" section (anton-abyzov/specweave#2094). Every claim in that section was checked against this app's code: what it connects to, what it stores where (the machine list in `machines.json`, tokens in the Keychain on this device only, two `UserDefaults` keys), that a pairing code works once, and that removing a machine on the phone does not revoke it on the computer.
+App Store Connect locks the Support URL and Marketing URL on a version that is Ready for Distribution. Only Promotional Text, Copyright and the App Review information can be edited there, so these two change only on a new version, before it is submitted.
 
 ## App Privacy
 
-Answer: **Data Not Collected**.
+The next version must not say **Data Not Collected**. The live label still says so, and that is wrong for a build with sign-in. Answer:
 
-Why: the app sends data only to the user's own machines, which the developer does not run or have access to, and it contains no analytics, crash reporting, advertising or other third-party SDKs. `App/PrivacyInfo.xcprivacy` agrees: no tracking, no tracking domains, no collected data types, one required-reason API (`UserDefaults`, reason `CA92.1`).
+| Data type                  | What it is                                                    | Linked to the user | Purpose           | Tracking |
+| -------------------------- | ------------------------------------------------------------- | ------------------ | ----------------- | -------- |
+| Contact Info: Name         | The name on the account                                       | Yes                | App Functionality | No       |
+| Contact Info: Email        | The email address on the account                              | Yes                | App Functionality | No       |
+| Identifiers: User ID       | The account's id at the sign-in service                       | Yes                | App Functionality | No       |
+| Identifiers: Device ID     | The app's random device id, a phone identity hash and the push token | Yes         | App Functionality | No       |
+
+Without an account the app sends none of this to us. The phone's name goes with the device id.
+
+Change these three together, in the same release:
+
+1. The App Privacy answers in App Store Connect.
+2. `App/PrivacyInfo.xcprivacy` (`NSPrivacyCollectedDataTypes`). It declares no tracking and one required-reason API, `UserDefaults` with reason `CA92.1`. The sign-in SDK ships its own manifest.
+3. The privacy policy's "Persi for iPhone" section. It must describe the account, the relay, push notifications, the microphone, and voice providers on the user's own key.
+
+Settle this before answering: with an account, the relay also stores the project title, thread title and a status line of recent threads, to send notifications (`relay_agent_activity_rows` in `infra/relay/src/persistence/schema.ts`). By Apple's definition that looks like User Content > Other User Content, linked, App Functionality. The recommendation is to declare it. The Android answers in `apps/android/play/listing/en-US/data-safety.md` go further and declare messages and photos too, because a computer reached through the account may be reached through the relay.
 
 ## Export compliance
 
-The app uses only standard HTTP, HTTPS/TLS and WebSocket connections through Apple's networking APIs (plain HTTP and WebSocket only on the user's local network), plus the iOS Keychain. That is exempt encryption, so `ITSAppUsesNonExemptEncryption` is `NO`. It is set in `project.yml` (`INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO`) and present in the built Release `Info.plist`, so App Store Connect will not ask the export compliance questions for each build.
+The app uses only standard HTTP, HTTPS/TLS and WebSocket connections through Apple's networking APIs (plain HTTP and WebSocket only for a directly connected computer), plus the iOS Keychain. That is exempt encryption, so `ITSAppUsesNonExemptEncryption` is `NO`. It is set in `project.yml` (`INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO`), so App Store Connect does not ask the export compliance questions for each build.
+
+## Capabilities
+
+The App ID needs Sign in with Apple and Push Notifications, and the App Group `group.com.specwithcode.ios`. `Tools/release.sh` signs with `Config/Connect.entitlements`, which holds all three. An archive without it fails, because an app that offers Google must offer Sign in with Apple too (guideline 4.8).
 
 ## App Review notes
 
-Limit 4000. Count: 2711.
+Limit 4000. Count: 3509.
 
-The Widgets paragraph answers App Review's question of December 10, 2026 (Guideline 2.1, information needed: does the app include widgets, and how to view them); keep it too. The VPN paragraph answers App Review's automated VPN check, which rejected 0.1.0 (2) under 2.1.0 on 19 October 2026 because the app recognizes Tailscale addresses. Keep it in the notes for every submission.
+Three paragraphs answer earlier App Review messages, so keep them in every submission. The VPN paragraph answers the automated VPN check that rejected 0.1.0 (2) under 2.1.0 on October 19, 2026, because the app recognizes Tailscale addresses. The Live Activity and Apple Watch paragraphs answer the question of December 10, 2026 (guideline 2.1): does the app include widgets, and how to view them.
 
 ```text
-No account or sign-in is needed. Persi for iPhone is a remote control for Persi, a desktop app people run on their own computers. Real use needs Persi running on a computer the phone can reach; the phone pairs with it once using a one-time code shown as a QR code or link (on the computer: Settings > Machines > Pair a phone).
+Persi for iPhone and iPad is a companion app. It controls Persi, a desktop app people run on their own computers. It sells no AI service or subscription, has no in-app purchases and bundles no third-party runtime.
 
-To review without a computer, use the built-in sample data:
-1. Launch the app. The welcome screen opens.
-2. Tap "Explore with sample data" at the bottom of the screen. A "Sample data" bar stays at the top; tap Exit there to leave.
-3. Persi, the personal assistant, opens as a chat. Tap the menu button (top left) for the drawer with projects, recent threads and settings (gear, bottom left).
-4. Tap SpecWeave to open its coordinator chat, then the Threads button (top right) to see threads grouped as Needs you, Failed, Working and Finished.
-5. Open "Release 3.1 checklist" to see an approval card with Approve, For session and Deny. The ... menu has Pin, Resolve, Mark unread and Archive.
-6. Tap the project title at the top of a project chat for project settings. Tap the gear in the drawer for global settings and the list of machines.
+Sign-in is optional: Sign in with Apple or Google. The demo account in the App Review sign-in fields is a Google account, so use Continue with Google. The Mac linked to it stays online during review. A screen recording of the whole flow is attached.
 
-The sample data is made up and stays on the device; nothing is sent anywhere in that mode.
+WITHOUT AN ACCOUNT (sample data)
+1. Launch the app and tap "Explore with sample data" on the welcome screen. A "Sample data" bar stays at the top; Exit leaves it.
+2. Persi, the assistant, opens as a chat. The menu button (top left) shows projects, recent threads and Settings (gear). On iPad this list is a sidebar.
+3. Tap SpecWeave, then the Threads button (top right). Threads are grouped as Needs you, Failed, Working, "Finished, not resolved" and Resolved.
+4. Open "Release 3.1 checklist". Its approval card has Approve and Deny. The "..." menu has Pin, Rename, Resolve, Mark unread, Archive and Delete.
+5. Tap the project title in a project chat for project settings.
+This data is made up. Its messages and approvals reach no computer.
 
-Permissions: the camera is used only to scan the pairing QR code, and local network access only to reach the user's own computers. The app has no ads, analytics, tracking or in-app purchases.
+WITH THE DEMO ACCOUNT
+1. On the welcome screen tap "Connect your computers", then Continue with Google. "Scan QR code" there connects one computer without an account.
+2. The demo Mac appears. Tap "Start using Persi" and open its project.
+3. Settings > Account > Delete account deletes an account for good. Please keep the demo account so a later review can sign in.
 
-VPN: the app has no VPN functionality. It does not use the NetworkExtension framework, has no VPN or packet tunnel entitlement, and never creates, configures or routes traffic through a VPN. It only opens standard web connections (HTTP, HTTPS and WebSocket) to the Persi desktop app on the user's own computers. Some users reach those computers over a private network they already run with a separate app, such as Tailscale; Persi then connects to the address that network provides, as a browser would. The app collects no user information through a VPN or in any other way, and shares no data with third parties.
+PERMISSIONS
+- Camera: scan the QR code; take photos or video to attach to a message.
+- Local network: reach the user's own computers.
+- Photos (add only): save a picture from a chat.
+- Microphone and speech recognition: dictate, talk to Persi, record a memo.
+- Notifications: asked after sign-in, for threads that need the user, finish or fail.
+- Background audio: keeps a voice turn going when the phone locks.
 
-Widgets: the iPhone app has no Home Screen or Lock Screen widgets. It has one Live Activity and one Apple Watch complication.
-- Live Activity (Lock Screen and Dynamic Island): shows "Persi" with the microphone state while a voice turn runs. To see it: open Persi, tap "Explore with sample data", then say "Hey Siri, talk to Persi" (or run "Talk to Persi" in the Shortcuts app) and lock the phone or go Home. It ends when the turn ends.
-- Apple Watch complication "Talk": with the Persi Watch app installed, touch and hold the watch face, tap Edit, swipe to Complications, tap a slot, choose Persi, then "Talk". Tapping it opens Persi on the watch to talk.
+DATA
+With sign-in we keep the account name, email and user ID, a device ID, the phone's name and the push token. We also keep project and thread titles with their status, for notifications. Messages go to the user's own computers, which pass them to the AI tools the user set up. Speech recognition is Apple's, on the device when the language allows. Voice audio goes to a voice provider only when the user has set one up with their own key; a recorded memo is sent only after the user agrees. No ads, no tracking.
+
+VPN: the app has no VPN functionality. It does not use the NetworkExtension framework, has no VPN entitlement, and never creates, configures or routes traffic through a VPN. It opens standard HTTP, HTTPS and WebSocket connections. Some users reach their computers over a private network they already run with a separate app, such as Tailscale; Persi then connects to that address, as a browser would.
+
+LIVE ACTIVITY: the iPhone app has no Home Screen or Lock Screen widgets, only a Live Activity while a voice turn runs. Use the demo account. Open the menu, tap the microphone beside Persi, allow access, then go Home or lock the phone while it listens. "Hey Siri, talk to Persi" starts the same turn. It ends with the turn.
+
+APPLE WATCH: install Persi from the Watch app on an iPhone signed in to the demo account and keep the phone near. The watch lists threads that need you, takes a spoken message and answers approvals. It has one complication, "Talk": edit a watch face, tap a slot and choose Persi.
 ```
+
+Check on a device before submitting. These steps are read from source, not proven on a device:
+
+- The demo Google account signs in on a phone it has never used, without a code or a "verify it's you" page. The app has no email and password form, so an account with only a password at our sign-in service cannot be used. If Google asks for a second step, App Review is locked out.
+- The demo Mac appears by itself, with no approval code to type. Persi, the assistant, is set up on it, since the microphone shows only then. It has a project with a thread and a waiting approval.
+- The Live Activity stays visible while Persi listens, on the Lock Screen and in the Dynamic Island. In sample data the same microphone button runs a scripted turn that is over in a few seconds, too short to show it. The sample data does not reach Siri.
+- "Hey Siri, talk to Persi" works on the demo account. From a locked phone it also needs Settings > Voice > Talk while locked.
+- The Apple Watch app shows the demo account's threads, answers an approval, and offers the "Talk" complication. It never shows the phone's sample data.
+- The microphone text in `project.yml` names CarPlay. The store build is signed without the CarPlay entitlement, so be ready to answer that question, or remove the word.
 
 ## What to Test (TestFlight)
 
-Limit 4000. Count: 1026.
+Limit 4000. Count: 1438.
 
 ```text
-This is a TestFlight build of Persi for iPhone.
+This is a TestFlight build of Persi for iPhone, iPad and Apple Watch.
 
 Please try:
-- Pairing: on your computer, open Persi, go to Settings > Machines and choose Pair a phone, then scan the QR code or paste the link.
-- Persi: ask what needs you and check that the answer arrives.
+- Sign in: use the same Persi account as on your Mac, then open your Mac from the list.
+- Or connect without an account: on your computer, open Persi, go to Settings > Machines, press Add a device or machine, choose A phone, then Show QR code. Scan it or paste the connection link.
+- Persi: ask what needs you and check that the answer arrives. Tap the microphone beside Persi and ask by voice.
 - A project: open it from the drawer, send its coordinator a message, then open Threads.
-- A thread: send a message while it runs (it queues), stop a run, answer an approval, then pin, resolve and reopen it.
+- A thread: send a message while it runs (it queues), attach a photo, stop a run, answer an approval, then pin, resolve and reopen it.
+- Notifications: allow them after sign-in, lock the phone and wait for a thread to need you.
 - Settings: change a project's goal or instructions, pause and resume its coordinator, and change the default machine, approval mode and appearance.
+- iPad: rotate it and resize the window. The project list should stay beside the chat when there is room.
+- Apple Watch: ask Persi something and answer an approval.
 - Leave the app for a minute and come back: it should reconnect without showing your machines offline.
 
 No machine at hand? Tap "Explore with sample data" on the welcome screen.
 
-Not in this build: push notifications, attachments, terminal and diffs. A pairing lasts 30 days; pair again after that.
+A connection made with a QR code lasts 30 days; connect again after that.
 
 To send feedback, take a screenshot in the app and tap Share Beta Feedback.
 ```
 
 ## Screenshots
 
-6.9-inch display (1320 x 2868), six per appearance, made from fixture data on an iPhone 17 Pro Max simulator with a 9:41 status bar. Upload one set; the light set is the default.
+No third-party name or logo in any picture. The lint cannot see a picture, so open every file at full size before upload, and look again in App Store Connect after it.
 
-1. `01-aide-chat`: Persi's morning summary across machines
-2. `02-drawer-projects`: drawer with Persi, projects and recent threads
+> **Replace in the next version.** The live `02-drawer-projects`, `03-thread-approval` and `04-threads-overview` show third-party product and model names, and logos. `03` also shows a command of a third-party tool. Screenshots are locked on a live version, and a new version starts with the old ones, so replace them on the staged version.
+
+iPhone, 6.9-inch display (1320 x 2868), six pictures from sample data on an iPhone 17 Pro Max simulator with a 9:41 status bar. Upload one appearance; light is the default.
+
+1. `01-persi-chat`: Persi's morning summary across machines
+2. `02-drawer-projects`: the drawer with Persi, projects and recent threads
 3. `03-thread-approval`: a thread with an approval card
-4. `04-threads-overview`: a project's threads grouped as Needs you, Failed, Working and Finished
+4. `04-threads-overview`: a project's threads, grouped as in the review notes
 5. `05-project-settings`: project name, goal, instructions and pause
 6. `06-settings-machines`: machines, defaults for new threads and appearance
 
-The shots use neutral sample names: the main machine is "Office Mac" and the coordinator model shows "Default". The sample data the app ships with (`SWCKit/Sources/SWCSync/FixtureEngine.swift`, also shown to App Review through Explore with sample data) uses the same names.
+Apple Watch, four pictures from `make watch-shots`, renamed: `01-home`, `02-reply`, `03-approval` and `04-talking`. The live `03-approval` shows a command of a third-party tool; replace it in the next version too.
+
+The sample data must show a neutral agent name and the model "Default". It lives in `SWCKit/Sources/SWCSync/FixtureEngine.swift` and is what App Review sees through Explore with sample data. Take the pictures from a build that has it. The Expo screenshot harness (`docs/operations/mobile-app-store-screenshots.md`) captures another app: do not use its output.
+
+There is no preview video. If one is added, the same rule applies to every frame.
 
 ## iPad
 
-The build is Universal from increment 2083: device families 1 and 2, all four orientations on iPad, resizable windows, no `UIRequiresFullScreen`. The store listing above still describes the iPhone app. Before the first App Store version with iPad support:
+Builds from `main` are Universal: device families 1 and 2, all four orientations on iPad, resizable windows, no `UIRequiresFullScreen`. The live version is iPhone only and has no iPad pictures. Before the first App Store version with iPad support:
 
-- Upload a 13-inch iPad screenshot set (2064 x 2752 portrait or 2752 x 2064 landscape) of the same six scenes, from fixture data on an iPad Pro 13-inch simulator: `SIM_NAME="SWC iPad 13" SIM_DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB make sim-run FIXTURE=fleet ROUTE=thread`. `--copy-metadata-from` carries no iPad set forward.
-- Say iPhone and iPad in the subtitle, description, review notes and What to Test, and recount their character limits.
-- Install the TestFlight build on a real iPad as well as a real iPhone and launch it (Release step 3).
-- Check the archive: `UIDeviceFamily` holds 1 and 2 and `UISupportedInterfaceOrientations~ipad` holds four orientations, for the app; `UIDeviceFamily` for the voice extension.
+- Upload a 13-inch iPad set (2064 x 2752 portrait or 2752 x 2064 landscape) of the same six scenes, from sample data on an iPad Pro 13-inch simulator: `SIM_NAME="SWC iPad 13" SIM_DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB make sim-run FIXTURE=fleet ROUTE=thread`. The previous version has no iPad set to carry forward.
+- Install the TestFlight build on a real iPad as well as a real iPhone and launch it.
+- Check the archive: `UIDeviceFamily` holds 1 and 2 and `UISupportedInterfaceOrientations~ipad` holds four orientations, for the app; `UIDeviceFamily` holds 1 and 2 for the voice extension.
 
 A store version cannot drop a device family the live version supports, so the first App Store submission with iPad support is one-way. TestFlight builds do not commit to it.
 
-## When the build includes Persi
+## Before every submission
 
-Every build includes Connect, so this section applies to every submission and replaces what the notes above say about needing no account. Connect lets people create an account and sign in, which changes the submission:
+`make submit` checks 1, 2, 6 and part of 3, 4, 8 and 9. A person checks the rest.
 
-- Demo account (guideline 2.1): App Review needs a working sign-in. Create a dedicated Clerk user (email and password, or an email code App Review can receive) and link it to a Mac that stays online with Persi running during review, with a sample project. Put the credentials in App Store Connect > App Review Information > Sign-in required, not in the notes text. Sign in with Apple cannot be used as a demo account.
-- Review notes: replace the first paragraph with one that says sign-in is required for real use, names the demo account fields, and says the demo Mac is linked to that account. Keep the sample-data steps (they still work without signing in) and the VPN paragraph, and add: "Sign in with Apple is offered alongside Google and GitHub (guideline 4.8). Settings > Account > Delete account deletes the account in the app (guideline 5.1.1(v))."
-- Sign in with Apple (4.8): it is the first sign-in method in a build with `STUDIO_CODE_SIGN_ENTITLEMENTS`, and an archive without that setting fails (`ConnectSignInMethod.offered`).
-- Account deletion (5.1.1(v)): Settings > Account > Delete account calls `DELETE /v1/client/account` on the relay (`RelayClient.deleteAccount`). The relay unlinks the account's Macs, deletes their tunnels and DNS, its mobile devices and push registrations, then the Clerk user; the app then signs out locally. It needs the relay deployed with that endpoint and `CLERK_SECRET_KEY` set.
-- App Privacy: the answer is no longer Data Not Collected. Declare Contact Info (name, email address) and Identifiers (user ID, device ID: the random Connect device id and the APNs token), all linked to the user, used for App Functionality, not for tracking. Update `App/PrivacyInfo.xcprivacy` to match (`NSPrivacyCollectedDataTypes`) in the same release; the Clerk SDK ships its own privacy manifest. The privacy policy's iPhone section must also describe the account, the relay and push notifications.
-- Capabilities: the App ID needs Sign in with Apple and Push Notifications, and the build must be signed with `Config/Connect.entitlements` (README > Sign in with Persi).
-- What to Test: replace the Pairing bullet with "Sign in with the same Persi account as on your Mac, then open your Mac from the list", keep pairing as "Pair with a link or QR code", and drop push notifications from "Not in this build".
+1. The listing lint passes on the staged version, not only on this file.
+2. The review notes on the staged version equal the block above, and someone re-read them against the build.
+3. The demo account signs in on a clean phone, and its Mac is online with Persi running. It stays online until the review ends. Its credentials are only in the App Review sign-in fields, never in the notes or this repository.
+4. A short screen recording of the real flow is attached as a review attachment: first run, sample data, sign-in, connecting a computer, a thread, an approval, voice and Apple Watch. The rules above apply to it as well.
+5. Every screenshot was opened and shows no third-party name or logo.
+6. The Support, Marketing and Privacy policy URLs return 200.
+7. The App Privacy answers match the build.
+8. What's New was written for this version.
+9. The build was launched on a real iPhone and a real iPad, and stayed up.
+
+## If App Review writes back
+
+- Reply the same day.
+- Answer every point in one reply, in the order App Review asked, with a screen recording.
+- Never resubmit while a question is open.
+- Check that the demo account still exists and signs in. App Review may have tested Delete account.
+- Treat any notice about removal, or with a deadline, as the top priority over all other work.
+- Put a lasting answer in the review notes above, so the next submission already has it.
 
 ## Release
 
-1. Raise `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`. App Store Connect refuses a build number it has seen, and a version that is already on the App Store takes no new builds for review.
-2. `make testflight V=<version> B=<build> NOTES="<What to Test>"` runs `Tools/release.sh`: Xcode 27.2 archive, export with `Config/ExportOptions.plist`, `asc builds upload`, wait for processing, then the Internal TestFlight group. It needs `~/.config/skill-studio-release/release.env` and never submits for review.
-3. Install the TestFlight build on a real iPhone and a real iPad and launch it.
-4. Stage and submit: `asc release stage --app 6824245458 --version <version> --build <buildId> --copy-metadata-from <previous>`, then `ASC_LAUNCH_VERIFIED="<device, iOS, time>" asc review submit --app 6824245458 --version <version> --build <buildId> --confirm`. The local `asc` guard refuses the submit without `ASC_LAUNCH_VERIFIED`. Between the two commands, check the staged version's URLs against URLs above: `--copy-metadata-from` carries the previous version's values forward, so a URL that is ready to switch has to be changed on the staged version, in App Store Connect, before the submit.
+1. `make testflight V=<version> B=<build> NOTES="<What to Test>"` runs `Tools/release.sh`: Xcode 27.2 archive, export with `Config/ExportOptions.plist`, `asc builds upload`, wait for processing, then the Internal TestFlight group. It needs `~/.config/skill-studio-release/release.env`, prints the build id and never submits for review. App Store Connect refuses a build number it has seen, and a version already on the App Store takes no new builds for review.
+2. Install the TestFlight build on a real iPhone and a real iPad and launch it.
+3. Stage the version. The command refuses to run without `--dry-run` or `--confirm`:
 
-## Steps that need the owner's go-ahead
+   ```sh
+   asc release stage --app 6824245458 --version <version> --build <buildId> --copy-metadata-from <previous> --dry-run
+   asc release stage --app 6824245458 --version <version> --build <buildId> --copy-metadata-from <previous> --confirm
+   ```
 
-1. Register the explicit App ID `com.specwithcode.ios` in Certificates, Identifiers & Profiles. No capabilities are needed.
-2. Create the App Store Connect app record: platform iOS, name Persi, primary language English (U.S.), bundle id `com.specwithcode.ios`, SKU `specwithcode-ios`, full access.
-3. Set the team id: `project.yml` reads `DEVELOPMENT_TEAM` from an environment variable (see README > Build). Set it, then run `xcodegen generate`.
-4. Archive and upload: archive the `SpecWithCode` scheme in Release with automatic signing (this creates the distribution certificate and profile), then upload to App Store Connect from Xcode Organizer or with `xcodebuild -exportArchive` (method `app-store-connect`). Choose the version first: `0.1.0` (1) as is, or raise `MARKETING_VERSION` before the first App Store release.
-5. Add testers: internal testers from the team right after processing; external testers need a TestFlight group, the What to Test text, the review notes above and Beta App Review.
-6. Before App Store review: fill in the review contact (name, phone, email), set price (free) and availability, declare EU trader status, and paste the listing, App Privacy and age rating answers from this file.
+4. Put this file's text on the staged version: every listing block, a new What's New, the URLs, the review notes, the demo account and the recording. The copy brings the old text with it. Replace the screenshots that need it.
+5. Check, then submit. `make submit` is the only way to App Review:
+
+   ```sh
+   make submit V=<version> BUILD=<buildId> DRY=1
+   ASC_LAUNCH_VERIFIED="<iPhone or iPad, OS version, time as HH:MM>" make submit V=<version> BUILD=<buildId>
+   ```
+
+`make submit` runs `Tools/submit.sh`. It reads the staged version with `asc versions list`, `asc metadata pull`, `asc review details-for-version` and `asc review attachments-list`, runs the lint, compares the notes, opens the URLs, and lists every failure together. Only when all pass does it run `asc review submit --app 6824245458 --version <version> --build <buildId> --confirm`. Do not type that command by hand: the local `asc` guard only asks for `ASC_LAUNCH_VERIFIED` and checks nothing else. The result is in `build/submit/<version>/receipt.json`.
+
+## Still needed from the owner
+
+- A demo Google account for App Review and a Mac that can stay online for it.
+- The new App Privacy answers, and the privacy policy text that goes with them.
+- The screen recording for the review attachment.
