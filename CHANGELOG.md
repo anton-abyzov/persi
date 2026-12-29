@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: a machine marked as someone else's keeps that mark when it joins.** Joining with a join line turned the machine back into **My machine**, with all projects and all sign-ins. The mark, its limits, a **Stop** and a time limit now hold until you change them in **Settings > Machines > Who can run work here**. If the saved limits go missing or cannot be read, Persi refuses other machines' work instead of allowing everything.
+
 - **Machines shows who can start work where.** Connect app opens a machine’s projects. Agent access lists each direction separately and marks the other direction as optional. Allow now checks whether access actually started, including when an older machine reports an expired session as renewable. Pending changes show progress and block repeat clicks.
 
 - **The Status page shows Persi's own services.** A new **Persi services** section has the overall state, the Connect relay, sign-in and the update feeds, read from the public status page, with a link to [status.persi.dev](https://status.persi.dev/). When that page cannot be read or its data is out of date, the section says so and shows no state. Persi only downloads the public file: your machine names, project names and errors are not sent.

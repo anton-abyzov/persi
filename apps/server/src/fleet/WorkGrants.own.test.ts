@@ -152,12 +152,12 @@ describe("own and team work grants", () => {
     expect(WorkGrants.effectiveGrant(byHand, new Set()).routines).toBe(true);
   });
 
-  it("normalizes an old wrong owner value when a coordinator manages this machine", () => {
-    const base: WorkGrants.WorkGrantPolicyRecord = {
+  it("gives a managing machine the full grant only while it is the owner's", () => {
+    const limited: WorkGrants.WorkGrantPolicyRecord = {
       coordinatorEnvironmentId: MINISTORM,
       projects: { kind: "linked" },
       accounts: { kind: "none" },
-      owner: "other",
+      owner: "self",
       legacy: false,
       runtimeCap: "full-access",
       createdAt: "2026-11-01T00:00:00.000Z",
@@ -167,18 +167,20 @@ describe("own and team work grants", () => {
       interruptAt: "2026-11-09T00:02:00.000Z",
       interruptedAt: "2026-11-09T00:01:00.000Z",
     };
-    const normalized = WorkGrants.withOwnIdentity(
-      base,
-      new Set<string>([MINISTORM]),
-      "2026-11-10T00:00:00.000Z",
-    );
-    expect(normalized.owner).toBe("self");
-    expect(normalized.projects).toEqual({ kind: "all" });
-    expect(normalized.accounts).toEqual({ kind: "all" });
-    expect(normalized.revokedAt).toBeNull();
-    expect(normalized.endsAt).toBeNull();
-    expect(normalized.interruptAt).toBeNull();
-    expect(normalized.interruptedAt).toBeNull();
+    const managers = new Set<string>([MINISTORM]);
+    const now = "2026-11-10T00:00:00.000Z";
+    expect(WorkGrants.withOwnIdentity(limited, managers, now)).toMatchObject({
+      owner: "self",
+      projects: { kind: "all" },
+      accounts: { kind: "all" },
+      revokedAt: null,
+      endsAt: null,
+      interruptAt: null,
+      interruptedAt: null,
+    });
+    // Marked as someone else's: nothing widens, and a Stop or time limit stays.
+    const other = { ...limited, owner: "other" as const };
+    expect(WorkGrants.withOwnIdentity(other, managers, now)).toBe(other);
   });
 
   it.effect("keeps routines on after the owner switches them on by hand", () =>

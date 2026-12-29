@@ -143,8 +143,8 @@ export const workGrantsSnapshot = (input: {
     // A grant minted here but not used yet gets its policy now, so it can be seen and edited.
     for (const coordinator of new Set(sessions.map((entry) => entry.coordinator)))
       yield* grants.forCoordinator(coordinator);
-    // An old wrong-owner policy may exist with no live worker session. Normalize
-    // every management pairing as a complete owner grant before the snapshot reaches UI.
+    // A managing machine may have no live worker session. Settle its grant too before
+    // the snapshot reaches the UI: the owner's full one, unless marked as someone else's.
     for (const coordinator of yield* grants.managers)
       yield* grants.forCoordinator(EnvironmentId.make(coordinator));
     const policies = yield* grants.policies;
