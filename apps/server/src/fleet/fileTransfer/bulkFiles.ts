@@ -15,7 +15,7 @@ import {
   readPinned,
   type PinnedFile,
 } from "./files.ts";
-import { prepareEntry } from "./folder.ts";
+import { canonicalDestination, prepareEntry } from "./folder.ts";
 import {
   isSecretLikeProjectPath,
   isUntrackedSecretConfigPath,
@@ -146,6 +146,87 @@ async function verifyPin(pin: PinnedFile) {
     fail("Source changed during transfer.");
 }
 
+const partialPath = (key: string, final: string) =>
+  Path.join(Path.dirname(final), "." + hashText(key + "\0" + final) + ".swcpart");
+
+/**
+ * Removes the partial files one copy left in its own destination, and nothing else. A partial is
+ * this copy's when its progress file names the copy, or when its name is the one this copy gives
+ * `current`, the file it last worked on (progress files of older versions name no copy).
+ */
+async function removePartials(
+  scope: BulkScope,
+  id: string,
+  path: string | undefined,
+  current: string | undefined,
+) {
+  let base: string;
+  if (path === undefined) {
+    const state = await Fs.realpath(scope.stateDir).catch(() => scope.stateDir);
+    base = Path.join(inboxFolder(state), id);
+  } else {
+    if (!scope.canChoose) fail("A chosen destination requires full access.");
+    const expanded = expandHome(path);
+    if (!Path.isAbsolute(expanded)) fail("Choose an absolute destination.");
+    base = await canonicalDestination(Path.resolve(expanded), scope.roots);
+    await allowed(scope, base);
+  }
+  const stat = await exists(base);
+  const folder = stat?.isDirectory() === true;
+  const top = folder ? base : Path.dirname(base);
+  if (!(await exists(top))) return 0;
+  if ((await Fs.realpath(top)) !== top) fail("The destination crosses a link.");
+  if (path !== undefined) await allowed(scope, top);
+
+  const key = scope.owner + ":" + id;
+  const job = hashText(key);
+  // It may also name an entry the copy skipped, which never had a partial.
+  const last = !folder
+    ? base
+    : current && !current.split("/").some(protectedName)
+      ? Path.join(base, ...current.split("/"))
+      : undefined;
+  const known = last ? partialPath(key, last) : undefined;
+  let removed = 0;
+  const visit = async (dir: string) => {
+    const names = await Fs.readdir(dir, { withFileTypes: true }).catch(
+      (error: NodeJS.ErrnoException) => {
+        // A folder that vanished or that this app may not open holds none of its files.
+        if (["ENOENT", "EACCES", "EPERM"].includes(error.code ?? "")) return [];
+        throw error;
+      },
+    );
+    for (const name of names) {
+      const at = Path.join(dir, name.name);
+      if (folder && name.isDirectory() && !protectedName(name.name)) await visit(at);
+      const hash = /^\.([0-9a-f]{64})\.swcpart(?:\.json)?$/u.exec(name.name)?.[1];
+      if (!hash || !name.isFile()) continue;
+      const partial = Path.join(dir, "." + hash + ".swcpart");
+      const sidecar = partial + ".json";
+      const [data, meta] = await Promise.all([exists(partial), exists(sidecar)]);
+      const record =
+        meta?.isFile() && meta.size <= 4096
+          ? await Fs.readFile(sidecar, "utf8")
+              .then((text) => JSON.parse(text) as { key?: unknown; job?: unknown; ino?: unknown })
+              .catch(() => null)
+          : null;
+      const mine = partial === known || (record?.key === hash && record.job === job);
+      // Something else took the partial's name since: leave both.
+      if (!mine || (data && record && record.ino !== data.ino)) continue;
+      if (data?.isFile()) {
+        await Fs.unlink(partial);
+        removed += 1;
+      }
+      if (meta?.isFile()) await Fs.unlink(sidecar);
+      for (const other of names)
+        if (other.isFile() && other.name.startsWith("." + hash + ".swcpart.json."))
+          await Fs.rm(Path.join(dir, other.name), { force: true });
+    }
+  };
+  await visit(top);
+  return removed;
+}
+
 const noFollow = constants.O_NOFOLLOW ?? 0;
 const active = new Set<string>();
 export class ResumableIncoming {
@@ -159,6 +240,7 @@ export class ResumableIncoming {
   private readonly sidecar: string;
   private readonly handle: Fs.FileHandle;
   private readonly identity: string;
+  private readonly job: string;
   private readonly parent: { dev: number; ino: number };
   private constructor(
     final: string,
@@ -166,6 +248,7 @@ export class ResumableIncoming {
     sidecar: string,
     handle: Fs.FileHandle,
     identity: string,
+    job: string,
     size: number,
     next: number,
     parent: { dev: number; ino: number },
@@ -175,6 +258,7 @@ export class ResumableIncoming {
     this.sidecar = sidecar;
     this.handle = handle;
     this.identity = identity;
+    this.job = job;
     this.size = size;
     this.next = next;
     this.parent = parent;
@@ -196,7 +280,7 @@ export class ResumableIncoming {
       if ((await Fs.realpath(dir)) !== dir || (await exists(final)))
         fail("Destination changed or already exists.");
       const parent = await Fs.stat(dir);
-      const partial = Path.join(dir, "." + hashText(key + "\0" + final) + ".swcpart");
+      const partial = partialPath(key, final);
       const sidecar = partial + ".json";
       const identity = hashText(JSON.stringify([key, final, size, mtime, digest]));
       const previous = await exists(partial);
@@ -248,6 +332,7 @@ export class ResumableIncoming {
         sidecar,
         handle,
         identity,
+        hashText(key),
         size,
         next,
         parent,
@@ -285,6 +370,7 @@ export class ResumableIncoming {
       JSON.stringify({
         key,
         identity: this.identity,
+        job: this.job,
         dev: stat.dev,
         ino: stat.ino,
         next: this.next,
@@ -403,6 +489,7 @@ export type BulkRequest = {
     | "finish"
     | "discard"
     | "close"
+    | "abandon"
     | "status";
   id: string;
   path?: string;
@@ -435,6 +522,8 @@ export type BulkAnswer = {
 type Session = {
   owner: string;
   touched: number;
+  /** The copy an abandon ends: its open file goes before the folder is searched. */
+  ending?: Session | undefined;
   roots: string;
   source?: Awaited<ReturnType<typeof walkFolder>>;
   base?: string;
@@ -490,7 +579,8 @@ export class BulkOffers {
         (!v.pending || v.pending.answer || v.pending.error)
       ) {
         this.sessions.delete(k);
-        await v.incoming?.close();
+        // Another copy's vanished destination must not fail this call.
+        await v.incoming?.close().catch(() => {});
       }
     }
     let session = this.sessions.get(key);
@@ -510,6 +600,10 @@ export class BulkOffers {
       session = { owner: scope.owner, roots, touched: performance.now() };
       this.sessions.set(key, session);
     }
+    if (action === "abandon") {
+      session = { owner: scope.owner, roots, touched: performance.now(), ending: session };
+      this.sessions.set(key, session);
+    }
     if (!session || session.roots !== roots) return { expired: true };
     const job = session;
     job.touched = performance.now();
@@ -522,7 +616,7 @@ export class BulkOffers {
     // A receive may still be opening its file when the caller disconnects.
     if (action === "close") await job.pending?.settled;
     if (job.pending && !job.pending.answer && !job.pending.error) fail("Transfer is busy.");
-    if (["scan", "hash", "finish", "receive"].includes(action)) {
+    if (["scan", "hash", "finish", "receive", "abandon"].includes(action)) {
       const pending: NonNullable<Session["pending"]> = {
         action,
         operation: request.operation,
@@ -752,6 +846,14 @@ export class BulkOffers {
       case "close": {
         await job.incoming?.close(r.abandon);
         return {};
+      }
+      case "abandon": {
+        const ending = job.ending;
+        job.ending = undefined;
+        await ending?.pending?.settled;
+        // A partial whose folder changed stays closed here; the search below decides about it.
+        await ending?.incoming?.close(true).catch(() => {});
+        return { count: await removePartials(scope, r.id, r.path, r.name) };
       }
       default:
         return fail("Unknown transfer operation.");

@@ -5,7 +5,13 @@ import * as OS from "node:os";
 import * as Crypto from "node:crypto";
 import { beforeEach, afterEach, it, expect } from "vite-plus/test";
 import { CHUNK_BYTES } from "./files.ts";
-import { ResumableIncoming, walkFolder, hashText, BulkOffers } from "./bulkFiles.ts";
+import {
+  ResumableIncoming,
+  walkFolder,
+  hashText,
+  BulkOffers,
+  type BulkAnswer,
+} from "./bulkFiles.ts";
 let root: string;
 beforeEach(async () => {
   root = await Fs.realpath(await Fs.mkdtemp(Path.join(OS.tmpdir(), "bulk-")));
@@ -147,4 +153,39 @@ it("releases an in-flight receive so its staging file can be reopened", async ()
   expect(resumed.next).toBe(0);
   await resumed.close(true);
   expect(await Fs.readdir(destination.path)).toEqual([]);
+});
+it("abandons a partial an older version left, and only inside the granted destination", async () => {
+  const id = hashText("abandoning");
+  const out = Path.join(root, "granted", "out");
+  const granted = { ...scope(), roots: [Path.join(root, "granted")] };
+  await Fs.mkdir(out, { recursive: true });
+  const leave = async (name: string) => {
+    const partial = await ResumableIncoming.open(
+      Path.join(out, name),
+      granted.owner + ":" + id,
+      3,
+      1,
+      hashText("abc"),
+    );
+    await partial.close();
+  };
+  const abandon = async (path: string, name: string) => {
+    const offers = new BulkOffers();
+    const { ticket } = await offers.call(granted, { id, action: "abandon", path, name });
+    const answer = async () => offers.call(granted, { id, action: "status", ticket: ticket! });
+    await expect
+      .poll(async () => (await answer().catch((): BulkAnswer => ({}))).ticket)
+      .toBeUndefined();
+    return answer();
+  };
+  await leave("asset");
+  const sidecar = (await Fs.readdir(out)).find((name) => name.endsWith(".json"))!;
+  const { job: _, ...older } = JSON.parse(await Fs.readFile(Path.join(out, sidecar), "utf8"));
+  await Fs.writeFile(Path.join(out, sidecar), JSON.stringify(older));
+  await expect(abandon(root, "asset")).rejects.toThrow(/outside the granted folders/);
+  // The copy stopped on an entry it skips by name: nothing to go by, so nothing goes.
+  expect(await abandon(out, ".git")).toEqual({ count: 0 });
+  expect(await Fs.readdir(out)).toHaveLength(2);
+  expect(await abandon(out, "asset")).toEqual({ count: 1 });
+  expect(await Fs.readdir(out)).toEqual([]);
 });

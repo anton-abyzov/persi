@@ -24,7 +24,7 @@ const shared = {
 const Direction = Schema.Literals(["get", "send"]);
 
 export const FileTransferResult = Schema.Struct({
-  status: Schema.Literals(["done", "running", "awaiting_user", "interrupted"]),
+  status: Schema.Literals(["done", "running", "awaiting_user", "interrupted", "abandoned"]),
   filesDone: Schema.optional(Schema.Number),
   filesTotal: Schema.optional(Schema.Number),
   bytesDone: Schema.optional(Schema.Number),
@@ -51,7 +51,7 @@ const FileTransferTool = Tool.make("studio_file_transfer", {
   ...shared,
   dependencies: [...shared.dependencies, ProjectActionRequests.ProjectActionRequests],
   description:
-    'Transfer over an existing Persi grant. Prefer a cheap local rebuild. Never use SSH, Remote Login, Tailscale, AirDrop, scp or rsync. Report any refusal verbatim to the coordinator or owner. Use "get" for a remote file or "send" for a local file. Without destinationPath a file lands in a new inbox folder. SHA-256 verified, no overwrites. Folders and large files work both ways. Omit folder for automatic detection. Resume with transferId or repeat the call. Check skipped and failed entries. Choosing a destination requires full access. The owner adds external drives to project folders. Use studio_project_add_to_machine for project setup. Send ignored files separately before launch or migration. A secret (.env, keystore or key, up to 1 MB) needs owner approval and travels encrypted with owner-only access. Never read, print or paste it. On awaiting_user end the turn, then repeat with approvalId. Use transferId alone for progress.',
+    'Transfer over an existing Persi grant. Prefer a cheap local rebuild. Never use SSH, Remote Login, Tailscale, AirDrop, scp or rsync. Report any refusal verbatim to the coordinator or owner. Use "get" for a remote file or "send" for a local file. Without destinationPath a file lands in a new inbox folder. SHA-256 verified, no overwrites. Folders and large files work both ways. Omit folder for automatic detection. Resume with transferId or repeat the call. A finished copy keeps its result; repeat the call to retry failed files. Pass abandon with transferId to stop a copy and remove its partial files. Check skipped and failed entries. Choosing a destination requires full access. The owner adds external drives to project folders. Use studio_project_add_to_machine for project setup. Send ignored files separately before launch or migration. A secret (.env, keystore or key, up to 1 MB) needs owner approval and travels encrypted with owner-only access. Never read, print or paste it. On awaiting_user end the turn, then repeat with approvalId. Use transferId alone for progress.',
   parameters: Schema.Struct({
     machine: Schema.optional(
       Schema.String.annotate({ description: "A machine id or label from studio_machine_list." }),
@@ -74,6 +74,11 @@ const FileTransferTool = Tool.make("studio_file_transfer", {
     ),
     approvalId: Schema.optional(Schema.String),
     transferId: Schema.optional(Schema.String),
+    abandon: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "With transferId of a folder or large-file copy: give it up.",
+      }),
+    ),
   }),
   success: FileTransferResult,
 })

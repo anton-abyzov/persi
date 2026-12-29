@@ -14,11 +14,13 @@ import {
   ThreadId,
 } from "@specweave-studio/contracts";
 import type { RuntimeMode } from "@specweave-studio/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../../config.ts";
 import * as RemoteWorkers from "../../../fleet/RemoteWorkers.ts";
@@ -899,5 +901,206 @@ it.effect("asks for an update when an older machine cannot serve a folder or lar
       });
       expect(result.message).toMatch(/update it/i);
     }
+  }),
+);
+
+/** One long folder copy to M1 whose link the test holds, drops and restores. */
+const slowCopy = Effect.fn(function* () {
+  // Simulated time runs far ahead of the real file work, as on a slow link.
+  yield* TestClock.adjust("1 second").pipe(
+    Effect.andThen(Effect.promise(() => new Promise((resolve) => setImmediate(resolve)))),
+    Effect.forever,
+    Effect.forkScoped,
+  );
+  const source = NodePath.join(localProject, "input");
+  const there = NodePath.join(remoteProject, "received");
+  NodeFS.mkdirSync(NodePath.join(source, "deep"), { recursive: true });
+  NodeFS.mkdirSync(there);
+  NodeFS.writeFileSync(NodePath.join(source, "conflict"), "ours");
+  NodeFS.writeFileSync(NodePath.join(there, "conflict"), "theirs");
+  NodeFS.writeFileSync(NodePath.join(source, "deep", "large"), Buffer.alloc(9 * 1024 * 1024, 3));
+
+  const link = {
+    state: "up" as "up" | "down" | "slow",
+    /** Refusals after which a dropped link comes back by itself. */
+    backAfter: Infinity,
+    refused: 0,
+    scans: 0,
+    writes: [] as number[],
+  };
+  const held = yield* Deferred.make<void>();
+  const release = yield* Deferred.make<void>();
+  const closed = yield* Deferred.make<void>();
+  const reach = overTheFleet();
+  const proxy: RemoteWorkers.RemoteWorkersShape["proxy"] = (request) =>
+    Effect.gen(function* () {
+      const control =
+        request.tool === "studio_file_bulk"
+          ? (JSON.parse(String(request.arguments.request)) as { action: string })
+          : undefined;
+      if (control?.action === "destination") link.scans += 1;
+      if (control?.action === "close") yield* Deferred.succeed(closed, undefined);
+      const index = String(request.arguments.offerId).startsWith("bulk:")
+        ? Number(request.arguments.index)
+        : undefined;
+      if (index === 4 && link.state === "slow") {
+        yield* Deferred.succeed(held, undefined);
+        yield* Deferred.await(release);
+      }
+      // The first four pieces were already on their way.
+      if (link.state === "down" && (index === undefined ? link.writes.length >= 4 : index >= 4)) {
+        link.refused += 1;
+        if (link.refused >= link.backAfter) link.state = "up";
+        return yield* new OrchestratorMcpFailure({
+          code: "machine_unreachable",
+          message: "M1 is out of reach.",
+        });
+      }
+      if (index !== undefined) link.writes.push(index);
+      return yield* reach(request);
+    });
+  const transfer = caller({ runtimeMode: "full-access", proxy });
+  const start = transfer("studio_file_transfer", {
+    machine: "m1",
+    direction: "send",
+    path: source,
+    destinationPath: there,
+  });
+  return {
+    link,
+    there,
+    start,
+    /** Four of five pieces arrived and the last one is stuck. */
+    held: Deferred.await(held),
+    release: Deferred.succeed(release, undefined),
+    /** The job has let go of both machines, so nothing is left to happen but the read. */
+    ended: Deferred.await(closed),
+    call: (args: Record<string, unknown>) => transfer("studio_file_transfer", args),
+    settle: (args: Record<string, unknown>) =>
+      Effect.gen(function* () {
+        for (;;) {
+          const answer = yield* transfer("studio_file_transfer", args);
+          if (answer.status !== "running") return answer;
+        }
+      }),
+    partials: () =>
+      (NodeFS.readdirSync(there, { recursive: true }) as string[]).filter((name) =>
+        name.includes(".swcpart"),
+      ),
+    /** Four of five pieces arrive, then the link stays down until the job gives up. */
+    dropAfterFourPieces: Effect.gen(function* () {
+      link.state = "slow";
+      const { transferId, status } = yield* start;
+      expect(status).toBe("running");
+      link.state = "down";
+      yield* Deferred.succeed(release, undefined);
+      yield* Deferred.await(closed);
+      return transferId as string;
+    }),
+  };
+});
+
+it.effect("a read reports the failed files of a copy that outlasted its first answer", () =>
+  Effect.gen(function* () {
+    const copy = yield* slowCopy();
+    copy.link.state = "slow";
+    const { transferId, status } = yield* copy.start;
+    expect(status).toBe("running");
+    yield* copy.release;
+    yield* copy.ended;
+    // Read twice: a finished copy keeps its result and never starts over.
+    for (let read = 0; read < 2; read += 1) {
+      const answer = yield* copy.call({ transferId });
+      expect(answer).toMatchObject({ status: "done", copied: 1, alreadyThere: 0, failed: 1 });
+      expect(answer.issues).toEqual([expect.stringContaining("conflict: ")]);
+      expect(copy.link.scans).toBe(1);
+    }
+    expect(NodeFS.readFileSync(NodePath.join(copy.there, "conflict"), "utf8")).toBe("theirs");
+  }),
+);
+
+it.effect("a dropped link is reported, then the same id continues the copy", () =>
+  Effect.gen(function* () {
+    const copy = yield* slowCopy();
+    const transferId = yield* copy.dropAfterFourPieces;
+    expect(yield* copy.call({ transferId })).toMatchObject({ status: "interrupted", failed: 1 });
+    expect(copy.partials()).toHaveLength(2);
+    copy.link.state = "up";
+    copy.link.writes.length = 0;
+    const finished = yield* copy.settle({ transferId });
+    expect(finished).toMatchObject({ status: "done", copied: 1, failed: 1 });
+    expect(copy.link.writes).toEqual([4]);
+    expect(copy.partials()).toEqual([]);
+  }),
+);
+
+it.effect("a link that comes back within minutes does not interrupt the copy", () =>
+  Effect.gen(function* () {
+    const copy = yield* slowCopy();
+    copy.link.state = "down";
+    copy.link.backAfter = 3;
+    const { transferId } = yield* copy.start;
+    yield* copy.ended;
+    expect(yield* copy.call({ transferId })).toMatchObject({ status: "done", copied: 1 });
+    expect(copy.link.refused).toBe(3);
+    expect(copy.link.writes.toSorted()).toEqual([0, 1, 2, 3, 4]);
+    expect(copy.link.scans).toBe(1);
+  }),
+);
+
+it.effect("abandoning an interrupted copy removes only its own partial files", () =>
+  Effect.gen(function* () {
+    const copy = yield* slowCopy();
+    const transferId = yield* copy.dropAfterFourPieces;
+    const mine = copy.partials();
+    expect(mine).toHaveLength(2);
+    // Another copy's partial, and files that only look like one, in and beside the destination.
+    const others = [
+      NodePath.join(copy.there, "deep", `.${"a".repeat(64)}.swcpart`),
+      NodePath.join(copy.there, "deep", `.${"b".repeat(64)}.swcpart.json`),
+      NodePath.join(remoteProject, NodePath.basename(mine[0]!)),
+    ];
+    NodeFS.writeFileSync(others[0]!, "another copy");
+    NodeFS.writeFileSync(others[1]!, JSON.stringify({ key: "b".repeat(64), ino: 1, next: 0 }));
+    NodeFS.writeFileSync(others[2]!, "outside the destination");
+
+    // While the link is down the partial files stay, and the answer says so.
+    expect(yield* copy.settle({ transferId, abandon: true })).toMatchObject({
+      code: "machine_unreachable",
+    });
+    expect(copy.partials()).toEqual(expect.arrayContaining(mine));
+    copy.link.state = "up";
+    copy.link.writes.length = 0;
+    // A plain read finishes the abandoning; it never takes the copy up again.
+    expect(yield* copy.settle({ transferId })).toMatchObject({ status: "abandoned" });
+    expect(yield* copy.settle({ transferId })).toMatchObject({ status: "abandoned" });
+    expect(copy.link.writes).toEqual([]);
+    for (const name of mine) expect(NodeFS.existsSync(NodePath.join(copy.there, name))).toBe(false);
+    for (const path of others) expect(NodeFS.existsSync(path)).toBe(true);
+    expect(NodeFS.readFileSync(NodePath.join(copy.there, "conflict"), "utf8")).toBe("theirs");
+  }),
+);
+
+it.effect("abandoning a running copy stops it; a finished one keeps its result", () =>
+  Effect.gen(function* () {
+    const copy = yield* slowCopy();
+    copy.link.state = "slow";
+    const { transferId } = yield* copy.start;
+    yield* copy.held;
+    expect(copy.partials()).toHaveLength(2);
+    expect(yield* copy.settle({ transferId, abandon: true })).toMatchObject({
+      status: "abandoned",
+    });
+    expect(copy.partials()).toEqual([]);
+    expect(NodeFS.existsSync(NodePath.join(copy.there, "deep", "large"))).toBe(false);
+
+    copy.link.state = "up";
+    yield* copy.start;
+    expect(yield* copy.settle({ transferId })).toMatchObject({ status: "done", copied: 1 });
+    expect(yield* copy.settle({ transferId, abandon: true })).toMatchObject({
+      status: "done",
+      failed: 1,
+    });
+    expect(NodeFS.existsSync(NodePath.join(copy.there, "deep", "large"))).toBe(true);
   }),
 );

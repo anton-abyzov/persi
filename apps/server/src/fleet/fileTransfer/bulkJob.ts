@@ -71,14 +71,24 @@ export async function needsBulk(path: string) {
 // Keep instructions outside the readable transfer inbox. Recheck the original
 // thread, peer identity, roots and grant on every continuation.
 const jobPath = (stateDir: string, id: string) => Path.join(stateDir, "bulk-jobs", id + ".json");
+type JobRecord = {
+  args: TransferArgs;
+  complete: boolean;
+  progress: Progress;
+  target?: string;
+  /** Set before the cleanup starts, so a copy given up on never starts again by itself. */
+  abandoned?: "cleaning" | "done" | undefined;
+};
 export async function readJob(stateDir: string, id: string, threadId: string) {
   if (!/^bulk-[0-9a-f]{64}$/u.test(id)) throw new FileTransferRefusal("Invalid transfer id.");
-  const record = JSON.parse(await Fs.readFile(jobPath(stateDir, id), "utf8")) as {
-    args: TransferArgs;
-    complete: boolean;
-    progress: Progress;
-    target?: string;
-  };
+  const text = await Fs.readFile(jobPath(stateDir, id), "utf8").catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT")
+        throw new FileTransferRefusal("This thread has no such transfer.");
+      throw error;
+    },
+  );
+  const record = JSON.parse(text) as JobRecord;
   if (record.args.threadId !== threadId || jobId(record.args) !== id)
     throw new FileTransferRefusal("This thread has no such transfer.");
   return record;
@@ -89,11 +99,12 @@ export async function saveJob(
   p: Progress,
   complete = false,
   target = "",
+  abandoned?: JobRecord["abandoned"],
 ) {
   const dest = jobPath(stateDir, jobId(args));
   await Fs.mkdir(Path.dirname(dest), { recursive: true, mode: 0o700 });
   const tmp = dest + "." + Crypto.randomUUID();
-  await Fs.writeFile(tmp, JSON.stringify({ args, progress: p, complete, target }), {
+  await Fs.writeFile(tmp, JSON.stringify({ args, progress: p, complete, target, abandoned }), {
     flag: "wx",
     mode: 0o600,
   });
@@ -103,6 +114,97 @@ type Channel = (request: BulkRequest) => Effect.Effect<BulkAnswer, OrchestratorM
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 const connection = (error: OrchestratorMcpFailure) => error.code === "machine_unreachable";
+const retried = Schedule.spaced("10 seconds").pipe(Schedule.upTo({ duration: "10 minutes" }));
+
+/** What a finished copy answers, now and on every later read of its id. */
+export const finished = (args: TransferArgs, p: Progress, target: string) => ({
+  ...p,
+  status: "done" as const,
+  transferId: jobId(args),
+  path: target,
+  machine: args.direction === "send" ? args.machine : "this machine",
+  sizeBytes: p.bytesDone,
+  secret: false,
+  message:
+    `Copied ${p.copied}, already there ${p.alreadyThere}, skipped ${p.skipped}, failed ${p.failed}.` +
+    (p.failed
+      ? " Repeat the call with machine, direction, path and destinationPath to try the failed files again."
+      : ""),
+});
+
+/** One request to a machine, asked again while the link is down, until its work there ends. */
+function asker(id: string, retry: Schedule.Schedule<unknown>) {
+  return (channel: Channel, request: Omit<BulkRequest, "id">) =>
+    Effect.gen(function* () {
+      const call = (r: BulkRequest) =>
+        channel(r).pipe(Effect.retry({ schedule: retry, while: connection }));
+      let answer = yield* call({ ...request, id, operation: Crypto.randomUUID() });
+      let delay = 5;
+      while (answer.ticket) {
+        yield* Effect.sleep(delay);
+        delay = Math.min(1000, delay * 2);
+        answer = yield* call({ action: "status", id, ticket: answer.ticket });
+      }
+      if (answer.expired)
+        return yield* new OrchestratorMcpFailure({
+          code: "machine_unreachable",
+          message: "Transfer expired or grant changed. Resume the job.",
+        });
+      return answer;
+    });
+}
+const closing = (channel: Channel, id: string) =>
+  channel({ action: "close", id }).pipe(Effect.ignore);
+
+/** Gives a stopped copy up for good. Files that already arrived whole stay. */
+export function abandonBulk(
+  args: TransferArgs,
+  stateDir: string,
+  destination: Channel,
+  destinationLabel: string,
+) {
+  const id = transferKey(args);
+  const read = Effect.tryPromise({
+    try: () => readJob(stateDir, jobId(args), args.threadId),
+    catch: () => invalid("Could not read transfer progress."),
+  });
+  return Effect.gen(function* () {
+    const record = yield* read;
+    // It finished before the request to abandon it arrived.
+    if (record.complete) return finished(args, record.progress, record.target ?? "");
+    const save = (abandoned: "cleaning" | "done") =>
+      Effect.tryPromise({
+        try: () => saveJob(stateDir, args, record.progress, false, record.target ?? "", abandoned),
+        catch: () => invalid("Could not save transfer progress."),
+      }).pipe(Effect.uninterruptible);
+    yield* save("cleaning");
+    const { count } = yield* asker(
+      id,
+      Schedule.spaced("2 seconds").pipe(Schedule.upTo({ times: 4 })),
+    )(destination, {
+      action: "abandon",
+      name: record.progress.currentFile,
+      ...(args.destinationPath === undefined ? {} : { path: args.destinationPath }),
+    }).pipe(
+      Effect.ensuring(closing(destination, id)),
+      Effect.mapError(
+        (error) =>
+          new OrchestratorMcpFailure({
+            code: error.code,
+            message: `The copy is stopped, but its partial files on ${destinationLabel} are not removed yet: ${error.message} Call again with this transferId once ${destinationLabel} is reachable and up to date.`,
+          }),
+      ),
+    );
+    yield* save("done");
+    return {
+      ...record.progress,
+      status: "abandoned" as const,
+      transferId: jobId(args),
+      message: `Copy abandoned. Removed ${count ?? 0} partial files; files that arrived whole stay.`,
+    };
+  });
+}
+
 export function runBulk(
   args: TransferArgs,
   stateDir: string,
@@ -126,44 +228,18 @@ export function runBulk(
     Effect.tryPromise({
       try: () => saveJob(stateDir, args, p, complete, target),
       catch: () => invalid("Could not save transfer progress."),
-    });
-  const ask = (channel: Channel, request: Omit<BulkRequest, "id">) =>
-    Effect.gen(function* () {
-      const call = (r: BulkRequest) =>
-        channel(r).pipe(
-          Effect.retry({ times: 60, schedule: Schedule.spaced("10 seconds"), while: connection }),
-        );
-      let answer = yield* call({ ...request, id, operation: Crypto.randomUUID() });
-      let delay = 5;
-      while (answer.ticket) {
-        yield* Effect.sleep(delay);
-        delay = Math.min(1000, delay * 2);
-        answer = yield* call({ action: "status", id, ticket: answer.ticket });
-      }
-      if (answer.expired)
-        return yield* new OrchestratorMcpFailure({
-          code: "machine_unreachable",
-          message: "Transfer expired or grant changed. Resume the job.",
-        });
-      return answer;
-    });
+      // A stopped job must not write its record after the one that says it was abandoned.
+    }).pipe(Effect.uninterruptible);
+  const ask = asker(id, retried);
   const issue = (entry: Entry, reason: string, skip = false) => {
     if (skip) p.skipped++;
     else p.failed++;
     if (p.issues.length < 20) p.issues.push(entry.relative + ": " + reason);
   };
-  const result = (status: "done" | "interrupted") => ({
-    ...p,
-    status,
-    transferId: jobId(args),
-    path: target,
-    machine: args.direction === "send" ? args.machine : "this machine",
-    sizeBytes: p.bytesDone,
-    secret: false,
-    message:
-      status === "interrupted"
-        ? "Transfer interrupted. Pass transferId to resume."
-        : `Copied ${p.copied}, already there ${p.alreadyThere}, skipped ${p.skipped}, failed ${p.failed}.`,
+  const interrupted = () => ({
+    ...finished(args, p, target),
+    status: "interrupted" as const,
+    message: "Transfer interrupted. Pass transferId to resume, with abandon to give it up.",
   });
   const move = (entry: Entry, offset: number) =>
     Effect.gen(function* () {
@@ -302,6 +378,7 @@ export function runBulk(
     });
     if (!dest.path) return yield* invalid("Missing destination.");
     target = dest.path;
+    yield* save();
     for (let offset = 0; offset < entries.length; offset++) {
       const entry = entries[offset]!;
       if (scan.directory && entry.kind === "file" && entry.size < 256 * 1024) {
@@ -334,15 +411,17 @@ export function runBulk(
     }
     p.currentFile = "";
     yield* save(true);
-    return result("done");
+    return finished(args, p, target);
   });
-  const close = (channel: Channel) => channel({ action: "close", id }).pipe(Effect.ignore);
   return transfer.pipe(
     Effect.catch((error) =>
-      connection(error) ? save().pipe(Effect.as(result("interrupted"))) : Effect.fail(error),
+      connection(error) ? save().pipe(Effect.map(interrupted)) : Effect.fail(error),
     ),
     Effect.ensuring(
-      Effect.all([close(source), close(destination)], { concurrency: 2, discard: true }),
+      Effect.all([closing(source, id), closing(destination, id)], {
+        concurrency: 2,
+        discard: true,
+      }),
     ),
   );
 }
