@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Long folder copies between machines report what failed.** When a copy took longer than its first answer and a file failed, asking for its result started the copy again, and the list of failed files never arrived. A finished copy now keeps its result and that list, and a lost connection is reported before the copy continues. An agent can also give a copy up: Persi stops it and removes only that copy's partial files from its destination folder.
+
 - **Fixed: a machine marked as someone else's keeps that mark when it joins.** Joining with a join line turned the machine back into **My machine**, with all projects and all sign-ins. The mark, its limits, a **Stop** and a time limit now hold until you change them in **Settings > Machines > Who can run work here**. If the saved limits go missing or cannot be read, Persi refuses other machines' work instead of allowing everything.
 
 - **Machines shows who can start work where.** Connect app opens a machine’s projects. Agent access lists each direction separately and marks the other direction as optional. Allow now checks whether access actually started, including when an older machine reports an expired session as renewable. Pending changes show progress and block repeat clicks.
