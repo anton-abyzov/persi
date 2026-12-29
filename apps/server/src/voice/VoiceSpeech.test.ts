@@ -29,6 +29,23 @@ it.effect("speaks with the key and voice saved in server settings", () =>
   }).pipe(Effect.provide(ServerSettings.layerTest(elevenLabs))),
 );
 
+// The iPhone's and Android's "Default" choice saves an empty voice ID.
+it.effect("speaks with the default voice when no voice is chosen", () =>
+  Effect.gen(function* () {
+    let asked = "";
+    const result = yield* synthesizeVoiceReply("Hello.", (async (url) => {
+      asked = String(url);
+      return new Response(new Uint8Array([7, 8]), { headers: { "content-type": "audio/mpeg" } });
+    }) as typeof fetch);
+    NodeAssert.match(asked, /\/text-to-speech\/OZ0L6eISlOejga3XjDFt\?/);
+    NodeAssert.equal(result.audio, Buffer.from([7, 8]).toString("base64"));
+  }).pipe(
+    Effect.provide(
+      ServerSettings.layerTest({ voice: { ...elevenLabs.voice, elevenLabsVoiceId: "" } }),
+    ),
+  ),
+);
+
 it.effect("refuses without a cloud request when ElevenLabs is not set up", () =>
   Effect.gen(function* () {
     const never = (async () => {

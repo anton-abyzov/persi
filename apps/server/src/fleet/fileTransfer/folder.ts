@@ -128,7 +128,7 @@ export async function inventory(path: string, scope: Scope) {
 
 // Canonicalize aliases above the first granted root, e.g. /tmp on macOS.
 // Never follow a link inside that root, even if it leads back to the same tree.
-async function canonicalDestination(path: string, roots: Scope["roots"]) {
+export async function canonicalDestination(path: string, roots: Scope["roots"]) {
   if (roots.some((root) => isWithin(root, path))) return path;
   const base = Path.parse(path).root;
   let prefix = base;
