@@ -14,6 +14,7 @@ import {
 import type { NativeArtifactReference } from "./nativeArtifacts";
 import { SHEET_ARTIFACT_SUFFIX } from "@specweave-studio/shared/officeSheet";
 import { isFormPath } from "@specweave-studio/shared/officeForm";
+import { isUncPath, isWindowsAbsolutePath } from "@specweave-studio/shared/path";
 import { isWhiteboardPath } from "@specweave-studio/shared/officeWhiteboard";
 
 export type ThreadArtifactKind =
@@ -32,7 +33,7 @@ export type ThreadArtifactKind =
   | "native";
 
 interface ThreadArtifactBase {
-  /** Stable across renders: the file's authored path or the link's URL. */
+  /** Stable across renders: the file's path, normalized, or the link's URL. */
   readonly key: string;
   readonly kind: ThreadArtifactKind;
   readonly name: string;
@@ -169,6 +170,18 @@ function namedArtifacts<Source extends object>(
   return artifacts;
 }
 
+/** `/tmp/<id>/x.png`, `/tmp/$RUN/x.png` and `/tmp/.../x.png` describe files; they name none. */
+function isPlaceholderPath(path: string): boolean {
+  return path
+    .split(/[\\/]/)
+    .some((segment) => /[<>]/.test(segment) || segment.startsWith("$") || segment === "...");
+}
+
+/** Whether every place a reference may point is a placeholder. */
+function namesPlaceholder(meta: MarkdownFileLinkMeta): boolean {
+  return (meta.candidates ?? [meta.filePath]).every(isPlaceholderPath);
+}
+
 /** What one message names, in the order it names them, so the newest mention lists first. */
 function messageArtifacts(
   message: ThreadArtifactMessage,
@@ -181,7 +194,9 @@ function messageArtifacts(
   for (const href of extractMarkdownLinkHrefs(text)) {
     if (parseComposerContextHref(href) || /^https?:\/\//i.test(href)) continue;
     const meta = resolveMarkdownFileLinkMeta(href, cwd, cwd);
-    if (meta && !mayBeDirectory(meta)) found.push([at(`(${href}`), fileArtifact(meta, message.id)]);
+    if (meta && !mayBeDirectory(meta) && !namesPlaceholder(meta)) {
+      found.push([at(`(${href}`), fileArtifact(meta, message.id)]);
+    }
   }
   for (const [span, meta] of resolveInlineCodeFileLinks(
     fileReferenceSpans(message.text),
@@ -192,8 +207,10 @@ function messageArtifacts(
     // Shorthand (`shot-{dark,light}.png`, `shot-*.png`) stays one entry with
     // the files it names: the host settles which exist, or that a file
     // really has the written name (`useSettledArtifacts`), as chat chips do.
-    const files = meta.expansions?.filter((file) => !mayBeDirectory(file));
-    if (files ? files.length > 0 : !mayBeDirectory(meta)) {
+    const files = meta.expansions?.filter(
+      (file) => !mayBeDirectory(file) && !namesPlaceholder(file),
+    );
+    if (files ? files.length > 0 : !mayBeDirectory(meta) && !namesPlaceholder(meta)) {
       found.push([
         at(`\`${span}`),
         fileArtifact(files ? { ...meta, expansions: files } : meta, message.id),
@@ -253,8 +270,9 @@ export function collectThreadArtifacts(
 
 /**
  * The artifacts as the host settled them (newest first): shorthand becomes the
- * files the host has, a file it lacks drops out, and a file named both on its
- * own and in shorthand lists once, where it is newest.
+ * files the host has, a file it lacks drops out, and a file named in several
+ * ways (on its own, in shorthand, by a relative name) lists once, where it is
+ * newest.
  */
 export function settleThreadArtifacts(
   authored: ReadonlyArray<ThreadArtifact>,
@@ -275,16 +293,43 @@ export function settleThreadArtifacts(
       // A file the host does not have, or a bare name it has not confirmed
       // yet, is not something to open.
       if (meta.unresolved || meta.requiresHost) return [];
-      return [{ ...artifact, meta }];
+      // The first guess may sit beside a placeholder; wait for the host's answer.
+      if (meta.candidates && isPlaceholderPath(meta.filePath)) return [];
+      // Keyed by where the host found it, so a relative name and a full path
+      // to the same file are one entry.
+      return [fileArtifact(meta, artifact.messageId)];
     })
     .filter((artifact) => !seen.has(artifact.key) && !!seen.add(artifact.key));
+}
+
+/**
+ * One spelling per path: `/tmp/e//x.png`, `/tmp/e/./x.png` and
+ * `/tmp/e/../e/x.png` are `/tmp/e/x.png`. Text only: symlinks and letter case
+ * are the host's to settle.
+ */
+function normalizedPath(path: string): string {
+  const windows = isWindowsAbsolutePath(path);
+  const separator = windows ? "\\" : "/";
+  const written = windows ? path.replaceAll("/", "\\") : path;
+  const unc = isUncPath(written);
+  const root = unc ? "\\\\" : written.startsWith("/") ? "/" : "";
+  // `..` never climbs above the root, the drive, the share or the home folder.
+  const floor = unc ? 2 : windows || written.startsWith("~/") ? 1 : 0;
+  const segments: string[] = [];
+  for (const segment of written.slice(root.length).split(separator)) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") segments.push(segment);
+    else if (segments.length > floor && segments.at(-1) !== "..") segments.pop();
+    else if (root === "" && !windows) segments.push(segment);
+  }
+  return `${root}${segments.join(separator)}`;
 }
 
 export function fileArtifact(meta: MarkdownFileLinkMeta, messageId: string): ThreadFileArtifact {
   const { line: _line, column: _column, endLine: _endLine, label: _label, ...file } = meta;
   return {
     // One entry per file: `app.ts:12` and `app.ts:40` are the same artifact.
-    key: `file:${meta.filePath.replace(/(?::\d+){1,2}$/, "")}`,
+    key: `file:${normalizedPath(meta.filePath.replace(/(?::\d+){1,2}$/, ""))}`,
     kind: fileKind(meta.basename),
     name: meta.basename,
     meta: file,

@@ -13,9 +13,11 @@ import {
   getProjectFaviconResourceKey,
   isProjectFaviconFallbackUrl,
 } from "@specweave-studio/shared/projectFavicon";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -28,6 +30,21 @@ import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
 const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
 const ASSET_URL_STALE_TIME_MS = 5 * 60_000;
 const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
+
+/** Errors that say the machine could not check the file right now, not that the file is missing. */
+export const TRANSIENT_ASSET_ERROR_TAGS: ReadonlySet<string> = new Set([
+  "AssetWorkspaceAssetInspectionError",
+]);
+
+const isTransientAssetError = (error: { readonly _tag: string }) =>
+  TRANSIENT_ASSET_ERROR_TAGS.has(error._tag);
+
+// A missing file or a refused type is an answer, so it is asked for once.
+const ASSET_URL_RETRY = {
+  schedule: Schedule.exponential("1 second"),
+  times: 3,
+  while: isTransientAssetError,
+} as const;
 
 export class InvalidAssetCollectionKeyError extends Schema.TaggedError<InvalidAssetCollectionKeyError>()(
   "InvalidAssetCollectionKeyError",
@@ -69,7 +86,11 @@ export const EMPTY_ASSET_URL_ATOM = Atom.make(AsyncResult.initial<never, never>(
 
 export type AssetUrlState =
   | { readonly _tag: "Loading" }
-  | { readonly _tag: "Failure" }
+  | {
+      readonly _tag: "Failure";
+      /** The `_tag` of the error behind the failure, when it is known. */
+      readonly errorTag?: string;
+    }
   | {
       readonly _tag: "Success";
       readonly url: string;
@@ -81,11 +102,33 @@ export type AssetUrlState =
       readonly imageDimensions?: AssetImageDimensions;
     };
 
+/** Whether asking again may succeed because the machine was only busy. */
+export function isTransientAssetFailure(state: AssetUrlState): boolean {
+  return (
+    state._tag === "Failure" &&
+    state.errorTag !== undefined &&
+    TRANSIENT_ASSET_ERROR_TAGS.has(state.errorTag)
+  );
+}
+
+function errorTagFromCause(cause: Cause.Cause<unknown>): string | undefined {
+  const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+  return typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    typeof error._tag === "string"
+    ? error._tag
+    : undefined;
+}
+
 export function assetUrlStateFromResult(
   result: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>,
   httpBaseUrl: string | null,
 ): AssetUrlState {
-  if (result._tag === "Failure") return { _tag: "Failure" };
+  if (result._tag === "Failure") {
+    const errorTag = errorTagFromCause(result.cause);
+    return errorTag === undefined ? { _tag: "Failure" } : { _tag: "Failure", errorTag };
+  }
   if (httpBaseUrl === null || result._tag !== "Success") return { _tag: "Loading" };
   const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
   if (url === null) return { _tag: "Failure" };
@@ -107,7 +150,7 @@ export function createAssetEnvironmentAtoms<R, E>(
     readonly httpBaseUrl: string;
   } | null>,
 ) {
-  const execute = Effect.fn("assets.createUrl")(function* (input: AssetCreateUrlInput) {
+  const requestUrl = Effect.fn("assets.createUrl")(function* (input: AssetCreateUrlInput) {
     const result = yield* request(WS_METHODS.assetsCreateUrl, input).pipe(Effect.result);
     if (Result.isSuccess(result)) return result.success;
     const error = result.failure;
@@ -132,16 +175,19 @@ export function createAssetEnvironmentAtoms<R, E>(
     )
       return yield* error;
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-    const asset = yield* registry.run(
-      local.environmentId,
-      request(WS_METHODS.assetsCreateUrl, input),
-    );
+    const asset = yield* registry
+      .run(local.environmentId, request(WS_METHODS.assetsCreateUrl, input))
+      .pipe(
+        // No copy here says nothing about a file its own machine was too busy to check.
+        Effect.mapError((localError) => (isTransientAssetError(error) ? error : localError)),
+      );
     // Callers resolve against the thread's server, so preserve the local server's origin.
     return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
   });
   const createUrl = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:assets:create-url",
-    execute,
+    // Retries the whole request, so each attempt still falls back to this machine's copy.
+    execute: (input: AssetCreateUrlInput) => requestUrl(input).pipe(Effect.retry(ASSET_URL_RETRY)),
     staleTimeMs: ASSET_URL_STALE_TIME_MS,
     idleTtlMs: ASSET_URL_IDLE_TTL_MS,
     refreshIntervalMs: ASSET_URL_REFRESH_INTERVAL_MS,

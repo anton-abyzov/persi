@@ -22,9 +22,9 @@ import {
   ClipboardListIcon,
   TableIcon,
 } from "lucide-react";
-import { type ComponentProps, use, useEffect, useMemo, useState } from "react";
+import { type ComponentProps, use, useEffect, useMemo, useRef, useState } from "react";
 
-import { useAssetUrlState } from "~/assets/assetUrls";
+import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { openFileInFront } from "~/lib/openInFront";
 import {
@@ -866,6 +866,13 @@ export function ArtifactCards(props: {
   );
 }
 
+/** How often one tile asks for a new URL after its bytes did not load. */
+const THUMBNAIL_RETRIES = 2;
+
+/**
+ * An image or video tile, or the kind's icon while there is nothing to show.
+ * Callers key each row by its artifact, so another artifact starts afresh.
+ */
 function ArtifactThumbnail(props: {
   readonly threadRef: ScopedThreadRef;
   readonly artifact: ViewableArtifact;
@@ -876,13 +883,34 @@ function ArtifactThumbnail(props: {
     () => (media ? artifactResource(props.threadRef, artifact) : null),
     [artifact, media, props.threadRef],
   );
-  const asset = useAssetUrlState(props.threadRef.environmentId, resource);
-  const url = asset._tag === "Success" ? asset.url : null;
+  const variant = artifact.kind === "image" ? "thumb" : undefined;
+  const asset = useAssetUrlState(props.threadRef.environmentId, resource, variant);
+  const refresh = useAssetUrlRefresh(props.threadRef.environmentId, resource, variant);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const retries = useRef(0);
+  const url = asset._tag === "Success" && asset.url !== failedUrl ? asset.url : null;
+  const onError = () => {
+    setFailedUrl(url);
+    if (retries.current >= THUMBNAIL_RETRIES) return;
+    retries.current += 1;
+    // A refused request leaves the icon up; the asset state carries the outcome.
+    void refresh().catch(() => null);
+  };
   if (url && artifact.kind === "image") {
-    return <img src={url} alt="" className="artifact-card-thumb" loading="lazy" />;
+    return (
+      <img src={url} alt="" className="artifact-card-thumb" loading="lazy" onError={onError} />
+    );
   }
   if (url && artifact.kind === "video") {
-    return <video src={`${url}#t=0.1`} muted preload="metadata" className="artifact-card-thumb" />;
+    return (
+      <video
+        src={`${url}#t=0.1`}
+        muted
+        preload="metadata"
+        className="artifact-card-thumb"
+        onError={onError}
+      />
+    );
   }
   const Icon = KIND_ICON[artifact.kind];
   return (

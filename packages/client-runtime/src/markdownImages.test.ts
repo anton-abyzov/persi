@@ -47,12 +47,27 @@ describe("classifyMarkdownImageSource", () => {
     });
   });
 
+  it.each([null, "/workspace/project"])(
+    "leaves a home path for the thread's machine to expand, with workspace %s",
+    (workspaceRoot) => {
+      // Not relative to the workspace, whatever the workspace is.
+      expect(classifyMarkdownImageSource("~/shots/a.png", workspaceRoot)).toEqual({
+        _tag: "WorkspaceFile",
+        path: "~/shots/a.png",
+      });
+      expect(classifyMarkdownImageSource("<~/my%20shots/a.png>", workspaceRoot)).toEqual({
+        _tag: "WorkspaceFile",
+        path: "~/my shots/a.png",
+      });
+    },
+  );
+
   it.each([
     null,
     "",
     "#image",
     "image.png",
-    "~/image.png",
+    "~\\image.png",
     "javascript:alert(1)",
     "ftp://example.com/image.png",
     "file://%",
@@ -95,6 +110,13 @@ describe("firstUnembeddedMedia", () => {
     });
   });
 
+  it("picks a home path, which the thread's machine expands", () => {
+    expect(firstUnembeddedMedia("See `shots/a.png` and `~/shots/b.png`.")).toEqual({
+      path: "~/shots/b.png",
+      kind: "image",
+    });
+  });
+
   it("yields to media the author embedded, wherever it sits", () => {
     expect(firstUnembeddedMedia("`/tmp/a.png`\n\n![after](/tmp/b.png)")).toBeNull();
     expect(firstUnembeddedMedia("![after](https://example.com/b.png) and `/tmp/a.png`")).toBeNull();
@@ -110,8 +132,8 @@ describe("firstUnembeddedMedia", () => {
   it("ignores what is not a result on the thread's host", () => {
     expect(firstUnembeddedMedia("No paths here.")).toBeNull();
     expect(firstUnembeddedMedia("Edited `/src/app.ts` and `/tmp/report.pdf`.")).toBeNull();
-    // Relative and home paths have no certain host location; web images are not paths.
-    expect(firstUnembeddedMedia("See `shots/a.png`, `~/a.png` and `./a.png`.")).toBeNull();
+    // Relative paths have no certain host location; web images are not paths.
+    expect(firstUnembeddedMedia("See `shots/a.png` and `./a.png`.")).toBeNull();
     expect(firstUnembeddedMedia("See [logo](https://example.com/logo.png).")).toBeNull();
     // Unquoted prose is not a chip.
     expect(firstUnembeddedMedia("Saved to /tmp/a.png today.")).toBeNull();

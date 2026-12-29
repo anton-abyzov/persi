@@ -31,6 +31,7 @@ const guard = (
   setProviderHomes: () => undefined,
   setWorktreesDirectories: () => undefined,
   matchesProtectedIdentity: async () => false,
+  protectedIdentityStatus: async () => ({ status: "clear" as const }),
   isProtectedFileIdentity: async () => protectedIdentity,
   isInsideDeniedFolder: () => false,
 });

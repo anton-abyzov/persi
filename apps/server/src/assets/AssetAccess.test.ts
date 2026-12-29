@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - tests inject swaps at the native open boundary.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import {
@@ -11,6 +12,7 @@ import {
 } from "@specweave-studio/contracts";
 import { PROJECT_FAVICON_FALLBACK_MARKER } from "@specweave-studio/shared/projectFavicon";
 import { describe, expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -18,7 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientResponse, HttpServerResponse } from "effect/http";
+import { HttpClient, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http";
 import { vi } from "vite-plus/test";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -28,11 +30,17 @@ import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as StudioProjectFileLoader from "../project/StudioProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as WorkspaceSensitivePaths from "../workspace/WorkspaceSensitivePaths.ts";
-import { assetFileResponse, assetResponseHeaders, readHtmlFilePreview } from "../http.ts";
+import {
+  assetFileResponse,
+  assetResponseHeaders,
+  layerAssetRoute,
+  readHtmlFilePreview,
+} from "../http.ts";
 import {
   ASSET_ROUTE_PREFIX,
   issueAssetUrl,
   issueLocalReferenceUrls,
+  ProtectedCheckRetryDelayMillis,
   resolveAsset,
 } from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
@@ -128,7 +136,185 @@ const layerTest = Layer.mergeAll(
   ServerSecretStore.layer.pipe(Layer.provide(layerConfig)),
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
+const undecided: WorkspaceSensitivePaths.ProtectedIdentityStatus = {
+  status: "unknown",
+  reason: "a refused folder changed",
+};
+
+/** A guard that gives these answers in turn, then keeps giving the last one. */
+const guardAnswering = (
+  ...answers: ReadonlyArray<WorkspaceSensitivePaths.ProtectedIdentityStatus>
+) => {
+  const checked: Array<string> = [];
+  const next = (resolvedPath: string) => {
+    checked.push(resolvedPath);
+    return answers[Math.min(checked.length, answers.length) - 1]!;
+  };
+  const guard: WorkspaceSensitivePaths.SensitivePathGuard = {
+    isDenied: () => false,
+    setProviderHomes: () => undefined,
+    setWorktreesDirectories: () => undefined,
+    matchesProtectedIdentity: async (resolvedPath) => next(resolvedPath).status !== "clear",
+    protectedIdentityStatus: async (resolvedPath) => next(resolvedPath),
+    isProtectedFileIdentity: async () => false,
+    isInsideDeniedFolder: () => false,
+  };
+  return {
+    checked,
+    provide: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.provideService(WorkspaceSensitivePaths.SensitivePaths, guard),
+        Effect.provideService(ProtectedCheckRetryDelayMillis, 0),
+      ),
+  };
+};
+
+/** A picture in a temp folder, named three ways a client can ask for it. */
+const makeGuardedPicture = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "studio-asset-undecided-" });
+  const filePath = path.join(root, "shot.png");
+  yield* fs.writeFile(filePath, screenshotPng);
+  const threadId = ThreadId.make("thread-1");
+  return {
+    root,
+    filePath,
+    canonicalPath: yield* fs.realPath(filePath),
+    inputs: [
+      { resource: { _tag: "media-file", threadId, path: filePath }, workspaceRoot: root },
+      { resource: { _tag: "workspace-file", threadId, path: "shot.png" }, workspaceRoot: root },
+      { resource: { _tag: "draft-workspace-file", cwd: root, path: "shot.png" } },
+    ] as const,
+  };
+});
+
 describe("AssetAccess", () => {
+  it.effect("issues a URL when the guard decides on a second try", () =>
+    Effect.gen(function* () {
+      const { inputs } = yield* makeGuardedPicture;
+      for (const input of inputs) {
+        const guard = guardAnswering(undecided, { status: "clear" });
+        const result = yield* issueAssetUrl(input).pipe(guard.provide);
+        expect(result.imageDimensions).toEqual({ width: 390, height: 844 });
+        expect(guard.checked).toHaveLength(2);
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reports an undecided file as a failed check, not as missing, and never opens it", () =>
+    Effect.gen(function* () {
+      const { canonicalPath, inputs } = yield* makeGuardedPicture;
+      for (const input of inputs) {
+        const guard = guardAnswering(undecided);
+        const error = yield* issueAssetUrl(input).pipe(guard.provide, Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "AssetWorkspaceAssetInspectionError",
+          cause: { message: "The file could not be checked right now. Try again." },
+        });
+        expect(guard.checked).toHaveLength(3);
+      }
+      const opened = vi.mocked(NodeFSP.open).mock.calls.map(([target]) => target);
+      expect(opened).not.toContain(canonicalPath);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("treats a realpath failure as undecided unless the path is gone", () =>
+    Effect.gen(function* () {
+      const { inputs } = yield* makeGuardedPicture;
+      for (const [code, tag, tries] of [
+        ["EMFILE", "AssetWorkspaceAssetInspectionError", 3],
+        ["ENOENT", "AssetWorkspaceAssetNotFoundError", 1],
+      ] as const) {
+        let calls = 0;
+        const error = yield* issueAssetUrl(inputs[0]).pipe(
+          guardAnswering({ status: "clear" }).provide,
+          Effect.provideService(WorkspaceSensitivePaths.SensitivePathsRealpath, async () => {
+            calls++;
+            throw Object.assign(new Error(code), { code });
+          }),
+          Effect.flip,
+        );
+        expect(error._tag).toBe(tag);
+        expect(calls).toBe(tries);
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reports protected and missing files as missing without another try", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { inputs, root } = yield* makeGuardedPicture;
+      for (const input of inputs) {
+        const guard = guardAnswering({ status: "protected" });
+        const error = yield* issueAssetUrl(input).pipe(guard.provide, Effect.flip);
+        expect(error._tag).toBe("AssetWorkspaceAssetNotFoundError");
+        expect(guard.checked).toHaveLength(1);
+      }
+      const guard = guardAnswering(undecided);
+      const error = yield* issueAssetUrl({
+        resource: {
+          _tag: "media-file",
+          threadId: ThreadId.make("thread-1"),
+          path: path.join(root, "missing.png"),
+        },
+      }).pipe(guard.provide, Effect.flip);
+      expect(error._tag).toBe("AssetWorkspaceAssetNotFoundError");
+      expect(guard.checked).toEqual([]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("answers a signed request the guard cannot decide with 503, never the file", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { filePath, inputs, root } = yield* makeGuardedPicture;
+      yield* fs.writeFileString(path.join(root, "report.html"), "<p>report</p>");
+      const threadId = ThreadId.make("thread-1");
+      const urls: Array<string> = [];
+      for (const input of [
+        ...inputs,
+        {
+          resource: { _tag: "workspace-file", threadId, path: "report.html" },
+          workspaceRoot: root,
+        },
+        { resource: { _tag: "project-favicon", cwd: root }, projectFaviconPath: "shot.png" },
+        { resource: { _tag: "project-favicon", cwd: root }, projectFaviconPath: filePath },
+      ] as const) {
+        const issued = yield* issueAssetUrl(input).pipe(
+          guardAnswering({ status: "clear" }).provide,
+        );
+        urls.push(issued.relativeUrl);
+      }
+
+      for (const url of urls) {
+        const suffix = url.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+        const separator = suffix.indexOf("/");
+        const resolved = yield* resolveAsset(
+          suffix.slice(0, separator),
+          suffix.slice(separator + 1),
+        ).pipe(guardAnswering(undecided).provide);
+        expect(resolved).toEqual({ kind: "unavailable", retryAfterSeconds: 2 });
+      }
+
+      const response = yield* Effect.gen(function* () {
+        const services = yield* Layer.build(
+          HttpRouter.serve(layerAssetRoute, { disableListenLog: true, disableLogger: true }).pipe(
+            Layer.provideMerge(NodeHttpServer.layerTest),
+          ),
+        );
+        return yield* Context.get(services, HttpClient.HttpClient).get(urls[0]!);
+      }).pipe(guardAnswering(undecided).provide);
+      expect(response.status).toBe(503);
+      expect(response.headers["retry-after"]).toBe("2");
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(yield* response.text).toBe("Unavailable");
+    }).pipe(
+      Effect.provide(Layer.mock(GitHubCredentials.GitHubCredentials)({})),
+      Effect.provide(layerTest),
+    ),
+  );
+
   it.effect("loads private media immediately after login with the GitHub credential", () => {
     let lookups = 0;
     const authorizations: Array<string | undefined> = [];

@@ -268,7 +268,7 @@ The user's attention is scarce and tokens are cheap: lead with the visual that e
  * Artifacts shelf. RuntimeInstructions.test.ts caps its length.
  */
 export const STUDIO_REPORTS_INSTRUCTIONS = `<reports>
-Keep charts in saved reports. Documents you make or cite live in Persi: save each as a report with studio_report_save (or as Markdown in the increment's reports/ folder) and link the saved file. When a linked report has blockers, repeat them in chat below the link. Never publish to or link a provider-hosted page (claude.ai artifacts or docs, ChatGPT canvases or shares); import a document another tool made first, with its source and original link.
+Keep charts in saved reports. Documents you make or cite live in Persi: save each as a report with studio_report_save (or as Markdown in the increment's reports/ folder) and link the saved file. When a linked report has blockers, repeat them in chat below the link. Never publish to or link a provider-hosted page (claude.ai artifacts or docs, ChatGPT canvases or shares); import a document another tool made first, with its source and original link. Keep linked and embedded files where they are; copy temp files somewhere lasting first.
 </reports>`;
 
 /**
@@ -345,7 +345,7 @@ export const STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS = `<response_style mode
  * gets this line, and Pi receives it through its extension.
  */
 export const STUDIO_MEDIA_INSTRUCTIONS =
-  "Embed one representative image or video from your work as ![caption](/absolute/path) and list the other files as paths.";
+  "Embed one representative image or video from your work as ![caption](/absolute/path) and link the other files as [name](/absolute/path). Wrap a path with spaces: ![caption](</my path.png>).";
 
 export function responseStyleInstructions(style: ResponseStyle = "concise"): string {
   return style === "detailed"

@@ -40,6 +40,7 @@ import { PROJECT_FAVICON_FALLBACK_MARKER } from "@specweave-studio/shared/projec
 import { toolOutputImages } from "@specweave-studio/shared/toolOutput";
 import { htmlFileLinkScope } from "@specweave-studio/shared/htmlFileLinks";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -71,6 +72,17 @@ export const ASSET_ROUTE_PREFIX = "/api/assets";
 
 const SIGNING_SECRET_NAME = "asset-access-signing-key";
 const ASSET_TOKEN_TTL_MS = 60 * 60 * 1000;
+/** More tries when the guard could not decide whether a file is protected. */
+const PROTECTED_CHECK_RETRIES = 2;
+/** How long a client waits before asking again for a file the guard could not decide on. */
+const UNDECIDED_RETRY_AFTER_SECONDS = 2;
+
+/** Pause between two protected-file checks when the guard could not decide; tests use 0. */
+export const ProtectedCheckRetryDelayMillis = Context.Reference<number>(
+  "specweave-studio/assets/ProtectedCheckRetryDelayMillis",
+  { defaultValue: () => 150 },
+);
+
 const PROJECT_FAVICON_TOKEN_BUCKET_MS = 30 * 60 * 1000;
 const PROJECT_FAVICON_VERSION_PREFIX = "v";
 const INLINE_VIDEO_MIME_TYPE_PATTERN = /^video\/[\w!#$&^.+-]+$/i;
@@ -275,7 +287,14 @@ export type ResolvedAsset =
       /** When the signed URL that granted this stops working, which bounds how long a client
           may keep the bytes it fetched with it. */
       readonly expiresAt: number;
-    };
+    }
+  | UnavailableAsset;
+
+/** The guard could not decide right now. The file is not served, but asking again may work. */
+interface UnavailableAsset {
+  readonly kind: "unavailable";
+  readonly retryAfterSeconds: number;
+}
 
 function decodeClaims(encodedPayload: string): AssetClaims | null {
   try {
@@ -340,35 +359,116 @@ const resolveCanonicalFile = Effect.fn("AssetAccess.resolveCanonicalFile")(funct
   return Option.isSome(info) && info.value.type === "File" ? canonicalFile.value : null;
 });
 
-/**
- * True for a credential or app state file (see WorkspaceSensitivePaths): the
- * path as named, where it really leads, and its device and inode, so a link or
- * another spelling of a protected file is caught. Callers answer as if the file
- * were missing. A path that no longer resolves counts as protected.
- */
-const isProtectedAssetFile = Effect.fn("AssetAccess.isProtectedAssetFile")(function* (
+const isMissingPathError = (error: unknown) => {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+
+/** One pass over the rules; `checkProtectedAssetFile` repeats it when the guard cannot decide. */
+const checkProtectedAssetFileOnce = Effect.fn("AssetAccess.checkProtectedAssetFileOnce")(function* (
   requestedPath: string,
   canonicalFile: string,
 ) {
   const guard = yield* WorkspaceSensitivePaths.sensitivePathGuardSnapshot;
-  if (guard.isDenied(requestedPath) || guard.isDenied(canonicalFile)) return true;
+  if (guard.isDenied(requestedPath) || guard.isDenied(canonicalFile)) {
+    return { status: "protected" as const };
+  }
   const realpath = yield* WorkspaceSensitivePaths.SensitivePathsRealpath;
-  const nativeFile = yield* Effect.promise(() => realpath(canonicalFile).catch(() => null));
-  if (nativeFile === null || guard.isDenied(nativeFile)) return true;
-  return yield* Effect.promise(() => guard.matchesProtectedIdentity(nativeFile));
+  const native = yield* Effect.promise(() =>
+    realpath(canonicalFile).then(
+      (file) => ({ file, missing: false }),
+      (error: unknown) => ({ file: null, missing: isMissingPathError(error) }),
+    ),
+  );
+  if (native.file === null) {
+    return native.missing
+      ? { status: "protected" as const }
+      : { status: "unknown" as const, reason: "realpath failed" };
+  }
+  const nativeFile = native.file;
+  if (guard.isDenied(nativeFile)) return { status: "protected" as const };
+  return yield* Effect.promise(() => guard.protectedIdentityStatus(nativeFile));
 });
 
-/** The canonical file, or null when it is protected. */
+/**
+ * "protected" for a credential or app state file (see WorkspaceSensitivePaths):
+ * the path as named, where it really leads, and its device and inode, so a link
+ * or another spelling of a protected file is caught. Callers answer as if the
+ * file were missing. A path that no longer resolves counts as protected.
+ * "unknown" when the guard still cannot decide after a few tries: the file must
+ * not be served, but it is not known to be protected either.
+ */
+const checkProtectedAssetFile = Effect.fn("AssetAccess.checkProtectedAssetFile")(function* (
+  requestedPath: string,
+  canonicalFile: string,
+) {
+  const retryDelayMillis = yield* ProtectedCheckRetryDelayMillis;
+  let check: WorkspaceSensitivePaths.ProtectedIdentityStatus = yield* checkProtectedAssetFileOnce(
+    requestedPath,
+    canonicalFile,
+  );
+  for (let retry = 0; check.status === "unknown" && retry < PROTECTED_CHECK_RETRIES; retry++) {
+    yield* Effect.sleep(retryDelayMillis);
+    check = yield* checkProtectedAssetFileOnce(requestedPath, canonicalFile);
+  }
+  if (check.status === "unknown") {
+    yield* Effect.logWarning("Could not decide whether an asset file is protected.", {
+      path: requestedPath,
+      reason: check.reason,
+    });
+  }
+  return check;
+});
+
+/** The canonical file to issue a URL for; fails when it is missing, protected or undecided. */
+const requireIssuableFile = Effect.fn("AssetAccess.requireIssuableFile")(function* (input: {
+  readonly requestedPath: string;
+  readonly canonicalFile: string | null;
+  readonly resource: AssetResource;
+}) {
+  const { canonicalFile, requestedPath, resource } = input;
+  if (canonicalFile === null) return yield* new AssetWorkspaceAssetNotFoundError({ resource });
+  const check = yield* checkProtectedAssetFile(requestedPath, canonicalFile);
+  if (check.status === "unknown") {
+    return yield* new AssetWorkspaceAssetInspectionError({
+      resource,
+      cause: new Error("The file could not be checked right now. Try again."),
+    });
+  }
+  if (check.status === "protected") {
+    return yield* new AssetWorkspaceAssetNotFoundError({ resource });
+  }
+  return canonicalFile;
+});
+
+/** The canonical file, null when it is protected, or `unavailable` when the guard cannot decide. */
+const servableFile = Effect.fn("AssetAccess.servableFile")(function* (
+  requestedPath: string,
+  canonicalFile: string | null,
+) {
+  if (canonicalFile === null) return null;
+  const check = yield* checkProtectedAssetFile(requestedPath, canonicalFile);
+  if (check.status === "unknown") {
+    return {
+      kind: "unavailable",
+      retryAfterSeconds: UNDECIDED_RETRY_AFTER_SECONDS,
+    } satisfies UnavailableAsset;
+  }
+  return check.status === "clear" ? canonicalFile : null;
+});
+
+const isUnavailable = (file: string | null | UnavailableAsset): file is UnavailableAsset =>
+  file !== null && typeof file !== "string";
+
+/** The canonical file, or null when it is protected or the guard cannot decide. */
 const unlessProtected = (requestedPath: string, canonicalFile: string | null) =>
-  canonicalFile === null
-    ? Effect.succeed(null)
-    : isProtectedAssetFile(requestedPath, canonicalFile).pipe(
-        Effect.map((isProtected) => (isProtected ? null : canonicalFile)),
-      );
+  servableFile(requestedPath, canonicalFile).pipe(
+    Effect.map((file) => (isUnavailable(file) ? null : file)),
+  );
 
 /**
  * An absolute host file by the rules absolute `media-file` assets follow: its
- * canonical path when it is a regular file that is not protected, else null.
+ * canonical path when it is a regular file the guard clears, else null.
  */
 export const readableHostFile = Effect.fn("AssetAccess.readableHostFile")(function* (
   requestedPath: string,
@@ -474,14 +574,15 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
     readonly variant?: AssetVariant | undefined;
   }) {
     const path = yield* Path.Path;
-    const canonicalFile = yield* resolveCanonicalFile(input.requestedPath).pipe(
-      Effect.mapError(
-        (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
+    const canonicalFile = yield* requireIssuableFile({
+      requestedPath: input.requestedPath,
+      canonicalFile: yield* resolveCanonicalFile(input.requestedPath).pipe(
+        Effect.mapError(
+          (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
+        ),
       ),
-    );
-    if (!canonicalFile || (yield* isProtectedAssetFile(input.requestedPath, canonicalFile))) {
-      return yield* new AssetWorkspaceAssetNotFoundError({ resource: input.resource });
-    }
+      resource: input.resource,
+    });
     if (hostFileMimeType(path.extname(canonicalFile)) === null) {
       return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
     }
@@ -554,23 +655,18 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
         resource: input.resource,
       });
     }
-    const canonicalFile = yield* resolveCanonicalWorkspaceFile({
-      workspaceRoot: input.workspaceRoot,
-      relativePath: resolved.relativePath,
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new AssetWorkspaceAssetInspectionError({
-            resource: input.resource,
-            cause,
-          }),
+    const canonicalFile = yield* requireIssuableFile({
+      requestedPath: resolved.absolutePath,
+      canonicalFile: yield* resolveCanonicalWorkspaceFile({
+        workspaceRoot: input.workspaceRoot,
+        relativePath: resolved.relativePath,
+      }).pipe(
+        Effect.mapError(
+          (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
+        ),
       ),
-    );
-    if (!canonicalFile || (yield* isProtectedAssetFile(resolved.absolutePath, canonicalFile))) {
-      return yield* new AssetWorkspaceAssetNotFoundError({
-        resource: input.resource,
-      });
-    }
+      resource: input.resource,
+    });
     // The file is served by the type of what a link leads to, so that must be previewable too,
     // and the same type as its name: a page name earns a token for its whole folder, a picture
     // or a document does not.
@@ -1108,9 +1204,10 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       relativePath: claims.relativePath,
     }).pipe(
       Effect.flatMap((file) =>
-        unlessProtected(path.resolve(claims.workspaceRoot, claims.relativePath!), file),
+        servableFile(path.resolve(claims.workspaceRoot, claims.relativePath!), file),
       ),
     );
+    if (isUnavailable(faviconPath)) return faviconPath;
     return faviconPath ? ({ kind: "file", path: faviconPath } satisfies ResolvedAsset) : null;
   }
 
@@ -1123,8 +1220,9 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
         }),
       ),
       Effect.orElseSucceed(() => null),
-      Effect.flatMap((file) => unlessProtected(claims.filePath, file)),
+      Effect.flatMap((file) => servableFile(claims.filePath, file)),
     );
+    if (isUnavailable(faviconPath)) return faviconPath;
     return faviconPath === claims.filePath
       ? ({ kind: "file", path: faviconPath } satisfies ResolvedAsset)
       : null;
@@ -1183,7 +1281,9 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       Effect.orElseSucceed(() => null),
     );
     if (canonicalFile !== claims.filePath) return null;
-    if (yield* isProtectedAssetFile(claims.filePath, canonicalFile)) return null;
+    const servable = yield* servableFile(claims.filePath, canonicalFile);
+    if (isUnavailable(servable)) return servable;
+    if (servable === null) return null;
     const mimeType = hostFileMimeType(path.extname(canonicalFile));
     if (!mimeType) return null;
     const file = yield* openMediaFile(canonicalFile, claims).pipe(
@@ -1218,9 +1318,10 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       relativePath: claims.relativePath,
     }).pipe(
       Effect.flatMap((file) =>
-        unlessProtected(path.resolve(claims.workspaceRoot, claims.relativePath), file),
+        servableFile(path.resolve(claims.workspaceRoot, claims.relativePath), file),
       ),
     );
+    if (isUnavailable(exactWorkspaceFile)) return exactWorkspaceFile;
     // Checked again: a link can be repointed after its URL was issued, to a file that is not a
     // preview or to another type of file (a picture's URL must never serve a page).
     return exactWorkspaceFile &&
@@ -1242,9 +1343,10 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
     previewDependencyBase: claims.baseRelativePath,
   }).pipe(
     Effect.flatMap((file) =>
-      unlessProtected(path.resolve(claims.workspaceRoot, joinedRelativePath), file),
+      servableFile(path.resolve(claims.workspaceRoot, joinedRelativePath), file),
     ),
   );
+  if (isUnavailable(workspaceFile)) return workspaceFile;
   // The response's type follows the target, so a link must not change the file's kind: a
   // picture name over a page would render that page, and a page name over a picture likewise.
   return workspaceFile && sameFileType(workspaceFile, joinedRelativePath)

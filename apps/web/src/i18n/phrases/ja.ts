@@ -3501,6 +3501,8 @@ export const ja: PhraseCatalog = {
   "Open in panel": "パネルで開く",
   "Open in browser": "ブラウザーで開く",
   "{name} could not be loaded from the host.": "ホストから {name} を読み込めませんでした。",
+  "{name} could not be loaded yet. The machine is busy checking files.":
+    "{name} をまだ読み込めませんでした。マシンがファイルの確認で混み合っています。",
   Attachments: "添付ファイル",
   "Artifacts in this thread": "このスレッドの成果物",
   "Artifacts {span}": "成果物 {span}",

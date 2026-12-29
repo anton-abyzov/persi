@@ -105,6 +105,7 @@ const fixture = Effect.gen(function* () {
           setProviderHomes: () => undefined,
           setWorktreesDirectories: () => undefined,
           matchesProtectedIdentity: async () => false,
+          protectedIdentityStatus: async () => ({ status: "clear" as const }),
           isProtectedFileIdentity: async () => false,
           isInsideDeniedFolder: () => false,
         }),

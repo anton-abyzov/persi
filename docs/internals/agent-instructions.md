@@ -5,7 +5,7 @@ why each rule is prose, code or gone. Sizes are characters / 4. Before is the Oc
 `main`. After was measured from the code on November 14, 2026; the project role rows count the
 text before `Goal:`, as `ProjectWorkspaceService.test.ts` does. `RuntimeInstructions.test.ts`
 caps the writing, presentation, reports, media and response style blocks and the whole per-turn text
-(6,765 characters), and `ProjectWorkspaceService.test.ts` caps the roles, so a block that grows
+(6,880 characters), and `ProjectWorkspaceService.test.ts` caps the roles, so a block that grows
 past its cap fails a test. `StudioOrchestrationInstructions.test.ts` caps the orchestration block (4,520 characters). The browser, live database and launch brief rows have no cap.
 
 ## Blocks and recipients
@@ -19,7 +19,7 @@ past its cap fails a test. `StudioOrchestrationInstructions.test.ts` caps the or
 | `writing`                          | `STUDIO_WRITING_INSTRUCTIONS`                                                                                                  | Same as `response_style`                                                                                                                                               |             146 |                                  108 |
 | `output_formatting`                | `STUDIO_OUTPUT_FORMATTING_INSTRUCTIONS`                                                                                        | Same as `response_style`                                                                                                                                               |             503 |                                  102 |
 | `presentation`                     | `STUDIO_PRESENTATION_INSTRUCTIONS`, same file; `RuntimeInstructions.test.ts` caps it at 1,550 characters                       | Same as `response_style` (added October 21, 2026)                                                                                                                      |               0 |                                  228 |
-| `reports`                          | `STUDIO_REPORTS_INSTRUCTIONS`, same file; capped at 490 characters                                                             | Same as `response_style` (added November 13, 2026)                                                                                                                     |               0 |                                   94 |
+| `reports`                          | `STUDIO_REPORTS_INSTRUCTIONS`, same file; capped at 560 characters                                                             | Same as `response_style` (added November 13, 2026)                                                                                                                     |               0 |                                   94 |
 | `heavy_checks`                     | `STUDIO_HEAVY_CHECKS_INSTRUCTIONS`, same file                                                                                  | Same as `runtime_info` (added November 11, 2026)                                                                                                                       |               0 |                                   61 |
 | `media_generation`                 | `STUDIO_MEDIA_GENERATION_INSTRUCTIONS`, same file; capped at 420 characters                                                    | Same as `runtime_info` (added December 25, 2026)                                                                                                                       |               0 |                                  101 |
 | Launch brief                       | `NO_INCREMENT_BRIEF` and `UNPLANNED_BRIEF` in `apps/server/src/project/launchIncrement.ts`                                     | The first message of a thread launched in a SpecWeave project without an increment                                                                                     |               0 |                            99 or 136 |
@@ -41,7 +41,7 @@ Totals for a Claude thread in a project with the `studio-code` server, concise s
 
 Subagents of a Claude thread get the system append (everything above except the project
 context), about 4,700 tokens before and 2,020 after. The per-turn runtime text
-(`buildRuntimeInstructions`) was 6,738 characters, about 1,685 tokens, on December 26, 2026. The project `environment` row was last measured on October 26, 2026; it grows with
+(`buildRuntimeInstructions`) was 6,880 characters, about 1,720 tokens, on December 29, 2026. The project `environment` row was last measured on October 26, 2026; it grows with
 the project's repositories.
 
 The `response_style` block held the goal owner's closure protocol until November 14, 2026 (2,093

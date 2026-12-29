@@ -598,6 +598,16 @@ export const layerAssetRoute = HttpRouter.add(
     if (!asset) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
+    // The guard could not decide right now, so the client should ask again.
+    if (asset.kind === "unavailable") {
+      return HttpServerResponse.text("Unavailable", {
+        status: 503,
+        headers: {
+          "retry-after": String(asset.retryAfterSeconds),
+          "cache-control": "no-store",
+        },
+      });
+    }
     if (asset.kind === "bytes") {
       return HttpServerResponse.uint8Array(asset.bytes, {
         contentType: asset.mimeType,

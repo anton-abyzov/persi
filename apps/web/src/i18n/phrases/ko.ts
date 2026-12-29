@@ -3472,6 +3472,8 @@ export const ko: PhraseCatalog = {
   "Open in panel": "패널에서 열기",
   "Open in browser": "브라우저에서 열기",
   "{name} could not be loaded from the host.": "호스트에서 {name}을(를) 불러올 수 없습니다.",
+  "{name} could not be loaded yet. The machine is busy checking files.":
+    "{name}을(를) 아직 불러올 수 없습니다. 기기가 파일을 확인하느라 바쁩니다.",
   Attachments: "첨부 파일",
   "Artifacts in this thread": "이 스레드의 아티팩트",
   "Artifacts {span}": "아티팩트 {span}",
