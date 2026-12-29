@@ -79,8 +79,8 @@ vi.mock("../ui/button", () => ({
 
 import { getLocalePreference, setLocalePreference } from "../../i18n";
 import { Switch } from "../ui/switch";
-import { TooltipPopup } from "../ui/tooltip";
-import { AUTO_REVIEW_COVERAGE_NOTE } from "./slowerWorkNotes";
+import { PolicyTooltip } from "./settingsLayout";
+import { ADVERSARIAL_REVIEW_TIME_NOTE, AUTO_REVIEW_COVERAGE_NOTE } from "./slowerWorkNotes";
 import {
   providerBillsPerToken,
   providerUsageReading,
@@ -196,15 +196,17 @@ describe("ModelTracksSettings Review card", () => {
     expect(textOf(rule)).not.toContain("Work by claude-opus-5-5");
   });
 
-  it("explains the automatic review switch in a tooltip and to a screen reader", () => {
+  it("explains the automatic review switch in its info button and to a screen reader", () => {
     act(() => {
       renderer = create(<ModelTracksSettings tracks={["review"]} />);
     });
     const label = renderer!.root.findByType("label");
-    const note = label.findByType(TooltipPopup).props.children;
+    const note = label.findByType(Switch).props["aria-description"];
     expect(note).toContain("a model from another family reviews the work in a new thread");
     expect(note).toContain(AUTO_REVIEW_COVERAGE_NOTE);
-    expect(label.findByType(Switch).props["aria-description"]).toBe(note);
+    // The info button takes keyboard focus; a tooltip on the label text would not.
+    const info = renderer!.root.findByType(PolicyTooltip).props.children;
+    expect(info).toBe(`${note} ${ADVERSARIAL_REVIEW_TIME_NOTE}`);
     expect(label.props.title).toBeUndefined();
   });
 

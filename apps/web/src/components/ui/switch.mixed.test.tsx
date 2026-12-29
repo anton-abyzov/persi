@@ -23,4 +23,11 @@ describe("Switch mixed state", () => {
       "Your machines differ: on for M4, off for M5. Switching sets it on for every machine.",
     );
   });
+
+  it("keeps the switch's own description after the difference", () => {
+    const html = renderToStaticMarkup(
+      <Switch mixed checked={false} aria-label="Review" aria-description="What a review does." />,
+    );
+    expect(html).toMatch(/aria-description="[^"]+ What a review does\."/);
+  });
 });

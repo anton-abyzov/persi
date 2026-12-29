@@ -92,11 +92,7 @@ import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
   useRelativeTimeTick,
 } from "./settingsLayout";
-import {
-  ADVERSARIAL_REVIEW_TIME_NOTE,
-  AUTO_REVIEW_COVERAGE_NOTE,
-  SLOWER_WORK_NOTE_LABEL,
-} from "./slowerWorkNotes";
+import { ADVERSARIAL_REVIEW_TIME_NOTE, AUTO_REVIEW_COVERAGE_NOTE } from "./slowerWorkNotes";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -1397,13 +1393,7 @@ export function ModelTracksSettings(
               // The note sits outside the label: a button inside it would take the label's click.
               <span className="flex items-center gap-1">
                 <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                  {/* On the text only: a mixed switch has its own tooltip. */}
-                  <Tooltip>
-                    <TooltipTrigger render={<span />}>
-                      {tx("Review each finished increment")}
-                    </TooltipTrigger>
-                    <TooltipPopup>{autoReviewNote}</TooltipPopup>
-                  </Tooltip>
+                  {tx("Review each finished increment")}
                   <Switch
                     size="sm"
                     mixed={reviewAutoWords !== null}
@@ -1417,11 +1407,11 @@ export function ModelTracksSettings(
                   />
                 </label>
                 <PolicyTooltip
-                  label={tx(SLOWER_WORK_NOTE_LABEL, {
-                    setting: tx("Review each finished increment automatically"),
+                  label={tx("About {name}", {
+                    name: tx("Review each finished increment automatically"),
                   })}
                 >
-                  {tx(ADVERSARIAL_REVIEW_TIME_NOTE)}
+                  {`${autoReviewNote} ${tx(ADVERSARIAL_REVIEW_TIME_NOTE)}`}
                 </PolicyTooltip>
               </span>
             ) : undefined
