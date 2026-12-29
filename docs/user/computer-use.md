@@ -136,14 +136,13 @@ Persi Jarvis listens while you talk or reads what you type, looks at your
 screen and acts on it: it opens and switches apps, sizes windows and points at
 things, and it can click, type and press keys. [Limits](#limits) says what
 testing showed so far. Ask it to show, find or point at something and it
-points instead. It runs in
-the Persi app on a Mac with macOS 14 or later, and it is off until you turn
-it on.
+points instead. It runs in the Persi app on macOS 14 or later.
 
 ### New and classic Persi Jarvis
 
-On a Mac, **Settings > Persi Jarvis** shows **Persi Jarvis (new)** first. It is
-on by default and does nothing until you start it. It asks you to approve who
+On a Mac, **Settings > Persi Jarvis** shows **Persi Jarvis (new)** first. On a
+fresh setup it is on by default and stays idle until you start it. Persi keeps
+your choice if you already selected a version. It asks you to approve who
 receives screen or audio data before its first cloud turn. Your earlier
 settings stay below under **Classic Persi Jarvis**. To go back, switch on **Use
 classic Persi Jarvis**. That turns the new Persi Jarvis off and leaves the
@@ -152,6 +151,9 @@ of the two controls your Mac at a time. On Windows and Linux the page is
 unchanged.
 
 ### Try your voice first
+
+The welcome window and setup steps below are for **Classic Persi Jarvis**.
+On a fresh setup, classic stays off until you turn it on.
 
 On your Mac, click the Persi Jarvis speech bubble to the right of your account at the
 bottom of the sidebar or choose **File → Persi Jarvis…**. When setup is incomplete,

@@ -2339,19 +2339,18 @@
       "where": "Persi Jarvis button beside your account in the sidebar; File > Persi Jarvis…; Control+Option+H from any app; settings in Settings > Persi Jarvis",
       "platforms": ["mac"],
       "lead": true,
-      "status": "off",
       "guide": "computer-use#persi-jarvis-on-mac",
       "image": {
         "src": "jarvis/welcome.webp",
-        "alt": "The welcome window of Persi Jarvis, with Try the mic and Turn on Persi Jarvis"
+        "alt": "The Classic Persi Jarvis welcome window with Try the mic and Turn on Persi Jarvis"
       }
     },
     {
       "id": "jarvis-setup",
-      "name": "Persi Jarvis setup and voice check",
+      "name": "Classic Persi Jarvis setup and voice check",
       "benefit": "One window that checks your model, Mac permissions and microphone, then offers short tips for a first try.",
       "area": "personal-assistant-and-voice",
-      "where": "Click the Persi Jarvis button before setup is complete; tips show after the first start",
+      "where": "Settings > Persi Jarvis > Use classic Persi Jarvis, then click the Persi Jarvis button before setup is complete",
       "platforms": ["mac"],
       "guide": "computer-use"
     },
@@ -3093,7 +3092,7 @@
       "name": "Web links",
       "benefit": "Lets someone open your shared files from a link that ends after 1 hour to 90 days; a private link also needs a passcode.",
       "area": "pages-documents-and-design",
-      "where": "Settings > Integrations > Sharing > turn on Web links; then Private link or Public link on a bundle",
+      "where": "Turn on Web links in Settings > Integrations > Sharing, or when creating a link in Share files or Share with a person",
       "platforms": ["mac", "windows", "linux", "web"],
       "lead": true,
       "status": "off",
@@ -3374,7 +3373,7 @@
       "name": "Persi for iPhone",
       "benefit": "Follow the agents running on your computers, send them messages and answer their approvals from your iPhone.",
       "area": "phone-and-watch",
-      "where": "App Store app; welcome screen \"Control Persi from your phone\"",
+      "where": "App Store app > All your computers, on your phone > Connect your computers",
       "platforms": ["ios"],
       "lead": true,
       "guide": "install"
@@ -3818,7 +3817,7 @@
       "name": "Terminal on another machine",
       "benefit": "Open a shell on a linked computer inside Persi, without setting up SSH.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Machines > Other machines > a machine's card > Set up and repair > Terminal",
+      "where": "Settings > Machines > Other machines > expand the machine's card > Set up and repair > Terminal",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "add-a-machine#open-its-terminal"
     },
@@ -3827,7 +3826,7 @@
       "name": "Check readiness",
       "benefit": "See what a computer still needs before agents can work on it: sign-ins, Git, GitHub and command-line tools.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Machines > Other machines > a machine's card > Set up and repair > Check readiness",
+      "where": "Settings > Machines > Other machines > expand the machine's card > Set up and repair > Check readiness",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "add-a-machine#give-it-a-project-and-check-it"
     },
@@ -3959,7 +3958,7 @@
       "name": "Provision a machine",
       "benefit": "Checks a Mac or Linux computer, installs the tools it is missing where it can, and shows what needs your help, such as Git on a Mac.",
       "area": "your-machines-and-remote-access",
-      "where": "Settings > Machines > Other machines > a machine's card > Set up and repair > Install tools; Terminal: persi provision",
+      "where": "Settings > Machines > Other machines > expand the machine's card > Set up and repair > Install tools. In Terminal, run persi provision",
       "platforms": ["mac", "windows", "linux", "web"],
       "guide": "provision-a-machine"
     },

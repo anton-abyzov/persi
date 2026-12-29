@@ -33,9 +33,9 @@ that machine's own key. If either machine has ever held such a key, first read
 continue. See
 [Add a machine](./add-a-machine.md) for what a main machine does.
 
-To connect your phone after setup, see
-[Connect an iPhone to your computers](./phone.md#connect-an-iphone-to-your-computers). Android works
-the same way.
+After setup, open Persi on your phone. On iPhone, tap
+**Connect your computers**. On Android, tap **Connect with a QR code or link**.
+See [Link your phone](./phone.md#get-the-app-and-link-it) for the next steps.
 
 **Use without an account** skips this stage. You can sign in later from the
 account button.
