@@ -101,6 +101,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
             input.title === undefined ? `${input.sourceProjection.thread.title} fork` : null,
           // The fork has none of its source's runs, so it cannot tell when the stand-in ended.
           launchFallbackFrom: null,
+          // Nor may a model it was moved off before a limit come back with the source's options.
+          limitPreswitchFrom: null,
           activeProviderThreadId: null,
           lineage: {
             parentThreadId: input.sourceProjection.thread.id,

@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "./effortLevel.ts";
 /**
  * Model lanes: the user's two ordered model lists, one for complex or
  * creative work and one for routine work, and what each project learned
@@ -527,7 +528,7 @@ export function resolveLaneRouting(input: ResolveLaneRoutingInput): LaneRoutingR
   // A learned preference picks a model, never Claude's credit-billed Fast mode (2006).
   const preferredModel =
     preferred?.action.kind === "prefer"
-      ? withoutRowClaudeFast(preferred.action.model, input.providers)
+      ? withoutLongRunningEffort(withoutRowClaudeFast(preferred.action.model, input.providers))
       : undefined;
   const ordered: ModelSelection[] = [];
   const seen = new Set<string>();

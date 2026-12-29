@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import {
   isLocalWorkerMachine,
   type ModelLane,
@@ -613,7 +614,9 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
         ? picked.selection
         : yield* remotePickedModel({
             project,
-            callerModel: caller?.modelSelection ?? undefined,
+            callerModel: caller?.modelSelection
+              ? withoutLongRunningEffort(caller.modelSelection)
+              : undefined,
             isCoordinator,
             title: params.title,
             message: params.message,
@@ -641,10 +644,11 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
       explicitModelSelection: params.modelSelection,
       // What the caller itself runs on: the model a thread there started on
       // before the project's models picked one, and still the one after them.
-      inheritedModelSelection:
-        (isCoordinator
+      inheritedModelSelection: inheritedRemoteSelection(
+        isCoordinator
           ? project?.defaultModelSelection
-          : (caller?.modelSelection ?? project?.defaultModelSelection)) ?? undefined,
+          : (caller?.modelSelection ?? project?.defaultModelSelection),
+      ),
       pickedModelSelection,
       runtimeMode: input.runtimeMode,
       requestedRuntimeMode: params.runtimeMode,
@@ -770,3 +774,10 @@ export const launchRemote = Effect.fn("mcp.launchRemote")(function* (input: {
     ),
   );
 });
+
+/** What a launch on another machine inherits: never the caller's or a default's long-running effort. */
+function inheritedRemoteSelection(
+  selection: ModelSelection | null | undefined,
+): ModelSelection | undefined {
+  return selection ? withoutLongRunningEffort(selection) : undefined;
+}

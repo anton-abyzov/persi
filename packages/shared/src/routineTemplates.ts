@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "./effortLevel.ts";
 import type {
   ModelSelection,
   ProviderModelTiers,
@@ -110,8 +111,8 @@ export function routineTemplateModel(
   const coordinator = providers?.some(
     ({ instanceId }) => instanceId === coordinatorModel.instanceId,
   )
-    ? withoutRowClaudeFast(coordinatorModel, providers)
-    : withClaudeFast(coordinatorModel, false);
+    ? withoutLongRunningEffort(withoutRowClaudeFast(coordinatorModel, providers))
+    : withoutLongRunningEffort(withClaudeFast(coordinatorModel, false));
   const provider = providers?.find((entry) => entry.instanceId === coordinator.instanceId);
   const ready = (selection: ModelSelection, note: string | null): RoutineModelChoice => ({
     kind: "ready",

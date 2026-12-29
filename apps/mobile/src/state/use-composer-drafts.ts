@@ -1042,7 +1042,10 @@ export function ensureComposerDraftsLoaded(): void {
       persisted.stickyModelSelection !== null &&
       appAtomRegistry.get(stickyComposerModelSelectionAtom) === null
     ) {
-      appAtomRegistry.set(stickyComposerModelSelectionAtom, persisted.stickyModelSelection);
+      appAtomRegistry.set(
+        stickyComposerModelSelectionAtom,
+        withoutLongRunningEffort(persisted.stickyModelSelection),
+      );
     }
     if (Object.keys(persisted.modelOptionMemory).length > 0) {
       const current = appAtomRegistry.get(modelOptionMemoryAtom);

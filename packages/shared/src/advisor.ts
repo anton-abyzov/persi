@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "./effortLevel.ts";
 /**
  * The advisor: which model reviews a running thread's work, and by which
  * route. A Claude thread advised by a Claude model at least as capable uses
@@ -225,7 +226,8 @@ export function resolveAdvisor(
       currentModel: input.thread.model,
       includeCurrent: true,
       rule: {
-        providerLimitFallbackModels: [...alternatives, input.thread],
+        // The advisor is another thread: the caller's long-running effort does not go with it.
+        providerLimitFallbackModels: [...alternatives, withoutLongRunningEffort(input.thread)],
         providerLimitFallbackModelSelection: null,
         providerLimitExcludedModels: input.excludedModels ?? [],
       },

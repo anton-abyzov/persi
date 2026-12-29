@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { ProjectAgent } from "./ProjectAgent";
 import { showProjectAgentFallback } from "./ProjectAgent.logic";
 import { useHandsOnThisMac } from "../sidebar/useHandsOnThisMac";
@@ -2653,9 +2654,11 @@ export function ProjectWorkspaceSurface({
                           coordinator={mainCoordinatorId}
                           model={
                             threadTrack === undefined
-                              ? (project.defaultModelSelection ??
-                                trackSettings?.defaultModelSelection ??
-                                model)
+                              ? newThreadModel(
+                                  project.defaultModelSelection ??
+                                    trackSettings?.defaultModelSelection ??
+                                    model,
+                                )
                               : threadTrack
                           }
                           tracks={threadTrack !== undefined}
@@ -3152,4 +3155,11 @@ export function ProjectWorkspaceSurface({
       </div>
     </SidebarInset>
   );
+}
+
+/** The model a new thread here starts on: never another thread's or a default's long-running effort. */
+function newThreadModel<S extends { readonly options?: ModelSelection["options"] }>(
+  selection: S | null | undefined,
+): S | null | undefined {
+  return selection ? withoutLongRunningEffort(selection) : selection;
 }

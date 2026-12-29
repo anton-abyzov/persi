@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { reopensClosedCard, userInputRuntimeRequest } from "./userInputRuntimeRequest.ts";
 import * as ClaudeForms from "./ClaudeFormResponses.ts";
 import * as CardAnswerGate from "./CardAnswerGate.ts";
@@ -3351,7 +3352,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.routing === undefined ? {} : { routing: command.routing }),
       ...(command.launchFallbackFrom == null
         ? {}
-        : { launchFallbackFrom: command.launchFallbackFrom }),
+        : { launchFallbackFrom: withoutLongRunningEffort(command.launchFallbackFrom) }),
       ...(command.origin === undefined ? {} : { origin: command.origin }),
       ...(command.machineNeeds === undefined ? {} : { machineNeeds: command.machineNeeds }),
       ...(command.reviewOf === undefined ? {} : { reviewOf: command.reviewOf }),
@@ -8839,7 +8840,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.reviewOf === undefined ? {} : { reviewOf: command.reviewOf }),
         // In the creation event, so the first turn already reads it.
         ...(command.advisorMode === undefined ? {} : { advisorMode: command.advisorMode }),
-        launchFallbackFrom: command.launchFallbackFrom ?? null,
+        // The model a child returns to is its parent's, without the parent's long-running effort.
+        launchFallbackFrom:
+          command.launchFallbackFrom == null
+            ? null
+            : withoutLongRunningEffort(command.launchFallbackFrom),
       };
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,

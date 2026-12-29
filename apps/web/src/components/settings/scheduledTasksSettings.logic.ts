@@ -124,7 +124,9 @@ export function morningBriefingDraft(
     readonly coordinatorModelSelection: ModelSelection | null;
   },
 ): DraftState {
-  const model = project.coordinatorModelSelection;
+  const model =
+    project.coordinatorModelSelection &&
+    withoutLongRunningEffort(project.coordinatorModelSelection);
   return {
     ...base,
     title: "Morning briefing",
