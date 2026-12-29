@@ -39,6 +39,15 @@ import { withReadConnection } from "@specweave-studio/shared/nodeSqliteClient";
 import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
 
 import {
+  CONTEXT_HANDOFF_EVENT_TYPE,
+  inflateHandoffPayloadSql,
+  PAYLOAD_PARTS_TABLE,
+  splitHandoffPayload,
+  storedPartsLeftIn,
+} from "./contextHandoffPayloadParts.ts";
+
+import {
+  PersistenceDecodeError,
   toPersistenceDecodeError,
   toPersistenceSqlError,
   type OrchestrationEventStoreError,
@@ -238,6 +247,15 @@ const rowToV2StoredEvent = Effect.fn("OrchestrationEventStore.rowToV2StoredEvent
   row: ApplicationEventRow,
 ) {
   const payload = yield* decodeJson(row.payload_json);
+  // The contract decoder drops unknown keys, so a marker left by the read SQL
+  // would otherwise decode as empty id lists.
+  const leftover = storedPartsLeftIn(row.event_type, payload);
+  if (leftover !== undefined) {
+    return yield* new PersistenceDecodeError({
+      operation: "OrchestrationEventStore.inflateContextHandoff",
+      issue: `The context handoff event at sequence ${row.sequence} refers to ${leftover}.`,
+    });
+  }
   const metadata = yield* decodeJson(row.metadata_json);
   const values =
     typeof metadata === "object" && metadata !== null ? (metadata as Record<string, unknown>) : {};
@@ -282,7 +300,7 @@ const rowToProjectEvent = Effect.fn("OrchestrationEventStore.rowToProjectEvent")
 
 function rowToApplicationStoredEvent(
   row: ApplicationEventRow,
-): Effect.Effect<ApplicationStoredEvent, Schema.SchemaError> {
+): Effect.Effect<ApplicationStoredEvent, Schema.SchemaError | PersistenceDecodeError> {
   return row.aggregate_kind === "project" ? rowToProjectEvent(row) : rowToV2StoredEvent(row);
 }
 
@@ -304,6 +322,12 @@ function inferActorKind(event: UnsequencedProjectEvent): typeof ActorKind.Type {
     return "server";
   }
   return "client";
+}
+
+/** A decode failure the row reader already described keeps its own issue. */
+function toRowDecodeError(operation: string) {
+  return (cause: Schema.SchemaError | PersistenceDecodeError): PersistenceDecodeError =>
+    Schema.isSchemaError(cause) ? toPersistenceDecodeError(operation)(cause) : cause;
 }
 
 function toPersistenceSqlOrDecodeError(sqlOperation: string, decodeOperation: string) {
@@ -328,7 +352,24 @@ const makeEventStore = Effect.gen(function* () {
        FROM orchestration_events AS anchor
        WHERE anchor.sequence = json_extract(orchestration_events.payload_json, '$.promptSequence'))
     )
+    WHEN orchestration_events.event_type = 'context-handoff.updated'
+    THEN ${sql.literal(
+      inflateHandoffPayloadSql({
+        payload: "orchestration_events.payload_json",
+        eventType: "orchestration_events.event_type",
+        partsTable: PAYLOAD_PARTS_TABLE,
+      }),
+    )}
     ELSE orchestration_events.payload_json END`;
+  // The stored form is kept only when it reads back as exactly the original
+  // text; otherwise the event is stored whole. Parts written for it stay, unused.
+  const storedOnceGuard = sql.literal(
+    inflateHandoffPayloadSql({
+      payload: "stored_once.stored",
+      eventType: `'${CONTEXT_HANDOFF_EVENT_TYPE}'`,
+      partsTable: PAYLOAD_PARTS_TABLE,
+    }),
+  );
 
   const appendProjectEventRow = SqlSchema.findOne({
     Request: AppendProjectEventRequestSchema,
@@ -478,6 +519,7 @@ const makeEventStore = Effect.gen(function* () {
     Effect.forEach(
       input.events,
       (event) =>
+        // One savepoint per event: its payload parts and its row commit or roll back together.
         Effect.gen(function* () {
           const encoded = yield* encodeV2EventJson(event);
           const subagent =
@@ -492,11 +534,26 @@ const makeEventStore = Effect.gen(function* () {
               : promptAnchorKey([event.threadId, event.type, subagent.id]);
           const anchor = promptKey === undefined ? undefined : promptAnchors.get(promptKey);
           const payloadJson = yield* encodeJson(encoded.payload);
+          const handoff =
+            encoded.type === CONTEXT_HANDOFF_EVENT_TYPE
+              ? splitHandoffPayload(encoded.payload)
+              : undefined;
+          for (const part of handoff?.parts ?? []) {
+            yield* sql`
+              INSERT INTO context_handoff_payload_parts (hash, body, byte_length)
+              VALUES (${part.hash}, ${part.body}, ${part.byteLength})
+              ON CONFLICT (hash) DO NOTHING
+            `;
+          }
           // Validate the hint inside the insert: a rolled-back transaction may have reused its sequence.
           const storedPayload =
-            anchor === undefined || subagent === undefined
-              ? sql`${payloadJson}`
-              : sql`CASE WHEN EXISTS (
+            handoff !== undefined
+              ? sql`(SELECT CASE WHEN ${storedOnceGuard} = stored_once.original
+                  THEN stored_once.stored ELSE stored_once.original END
+                FROM (SELECT ${handoff.storedJson} AS stored, ${payloadJson} AS original) AS stored_once)`
+              : anchor === undefined || subagent === undefined
+                ? sql`${payloadJson}`
+                : sql`CASE WHEN EXISTS (
                 SELECT 1 FROM orchestration_events
                 WHERE sequence = ${anchor} AND application_event_version = 2
                   AND event_type = ${event.type} AND stream_id = ${event.threadId}
@@ -562,7 +619,7 @@ const makeEventStore = Effect.gen(function* () {
             commandId: input.commandId ?? null,
             event,
           });
-        }),
+        }).pipe(sql.withTransaction),
       { concurrency: 1 },
     ).pipe(
       Effect.mapError(
@@ -613,9 +670,7 @@ const makeEventStore = Effect.gen(function* () {
     ).pipe(
       Stream.mapEffect((row) =>
         rowToV2StoredEvent(row).pipe(
-          Effect.mapError(
-            toPersistenceDecodeError("OrchestrationEventStore.readAgentEvents:decode"),
-          ),
+          Effect.mapError(toRowDecodeError("OrchestrationEventStore.readAgentEvents:decode")),
         ),
       ),
     );
@@ -746,9 +801,7 @@ const makeEventStore = Effect.gen(function* () {
       Stream.flatMap(Stream.fromIterable),
       Stream.mapEffect((row) =>
         rowToApplicationStoredEvent(row).pipe(
-          Effect.mapError(
-            toPersistenceDecodeError("OrchestrationEventStore.readApplicationEvents:decode"),
-          ),
+          Effect.mapError(toRowDecodeError("OrchestrationEventStore.readApplicationEvents:decode")),
         ),
       ),
     );

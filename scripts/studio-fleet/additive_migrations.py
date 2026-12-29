@@ -222,6 +222,13 @@ DECLARED = {
          "(grant_id, client_key) )"),
         ('index', 'sqlite_autoindex_share_link_misses_1', 'share_link_misses', None),
     )),
+    # 083_ContextHandoffPayloadParts.ts
+    83: ('ContextHandoffPayloadParts', (
+        ('table', 'context_handoff_payload_parts', 'context_handoff_payload_parts',
+         "CREATE TABLE context_handoff_payload_parts ( hash TEXT PRIMARY KEY NOT NULL CHECK (length(hash) = 64), "
+         "body TEXT NOT NULL, byte_length INTEGER NOT NULL )"),
+        ('index', 'sqlite_autoindex_context_handoff_payload_parts_1', 'context_handoff_payload_parts', None),
+    )),
 }
 
 # Server migrations the page proof refuses (a rebuild, alter, drop or rename): an update that runs
