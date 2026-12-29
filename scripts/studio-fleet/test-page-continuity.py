@@ -350,6 +350,7 @@ class DeclaredMigrations(unittest.TestCase):
         for number, (_, objects) in additive_migrations.DECLARED.items():
             db = sqlite3.connect(':memory:')
             db.executescript(fixture.SCHEMA)
+            db.executescript(INDEXED_TABLES)
             before = {row[0] for row in db.execute('SELECT name FROM sqlite_master')}
             for sql in source_statements(number):
                 db.execute(sql)
@@ -362,6 +363,19 @@ class DeclaredMigrations(unittest.TestCase):
         self.assertEqual(additive_migrations.normalized("CREATE  INDEX\n i ON t(a)  WHERE b = 'x  y'"),
                          "CREATE INDEX i ON t(a) WHERE b = 'x  y'")
         self.assertNotEqual(additive_migrations.normalized("WHERE b = 'x  y'"), additive_migrations.normalized("WHERE b = 'x y'"))
+
+
+# Tables later migrations only index, with the columns they index; the page fixture leaves them out.
+INDEXED_TABLES = """
+CREATE TABLE IF NOT EXISTS orchestration_v2_projection_run_attempts (
+  attempt_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT NOT NULL, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS orchestration_v2_projection_subagents (
+  subagent_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS orchestration_v2_projection_provider_turns (
+  provider_turn_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, node_id TEXT NOT NULL, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS orchestration_v2_projection_checkpoints (
+  checkpoint_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, node_id TEXT NOT NULL, status TEXT NOT NULL);
+"""
 
 
 COMPACTIONS = 'orchestration_v2_thread_history_compactions'

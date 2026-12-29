@@ -229,6 +229,25 @@ DECLARED = {
          "body TEXT NOT NULL, byte_length INTEGER NOT NULL )"),
         ('index', 'sqlite_autoindex_context_handoff_payload_parts_1', 'context_handoff_payload_parts', None),
     )),
+    # 084_SnapshotReadIndexes.ts
+    84: ('SnapshotReadIndexes', (
+        ('index', 'orchestration_v2_projection_run_attempts_live_idx', 'orchestration_v2_projection_run_attempts',
+         "CREATE INDEX orchestration_v2_projection_run_attempts_live_idx ON orchestration_v2_projection_run_attempts(thread_id) WHERE status IN ('pending','starting','running','waiting')"),
+        ('index', 'orchestration_v2_projection_subagents_live_idx', 'orchestration_v2_projection_subagents',
+         "CREATE INDEX orchestration_v2_projection_subagents_live_idx ON orchestration_v2_projection_subagents(thread_id) WHERE status IN ('pending','starting','running','waiting')"),
+        ('index', 'orchestration_v2_projection_provider_turns_live_idx', 'orchestration_v2_projection_provider_turns',
+         "CREATE INDEX orchestration_v2_projection_provider_turns_live_idx ON orchestration_v2_projection_provider_turns(thread_id) WHERE status IN ('starting','running','waiting')"),
+        ('index', 'orchestration_v2_projection_subagents_run_idx', 'orchestration_v2_projection_subagents',
+         "CREATE INDEX orchestration_v2_projection_subagents_run_idx ON orchestration_v2_projection_subagents(run_id)"),
+        ('index', 'orchestration_v2_projection_provider_turns_node_idx', 'orchestration_v2_projection_provider_turns',
+         "CREATE INDEX orchestration_v2_projection_provider_turns_node_idx ON orchestration_v2_projection_provider_turns(node_id)"),
+        ('index', 'orchestration_v2_projection_checkpoints_live_idx', 'orchestration_v2_projection_checkpoints',
+         "CREATE INDEX orchestration_v2_projection_checkpoints_live_idx ON orchestration_v2_projection_checkpoints(thread_id) WHERE status IN ('pending','capturing')"),
+        ('index', 'orchestration_v2_projection_checkpoints_run_idx', 'orchestration_v2_projection_checkpoints',
+         "CREATE INDEX orchestration_v2_projection_checkpoints_run_idx ON orchestration_v2_projection_checkpoints(run_id)"),
+        ('index', 'orchestration_v2_projection_checkpoints_node_idx', 'orchestration_v2_projection_checkpoints',
+         "CREATE INDEX orchestration_v2_projection_checkpoints_node_idx ON orchestration_v2_projection_checkpoints(node_id)"),
+    )),
 }
 
 # Server migrations the page proof refuses (a rebuild, alter, drop or rename): an update that runs
