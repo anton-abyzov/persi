@@ -165,6 +165,8 @@ export async function makePage(s, count, size) {
     await NodeFSP.writeFile(NodePath.join(dir, i + ".png"), image);
     html += '<img data-src="' + i + '.png">';
   }
+  html +=
+    "<script>function show(){for(const img of document.images)img.src=img.dataset.src}</script>";
   await NodeFSP.writeFile(NodePath.join(dir, "index.html"), html);
   const m = await s.freeze(name);
   NodeAssert.equal(
@@ -222,9 +224,8 @@ async function gallery(s, m, count, mode, { issue, newPage, tally, check, shot, 
   const begin = performance.now();
   try {
     stats.blockSecond = count === 1 && mode === "cancel";
-    await content.evaluate(() => {
-      for (const img of document.images) img.src = img.dataset.src;
-    });
+    // The page's own script loads them, as it would for a visitor.
+    await content.evaluate("show()");
     if (mode === "cancel") {
       await check(() => received >= 65536);
       await page.goto("about:blank");
