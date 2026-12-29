@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Ultrathink keeps your effort behind a queue too.** Picking **Ultrathink** in the iPhone or Android app while a message for another model was queued set the thread's effort back to the model's default. It now keeps the effort you had. The model picker's note about background work also names the work when there is more than one piece of it, instead of only counting it.
+
 - **Ultrathink is for one message, on every device.** Picking **Ultrathink** in the iPhone or Android app used to save it as the thread's effort, so every later message carried it. It now goes with the message you picked it for, right away even while background work runs, and the thread keeps the effort you had. The desktop app and the web already worked this way.
 
 - **Long folder copies between machines report what failed.** When a copy took longer than its first answer and a file failed, asking for its result started the copy again, and the list of failed files never arrived. A finished copy now keeps its result and that list, and a lost connection is reported before the copy continues. An agent can also give a copy up: Persi stops it and removes only that copy's partial files from its destination folder.

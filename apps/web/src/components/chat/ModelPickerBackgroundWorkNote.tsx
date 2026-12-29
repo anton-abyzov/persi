@@ -3,6 +3,9 @@ import { presentPendingBackgroundWork } from "@specweave-studio/client-runtime/s
 import { providerHostedBackgroundWork } from "@specweave-studio/shared/orchestrationV2PendingBackgroundWork";
 import { useTx } from "../../i18n";
 
+/** The server's note in the thread names as many. */
+const MAX_NAMED_WORK = 3;
+
 /**
  * What a settled thread's provider process still runs, as the picker names
  * it ("Waiting on subagent Review src/math.ts"), or null when a pick applies
@@ -14,7 +17,13 @@ export function pickerBackgroundWorkLabel(input: {
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
 }): string | null {
   if (input.driver !== "claudeAgent" || input.working) return null;
-  return presentPendingBackgroundWork(providerHostedBackgroundWork(input.tasks))?.title ?? null;
+  const work = presentPendingBackgroundWork(providerHostedBackgroundWork(input.tasks));
+  if (work === null) return null;
+  // The title of one piece of work names it; that of several only counts them.
+  if (work.countSummary === null) return work.title;
+  const names = work.items.slice(0, MAX_NAMED_WORK).map((item) => item.label);
+  const more = work.items.length - names.length;
+  return `${work.title}: ${names.join(", ")}${more > 0 ? `, +${more}` : ""}`;
 }
 
 /**

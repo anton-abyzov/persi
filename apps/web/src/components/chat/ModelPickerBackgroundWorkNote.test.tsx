@@ -21,6 +21,21 @@ describe("pickerBackgroundWorkLabel", () => {
     ).toBe("Waiting on subagent Build redesigned Machines join card");
   });
 
+  it("names each piece of work, up to three", () => {
+    const label = (...names: string[]) =>
+      pickerBackgroundWorkLabel({
+        driver: "claudeAgent",
+        working: false,
+        tasks: names.map((description, index) => ({
+          ...subagent,
+          taskId: `task-${index}`,
+          description,
+        })),
+      });
+    expect(label("Review A", "Review B")).toBe("Waiting on 2 subagents: Review A, Review B");
+    expect(label("A", "B", "C", "D", "E")).toBe("Waiting on 5 subagents: A, B, C, +2");
+  });
+
   it("is silent without hosted work, during a turn and for other providers", () => {
     const label = (overrides: Partial<Parameters<typeof pickerBackgroundWorkLabel>[0]>) =>
       pickerBackgroundWorkLabel({
