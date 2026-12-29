@@ -12910,6 +12910,31 @@ describe("opening by name and the progress rule (t80)", () => {
       ["find the error and check the logs and settings"],
       false,
     ],
+    // Third review round: disjunctions, paths, polite questions with a comma, lists after an action.
+    ["Terminal", "com.apple.Terminal", ["neither open Safari nor open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["open Safari or open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["open $SHELL"], false],
+    ["Terminal", "com.apple.Terminal", ["go to terminal3"], false],
+    ["System Settings", "com.apple.systempreferences", ["open ~/settings"], false],
+    ["Terminal", "com.apple.Terminal", ["Can you open Terminal, please?"], true],
+    ["Terminal", "com.apple.Terminal", ["Can you check my email and open Terminal?"], true],
+    [
+      "System Settings",
+      "com.apple.systempreferences",
+      ["Can you open Privacy and Security settings?"],
+      true,
+    ],
+    [
+      "System Settings",
+      "com.apple.systempreferences",
+      ["open Chrome and click the link and settings"],
+      false,
+    ],
+    ["Passwords", "com.apple.Passwords", ["open Safari and my saved passwords"], false],
+    ["Terminal", "com.apple.Terminal", ["this email tells me, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["text John, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["try again, please", "open Terminal"], true],
+    ["Terminal", "com.apple.Terminal", ["please", "open Terminal"], false],
     // Carrying on an earlier open.
     ["Terminal", "com.apple.Terminal", ["try again...", "open Terminal"], true],
     [
