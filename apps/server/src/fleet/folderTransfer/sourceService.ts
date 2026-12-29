@@ -307,6 +307,14 @@ function persistsAfterClose(patch: Partial<SourceOperationRecord>): boolean {
   );
 }
 
+/** Keeps `work` in `set` until it settles. */
+function tracked<T>(set: Set<Promise<unknown>>, work: Promise<T>): Promise<T> {
+  set.add(work);
+  const settled = () => void set.delete(work);
+  work.then(settled, settled);
+  return work;
+}
+
 const closedStop = (cause: unknown) =>
   cause instanceof SourceTransferError && cause.code === "closed";
 
@@ -345,7 +353,7 @@ export class SourceTransfers {
   private readonly now: () => number;
   private closed = false;
   private secretsTickets = 0;
-  /** Withdrawals not on disk yet; `close` waits for them. */
+  /** Withdrawals not on disk yet, and cancels still reading their copy; `close` waits for them. */
   private readonly withdrawals = new Set<Promise<unknown>>();
 
   readonly stateRoot: string;
@@ -488,11 +496,24 @@ export class SourceTransfers {
           : null;
       }),
     );
-    clearTimeout(timer);
     this.closed = true;
-    await Promise.all(loaded.map((item) => item.saving));
     // One may still be reading its copy's record: a restart must not serve what it took back.
     await Promise.allSettled(this.withdrawals);
+    // Read now, not above: a request may have loaded another copy while this waited.
+    const latest = [...this.operations.values()];
+    await Promise.race([
+      Promise.all(latest.map((item) => (item.building ? undefined : item.terminalUpdate))),
+      bound,
+    ]);
+    clearTimeout(timer);
+    await Promise.all(
+      latest.map((item) =>
+        // A cancel or release that could not finish still takes the secrets back.
+        item.stopRequested && item.record.secrets && !TERMINAL.has(item.record.state)
+          ? this.save(item, { secrets: null }, true)
+          : item.saving,
+      ),
+    );
     return pending.filter((item): item is PendingAtClose => item !== null);
   }
 
@@ -1537,12 +1558,7 @@ export class SourceTransfers {
    */
   approveSecrets(input: SecretsRequest): Promise<SourceOperationRecord> {
     const result = this.stageSecrets(input, input.ticket ?? this.secretsTicket());
-    if (input.paths.length === 0) {
-      this.withdrawals.add(result);
-      const settled = () => void this.withdrawals.delete(result);
-      result.then(settled, settled);
-    }
-    return result;
+    return input.paths.length === 0 ? tracked(this.withdrawals, result) : result;
   }
 
   private async stageSecrets(
@@ -1676,6 +1692,8 @@ export class SourceTransfers {
   private approvedSecret(loaded: Loaded, path: string, before?: SecretApproval): SecretApproval {
     const { state, grant, secrets } = loaded.record;
     if (TERMINAL.has(state)) throw new SourceTransferError(409, state);
+    // A cancel or release was asked for and may still wait for a running build.
+    if (loaded.stopRequested) throw new SourceTransferError(409, "stopping");
     if (grant.revokedAt !== null || this.now() >= transferGrantExpiresAt(grant))
       throw new SourceTransferError(401, "unauthorized");
     if (
@@ -1798,7 +1816,7 @@ export class SourceTransfers {
 
   /** The person cancelled on the source. Refused once the destination committed. */
   async cancel(operationId: string, reason: string): Promise<SourceOperationRecord> {
-    const loaded = await this.load(operationId);
+    const loaded = await tracked(this.withdrawals, this.load(operationId));
     if (!loaded) throw new SourceTransferError(404, "not_found");
     return this.stopping(loaded, async () => {
       if (loaded.building) await loaded.building;

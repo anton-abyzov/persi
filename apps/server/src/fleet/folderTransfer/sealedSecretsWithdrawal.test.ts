@@ -312,6 +312,105 @@ describe("an approval that arrives after a withdrawal", () => {
     expect((await withdrawn).secrets).toBeNull();
   });
 
+  /** A copy whose approval is on disk, and the service started again with nothing loaded. */
+  async function restarted(name: string, hooks: ConstructorParameters<typeof SourceTransfers>[1]) {
+    const state = NodePath.join(base, name);
+    const first = new SourceTransfers(state, { home: () => base });
+    const copy = await offer(first);
+    const input = { operationId: copy.operationId, destinationLabel: "M3" };
+    const { publicKey } = newReceivingKey();
+    await first.approveSecrets({ ...input, paths: FILES, sealTo: publicKey });
+    await first.close();
+    return {
+      ...copy,
+      input,
+      publicKey,
+      service: new SourceTransfers(state, { home: () => base, ...hooks }),
+      onDisk: () =>
+        JSON.parse(
+          NodeFS.readFileSync(
+            NodePath.join(state, "folder-sources", copy.operationId, "operation.json"),
+            "utf8",
+          ),
+        ) as SourceOperationRecord,
+    };
+  }
+
+  it("keeps a cancel made while the service stops", async () => {
+    const copy = await restarted("closing-cancel", {});
+    const cancelled = copy.service.cancel(copy.operationId, "Stopped here.");
+    await copy.service.close();
+    expect(copy.onDisk().state).toBe("cancelled");
+    expect(copy.onDisk().grant.revokedAt).not.toBeNull();
+    await cancelled;
+  });
+
+  it("takes the secrets back at once for a cancel that cannot finish before the service stops", async () => {
+    let finish: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const asked = Promise.withResolvers<void>();
+    const copy = await restarted("closing-held-cancel", {
+      release: async () => {
+        asked.resolve();
+        await held;
+      },
+    });
+    // A moving copy's cancel gives its coordinator back first, which hangs here.
+    const loaded = await copy.service.read(copy.operationId);
+    Object.assign(loaded!, { mode: "copy-and-move" });
+    const cancelled = copy.service.cancel(copy.operationId, "Stopped here.");
+    await asked.promise;
+    const answer = await handleSourceRequest(copy.service, SOURCE, {
+      method: "POST",
+      path: `/${copy.operationId}/secret`,
+      authorization: `Bearer ${copy.token}`,
+      body: async () => new TextEncoder().encode(JSON.stringify({ path: ".env" })),
+    });
+    expectNothingSent({ ...answer, text: Buffer.from(answer.body).toString("utf8") }, 409);
+    await copy.service.close();
+    expect(copy.onDisk().secrets).toBeNull();
+    finish();
+    expect((await cancelled).state).toBe("cancelled");
+  });
+
+  it("keeps a file a newer list left out while the service stops", async () => {
+    const release = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
+    const copy = await restarted("closing-narrowed", {
+      release: () => {
+        asked.resolve();
+        return release.promise;
+      },
+    });
+    // The stop begins while only another copy is loaded, and waits for its cancel.
+    const other = await offer(copy.service);
+    // Its measuring is saved, so the next save is the narrowed list's.
+    await copy.service.checkScan(other.operationId);
+    Object.assign((await copy.service.read(other.operationId))!, { mode: "copy-and-move" });
+    const cancelled = copy.service.cancel(other.operationId, "Stopped here.");
+    await asked.promise;
+    let closed = false;
+    const closing = copy.service.close().then(() => {
+      closed = true;
+    });
+    let closedBeforeSaved: boolean | null = null;
+    saving.before = async () => {
+      release.resolve();
+      await cancelled;
+      // Lets a stop that does not wait for this save finish first.
+      await new Promise((resolve) => setImmediate(resolve));
+      closedBeforeSaved = closed;
+    };
+    await expect(
+      copy.service.approveSecrets({ ...copy.input, paths: [".env"], sealTo: copy.publicKey }),
+    ).rejects.toThrow("stopped");
+    await closing;
+    expect(closedBeforeSaved).toBe(false);
+    expect(copy.onDisk().secrets?.files.map((file) => file.path)).toEqual([".env"]);
+  });
+
   it("serves nothing from an approval that could not be saved", async () => {
     const copy = await offer();
     const file = NodePath.join(
