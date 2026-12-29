@@ -17,14 +17,13 @@ export function protectVideoSession(key: string, proceed: () => void) {
 
 /** Opens a saved edit in the viewer. `opened` runs once it takes the place of what was there. */
 export function resumeVideoEdit(edit: VideoEdit, opened?: () => void) {
-  const resumed = useResumedVideoEdit.getState();
+  const { active, close } = useViewerOverlayStore.getState();
   const show = () => {
-    resumed.resume(edit);
+    // What was there has been asked about, so the overlay has nothing to ask again.
+    if (active) close(active.key);
+    useResumedVideoEdit.getState().resume(edit);
     opened?.();
   };
-  const { active } = useViewerOverlayStore.getState();
-  // The overlay asks when another viewer takes it. A resumed edit that replaces
-  // another resumed one is the same viewer, so it has to ask here.
-  if (resumed.edit && active) protectVideoSession(active.key, show);
+  if (active) protectVideoSession(active.key, show);
   else show();
 }

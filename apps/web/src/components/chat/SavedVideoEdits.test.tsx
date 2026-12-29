@@ -301,6 +301,90 @@ it("asks before another resumed edit takes the place of one that is not saved", 
   disk.full = null;
 });
 
+it("keeps the notice when the user stays with an unsaved edit in a thread", async () => {
+  await edit("other.mp4");
+  await type("Come back to this");
+  await saved();
+  await click("Close");
+  const [other] = await savedVideoEdits();
+  await edit("intro.mp4");
+  disk.full = "edits";
+  await type("An hour of notes");
+  const opened = vi.fn();
+  discard.mockResolvedValueOnce(false);
+  await act(async () => resumeVideoEdit(other!, opened));
+  await vi.waitFor(() => expect(discard).toHaveBeenCalledTimes(1));
+  await act(async () => {});
+  expect(opened).not.toHaveBeenCalled();
+  expect(note()!.value).toBe("An hour of notes");
+  discard.mockResolvedValueOnce(true);
+  await act(async () => resumeVideoEdit(other!, opened));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(note()?.value).toBe("Come back to this");
+  });
+  expect(opened).toHaveBeenCalledTimes(1);
+  // One question for one choice.
+  expect(discard).toHaveBeenCalledTimes(2);
+  disk.full = null;
+});
+
+it("finishes copying the video after the editor is closed, and only then says saved", async () => {
+  let arrive = (_: Response) => {};
+  vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (arrive = resolve)));
+  await edit("attachment 1");
+  await type("Closed early");
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(document.querySelector("[data-video-save]")?.textContent).toContain("Copying");
+  });
+  await click("Close");
+  expect(note()).toBeNull();
+  expect(document.body.textContent).not.toContain("Video edit saved");
+  await act(async () => arrive(new Response("source video")));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(document.body.textContent).toContain("Video edit saved");
+  });
+  expect(document.body.textContent).not.toContain("without one of its videos");
+  expect(await disk.files.get(disk.edits()[0]!.cuts[0]!.file!)!.text()).toBe("source video");
+});
+
+it("says so when the video could not be copied", async () => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
+  await edit("intro.mp4");
+  await type("Notes only");
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(document.querySelector("[data-video-save]")?.textContent).toContain("not copied");
+  });
+  await click("Close");
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(document.body.textContent).toContain("Video edit saved without one of its videos");
+  });
+});
+
+it("keeps an edit whose only change is an export that was lost", async () => {
+  const earlier = await openVideoEdit(["/intro.mp4"]);
+  const source = { id: "source", file: null, name: "intro.mp4", duration: 2, size: "" };
+  earlier.save(
+    {
+      item: { name: "intro.mp4", src: "/intro.mp4", type: "video" },
+      ...{ brief: "", cuts: [{ ...source, prompt: "", notes: [] }], drafts: {}, insert: null },
+      ...{ output: "lost", selected: "source", time: 0 },
+    },
+    new Map(),
+  );
+  await earlier.close();
+  await edit("intro.mp4");
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(document.querySelector("[data-video-save]")?.textContent).toContain("missing");
+  });
+  expect(disk.edits()).toHaveLength(1);
+});
+
 it("does not call an edit saved while its only video is still being copied", async () => {
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   await edit("attachment 1");
