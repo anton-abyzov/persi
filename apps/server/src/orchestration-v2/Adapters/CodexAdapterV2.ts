@@ -47,7 +47,7 @@ import {
 } from "../../provider/CodexTurnTokenUsage.ts";
 import type { ServerProviderShape } from "../../provider/ServerProvider.ts";
 import type { CodexEffectiveRuntime } from "../../provider/CodexManagedRuntime.ts";
-import { buildCodexInitializeParams } from "../../provider/CodexProvider.ts";
+import { buildCodexInitializeParams, readCodexNativeRoute } from "../../provider/CodexProvider.ts";
 import {
   codexRateLimitsToUpdate,
   mergeCodexRateLimits,
@@ -1766,8 +1766,13 @@ export function makeCodexAppServerProtocolLogger(input: {
   // MCP elicitations asked over this connection: the person's answers to them
   // stay out of the log (1520 review), as they stay out of the thread's records.
   const elicitationIds = new Set<string>();
-  return (event) => {
-    if (!shouldPersistProviderEvent("native", event)) return Effect.void;
+  // The effective config holds whatever a person keeps in it (server
+  // environments, headers); its reply to a route read stays out of the log.
+  const configReadIds = new Set<string>();
+  return (logged) => {
+    // Filtered frames (raw copies, token deltas) are never read, as before.
+    if (!shouldPersistProviderEvent("native", logged)) return Effect.void;
+    const event = omitConfigReadResult(logged, configReadIds);
     return nativeEventLogger
       .write(
         {
@@ -1783,6 +1788,33 @@ export function makeCodexAppServerProtocolLogger(input: {
       )
       .pipe(Effect.ignore);
   };
+}
+
+const CONFIG_READ_IDS_KEPT = 64;
+
+/** A `config/read` reply with its result left out; every other event as it is. */
+function omitConfigReadResult<
+  E extends { readonly direction: string; readonly stage: string; readonly payload?: unknown },
+>(event: E, configReadIds: Set<string>): E {
+  if (event.stage !== "decoded") return event;
+  const payload: unknown = event.payload;
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return event;
+  const message = payload as Record<string, unknown>;
+  const id = message["id"];
+  if (typeof id !== "string" && typeof id !== "number") return event;
+  const key = `${typeof id}:${id}`;
+  if (event.direction === "outgoing") {
+    if (message["method"] === "config/read") {
+      configReadIds.add(key);
+      if (configReadIds.size > CONFIG_READ_IDS_KEPT)
+        configReadIds.delete(configReadIds.values().next().value as string);
+    }
+    return event;
+  }
+  // Only a reply answers it: an incoming request may reuse the number.
+  if ("method" in message || !configReadIds.has(key)) return event;
+  configReadIds.delete(key);
+  return "result" in message ? { ...event, payload: { ...message, result: "[OMITTED]" } } : event;
 }
 
 function redactCodexProtocolValue(value: unknown): unknown {
@@ -7657,6 +7689,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           workflowExecutionPath:
             readEnvPath(resolvedRuntime?.environment ?? {}) ??
             workflowExecutionPathOf(adapterOptions.environment),
+          readNativeRoute: (cwd) => readCodexNativeRoute(client, cwd),
           inspectWorkflowTools: (inspection) =>
             Effect.gen(function* () {
               const threadId = yield* getNativeThreadId(inspection.providerThread);

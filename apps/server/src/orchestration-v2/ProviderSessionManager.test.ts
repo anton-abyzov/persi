@@ -353,6 +353,7 @@ function makeProviderAdapter(
     readonly replaceWhenIdle?: Effect.Effect<string | null>;
     readonly hangSessionScopeClose?: boolean;
     readonly inspectWorkflowTools?: ProviderAdapterV2SessionRuntime["inspectWorkflowTools"];
+    readonly readNativeRoute?: ProviderAdapterV2SessionRuntime["readNativeRoute"];
     readonly workflowExecutionPath?: string;
     readonly startTurn?: Effect.Effect<void>;
     readonly onStartInvocation?: () => void;
@@ -438,6 +439,7 @@ function makeProviderAdapter(
           ...(options.inspectWorkflowTools
             ? { inspectWorkflowTools: options.inspectWorkflowTools }
             : {}),
+          ...(options.readNativeRoute ? { readNativeRoute: options.readNativeRoute } : {}),
           ...(options.workflowExecutionPath === undefined
             ? {}
             : { workflowExecutionPath: options.workflowExecutionPath }),
@@ -551,6 +553,7 @@ function layerTest(input: {
   readonly replaceWhenIdle?: Effect.Effect<string | null>;
   readonly hangSessionScopeClose?: boolean;
   readonly inspectWorkflowTools?: ProviderAdapterV2SessionRuntime["inspectWorkflowTools"];
+  readonly readNativeRoute?: ProviderAdapterV2SessionRuntime["readNativeRoute"];
   readonly workflowExecutionPath?: string;
   readonly startTurn?: Effect.Effect<void>;
   readonly onStartInvocation?: () => void;
@@ -597,6 +600,7 @@ function layerTest(input: {
         ? {}
         : { hangSessionScopeClose: input.hangSessionScopeClose }),
       ...(input.inspectWorkflowTools ? { inspectWorkflowTools: input.inspectWorkflowTools } : {}),
+      ...(input.readNativeRoute ? { readNativeRoute: input.readNativeRoute } : {}),
       ...(input.workflowExecutionPath === undefined
         ? {}
         : { workflowExecutionPath: input.workflowExecutionPath }),
@@ -6047,6 +6051,8 @@ it.effect(
       const state = yield* Ref.make(emptyState);
       const starts = yield* Ref.make(0);
       const checks: Array<{ instanceId: string; cwd: string | null; options: unknown }> = [];
+      const liveRoutes: unknown[] = [];
+      const readNativeRoute = () => Effect.succeed(true);
       let startInvocations = 0;
       const effect = Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
@@ -6125,6 +6131,7 @@ it.effect(
           },
           { instanceId: "codex", cwd: "/final/destination", options: undefined },
         ]);
+        assert.deepEqual(liveRoutes, [readNativeRoute, readNativeRoute, readNativeRoute]);
         yield* manager.close(providerSessionId);
         assert.strictEqual((yield* Ref.get(state)).openCount, 1);
       });
@@ -6137,9 +6144,12 @@ it.effect(
               startInvocations += 1;
             },
             startTurn: Ref.update(starts, (n) => n + 1),
+            // The open process answers for its own route, so a turn start needs no second process.
+            readNativeRoute,
             capacityLayer: Layer.mock(StudioCapacity.Capacity)({
-              assertNativeStart: (instanceId, cwd, options) => {
+              assertNativeStart: (instanceId, cwd, options, _model, _statusTimeout, liveRoute) => {
                 checks.push({ instanceId, cwd, options });
+                liveRoutes.push(liveRoute);
                 return options?.allowCredits
                   ? Effect.void
                   : Effect.fail(

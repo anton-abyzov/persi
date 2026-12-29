@@ -1277,6 +1277,51 @@ describe("CodexAdapterV2 native protocol logging", () => {
     }),
   );
 
+  it.effect("keeps the effective config a route read returns out of the log", () =>
+    Effect.gen(function* () {
+      const writes: Array<unknown> = [];
+      const protocolLogger = CodexAdapterV2.makeCodexAppServerProtocolLogger({
+        nativeEventLogger: {
+          filePath: "/tmp/events.log",
+          write: (event) =>
+            Effect.sync(() => {
+              writes.push(event);
+            }),
+          close: () => Effect.void,
+        },
+        threadId: ThreadId.make("thread-1"),
+        providerSessionId: ProviderSessionId.make("provider-session-1"),
+      });
+      assert.exists(protocolLogger);
+      if (protocolLogger === undefined) return;
+
+      yield* protocolLogger({
+        direction: "outgoing",
+        stage: "decoded",
+        payload: { id: 7, method: "config/read", params: { cwd: "/w", includeLayers: false } },
+      });
+      yield* protocolLogger({
+        direction: "incoming",
+        stage: "decoded",
+        payload: {
+          id: 7,
+          result: { config: { mcp_servers: { docs: { env: { DOCS_KEY: "kept-private" } } } } },
+        },
+      });
+      // Another reply on the same connection is logged as before.
+      yield* protocolLogger({
+        direction: "incoming",
+        stage: "decoded",
+        payload: { id: 8, result: { thread: { id: "native-thread" } } },
+      });
+
+      const serialized = encodeUnknownJson(writes);
+      assert.notInclude(serialized, "kept-private");
+      assert.notInclude(serialized, "mcp_servers");
+      assert.include(serialized, "native-thread");
+    }),
+  );
+
   it.effect("retains redacted failures when large payloads are summarized", () =>
     Effect.gen(function* () {
       const writes: Array<unknown> = [];

@@ -352,6 +352,15 @@ const companionRequest = (
     }),
   );
 
+/**
+ * The route as the Codex process that will run the turn reads it, for a session
+ * that is already open. It reads the same config a fresh process would, without
+ * starting one.
+ */
+export type NativeRouteRead = (cwd: string) => Effect.Effect<boolean, CodexNativeRouteCheckError>;
+
+const LIVE_ROUTE_READ_TIMEOUT = "10 seconds";
+
 export interface NativeCreditStartOptions {
   readonly allowCredits: true;
   readonly expectedQuotaPoolId: string;
@@ -402,6 +411,7 @@ export class Capacity extends Context.Service<
       options?: NativeCreditStartOptions,
       model?: string | null,
       statusTimeout?: Duration.Input,
+      liveRoute?: NativeRouteRead,
     ) => Effect.Effect<void, ProviderSetupError>;
   }
 >()("specweave-studio/studio/Capacity") {}
@@ -532,6 +542,7 @@ const make = Effect.gen(function* () {
     options?: NativeCreditStartOptions,
     model?: string | null,
     statusTimeout?: Duration.Input,
+    liveRoute?: NativeRouteRead,
   ) =>
     Effect.gen(function* () {
       const deny = (detail: string, usageLimit?: { readonly resetAt?: string }) =>
@@ -682,7 +693,20 @@ const make = Effect.gen(function* () {
           "Native subscription authorization is unverified. Sign in with the official native CLI on this machine and refresh provider status.",
         );
       }
-      const route = Effect.suspend(() => nativeRoute.verify(entry, cwd, baseEnv));
+      const freshRoute = Effect.suspend(() => nativeRoute.verify(entry, cwd, baseEnv));
+      // An open session answers for itself; only an answer of "native" admits. A
+      // read it cannot give is asked of a fresh process, so a failure never admits.
+      const route =
+        liveRoute === undefined
+          ? freshRoute
+          : Effect.suspend(() => liveRoute(cwd ?? process.cwd())).pipe(
+              // A busy process answers in milliseconds; a hung one must leave the fresh read its time.
+              Effect.timeoutOrElse({
+                duration: LIVE_ROUTE_READ_TIMEOUT,
+                orElse: () => Effect.fail(new CodexNativeRouteCheckError({ reason: "timeout" })),
+              }),
+              Effect.catch(() => freshRoute),
+            );
       if (
         entry.driver === "codex" &&
         !(yield* (
