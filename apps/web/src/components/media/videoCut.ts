@@ -16,6 +16,19 @@ export function dissolve(time: number, start: number, end: number) {
   return t * t * (3 - 2 * t);
 }
 
+/** Keeps a video at the playing cut's position. */
+export function follow(v: HTMLVideoElement, position: number, failed: () => void) {
+  if (!Number.isFinite(v.duration) || v.error) return;
+  // One that ran a moment ahead has ended already. play() would restart it
+  // at zero, which an export then reads as a stall.
+  if (position >= v.duration || (v.ended && v.duration - position < 0.15)) {
+    v.pause();
+    return;
+  }
+  if (Math.abs(v.currentTime - position) > 0.09) v.currentTime = position;
+  if (v.paused) void v.play().catch(failed);
+}
+
 // Chrome can return a live but permanently silent captureStream track after
 // playback ends. Keep one audio graph per element across seeks and exports.
 export function connectAudio(video: HTMLVideoElement) {
