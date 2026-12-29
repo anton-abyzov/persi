@@ -601,7 +601,7 @@ describe("pools", () => {
           },
         },
       ] as const;
-    const hub = (name: string, usageLimits: Limits, connected = true) =>
+    const hub = (name: string, usageLimits: Limits, connected = true, namesCredit = true) =>
       [
         EnvironmentId.make(name),
         {
@@ -620,7 +620,7 @@ describe("pools", () => {
                     email,
                     usageLimits: {
                       ...usageLimits,
-                      ...(usageLimits.resetCredits
+                      ...(usageLimits.resetCredits && namesCredit
                         ? {
                             resetCredits: {
                               ...usageLimits.resetCredits,
@@ -734,18 +734,10 @@ describe("pools", () => {
     });
 
     it("keeps the machine's redemption when a balance-only hub names no credit", () => {
-      const [name, host] = hub("hub", read(late, 2, { windows: [] }));
-      const [snapshot] = host.serverConfig.usageLimitSources;
-      const [reading] = snapshot!.accounts;
-      const usageLimits = { ...reading!.usageLimits, resetCredits: { availableCount: 2 } };
-      const unnamed = {
-        ...host,
-        serverConfig: {
-          providers: [],
-          usageLimitSources: [{ ...snapshot!, accounts: [{ ...reading!, usageLimits }] }],
-        },
-      };
-      const account = collect(machine("native", read(early, 3)), [name, unnamed]);
+      const account = collect(
+        machine("native", read(early, 3)),
+        hub("hub", read(late, 2, { windows: [] }), true, false),
+      );
       expect(account.limits.resetCredits?.availableCount).toBe(2);
       expect(account.redeem).toEqual({ environmentId: "native", input: { instanceId: "codex" } });
     });
