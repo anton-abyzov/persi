@@ -20,10 +20,12 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import type { SqlError } from "effect/sql/SqlError";
 import { appAncestors } from "../artifactSnapshots/snapshotPolicy.ts";
-import { openMediaFile } from "../assets/MediaFile.ts";
+import { openMediaFile, type OpenMediaFile } from "../assets/MediaFile.ts";
 import * as ServerConfig from "../config.ts";
 import { BundleStore, shareBundleRootHash } from "./BundleStore.ts";
 import { canonicalJson, verifyManifest } from "./BundleSigning.ts";
@@ -34,11 +36,22 @@ import {
   entryDestination,
   entryHeaders,
   openAddress,
+  scriptsOn,
   wrapperDocument,
   wrapperHeaders,
   type Viewing,
 } from "./bundlePolicy.ts";
 import { bundleType } from "./bundleTypes.ts";
+import {
+  encodePath,
+  lengthOf,
+  PAGE_LIMITS,
+  pageOf,
+  playerOf,
+  sendPieces,
+  stylesOf,
+  type PageSource,
+} from "./pageFiles.ts";
 import { byteRange, rangeResponse } from "./rangeStream.ts";
 import { canonicalBlobStore, readBlobs } from "./ZipWriter.ts";
 import { topFolder, zipLayout, type ZipLayout } from "./zipLayout.ts";
@@ -122,6 +135,9 @@ export const unavailable = (status = 404) =>
     status,
     headers: { ...refusalHeaders, ...(status === 405 ? { allow: "GET, HEAD" } : {}) },
   });
+
+export const failed = () =>
+  Effect.logError("shareBundles.route.failed").pipe(Effect.as(unavailable(500)));
 
 // Match openMediaFile's JS realpath (the native binding expands Windows
 // short names differently). Resolve only the configured root, never a member.
@@ -250,7 +266,11 @@ export const makeLayer = (now: Effect.Effect<number>) =>
             permission: "copy",
           };
           return yield* serveBundle(request, { root, blobPath }, manifest, view, parsed);
-        }).pipe(Effect.catch(() => Effect.succeed(unavailable()))),
+        }).pipe(
+          Effect.catch(() => Effect.succeed(unavailable())),
+          // A failure nobody foresaw keeps the headers of every other answer.
+          Effect.catchDefect(failed),
+        ),
       );
     }),
   );
@@ -278,6 +298,74 @@ function* linkWrapperChunks(html: Iterable<string>) {
   if (used) yield buffer.subarray(0, used);
 }
 
+// Two pages at a time are read and parsed. Only the finished pieces outlive that.
+// Visitors of a link never hold up the app's own viewer.
+const parsing = { app: Semaphore.makeUnsafe(2), link: Semaphore.makeUnsafe(2) };
+/**
+ * What to make of a file so that it can load the bundle's files, or null to serve the
+ * stored bytes. Only a frame and a style sheet request get it. A script's fetch reads
+ * the file as stored, and a page alone in its bundle has nothing to load.
+ */
+export function adapts(
+  request: Pick<HttpServerRequest.HttpServerRequest, "headers">,
+  manifest: Pick<ShareBundleManifest, "entries">,
+  entry: ShareBundleManifest["entries"][number],
+  contentType: string,
+) {
+  const dest = request.headers["sec-fetch-dest"];
+  if (dest === "iframe" && /^(?:audio|video)\//.test(contentType))
+    return request.headers.range === undefined ? "player" : null;
+  if (manifest.entries.length < 2) return null;
+  if (dest === "iframe" && contentType.startsWith("text/html"))
+    return entry.size <= PAGE_LIMITS.html ? "page" : null;
+  if (dest === "style" && contentType.startsWith("text/css"))
+    return entry.size <= PAGE_LIMITS.css ? "sheet" : null;
+  return null;
+}
+const adapted = (
+  kind: "page" | "sheet",
+  { root, blobPath }: Awaited<ReturnType<typeof canonicalBlobStore>>,
+  manifest: ShareBundleManifest,
+  view: Viewing,
+  entry: ShareBundleManifest["entries"][number],
+  file: OpenMediaFile,
+) => {
+  const entries = new Map(manifest.entries.map((e) => [e.path, e]));
+  const source: PageSource = {
+    prefix: view.files + "/f/",
+    // The rules of a direct request: the manifest, the type, the permission and scripts off.
+    find: (path) => {
+      const found = entries.get(path);
+      const type = found && bundleType(path, scriptsOn(view), view.permission);
+      return type?.allowed ? { ...found!, contentType: type.contentType } : undefined;
+    },
+    intact: async ({ sha256, size }) => {
+      const path = blobPath(sha256);
+      if (!path || !path.startsWith(root + NodePath.sep)) return false;
+      const info = await NodeFSP.lstat(path).catch(() => null);
+      return !!info?.isFile() && info.size === size && (await realPath(path)) === path;
+    },
+    read: async ({ sha256, size }) =>
+      Buffer.concat(await Array.fromAsync(readBlobs(blobPath)(sha256, 0, size, size))),
+  };
+  const helper =
+    scriptsOn(view) &&
+    manifest.entries.some(
+      (e) =>
+        e.path !== entry.path &&
+        /^(?:image|audio|video|font)\/|^text\/(?:css|javascript)/.test(
+          bundleType(e.path, true, view.permission).contentType,
+        ),
+    );
+  return Effect.tryPromise(async () => {
+    const bytes = await file.handle.readFile();
+    if (bytes.length !== entry.size) throw new Error("Bundle unavailable.");
+    return kind === "page"
+      ? pageOf(bytes, entry.path, source, helper)
+      : stylesOf(bytes, entry.path, source);
+  }).pipe(parsing[view.appAncestors === undefined ? "link" : "app"].withPermits(1));
+};
+
 /** Shared after the caller has checked its own capability and local provenance. */
 export const serveBundle = (
   request: HttpServerRequest.HttpServerRequest,
@@ -287,6 +375,8 @@ export const serveBundle = (
   parsed: NonNullable<ReturnType<typeof parseResource>>,
   allowZip?: (resume: boolean) => boolean,
   cache?: { layouts: VerifiedLayouts; current: () => boolean },
+  /** Asked before a page is read and parsed. */
+  admit?: Effect.Effect<boolean, SqlError>,
 ) =>
   Effect.gen(function* () {
     const folder = NodePath.join(root, "bundles", manifest.id);
@@ -354,17 +444,41 @@ export const serveBundle = (
         status: 302,
         headers: refusalHeaders,
       });
-    const type = bundleType(entry.path, view.runScripts, view.permission);
+    const type = bundleType(entry.path, scriptsOn(view), view.permission);
     if (destination === 403 || !type.allowed) return unavailable(403);
     const blob = blobPath(entry.sha256);
     if (!blob) return unavailable();
     const file = yield* openMediaFile(blob);
     if (!file || file.info.size !== BigInt(entry.size)) return unavailable();
-    const headers = entryHeaders(view, type, entry.path, {
-      dest: request.headers["sec-fetch-dest"],
-      mode: request.headers["sec-fetch-mode"],
-    });
-    return rangeResponse(request, headers, manifest.rootHash, {
+    const kind = adapts(request, manifest, entry, type.contentType);
+    if (kind) {
+      const headers: Record<string, string> = {
+        ...entryHeaders(
+          view,
+          kind === "player" ? bundleType("player.html", true, "view") : type,
+          entry.path,
+        ),
+        etag: '"' + manifest.rootHash + '"',
+      };
+      // The length is known only once the page is parsed, which a HEAD is not worth.
+      if (request.method === "HEAD") return HttpServerResponse.empty({ status: 200, headers });
+      if (kind !== "player" && admit && !(yield* admit)) return unavailable(429);
+      const pieces =
+        kind === "player"
+          ? playerOf(view.files + "/f/" + encodePath(entry.path), type.contentType)
+          : yield* adapted(kind, { root, blobPath }, manifest, view, entry, file);
+      if (pieces) {
+        headers["content-length"] = String(lengthOf(pieces));
+        return HttpServerResponse.stream(
+          Stream.fromAsyncIterable(
+            sendPieces(pieces, readBlobs(blobPath)),
+            () => new Error("Bundle unavailable."),
+          ),
+          { status: 200, headers },
+        );
+      }
+    }
+    return rangeResponse(request, entryHeaders(view, type, entry.path), manifest.rootHash, {
       file,
       ranged: type.ranged,
     });

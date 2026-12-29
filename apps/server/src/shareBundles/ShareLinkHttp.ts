@@ -10,7 +10,7 @@ import { ServerConfig } from "../config.ts";
 import { BundleService } from "./BundleService.ts";
 import { BundleStore } from "./BundleStore.ts";
 import { canonicalBlobStore } from "./ZipWriter.ts";
-import { parseResource, serveBundle, unavailable } from "./BundleViewHttp.ts";
+import { parseResource, failed, serveBundle, unavailable } from "./BundleViewHttp.ts";
 import { commonHeaders, refusalHeaders, sharedFrom } from "./bundlePolicy.ts";
 import { dayMs, storedClientKey } from "./ShareEvents.ts";
 import { byteRange } from "./rangeStream.ts";
@@ -235,6 +235,8 @@ export const makeRoutes = (compare?: Parameters<typeof makeLinkLimits>[1]) =>
             resource,
             possibleResume && !stale ? (resume) => resume || limits.requests(id, now) : undefined,
             { layouts: sharing.zipLayouts, current: () => !ticket.stopped },
+            // The budget only. The transfer below takes the slot once the length is known.
+            links.gate.available(ticket, events, visitor, deadline, true),
           );
           if (!(yield* live) || ticket.stopped || (yield* Clock.currentTimeMillis) >= deadline)
             return unavailable();
@@ -292,6 +294,8 @@ export const makeRoutes = (compare?: Parameters<typeof makeLinkLimits>[1]) =>
           });
         }).pipe(
           Effect.catch(() => Effect.succeed(unavailable())),
+          // A failure nobody foresaw keeps the headers of every other answer.
+          Effect.catchDefect(failed),
           Effect.withTracerEnabled(false),
         );
       // HttpRouter expands this wildcard to include bare /s.

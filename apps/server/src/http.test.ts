@@ -110,6 +110,9 @@ describe("untraced requests", () => {
       ]) {
         expect((yield* client.execute(request)).status).toBe(204);
       }
+      // No route takes a broken escape, and the token is as live as in any other address.
+      for (const path of ["/s/token/%ZZ", "/s/token/%80", "/api/share-bundles/view/token/%ZZ"])
+        expect((yield* client.execute(HttpClientRequest.get(path))).status).toBe(404);
       expect(spanNames).toEqual([]);
 
       expect((yield* client.execute(HttpClientRequest.get("/api/environment"))).status).toBe(204);
@@ -190,6 +193,8 @@ describe("request log", () => {
       ]) {
         expect((yield* client.execute(request)).status).toBe(204);
       }
+      for (const path of ["/s/token/%ZZ", "/s/token/%80", "/api/share-bundles/view/token/%ZZ"])
+        expect((yield* client.execute(HttpClientRequest.get(path))).status).toBe(404);
       expect(loggedUrls).toEqual([]);
 
       expect((yield* client.execute(HttpClientRequest.get("/api/environment"))).status).toBe(204);

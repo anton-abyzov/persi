@@ -1,6 +1,7 @@
 import type { ShareBundleEntry, ShareBundleOrigin } from "@specweave-studio/contracts";
 import { escapeHtml } from "../artifactSnapshots/snapshotPolicy.ts";
 import { bundleType } from "./bundleTypes.ts";
+import { encodePath } from "./pageFiles.ts";
 
 export interface Viewing {
   /** Absolute, trusted prefixes without a trailing slash. */
@@ -13,7 +14,6 @@ export interface Viewing {
   permission: "view" | "copy";
 }
 export const scriptsOn = (view: Viewing) => view.origin === "own" || view.runScripts;
-const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 export const openAddress = (view: Viewing, path: string) =>
   view.wrapper + "/?open=" + encodePath(path);
 export function entryDestination(dest: string | undefined) {
@@ -25,6 +25,7 @@ export function entryDestination(dest: string | undefined) {
 export const commonHeaders = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
+  // On every answer, a page's own files included: see pageFiles.ts.
   "cross-origin-resource-policy": "same-origin",
   "cache-control": "private, no-store, no-transform",
   "x-robots-tag": "noindex, nofollow",
@@ -59,23 +60,7 @@ export const refusalHeaders = {
   ...commonHeaders,
   "content-security-policy": "sandbox; default-src 'none'",
 };
-// The sandbox gives a page an opaque origin, so the browser reads its own images,
-// media, scripts and styles as cross-origin and would block them under the
-// same-origin resource policy. Only those no-cors requests go without it, and only
-// when the file is of the kind asked for.
-function ownSubresource(contentType: string, dest: string | undefined, mode: string | undefined) {
-  if (mode !== "no-cors") return false;
-  if (dest === "image") return contentType.startsWith("image/");
-  if (dest === "audio" || dest === "video") return /^(?:audio|video)\//.test(contentType);
-  if (dest === "script") return contentType.startsWith("text/javascript");
-  return dest === "style" && contentType.startsWith("text/css");
-}
-export function entryHeaders(
-  view: Viewing,
-  type: ReturnType<typeof bundleType>,
-  path: string,
-  fetched: { dest: string | undefined; mode: string | undefined },
-) {
+export function entryHeaders(view: Viewing, type: ReturnType<typeof bundleType>, path: string) {
   const prefix = view.files + "/f/";
   const media = prefix + " data: blob:";
   const scripts = scriptsOn(view);
@@ -106,13 +91,8 @@ export function entryHeaders(
         "object-src 'none'",
         ancestors,
       ];
-  const { "cross-origin-resource-policy": policy, ...common } = commonHeaders;
   return {
-    ...common,
-    ...(ownSubresource(type.contentType, fetched.dest, fetched.mode)
-      ? {}
-      : { "cross-origin-resource-policy": policy }),
-    vary: "Sec-Fetch-Dest, Sec-Fetch-Mode",
+    ...commonHeaders,
     "content-security-policy": directives.join("; "),
     "access-control-allow-origin": "null",
     "content-type": type.contentType,
