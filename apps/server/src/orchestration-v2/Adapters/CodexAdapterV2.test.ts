@@ -3785,7 +3785,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ],
           });
           const harness = yield* makeCodexReplayHarness(transcript);
-          const windowOf = (selection: ModelSelection, cwd: string = process.cwd()) =>
+          const windowOf = (selection: ModelSelection, cwd: string | null = CODEX_TEST_RUNTIME_POLICY.cwd ?? null) =>
             harness.runtime.getModelContextWindow?.(selection, cwd);
           assert.isUndefined(windowOf(CODEX_TEST_MODEL_SELECTION));
           yield* harness.runtime.startTurn(
