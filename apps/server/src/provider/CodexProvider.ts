@@ -206,7 +206,8 @@ export function codexSupportedReasoningEfforts(
 export function mapCodexModelCapabilities(
   model: CodexSchema.V2ModelListResponse__Model,
 ): ModelCapabilities {
-  const reasoningOptions = codexSupportedReasoningEfforts(model).map((reasoningEffort) =>
+  const reasoningOptions = codexSupportedReasoningEfforts(model).map(
+    (reasoningEffort): { id: string; label: string; description?: string; isDefault?: true } =>
     reasoningEffort ===
     (modelFamily(codexModelFamily(model.model))?.stem === "gpt-astra"
       ? "medium"
