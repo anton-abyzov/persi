@@ -395,6 +395,110 @@ describe("db compact-copy", () => {
     ),
   );
 
+  it.effect("refuses an output in the live data folder, by any name and through symlinks", () =>
+    withFixture(({ dir, input, output }) =>
+      Effect.gen(function* () {
+        const root = NodePath.dirname(dir);
+        const liveDir = NodePath.join(root, "home", "userdata");
+        const live = NodePath.join(liveDir, "statev2.sqlite");
+        NodeFS.mkdirSync(liveDir, { recursive: true });
+        NodeFS.writeFileSync(live, "live");
+        const linkedHome = NodePath.join(root, "linked-home");
+        NodeFS.symlinkSync(NodePath.join(root, "home"), linkedHome);
+        const linkedDir = NodePath.join(root, "linked-userdata");
+        NodeFS.symlinkSync(liveDir, linkedDir);
+        // Points into the live folder at a name that does not exist yet.
+        const dangling = NodePath.join(root, "dangling");
+        NodeFS.symlinkSync(NodePath.join(liveDir, "later"), dangling);
+        const before = fileState(input);
+        const outputs = [
+          `${live}-journal`,
+          `${live}-wal`,
+          `${live}-shm`,
+          NodePath.join(liveDir, "compacted.sqlite"),
+          NodePath.join(liveDir, "new-folder", "compacted.sqlite"),
+          NodePath.join(linkedHome, "userdata", "statev2.sqlite-journal"),
+          NodePath.join(linkedHome, "userdata", "statev2.sqlite-wal"),
+          NodePath.join(linkedDir, "compacted.sqlite"),
+          NodePath.join(dangling, "compacted.sqlite"),
+          NodePath.join(root, "out", "..", "home", "userdata", "compacted.sqlite"),
+        ];
+        for (const target of outputs) {
+          for (const dryRun of [false, true]) {
+            assert.include(
+              (yield* refusal(options(input, target, { liveDatabasePath: live, dryRun }))).message,
+              "live data folder",
+              `${target} (dry run: ${dryRun})`,
+            );
+          }
+        }
+        // The live path reached through a symlink names the same folder.
+        assert.include(
+          (yield* refusal(
+            options(input, NodePath.join(liveDir, "compacted.sqlite"), {
+              liveDatabasePath: NodePath.join(linkedDir, "statev2.sqlite"),
+            }),
+          )).message,
+          "live data folder",
+        );
+        // The live file itself, before the app has ever created it.
+        NodeFS.rmSync(live);
+        assert.include(
+          (yield* refusal(options(input, live, { liveDatabasePath: live, dryRun: true }))).message,
+          "live data folder",
+        );
+        assert.deepEqual(NodeFS.readdirSync(liveDir), []);
+        assert.deepEqual(fileState(input), before);
+        assert.isFalse(NodeFS.existsSync(NodePath.dirname(output)));
+
+        // macOS reaches the same folder under a second real path, which no path comparison sees.
+        const alias = (path: string) =>
+          NodePath.join("/System/Volumes/Data", NodeFS.realpathSync(path));
+        if (NodeFS.existsSync(alias(liveDir))) {
+          const missingLive = NodePath.join(root, "later-home", "userdata", "statev2.sqlite");
+          for (const [target, liveDatabasePath] of [
+            [NodePath.join(alias(liveDir), "compacted.sqlite"), live],
+            [NodePath.join(alias(liveDir), "statev2.sqlite-journal"), live],
+            [NodePath.join(alias(liveDir), "new-folder", "compacted.sqlite"), live],
+            [
+              NodePath.join(liveDir, "compacted.sqlite"),
+              NodePath.join(alias(liveDir), "statev2.sqlite"),
+            ],
+            // A live folder that does not exist yet, reached through the other path of its parent.
+            [NodePath.join(alias(root), "later-home", "userdata", "compacted.sqlite"), missingLive],
+            [
+              NodePath.join(alias(root), "later-home", "userdata", "statev2.sqlite-wal"),
+              missingLive,
+            ],
+          ] as const) {
+            for (const dryRun of [false, true]) {
+              assert.include(
+                (yield* refusal(options(input, target, { liveDatabasePath, dryRun }))).message,
+                "live data folder",
+                `${target} (dry run: ${dryRun})`,
+              );
+            }
+          }
+          assert.isFalse(NodeFS.existsSync(NodePath.join(root, "later-home")));
+          // Beside a live folder that does not exist yet, through the same second path.
+          yield* run(
+            options(input, NodePath.join(alias(root), "later-home", "copies", "compacted.sqlite"), {
+              liveDatabasePath: missingLive,
+              dryRun: true,
+            }),
+          );
+        }
+        assert.deepEqual(NodeFS.readdirSync(liveDir), []);
+
+        // A folder beside the live one, even with the same first letters, is allowed.
+        const beside = NodePath.join(root, "home", "userdata-copies", "compacted.sqlite");
+        yield* run(options(input, beside, { liveDatabasePath: live }));
+        assert.isTrue(NodeFS.statSync(beside).isFile());
+        assert.deepEqual(NodeFS.readdirSync(liveDir), []);
+      }),
+    ),
+  );
+
   it.effect("refuses virtual tables and generated columns", () =>
     Effect.gen(function* () {
       for (const extra of [

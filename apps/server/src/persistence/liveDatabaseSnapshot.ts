@@ -57,7 +57,7 @@ export function openLiveDatabaseReadOnly(dbPath: string): NodeSqlite.DatabaseSyn
 }
 
 // macOS and Windows volumes are case-insensitive by default, and APFS ignores Unicode normalization.
-const nameKey = (path: string): string => {
+export const nameKey = (path: string): string => {
   const platform = HostProcessPlatform.defaultValue();
   return platform === "darwin" || platform === "win32" ? path.normalize("NFC").toLowerCase() : path;
 };

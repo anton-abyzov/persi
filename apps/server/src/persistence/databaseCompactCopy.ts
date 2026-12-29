@@ -11,6 +11,11 @@
  * at the end that the input's identity, size and modification time did not
  * change.
  *
+ * The output is refused anywhere in the live database's folder, under any
+ * name and through symlinks: a file named like the live database's `-wal`,
+ * `-shm` or `-journal` would be taken for its own, and the copy's partial and
+ * temporary files have no place beside a database in use.
+ *
  * The output is written in one pass, never "copy, rewrite, VACUUM", which
  * would need the database's size twice: the tables are created from the
  * input's own CREATE text, rows are copied with `INSERT ... SELECT` from the
@@ -62,6 +67,7 @@ import { LIVE_DATABASE_SUFFIXES } from "./liveDatabaseGuard.ts";
 import {
   freeBytesAt,
   LiveDatabaseSpaceError,
+  nameKey,
   NO_HARD_LINKS,
   processIsRunning,
   publishWithoutReplacing,
@@ -80,7 +86,10 @@ const PARTIAL_MARK = ".partial-";
 export interface CompactCopyOptions {
   readonly inputPath: string;
   readonly outputPath: string;
-  /** The data folder's live database; the input must not be it or one of its sidecars. */
+  /**
+   * The data folder's live database. The input must not be it or one of its
+   * sidecars, and the output must be outside its folder.
+   */
   readonly liveDatabasePath: string;
   readonly dryRun?: boolean;
   /**
@@ -170,7 +179,9 @@ const sqlText = (value: string) => `'${value.replaceAll("'", "''")}'`;
  * Points SQLite's temporary files (index sorts, the TEMP marker table) at
  * `dir`, the output's folder, whose free space the copy checks, instead of the
  * system temporary folder, which may be on a fuller volume. The setting is
- * process wide; the returned function puts back the previous one.
+ * process wide; the returned function puts back the previous one. So one
+ * process runs one copy at a time and opens no other database meanwhile, as
+ * the command does; a server would have to run the copy in a child process.
  */
 function useTempDirectory(dir: string): () => void {
   const read = (db: NodeSqlite.DatabaseSync) =>
@@ -214,6 +225,118 @@ function realInputPath(inputPath: string): string {
   }
 }
 
+const MAX_SYMLINK_HOPS = 40;
+
+/**
+ * `path` with every folder that exists resolved through symlinks, and the
+ * names that do not exist yet kept. A symlink whose target does not exist yet
+ * is followed too, since creating the output's folder would create its target.
+ */
+function realPathThroughParents(path: string): string {
+  const missing: Array<string> = [];
+  let current = NodePath.resolve(path);
+  for (let hops = 0; ;) {
+    try {
+      return NodePath.join(NodeFS.realpathSync.native(current), ...missing);
+    } catch {
+      // Not there, or a symlink to something that is not there.
+    }
+    let target: string | undefined;
+    try {
+      target = NodeFS.readlinkSync(current);
+    } catch {
+      target = undefined;
+    }
+    if (target !== undefined) {
+      if (++hops > MAX_SYMLINK_HOPS) {
+        throw new CompactCopyRefused(`${path} goes through too many symbolic links.`);
+      }
+      current = NodePath.resolve(NodePath.dirname(current), target);
+      continue;
+    }
+    const parent = NodePath.dirname(current);
+    if (parent === current) return NodePath.join(current, ...missing);
+    missing.unshift(NodePath.basename(current));
+    current = parent;
+  }
+}
+
+const folderIdentity = (path: string): { dev: bigint; ino: bigint } | undefined => {
+  try {
+    const stat = NodeFS.statSync(path, { bigint: true, throwIfNoEntry: false });
+    // An ID of 0 means the volume has none; such a folder is compared by path only.
+    return stat === undefined || stat.ino === 0n ? undefined : { dev: stat.dev, ino: stat.ino };
+  } catch {
+    return undefined;
+  }
+};
+
+const startsWithNames = (names: ReadonlyArray<string>, prefix: ReadonlyArray<string>) =>
+  prefix.length <= names.length &&
+  prefix.every((name, index) => nameKey(name) === nameKey(names[index]!));
+
+/**
+ * Whether `path` is `folder` or anywhere below it. Real paths are compared,
+ * and so are the folders themselves: one folder can have two real paths (a
+ * macOS firmlink such as /System/Volumes/Data/Users for /Users, a bind
+ * mount), which no path comparison sees. So every existing folder above
+ * `path` is also compared, by device and file ID, with the deepest existing
+ * folder of `folder`.
+ */
+function isInsideFolder(path: string, folder: string): boolean {
+  const realFolder = realPathThroughParents(folder);
+  const realPath = realPathThroughParents(path);
+  const relative = NodePath.relative(nameKey(realFolder), nameKey(realPath));
+  if (
+    relative === "" ||
+    (relative !== ".." &&
+      !relative.startsWith(`..${NodePath.sep}`) &&
+      !NodePath.isAbsolute(relative))
+  ) {
+    return true;
+  }
+  // The deepest folder of `folder` that exists, and the names below it that do not yet.
+  const folderMissing: Array<string> = [];
+  let base = realFolder;
+  let baseIdentity = folderIdentity(base);
+  while (baseIdentity === undefined) {
+    const parent = NodePath.dirname(base);
+    if (parent === base) return false;
+    folderMissing.unshift(NodePath.basename(base));
+    base = parent;
+    baseIdentity = folderIdentity(base);
+  }
+  const below: Array<string> = [];
+  for (let current = realPath; ;) {
+    const identity = folderIdentity(current);
+    if (
+      identity !== undefined &&
+      identity.dev === baseIdentity.dev &&
+      identity.ino === baseIdentity.ino &&
+      startsWithNames(below, folderMissing)
+    ) {
+      return true;
+    }
+    const parent = NodePath.dirname(current);
+    if (parent === current) return false;
+    below.unshift(NodePath.basename(current));
+    current = parent;
+  }
+}
+
+/** Refuses an output that is, or lies beside or below, the data folder's live database. */
+function refuseLiveOutput(output: string, liveDatabasePath: string) {
+  const liveDir = NodePath.dirname(NodePath.resolve(liveDatabasePath));
+  const refused = () =>
+    new CompactCopyRefused(
+      `The output ${output} is in the live data folder ${liveDir}, where the app keeps its database and that database's -wal, -shm and -journal. Choose a folder outside it.`,
+    );
+  for (const suffix of LIVE_DATABASE_SUFFIXES) {
+    if (sameFile(output, `${liveDatabasePath}${suffix}`)) throw refused();
+  }
+  if (isInsideFolder(output, liveDir)) throw refused();
+}
+
 async function refuseUnsafeInput(input: string, output: string, options: CompactCopyOptions) {
   const stat = NodeFS.statSync(input, { throwIfNoEntry: false });
   if (stat === undefined || !stat.isFile()) {
@@ -225,6 +348,7 @@ async function refuseUnsafeInput(input: string, output: string, options: Compact
       `${input} has ${stat.nlink} hard links, and SQLite may have left a -wal beside another of its names. Copy it to a file of its own first.`,
     );
   }
+  refuseLiveOutput(output, options.liveDatabasePath);
   for (const suffix of LIVE_DATABASE_SUFFIXES) {
     if (sameFile(input, `${options.liveDatabasePath}${suffix}`)) {
       throw new CompactCopyRefused(
