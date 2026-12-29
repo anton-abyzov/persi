@@ -329,6 +329,12 @@ export function MachinesSettingsPanel() {
               <>
                 <ConnectDevicesSection environmentId={fleet.primaryEnvironmentId} />
                 <ScreenShareSettings
+                  machine={machineName(
+                    fleet.primaryEnvironmentId,
+                    environments.find(
+                      (environment) => environment.environmentId === fleet.primaryEnvironmentId,
+                    )?.label,
+                  )}
                   // A machine this window knows nothing about yet is not "here".
                   otherMachine={
                     !isThisMachineTarget(

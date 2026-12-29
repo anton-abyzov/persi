@@ -72,6 +72,30 @@ export const de: Messages = {
   "Ready while away": "Bereit für unterwegs",
   "Remote unlock from {device} works until {date}":
     "Fernentsperrung über {device} funktioniert bis {date}",
+  "Restart before you leave if the system is waiting to restart.":
+    "Starte vor der Abreise neu, wenn das System auf einen Neustart wartet.",
+  "Connect a display and keep it connected.":
+    "Schließe einen Bildschirm an und lass ihn angeschlossen.",
+  "Turn on Can sign in at the login screen for {device}.":
+    "„Can sign in at the login screen“ für {device} aktivieren.",
+  "Lock this computer and test unlocking from {device}.":
+    "Sperre diesen Computer und teste das Entsperren über {device}.",
+  "Make Persi’s services start before anyone signs in.":
+    "Lass die Persi-Dienste starten, bevor sich jemand anmeldet.",
+  "Make the network connect before anyone signs in.":
+    "Lass das Netzwerk verbinden, bevor sich jemand anmeldet.",
+  "Keep this computer plugged in.": "Diesen Computer am Stromnetz lassen.",
+  "Turn off automatic suspend on AC power in your session.":
+    "Automatische Bereitschaft im Netzbetrieb in deiner Sitzung ausschalten.",
+  "Turn off automatic suspend on AC power at the login screen.":
+    "Automatische Bereitschaft im Netzbetrieb am Anmeldebildschirm ausschalten.",
+  "Keep the lid open if this computer has one.":
+    "Lass den Deckel offen, falls dieser Computer einen hat.",
+  "Plan for someone to type the disk passphrase after a restart.":
+    "Plane ein, dass jemand nach einem Neustart die Festplatten-Passphrase eingibt.",
+  "On {machine}: {step}": "Auf {machine}: {step}",
+  "On this computer: {step}": "Auf diesem Computer: {step}",
+  "Version {version}": "Version {version}",
   "On this Mac: {step}": "Auf diesem Mac: {step}",
   "Since {date}": "Seit {date}",
   "Last unlocked {date}": "Zuletzt entsperrt am {date}",

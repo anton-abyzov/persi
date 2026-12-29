@@ -13,6 +13,8 @@ import {
   type ScreenShareSessionState,
   type ScreenShareAuditLockEvent,
   type ScreenShareGrant,
+  type ScreenShareTakenBackBy,
+  type ScreenShareViewerDevice,
 } from "@specweave-studio/contracts";
 import { deviceShortIdOfThumbprint } from "@specweave-studio/shared/deviceShortId";
 import {
@@ -178,19 +180,26 @@ export class ScreenShareConsent {
     return saved;
   }
 
-  removeGrant(thumbprint: string): void {
+  removeGrant(thumbprint: string, by?: ScreenShareTakenBackBy): boolean {
     this.version++;
     const { store } = this.deps;
     const grant = this.unlockOwner(thumbprint);
     const had = store.hasUnlockGrant(thumbprint);
     const hadLogin = store.hasLoginGrant(thumbprint);
-    if (store.removeGrant(thumbprint) && grant && had) {
+    const current = this.owner.current();
+    const viewing = current?.device.thumbprint === thumbprint ? current : null;
+    // Let in once, a device has no grant, but its view ends all the same.
+    const allowed =
+      grant ?? store.grants.find((held) => held.thumbprint === thumbprint) ?? viewing?.device;
+    const saved = store.removeGrant(thumbprint);
+    if (saved && by !== undefined && allowed !== undefined) this.auditTakenBack(allowed, by);
+    if (saved && grant && had) {
       this.auditGrant(grant, false);
       if (hadLogin) this.auditGrant(grant, false, true);
     }
-    const current = this.owner.current();
-    if (current?.device.thumbprint === thumbprint) this.owner.end(current, "grant_removed");
+    if (viewing !== null) this.owner.end(viewing, "grant_removed");
     this.deps.changed();
+    return saved;
   }
 
   hello(session: Session, body: Uint8Array): void {
@@ -387,6 +396,23 @@ export class ScreenShareConsent {
 
   private unlockOwner(thumbprint: string) {
     return this.deps.store.controlGrants.find((grant) => grant.thumbprint === thumbprint);
+  }
+
+  /** 2101: the list says which device took this one's access back; nobody here pressed Remove. */
+  private auditTakenBack(
+    device: ScreenShareGrant | ScreenShareViewerDevice,
+    by: ScreenShareTakenBackBy,
+  ) {
+    const at = new Date(this.deps.now()).toISOString();
+    this.deps.store.recordAudit({
+      id: `taken-back-${at}-${device.shortId}`,
+      at,
+      ...who(device),
+      mode: "view",
+      outcome: "refused",
+      reason: "grant_removed",
+      takenBackBy: by,
+    });
   }
 
   private auditGrant(grant: ScreenShareGrant, on: boolean, login = false) {

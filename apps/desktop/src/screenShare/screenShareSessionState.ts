@@ -67,6 +67,8 @@ export interface Session {
   readonly environmentId: string;
   readonly device: ScreenShareViewerDevice;
   readonly openedAt: number;
+  /** 2101: when the device's own session here ends, on `now()`'s clock; absent from an older server. */
+  readonly deviceEndsAt?: number;
   phase: Phase;
   start?: ScreenShareTargetStart;
   code?: string;
@@ -156,12 +158,14 @@ export function newSession(
   device: ScreenShareViewerDevice,
   now: number,
   releaseViewer: () => void,
+  sessionLeftMs?: number,
 ): Session {
   return {
     sid,
     environmentId,
     device,
     openedAt: now,
+    ...(sessionLeftMs === undefined ? {} : { deviceEndsAt: now + sessionLeftMs }),
     phase: "hello",
     firstUse: true,
     outcome: "refused",

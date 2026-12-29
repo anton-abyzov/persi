@@ -406,6 +406,29 @@ describe("words", () => {
   });
 });
 
+describe("when the view ends (2101)", () => {
+  const HOUR = 3_600_000;
+  /** The time left on a viewer whose own clock says `now`, some time after the state arrived. */
+  const timeLeft = (live: LiveState, now: number, later = 0) => {
+    const { phase } = run([handshake(true), state(live, now)], initialScreenViewer(now)).model;
+    if (phase.kind !== "live") throw new Error(`not live: ${phase.kind}`);
+    return screenViewerTimeLeft(phase.endsAt, now + later);
+  };
+
+  it("counts the time left on this device's own clock, however far off that is", () => {
+    const live: LiveState = { ...LIVE, endsAt: T0 + 2 * HOUR, endsInMs: 30 * 60_000 };
+    for (const clock of [T0, T0 + HOUR, T0 - HOUR]) {
+      expect(timeLeft(live, clock)).toBe("30 min");
+      expect(timeLeft(live, clock, 10 * 60_000)).toBe("20 min");
+    }
+  });
+
+  it("uses the end an older machine names, which does not say how long is left", () => {
+    expect(timeLeft(LIVE, T0)).toBe("2 h 0 min");
+    expect(timeLeft(LIVE, T0 + HOUR)).toBe("1 h 0 min");
+  });
+});
+
 /** The records a 1.0.443 machine reads from a viewer (1490 AC-10); any other ends its session. */
 const SLICE1_VIEWER_RECORDS = new Set([16, 17, 18, 19]);
 
