@@ -675,7 +675,8 @@ describe("heavy-check gate", () => {
       stdio: "ignore",
       pollMs: 20,
     });
-    for (const name of NodeFS.readdirSync(paths.queueDir)) read(NodePath.join(paths.queueDir, name));
+    for (const name of NodeFS.readdirSync(paths.queueDir))
+      read(NodePath.join(paths.queueDir, name));
     assert.lengthOf(seen, 2);
     releaseHeavyCheckLock(paths, holder!.id);
     assert.strictEqual((await run).exitCode, 0);
