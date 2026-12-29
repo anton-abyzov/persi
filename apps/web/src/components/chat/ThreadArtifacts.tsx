@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { type ComponentProps, use, useEffect, useMemo, useRef, useState } from "react";
 
-import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
+import { isTransientAssetFailure, useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { openFileInFront } from "~/lib/openInFront";
 import {
@@ -868,6 +868,8 @@ export function ArtifactCards(props: {
 
 /** How often one tile asks for a new URL after its bytes did not load. */
 const THUMBNAIL_RETRIES = 2;
+/** How long a tile waits before asking again for a file the machine was too busy to check. */
+const THUMBNAIL_BUSY_RETRY_MS = 5_000;
 
 /**
  * An image or video tile, or the kind's icon while there is nothing to show.
@@ -889,6 +891,16 @@ function ArtifactThumbnail(props: {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const retries = useRef(0);
   const url = asset._tag === "Success" && asset.url !== failedUrl ? asset.url : null;
+  // A machine busy for longer than the request's own retries: ask again later, within the limit.
+  const busy = isTransientAssetFailure(asset);
+  useEffect(() => {
+    if (!busy || retries.current >= THUMBNAIL_RETRIES) return;
+    const timer = setTimeout(() => {
+      retries.current += 1;
+      void refresh().catch(() => null);
+    }, THUMBNAIL_BUSY_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [busy, refresh]);
   const onError = () => {
     setFailedUrl(url);
     if (retries.current >= THUMBNAIL_RETRIES) return;
