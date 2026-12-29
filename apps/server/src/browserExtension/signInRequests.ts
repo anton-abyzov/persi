@@ -25,6 +25,8 @@ import {
 
 /** A request nobody opened in this long ends as expired. */
 export const SIGN_IN_REQUEST_START_MS = 15 * 60_000;
+/** Time to open the view after an Allow that came just before the request ran out. */
+const ALLOWED_GRACE_MS = 60_000;
 /** Ended requests kept so a late retry or a frame pull hears how they ended. */
 const KEEP_ENDED = 100;
 /** Sign-ins one thread may have waiting at once. */
@@ -38,6 +40,7 @@ interface SignInRequest {
   readonly url: string;
   readonly origin: string;
   readonly profile: string | undefined;
+  readonly askedAt: number;
   viewId: string | null;
   /** The person allowed it on the card; a retry of the tool waits without a new card. */
   allowed: boolean;
@@ -46,7 +49,7 @@ interface SignInRequest {
   readonly allowWaiters: Set<() => void>;
   outcome: BrowserSignInOutcome | null;
   timer: ReturnType<typeof setTimeout> | null;
-  readonly waiters: Set<(outcome: BrowserSignInOutcome) => void>;
+  readonly waiters: Set<(outcome: BrowserSignInOutcome | "card_failed") => void>;
 }
 
 export interface SignInRequestsOptions extends Omit<SignInViewsOptions, "onEnd"> {
@@ -135,6 +138,7 @@ export class SignInRequests {
       url,
       origin: new URL(url).origin,
       profile: input.profile,
+      askedAt: Date.now(),
       viewId: null,
       allowed: false,
       cardUp: false,
@@ -158,16 +162,28 @@ export class SignInRequests {
     return true;
   }
 
-  /** The card could not be shown, so the next call shows one. */
+  /** The card could not be shown: every call waiting on it hears so, and the next one shows a card. */
   cardFailed(requestId: string) {
     const request = this.requests.get(requestId);
-    if (request) request.cardUp = false;
+    if (!request) return;
+    request.cardUp = false;
+    for (const waiter of request.waiters) waiter("card_failed");
+    request.waiters.clear();
   }
 
   /** The person pressed Allow on the card. */
   allow(requestId: string) {
     const request = this.requests.get(requestId);
     if (!request) return;
+    if (!request.allowed && request.timer) {
+      clearTimeout(request.timer);
+      const left = request.askedAt + this.startMs - Date.now();
+      request.timer = setTimeout(
+        () => this.finish(request, "expired"),
+        Math.max(left, ALLOWED_GRACE_MS),
+      );
+      request.timer.unref?.();
+    }
     request.allowed = true;
     for (const waiter of request.allowWaiters) waiter();
     request.allowWaiters.clear();
@@ -202,17 +218,17 @@ export class SignInRequests {
     this.finish(request, outcome);
   }
 
-  /** How the request ended, or null within `timeoutMs` while it is still open. */
+  /** How the request ended, "card_failed" when its card could not be shown, or null within `timeoutMs` while it is still open. */
   waitForEnd(
     requestId: string,
     timeoutMs: number,
     signal?: AbortSignal,
-  ): Promise<BrowserSignInOutcome | null> {
+  ): Promise<BrowserSignInOutcome | "card_failed" | null> {
     const request = this.requests.get(requestId);
     if (!request) return Promise.reject(notFound());
     if (request.outcome !== null) return Promise.resolve(request.outcome);
     return new Promise((resolve) => {
-      const waiter = (outcome: BrowserSignInOutcome) => {
+      const waiter = (outcome: BrowserSignInOutcome | "card_failed") => {
         clearTimeout(timer);
         resolve(outcome);
       };

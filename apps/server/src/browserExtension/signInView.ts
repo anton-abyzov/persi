@@ -22,12 +22,8 @@ import * as NodeCrypto from "node:crypto";
 
 import { newReceivingKey, type ReceivingKey, seal, unseal } from "../fleet/fileTransfer/seal.ts";
 import { keyDefinition } from "./pageScripts.ts";
-import {
-  BrowserRelayError,
-  type BrowserRelayHub,
-  type HeldTabEvent,
-  type RelayProfile,
-} from "./relayHub.ts";
+import type { HeldTabEvent } from "./personHolds.ts";
+import { BrowserRelayError, type BrowserRelayHub, type RelayProfile } from "./relayHub.ts";
 
 /** A view with no input for this long ends on its own; pulling frames does not count. */
 export const SIGN_IN_VIEW_IDLE_MS = 10 * 60_000;
@@ -171,8 +167,16 @@ interface View {
   lastFrame: { readonly sealed: string; readonly at: number; readonly location: Location } | null;
   capturing: Promise<{ sealed: string }> | null;
   dialog: string | null;
-  passkey: { kind: "get" | "create"; rpId: string; frame: string; tabId: number } | null;
-  /** Main-frame navigations seen per tab, so a slow passkey lookup never lands on a later page. */
+  passkey: {
+    kind: "get" | "create";
+    rpId: string;
+    frame: string;
+    url: string;
+    tabId: number;
+  } | null;
+  /** The main frame's id per tab, once a navigation named it. */
+  readonly mainFrames: Map<number, string>;
+  /** Times the page of a tab moved on, or may have unseen, so a slow passkey lookup never lands on a later page. */
   readonly navigations: Map<number, number>;
   lastSeq: number;
   /** Frames sent to the viewer, with the origin each showed; input must name one of them. */
@@ -439,6 +443,7 @@ export class SignInViews {
       capturing: null,
       dialog: null,
       passkey: null,
+      mainFrames: new Map(),
       navigations: new Map(),
       lastSeq: 0,
       token: NodeCrypto.randomBytes(24).toString("base64url"),
@@ -579,7 +584,8 @@ export class SignInViews {
       if (after.frame !== before.frame || after.url !== before.url) continue;
       const dialog = view.dialog;
       view.dialog = null;
-      const passkey = view.passkey?.frame === after.frame ? view.passkey : null;
+      const passkey =
+        view.passkey?.frame === after.frame && view.passkey.url === after.url ? view.passkey : null;
       const frame: SignInFrame = {
         frame: after.frame,
         data: shot.data,
@@ -756,14 +762,18 @@ export class SignInViews {
     await Promise.allSettled(view.busy);
     this.endedViews.set(view.id, closeTabs);
     if (this.endedViews.size > 200) this.endedViews.delete(this.endedViews.keys().next().value!);
+    // Kept first: a service that stops before the tab is let go must not close it later.
+    if (!closeTabs) this.hub.markDone(view.id);
     const left: Orphan = { id: view.id, personKey: view.personKey, closeTabs };
-    if (!(await this.teardown(left))) this.keepOrphan(left);
+    if (!(await this.teardown(left).catch(() => false))) this.keepOrphan(left);
     this.onEnd?.(view.id, end);
   }
 
   private async teardown({ id, personKey, closeTabs }: Orphan): Promise<boolean> {
     const profile = this.hub.profileByPersonKey(personKey);
     if (!profile) return false;
+    // A popup nobody reported is only known by its opener, so it is found before that closes.
+    const open = await this.hub.adoptPopups(profile);
     // Every tab held for this view, popups found by their opener included, and no other:
     // a tab whose hold is gone was closed.
     const tabs = this.hub.tabsHeldFor(profile, id);
@@ -771,14 +781,7 @@ export class SignInViews {
       tabs.map(async (tabId) => {
         if (profile.personUnsure.has(tabId)) {
           // Another tab may have this id now: leave it alone, and let go once it is closed.
-          await this.hub.call(profile.id, "chrome.tabs.get", [tabId], 5_000, id).then(
-            () => {
-              throw new Error("still open");
-            },
-            (error) => {
-              if (!tabGone(error)) throw error;
-            },
-          );
+          if (open.has(tabId)) throw new Error("still open");
           return;
         }
         if (closeTabs) {
@@ -820,10 +823,10 @@ export class SignInViews {
 
   private heldEvent(profile: RelayProfile, viewId: string, event: HeldTabEvent) {
     if (event.kind === "reconnected") {
-      // The last service ended without closing this tab. Nobody can press Done for it any
-      // more, so it closes, as it would have at a normal shutdown.
+      // The last service ended with this tab held. After Done it is let go of. Otherwise
+      // nobody can press Done any more, so it closes, as at a normal shutdown.
       if (event.restored && !this.orphans.has(viewId))
-        this.keepOrphan({ id: viewId, personKey: profile.personKey, closeTabs: true });
+        this.keepOrphan({ id: viewId, personKey: profile.personKey, closeTabs: !event.done });
       if (this.orphans.has(viewId)) {
         void this.finishOrphan(viewId);
         return;
@@ -855,10 +858,12 @@ export class SignInViews {
         return;
       case "detached":
         view.attached.delete(event.tabId);
+        this.movedOn(view, event.tabId);
         view.lastFrame = null;
         return;
       case "reconnected":
         view.attached.delete(event.tabId);
+        this.movedOn(view, event.tabId);
         view.lastFrame = null;
         // Chrome started anew: the id may name any tab, so the person is shown nothing more.
         if (!event.sure) void this.end(view, "tab_closed", true);
@@ -897,20 +902,35 @@ export class SignInViews {
 
   /** A new document, also on reload and Back, which keep or reuse a history entry. */
   private navigated(view: View, event: Extract<HeldTabEvent, { kind: "cdp" }>) {
-    const { frame } = (event.params ?? {}) as { frame?: { parentId?: unknown } };
+    const { frame } = (event.params ?? {}) as { frame?: { id?: unknown; parentId?: unknown } };
     if (frame?.parentId !== undefined) return;
-    view.navigations.set(event.tabId, (view.navigations.get(event.tabId) ?? 0) + 1);
-    this.clearPasskey(view, event.tabId);
+    if (typeof frame?.id === "string") view.mainFrames.set(event.tabId, frame.id);
+    this.movedOn(view, event.tabId);
   }
 
-  /** Same document, maybe another history entry; the notice belongs to the entry it came from. */
+  /** The page changed, or may have while nothing was reported: no notice, not one on its way either. */
+  private movedOn(view: View, tabId: number) {
+    view.navigations.set(tabId, (view.navigations.get(tabId) ?? 0) + 1);
+    this.clearPasskey(view, tabId);
+  }
+
+  /** Same document at another address or history entry; the notice belongs to where it was asked. */
   private movedWithin(view: View, event: Extract<HeldTabEvent, { kind: "cdp" }>) {
+    const { frameId, url } = (event.params ?? {}) as { frameId?: unknown; url?: unknown };
+    const main = view.mainFrames.get(event.tabId);
+    if (main !== undefined && frameId !== main) return;
     const asked = view.passkey;
-    if (asked?.tabId !== event.tabId) return;
+    // Nothing shown yet, or another address: that is a move. The same address may only be a
+    // state change, or a new entry, which Chrome's history tells apart.
+    if (asked?.tabId !== event.tabId || (typeof url === "string" && url !== asked.url))
+      return this.movedOn(view, event.tabId);
     void this.location(view, event.tabId)
       .then((location) => {
-        if (view.passkey === asked && location.frame !== asked.frame)
-          this.clearPasskey(view, event.tabId);
+        if (
+          view.passkey === asked &&
+          (location.frame !== asked.frame || location.url !== asked.url)
+        )
+          this.movedOn(view, event.tabId);
       })
       .catch(() => {});
   }
@@ -958,7 +978,7 @@ export class SignInViews {
         try {
           rpId = new URL(location.url).host;
         } catch {}
-        view.passkey = { kind, rpId, frame: location.frame, tabId };
+        view.passkey = { kind, rpId, frame: location.frame, url: location.url, tabId };
         view.lastFrame = null;
       })
       .catch(() => {});

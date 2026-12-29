@@ -41,11 +41,10 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { RpcInstrumentation } from "../observability/RpcInstrumentation.ts";
 import { EXTENSION_VERSION } from "./extensionVersion.generated.ts";
 import { chromeInstalled } from "../browserBridge/chromeBridgeFacts.ts";
+import { filePersonHoldStore } from "./personHolds.ts";
 import {
   BrowserRelayError,
   BrowserRelayHub,
-  type PersonHoldRecord,
-  type PersonHoldStore,
   type RelayLifecycleEvent,
   type RelaySocket,
 } from "./relayHub.ts";
@@ -260,51 +259,6 @@ function filePeerStore(dir: string, onEvicted: (record: PeerRecord) => void) {
     remove: (id: string) => {
       load().delete(id);
       save();
-    },
-  };
-}
-
-export const PERSON_HOLDS_FILE = "person-holds.json";
-
-/**
- * Tabs held for a person's sign-in (1488), kept so that they stay held after a
- * crash. Tab and view ids only: no address, frame, key or text.
- */
-export function filePersonHoldStore(dir: string): PersonHoldStore {
-  const file = NodePath.join(dir, PERSON_HOLDS_FILE);
-  return {
-    load: () => {
-      try {
-        const saved: unknown = JSON.parse(NodeFS.readFileSync(file, "utf8"))?.holds;
-        return (Array.isArray(saved) ? saved : []).flatMap((entry): PersonHoldRecord[] => {
-          const { install, session, tabId, viewId, unsure } = (entry ?? {}) as Record<
-            string,
-            unknown
-          >;
-          return typeof install === "string" &&
-            Number.isInteger(tabId) &&
-            typeof viewId === "string"
-            ? [
-                {
-                  install,
-                  session: typeof session === "string" ? session : null,
-                  tabId: tabId as number,
-                  viewId,
-                  ...(unsure === true ? { unsure: true as const } : {}),
-                },
-              ]
-            : [];
-        });
-      } catch {
-        // No sign-in was open.
-        return [];
-      }
-    },
-    save: (holds) => {
-      NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      // Whole or not at all: half a file would lose every hold.
-      NodeFS.writeFileSync(`${file}.tmp`, JSON.stringify({ holds }), { mode: 0o600 });
-      NodeFS.renameSync(`${file}.tmp`, file);
     },
   };
 }

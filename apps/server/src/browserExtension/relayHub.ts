@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalTimers:off -- plain TypeScript with no Effect services; see the header.
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- plain TypeScript with no Effect services; see the header.
 /**
  * The Persi side of the Persi browser extension: every paired
  * Chrome profile keeps one WebSocket open to this hub, proves itself with the
@@ -11,8 +11,12 @@
  * Plain TypeScript with no Effect services, so tests can drive it with a fake
  * extension and the route, the RPCs and the MCP tools share one instance.
  */
+import * as NodeCrypto from "node:crypto";
+
 import type { BrowserExtensionAction, BrowserExtensionProfile } from "@specweave-studio/contracts";
 
+import type { HeldTabEvent, PersonHoldStore, SavedPersonHolds } from "./personHolds.ts";
+import { browserFromUserAgent, parseHello } from "./relayHello.ts";
 import type { UploadPathCheck } from "./uploadPaths.ts";
 
 export const RELAY_PROTOCOL_VERSION = 1;
@@ -22,8 +26,6 @@ export const CLOSE_REPLACED = 4409;
 export const CLOSE_BAD_HELLO = 4400;
 /** This extension id may not connect (a hand-loaded copy while the developer switch is off). */
 export const CLOSE_NOT_ALLOWED = 4403;
-/** The name a profile gets when its extension sent none. "Chrome" was the old default. */
-export const UNNAMED_PROFILE = "Unnamed profile";
 
 /** The close reason the extension sends when the user clicks Unpair in its popup. */
 export const CLOSE_REASON_UNPAIRED = "unpaired";
@@ -36,7 +38,6 @@ const MAX_AUDIT = 50;
 const MAX_THREAD_NAMES = 200;
 const MAX_SAVED_TAB_STATES = 32;
 const SAVED_TAB_STATE_TTL_MS = 60 * 60 * 1000;
-const MAX_HELLO_AGENT_TABS = 200;
 
 export type BrowserRelayErrorCode =
   | "not_connected"
@@ -68,22 +69,6 @@ export class BrowserRelayError extends Error {
 export interface RelaySocket {
   send(text: string): void;
   close(code: number, reason: string): void;
-}
-
-export interface RelayHello {
-  readonly jarvisGuide: boolean;
-  readonly protocol: number;
-  readonly token: string;
-  readonly label: string;
-  readonly extensionVersion: string;
-  readonly extensionId: string;
-  /** One id per Chrome profile install (1.0.3+); empty from older versions. */
-  readonly instanceId: string;
-  /** Random nonce from chrome.storage.session (1.0.8+); changes when Chrome restarts. */
-  readonly sessionId: string;
-  /** Agent tab ids the extension still holds in its Persi group (1.0.8+). */
-  readonly agentTabs: ReadonlyArray<number> | null;
-  readonly userAgent: string;
 }
 
 interface PendingCall {
@@ -255,50 +240,6 @@ export type RelayLifecycleEvent =
       readonly durationMs: number;
     };
 
-/** A CDP event or tab change in a tab held for a person, for its sign-in view only. */
-/**
- * One person hold as it is kept on disk, so a crash cannot turn a sign-in tab
- * into an ordinary one. It names the tab and nothing about its page.
- */
-export interface PersonHoldRecord {
-  /** The Chrome profile install, `RelayProfile.personKey`. */
-  readonly install: string;
-  /** The Chrome session the tab id belongs to; null when the extension sent none. */
-  readonly session: string | null;
-  readonly tabId: number;
-  readonly viewId: string;
-  /** Kept from threads, but no longer proven to be the sign-in tab. */
-  readonly unsure?: true;
-}
-
-export interface PersonHoldStore {
-  readonly load: () => ReadonlyArray<PersonHoldRecord>;
-  /** Throws when the holds could not be kept. */
-  readonly save: (records: ReadonlyArray<PersonHoldRecord>) => void;
-}
-
-export type HeldTabEvent =
-  | {
-      readonly kind: "cdp";
-      readonly tabId: number;
-      readonly method: string;
-      readonly params: unknown;
-    }
-  | { readonly kind: "popup"; readonly tabId: number; readonly openerTabId: number }
-  | { readonly kind: "removed"; readonly tabId: number }
-  | { readonly kind: "detached"; readonly tabId: number }
-  /**
-   * The profile's extension connected again; its debugger sessions are gone.
-   * `restored`: the hold came from disk, so its view died with the last service.
-   * `sure`: false when the id may name another tab now (Chrome started anew).
-   */
-  | {
-      readonly kind: "reconnected";
-      readonly tabId: number;
-      readonly restored: boolean;
-      readonly sure: boolean;
-    };
-
 export type HeldTabListener = (profile: RelayProfile, viewId: string, event: HeldTabEvent) => void;
 
 interface Connection {
@@ -308,6 +249,12 @@ interface Connection {
   profile: RelayProfile | null;
   helloTimer: ReturnType<typeof setTimeout> | null;
   closed: boolean;
+  /**
+   * Tabs of a sign-in may have gone unreported: threads wait until they were looked for, and
+   * open tabs with an id above this are set aside. Null once that is done.
+   */
+  unswept: number | null;
+  sweeping: Promise<void> | null;
   /** The extension id from the socket's `Origin`, which Chrome sets; preferred over the hello's. */
   readonly originExtensionId: string | null;
 }
@@ -347,55 +294,17 @@ export interface BrowserRelayHubOptions {
   readonly personHoldStore?: PersonHoldStore;
 }
 
-/** "Chrome 141" from a user agent; Edge and Brave report their own names. */
-export function browserFromUserAgent(userAgent: string): string {
-  const edge = /Edg\/(\d+)/.exec(userAgent);
-  if (edge) return `Edge ${edge[1]}`;
-  const chrome = /(?:HeadlessChrome|Chrome)\/(\d+)/.exec(userAgent);
-  if (chrome) return `Chrome ${chrome[1]}`;
-  return "Chromium";
-}
-
-/** Parse and bound the extension's first frame; null when it is not a hello. */
-export function parseHello(text: string): RelayHello | null {
-  let message: unknown;
-  try {
-    message = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (typeof message !== "object" || message === null) return null;
-  const { method, params } = message as { method?: unknown; params?: unknown };
-  if (method !== "hello" || typeof params !== "object" || params === null) return null;
-  const p = params as Record<string, unknown>;
-  const str = (value: unknown, max: number) =>
-    typeof value === "string" ? value.trim().slice(0, max) : "";
-  const agentTabs = Array.isArray(p.agentTabs)
-    ? p.agentTabs
-        .filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0)
-        .slice(0, MAX_HELLO_AGENT_TABS)
-    : null;
-  return {
-    protocol: typeof p.protocol === "number" ? p.protocol : 0,
-    token: typeof p.token === "string" ? p.token : "",
-    // Extensions from 1.0.7 never pair without a name; this only covers a missing one.
-    label: str(p.label, 60) || UNNAMED_PROFILE,
-    extensionVersion: str(p.extensionVersion, 20) || "unknown",
-    jarvisGuide: p.jarvisGuide === true,
-    extensionId: str(p.extensionId, 64),
-    instanceId: str(p.instanceId, 64),
-    sessionId: str(p.sessionId, 64),
-    agentTabs,
-    userAgent: str(p.userAgent, 400),
-  };
-}
-
 interface SavedProfileTabState {
   readonly sessionId: string;
   readonly agentTabs: Set<number>;
   readonly lastTabByThread: Map<string, number>;
   readonly tabOwners: Map<number, TabOwner>;
   updatedAt: number;
+}
+
+interface ListedTab {
+  readonly id?: number;
+  readonly openerTabId?: number;
 }
 
 /** The value under `key`, made and kept when there is none. */
@@ -424,6 +333,10 @@ export class BrowserRelayHub {
   private readonly personSessions = new Map<string, string>();
   /** Held tabs per install that are no longer proven; see `RelayProfile.personUnsure`. */
   private readonly personUnsure = new Map<string, Set<number>>();
+  /** Installs whose open tabs were set aside since saved holds could not be read; null when they could. */
+  private personLost: Set<string> | null = null;
+  /** Views the person ended with Done whose tabs are not let go of yet. */
+  private readonly personDone = new Set<string>();
   /** Installs whose holds came from disk and that have not connected since. */
   private readonly personRestored = new Set<string>();
   /** Old install keys whose holds moved to the install's instanceId. */
@@ -438,9 +351,17 @@ export class BrowserRelayHub {
   constructor(options: BrowserRelayHubOptions) {
     this.options = options;
     this.now = options.now ?? Date.now;
-    for (const record of options.personHoldStore?.load() ?? []) {
+    let saved: SavedPersonHolds;
+    try {
+      saved = options.personHoldStore?.load() ?? { holds: [] };
+    } catch {
+      saved = { holds: [], lost: [] };
+    }
+    if (saved.lost) this.personLost = new Set(saved.lost);
+    for (const record of saved.holds) {
       const { install, session, tabId, viewId } = record;
       mapEntry(this.personHolds, install, () => new Map<number, string>()).set(tabId, viewId);
+      if (record.done) this.personDone.add(viewId);
       if (record.unsure) mapEntry(this.personUnsure, install, () => new Set<number>()).add(tabId);
       if (session !== null) this.personSessions.set(install, session);
       this.personRestored.add(install);
@@ -452,17 +373,19 @@ export class BrowserRelayHub {
     const store = this.options.personHoldStore;
     if (!store) return true;
     try {
-      store.save(
-        [...this.personHolds].flatMap(([install, tabs]) =>
+      store.save({
+        holds: [...this.personHolds].flatMap(([install, tabs]) =>
           [...tabs].map(([tabId, viewId]) => ({
             install,
             session: this.personSessions.get(install) ?? null,
             tabId,
             viewId,
             ...(this.personUnsure.get(install)?.has(tabId) ? { unsure: true as const } : {}),
+            ...(this.personDone.has(viewId) ? { done: true as const } : {}),
           })),
         ),
-      );
+        ...(this.personLost ? { lost: [...this.personLost] } : {}),
+      });
       return true;
     } catch {
       return false;
@@ -471,6 +394,7 @@ export class BrowserRelayHub {
 
   /** An install goes by another key now: its holds and what is known about them go along. */
   private movePersonState(from: string, to: string) {
+    if (this.personLost?.has(from)) this.personLost.add(to);
     const holds = this.personHolds.get(from);
     if (!holds || this.personHolds.has(to)) return false;
     this.personHolds.delete(from);
@@ -499,6 +423,8 @@ export class BrowserRelayHub {
       profile: null,
       helloTimer: null,
       closed: false,
+      unswept: null,
+      sweeping: null,
       originExtensionId: options.extensionId || null,
     };
     connection.helloTimer = setTimeout(
@@ -634,18 +560,16 @@ export class BrowserRelayHub {
       }
       const personTabs = mapEntry(this.personHolds, personKey, () => new Map<number, string>());
       const personUnsure = mapEntry(this.personUnsure, personKey, () => new Set<number>());
-      // Tab ids belong to one Chrome session. In another one (or, after a restart of this
-      // service, in one that cannot be compared) an id may name any tab, so the hold stays
-      // and nothing acts in the tab.
+      // Tab ids belong to one Chrome session. In another one, or in one that cannot be
+      // compared, an id may name any tab, so the hold stays and nothing acts in the tab.
       const heldIn = this.personSessions.get(personKey) ?? null;
       const chromeSession = hello.sessionId || null;
       const restored = this.personRestored.delete(personKey);
-      if (
-        (heldIn !== null && chromeSession !== null && heldIn !== chromeSession) ||
-        (restored && (heldIn === null || chromeSession === null))
-      )
-        for (const tabId of personTabs.keys()) personUnsure.add(tabId);
+      const proven = [...personTabs.keys()].filter((tabId) => !personUnsure.has(tabId));
+      const same = chromeSession !== null && heldIn === chromeSession;
+      if (!same) for (const tabId of proven) personUnsure.add(tabId);
       if (chromeSession !== null) this.personSessions.set(personKey, chromeSession);
+      else this.personSessions.delete(personKey);
       if (personTabs.size > 0) this.saveHolds();
       // Restore agent tab state only within the same Chrome session (matching sessionId)
       // and only for the intersection of tabs both the server and extension still track.
@@ -709,7 +633,17 @@ export class BrowserRelayHub {
           tabId,
           restored,
           sure: !personUnsure.has(tabId),
+          done: this.personDone.has(viewId),
         });
+      // Before any thread acts here, popups opened while nothing was reported are found. One whose
+      // opener has closed names none, so tabs newer than the sign-in tab are set aside (Chrome
+      // counts tab ids up within a session). In another session the sign-in tab may be back
+      // under a new id, and after lost holds it may be any tab: then every open tab is.
+      const lost = this.personLost !== null && !this.personLost.has(personKey);
+      if (lost || (proven.length > 0 && !same)) connection.unswept = Number.NEGATIVE_INFINITY;
+      else if (proven.length > 0) connection.unswept = Math.min(...proven);
+      else if (personTabs.size > 0) connection.unswept = Number.POSITIVE_INFINITY;
+      if (connection.unswept !== null) void this.sweep(connection, reconnected).catch(() => {});
       this.options.onLifecycleEvent?.({
         kind: prevConnects > 0 ? "reconnected" : "connected",
         profileId: reconnected.id,
@@ -1085,18 +1019,33 @@ export class BrowserRelayHub {
     } catch (error) {
       return Promise.reject(error);
     }
+    const { profile } = connection;
+    if (person === undefined && connection.unswept !== null && profile)
+      return this.sweep(connection, profile).then(() =>
+        this.call(profileId, method, params, timeoutMs),
+      );
     const tabIds = callTabIds(method, params);
     if (tabIds === null)
       return Promise.reject(
         new BrowserRelayError("invalid_request", `${method} must name the tab it acts in.`),
       );
     for (const tabId of tabIds) {
-      const holder = connection.profile?.personTabs.get(tabId);
+      const holder = profile?.personTabs.get(tabId);
       if (holder !== undefined && holder !== person) return Promise.reject(unavailableTab(tabId));
-      // Not proven to be the sign-in tab any more: its view may only ask whether it is closed.
-      if (connection.profile?.personUnsure.has(tabId) && method !== "chrome.tabs.get")
-        return Promise.reject(unavailableTab(tabId));
+      // Not proven to be the sign-in tab any more: not even its view acts in it.
+      if (profile?.personUnsure.has(tabId)) return Promise.reject(unavailableTab(tabId));
     }
+    return this.dispatch(connection, method, params, timeoutMs, tabIds, person);
+  }
+
+  private dispatch(
+    connection: Connection,
+    method: string,
+    params: ReadonlyArray<unknown>,
+    timeoutMs: number,
+    tabIds: ReadonlyArray<number>,
+    person?: string,
+  ): Promise<unknown> {
     const id = connection.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -1172,18 +1121,93 @@ export class BrowserRelayHub {
     openerTabId?: number,
   ): boolean {
     const known = profile.personTabs.get(tabId) === viewId;
-    profile.personTabs.set(tabId, viewId);
     const unsure = openerTabId !== undefined && profile.personUnsure.has(openerTabId);
     if (unsure) profile.personUnsure.add(tabId);
+    // A tab Chrome just made: whatever this id named before is gone.
+    else if (openerTabId === undefined) profile.personUnsure.delete(tabId);
+    this.takeFromThreads(profile, tabId, viewId);
     const kept = known || this.saveHolds();
-    profile.tabOwners.delete(tabId);
-    profile.agentTabs.delete(tabId);
-    for (const [thread, tab] of profile.lastTabByThread)
-      if (tab === tabId) profile.lastTabByThread.delete(thread);
     // A popup found by its opener, wherever it was found, joins its view (shown, then let go).
     if (!known && !unsure && openerTabId !== undefined)
       this.emitHeld(profile, viewId, { kind: "popup", tabId, openerTabId });
     return kept;
+  }
+
+  private takeFromThreads(profile: RelayProfile, tabId: number, viewId: string) {
+    profile.personTabs.set(tabId, viewId);
+    profile.tabOwners.delete(tabId);
+    profile.agentTabs.delete(tabId);
+    for (const [thread, tab] of profile.lastTabByThread)
+      if (tab === tabId) profile.lastTabByThread.delete(thread);
+  }
+
+  /** Holds every tab in `tabs` that a held tab opened, however long the chain and in any order. */
+  holdPopups(profile: RelayProfile, tabs: ReadonlyArray<ListedTab>) {
+    for (let found = profile.personTabs.size > 0; found;) {
+      found = false;
+      for (const { id, openerTabId } of tabs) {
+        if (id === undefined || openerTabId === undefined || profile.personTabs.has(id)) continue;
+        const holder = profile.personTabs.get(openerTabId);
+        if (holder === undefined) continue;
+        this.holdForPerson(profile, id, holder, openerTabId);
+        found = true;
+      }
+    }
+  }
+
+  /** Asks Chrome for popups of held tabs that were never reported, and holds them. Gives every open tab. */
+  async adoptPopups(profile: RelayProfile): Promise<ReadonlySet<number>> {
+    const connection = this.connectionFor(profile.id);
+    const tabs = await this.dispatch(connection, "chrome.tabs.query", [{}], 5_000, []);
+    if (!Array.isArray(tabs)) throw new BrowserRelayError("page_error", "Chrome listed no tabs.");
+    this.holdPopups(profile, tabs as ListedTab[]);
+    return new Set((tabs as ListedTab[]).flatMap(({ id }) => (id === undefined ? [] : [id])));
+  }
+
+  /** Runs once per connection before a thread's first call; a failed one runs again at the next. */
+  private sweep(connection: Connection, profile: RelayProfile): Promise<void> {
+    connection.sweeping ??= this.adoptPopups(profile)
+      .then((open) => {
+        const since = connection.unswept ?? Number.POSITIVE_INFINITY;
+        this.personLost?.add(profile.personKey);
+        this.setAside(
+          profile,
+          [...open].filter((tabId) => tabId > since && !profile.agentTabs.has(tabId)),
+        );
+        connection.unswept = null;
+      })
+      .finally(() => {
+        connection.sweeping = null;
+      });
+    return connection.sweeping;
+  }
+
+  /**
+   * One of these may belong to a sign-in, and nothing says which. Threads lose them all until
+   * they close, nothing acts in them, and threads go on in tabs opened from now on.
+   */
+  private setAside(profile: RelayProfile, open: ReadonlyArray<number>) {
+    const tabs = open.filter((tabId) => !profile.personTabs.has(tabId));
+    const viewId = `aside-${NodeCrypto.randomUUID()}`;
+    for (const tabId of tabs) {
+      profile.personUnsure.add(tabId);
+      this.takeFromThreads(profile, tabId, viewId);
+    }
+    this.saveHolds();
+    if (tabs.length > 0)
+      this.emitHeld(profile, viewId, {
+        kind: "reconnected",
+        tabId: tabs[0]!,
+        restored: true,
+        sure: false,
+        done: false,
+      });
+  }
+
+  /** The person pressed Done: even after a crash the view's tabs are let go of, not closed. */
+  markDone(viewId: string) {
+    this.personDone.add(viewId);
+    this.saveHolds();
   }
 
   /** The tabs held for one view. */
@@ -1193,7 +1217,11 @@ export class BrowserRelayHub {
 
   releasePersonTab(profile: RelayProfile, tabId: number) {
     profile.personUnsure.delete(tabId);
-    if (profile.personTabs.delete(tabId)) this.saveHolds();
+    const viewId = profile.personTabs.get(tabId);
+    if (viewId === undefined) return;
+    profile.personTabs.delete(tabId);
+    if (this.tabsHeldFor(profile, viewId).length === 0) this.personDone.delete(viewId);
+    this.saveHolds();
   }
 
   /** A sign-in tab is about to be created: no new claims until `end` is called. */

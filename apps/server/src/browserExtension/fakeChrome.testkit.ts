@@ -72,13 +72,15 @@ export function connectFake(
   sessionId?: string,
   /** Tabs already open when it connects, besides the mail tab. */
   open: ReadonlyArray<FakeTab> = [],
+  /** Calls that fail once, from the first one on; see `failNext`. */
+  failing: ReadonlyArray<[string, string]> = [],
 ): FakeChrome {
   const calls: FakeChrome["calls"] = [];
   const closed: FakeChrome["closed"] = [];
   const notifications: FakeChrome["notifications"] = [];
-  const failNext: FakeChrome["failNext"] = new Map();
+  const failNext: FakeChrome["failNext"] = new Map(failing);
   const before: FakeChrome["before"] = new Map();
-  let nextTab = 100;
+  let nextTab = Math.max(99, ...open.map((tab) => tab.id)) + 1;
   let welcomed = false;
   const tabs = new Map<number, FakeTab>([
     [1, { id: 1, url: "https://mail.example.com/", title: "Mail", active: true }],

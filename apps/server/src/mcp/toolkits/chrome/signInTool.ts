@@ -70,15 +70,13 @@ const showCard = (
       hostLabel: machine,
     };
     const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-    const card = yield* service
-      .requestAccess(scope, {
-        accessTitle: `Sign-in needed on ${machine}: ${host}`,
-        reason: input.reason,
-        subjects: [subject],
-        timeoutMs: SIGN_IN_REQUEST_START_MS,
-        clientRequestId: `sign-in:${input.clientRequestId}`,
-      })
-      .pipe(Effect.onError(() => Effect.sync(() => signIn.cardFailed(asked.requestId))));
+    const card = yield* service.requestAccess(scope, {
+      accessTitle: `Sign-in needed on ${machine}: ${host}`,
+      reason: input.reason,
+      subjects: [subject],
+      timeoutMs: SIGN_IN_REQUEST_START_MS,
+      clientRequestId: `sign-in:${input.clientRequestId}`,
+    });
     if (card.status === "allowed") signIn.allow(asked.requestId);
     else signIn.decline(asked.requestId, card.status === "denied" ? "declined" : "expired");
   });
@@ -109,7 +107,12 @@ export const signInNeeded = (
     // The card outlives this call: an agent hears "signing_in" after four minutes and calls
     // again, and the person may answer in between. It closes with the request or the turn.
     const card = extension.signIn.claimCard(asked.requestId)
-      ? yield* Effect.forkDetach(showCard(scope, input, asked), { startImmediately: true })
+      ? yield* Effect.forkDetach(
+          showCard(scope, input, asked).pipe(
+            Effect.onError(() => Effect.sync(() => extension.signIn.cardFailed(asked.requestId))),
+          ),
+          { startImmediately: true },
+        )
       : null;
     const ended = yield* Effect.promise((signal) =>
       extension.signIn
@@ -121,5 +124,12 @@ export const signInNeeded = (
         ? (wait) => wait
         : Effect.raceFirst(Fiber.join(card).pipe(Effect.andThen(Effect.never))),
     );
+    if (ended === "card_failed") {
+      // The call that showed the card says what went wrong; one that waited on it says what to do.
+      if (card !== null) yield* Fiber.join(card);
+      return yield* refused(
+        "The sign-in card could not be shown. Call chrome_sign_in_needed again with the same clientRequestId.",
+      );
+    }
     return answer(ended ?? "signing_in");
   });

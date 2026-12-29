@@ -161,6 +161,21 @@ describe("chrome_sign_in_needed (1488)", () => {
     }),
   );
 
+  it.effect("a call waiting on a card that could not be shown hears so at once", () =>
+    Effect.gen(function* () {
+      const fail = yield* Deferred.make<void, { readonly message: string }>();
+      const { cards, call } = harness(() => "denied", true, Deferred.await(fail));
+      const first = yield* Effect.forkChild(Effect.flip(call()));
+      while (cards.length === 0) yield* Effect.yieldNow;
+      const second = yield* Effect.forkChild(Effect.flip(call()));
+      yield* Effect.yieldNow;
+      yield* Deferred.fail(fail, { message: "no live turn" });
+      expect(yield* Fiber.join(first)).toMatchObject({ message: "no live turn" });
+      expect((yield* Fiber.join(second)).message).toMatch(/could not be shown/);
+      expect(cards).toHaveLength(1);
+    }),
+  );
+
   it.effect("needs Chrome paired on this machine", () =>
     Effect.gen(function* () {
       const { call } = harness(() => "allowed", false);

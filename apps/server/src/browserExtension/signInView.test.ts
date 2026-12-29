@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { newReceivingKey, seal, unseal } from "../fleet/fileTransfer/seal.ts";
 import { ChromeTools } from "./chromeTools.ts";
-import { connectFake, setup } from "./fakeChrome.testkit.ts";
+import { connectFake, type FakeTab, setup } from "./fakeChrome.testkit.ts";
 import { callTabIds } from "./relayHub.ts";
 import {
   checkSignInUrl,
@@ -31,7 +31,13 @@ const tabOf = (call: { params: unknown[] } | undefined) =>
 
 function start(options: { now?: () => number } = {}) {
   const { extension, token } = setup();
-  const fake = connectFake(extension, token);
+  /** The same Chrome session, connected again; `open` has the tabs still there. */
+  const session = "s1";
+  const connect = (
+    open: ReadonlyArray<FakeTab> = [],
+    failing: ReadonlyArray<[string, string]> = [],
+  ) => connectFake(extension, token, "Personal", undefined, undefined, session, open, failing);
+  const fake = connect();
   const ends: Array<[string, string]> = [];
   const views = new SignInViews(extension.hub, {
     onEnd: (viewId, end) => ends.push([viewId, end]),
@@ -40,7 +46,7 @@ function start(options: { now?: () => number } = {}) {
   const tools = new ChromeTools(extension.hub);
   const viewer = newReceivingKey();
   const profile = () => extension.hub.profiles()[0]!;
-  return { extension, token, fake, views, tools, ends, viewer, profile };
+  return { extension, connect, fake, views, tools, ends, viewer, profile };
 }
 
 /** The tab the newest sign-in view (or chrome_open) created. */
@@ -549,7 +555,7 @@ describe("sign-in view (1488)", () => {
   });
 
   it("keeps holds across a reconnect and finishes a failed teardown when the profile is back", async () => {
-    const { extension, token, fake, views, tools, viewer, profile } = start();
+    const { extension, connect, fake, views, tools, viewer, profile } = start();
     const { viewId } = await views.start({
       url: "https://app.squareup.com/login",
       viewerKey: viewer.publicKey,
@@ -558,8 +564,7 @@ describe("sign-in view (1488)", () => {
     // The extension drops out mid-cancel: the tab cannot be closed, so it stays held.
     fake.session.closed();
     await views.cancel(viewId);
-    const again = connectFake(extension, token);
-    again.tabs.set(held, { id: held, url: "https://app.squareup.com/", title: "", active: true });
+    const again = connect([tabAt(held)]);
     expect(extension.hub.heldForPerson(profile(), held)).toBe(true);
     await expect(tools.screenshot("t1", { tabId: held })).rejects.toMatchObject({
       code: "tab_in_use",
@@ -574,14 +579,16 @@ describe("sign-in view (1488)", () => {
 
   it("keeps holds when an install that had no instanceId starts sending one", async () => {
     const { extension, token } = setup();
-    const fake = connectFake(extension, token, "Personal");
+    const fake = connectFake(extension, token, "Personal", undefined, undefined, "s1");
     const views = new SignInViews(extension.hub);
     const viewer = newReceivingKey();
     await views.start({ url: "https://app.squareup.com/login", viewerKey: viewer.publicKey });
     const held = newestTab(fake);
     fake.session.closed();
-    const again = connectFake(extension, token, "Personal", undefined, "install-1");
-    again.tabs.set(held, { id: held, url: "https://app.squareup.com/", title: "", active: true });
+    const again = connectFake(extension, token, "Personal", undefined, "install-1", "s1", [
+      tabAt(held),
+    ]);
+    expect(again.closed).toEqual([]);
     expect(extension.hub.heldForPerson(extension.hub.profiles()[0]!, held)).toBe(true);
     expect(views.open()).toHaveLength(1);
   });
@@ -640,6 +647,10 @@ const URL_1 = "https://app.squareup.com/login";
 
 const tabAt = (id: number, url = URL_1) => ({ id, url, title: "Square", active: true });
 
+/** What acted in a tab: everything but looking at which tabs there are. */
+const driven = (fake: Fake) =>
+  fake.calls.filter(({ method }) => !["chrome.tabs.query", "chrome.tabs.get"].includes(method));
+
 /** Sends one CDP event of a tab, as the extension forwards it. */
 const cdpEvent = (fake: Fake, tabId: number, method: string, params: object) =>
   fake.session.receive(
@@ -648,7 +659,10 @@ const cdpEvent = (fake: Fake, tabId: number, method: string, params: object) =>
 
 describe("a sign-in tab the service lost sight of (1488 AC-02, AC-06)", () => {
   /** A view open in Chrome session `s1`, whose service then dies without a goodbye. */
-  async function crashed(session: string | undefined = "s1") {
+  async function crashed(
+    session: string | undefined = "s1",
+    before: (first: ReturnType<typeof setup>, fake: Fake, viewId: string) => unknown = () => {},
+  ) {
     const first = setup();
     const fake = connectFake(
       first.extension,
@@ -659,13 +673,23 @@ describe("a sign-in tab the service lost sight of (1488 AC-02, AC-06)", () => {
       session,
     );
     const viewer = newReceivingKey();
-    await first.extension.signIn.views.start({ url: URL_1, viewerKey: viewer.publicKey });
+    const { viewId } = await first.extension.signIn.views.start({
+      url: URL_1,
+      viewerKey: viewer.publicKey,
+    });
     const held = newestTab(fake);
+    await before(first, fake, viewId);
     const file = NodePath.join(first.stateDir, "browser-extension", "person-holds.json");
     return { ...first, held, file };
   }
   /** The next service on the same folder, and the same Chrome with the tab still open. */
-  function restarted(stateDir: string, held: number, session?: string) {
+  function restarted(
+    stateDir: string,
+    held: number,
+    session?: string,
+    open: ReadonlyArray<FakeTab> = [tabAt(held)],
+    install = "install-1",
+  ) {
     const next = setup(stateDir);
     const tools = new ChromeTools(next.extension.hub);
     const fake = connectFake(
@@ -673,9 +697,9 @@ describe("a sign-in tab the service lost sight of (1488 AC-02, AC-06)", () => {
       next.token,
       "Personal",
       undefined,
-      "install-1",
+      install,
       session,
-      [tabAt(held)],
+      open,
     );
     return { ...next, tools, fake };
   }
@@ -706,18 +730,13 @@ describe("a sign-in tab the service lost sight of (1488 AC-02, AC-06)", () => {
       const { stateDir, held } = await crashed(before);
       const { extension, tools, fake } = restarted(stateDir, held, after);
       const profile = extension.hub.profiles()[0]!;
-      await vi.waitFor(() =>
-        expect(fake.calls.some((c) => c.method === "chrome.tabs.get" && c.params[0] === held)).toBe(
-          true,
-        ),
-      );
       const listed = await tools.tabs("t1", undefined);
       expect(listed.tabs.map((tab) => tab.tabId)).not.toContain(held);
       await expect(tools.screenshot("t1", { tabId: held })).rejects.toMatchObject({
         code: "tab_in_use",
       });
       expect(fake.tabs.has(held)).toBe(true);
-      expect(fake.calls.map((c) => c.method)).not.toContain("chrome.tabs.remove");
+      expect(driven(fake)).toEqual([]);
       // Not even a view may drive an id that is no longer proven.
       await expect(
         extension.hub.call(
@@ -747,23 +766,21 @@ describe("a sign-in tab the service lost sight of (1488 AC-02, AC-06)", () => {
   });
 
   it("ends as tab_closed when the tab was closed while the extension was away", async () => {
-    const { extension, token, fake, views, ends, viewer } = start();
+    const { connect, fake, views, ends, viewer } = start();
     const { viewId } = await views.start({ url: URL_1, viewerKey: viewer.publicKey });
     fake.session.closed();
-    connectFake(extension, token);
+    connect();
     await vi.waitFor(() => expect(ends).toEqual([[viewId, "tab_closed"]]));
     expect(views.open()).toEqual([]);
   });
 
   it("watches the tab again after a reconnect, with no viewer pulling frames", async () => {
-    const { extension, token, fake, views, ends, viewer } = start();
+    const { connect, fake, views, ends, viewer } = start();
     const { viewId } = await views.start({ url: URL_1, viewerKey: viewer.publicKey });
     const held = newestTab(fake);
     fake.session.closed();
     // The tab is still there when the extension comes back, so it is attached again.
-    const back = connectFake(extension, token, "Personal", undefined, undefined, undefined, [
-      tabAt(held),
-    ]);
+    const back = connect([tabAt(held)]);
     await vi.waitFor(() =>
       expect(back.calls.map((c) => c.method)).toContain("chrome.debugger.attach"),
     );
@@ -772,22 +789,156 @@ describe("a sign-in tab the service lost sight of (1488 AC-02, AC-06)", () => {
     await vi.waitFor(() => expect(ends).toEqual([[viewId, "tab_closed"]]));
   });
 
-  it("shows nothing more once Chrome started anew, whatever tab has the id now", async () => {
-    const { extension, token } = setup();
-    const connect = (session: string, open: Parameters<typeof connectFake>[6] = []) =>
-      connectFake(extension, token, "Personal", undefined, "install-1", session, open);
-    const fake = connect("s1");
-    const ends: string[] = [];
-    const views = new SignInViews(extension.hub, { onEnd: (_, end) => ends.push(end) });
-    const viewer = newReceivingKey();
+  it.each([
+    ["Chrome started anew", "s1", "s2"],
+    ["an extension names no Chrome session", undefined, undefined],
+    ["the Chrome session is no longer named", "s1", undefined],
+  ] as Array<[string, string | undefined, string | undefined]>)(
+    "shows nothing more once %s, whatever tab has the id now",
+    async (_, before, after) => {
+      const { extension, token } = setup();
+      const connect = (session: string | undefined, open: Parameters<typeof connectFake>[6] = []) =>
+        connectFake(extension, token, "Personal", undefined, "install-1", session, open);
+      const fake = connect(before);
+      const ends: string[] = [];
+      const views = new SignInViews(extension.hub, { onEnd: (_, end) => ends.push(end) });
+      const viewer = newReceivingKey();
+      const { viewId } = await views.start({ url: URL_1, viewerKey: viewer.publicKey });
+      const held = newestTab(fake);
+      fake.session.closed();
+      const anew = connect(after, [tabAt(held, "https://bank.example/")]);
+      await expect(views.frame(viewId)).rejects.toThrow(/ended/);
+      await vi.waitFor(() => expect(ends).toEqual(["tab_closed"]));
+      expect(anew.tabs.has(held)).toBe(true);
+      expect(driven(anew)).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["half a file", '{"holds":[{"install":"install-1","sess'],
+    ["an empty file", ""],
+    ["no list", "{}"],
+    ["a damaged entry", '{"holds":[{"install":"install-1","tabId":"100"}]}'],
+  ])("with %s, keeps every tab that was open from threads and closes none", async (_, text) => {
+    const { stateDir, held, file } = await crashed();
+    NodeFS.writeFileSync(file, text);
+    const first = restarted(stateDir, held, "s1");
+    expect((await first.tools.tabs("t1", undefined)).tabs).toEqual([]);
+    for (const tabId of [1, held])
+      await expect(first.tools.screenshot("t1", { tabId })).rejects.toMatchObject({
+        code: "tab_in_use",
+      });
+    expect(driven(first.fake)).toEqual([]);
+    // A tab opened from now on is no sign-in tab, so threads keep working in their own.
+    const opened = await first.tools.open("t1", { url: "https://example.com/" });
+    const ids = async () => (await first.tools.tabs("t1", undefined)).tabs.map((tab) => tab.tabId);
+    expect(await ids()).toEqual([opened.tabId]);
+    // The next service still knows.
+    const second = restarted(stateDir, held, "s1");
+    expect((await second.tools.tabs("t1", undefined)).tabs.map((tab) => tab.tabId)).not.toContain(
+      held,
+    );
+  });
+
+  it("remembers a damaged file for a Chrome profile that connects after another restart", async () => {
+    const { stateDir, held, file } = await crashed();
+    NodeFS.writeFileSync(file, "");
+    const other = restarted(stateDir, held, "x1", [], "install-2");
+    expect((await other.tools.tabs("t1", undefined)).tabs).toEqual([]);
+    const back = restarted(stateDir, held, "s1");
+    expect((await back.tools.tabs("t1", undefined)).tabs).toEqual([]);
+    expect(driven(back.fake)).toEqual([]);
+    // Once for each profile: what it opens later is not set aside at the next restart.
+    const later = restarted(stateDir, held, "s1", [tabAt(held), tabAt(900)]);
+    expect((await later.tools.tabs("t1", undefined)).tabs.map((tab) => tab.tabId)).toEqual([900]);
+  });
+
+  it("lets go of the tab after Done, and does not close it, when the service died in between", async () => {
+    const { stateDir, held } = await crashed("s1", async (first, fake, viewId) => {
+      fake.session.closed();
+      await first.extension.signIn.views.done(viewId);
+    });
+    const { extension, fake, tools } = restarted(stateDir, held, "s1");
+    const profile = extension.hub.profiles()[0]!;
+    await vi.waitFor(() => expect(extension.hub.heldForPerson(profile, held)).toBe(false));
+    expect(fake.tabs.has(held)).toBe(true);
+    expect((await tools.tabs("t1", undefined)).tabs.map((tab) => tab.tabId)).toContain(held);
+  });
+
+  it("sets aside a tab that came after the sign-in tab, for its opener may have closed", async () => {
+    const { connect, fake, views, tools, viewer } = start();
+    await views.start({ url: URL_1, viewerKey: viewer.publicKey });
+    const held = newestTab(fake);
+    fake.session.closed();
+    const back = connect([tabAt(held), tabAt(held + 5, "https://accounts.example/")]);
+    expect((await tools.tabs("t1", undefined)).tabs.map((tab) => tab.tabId)).toEqual([1]);
+    await expect(tools.screenshot("t1", { tabId: held + 5 })).rejects.toMatchObject({
+      code: "tab_in_use",
+    });
+    expect(back.tabs.has(held + 5)).toBe(true);
+  });
+
+  it("sets aside every open tab once when Chrome started anew with a sign-in open", async () => {
+    const { stateDir, held } = await crashed();
+    // Chrome restored the sign-in tab under another, lower id.
+    const anew = restarted(stateDir, held, "s2", [tabAt(50)]);
+    expect((await anew.tools.tabs("t1", undefined)).tabs).toEqual([]);
+    expect(driven(anew.fake)).toEqual([]);
+    const later = restarted(stateDir, held, "s3", [tabAt(60)]);
+    expect((await later.tools.tabs("t1", undefined)).tabs.map((tab) => tab.tabId)).toEqual([60]);
+  });
+
+  // Listed before the popup that opened it, so one pass over the list does not find it.
+  const chain = (held: number) => [
+    { ...tabAt(702, "https://accounts.example/"), openerTabId: 701 },
+    { ...tabAt(701, "https://x.example/"), openerTabId: held },
+    tabAt(held),
+  ];
+
+  it("holds popups that opened while the service was down, and closes them all", async () => {
+    const { stateDir, held } = await crashed();
+    const { tools, fake } = restarted(stateDir, held, "s1", chain(held));
+    const shot = tools.screenshot("t1", { tabId: 702 });
+    const listed = tools.tabs("t1", undefined);
+    await expect(shot).rejects.toMatchObject({ code: "tab_in_use" });
+    expect((await listed).tabs.map((tab) => tab.tabId)).toEqual([1]);
+    await vi.waitFor(() => expect([...fake.tabs.keys()]).toEqual([1]));
+  });
+
+  it("holds popups that opened while the extension was away, and lets no thread act before", async () => {
+    const { connect, fake, views, tools, viewer, profile, extension } = start();
     const { viewId } = await views.start({ url: URL_1, viewerKey: viewer.publicKey });
     const held = newestTab(fake);
     fake.session.closed();
-    const anew = connect("s2", [tabAt(held, "https://bank.example/")]);
-    await expect(views.frame(viewId)).rejects.toThrow(/ended/);
-    await vi.waitFor(() => expect(ends).toEqual(["tab_closed"]));
-    expect(anew.tabs.has(held)).toBe(true);
-    expect(cdpCalls(anew, "Page.captureScreenshot")).toEqual([]);
+    const back = connect(chain(held));
+    await expect(tools.screenshot("t1", { tabId: 702 })).rejects.toMatchObject({
+      code: "tab_in_use",
+    });
+    expect(extension.hub.tabsHeldFor(profile(), viewId).toSorted()).toEqual([held, 701, 702]);
+    await views.cancel(viewId);
+    expect([...back.tabs.keys()]).toEqual([1]);
+  });
+
+  it("finds an unreported chain of popups when a thread names the last one", async () => {
+    const { fake, views, tools, viewer } = start();
+    await views.start({ url: URL_1, viewerKey: viewer.publicKey });
+    const held = newestTab(fake);
+    fake.tabs.set(702, { ...tabAt(702), openerTabId: 701 });
+    fake.tabs.set(701, { ...tabAt(701), openerTabId: held });
+    await expect(tools.screenshot("t1", { tabId: 702 })).rejects.toMatchObject({
+      code: "tab_in_use",
+    });
+    expect((await tools.tabs("t1", undefined)).tabs.map((tab) => tab.tabId)).toEqual([1]);
+  });
+
+  it("refuses threads while Chrome does not say which tabs are open, then asks again", async () => {
+    const { connect, fake, views, tools, viewer } = start();
+    await views.start({ url: URL_1, viewerKey: viewer.publicKey });
+    const held = newestTab(fake);
+    fake.session.closed();
+    connect(chain(held), [["chrome.tabs.query", "Tabs cannot be queried right now."]]);
+    await expect(tools.tabs("t1", undefined)).rejects.toThrow(/cannot be queried/);
+    expect((await tools.tabs("t1", undefined)).tabs.map((tab) => tab.tabId)).toEqual([1]);
   });
 });
 
@@ -806,6 +957,7 @@ describe("the passkey notice (1488 AC-10)", () => {
       now += 1_000;
       return openFrame((await views.frame(viewId)).sealed, viewer).passkey;
     };
+    cdpEvent(fake, main, "Page.frameNavigated", { frame: { id: "main" } });
     ask();
     await vi.waitFor(async () => expect(await notice()).toBeDefined());
     return { fake, main, ask, notice };
@@ -829,18 +981,52 @@ describe("the passkey notice (1488 AC-10)", () => {
     expect(await notice()).toBeUndefined();
   });
 
+  it("goes when the page puts another address on the same history entry", async () => {
+    const { fake, main, notice } = await asked();
+    fake.tabs.get(main)!.url = `${URL_1}/code`;
+    cdpEvent(fake, main, "Page.navigatedWithinDocument", {
+      frameId: "main",
+      url: `${URL_1}/code`,
+    });
+    expect(await notice()).toBeUndefined();
+    fake.tabs.get(main)!.url = URL_1;
+    expect(await notice()).toBeUndefined();
+  });
+
+  it("goes when the debugger let go, for nothing said what the page did meanwhile", async () => {
+    const { fake, main, notice } = await asked();
+    fake.session.receive(
+      JSON.stringify({
+        method: "chrome.debugger.onDetach",
+        params: [{ tabId: main }, "target_closed"],
+      }),
+    );
+    expect(await notice()).toBeUndefined();
+  });
+
+  it("stays when only a frame inside the page moves on, or the page keeps its address", async () => {
+    const { fake, main, notice } = await asked();
+    cdpEvent(fake, main, "Page.navigatedWithinDocument", { frameId: "ad", url: "https://ad.x/#2" });
+    cdpEvent(fake, main, "Page.navigatedWithinDocument", { frameId: "main", url: URL_1 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await notice()).toBeDefined();
+  });
+
   it("stays while only a frame inside the page navigates", async () => {
     const { fake, main, notice } = await asked();
     cdpEvent(fake, main, "Page.frameNavigated", { frame: { id: "ad", parentId: "main" } });
     expect(await notice()).toBeDefined();
   });
 
-  it("never lands on the page that came after the one that asked", async () => {
+  it.each([
+    ["Page.frameNavigated", { frame: { id: "main" } }],
+    ["Page.navigatedWithinDocument", { frameId: "main", url: `${URL_1}/code` }],
+  ])("never lands on the page that came after the one that asked (%s)", async (method, params) => {
     const { fake, main, ask, notice } = await asked();
     cdpEvent(fake, main, "Page.frameNavigated", { frame: { id: "main" } });
-    // Asked, then reloaded before Chrome told the view where the page was.
+    // Asked, then moved on before Chrome told the view where the page was.
     ask();
-    cdpEvent(fake, main, "Page.frameNavigated", { frame: { id: "main" } });
+    cdpEvent(fake, main, method, params);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(await notice()).toBeUndefined();
   });

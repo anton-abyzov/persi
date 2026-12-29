@@ -120,6 +120,26 @@ describe("sign-in requests (1488)", () => {
     }
   });
 
+  it("leaves time to open the view after an Allow in the last moment", async () => {
+    vi.useFakeTimers();
+    try {
+      const { requests, viewer } = start({ startMs: 1_000 });
+      const { requestId } = ask(requests);
+      await vi.advanceTimersByTimeAsync(999);
+      requests.allow(requestId);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect((await requests.start(requestId, viewer.publicKey)).viewId).toBeTruthy();
+      // An Allow nobody follows up still runs out.
+      const other = ask(requests, "square-2").requestId;
+      requests.allow(other);
+      const waiting = requests.waitForEnd(other, 120_000);
+      await vi.advanceTimersByTimeAsync(60_001);
+      expect(await waiting).toBe("expired");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("closes a view that finished opening after its request ended", async () => {
     const { requests, viewer, fake } = start({ allowWaitMs: 60_000 });
     const { requestId } = ask(requests);
