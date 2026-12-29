@@ -676,13 +676,55 @@ describe("pools", () => {
       }
     });
 
-    it("still prefers a connected machine when its time cannot be read", () => {
+    it("shows an offline balance with a readable time over a connected one without", () => {
       for (const account of eitherWay(
-        machine("bad", read("unknown", 1)),
-        machine("away", read(late, 3), false),
+        machine("bad", read("unknown", 3)),
+        machine("away", read(late, 1), false),
       )) {
         expect(account.limits.resetCredits?.availableCount).toBe(1);
+        expect(account.creditsCheckedAt).toBe(late);
+        // The machine out of reach cannot redeem; the connected one shares the account.
         expect(account.redeem?.environmentId).toBe("bad");
+      }
+      for (const account of eitherWay(
+        hub("bad", read("unknown", 3)),
+        hub("away", read(late, 1), false),
+      )) {
+        expect(account.limits.resetCredits?.availableCount).toBe(1);
+        expect(account.redeem?.environmentId).toBe("away");
+      }
+      // Neither time can be read, so the connected machine still wins.
+      for (const account of eitherWay(
+        machine("bad", read("unknown", 1)),
+        machine("away", read("unknown", 3), false),
+      )) {
+        expect(account.limits.resetCredits?.availableCount).toBe(1);
+      }
+    });
+
+    it("does not redeem through an offline balance-only hub while another way is connected", () => {
+      const away = hub("away", read(late, 1, { windows: [] }), false);
+      const native = machine("native", read(early, 3));
+      const windowOnly = machine("native", { checkedAt: early, windows: [window] });
+      const unread = machine("native", read("unknown", 3));
+      for (const connected of [native, windowOnly, unread]) {
+        for (const account of eitherWay(connected, away))
+          expect(account.redeem).toEqual({
+            environmentId: "native",
+            input: { instanceId: "codex" },
+          });
+      }
+      for (const account of eitherWay(hub("near", read(early, 3)), away)) {
+        expect(account.redeem?.environmentId).toBe("near");
+      }
+      const offline = machine("native", read(early, 3), false);
+      const nearBalance = hub("near", read(early, 2, { windows: [] }));
+      expect(collect(offline, away, nearBalance).redeem?.environmentId).toBe("near");
+      expect(collect(offline, nearBalance, away).redeem?.environmentId).toBe("near");
+      // With nothing else in reach, or no other hub time to trust, it is the one left.
+      expect(collect(offline, away).redeem?.environmentId).toBe("away");
+      for (const account of eitherWay(hub("near", read("unknown", 3)), away)) {
+        expect(account.redeem?.environmentId).toBe("away");
       }
     });
 
@@ -764,6 +806,58 @@ describe("pools", () => {
       expect(report(read(early, 3), read(late, 1), read("unknown", 2))).toEqual([1, "hub-0"]);
       expect(report(read(early, 3), read("unknown", 2), read("unknown", 1))).toEqual([3, "hub-0"]);
       expect(report(read(early, 3), read(late, 1, { windows: [] }))).toEqual([1, "hub-0"]);
+    });
+
+    const composer = (native: Limits, ...hosts: ReturnType<typeof hub>[]) => {
+      const selected = provider({
+        auth: { status: "authenticated", email },
+        usageLimits: native,
+      });
+      const sources = hosts.flatMap(([, host]) => host.serverConfig.usageLimitSources);
+      return (
+        collectProviderUsageLimits(selected.instanceId, [selected], sources, now)?.accounts ?? []
+      );
+    };
+
+    it("dates the composer's balances by when each was read", () => {
+      const observed = (at: string) => ({ resetCreditsObservedAt: at });
+      const count = (native: Limits, ...hosts: ReturnType<typeof hub>[]) =>
+        composer(native, ...hosts)[0]?.limits.resetCredits?.availableCount;
+      expect(count(read(late, 3, observed("unknown")), hub("hub", read(early, 1)))).toBe(1);
+      expect(count(read(early, 3), hub("hub", read(late, 1, observed("unknown"))))).toBe(3);
+      const carried = hub("carried", read(late, 2, observed("unknown")));
+      expect(count(read("unknown", 3), carried, hub("hub", read(early, 1)))).toBe(1);
+    });
+
+    it("keeps the composer's hub target when a newer balance-only hub names no credit", () => {
+      const [account] = composer(
+        read("2026-09-03T09:00:00.000Z", 3),
+        hub("named", read(early, 2)),
+        hub("unnamed", read(late, 1, { windows: [] }), true, false),
+      );
+      expect(account?.limits.resetCredits?.availableCount).toBe(1);
+      expect(account?.resetCreditInput).toEqual({
+        sourceId: "named",
+        accountId: "same.json",
+        creditId: "named-credit",
+      });
+    });
+
+    it("lists a balance-only hub once when the machine has no usable reading", () => {
+      const failed: Limits = {
+        checkedAt: early,
+        windows: [],
+        unavailable: { reason: "probeFailed" },
+      };
+      for (const native of [failed, { checkedAt: early, windows: [] }, read(early, 3, failed)]) {
+        const accounts = composer(native, hub("hub", read(late, 1, { windows: [] })));
+        expect(accounts.map(({ id }) => id)).toEqual(["codex", "hub:same.json"]);
+        const viaHub = accounts.filter(
+          ({ resetCreditInput }) => resetCreditInput && "sourceId" in resetCreditInput,
+        );
+        expect(viaHub.map(({ id }) => id)).toEqual(["hub:same.json"]);
+        expect(accounts[0]?.limits.resetCredits).toEqual(native.resetCredits);
+      }
     });
   });
 
