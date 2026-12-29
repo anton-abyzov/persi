@@ -19,6 +19,7 @@ const SHEET = JSON.stringify({
 
 let root: Root;
 let container: HTMLDivElement;
+let saves: string[];
 const find = (selector: string): HTMLElement => {
   const element = document.querySelector<HTMLElement>(selector);
   if (!element) throw new Error(`No ${selector}`);
@@ -49,25 +50,40 @@ const press = (element: Element, key: string) =>
   act(async () => {
     element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   });
+const type = (name: string) =>
+  act(async () => {
+    const field = find("[data-sheet-tab-rename]");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, name);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 const rename = async (name: string, key: string) => {
   await act(async () => {
     find('[data-sheet-tab="Data"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
   });
-  const field = find("[data-sheet-tab-rename]") as HTMLInputElement;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, name);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await press(field, key);
+  await type(name);
+  await press(find("[data-sheet-tab-rename]"), key);
 };
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  saves = [];
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
   await act(async () =>
-    root.render(<SheetView text={SHEET} mode="light" onSave={async () => true} />),
+    root.render(
+      <>
+        <SheetView
+          text={SHEET}
+          mode="light"
+          onSave={async (contents) => {
+            saves.push(contents);
+            return true;
+          }}
+        />
+        <input data-chat-box />
+      </>,
+    ),
   );
   await click('[data-cell="B1"]');
 });
@@ -110,8 +126,53 @@ describe("keyboard focus after a menu or a tab action", () => {
     await rename("Dropped", "Escape");
     expect(document.querySelector('[data-sheet-tab="Data"]')).not.toBeNull();
     await until(() => expect(focusIsInGrid()).toBe(true));
+    expect(saves).toEqual([]);
     await rename("Costs", "Enter");
     expect(document.querySelector('[data-sheet-tab="Costs"]')).not.toBeNull();
     await until(() => expect(focusIsInGrid()).toBe(true));
+    expect(saves).toHaveLength(1);
+  });
+});
+
+describe("focus the sheet leaves alone", () => {
+  it("stays on the button when Esc closes its menu", async () => {
+    const button = find('[data-sheet-tool="fill"]');
+    button.focus();
+    await click('[data-sheet-tool="fill"]');
+    await until(() => void find('[data-sheet-fill="accent"]'));
+    await press(document.activeElement!, "Escape");
+    await until(() => expect(document.querySelector('[data-sheet-fill="accent"]')).toBeNull());
+    await until(() => expect(document.activeElement).toBe(button));
+  });
+
+  it("stays in a menu opened while the picked one fades out", async () => {
+    // jsdom has no animations; this one holds the first menu's fade until it is released.
+    const fade = Promise.withResolvers<void>();
+    const animations = vi.fn(() => [{ finished: fade.promise }] as unknown as Animation[]);
+    await click('[data-sheet-tool="fill"]');
+    await until(() => void find('[data-sheet-fill="accent"]'));
+    const popup = find('[data-sheet-fill="accent"]').closest<HTMLElement>('[role="menu"]')!;
+    popup.getAnimations = animations;
+    await click('[data-sheet-fill="accent"]');
+    await until(() => expect(animations).toHaveBeenCalled());
+    await click('[data-sheet-tool="borders"]');
+    await until(() =>
+      expect(document.activeElement?.closest('[role="menu"]')).toBe(
+        find('[data-sheet-border="outline"]').closest('[role="menu"]'),
+      ),
+    );
+    await act(async () => fade.resolve());
+    await until(() => expect(popup.isConnected).toBe(false));
+    expect(focusIsInGrid()).toBe(false);
+    expect(document.querySelector('[data-sheet-border="outline"]')).not.toBeNull();
+  });
+
+  it("stays where a click put it after Enter was refused and the name was then fixed", async () => {
+    await rename("Summary", "Enter");
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    await type("Costs");
+    await click("[data-chat-box]");
+    expect(document.querySelector('[data-sheet-tab="Costs"]')).not.toBeNull();
+    expect(document.activeElement).toBe(find("[data-chat-box]"));
   });
 });

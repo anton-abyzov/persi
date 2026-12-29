@@ -4,6 +4,7 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import { useTx } from "../../i18n";
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
+import { useMenuFocusReturn } from "./useMenuFocusReturn";
 
 /** The tab strip: switch, add, rename (double-click) and delete (right-click). */
 export function SheetTabs(props: {
@@ -17,7 +18,8 @@ export function SheetTabs(props: {
   readonly onDelete: (index: number) => void;
   /** Enter or Esc closed the name field: the sheet takes the keyboard back. */
   readonly onRenameClosed: () => void;
-  readonly onMenuClosed: () => void;
+  /** A row of the tab menu was picked and the menu has closed. */
+  readonly onMenuPicked: (popup: HTMLElement | null) => void;
 }): ReactNode {
   const tx = useTx();
   const [renaming, setRenaming] = useState<{
@@ -30,6 +32,7 @@ export function SheetTabs(props: {
     readonly x: number;
     readonly y: number;
   } | null>(null);
+  const menuReturn = useMenuFocusReturn(props.onMenuPicked);
   // Told once the field is gone: moving focus sooner would blur it, and a blur saves the name
   // Esc drops. A click elsewhere closes the field too, and keeps the focus it chose.
   const closedByKey = useRef(false);
@@ -39,7 +42,7 @@ export function SheetTabs(props: {
     closedByKey.current = false;
     onRenameClosed();
   }, [renaming, onRenameClosed]);
-  const finish = (save: boolean) => {
+  const finish = (save: boolean, byKey = false) => {
     if (!renaming) return;
     if (save) {
       const result = props.onRename(renaming.index, renaming.name);
@@ -48,6 +51,8 @@ export function SheetTabs(props: {
         return;
       }
     }
+    // Only here: a refused name leaves the field open, and a later click may close it.
+    closedByKey.current = byKey;
     setProblem(null);
     setRenaming(null);
   };
@@ -69,9 +74,8 @@ export function SheetTabs(props: {
             onBlur={() => finish(true)}
             onKeyDown={(event) => {
               event.stopPropagation();
-              closedByKey.current = event.key === "Enter" || event.key === "Escape";
-              if (event.key === "Enter") finish(true);
-              if (event.key === "Escape") finish(false);
+              if (event.key === "Enter") finish(true, true);
+              if (event.key === "Escape") finish(false, true);
             }}
           />
         ) : (
@@ -116,10 +120,14 @@ export function SheetTabs(props: {
       ) : null}
       <Menu
         open={menu !== null}
-        onOpenChange={(open) => !open && setMenu(null)}
-        onOpenChangeComplete={(open) => !open && props.onMenuClosed()}
+        onOpenChange={(open, details) => {
+          menuReturn.onOpenChange(open, details);
+          if (!open) setMenu(null);
+        }}
+        onOpenChangeComplete={menuReturn.onOpenChangeComplete}
       >
         <MenuPopup
+          ref={menuReturn.popupRef}
           align="start"
           side="top"
           width="sm"

@@ -24,6 +24,7 @@ import type { ReactNode } from "react";
 
 import { useTx } from "../../i18n";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { useMenuFocusReturn } from "./useMenuFocusReturn";
 
 export type SheetFillChoice = "none" | "band" | SheetTone;
 export type SheetNumberChoice = "general" | "number" | "currency" | "percent" | "text";
@@ -121,15 +122,15 @@ export function SheetFormatBar(props: {
   readonly onDecimals: (delta: 1 | -1) => void;
   readonly onBorders: (preset: SheetBorderPreset) => void;
   readonly onShortcuts: () => void;
-  /** The fill, borders or number menu has closed. */
-  readonly onMenuClosed: () => void;
+  /** A fill, border or number format was picked and its menu has closed. */
+  readonly onMenuPicked: (popup: HTMLElement | null) => void;
 }): ReactNode {
   const tx = useTx();
   const { style, disabled } = props;
   const choice = numberChoiceOf(props.format);
-  const closed = (open: boolean) => {
-    if (!open) props.onMenuClosed();
-  };
+  const fillMenu = useMenuFocusReturn(props.onMenuPicked);
+  const bordersMenu = useMenuFocusReturn(props.onMenuPicked);
+  const numberMenu = useMenuFocusReturn(props.onMenuPicked);
   const align = (value: SheetAlign) => props.onAlign(style?.align === value ? undefined : value);
   return (
     <div
@@ -201,7 +202,10 @@ export function SheetFormatBar(props: {
         <TextAlignEndIcon aria-hidden />
       </ToolButton>
       <span className="office-tool-gap" />
-      <Menu onOpenChangeComplete={closed}>
+      <Menu
+        onOpenChange={fillMenu.onOpenChange}
+        onOpenChangeComplete={fillMenu.onOpenChangeComplete}
+      >
         <MenuTrigger
           disabled={disabled}
           render={<button type="button" className="office-tool" onMouseDown={keepFocus} />}
@@ -211,7 +215,7 @@ export function SheetFormatBar(props: {
         >
           <PaintBucketIcon aria-hidden />
         </MenuTrigger>
-        <MenuPopup align="start" width="sm">
+        <MenuPopup ref={fillMenu.popupRef} align="start" width="sm">
           {FILLS.map((entry) => (
             <MenuItem
               key={entry.id}
@@ -224,7 +228,10 @@ export function SheetFormatBar(props: {
           ))}
         </MenuPopup>
       </Menu>
-      <Menu onOpenChangeComplete={closed}>
+      <Menu
+        onOpenChange={bordersMenu.onOpenChange}
+        onOpenChangeComplete={bordersMenu.onOpenChangeComplete}
+      >
         <MenuTrigger
           disabled={disabled}
           render={<button type="button" className="office-tool" onMouseDown={keepFocus} />}
@@ -234,7 +241,7 @@ export function SheetFormatBar(props: {
         >
           <Grid3x3Icon aria-hidden />
         </MenuTrigger>
-        <MenuPopup align="start" width="sm">
+        <MenuPopup ref={bordersMenu.popupRef} align="start" width="sm">
           {BORDERS.map((entry, index) => (
             <span key={entry.id} className="contents">
               {index === BORDERS.length - 1 ? <MenuSeparator /> : null}
@@ -246,7 +253,10 @@ export function SheetFormatBar(props: {
         </MenuPopup>
       </Menu>
       <span className="office-tool-gap" />
-      <Menu onOpenChangeComplete={closed}>
+      <Menu
+        onOpenChange={numberMenu.onOpenChange}
+        onOpenChangeComplete={numberMenu.onOpenChangeComplete}
+      >
         <MenuTrigger
           disabled={disabled}
           render={
@@ -262,7 +272,7 @@ export function SheetFormatBar(props: {
         >
           {tx(NUMBERS.find((entry) => entry.id === choice)?.label ?? "General")}
         </MenuTrigger>
-        <MenuPopup align="start" width="sm">
+        <MenuPopup ref={numberMenu.popupRef} align="start" width="sm">
           {NUMBERS.map((entry) => (
             <MenuItem
               key={entry.id}

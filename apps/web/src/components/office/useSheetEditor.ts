@@ -157,14 +157,15 @@ export function useSheetEditor(input: {
     if (element && typeof element.focus === "function") element.focus({ preventScroll: true });
   };
   /**
-   * After a menu has closed: Base UI leaves the focus on the page body when the pointer rests on
-   * the picked row, and then no key reaches the sheet. Focus that went elsewhere stays there.
+   * After a row of a menu was picked: Base UI leaves the focus on the page body when the pointer
+   * rests on that row, and then no key reaches the sheet. Focus that went elsewhere stays there,
+   * such as in another menu opened while this one fades out.
    */
-  const reclaimFocus = () => {
+  const reclaimFocus = (popup: HTMLElement | null) => {
     const page = scrollRef.current?.ownerDocument;
-    const active = page?.activeElement;
-    // The menu reports itself closed just before it leaves the page, so it may hold focus still.
-    if (page && (!active || active === page.body || active.closest('[role="menu"]'))) focusGrid();
+    if (!page) return;
+    const active = page.activeElement;
+    if (!active || active === page.body || popup?.contains(active)) focusGrid();
   };
 
   // The focused cell stays on screen.

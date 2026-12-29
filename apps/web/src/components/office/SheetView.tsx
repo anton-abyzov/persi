@@ -658,7 +658,7 @@ export function SheetView(props: {
           onDecimals={editor.decimals}
           onBorders={editor.borders}
           onShortcuts={() => editor.setShortcutsOpen(true)}
-          onMenuClosed={editor.reclaimFocus}
+          onMenuPicked={editor.reclaimFocus}
         />
       ) : null}
       {hasExternalConflict && draft ? (
@@ -791,7 +791,7 @@ export function SheetView(props: {
         onRename={editor.renameTabAt}
         onDelete={editor.deleteTabAt}
         onRenameClosed={editor.focusGrid}
-        onMenuClosed={editor.reclaimFocus}
+        onMenuPicked={editor.reclaimFocus}
       />
       <SheetContextMenu
         target={editor.menu}
