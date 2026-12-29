@@ -260,15 +260,16 @@ export function canReuseCodexContextUsage(previous: ModelSelection, next: ModelS
 const CODEX_KEEPS_CONTEXT_VERSION = "0.171.0";
 
 /**
- * Whether a compaction by this Codex leaves the app's additional context and
- * the latest project snapshot in the history, so adding them again only
- * duplicates them. `userAgent` is the initialize answer, such as
+ * Whether a compaction by this Codex leaves the app's additional context in
+ * the history, so adding it again only duplicates it. The project snapshot is
+ * an ordinary user message and is not kept: the next turn this app starts
+ * sends it again, and a goal's own turns get it injected. `userAgent` is the initialize answer, such as
  * `Client Name/0.177.3 (Mac OS ...)`. An unreadable version counts as an older
  * one: a second copy costs tokens, a missing one costs the agent its rules.
  */
 export function codexCompactionKeepsContext(userAgent: string): boolean {
   // Only the first slash: a terminal named later in the text has a version too.
-  const version = /^[^/]*\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\s|$)/.exec(userAgent)?.[1];
+  const version = /^[^/]*\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?:\s|$)/.exec(userAgent)?.[1];
   return version !== undefined && compareSemverVersions(version, CODEX_KEEPS_CONTEXT_VERSION) >= 0;
 }
 
@@ -2119,8 +2120,10 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
   const machineLabel = adapterOptions.machineLabel ?? Effect.succeed(undefined);
   // Codex lists no window with its models and names it only in a turn's usage.
   // Kept here for the next thread or switch to that model, past this session.
+  // Project config can change a model's window, so a reading belongs to its folder.
   let reportedModelWindows: ReadonlyArray<{
     readonly selection: ModelSelection;
+    readonly cwd: string | null;
     readonly window: number;
   }> = [];
 
@@ -2255,7 +2258,8 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 ? yield* project.restore
                 : "";
             if (unloaded()) return;
-            const entries = Object.entries(context ?? {})
+            // A Codex that keeps these entries gets only the project snapshot.
+            const entries = (compactionKeepsContext ? [] : Object.entries(context ?? {}))
               .filter(([key]) => key !== "studio_project_context")
               .map(([key, entry]) => `<${key}>${entry.value}</${key}>`);
             if (entries.length === 0 && !projectText) return;
@@ -5179,12 +5183,16 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               context.subagent === null &&
               (servedModel === undefined || servedModel === selection.model)
             )
+            {
+              const cwd = context.input.runtimePolicy.cwd ?? null;
               reportedModelWindows = [
                 ...reportedModelWindows.filter(
-                  (known) => !canReuseCodexContextUsage(known.selection, selection),
+                  (known) =>
+                    known.cwd !== cwd || !canReuseCodexContextUsage(known.selection, selection),
                 ),
-                { selection, window: contextWindow },
+                { selection, cwd, window: contextWindow },
               ];
+            }
             const now = yield* DateTime.now;
             // Live context usage rides on the provider turn (#8144): the turn
             // is the natural owner and re-emitting it never disturbs items.
@@ -5408,7 +5416,11 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           Effect.gen(function* () {
             const accountChanged =
               !payload.willRetry && isCodexAuthChangedMessage(payload.error.message);
-            if (accountChanged) authChanged = true;
+            if (accountChanged) {
+              authChanged = true;
+              // Another account can have other limits.
+              reportedModelWindows = [];
+            }
             const tokenRejected =
               isCodexSignInExpiredMessage(payload.error.message) ||
               isCodexSignInExpiredMessage(payload.error.additionalDetails);
@@ -5698,7 +5710,11 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           Effect.gen(function* () {
             if (
               payload.item.type === "contextCompaction" &&
-              !compactionKeepsContext &&
+              // Codex starts an active goal's next turn itself, so no turn of
+              // this app sends the project snapshot again: it is injected.
+              (!compactionKeepsContext ||
+                goalsByNativeThread.get(payload.threadId)?.status === "active" ||
+                goalActivations.has(payload.threadId)) &&
               !unloadedThreads.has(payload.threadId)
             ) {
               const unloads = threadUnloads.get(payload.threadId) ?? 0;
@@ -6686,7 +6702,11 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               const accountChanged =
                 isCodexAuthChangedMessage(input.failureMessage) ||
                 previousFailure?.failure.code === CODEX_AUTH_CHANGED_FAILURE_CODE;
-              if (accountChanged) authChanged = true;
+              if (accountChanged) {
+              authChanged = true;
+              // Another account can have other limits.
+              reportedModelWindows = [];
+            }
               const tokenRejected =
                 !accountChanged &&
                 (isCodexSignInExpiredMessage(input.failureMessage) ||
@@ -7774,9 +7794,11 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               ),
             ),
           canReuseContextUsage: canReuseCodexContextUsage,
-          getModelContextWindow: (selection) =>
-            reportedModelWindows.find((known) =>
-              canReuseCodexContextUsage(known.selection, selection),
+          getModelContextWindow: (selection, cwd) =>
+            reportedModelWindows.find(
+              (known) =>
+                known.cwd === (cwd ?? null) &&
+                canReuseCodexContextUsage(known.selection, selection),
             )?.window,
           restartRequired: Effect.sync(() =>
             authChanged

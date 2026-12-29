@@ -958,15 +958,22 @@ type CursorTurnUsage = NonNullable<
  * cache a second time, so it is never read.
  */
 function cursorTurnUsageCounts(usage: CursorTurnUsage): AcpTurnUsageCounts {
+  // A count that is not a whole number from zero up would make the stored usage unreadable.
+  const count = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0
+      ? Math.round(value)
+      : undefined;
+  const outputTokens = count(usage.outputTokens);
+  const reasoningTokens = count(usage.reasoningTokens);
   return {
-    inputTokens: usage.inputTokens,
-    outputTokens: usage.outputTokens,
-    cachedInputTokens: usage.cacheReadTokens,
-    cacheCreationTokens: usage.cacheWriteTokens,
+    inputTokens: count(usage.inputTokens),
+    outputTokens,
+    cachedInputTokens: count(usage.cacheReadTokens),
+    cacheCreationTokens: count(usage.cacheWriteTokens),
     reasoningTokens:
-      usage.reasoningTokens === undefined
-        ? undefined
-        : Math.min(usage.outputTokens, usage.reasoningTokens),
+      reasoningTokens === undefined || outputTokens === undefined
+        ? reasoningTokens
+        : Math.min(outputTokens, reasoningTokens),
   };
 }
 

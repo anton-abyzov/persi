@@ -3524,6 +3524,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     { userAgent: "codex/0.180.0-alpha.2 (Debian 13.0.0; x86_64)", keeps: true },
     { userAgent: "SpecWeave Studio/0.170.9 (Mac OS 27.2.1; arm64) unknown", keeps: false },
     { userAgent: "codex/0.171.0-alpha.1", keeps: false },
+    { userAgent: "codex/0.171.0-.", keeps: false },
     { userAgent: "codex/next (Mac OS 27.2.1; arm64) terminal/3.5.0", keeps: false },
     { userAgent: "codex/0.177", keeps: false },
     { userAgent: "codex", keeps: false },
@@ -3533,12 +3534,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   });
 
   it.effect.each([
-    { name: "keeping", userAgent: "SpecWeave Studio/0.177.3 (Mac OS 27.2.1; arm64)", keeps: true },
-    { name: "older", userAgent: "SpecWeave Studio/0.170.9 (Mac OS 27.2.1; arm64)", keeps: false },
-    { name: "unknown", userAgent: "SpecWeave Studio", keeps: false },
+    { name: "keeping", userAgent: "SpecWeave Studio/0.177.3 (Mac OS 27.2.1; arm64)", sent: false },
+    { name: "older", userAgent: "SpecWeave Studio/0.170.9 (Mac OS 27.2.1; arm64)", sent: true },
+    { name: "unknown", userAgent: "SpecWeave Studio", sent: true },
+    // Codex starts a goal's next turn itself, so no turn of the app sends the snapshot.
+    {
+      name: "keeping-goal",
+      userAgent: "SpecWeave Studio/0.177.3 (Mac OS 27.2.1; arm64)",
+      sent: true,
+      goal: true,
+    },
   ])(
     "sends the project snapshot again after a compaction only when Codex dropped it ($name)",
-    ({ name, userAgent, keeps }) =>
+    ({ name, userAgent, sent, goal }) =>
       Effect.scoped(
         Effect.gen(function* () {
           const nativeThreadId = `compaction-context-${name}`;
@@ -3549,7 +3557,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             nativeTurnId: "next-turn",
             prompt: "next",
           });
-          const nextRequestId = keeps ? 4 : 5;
+          const nextRequestId = sent ? 5 : 4;
           const transcript = makeCodexReplayTranscript({
             scenario: `compaction-context-${name}`,
             entries: [
@@ -3568,6 +3576,31 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 },
               },
               ...first.slice(2),
+              ...(goal
+                ? [
+                    {
+                      type: "emit_inbound" as const,
+                      label: "goal active",
+                      frame: {
+                        method: "thread/goal/updated",
+                        params: {
+                          threadId: nativeThreadId,
+                          turnId: nativeTurnId,
+                          goal: {
+                            threadId: nativeThreadId,
+                            objective: "Ship it",
+                            status: "active",
+                            tokenBudget: null,
+                            tokensUsed: 10,
+                            timeUsedSeconds: 3,
+                            createdAt: 1782622440,
+                            updatedAt: 1782622450,
+                          },
+                        },
+                      },
+                    },
+                  ]
+                : []),
               {
                 type: "emit_inbound",
                 label: "compacted",
@@ -3591,7 +3624,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   },
                 },
               },
-              ...(keeps
+              ...(!sent
                 ? []
                 : [
                     {
@@ -3654,11 +3687,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "initialize",
             "thread/start",
             "turn/start",
-            ...(keeps ? [] : ["thread/inject_items"]),
+            ...(sent ? ["thread/inject_items"] : []),
             "turn/start",
           ]);
           // Reading the snapshot also retires its delivery receipt.
-          assert.equal(restores, keeps ? 0 : 1);
+          assert.equal(restores, sent ? 1 : 0);
           // The compaction itself is still reported.
           assert.isTrue(
             harness.events.some(

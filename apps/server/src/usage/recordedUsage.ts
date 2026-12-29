@@ -46,7 +46,7 @@ export function reportingDriver(
   if (storedDriver && storedDriver !== id) return storedDriver;
   if (instance) return instance.driver;
   if (id.startsWith("acpRegistry_")) return "acpRegistry";
-  return /^(claudeAgent|codex|grok|opencode|antigravity|muse)_\d+$/.exec(id)?.[1] ?? id;
+  return /^(claudeAgent|codex|cursor|grok|opencode|antigravity|muse)_\d+$/.exec(id)?.[1] ?? id;
 }
 
 export function recordedKind(

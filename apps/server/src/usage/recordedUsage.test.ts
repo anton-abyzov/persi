@@ -78,6 +78,9 @@ describe("Recorded usage", () => {
     const result = read([turn("cursor", "1"), { ...turn("cursor_2", "2"), driver: "cursor" }]);
     expect(result.sources).toEqual([]);
     expect(result.buckets).toEqual([]);
+    // A removed second instance keeps only its id.
+    expect(recordedKind({}, "cursor_2", "cursor_2")).toBeNull();
+    expect(recordedKind({}, "cursor_2", null)).toBeNull();
   });
   it("reserves DeepSeek sessions for recorded usage and keeps cache and reasoning inside totals", () => {
     const result = read([turn("claudeAgent_deepseek", "1")]);
