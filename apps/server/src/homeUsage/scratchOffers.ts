@@ -20,6 +20,12 @@
  * that fails, a Git command that fails, times out or answers in a form not
  * understood, or a `.git` entry Git does not answer for, offers the folder.
  *
+ * In the home's own scratch folder, where the automatic pass removes whole
+ * folders, `inspectScratchFolderForRemoval` also offers a folder holding
+ * anything outside Git checkouts besides package installs and empty folders
+ * (reason `own-files`): scripts, prompts, notes and config backups there may
+ * be the only copy.
+ *
  * @module homeUsage/scratchOffers
  */
 import * as NodeFS from "node:fs";
@@ -34,6 +40,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { contentOutsideInstalls } from "../rebuildableContent.ts";
 import { DAY_MS, isOpaqueFolder, SCRATCH_PRUNE_MIN_AGE_MS } from "../scratchPrune.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { decideScratchRetention } from "./scratchRetention.ts";
@@ -48,10 +55,14 @@ export const ScratchOfferReason = Schema.Literals([
   "git-work",
   "check-failed",
   "machine-scratch",
+  "own-files",
 ]);
 export type ScratchOfferReason = typeof ScratchOfferReason.Type;
-/** What an inspection can find. `machine-scratch` comes from where the folder is, not from what it holds. */
-export type ScratchInspectionReason = Exclude<ScratchOfferReason, "machine-scratch">;
+/**
+ * What `inspectScratchFolder` can find. `machine-scratch` comes from where the
+ * folder is, and `own-files` only from `inspectScratchFolderForRemoval`.
+ */
+export type ScratchInspectionReason = Exclude<ScratchOfferReason, "machine-scratch" | "own-files">;
 
 export const ScratchOffer = Schema.Struct({
   /** The folder's real path, a direct child of one of the scratch roots. */
@@ -626,6 +637,49 @@ export const inspectScratchFolder = Effect.fn("ScratchOffers.inspect")(function*
     newestMs: scan.newestMs,
   } satisfies ScratchInspection;
 });
+
+/** What the automatic pass reads before it removes a folder. */
+export interface ScratchPassInspection extends Omit<ScratchInspection, "reasons"> {
+  readonly reasons: ReadonlyArray<Exclude<ScratchOfferReason, "machine-scratch">>;
+}
+
+/**
+ * `inspectScratchFolder`, plus, when that finds no reason, a reason to keep
+ * `folder` when it holds anything besides package installs, empty folders and
+ * Git checkouts the Git checks above cover: outside a repository no ignore
+ * rule proves a file is generated, so it may be the only copy. A walk that
+ * cannot finish keeps the folder too. For the automatic pass in the home's
+ * own scratch folder, the only pass that removes whole folders. Never fails.
+ */
+export const inspectScratchFolderForRemoval = Effect.fn("ScratchOffers.inspectForRemoval")(
+  function* (git: GitVcsDriver.GitVcsDriver["Service"], folder: string) {
+    const inspection = yield* inspectScratchFolder(git, folder);
+    // Already offered for what it holds: the walk would add nothing that matters.
+    if (inspection.reasons.length > 0) return inspection satisfies ScratchPassInspection;
+    const own = yield* Effect.try(() => contentOutsideInstalls(folder, "checked")).pipe(
+      Effect.orElseSucceed(() => ({ text: "its contents could not be read", example: null })),
+    );
+    if (own === null) return inspection satisfies ScratchPassInspection;
+    return {
+      reasons: [own.example === null ? "check-failed" : "own-files"],
+      detail:
+        own.example === null
+          ? `Not fully checked for files of its own: ${own.text}.`
+          : `It holds files of its own that may be the only copy, such as ${own.example}, so it is never removed automatically.`,
+      newestMs: inspection.newestMs,
+    } satisfies ScratchPassInspection;
+  },
+);
+
+/**
+ * The walk of `inspectScratchFolderForRemoval` alone, read again right
+ * before a removal: why `folder` keeps, or null. Never fails.
+ */
+export const scratchOwnFilesNow = (folder: string): Effect.Effect<string | null> =>
+  Effect.try(() => contentOutsideInstalls(folder, "checked")).pipe(
+    Effect.map((own) => (own === null ? null : `it now ${own.text}`)),
+    Effect.orElseSucceed(() => "its contents could not be read again"),
+  );
 
 /** The recorded offers; a missing or unreadable file reads as none. */
 export const readScratchOffers = Effect.fn("ScratchOffers.read")(function* (stateDir: string) {

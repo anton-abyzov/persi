@@ -204,6 +204,8 @@ describe("scratch retention", () => {
     readonly keep?: (path: string) => string | null;
     /** Offers every old folder instead of removing it, as in a machine root. */
     readonly offerOnly?: string;
+    /** Files of the folder's own read under the lease, right before a removal. */
+    readonly ownFilesNow?: (path: string) => string | null;
     readonly report?: ScratchPassReport;
   }) => {
     const removed: Array<string> = [];
@@ -263,6 +265,15 @@ describe("scratch retention", () => {
         }),
       keepReason: (path) => Effect.sync(() => input.keep?.(path) ?? null),
       offerOnly: input.offerOnly ?? null,
+      ...(input.ownFilesNow === undefined
+        ? {}
+        : {
+            ownFilesNow: (path: string) =>
+              Effect.sync(() => {
+                step("own files");
+                return input.ownFilesNow!(path);
+              }),
+          }),
       report: input.report ?? { evaluated: false, offers: [] },
     }).pipe(Effect.map((result) => ({ result, removed, ownerChecks, steps })));
   };
@@ -288,6 +299,26 @@ describe("scratch retention", () => {
         // A kept folder never reaches the owner check of the first pass.
         expect(ownerChecks).not.toContain(`${SCRATCH}/borrowed`);
         expect(reads.get("late")).toBe(2);
+      }),
+  );
+
+  EffectVitest.it.effect(
+    "keeps a folder that holds files of its own by the last checks under the lease",
+    () =>
+      Effect.gen(function* () {
+        // A note written inside a cache folder after the content check: the
+        // late measurement does not date it, only the walk under the lease sees it.
+        const { result, removed, steps } = yield* runRetention({
+          children: [child("written", 30), child("plain", 30)],
+          ownFilesNow: (path) =>
+            NodePath.posix.basename(path) === "written" ? "it now holds .cache/notes.md" : null,
+        });
+        expect(result.map((entry) => entry.name)).toEqual(["plain"]);
+        expect(removed).toEqual([`${SCRATCH}/plain`]);
+        expect(steps.filter((entry) => entry.step === "own files")).toEqual([
+          { step: "own files", leased: [`${SCRATCH}/written`] },
+          { step: "own files", leased: [`${SCRATCH}/plain`] },
+        ]);
       }),
   );
 

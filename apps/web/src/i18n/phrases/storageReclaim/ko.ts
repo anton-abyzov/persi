@@ -5,6 +5,8 @@ export const storageReclaimKo: PhraseCatalog = {
   "Could not be checked": "확인할 수 없음",
   "Database copies made before updates": "업데이트 전 데이터베이스 사본",
   "Dependency installs in idle worktrees": "사용하지 않는 워크트리의 의존성 설치",
+  "Files of its own": "자체 파일",
+  "In a machine's scratch folder": "기기의 임시 폴더에 있음",
   "Finished worktrees": "완료된 워크트리",
   "Holds media": "미디어 포함",
   "Holds {size}.": "{size} 사용 중.",

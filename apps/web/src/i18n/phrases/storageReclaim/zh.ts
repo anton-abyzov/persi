@@ -5,6 +5,8 @@ export const storageReclaimZh: PhraseCatalog = {
   "Could not be checked": "无法检查",
   "Database copies made before updates": "更新前的数据库副本",
   "Dependency installs in idle worktrees": "闲置工作树中安装的依赖",
+  "Files of its own": "自有文件",
+  "In a machine's scratch folder": "位于某台机器的临时文件夹中",
   "Finished worktrees": "已完成的工作树",
   "Holds media": "包含媒体文件",
   "Holds {size}.": "占用 {size}。",

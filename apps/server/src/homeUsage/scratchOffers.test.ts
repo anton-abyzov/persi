@@ -20,6 +20,8 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { makeHomeUsageGuard } from "./guard.ts";
 import {
   inspectScratchFolder,
+  inspectScratchFolderForRemoval,
+  scratchOwnFilesNow,
   removeOfferedScratch,
   SCRATCH_OFFERS_FILE,
   writeScratchOffers,
@@ -168,7 +170,7 @@ const reasonsByName = (stateDir: string) => {
 
 describe("scratch offers", () => {
   EffectVitest.it.effect(
-    "removes plain and fully pushed old folders and offers the rest with their reason",
+    "removes empty and fully pushed old folders and offers the rest with their reason",
     () =>
       Effect.gen(function* () {
         const folder = scratchFolder();
@@ -181,6 +183,7 @@ describe("scratch offers", () => {
           "dirty",
           "hidden",
           "paired",
+          "plain",
           "report",
           "secret",
           "shared",
@@ -190,6 +193,8 @@ describe("scratch offers", () => {
           "unpushed",
         ]);
         expect(reasonsByName(folder.stateDir)).toEqual({
+          // A log outside any repository may be the only copy.
+          plain: ["own-files"],
           shots: ["media"],
           big: ["large"],
           dirty: ["git-work"],
@@ -205,7 +210,7 @@ describe("scratch offers", () => {
           hidden: ["git-work"],
         });
         const { offers } = yield* guard.scratchOffers;
-        expect(offers).toHaveLength(13);
+        expect(offers).toHaveLength(14);
         const detail = (name: string) =>
           offers.find((offer) => NodePath.basename(offer.path) === name)?.detail;
         expect(detail("paired")).toContain("remote.git: a bare repository");
@@ -214,6 +219,7 @@ describe("scratch offers", () => {
         expect(detail("shared")).toContain("has worktrees elsewhere");
         expect(detail("secret")).toContain(".env.local");
         expect(detail("hidden")).toContain("README.md");
+        expect(detail("plain")).toContain("such as run.log");
       }).pipe(Effect.provide(testLayer)),
   );
 
@@ -371,5 +377,120 @@ describe("scratch offers", () => {
       expect(inspection.reasons).toEqual(["check-failed"]);
       expect(inspection.detail).toContain("Git could not read it");
     }).pipe(Effect.provide(testLayer)),
+  );
+
+  EffectVitest.it.effect(
+    "before a removal finds files of a folder's own outside Git checkouts and package installs",
+    () =>
+      Effect.gen(function* () {
+        const folder = scratchFolder();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const reasonsOf = (name: string) =>
+          inspectScratchFolderForRemoval(driver, NodePath.join(folder.scratch, name)).pipe(
+            Effect.map((inspection) => inspection.reasons),
+          );
+        const make = (...parts: Array<string>) => {
+          const target = NodePath.join(folder.scratch, ...parts);
+          NodeFS.mkdirSync(target, { recursive: true });
+          return target;
+        };
+        // Installs, empty folders and a clean, pushed clone: nothing of its own.
+        NodeFS.writeFileSync(NodePath.join(make("deps", "node_modules", "pkg"), "index.js"), "x");
+        make("deps", "empty", "deeper");
+        const venv = make("deps", "tools", ".venv");
+        NodeFS.writeFileSync(NodePath.join(venv, "pyvenv.cfg"), "home = /usr\n");
+        NodeFS.writeFileSync(NodePath.join(make("deps", "tools", ".venv", "lib"), "site.py"), "x");
+        expect(yield* reasonsOf("deps")).toEqual([]);
+        expect(yield* reasonsOf("pushed")).toEqual([]);
+        expect(yield* reasonsOf("empty")).toEqual([]);
+        // A clone beside a note: the note is the folder's own.
+        const beside = make("beside");
+        git(beside, "clone", "-q", NodePath.join(folder.user, "seed"), "repo");
+        NodeFS.writeFileSync(NodePath.join(beside, "notes.md"), "x");
+        expect(yield* reasonsOf("beside")).toEqual(["own-files"]);
+        // A virtual environment with an editable checkout in `src` is entered.
+        NodeFS.writeFileSync(NodePath.join(make("editable", ".venv"), "pyvenv.cfg"), "x");
+        NodeFS.writeFileSync(NodePath.join(make("editable", ".venv", "src", "pkg"), "a.py"), "x");
+        expect(yield* reasonsOf("editable")).toEqual(["own-files"]);
+        // A checkout inside a cache folder is one the Git checks never see.
+        const cached = make("cached", ".cache", "repo");
+        NodeFS.mkdirSync(NodePath.join(cached, ".git"));
+        NodeFS.writeFileSync(NodePath.join(cached, "draft.txt"), "x");
+        expect(yield* reasonsOf("cached")).toEqual(["own-files"]);
+        // A link is never followed and keeps the folder.
+        NodeFS.symlinkSync(folder.user, NodePath.join(make("linked"), "home"));
+        const linked = yield* inspectScratchFolderForRemoval(
+          driver,
+          NodePath.join(folder.scratch, "linked"),
+        );
+        expect(linked.reasons).toEqual(["own-files"]);
+        expect(linked.detail).toContain("such as home");
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  EffectVitest.it.effect(
+    "before a removal looks inside the caches and environments a clean, pushed clone ignores",
+    () =>
+      Effect.gen(function* () {
+        const folder = scratchFolder();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const write = (path: string, text = "x") => {
+          NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+          NodeFS.writeFileSync(path, text);
+        };
+        const ignoringClone = (name: string) => {
+          git(folder.scratch, "clone", "-q", NodePath.join(folder.user, "seed"), name);
+          const clone = NodePath.join(folder.scratch, name);
+          write(
+            NodePath.join(clone, ".git", "info", "exclude"),
+            ".cache/\n.venv/\ndist/\n.next/\n",
+          );
+          return clone;
+        };
+        // Installs and build output in a clean, pushed clone may still go.
+        const built = ignoringClone("built");
+        write(NodePath.join(built, "node_modules", "pkg", "index.js"));
+        write(NodePath.join(built, "dist", "tsconfig.tsbuildinfo"));
+        write(NodePath.join(built, "dist", "index.js"));
+        write(NodePath.join(built, ".next", "server", "page.js"));
+        NodeFS.mkdirSync(NodePath.join(built, ".cache", "empty"), { recursive: true });
+        expect(
+          (yield* inspectScratchFolderForRemoval(driver, NodePath.join(folder.scratch, "built")))
+            .reasons,
+        ).toEqual([]);
+        // A note in an ignored cache: Git reads only `.cache/`, which it excuses.
+        const noted = ignoringClone("noted");
+        write(NodePath.join(noted, ".cache", "notes.md"));
+        expect((yield* inspectScratchFolder(driver, noted)).reasons).toEqual([]);
+        const notedInspection = yield* inspectScratchFolderForRemoval(driver, noted);
+        expect(notedInspection.reasons).toEqual(["own-files"]);
+        expect(notedInspection.detail).toContain(NodePath.join(".cache", "notes.md"));
+        // An editable install's checkout in an ignored environment, with a commit of its own.
+        const editable = ignoringClone("editable");
+        write(NodePath.join(editable, ".venv", "pyvenv.cfg"), "home = /usr\n");
+        const pkg = NodePath.join(editable, ".venv", "src", "pkg");
+        write(NodePath.join(pkg, "a.py"));
+        git(pkg, "init", "-q");
+        git(pkg, "add", "a.py");
+        git(pkg, "commit", "-q", "-m", "local only");
+        expect((yield* inspectScratchFolder(driver, editable)).reasons).toEqual([]);
+        expect((yield* inspectScratchFolderForRemoval(driver, editable)).reasons).toEqual([
+          "own-files",
+        ]);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  EffectVitest.it.effect("reads files of a folder's own again right before a removal", () =>
+    Effect.gen(function* () {
+      const folder = scratchFolder();
+      const target = NodePath.join(folder.scratch, "late");
+      NodeFS.mkdirSync(NodePath.join(target, "node_modules", "pkg"), { recursive: true });
+      NodeFS.mkdirSync(NodePath.join(target, ".cache", "sub"), { recursive: true });
+      expect(yield* scratchOwnFilesNow(target)).toBeNull();
+      NodeFS.writeFileSync(NodePath.join(target, ".cache", "sub", "notes.md"), "x");
+      expect(yield* scratchOwnFilesNow(target)).toContain(
+        NodePath.join(".cache", "sub", "notes.md"),
+      );
+    }),
   );
 });

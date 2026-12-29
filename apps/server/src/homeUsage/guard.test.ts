@@ -73,10 +73,15 @@ const build = (
 
 describe("home usage guard", () => {
   EffectVitest.it.effect(
-    "measures, warns, records the result and removes only unowned old scratch folders",
+    "measures, warns, records the result and removes only unowned old scratch folders of installs",
     () =>
       Effect.gen(function* () {
         const folder = appFolder();
+        // Only a package install and an empty folder: nothing of its own.
+        const deps = NodePath.join(folder.scratch, "old-deps");
+        NodeFS.mkdirSync(NodePath.join(deps, "node_modules", "pkg"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(deps, "node_modules", "pkg", "index.js"), "x");
+        NodeFS.mkdirSync(NodePath.join(deps, "empty"));
         const published: Array<StorageHomeUsage> = [];
         // The walk reads ages from ctime too, which tests cannot set back: judge
         // from three weeks ahead instead, with the fresh run dated at that point.
@@ -95,7 +100,19 @@ describe("home usage guard", () => {
         expect(usage.parts.map((part) => part.key)).toEqual(
           expect.arrayContaining(["backups", "database", "scratch", "worktrees"]),
         );
-        expect(NodeFS.readdirSync(folder.scratch).toSorted()).toEqual(["chat-thread", "fresh-run"]);
+        // The old probe holds a log of its own: offered, not removed.
+        expect(NodeFS.readdirSync(folder.scratch).toSorted()).toEqual([
+          "chat-thread",
+          "fresh-run",
+          "old-probe",
+        ]);
+        const offers = JSON.parse(
+          NodeFS.readFileSync(NodePath.join(folder.stateDir, SCRATCH_OFFERS_FILE), "utf8"),
+        ) as { offers: Array<{ path: string; reasons: Array<string>; detail: string }> };
+        expect(
+          offers.offers.map((offer) => [NodePath.basename(offer.path), offer.reasons]),
+        ).toEqual([["old-probe", ["own-files"]]]);
+        expect(offers.offers[0]?.detail).toContain("such as out.log");
         const state = JSON.parse(
           NodeFS.readFileSync(NodePath.join(folder.stateDir, HOME_USAGE_STATE_FILE), "utf8"),
         );

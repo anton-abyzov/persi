@@ -70,6 +70,7 @@ import {
 } from "./cli/heavyCheckLock.ts";
 import { VERIFY_LAST_USED_FILE } from "./cli/verificationCopy.ts";
 import { changedAfter, hasOpenFilesIn, lsofListsFileInside } from "./mergedCloneSweep.ts";
+import { contentOutsideInstalls } from "./rebuildableContent.ts";
 import {
   changedAt,
   DAY_MS,
@@ -796,59 +797,16 @@ function decideUpdateDownloads(
 // ---------------------------------------------------------------------------
 
 const TEMP_FOLDER = /^review-/;
-/** Entries the content walk reads before it gives up and keeps the folder. */
-const TEMP_FOLDER_WALK_LIMIT = 20_000;
-
-/**
- * A package install the walk does not enter: `node_modules`, `.pnpm-store`,
- * or a Python virtual environment (`pyvenv.cfg`) with no `src` folder, where
- * pip puts editable checkouts that may hold commits. Caches and build output
- * are not on this list: a review folder has no Git ignore rule to prove they
- * are generated, so a hand-written file inside them must keep the folder.
- */
-function isTempFolderInstall(folder: string, name: string): boolean {
-  if (name === "node_modules" || name === ".pnpm-store") return true;
-  if (name !== "venv" && name !== ".venv") return false;
-  return (
-    lstatOrNull(NodePath.join(folder, "pyvenv.cfg"))?.isFile() === true &&
-    lstatOrNull(NodePath.join(folder, "src")) === null
-  );
-}
 
 /**
  * Why a review folder holds something other than rebuildable content, or
  * null when it holds only folders (empty or not) and package installs (see
- * `isTempFolderInstall`). Review folders hold reports, logs and source that
+ * `isPackageInstall`). Review folders hold reports, logs and source that
  * may be the only copy, so any other file, link, `.git` folder or entry
  * keeps it, and so does a walk that cannot finish.
  */
-function tempFolderContentReason(folder: string): string | null {
-  const pending = [folder];
-  let seen = 0;
-  while (pending.length > 0) {
-    const current = pending.pop()!;
-    let entries: Array<NodeFS.Dirent>;
-    try {
-      entries = NodeFS.readdirSync(current, { withFileTypes: true });
-    } catch (cause) {
-      return `cannot read ${NodePath.relative(folder, current) || "it"}: ${errorText(cause)}`;
-    }
-    for (const entry of entries) {
-      seen += 1;
-      if (seen > TEMP_FOLDER_WALK_LIMIT)
-        return `cannot read all of it: more than ${TEMP_FOLDER_WALK_LIMIT} entries`;
-      const child = NodePath.join(current, entry.name);
-      const relative = NodePath.relative(folder, child);
-      if (entry.isSymbolicLink()) return `holds a symbolic link (${relative})`;
-      if (!entry.isDirectory()) return `holds ${relative}`;
-      // A Git folder may hold commits and stashes found nowhere else.
-      if (entry.name === ".git") return `holds a Git folder (${relative})`;
-      if (isTempFolderInstall(child, entry.name)) continue;
-      pending.push(child);
-    }
-  }
-  return null;
-}
+const tempFolderContentReason = (folder: string): string | null =>
+  contentOutsideInstalls(folder, "keep")?.text ?? null;
 
 async function decideTempFolder(
   folder: string,

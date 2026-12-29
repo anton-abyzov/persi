@@ -13,8 +13,9 @@
  * process folders and its owners are read again; any change keeps it. The
  * walk stays outside the lease, so a turn start there never waits on it. A
  * folder that would go but
- * holds media, a lot of data or unsaved Git work is offered instead
- * (`scratchOffers.ts`): kept and listed for a person to remove. With
+ * holds media, a lot of data, unsaved Git work or, in the home's own scratch
+ * folder, any file besides package installs outside a Git checkout is offered
+ * instead (`scratchOffers.ts`): kept and listed for a person to remove. With
  * `offerOnly` (the guard sets it for machine scratch roots) every such
  * folder is offered and none is removed: a folder of scripts, prompts or
  * notes there gives `inspect` no reason, yet may be the only copy. Every old
@@ -31,7 +32,7 @@ import {
   type ScratchEntry,
   type ScratchLivePath,
 } from "../scratchPrune.ts";
-import type { ScratchInspection, ScratchOffer, ScratchOfferReason } from "./scratchOffers.ts";
+import type { ScratchOffer, ScratchOfferReason, ScratchPassInspection } from "./scratchOffers.ts";
 import type { WalkChild } from "./walkTree.ts";
 
 export interface ScratchRemoval {
@@ -122,8 +123,11 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
   readonly lease: <A, E>(path: string, effect: Effect.Effect<A, E>) => Effect.Effect<A, E>;
   /** The real path, or null when it cannot be read. */
   readonly realPath: (path: string) => Effect.Effect<string | null>;
-  /** Media, size and Git checks; never fails. */
-  readonly inspect: (path: string) => Effect.Effect<ScratchInspection>;
+  /**
+   * Media, size and Git checks, and with `offerOnly` null files of the
+   * folder's own (`inspectScratchFolderForRemoval`); never fails.
+   */
+  readonly inspect: (path: string) => Effect.Effect<ScratchPassInspection>;
   /**
    * Why `path` must stay besides age, use and ownership (a checks copy reads
    * Git objects from it), or null. Read at the first pass and again under the
@@ -138,6 +142,13 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
    * caller removes whole folders without choosing to.
    */
   readonly offerOnly: string | null;
+  /**
+   * Read again under the lease, right before a removal: why the folder now
+   * holds files of its own, or null. The late measurement dates no file
+   * inside a cache or install folder, so a file written there after
+   * `inspect` is seen only here.
+   */
+  readonly ownFilesNow?: (path: string) => Effect.Effect<string | null>;
   readonly report?: ScratchPassReport;
 }) {
   const removed: Array<ScratchRemoval> = [];
@@ -180,6 +191,8 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
         return kept(decision?.reason ?? "it is gone");
       const keep = yield* input.keepReason(folder);
       if (keep !== null) return kept(keep);
+      const own = input.ownFilesNow === undefined ? null : yield* input.ownFilesNow(folder);
+      if (own !== null) return kept(own);
       // Owners last, right before removal.
       if (yield* input.isOwned(folder))
         return kept("a thread, session, terminal or project uses it");

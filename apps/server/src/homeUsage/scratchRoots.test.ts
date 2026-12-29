@@ -401,15 +401,20 @@ function guardHome() {
   const dirty = mkdir(h.m4, "dirty");
   git(dirty, "init", "-q");
   NodeFS.writeFileSync(NodePath.join(dirty, "notes.md"), "draft");
-  // Hand-written work with no Git, no media and little data: scripts and a config backup.
+  // Hand-written work with no Git, no media and little data: scripts, notes and a config backup.
   const handWork = (root: string) => {
     const dir = put(root, "setup", "install-x.sh");
+    NodeFS.writeFileSync(NodePath.join(dir, "notes.md"), "steps\n");
     NodeFS.writeFileSync(NodePath.join(mkdir(dir, "backup"), "config.toml"), "token = 1\n", {
       mode: 0o600,
     });
   };
   handWork(h.primary);
   handWork(h.m4);
+  // Only a package install and an empty folder: the one kind of folder the pass removes.
+  const deps = mkdir(h.primary, "deps");
+  NodeFS.writeFileSync(NodePath.join(mkdir(deps, "node_modules", "pkg"), "index.js"), "x");
+  mkdir(deps, "empty");
   const busy = put(h.m4, "busy");
   put(h.m4, "owned");
   // Kept and 2 MB of real data: the held size must include machine roots.
@@ -488,18 +493,16 @@ describe.skipIf(HostProcessPlatform.defaultValue() === "win32")(
           expect(NodeFS.readdirSync(h.m4).toSorted()).toEqual(m4Folders);
 
           yield* guard.run(settings, h.later);
-          // The primary root loses plain folders, scripts and config backups
-          // included; nothing in a machine root is removed or recorded.
+          // The primary root loses only the folder of installs; folders with
+          // files of their own are offered. Nothing in a machine root is
+          // removed or recorded.
           expect(
             removals
               .map((entry) => [entry.rule, NodePath.relative(h.baseDir, entry.path)])
               .toSorted(),
-          ).toEqual([
-            ["scratch", "scratch/plain"],
-            ["scratch", "scratch/setup"],
-          ]);
+          ).toEqual([["scratch", "scratch/deps"]]);
           for (const entry of removals) expect(entry.apparentBytes).toBeGreaterThan(0);
-          expect(NodeFS.readdirSync(h.primary)).toEqual([]);
+          expect(NodeFS.readdirSync(h.primary).toSorted()).toEqual(["plain", "setup"]);
           expect(NodeFS.readdirSync(h.m4).toSorted()).toEqual(m4Folders);
           expect(NodeFS.readdirSync(h.m5).toSorted()).toEqual(["borrowed", "plain"]);
           expect(NodeFS.existsSync(NodePath.join(h.m4, "setup", "backup", "config.toml"))).toBe(
@@ -508,6 +511,8 @@ describe.skipIf(HostProcessPlatform.defaultValue() === "win32")(
           // Every old machine-root folder is offered with its root; used, owned
           // and borrowed ones are not.
           expect(offeredNames(h)).toEqual({
+            "scratch/plain": ["own-files"],
+            "scratch/setup": ["own-files"],
             "m4/scratch/big": ["machine-scratch", "large"],
             "m4/scratch/dirty": ["machine-scratch", "git-work"],
             "m4/scratch/plain": ["machine-scratch"],
@@ -531,6 +536,60 @@ describe.skipIf(HostProcessPlatform.defaultValue() === "win32")(
           expect(published.at(-1)?.parts.some((part) => part.key.startsWith("scratch:"))).toBe(
             false,
           );
+        }).pipe(Effect.provide(testLayer)),
+    );
+
+    EffectVitest.it.effect(
+      "keeps an old unowned primary folder of scripts, notes and a config backup and offers it as files of its own",
+      () =>
+        Effect.gen(function* () {
+          const h = home();
+          const setup = mkdir(h.primary, "setup");
+          NodeFS.writeFileSync(NodePath.join(setup, "install-x.sh"), "x");
+          NodeFS.writeFileSync(NodePath.join(setup, "notes.md"), "steps\n");
+          NodeFS.writeFileSync(NodePath.join(mkdir(setup, "backup"), "config.toml"), "token = 1\n");
+          const guardHomeOf = { ...h, busy: mkdir(h.user, "busy") };
+          const { guard, removals } = yield* buildGuard(guardHomeOf);
+
+          yield* guard.run(settings, NodeFS.statSync(setup).ctimeMs + 21 * DAY);
+          expect(removals).toEqual([]);
+          expect(NodeFS.existsSync(NodePath.join(setup, "install-x.sh"))).toBe(true);
+          expect(NodeFS.existsSync(NodePath.join(setup, "notes.md"))).toBe(true);
+          expect(NodeFS.existsSync(NodePath.join(setup, "backup", "config.toml"))).toBe(true);
+          expect(offeredNames(h)).toEqual({ "scratch/setup": ["own-files"] });
+          expect(readOffers(h)[0]?.detail).toMatch(
+            /^It holds files of its own that may be the only copy, such as (install-x\.sh|notes\.md), so it is never removed automatically\.$/,
+          );
+        }).pipe(Effect.provide(testLayer)),
+    );
+
+    EffectVitest.it.effect(
+      "removes an offered primary folder of its own files on request, with its checks, and records no automatic removal for it",
+      () =>
+        Effect.gen(function* () {
+          const h = guardHome();
+          const live = { owned: new Set<string>(), cwds: new Array<string>() };
+          const { guard, removals } = yield* buildGuard(h, Effect.void, live);
+          yield* guard.run(settings, h.later);
+          yield* TestClock.setTime(h.later);
+          const setup = NodePath.join(h.primary, "setup");
+          expect(offeredNames(h)["scratch/setup"]).toEqual(["own-files"]);
+          expect(removals.some((entry) => entry.path === setup)).toBe(false);
+
+          // A process works in it now.
+          live.cwds.push(NodePath.join(setup, "backup"));
+          expect(yield* guard.removeOffered(setup)).toMatchObject({
+            removed: false,
+            reason: expect.stringContaining("a running process"),
+          });
+          expect(NodeFS.existsSync(setup)).toBe(true);
+          live.cwds.length = 0;
+
+          const result = yield* guard.removeOffered(setup);
+          expect(result.removed).toBe(true);
+          expect(result.bytes).toBeGreaterThan(0);
+          expect(NodeFS.existsSync(setup)).toBe(false);
+          expect(offeredNames(h)["scratch/setup"]).toBeUndefined();
         }).pipe(Effect.provide(testLayer)),
     );
 
@@ -685,10 +744,9 @@ describe.skipIf(HostProcessPlatform.defaultValue() === "win32")(
           yield* guard.run(settings, h.later);
           yield* TestClock.setTime(h.later);
           // The primary root is this install's own; the machine roots stay.
-          expect(removals.map((entry) => NodePath.relative(h.baseDir, entry.path))).toEqual(
-            expect.arrayContaining(["scratch/plain", "scratch/setup"]),
-          );
-          expect(removals).toHaveLength(2);
+          expect(removals.map((entry) => NodePath.relative(h.baseDir, entry.path))).toEqual([
+            "scratch/deps",
+          ]);
           // An install appears while the request waits for the lease.
           armed = true;
           const plain = NodePath.join(h.m4, "plain");
