@@ -56,7 +56,7 @@ private struct AideSeatWatcher: View {
   var body: some View {
     Color.clear
       .onChange(of: scenePhase, initial: true) { old, phase in
-        router.isAppActive = phase == .active
+        router.setAppActive(phase == .active, in: model)
         // At launch the screens settle once their saved chat is restored.
         if old != phase { router.settleAideSeat(in: model) }
       }
