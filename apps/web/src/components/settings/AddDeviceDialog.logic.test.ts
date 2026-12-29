@@ -5,7 +5,6 @@ import { addDevicePlan } from "./AddDeviceDialog.logic";
 const machine = "M4";
 
 describe("addDevicePlan", () => {
-
   it("folds finished setup into one line that counts the phones", () => {
     expect(addDevicePlan({ choice: "phone", connect: on, phones: 1, machine }).ready?.text).toBe(
       "{machine} is on SpecWithCode Connect as {account}. 1 phone linked.",

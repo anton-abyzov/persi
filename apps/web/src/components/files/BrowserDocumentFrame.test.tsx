@@ -7,7 +7,6 @@ vi.mock("~/hooks/useHtmlRenderTheme", () => ({
 
 import { BrowserDocumentFrame, isStudioFileLinkId } from "./BrowserDocumentFrame";
 
-
 describe("BrowserDocumentFrame", () => {
   it("opens an HTML report on the shared report page, at the wide measure", () => {
     const html = renderToStaticMarkup(

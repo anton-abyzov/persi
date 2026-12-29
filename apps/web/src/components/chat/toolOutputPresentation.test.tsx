@@ -213,7 +213,6 @@ describe("terminal output and paging", () => {
 });
 
 describe("source output context", () => {
-
   it("colors trusted TSX and keeps search output plain even when it looks like JSON", async () => {
     const source = "export const View = () => <main>Hello</main>;\r\n";
     const element = await mount(

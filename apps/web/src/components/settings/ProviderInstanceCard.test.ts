@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { type ServerProviderModel } from "@specweave-studio/contracts";
 
-import { deriveProviderModelsForDisplay, nextProviderEnvironmentWithFieldValue } from "./ProviderInstanceCard";
+import {
+  deriveProviderModelsForDisplay,
+  nextProviderEnvironmentWithFieldValue,
+} from "./ProviderInstanceCard";
 
 describe("deriveProviderModelsForDisplay", () => {
   it("uses current config custom models instead of stale live custom rows", () => {
@@ -164,5 +167,4 @@ describe("provider environment helpers", () => {
       ),
     ).toEqual([{ name: "OPENAI_API_KEY", value: "new-key", sensitive: true }]);
   });
-
 });
