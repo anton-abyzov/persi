@@ -28,7 +28,14 @@ vi.mock("./ThreadArtifacts", () => ({
   ThreadArtifactStrip: () => null,
   useThreadViewables: () => [],
 }));
-vi.mock("./ViewerFileActions", () => ({ ViewerFileActions: () => null }));
+vi.mock("./ViewerFileActions", () => ({
+  ViewerFileActions: ({ menuItems }: { menuItems: ReactNode }) => <>{menuItems}</>,
+}));
+vi.mock("../ui/menu", () => ({
+  MenuItem: ({ children, onClick }: { children: ReactNode; onClick: () => void }) => (
+    <button onClick={onClick}>{children}</button>
+  ),
+}));
 vi.mock("../media/MediaVideoPlayer", () => ({ MediaVideoPlayer: () => null }));
 vi.mock("../media/MediaActions", () => ({
   MediaActions: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -40,6 +47,7 @@ vi.mock("../../assets/assetUrls", () => ({
 }));
 
 const threadRef = { environmentId: "env" as EnvironmentId, threadId: "thread" as ThreadId };
+const openFile = vi.fn();
 function Conversation({ names }: { names: string[] }) {
   const { dialogs, setExpandedImage } = useMediaPreviews(threadRef);
   return (
@@ -48,7 +56,15 @@ function Conversation({ names }: { names: string[] }) {
         <button
           key={name}
           onClick={() =>
-            setExpandedImage({ index: 0, images: [{ name, src: "/" + name, type: "video" }] })
+            setExpandedImage({
+              index: 0,
+              images: [{
+                name,
+                src: "/" + name,
+                type: "video",
+                actionsSource: { name, kind: "video", src: "/" + name, onOpenFile: openFile },
+              }],
+            })
           }
         >
           {name}
@@ -59,7 +75,10 @@ function Conversation({ names }: { names: string[] }) {
   );
 }
 
-it("keeps the side conversation's editor mounted through another reply and cancelled links", async () => {
+it.each(["reply", "hide thread", "open file"])("protects a side editor during %s", async (action) => {
+  discard.mockReset();
+  openFile.mockReset();
+  useViewerOverlayStore.getState().setThreadCollapsed(false);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const scroll = Element.prototype.scrollIntoView;
   Element.prototype.scrollIntoView = vi.fn();
@@ -100,6 +119,38 @@ it("keeps the side conversation's editor mounted through another reply and cance
       );
       draft.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    if (action === "hide thread") {
+      const toggle = async (label: string) => {
+        const button = document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+        expect(button).not.toBeNull();
+        await act(async () => button!.click());
+      };
+      await toggle("Hide thread");
+      expect(note()).toBe(draft);
+      expect(document.querySelector("aside[hidden]")).not.toBeNull();
+      await toggle("Show thread");
+      expect(note()).toBe(draft);
+      expect(draft.value).toBe("Keep this shot");
+      expect(discard).not.toHaveBeenCalled();
+      return;
+    }
+    if (action === "open file") {
+      let answer!: (value: boolean) => void;
+      discard.mockImplementationOnce(() => new Promise<boolean>((resolve) => { answer = resolve; }));
+      await click("Open in file viewer");
+      expect(discard).toHaveBeenCalledTimes(1);
+      expect(openFile).not.toHaveBeenCalled();
+      expect(note()).toBe(draft);
+      await act(async () => answer(false));
+      expect(openFile).not.toHaveBeenCalled();
+      expect(note()).toBe(draft);
+      expect(draft.value).toBe("Keep this shot");
+      discard.mockResolvedValueOnce(true);
+      await click("Open in file viewer");
+      expect(openFile).toHaveBeenCalledTimes(1);
+      expect(draft.isConnected).toBe(false);
+      return;
+    }
     await click("third.mp4");
     const close = document.querySelector<HTMLButtonElement>('[aria-label="Close video preview"]');
     expect(close).not.toBeNull();
