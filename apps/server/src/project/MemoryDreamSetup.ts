@@ -107,7 +107,11 @@ export function memoryDreamSetupSteps(input: MemoryDreamSetupInput): MemoryDream
     }
     // Without a model there is nothing to run it on yet; try again later.
     if (project.defaultModelSelection === null) continue;
-    steps.push({ kind: "create", projectId, model: withoutLongRunningEffort(project.defaultModelSelection) });
+    steps.push({
+      kind: "create",
+      projectId,
+      model: withoutLongRunningEffort(project.defaultModelSelection),
+    });
   }
   return steps;
 }

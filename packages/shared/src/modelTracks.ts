@@ -720,7 +720,8 @@ export function projectDraftModelSelection(
   providers: ReadonlyArray<TrackProvider>,
 ): ModelSelection | null {
   // A default saved with the long-running level starts a draft at the model's own level.
-  const saved = settings.defaultModelSelection && withoutLongRunningEffort(settings.defaultModelSelection);
+  const saved =
+    settings.defaultModelSelection && withoutLongRunningEffort(settings.defaultModelSelection);
   if (settings.threadModelMode !== "tracks") return saved;
   return firstDailyTrackEntry(settings, providers) ?? saved;
 }

@@ -3158,8 +3158,6 @@ export function ProjectWorkspaceSurface({
 }
 
 /** The model a new thread here starts on: never another thread's or a default's long-running effort. */
-function newThreadModel<S extends { readonly options?: ModelSelection["options"] }>(
-  selection: S | null | undefined,
-): S | null | undefined {
-  return selection ? withoutLongRunningEffort(selection) : selection;
+function newThreadModel(selection: ModelSelection | null | undefined): ModelSelection | null {
+  return selection ? withoutLongRunningEffort(selection) : null;
 }

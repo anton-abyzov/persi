@@ -115,7 +115,11 @@ export function briefingSetupStep(input: BriefingSetupInput): BriefingSetupStep 
   }
   // Without a model there is nothing to run it on yet; try again later.
   if (assistant.defaultModelSelection === null) return null;
-  return { kind: "create", projectId, model: withoutLongRunningEffort(assistant.defaultModelSelection) };
+  return {
+    kind: "create",
+    projectId,
+    model: withoutLongRunningEffort(assistant.defaultModelSelection),
+  };
 }
 
 export function briefingRoutine(
