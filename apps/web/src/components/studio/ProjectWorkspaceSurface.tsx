@@ -468,6 +468,9 @@ export function ProjectWorkspaceSurface({
       mainCoordinatorId,
       !pageHidden,
       loadedProjects,
+      selected !== null || restoringThread,
+      // Once the project's read answers without a coordinator, nothing subscribes to wait for.
+      conversationCoordinatorId,
     );
   // "Open coordinator on X" only where X kept a conversation of its own.
   const checkouts = useMemo(

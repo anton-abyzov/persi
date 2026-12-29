@@ -3951,17 +3951,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               SELECT node_id FROM orchestration_v2_projection_nodes
               WHERE thread_id = ${threadId} AND status IN ('pending','starting','running','waiting')
               UNION
+              -- One branch per condition, each an index seek: an OR across them reads
+              -- every row of the thread, which costs hundreds of ms on a cold cache.
+              -- "+thread_id" keeps the run id seeks off the thread index.
               SELECT root_node_id FROM orchestration_v2_projection_run_attempts
-              WHERE thread_id = ${threadId} AND (
-                status IN ('pending','starting','running','waiting')
-                OR run_id IN (SELECT value FROM json_each(${cohortRunIds}))
-                OR run_id = ${window.requiredRunId ?? null})
+              WHERE thread_id = ${threadId} AND status IN ('pending','starting','running','waiting')
+              UNION
+              SELECT root_node_id FROM orchestration_v2_projection_run_attempts
+              WHERE run_id IN (SELECT value FROM json_each(${cohortRunIds}))
+                AND +thread_id = ${threadId}
+              UNION
+              SELECT root_node_id FROM orchestration_v2_projection_run_attempts
+              WHERE run_id = ${window.requiredRunId ?? null} AND +thread_id = ${threadId}
               UNION
               SELECT json_extract(payload_json, '$.rootNodeId') FROM orchestration_v2_projection_runs
-              WHERE thread_id = ${threadId} AND (
-                status IN ('queued','preparing','starting','running','waiting')
-                OR run_id IN (SELECT value FROM json_each(${cohortRunIds}))
-                OR run_id = ${window.requiredRunId ?? null})
+              WHERE thread_id = ${threadId}
+                AND status IN ('queued','preparing','starting','running','waiting')
+              UNION
+              SELECT json_extract(payload_json, '$.rootNodeId') FROM orchestration_v2_projection_runs
+              WHERE run_id IN (SELECT value FROM json_each(${cohortRunIds}))
+                AND +thread_id = ${threadId}
+              UNION
+              SELECT json_extract(payload_json, '$.rootNodeId') FROM orchestration_v2_projection_runs
+              WHERE run_id = ${window.requiredRunId ?? null} AND +thread_id = ${threadId}
               UNION
               SELECT node_id FROM orchestration_v2_projection_runtime_requests
               WHERE thread_id = ${threadId} AND status IN ('pending','waiting')
@@ -4016,10 +4028,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_runs
-            WHERE thread_id = ${threadId}
-              AND (status IN ('queued','preparing','starting','running','waiting')
-                OR run_id IN (SELECT value FROM json_each(${cohortRunIds}))
-                OR run_id = ${window.requiredRunId ?? null})
+            WHERE +thread_id = ${threadId}
+              -- Rows found by index seeks; an OR would read every run of the thread.
+              AND rowid IN (
+                SELECT rowid FROM orchestration_v2_projection_runs
+                WHERE thread_id = ${threadId}
+                  AND status IN ('queued','preparing','starting','running','waiting')
+                UNION ALL
+                SELECT rowid FROM orchestration_v2_projection_runs
+                WHERE run_id IN (SELECT value FROM json_each(${cohortRunIds}))
+                UNION ALL
+                SELECT rowid FROM orchestration_v2_projection_runs
+                WHERE run_id = ${window.requiredRunId ?? null})
             ORDER BY ordinal ASC
           `,
           fields !== undefined && !fields.includes("attempts")
@@ -4033,9 +4053,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_run_attempts
-            WHERE thread_id = ${threadId}
-              AND (status IN ('pending','starting','running','waiting')
-                OR run_id IN (SELECT value FROM json_each(${cohortRunIds})))
+            WHERE +thread_id = ${threadId}
+              -- Rows found by index seeks; an OR would read every attempt of the thread.
+              AND rowid IN (
+                SELECT rowid FROM orchestration_v2_projection_run_attempts
+                WHERE thread_id = ${threadId} AND status IN ('pending','starting','running','waiting')
+                UNION ALL
+                SELECT rowid FROM orchestration_v2_projection_run_attempts
+                WHERE run_id IN (SELECT value FROM json_each(${cohortRunIds})))
             ORDER BY run_id ASC, attempt_ordinal ASC
           `,
           fields !== undefined && !fields.includes("nodes")
@@ -4069,12 +4094,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_subagents
-            WHERE thread_id = ${threadId}
+            WHERE +thread_id = ${threadId}
               ${filter?.subagentChildThreadId === undefined ? sql`` : sql`AND child_thread_id = ${filter.subagentChildThreadId}`}
               ${filter?.subagentOrigin === undefined ? sql`` : sql`AND origin = ${filter.subagentOrigin}`}
-              AND (status IN ('pending','starting','running','waiting')
-                OR run_id IN (SELECT value FROM json_each(${cohortRunIds}))
-                OR parent_node_id IN (SELECT value FROM json_each(${cohortNodeIds})))
+              -- Rows found by index seeks; an OR would read every subagent of the thread.
+              AND rowid IN (
+                SELECT rowid FROM orchestration_v2_projection_subagents
+                WHERE thread_id = ${threadId} AND status IN ('pending','starting','running','waiting')
+                UNION ALL
+                SELECT rowid FROM orchestration_v2_projection_subagents
+                WHERE run_id IN (SELECT value FROM json_each(${cohortRunIds}))
+                UNION ALL
+                SELECT rowid FROM orchestration_v2_projection_subagents
+                WHERE parent_node_id IN (SELECT value FROM json_each(${cohortNodeIds})))
             ORDER BY COALESCE(started_at, ''), subagent_id ASC
           `,
           fields !== undefined && !fields.includes("providerSessions")
@@ -4158,10 +4190,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_provider_turns
-            WHERE thread_id = ${threadId}
-              AND (status IN ('starting','running','waiting')
-                OR provider_turn_id IN (SELECT value FROM json_each(${cohortProviderTurnIds}))
-                OR node_id IN (SELECT value FROM json_each(${cohortNodeIds})))
+            WHERE +thread_id = ${threadId}
+              -- Rows found by index seeks; an OR would read every turn of the thread.
+              AND rowid IN (
+                SELECT rowid FROM orchestration_v2_projection_provider_turns
+                WHERE thread_id = ${threadId} AND status IN ('starting','running','waiting')
+                UNION ALL
+                SELECT rowid FROM orchestration_v2_projection_provider_turns
+                WHERE provider_turn_id IN (SELECT value FROM json_each(${cohortProviderTurnIds}))
+                UNION ALL
+                SELECT rowid FROM orchestration_v2_projection_provider_turns
+                WHERE node_id IN (SELECT value FROM json_each(${cohortNodeIds})))
             ORDER BY provider_thread_id ASC, ordinal ASC
           `,
           fields !== undefined && !fields.includes("runtimeRequests")
@@ -4202,12 +4241,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               `
               : sql<PayloadRow>`
                 SELECT payload_json FROM orchestration_v2_projection_messages AS message
-                WHERE message.thread_id = ${threadId}
-                  AND (
-                    message.message_id IN (
-                      SELECT value FROM json_each(${cohortMessageIds})
-                    )
-                    OR message.run_id IN (
+                WHERE +message.thread_id = ${threadId}
+                  -- Rows found by index seeks; an OR would read every message of the thread.
+                  AND message.rowid IN (
+                    SELECT rowid FROM orchestration_v2_projection_messages
+                    WHERE message_id IN (SELECT value FROM json_each(${cohortMessageIds}))
+                    UNION ALL
+                    SELECT rowid FROM orchestration_v2_projection_messages
+                    WHERE run_id IN (
                       SELECT run_id FROM orchestration_v2_projection_runs
                       WHERE thread_id = ${threadId}
                         AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
@@ -4260,11 +4301,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_checkpoints
-            WHERE thread_id = ${threadId}
-              AND (status IN ('pending','capturing')
-                OR checkpoint_id IN (SELECT value FROM json_each(${cohortCheckpointIds}))
-                OR run_id IN (SELECT value FROM json_each(${cohortRunIds}))
-                OR node_id IN (SELECT value FROM json_each(${cohortNodeIds})))
+            WHERE +thread_id = ${threadId}
+              -- Rows found by index seeks; an OR would read every checkpoint of the thread.
+              AND rowid IN (
+                SELECT rowid FROM orchestration_v2_projection_checkpoints
+                WHERE thread_id = ${threadId} AND status IN ('pending','capturing')
+                UNION ALL
+                SELECT rowid FROM orchestration_v2_projection_checkpoints
+                WHERE checkpoint_id IN (SELECT value FROM json_each(${cohortCheckpointIds}))
+                UNION ALL
+                SELECT rowid FROM orchestration_v2_projection_checkpoints
+                WHERE run_id IN (SELECT value FROM json_each(${cohortRunIds}))
+                UNION ALL
+                SELECT rowid FROM orchestration_v2_projection_checkpoints
+                WHERE node_id IN (SELECT value FROM json_each(${cohortNodeIds})))
             ORDER BY scope_id ASC, ordinal_within_scope ASC
           `,
           fields !== undefined && !fields.includes("contextHandoffs")

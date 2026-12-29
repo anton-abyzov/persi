@@ -1,20 +1,66 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@specweave-studio/client-runtime/state/shell";
-import type { ThreadId } from "@specweave-studio/contracts";
+import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
 import type { ThreadLinkTarget } from "@specweave-studio/client-runtime/state/threads";
 import { presentArchivedSnapshot, useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
 import {
   useThreadLinkTargets,
   useThreadShells,
   useThreadShellsForProjectRefs,
+  useThreadStatus,
 } from "../state/entities";
 import { HostIds } from "./threadRows";
 import { departedLinkSeats, projectExecutionScopes, logicalProjectThreads } from "./projectDomain";
 
 const NO_PROJECTS: readonly EnvironmentProject[] = [];
+const NO_ENVIRONMENTS: readonly EnvironmentId[] = [];
+
+/** How long the archive read waits for the coordinator at most. */
+export const ARCHIVE_READ_WAIT_MS = 1500;
+/** Machines whose archive has been asked for once: later project views read it at once. */
+const archiveAsked = new Set<string>();
+
+/** Forgets which machines' archives were asked for; for tests. */
+export function resetArchiveReadWait(): void {
+  archiveAsked.clear();
+}
+
+/**
+ * Whether a project view may ask for its machines' archived threads yet. The machine
+ * answers one read at a time, and a cold archive read takes up to a second, so a project
+ * opened first after launch would wait for it before its coordinator's history arrives.
+ * The read waits until the coordinator is live, the project has no coordinator, the
+ * view needs archived rows now (a thread named in the address), or ARCHIVE_READ_WAIT_MS
+ * passes. A machine asked once is never held again: its answer is kept by then.
+ */
+export function useArchiveReadReady(
+  environmentIds: readonly string[],
+  coordinator: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | null,
+  archiveNow: boolean,
+): boolean {
+  const status = useThreadStatus(coordinator);
+  const asked = environmentIds.every((id) => archiveAsked.has(id));
+  const [waited, setWaited] = useState(false);
+  const ready =
+    asked ||
+    archiveNow ||
+    waited ||
+    coordinator === null ||
+    status === "live" ||
+    status === "deleted";
+  useEffect(() => {
+    if (ready) return;
+    const timer = setTimeout(() => setWaited(true), ARCHIVE_READ_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [ready]);
+  useEffect(() => {
+    if (ready) for (const id of environmentIds) archiveAsked.add(id);
+  }, [ready, environmentIds]);
+  return ready;
+}
 
 interface ArchivedIndex {
   readonly rows: readonly EnvironmentThreadShell[];
@@ -140,6 +186,10 @@ export function useProjectThreadInventory(
   withEveryThread = true,
   /** Every project the window has loaded: a linked seat's own view of the link. */
   loadedProjects: readonly EnvironmentProject[] = NO_PROJECTS,
+  /** The view needs archived rows now, such as for a thread named in the address. */
+  archiveNow = false,
+  /** The coordinator whose history the view opens; the archive read waits for it. */
+  archiveCoordinatorId: ThreadId | null = mainCoordinatorId,
 ) {
   // A string, so an unrelated project's update keeps the scopes as they are.
   const departedKey = useMemo(
@@ -152,9 +202,24 @@ export function useProjectThreadInventory(
       (scope) => !departed.has(`${scope.environmentId}:${scope.projectId}`),
     );
   }, [project, iconCheckouts, departedKey]);
-  const archived = useArchivedThreadSnapshots([
-    ...new Set(executionScopes.map((scope) => scope.environmentId)),
-  ]);
+  const archiveEnvironments = useMemo(
+    () => [...new Set(executionScopes.map((scope) => scope.environmentId))],
+    [executionScopes],
+  );
+  const coordinatorRef = useMemo(
+    () =>
+      archiveCoordinatorId === null
+        ? null
+        : { environmentId: project.environmentId, threadId: archiveCoordinatorId },
+    [project.environmentId, archiveCoordinatorId],
+  );
+  const archiveReady = useArchiveReadReady(archiveEnvironments, coordinatorRef, archiveNow);
+  const asked = useArchivedThreadSnapshots(archiveReady ? archiveEnvironments : NO_ENVIRONMENTS);
+  // Held back, the archive still counts as loading, so nothing waiting on it settles early.
+  const archived = useMemo(
+    () => (archiveReady ? asked : { ...asked, isLoading: true }),
+    [archiveReady, asked],
+  );
   // Presented once globally per archive answer and shared across kept project views.
   const archivedRows = useMemo(() => {
     if (archived.snapshots.length === 0) return [] as readonly EnvironmentThreadShell[];
