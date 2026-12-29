@@ -102,6 +102,26 @@ describe("RemoteWorkerStore", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps a row whose decision is still open, and reads a kind it does not know", () =>
+    Effect.gen(function* () {
+      const store = yield* RemoteWorkerStore.RemoteWorkerStore;
+      const old = "2026-09-01T00:00:00.000Z";
+      const asks = {
+        projectId: "remote-project",
+        requests: [{ id: "ask-1", kind: "a-kind-from-later" }],
+        decision: { text: "Which region?", runId: "run-1" },
+      };
+      yield* store.modify("rwt:open", () =>
+        row({ id: "rwt:open", state: "idle", updatedAt: old, asks }),
+      );
+      yield* store.modify("rwt:closed", () =>
+        row({ id: "rwt:closed", state: "idle", updatedAt: old, asks: null }),
+      );
+      expect(yield* store.prune(Date.parse("2026-10-12T00:00:00.000Z"))).toBe(1);
+      expect(yield* store.list).toMatchObject([{ id: "rwt:open", asks }]);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("keeps a lowered launch's modes and reads rows written before them", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

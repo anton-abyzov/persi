@@ -709,6 +709,270 @@ describe("a remote worker waiting on the person", () => {
   });
 });
 
+/** A machine that says on a wait what its thread asks the person, as a current release does. */
+describe("a worker whose machine reports what it asks", () => {
+  type Ask = { readonly id: string; readonly kind: string };
+  const askPeer = () => {
+    const peer = {
+      status: "running",
+      requests: [] as Array<Ask>,
+      decision: null as { text: string; runId: string | null } | null,
+      down: false,
+      gone: false,
+      /** Every wait, with what the caller said it knew. */
+      waits: [] as Array<Record<string, unknown>>,
+      reads: 0,
+    };
+    let changed: () => void = () => {};
+    const change = (next: Partial<typeof peer>) => {
+      Object.assign(peer, next);
+      changed();
+    };
+    const answer = (timedOut: boolean) => ({
+      result: {
+        threadId: "b-thread-1",
+        runId: "b-run-1",
+        status: peer.status,
+        timedOut,
+        asks: {
+          projectId: "remote-project",
+          requests: peer.requests,
+          decision: peer.decision,
+        },
+      },
+    });
+    const wait: FakeToolHandler = async (args) => {
+      peer.waits.push(args);
+      if (peer.down) return { raw: new Response("down", { status: 503 }) };
+      if (peer.gone)
+        return {
+          failure: JSON.stringify({
+            code: "thread_not_found",
+            message: "Thread b-thread-1 was not found.",
+          }),
+        };
+      const known = (args.knownAskIds as ReadonlyArray<string> | undefined) ?? [];
+      const settled = () =>
+        peer.status !== "running" ||
+        peer.requests.length !== known.length ||
+        peer.requests.some(({ id }) => !known.includes(id));
+      if (!settled())
+        await Promise.race([
+          new Promise<void>((resolve) => {
+            changed = resolve;
+          }),
+          Effect.runPromise(Effect.sleep(Number(args.timeoutMs))),
+        ]);
+      return answer(!settled());
+    };
+    const tools = {
+      studio_thread_wait: wait,
+      studio_thread_read: () => {
+        peer.reads += 1;
+        return { result: {} };
+      },
+    };
+    return { peer, change, tools };
+  };
+  const listed = Effect.gen(function* () {
+    const workers = yield* RemoteWorkers.RemoteWorkers;
+    return (yield* workers.workersForProject(launchInput().localProject.id))[0];
+  });
+  const launch = Effect.gen(function* () {
+    yield* allow();
+    const workers = yield* RemoteWorkers.RemoteWorkers;
+    yield* workers.launch(launchInput());
+  });
+  const DECISION = { text: "Which region should this run in?", runId: "b-run-1" };
+
+  it.live(
+    "shows a new ask with its kind without waiting out the poll, and drops it once answered",
+    () => {
+      const { peer, change, tools } = askPeer();
+      // The poll alone would take a minute, longer than this test may run.
+      const { layer } = setup(tools, { waitMs: 60_000, confirmWaitingMs: 60_000 });
+      return Effect.gen(function* () {
+        yield* launch;
+        yield* eventually(
+          Effect.sync(() => peer.waits.length),
+          (count) => count >= 1,
+        );
+        expect(peer.waits[0]).toMatchObject({ knownAskIds: [], timeoutMs: 60_000 });
+        change({ requests: [{ id: "ask-1", kind: "command" }] });
+        const [row] = yield* eventually(rows, (all) => all[0]?.lastStatus === "waiting_on_you");
+        expect(row?.asks?.requests).toEqual([{ id: "ask-1", kind: "command" }]);
+        expect(yield* listed).toMatchObject({
+          lastStatus: "waiting_on_you",
+          asks: {
+            projectId: "remote-project",
+            pending: [{ id: "ask-1", kind: "command" }],
+            openDecision: null,
+          },
+        });
+        change({ requests: [] });
+        yield* eventually(rows, (all) => all[0]?.lastStatus === "running");
+        expect(yield* listed).not.toHaveProperty("asks");
+        expect(peer.reads).toBe(0);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.live("tells the caller once, and only of an ask that stays open", () => {
+    const { peer, change, tools } = askPeer();
+    const { world, layer } = setup(tools, { waitMs: 60_000, confirmWaitingMs: 80 });
+    return Effect.gen(function* () {
+      yield* launch;
+      // Answered within moments, as a Full access machine answers its own approval.
+      change({ requests: [{ id: "ask-1", kind: "command" }] });
+      yield* eventually(rows, (all) => all[0]?.lastStatus === "waiting_on_you");
+      change({ requests: [] });
+      yield* eventually(rows, (all) => all[0]?.lastStatus === "running");
+      yield* Effect.sleep("120 millis");
+      expect(world.wakes).toEqual([]);
+      change({ requests: [{ id: "ask-2", kind: "user_input" }] });
+      yield* eventually(
+        Effect.sync(() => world.wakes.length),
+        (count) => count > 0,
+      );
+      yield* Effect.sleep("120 millis");
+      change({ requests: [{ id: "ask-3", kind: "user_input" }] });
+      yield* eventually(rows, (all) => all[0]?.asks?.requests[0]?.id === "ask-3");
+      yield* Effect.sleep("120 millis");
+      expect(world.wakes.map((wake) => wake.commandId)).toEqual([
+        "remote-worker-waiting:rwt:command-1:b-run-1",
+      ]);
+      expect(peer.reads).toBe(0);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.live("asks a machine that repeats itself no more often than the floor", () => {
+    let waits = 0;
+    const { layer } = setup(
+      {
+        studio_thread_wait: () => {
+          waits += 1;
+          return {
+            result: {
+              ...stillRunning("b-run-1").result,
+              timedOut: false,
+              asks: {
+                projectId: "remote-project",
+                requests: [{ id: `ask-${waits}`, kind: "command" }],
+                decision: null,
+              },
+            },
+          };
+        },
+      },
+      { askFloorMs: 100, confirmWaitingMs: 60_000 },
+    );
+    return Effect.gen(function* () {
+      yield* launch;
+      yield* Effect.sleep("350 millis");
+      expect(waits).toBeGreaterThan(1);
+      expect(waits).toBeLessThanOrEqual(5);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.live("keeps a finished worker's open decision until it closes there", () => {
+    const { change, tools } = askPeer();
+    const { world, layer } = setup(tools, { waitMs: 60_000 });
+    return Effect.gen(function* () {
+      yield* launch;
+      change({ status: "completed", decision: DECISION });
+      const [row] = yield* eventually(rows, (all) => all[0]?.state === "idle");
+      expect(row?.asks?.decision).toEqual(DECISION);
+      expect(yield* listed).toMatchObject({
+        state: "idle",
+        asks: { pending: [], openDecision: DECISION },
+      });
+      yield* Effect.sleep("60 millis");
+      expect((yield* rows)[0]?.asks?.decision).toEqual(DECISION);
+      // Answered over there: the thread works again, then ends with nothing open.
+      change({ status: "running", decision: null });
+      yield* eventually(listed, (worker) => worker?.asks === undefined);
+      change({ status: "completed", decision: { ...DECISION, runId: "b-run-2" } });
+      yield* eventually(listed, (worker) => worker?.asks?.openDecision?.runId === "b-run-2");
+      change({ decision: null });
+      yield* eventually(rows, (all) => all[0]?.asks === null);
+      // The run-finished wake is sent once, and the decision adds none.
+      expect(world.wakes.map((wake) => wake.commandId)).toEqual([
+        "remote-worker-wake:rwt:command-1:b-run-1",
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.live("sees a decision its machine reads a moment after the run ended", () => {
+    const { peer, change, tools } = askPeer();
+    const { layer } = setup(tools, { waitMs: 60_000, askFirstLookMs: 30 });
+    return Effect.gen(function* () {
+      yield* launch;
+      change({ status: "completed" });
+      yield* eventually(rows, (all) => all[0]?.state === "idle");
+      peer.decision = DECISION;
+      yield* eventually(listed, (worker) => worker?.asks?.openDecision?.text === DECISION.text);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.live(
+    "keeps the decision, marked unreachable, while its machine is away, and drops it with the thread",
+    () => {
+      const { change, tools } = askPeer();
+      const { layer } = setup(tools, { waitMs: 60_000 });
+      return Effect.gen(function* () {
+        yield* launch;
+        change({ status: "completed", decision: DECISION });
+        yield* eventually(rows, (all) => all[0]?.state === "idle");
+        change({ down: true });
+        yield* eventually(listed, (worker) => worker?.reachable === false);
+        expect((yield* listed)?.asks?.openDecision).toEqual(DECISION);
+        change({ down: false });
+        yield* eventually(listed, (worker) => worker?.reachable === true);
+        expect((yield* listed)?.asks?.openDecision).toEqual(DECISION);
+        change({ gone: true });
+        yield* eventually(rows, (all) => all[0]?.asks === null);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.live("watches an open decision again after this server restarts", () => {
+    const { peer, tools } = askPeer();
+    peer.status = "completed";
+    const { layer } = setup(tools);
+    return Effect.gen(function* () {
+      const store = yield* RemoteWorkerStore.RemoteWorkerStore;
+      const follower = yield* RemoteWorkerFollower.RemoteWorkerFollower;
+      yield* allow();
+      // Long finished: only its open decision brings it back.
+      yield* store.modify("rwt:old", () => ({
+        id: "rwt:old",
+        callerThreadId: "coordinator",
+        projectId: launchInput().localProject.id,
+        machineId: "m1",
+        environmentId: "env-m1",
+        remoteProjectId: "remote-project",
+        remoteThreadId: "b-thread-1",
+        title: "Fix the flaky test",
+        launchStartedAt: "2026-10-01T00:00:00.000Z",
+        followedRunId: "b-run-1",
+        reportBack: true,
+        state: "idle",
+        lastStatus: "completed",
+        deliveredRunIds: ["b-run-1"],
+        lostContactNotified: false,
+        lastError: null,
+        updatedAt: DateTime.formatIso(
+          DateTime.makeUnsafe(yield * Clock.currentTimeMillis - 86_400_000),
+        ),
+        asks: { projectId: "remote-project", requests: [], decision: DECISION },
+      }));
+      yield* follower.resume;
+      yield* eventually(rows, (all) => all[0]?.asks === null);
+      expect(peer.waits.length).toBeGreaterThan(1);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
 describe("RemoteStudioMcpClient sessions", () => {
   it.live("one call timing out does not break the others sharing the machine's session", () => {
     const slow: FakeToolHandler = async () => {
