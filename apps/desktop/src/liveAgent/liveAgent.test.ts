@@ -13010,6 +13010,7 @@ describe("opening by name and the progress rule (t80)", () => {
     ["Terminal", "com.apple.Terminal", ["Open the Terminal to-do list"], false],
     ["System Settings", "com.apple.systempreferences", ["Open the settings tab"], false],
     ["Persi", "com.specweave.studio", ["Open Safari, Persi"], false],
+    ["Terminal", "com.apple.Terminal", ["Open Terminal and then close the command line"], false],
     ["Terminal", "com.apple.Terminal", ["Jarvis, I said open Terminal"], true],
     ["Terminal", "com.apple.Terminal", ["Open Terminal and then open Notes"], true],
     ["System Settings", "com.apple.systempreferences", ["Open Notes and Settings"], true],

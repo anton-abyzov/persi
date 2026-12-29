@@ -658,7 +658,7 @@ export function asksForGuardedApp(
     );
   };
   /** Whether some words of the clause name this app or its kind: "I closed Terminal by mistake". */
-  const mentions = (words: readonly string[]) =>
+  const mentions = (words: readonly string[], any = false) =>
     words.some((_, at) =>
       [1, 2, 3].some(
         (size) =>
@@ -668,6 +668,7 @@ export function asksForGuardedApp(
               .slice(at, at + size)
               .join(" ")
               .replace(/[^\p{L}\p{N}' -]/gu, "");
+            if (any && (isKindWord(slice) || names(slice, false))) return true;
             const found = matchAppOn(slice, [entry]);
             return found.kind === "one" && found.tier === "exact";
           })(),
@@ -746,7 +747,8 @@ export function asksForGuardedApp(
         // "close Safari and open Terminal", never "open Terminal and close it".
         const object = words.slice(1);
         // Before the open, "close this" means what is on the screen now.
-        if (object.length === 0 || mentions(words)) return false;
+        // Closing this app by any of its names: "close Percy", "close the command line".
+        if (object.length === 0 || mentions(words.slice(1), true)) return false;
         if (index > span.end && PRONOUN.test(object.join(" "))) return false;
         continue;
       }
