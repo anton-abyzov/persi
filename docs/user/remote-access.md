@@ -292,8 +292,8 @@ and joins **Other machines**.
 
 The remote host must be Linux or an Apple Silicon Mac with `curl` or `wget`,
 `tar`, `sha256sum` or `shasum`, and [provider setup](./install.md#providers).
-The first launch downloads Persi's server to `~/.specweave-studio/runtime` on the host, so
-it takes longer than later ones.
+The first launch downloads Persi's server to `~/.specwithcode/runtime` on the host (a host that
+only has the older `~/.specweave-studio` keeps using it), so it takes longer than later ones.
 Provider CLIs must be on the `PATH` of a non-interactive login shell there;
 check with:
 
