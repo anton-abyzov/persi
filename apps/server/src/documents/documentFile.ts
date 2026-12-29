@@ -61,13 +61,23 @@ export class HeldFile {
     }
   }
 
+  /** How many names the held file still has; null when that is not known. */
+  #names(): number | null {
+    try {
+      return this.#fd === null ? null : NodeFS.fstatSync(this.#fd).nlink;
+    } catch {
+      return null;
+    }
+  }
+
   /** Whether the held file has no name any more. False when that is not known. */
   gone(): boolean {
-    try {
-      return this.#fd !== null && NodeFS.fstatSync(this.#fd).nlink === 0;
-    } catch {
-      return false;
-    }
+    return this.#names() === 0;
+  }
+
+  /** Asked once another file has its name: whether the held one went elsewhere. False when not known. */
+  elsewhere(): boolean {
+    return (this.#names() ?? 0) > 0;
   }
 
   release(): void {

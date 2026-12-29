@@ -575,17 +575,16 @@ const make = Effect.gen(function* () {
         fileOf(exists) !== undefined &&
         fileOf(session.fileStat) !== undefined &&
         fileOf(exists) !== fileOf(session.fileStat);
+      const same = read.file.revision === session.fileRevision;
+      const continues = sheetContinues(session.saved.document, read.file.document);
       // Many tools save by putting a new file in the place of the old one, which is then gone.
+      // Where that cannot be told and nothing is unsaved, the sheet itself has to say so.
       const savedOver =
-        session.held.gone() && sheetContinues(session.saved.document, read.file.document);
-      if (
-        replaced &&
-        !savedOver &&
-        (session.dirty || read.file.revision === session.fileRevision)
-      ) {
-        // Another sheet under the name: it reads as this one last did, or there are edits here
-        // it has not got while this one went elsewhere or reads unlike it. Nothing made in this
-        // one, now or by an edit still being typed, is written into what took its place.
+        continues &&
+        (session.held.gone() || (!session.dirty && !same && !session.held.elsewhere()));
+      if (replaced && !savedOver) {
+        // Another sheet under the name: this one went elsewhere, or reads unlike it. Nothing made
+        // in this one, now or by an edit still being typed, is written into what took its place.
         const unsaved = session.dirty;
         if (unsaved) {
           // Kept from before and only looked at here: the log stays for who may edit.
