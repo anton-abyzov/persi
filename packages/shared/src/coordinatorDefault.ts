@@ -13,7 +13,7 @@ import {
   type ServerProviderModel,
 } from "@specweave-studio/contracts";
 
-import { effortRank, findEffortDescriptor } from "./effortLevel.ts";
+import { effortRank, findEffortDescriptor, withoutLongRunningEffort } from "./effortLevel.ts";
 import { canTakeTurn, isClaudeApiKeyProvider, isPerTokenProvider } from "./providerFallback.ts";
 import { isOpenModelRoute } from "./openModelPresets.ts";
 import { providerSetupProblem } from "./providerSetup.ts";
@@ -240,13 +240,14 @@ export function resolveCoordinatorModelSelection(input: {
   readonly scopedDefault?: ModelSelection | null | undefined;
   readonly providers?: ReadonlyArray<ServerProvider> | null | undefined;
 }): ModelSelection | null {
-  return (
+  const selection =
     input.saved ??
     input.coordinatorThreadModel ??
     input.projectDefault ??
     input.scopedDefault ??
-    (input.providers ? defaultCoordinatorModelSelection(input.providers) : null)
-  );
+    (input.providers ? defaultCoordinatorModelSelection(input.providers) : null);
+  // A saved or inherited model never brings a long-running effort to the coordinator.
+  return selection === null ? null : withoutLongRunningEffort(selection);
 }
 
 function hasOption(model: ServerProviderModel, id: string, value?: string): boolean {
@@ -359,7 +360,7 @@ export function coordinatorRunSelection(
   providers: ReadonlyArray<ServerProvider>,
 ): ModelSelection {
   return capCoordinatorEffort(
-    withDefaultModelOptions(selection, providers, "coordinator"),
+    withDefaultModelOptions(withoutLongRunningEffort(selection), providers, "coordinator"),
     providers,
   );
 }

@@ -24,6 +24,32 @@ import {
 const FOLDED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
 
 describe("serverSettings helpers", () => {
+  it("never saves a long-running effort as the default model, here or for one project", () => {
+    const projectId = ProjectId.make("project-1");
+    const persistent = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-6.3-astra",
+      options: [
+        { id: "reasoningEffort", value: "persistent" },
+        { id: "fastMode", value: true },
+      ],
+    };
+    const kept = { ...persistent, options: [{ id: "fastMode", value: true }] };
+    const saved = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      defaultModelSelection: persistent,
+      projectSettingsOverrideChanges: {
+        [projectId]: { set: { defaultModelSelection: persistent } },
+      },
+    });
+    expect(saved.defaultModelSelection).toEqual(kept);
+    expect(saved.projectSettingsOverrides[projectId]?.defaultModelSelection).toEqual(kept);
+    expect(
+      applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+        projectSettingsOverrides: { [projectId]: { defaultModelSelection: persistent } },
+      }).projectSettingsOverrides[projectId]?.defaultModelSelection,
+    ).toEqual(kept);
+  });
+
   it("changes one adversarial review field and replaces the reviewer list whole", () => {
     const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
     const muse = { instanceId: ProviderInstanceId.make("muse"), model: "muse-wonder-1.0" };

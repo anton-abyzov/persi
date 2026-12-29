@@ -21,6 +21,7 @@ import {
   type ServerProvider,
 } from "@specweave-studio/contracts";
 import { isSameModel, sameModelOn } from "./modelIdentity.ts";
+import { withoutLongRunningEffort } from "./effortLevel.ts";
 import {
   defaultLaneOfModel,
   effectiveModelLanes,
@@ -43,9 +44,12 @@ interface FallbackOrderRule {
 
 /** The user's explicit fallback order: the list, else the legacy single model, else nothing. */
 export function fallbackModelOrder(rule: FallbackOrderRule): ReadonlyArray<ModelSelection> {
+  // A thread moved to a fallback model never gets a long-running effort from the saved order.
   if (rule.providerLimitFallbackModels && rule.providerLimitFallbackModels.length > 0)
-    return rule.providerLimitFallbackModels;
-  return rule.providerLimitFallbackModelSelection ? [rule.providerLimitFallbackModelSelection] : [];
+    return rule.providerLimitFallbackModels.map((selection) => withoutLongRunningEffort(selection));
+  return rule.providerLimitFallbackModelSelection
+    ? [withoutLongRunningEffort(rule.providerLimitFallbackModelSelection)]
+    : [];
 }
 
 /** A fallback order entry's identity, for sets of entries already tried. */

@@ -26,6 +26,7 @@ import {
   resolveEffort,
   withEffortForModel,
   withEffortSelection,
+  withoutLongRunningEffort,
 } from "./effortLevel.ts";
 import { crossesToDaily, dailyEntryTakesComplexWork } from "./dailyContinuation.ts";
 import { describeModel, isSameModel, sameModelOn } from "./modelIdentity.ts";
@@ -1218,8 +1219,10 @@ function resolveProviderFallbackPass(input: {
     );
   }
   const home = (allowUnreported = !verifiedOnly) => {
-    const selection = input.rule.defaultModelSelection;
-    if (selection === null) return null;
+    // Home is a saved default: a thread sent there never gets a long-running effort from it.
+    const saved = input.rule.defaultModelSelection;
+    if (saved === null) return null;
+    const selection = withoutLongRunningEffort(saved);
     const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
     return usable(provider, selection.model, allowUnreported) &&
       !excluded(provider.instanceId, selection.model) &&
@@ -1344,7 +1347,10 @@ function resolveProviderFallbackPass(input: {
   // never shows a usage read, so free room the reads verify still comes
   // first; it only outranks a provider that reports no usage either. Gemini
   // and Vertex stay out here too.
-  const homeSelection = input.rule.defaultModelSelection;
+  const homeSelection =
+    input.rule.defaultModelSelection === null
+      ? null
+      : withoutLongRunningEffort(input.rule.defaultModelSelection);
   const homeProvider =
     homeSelection === null
       ? undefined

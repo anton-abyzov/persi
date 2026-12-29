@@ -185,6 +185,21 @@ describe("resolveCoordinatorModelSelection", () => {
     expect(resolveCoordinatorModelSelection({ providers: [codex, claude] })).toEqual(host);
   });
 
+  it("leaves a long-running effort out of a saved or inherited coordinator model", () => {
+    const persistent = [
+      { id: "reasoningEffort", value: "persistent" },
+      { id: "fastMode", value: true },
+    ];
+    const kept = [{ id: "fastMode", value: true }];
+    expect(resolveCoordinatorModelSelection({ saved: { ...saved, options: persistent } })).toEqual({
+      ...saved,
+      options: kept,
+    });
+    expect(
+      resolveCoordinatorModelSelection({ projectDefault: { ...worker, options: persistent } }),
+    ).toEqual({ ...worker, options: kept });
+  });
+
   it("names no model while providers are unknown or none is usable", () => {
     expect(resolveCoordinatorModelSelection({ saved: null })).toBeNull();
     expect(resolveCoordinatorModelSelection({ providers: [] })).toBeNull();

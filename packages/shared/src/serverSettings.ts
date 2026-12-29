@@ -23,6 +23,7 @@ import {
   followedSetupValues,
 } from "./sharedModelSetupPatch.ts";
 import { deepMerge } from "./Struct.ts";
+import { withoutLongRunningEffort } from "./effortLevel.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection } from "./model.ts";
 import { mergeMachineNicknames } from "./machineNicknames.ts";
@@ -201,7 +202,19 @@ export function applyProjectSettingsOverrideChange(
   for (const [key, value] of Object.entries(change.set ?? {})) {
     if (value !== undefined) next[key] = value;
   }
-  return Object.keys(next).length === 0 ? null : (next as ProjectSettingsOverrides);
+  return Object.keys(next).length === 0
+    ? null
+    : withoutOverrideLongRunningEffort(next as ProjectSettingsOverrides);
+}
+
+/** A project's saved default model never keeps a long-running effort either. */
+function withoutOverrideLongRunningEffort(
+  entry: ProjectSettingsOverrides,
+): ProjectSettingsOverrides {
+  const saved = entry.defaultModelSelection;
+  if (saved == null) return entry;
+  const kept = withoutLongRunningEffort(saved);
+  return kept === saved ? entry : { ...entry, defaultModelSelection: kept };
 }
 
 /** Entry replacements first, then per-key changes against that result; empty entries are dropped. */
@@ -219,7 +232,9 @@ function mergeProjectSettingsOverrides(
     else next.set(projectId, entry);
   }
   return Object.fromEntries(
-    [...next].filter(([, entry]) => Object.keys(entry).length > 0),
+    [...next]
+      .filter(([, entry]) => Object.keys(entry).length > 0)
+      .map(([projectId, entry]) => [projectId, withoutOverrideLongRunningEffort(entry)]),
   ) as ServerSettings["projectSettingsOverrides"];
 }
 
@@ -587,7 +602,13 @@ export function applyServerSettingsPatch(
         }
       : {}),
     ...(patch.defaultModelSelection !== undefined
-      ? { defaultModelSelection: patch.defaultModelSelection }
+      ? {
+          // A default starts every new thread, so it never keeps a long-running effort.
+          defaultModelSelection:
+            patch.defaultModelSelection === null
+              ? null
+              : withoutLongRunningEffort(patch.defaultModelSelection),
+        }
       : {}),
     // Policy replacement: deepMerge would keep a cleared class tier or exclusion.
     ...(patch.taskRouting !== undefined ? { taskRouting: patch.taskRouting } : {}),

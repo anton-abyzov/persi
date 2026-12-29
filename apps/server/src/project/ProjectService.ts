@@ -46,6 +46,7 @@ import {
   type ThreadId,
 } from "@specweave-studio/contracts";
 import { defaultProjectModelSelection } from "@specweave-studio/shared/coordinatorDefault";
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import * as KeyedLock from "@specweave-studio/shared/KeyedLock";
 import * as Clock from "effect/Clock";
@@ -795,7 +796,12 @@ export const make = Effect.gen(function* () {
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
         ...(input.initialWorkerModelSelection === undefined
           ? {}
-          : { initialWorkerModelSelection: input.initialWorkerModelSelection }),
+          : {
+              initialWorkerModelSelection:
+                input.initialWorkerModelSelection === null
+                  ? null
+                  : withoutLongRunningEffort(input.initialWorkerModelSelection),
+            }),
         ...(input.temporarySessionId === undefined
           ? {}
           : { temporarySessionId: input.temporarySessionId }),
@@ -1016,6 +1022,13 @@ export const make = Effect.gen(function* () {
           : {
               workspaceSettings: {
                 ...input.workspaceSettings,
+                ...(input.workspaceSettings.coordinatorModelSelection == null
+                  ? {}
+                  : {
+                      coordinatorModelSelection: withoutLongRunningEffort(
+                        input.workspaceSettings.coordinatorModelSelection,
+                      ),
+                    }),
                 ...(environment === undefined ? {} : { environment }),
               },
             }),
@@ -1033,7 +1046,13 @@ export const make = Effect.gen(function* () {
         ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
         ...(input.defaultModelSelection === undefined
           ? {}
-          : { defaultModelSelection: input.defaultModelSelection }),
+          : {
+              // A default starts every new thread, so it never keeps a long-running effort.
+              defaultModelSelection:
+                input.defaultModelSelection === null
+                  ? null
+                  : withoutLongRunningEffort(input.defaultModelSelection),
+            }),
         ...(input.onlyIfDefaultModelUnset === undefined
           ? {}
           : { onlyIfDefaultModelUnset: input.onlyIfDefaultModelUnset }),
@@ -1056,7 +1075,9 @@ export const make = Effect.gen(function* () {
       yield* dropProjectModelOverride(
         input.projectId,
         existing.value.defaultModelSelection,
-        input.defaultModelSelection,
+        input.defaultModelSelection == null
+          ? input.defaultModelSelection
+          : withoutLongRunningEffort(input.defaultModelSelection),
         input.onlyIfDefaultModelUnset,
       );
       return yield* readCommitted(input.projectId);
