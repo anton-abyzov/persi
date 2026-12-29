@@ -20,9 +20,11 @@ export interface PersonHoldRecord {
   readonly done?: true;
 }
 
-/** In this Chrome session, open tabs with an id above `above` may belong to a sign-in. */
+/** In this Chrome session, open tabs with an id above `above` may belong to this sign-in. */
 export interface PersonAsideRecord {
   readonly install: string;
+  /** Empty when the saved holds were lost, so no view is known. */
+  readonly viewId: string;
   readonly session: string | null;
   readonly above: number;
 }
@@ -70,10 +72,10 @@ function parseHold(entry: unknown): PersonHoldRecord {
 }
 
 function parseAside(entry: unknown): PersonAsideRecord {
-  const { install, session, above } = (entry ?? {}) as Record<string, unknown>;
-  if (typeof install !== "string" || typeof above !== "number")
+  const { install, viewId, session, above } = (entry ?? {}) as Record<string, unknown>;
+  if (typeof install !== "string" || typeof viewId !== "string" || typeof above !== "number")
     throw new Error("A saved sign-in hold is damaged.");
-  return { install, session: typeof session === "string" ? session : null, above };
+  return { install, viewId, session: typeof session === "string" ? session : null, above };
 }
 
 export function filePersonHoldStore(dir: string): PersonHoldStore {
@@ -145,3 +147,22 @@ export type HeldTabEvent =
       /** The person had pressed Done before the last service ended. */
       readonly done: boolean;
     };
+
+export interface ListedTab {
+  readonly id?: number;
+  readonly openerTabId?: number;
+}
+
+/** Tabs that a held tab opened, however long the chain and in any order, openers first. */
+export function popupsOf(held: ReadonlyMap<number, string>, tabs: ReadonlyArray<ListedTab>) {
+  const popups = new Map<number, { readonly viewId: string; readonly openerTabId: number }>();
+  for (let size = -1; size !== popups.size;) {
+    size = popups.size;
+    for (const { id, openerTabId } of tabs) {
+      if (id === undefined || openerTabId === undefined || held.has(id) || popups.has(id)) continue;
+      const viewId = held.get(openerTabId) ?? popups.get(openerTabId)?.viewId;
+      if (viewId !== undefined) popups.set(id, { viewId, openerTabId });
+    }
+  }
+  return popups;
+}

@@ -15,7 +15,13 @@ import * as NodeCrypto from "node:crypto";
 
 import type { BrowserExtensionAction, BrowserExtensionProfile } from "@specweave-studio/contracts";
 
-import type { HeldTabEvent, PersonHoldStore, SavedPersonHolds } from "./personHolds.ts";
+import {
+  type HeldTabEvent,
+  type PersonHoldStore,
+  type SavedPersonHolds,
+  type ListedTab,
+  popupsOf,
+} from "./personHolds.ts";
 import { browserFromUserAgent, parseHello } from "./relayHello.ts";
 import type { UploadPathCheck } from "./uploadPaths.ts";
 
@@ -299,11 +305,6 @@ interface SavedProfileTabState {
   updatedAt: number;
 }
 
-interface ListedTab {
-  readonly id?: number;
-  readonly openerTabId?: number;
-}
-
 /** The value under `key`, made and kept when there is none. */
 function mapEntry<K, V>(map: Map<K, V>, key: K, make: () => V): V {
   const known = map.get(key);
@@ -332,8 +333,8 @@ export class BrowserRelayHub {
   private readonly personUnsure = new Map<string, Set<number>>();
   /** Installs whose open tabs were set aside since saved holds could not be read; null when they could. */
   private personLost: Set<string> | null = null;
-  /** Tabs above this id still have to be set aside per install; see `SavedPersonHolds.aside`. */
-  private readonly personAside = new Map<string, number>();
+  /** Per install and view, tabs above this id still have to be set aside; see `PersonAsideRecord`. */
+  private readonly personAside = new Map<string, Map<string, number>>();
   /** Views the person ended with Done whose tabs are not let go of yet. */
   private readonly personDone = new Set<string>();
   /** Installs whose holds came from disk and that have not connected since. */
@@ -357,8 +358,8 @@ export class BrowserRelayHub {
       saved = { holds: [], lost: [] };
     }
     if (saved.lost) this.personLost = new Set(saved.lost);
-    for (const { install, session, above } of saved.aside ?? []) {
-      this.personAside.set(install, above);
+    for (const { install, viewId, session, above } of saved.aside ?? []) {
+      this.owe(install, viewId, above);
       if (session !== null) this.personSessions.set(install, session);
     }
     for (const record of saved.holds) {
@@ -388,11 +389,14 @@ export class BrowserRelayHub {
           })),
         ),
         ...(this.personLost ? { lost: [...this.personLost] } : {}),
-        aside: [...this.personAside].map(([install, above]) => ({
-          install,
-          session: this.personSessions.get(install) ?? null,
-          above,
-        })),
+        aside: [...this.personAside].flatMap(([install, owed]) =>
+          [...owed].map(([viewId, above]) => ({
+            install,
+            viewId,
+            session: this.personSessions.get(install) ?? null,
+            above,
+          })),
+        ),
       });
       return true;
     } catch {
@@ -400,18 +404,23 @@ export class BrowserRelayHub {
     }
   }
 
+  private owe(install: string, viewId: string, above: number) {
+    const owed = mapEntry(this.personAside, install, () => new Map<string, number>());
+    owed.set(viewId, Math.min(above, owed.get(viewId) ?? above));
+  }
+
   /** An install goes by another key now: its holds and what is known about them go along. */
   private movePersonState(from: string, to: string) {
-    if (this.personLost?.has(from)) this.personLost.add(to);
-    const above = this.personAside.get(from);
-    if (above !== undefined) this.personAside.set(to, above);
-    this.personAside.delete(from);
     const holds = this.personHolds.get(from);
-    if ((!holds && above === undefined) || this.personHolds.has(to)) return false;
+    const owed = this.personAside.get(from);
+    // Another profile with the same label may be known by that key: then each keeps its own.
+    if ((!holds && !owed) || this.personHolds.has(to) || this.personAside.has(to)) return false;
+    this.personAside.delete(from);
+    if (owed) this.personAside.set(to, owed);
     const session = this.personSessions.get(from);
     this.personSessions.delete(from);
     if (session !== undefined) this.personSessions.set(to, session);
-    if (!holds) return false;
+    if (!holds) return true;
     this.personHolds.delete(from);
     this.personHolds.set(to, holds);
     const unsure = this.personUnsure.get(from);
@@ -595,11 +604,11 @@ export class BrowserRelayHub {
       // the sign-in tab may be back under a new id, and after lost holds it may be any tab: then
       // every open tab is. Saved before anything acts, so an interrupted one is finished later.
       const lost = this.personLost !== null && !this.personLost.has(personKey);
-      const owed = this.personAside.get(personKey);
-      if (lost || (!same && (proven.length > 0 || owed !== undefined)))
-        this.personAside.set(personKey, 0);
-      else if (proven.length > 0)
-        this.personAside.set(personKey, Math.min(...proven, owed ?? Number.POSITIVE_INFINITY));
+      if (lost) this.owe(personKey, "", 0);
+      if (!same)
+        for (const viewId of this.personAside.get(personKey)?.keys() ?? [])
+          this.owe(personKey, viewId, 0);
+      for (const tabId of proven) this.owe(personKey, personTabs.get(tabId)!, same ? tabId : 0);
       if (chromeSession !== null) this.personSessions.set(personKey, chromeSession);
       else this.personSessions.delete(personKey);
       if (hadHolds || this.personAside.has(personKey)) this.saveHolds();
@@ -840,6 +849,7 @@ export class BrowserRelayHub {
         const oldKey = profile.personKey;
         const newKey = `${profile.extensionId}\u0000${nextLabel}`;
         if (oldKey !== newKey) {
+          if (this.personLost?.has(oldKey)) this.personLost.add(newKey);
           if (this.movePersonState(oldKey, newKey)) this.saveHolds();
           const saved = this.savedTabStates.get(oldKey);
           if (saved && !this.savedTabStates.has(newKey)) {
@@ -894,12 +904,10 @@ export class BrowserRelayHub {
     // For legacy installs without instanceId, also avoid colliding with disconnected legacy keys.
     if (legacyExtensionId) {
       const prefix = `${legacyExtensionId}\u0000`;
-      for (const key of this.personHolds.keys()) {
-        if (key !== excludePersonKey && key.startsWith(prefix)) taken.add(key.slice(prefix.length));
-      }
-      for (const key of this.savedTabStates.keys()) {
-        if (key !== excludePersonKey && key.startsWith(prefix)) taken.add(key.slice(prefix.length));
-      }
+      for (const known of [this.personHolds, this.personAside, this.savedTabStates])
+        for (const key of known.keys())
+          if (key !== excludePersonKey && key.startsWith(prefix))
+            taken.add(key.slice(prefix.length));
     }
     const base = label.slice(0, 60);
     if (!taken.has(base)) return base;
@@ -1169,16 +1177,9 @@ export class BrowserRelayHub {
 
   /** Holds every tab in `tabs` that a held tab opened, however long the chain and in any order. */
   holdPopups(profile: RelayProfile, tabs: ReadonlyArray<ListedTab>) {
-    for (let found = profile.personTabs.size > 0; found;) {
-      found = false;
-      for (const { id, openerTabId } of tabs) {
-        if (id === undefined || openerTabId === undefined || profile.personTabs.has(id)) continue;
-        const holder = profile.personTabs.get(openerTabId);
-        if (holder === undefined) continue;
-        this.holdForPerson(profile, id, holder, openerTabId);
-        found = true;
-      }
-    }
+    // Found first, then held once each: a view that already ended may let one go at once.
+    for (const [tabId, { viewId, openerTabId }] of popupsOf(profile.personTabs, tabs))
+      this.holdForPerson(profile, tabId, viewId, openerTabId);
   }
 
   /** Asks Chrome for popups of held tabs that were never reported, and holds them. Gives every open tab. */
@@ -1194,7 +1195,7 @@ export class BrowserRelayHub {
   private sweep(connection: Connection, profile: RelayProfile): Promise<void> {
     connection.sweeping ??= this.adoptPopups(profile)
       .then((open) => {
-        const above = this.personAside.get(profile.personKey) ?? Number.POSITIVE_INFINITY;
+        const above = Math.min(...(this.personAside.get(profile.personKey)?.values() ?? []));
         this.personLost?.add(profile.personKey);
         this.personAside.delete(profile.personKey);
         this.setAside(
@@ -1231,9 +1232,14 @@ export class BrowserRelayHub {
       });
   }
 
-  /** The person pressed Done: even after a crash the view's tabs are let go of, not closed. */
+  /**
+   * The person pressed Done: even after a crash the view's tabs are let go of, not closed, and
+   * nothing more is set aside for it.
+   */
   markDone(viewId: string) {
     this.personDone.add(viewId);
+    for (const [install, owed] of this.personAside)
+      if (owed.delete(viewId) && owed.size === 0) this.personAside.delete(install);
     this.saveHolds();
   }
 

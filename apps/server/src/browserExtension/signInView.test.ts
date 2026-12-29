@@ -967,6 +967,70 @@ describe("a sign-in tab the service lost sight of (1488 AC-02, AC-06)", () => {
     },
   );
 
+  it.each([true, false])("ends with a popup nobody reported (Done: %s)", async (done) => {
+    const { fake, views, tools, viewer } = start();
+    const { viewId } = await views.start({ url: URL_1, viewerKey: viewer.publicKey });
+    const held = newestTab(fake);
+    fake.tabs.set(702, { ...tabAt(702), openerTabId: 701 });
+    fake.tabs.set(701, { ...tabAt(701), openerTabId: held });
+    await (done ? views.done(viewId) : views.cancel(viewId));
+    const left = done ? [1, held, 701, 702] : [1];
+    await vi.waitFor(() => expect([...fake.tabs.keys()].toSorted((a, b) => a - b)).toEqual(left));
+    const listed = (await tools.tabs("t1", undefined)).tabs.map((tab) => tab.tabId);
+    expect(listed.toSorted((a, b) => a - b)).toEqual(left);
+  });
+
+  it.each([
+    ["the same Chrome session", "s1"],
+    ["another Chrome session", "s2"],
+  ])(
+    "sets nothing aside after Done, though a look at the tabs was cut short before, in %s",
+    async (_, session) => {
+      const { extension, token } = setup();
+      const connect = (named: string, open: ReadonlyArray<FakeTab> = []) =>
+        connectFake(extension, token, "Personal", undefined, "install-1", named, open);
+      const fake = connect("s1");
+      const viewer = newReceivingKey();
+      const { views } = extension.signIn;
+      const { viewId } = await views.start({ url: URL_1, viewerKey: viewer.publicKey });
+      const held = newestTab(fake);
+      fake.session.closed();
+      cutShort({ extension, token }, "s1", [tabAt(held), tabAt(held + 5)]);
+      await views.done(viewId);
+      connect(session, [tabAt(held), tabAt(held + 5)]);
+      const tools = new ChromeTools(extension.hub);
+      await vi.waitFor(async () =>
+        expect((await tools.tabs("t1", undefined)).tabs.map((tab) => tab.tabId)).toEqual([
+          1,
+          held,
+          held + 5,
+        ]),
+      );
+    },
+  );
+
+  // The origin every extension of the store shares, and the label two profiles may share.
+  const LEGACY = "\u0000Personal";
+
+  it.each([
+    [
+      "its own unfinished clean-up",
+      {
+        holds: [],
+        aside: [
+          { install: "install-1", viewId: "a", session: "s1", above: 0 },
+          { install: LEGACY, viewId: "b", session: "s1", above: 100 },
+        ],
+      },
+    ],
+    ["lost holds", { holds: [], lost: [LEGACY] }],
+  ])("a profile with an id keeps %s when an older one shares its label", async (_, saved) => {
+    const { stateDir, held, file } = await crashed();
+    NodeFS.writeFileSync(file, JSON.stringify(saved));
+    const { tools } = restarted(stateDir, held, "s1", [tabAt(50)]);
+    expect((await tools.tabs("t1", undefined)).tabs).toEqual([]);
+  });
+
   // Listed before the popup that opened it, so one pass over the list does not find it.
   const chain = (held: number) => [
     { ...tabAt(702, "https://accounts.example/"), openerTabId: 701 },
