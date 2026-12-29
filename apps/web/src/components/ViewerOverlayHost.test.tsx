@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
+import { createPortal } from "react-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import type { EnvironmentId } from "@specweave-studio/contracts";
+import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
 
 import { useViewerOverlayStore } from "~/viewerOverlayStore";
 
@@ -23,16 +24,25 @@ vi.mock("./chat/ViewerLinkedPane", () => ({
     detail: null,
   }),
 }));
+const confirmDiscard = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
+vi.mock("../confirmDialog", () => ({ requestConfirmDialog: confirmDiscard }));
+vi.mock("./chat/ArtifactViewer", () => ({
+  ArtifactViewer: () => <div data-picked="true" />,
+}));
 vi.mock("./chat/ThreadArtifacts", () => ({
-  ArtifactViewer: () => null,
-  ThreadArtifactStrip: () => null,
-  useThreadViewables: () => [],
+  ThreadArtifactStrip: ({ onOpen }: { onOpen: (key: string) => void }) => (
+    <button data-render onClick={() => onOpen("html")}>
+      Storyboard
+    </button>
+  ),
+  useThreadViewables: () => [{ key: "html", name: "storyboard.html", kind: "html" }],
 }));
 vi.mock("./chat/OverlayThread", () => ({
   OverlayThread: () => null,
   useThreadCwd: () => null,
 }));
 
+import VideoEditor from "./media/VideoEditor";
 import { ToastProvider } from "./ui/toast";
 import { ViewerOverlayHost } from "./ViewerOverlayHost";
 
@@ -127,4 +137,53 @@ it("shows stack depth badge, clickable breadcrumb trail, and offsets top-right t
   await act(() => baseButton!.click());
   expect(useViewerOverlayStore.getState().linked).toBeNull();
   expect(document.querySelector("[data-viewer-depth]")).toBeNull();
+});
+
+it("keeps a video draft when a rendered artifact is cancelled and opens it only on discard", async () => {
+  const scroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  try {
+    function Session() {
+      const slot = useViewerOverlayStore((state) => state.slot);
+      return (
+        <ToastProvider>
+          <ViewerOverlayHost renderThread={() => null} />
+          {slot && createPortal(<VideoEditor src="/base.webm" name="base.webm" />, slot)}
+        </ToastProvider>
+      );
+    }
+    await act(() => root.render(<Session />));
+    await act(() =>
+      useViewerOverlayStore.getState().open({
+        key: "video",
+        title: "base.webm",
+        kind: "Video",
+        badge: null,
+        detail: null,
+        threadRef: { environmentId: "env" as EnvironmentId, threadId: "thread" as ThreadId },
+        origin: null,
+        trail: [],
+        onBack: null,
+      }),
+    );
+    const draft = document.querySelector<HTMLInputElement>('[aria-label="Timed comment"]')!;
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        draft,
+        "Keep this shot",
+      );
+      draft.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const open = () => document.querySelector<HTMLButtonElement>("[data-render]")!.click();
+    confirmDiscard.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await act(async () => open());
+    expect(confirmDiscard).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("[data-picked]")).toBeNull();
+    expect(document.querySelector('[aria-label="Timed comment"]')).toBe(draft);
+    expect(draft.value).toBe("Keep this shot");
+    await act(async () => open());
+    expect(document.querySelector("[data-picked]")).not.toBeNull();
+  } finally {
+    Element.prototype.scrollIntoView = scroll;
+  }
 });

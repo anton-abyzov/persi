@@ -1,6 +1,7 @@
 import { useLocation } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
+import { protectVideoSession } from "./media/protectVideoSession";
 import { useViewerOverlayStore } from "~/viewerOverlayStore";
 
 // The search keys that name what a page shows: the project pane's thread, the
@@ -42,7 +43,7 @@ export function ViewerOverlayRouteGuard() {
     if (previous.current === destination) return;
     previous.current = destination;
     const { active, close } = useViewerOverlayStore.getState();
-    if (active) close(active.key);
+    if (active) protectVideoSession(active.key, () => close(active.key));
   }, [destination]);
   return null;
 }

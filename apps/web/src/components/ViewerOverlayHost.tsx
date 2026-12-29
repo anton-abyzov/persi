@@ -1,4 +1,4 @@
-import { requestConfirmDialog } from "../confirmDialog";
+import { protectVideoSession } from "./media/protectVideoSession";
 import type { ScopedThreadRef } from "@specweave-studio/contracts";
 import {
   ArrowLeftIcon,
@@ -550,16 +550,7 @@ function ViewerOverlayDialog(props: {
       : (artifacts.find((entry) => entry.name === active?.title)?.key ?? null);
   const close = useCallback(
     (key: string) => {
-      if (!contentRef.current?.querySelector("[data-unsaved-video]")) {
-        closeOverlay(key);
-        return;
-      }
-      void requestConfirmDialog(
-        "Close the viewer and discard this video session? Save your review and export first.",
-        { confirmLabel: "Discard session", variant: "destructive" },
-      )?.then((confirmed) => {
-        if (confirmed) closeOverlay(key);
-      });
+      protectVideoSession(key, () => closeOverlay(key));
     },
     [closeOverlay],
   );
@@ -645,8 +636,11 @@ function ViewerOverlayDialog(props: {
                       return;
                     }
                     // The picked artifact replaces whatever a link opened in front.
-                    clearLinked();
-                    setPicked(key);
+                    if (!active || !artifact) return;
+                    protectVideoSession(active.key, () => {
+                      clearLinked();
+                      setPicked(key);
+                    });
                   }}
                 />
                 <div className="viewer-overlay-thread-main">
