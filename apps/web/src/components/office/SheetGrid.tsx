@@ -31,6 +31,7 @@ const CHIP_COLORS = 8;
 
 /** Someone else on a cell: the cell they are on, or one inside their selection. */
 export interface SheetPresenceMark {
+  /** Who is there; several on one cell are named together. */
   readonly name: string;
   readonly color: number;
   readonly focus: boolean;

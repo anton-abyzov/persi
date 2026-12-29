@@ -15,6 +15,7 @@ import * as NodePath from "node:path";
 import {
   DOCUMENT_SESSION_ACTIVITY_LIMIT,
   DOCUMENT_SESSION_MAX_PARTICIPANTS,
+  DOCUMENT_SESSION_MAX_UPDATE_CHARS,
   type DocumentSessionAccess,
   type DocumentSessionActivity,
   DocumentSessionError,
@@ -47,6 +48,7 @@ import {
   encodeSheetStateVector,
   onSheetUpdate,
   readSheetYDoc,
+  restartSheetYDoc,
   sheetHasUnappliedUpdate,
   sheetUpdateFromBase64,
   sheetUpdateToBase64,
@@ -65,7 +67,6 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import type { SavedSheet } from "../project/OfficeArtifacts.ts";
-import { officeWriteRefusal, OfficeWriteRoots } from "../workspace/OfficeWriteRoots.ts";
 import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import {
   FILE_ORIGIN,
@@ -123,7 +124,8 @@ interface Session {
   readonly sidecarPath: string;
   /** Replaced by the copy a change was tried on, once that change is taken. */
   doc: SheetYDoc;
-  readonly epoch: string;
+  /** Changes when the document is started over without its history. */
+  epoch: string;
   readonly lock: Semaphore.Semaphore;
   readonly subscribers: Map<string, Subscriber>;
   readonly agents: Map<string, DocumentSessionParticipant>;
@@ -321,8 +323,6 @@ export class DocumentSession extends Context.Service<
 
 const make = Effect.gen(function* () {
   const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-  // Absent in a test that opens sheets with no project list: no rule to apply there.
-  const officeWriteRoots = yield* Effect.serviceOption(OfficeWriteRoots);
   const scope = yield* Effect.scope;
   const sessions = new Map<string, Session>();
   /** Logs whose sheet was seen to leave, and which could not be put aside then. */
@@ -635,13 +635,15 @@ const make = Effect.gen(function* () {
         fileOf(exists) !== undefined &&
         fileOf(session.fileStat) !== undefined &&
         fileOf(exists) !== fileOf(session.fileStat);
-      if (replaced && read.file.revision === session.fileRevision) {
-        // Another file under the name, reading as this one last did: the sheet this session
-        // is on is not here any more. Nothing made in it, now or by an edit still being typed,
-        // is written into what took its place.
-        const unsaved = session.dirty && session.authorized;
-        if (unsaved) yield* setAside(session);
-        else if (session.authorized && !session.unmerged) {
+      if (replaced && (session.dirty || read.file.revision === session.fileRevision)) {
+        // Another file under the name. With edits here it has not got, or reading as this one
+        // last did, it is taken for another sheet: nothing made in this one, now or by an edit
+        // still being typed, is written into what took its place.
+        const unsaved = session.dirty;
+        if (unsaved) {
+          // Kept from before and only looked at here: the log stays for who may edit.
+          if (session.authorized) yield* setAside(session);
+        } else if (session.authorized && !session.unmerged) {
           // Nothing unsaved in it: the log goes, so the file that is here now starts its own.
           yield* Effect.promise(() =>
             removeSheetSidecar(session.sidecarPath).catch(() => undefined),
@@ -988,22 +990,56 @@ const make = Effect.gen(function* () {
       Effect.catchCause((cause) => Effect.logWarning("document session leave failed", { cause })),
     );
 
+  const sendSnapshot = (session: Session, { queue, participant }: Subscriber, update: string) =>
+    Queue.offerUnsafe(queue, {
+      type: "snapshot",
+      participantId: participant.id,
+      epoch: session.epoch,
+      access: participant.access,
+      update,
+      participants: participantsOf(session),
+      activity: session.activity,
+      ...(session.unsaved === null ? {} : { unsaved: session.unsaved }),
+    });
+
+  /**
+   * The whole merge state for a window that joins. Every edit leaves a trace in it, so a
+   * valid sheet edited long enough has more than one message may carry: the document is
+   * then started over without its history, and the windows already here start over with
+   * it. Null when even that is too much, which takes a sheet all but rewritten while its
+   * file cannot be saved.
+   */
+  const joinState = Effect.fn("DocumentSession.joinState")(function* (session: Session) {
+    const state = sheetUpdateToBase64(encodeSheetState(session.doc));
+    if (state.length <= DOCUMENT_SESSION_MAX_UPDATE_CHARS) return state;
+    if (session.dirty) yield* flush(session);
+    if (session.closed) return null;
+    const { doc, savedState } = restartSheetYDoc(session.saved, session.current, FILE_ORIGIN);
+    const short = sheetUpdateToBase64(encodeSheetState(doc));
+    if (short.length > DOCUMENT_SESSION_MAX_UPDATE_CHARS) return null;
+    epochs += 1;
+    session.epoch = `e${DateTime.toEpochMillis(yield* DateTime.now).toString(36)}-${epochs}`;
+    session.doc = doc;
+    session.current = readCurrent(session);
+    const file = fileOf(session.fileStat);
+    session.base = { revision: session.fileRevision, state: savedState, file };
+    // The log beside the file is of the old document: it is written again as a whole.
+    session.edited ||= session.sidecarLines > 0;
+    session.sidecarLines = 0;
+    session.pending = [];
+    session.marked = null;
+    yield* writeLog(session);
+    for (const subscriber of session.subscribers.values()) sendSnapshot(session, subscriber, short);
+    return short;
+  });
+
   const open: DocumentSession["Service"]["open"] = (input) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        // A sheet outside every project opens to view only (1728). Asked before anything is
-        // kept beside the file: editing writes merge state there, and the save would be
-        // refused anyway.
-        if (input.access === "edit" && Option.isSome(officeWriteRoots)) {
-          const roots = officeWriteRoots.value;
-          const allowed = yield* Effect.promise(async () => {
-            // The folder the save will be checked against, so the two never disagree. A
-            // missing file or a link out of the folder is reported by the open itself.
-            const folder = await NodeFSP.realpath(input.cwd).catch(() => null);
-            return folder !== null && (await roots.isProjectFolder(folder));
-          });
-          if (!allowed) return yield* refuse("failed", officeWriteRefusal(input.cwd));
-        }
+        // A sheet that may not be saved (outside every project (1728), protected, read-only)
+        // opens to view only. Asked of the writer before anything is kept beside the file.
+        const refusal = input.access === "edit" ? yield* files.officeWriteRefusal(input) : null;
+        if (refusal !== null) return yield* refuse("failed", refusal);
         const queue = yield* Queue.unbounded<DocumentSessionEvent, Cause.Done>();
         const join = (session: Session) =>
           locked(
@@ -1023,6 +1059,11 @@ const make = Effect.gen(function* () {
                 session.subscribers.delete(input.sessionKey);
                 Queue.endUnsafe(previous.queue);
               }
+              const state = yield* joinState(session);
+              if (session.closed) return null;
+              if (state === null) {
+                return yield* refuse("failed", "The sheet has too many unsaved changes to open.");
+              }
               session.counter += 1;
               const access: DocumentSessionAccess = input.access === "edit" ? "edit" : "view";
               const participant: DocumentSessionParticipant = {
@@ -1033,16 +1074,7 @@ const make = Effect.gen(function* () {
               };
               const subscriber: Subscriber = { sessionKey: input.sessionKey, queue, participant };
               session.subscribers.set(input.sessionKey, subscriber);
-              Queue.offerUnsafe(queue, {
-                type: "snapshot",
-                participantId: participant.id,
-                epoch: session.epoch,
-                access,
-                update: sheetUpdateToBase64(encodeSheetState(session.doc)),
-                participants: participantsOf(session),
-                activity: session.activity,
-                ...(session.unsaved === null ? {} : { unsaved: session.unsaved }),
-              });
+              sendSnapshot(session, subscriber, state);
               send(session, { type: "presence", participants: participantsOf(session) }, queue);
               if (access === "edit") {
                 session.authorized = true;
@@ -1096,6 +1128,9 @@ const make = Effect.gen(function* () {
           ) {
             return yield* refuse("view_only", "This window may only view the sheet.");
           }
+          // And whether the file may still be saved: a change it can never get is not merged.
+          const refusal = yield* files.officeWriteRefusal(session);
+          if (refusal !== null) return yield* refuse("view_only", refusal);
           const bytes = sheetUpdateFromBase64(input.update);
           if (bytes === null) return yield* refuse("refused", "The change could not be read.");
           // Tried on a copy first: a change that leaves the sheet invalid never merges.
@@ -1238,6 +1273,14 @@ const make = Effect.gen(function* () {
       return yield* locked(
         session,
         Effect.gen(function* () {
+          const refusal = yield* files.officeWriteRefusal(session);
+          if (refusal !== null) {
+            return yield* new ProjectLibraryError({
+              projectId: input.projectId,
+              code: "operation_failed",
+              detail: refusal,
+            });
+          }
           // The file first: a write from outside the session is part of what the agent builds on.
           yield* takeFile(session);
           if (session.closed) return Option.none<SavedSheet>();
@@ -1281,22 +1324,8 @@ const make = Effect.gen(function* () {
           stop();
           session.doc = trial;
           session.current = readCurrent(session);
-          if (updates.length > 0) {
-            session.pending.push(...updates);
-            const text = sheetFileText(session.current);
-            session.dirty = !text.ok || text.text !== canonicalText(session.saved.document);
-            session.edited = true;
-            // Kept before anyone sees it, as a window's change is.
-            if (!(yield* keep(session, held))) {
-              return yield* new ProjectLibraryError({
-                projectId: input.projectId,
-                code: "operation_failed",
-                detail: NOT_KEPT,
-              });
-            }
-          }
-
-          // Where the agent wrote, in the sheet as it reads now: a tab it added has its id only now.
+          // Where the agent wrote, in the sheet as it reads now: a tab it added has its id only now. Shown
+          // before the write is kept and saved, so the others see it while it runs.
           const written = firstWritten(input.sheet);
           const tabIndex =
             written === null
@@ -1322,6 +1351,23 @@ const make = Effect.gen(function* () {
             ...(place === undefined ? {} : { place }),
           });
           sendPresence(session);
+
+          if (updates.length > 0) {
+            session.pending.push(...updates);
+            const text = sheetFileText(session.current);
+            session.dirty = !text.ok || text.text !== canonicalText(session.saved.document);
+            session.edited = true;
+            // Kept before anyone sees it, as a window's change is.
+            if (!(yield* keep(session, held))) {
+              session.agents.delete(agentId);
+              sendPresence(session);
+              return yield* new ProjectLibraryError({
+                projectId: input.projectId,
+                code: "operation_failed",
+                detail: NOT_KEPT,
+              });
+            }
+          }
 
           if (updates.length > 0) {
             const entry = yield* record(

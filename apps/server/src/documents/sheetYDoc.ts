@@ -308,12 +308,20 @@ function restoreSheet(
   const held = readSheetYDoc(doc);
   if (sheetHasUnappliedUpdate(doc) || !validateSheetDocument(held.document).ok) return null;
   const kept = marked !== null && after > 0 && validateSheetDocument(marked.snapshot.document).ok;
+  if (
+    kept &&
+    marked!.file !== undefined &&
+    fileIdentity !== undefined &&
+    marked!.file !== fileIdentity &&
+    // A save replaces the file: one that stopped before its mark left a file with every edit in it.
+    sheetContentRevision(serializeSheetDocument(held.document)) !== fileRevision
+  ) {
+    // Another file under the same name, whether or not it reads the same: the sheet these
+    // edits were made in went elsewhere, and what is here now is not it. They are not put
+    // into it.
+    return null;
+  }
   if (kept && marked!.revision === fileRevision) {
-    // The same bytes under the same name, yet another file: the sheet these edits were made
-    // in went elsewhere, and what is here now is not it. They are not put into it.
-    if (marked!.file !== undefined && fileIdentity !== undefined && marked!.file !== fileIdentity) {
-      return null;
-    }
     return {
       doc,
       epoch: sidecar.epoch,

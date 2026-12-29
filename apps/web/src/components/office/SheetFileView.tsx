@@ -193,7 +193,7 @@ export function SheetFileView(props: {
         title={title}
         presence={binding === null ? [] : (live?.presence ?? [])}
         activity={binding === null ? [] : (live?.state.activity ?? [])}
-        access={(binding === null ? canWrite : binding.editable) ? "edit" : "view"}
+        access={(binding === null ? canWrite && !ended : binding.editable) ? "edit" : "view"}
       />
       {ended ? (
         // Why live editing ended, which may say where unsaved changes were kept.

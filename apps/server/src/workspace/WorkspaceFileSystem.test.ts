@@ -412,6 +412,16 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     );
   });
 
+  it.effect("says ahead of a save that a protected place takes none", () =>
+    Effect.gen(function* () {
+      const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const cwd = yield* makeTempDir;
+      const refusal = (relativePath: string) => files.officeWriteRefusal({ cwd, relativePath });
+      expect(yield* refusal(".specwithcode/userdata/budget.sheet.json")).toContain("protected");
+      expect(yield* refusal("budget.sheet.json")).toBeNull();
+    }),
+  );
+
   describe("writeFile", () => {
     it.effect("writes files relative to the workspace root", () =>
       Effect.gen(function* () {

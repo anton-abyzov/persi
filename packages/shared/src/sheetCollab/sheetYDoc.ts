@@ -263,6 +263,8 @@ export function writeSheetChange(
   origin: unknown,
   /** `after` is a file read from disk, not an edit made to `before`. */
   fromFile = false,
+  /** Ids to give the tabs of a sheet written whole, by place: those it had in an earlier document. */
+  wholeTabIds?: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
   const { sheet, order, tabs } = roots(doc);
   const afterIds: string[] = [];
@@ -295,7 +297,8 @@ export function writeSheetChange(
         if (target instanceof Y.Map) writeTab(target, before!.document.tabs[match], tab);
         return;
       }
-      const id = newTabId(doc, tabs, used);
+      const held = before === null ? wholeTabIds?.[index] : undefined;
+      const id = held ?? newTabId(doc, tabs, used);
       const target = new Y.Map<unknown>();
       tabs.set(id, target);
       writeTab(target, undefined, tab);
@@ -468,6 +471,24 @@ export function sheetYDocFrom(document: SheetDocument, origin: unknown = "seed")
   const doc = createSheetYDoc();
   writeSheetChange(doc, null, document, origin);
   return doc;
+}
+
+/**
+ * A document that reads as `current` does and carries none of the history of
+ * the one it takes the place of; tabs keep their ids. `saved` is written first
+ * and what differs in `current` on top, so the two are still told apart:
+ * `savedState` is the document as it was with only `saved` in it.
+ */
+export function restartSheetYDoc(
+  saved: SheetSnapshot,
+  current: SheetSnapshot,
+  origin: unknown,
+): { readonly doc: SheetYDoc; readonly savedState: Uint8Array } {
+  const doc = createSheetYDoc();
+  writeSheetChange(doc, null, saved.document, origin, false, saved.tabIds);
+  const savedState = encodeSheetState(doc);
+  writeSheetChange(doc, saved, current.document, origin);
+  return { doc, savedState };
 }
 
 export const encodeSheetState = (doc: SheetYDoc): Uint8Array => Y.encodeStateAsUpdate(doc);
