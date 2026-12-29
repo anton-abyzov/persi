@@ -63,10 +63,13 @@ async function chooseLevel(label: string, level: string) {
     trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
     trigger.click();
   });
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((candidate) =>
-    candidate.textContent?.startsWith(level),
-  )!;
+  const option = await vi.waitFor(() => {
+    const found = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((candidate) =>
+      candidate.textContent?.startsWith(level),
+    );
+    if (!found) throw new Error(`No ${level} option yet`);
+    return found;
+  });
   await act(async () => {
     // The select ignores a mouse click that did not start on the option.
     option.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));

@@ -30,9 +30,7 @@ afterEach(() => {
   container.remove();
 });
 
-const flush = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-
-async function render(system: DesignSystem) {
+async function render(system: DesignSystem, firstFrame: string) {
   const { api } = fakeFilesApi([
     { path: "previews/preview.css", text: ".card{color:teal}" },
     { path: "previews/Card.html", text: '<section data-swc-story="Default">Berth 4</section>' },
@@ -48,14 +46,17 @@ async function render(system: DesignSystem) {
       />,
     ),
   );
-  for (let index = 0; index < 3; index += 1) await flush();
+  await vi.waitFor(async () => {
+    await act(async () => undefined);
+    expect(frame(firstFrame)).not.toBeNull();
+  });
 }
 
 const frame = (title: string) => container.querySelector(`iframe[title="${title}"]`);
 
 describe("component preview frames", () => {
   it("give hand-written HTML no sandbox permission at all", async () => {
-    await render(TEST_SYSTEM);
+    await render(TEST_SYSTEM, "Button preview");
     expect(frame("Button preview")?.getAttribute("sandbox")).toBe("");
     expect(frame("Button preview")?.getAttribute("srcdoc")).toContain(DESIGN_FRAME_CSP);
   });
@@ -78,7 +79,7 @@ describe("component preview frames", () => {
         rendered: 1,
         total: 1,
       },
-    });
+    }, "Card preview, light");
     for (const theme of ["light", "dark"]) {
       const built = frame(`Card preview, ${theme}`);
       expect(built?.getAttribute("sandbox")).toBe("allow-same-origin");
