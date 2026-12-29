@@ -968,6 +968,8 @@ describe("native session admission", () => {
         readonly statusDelay: Duration.Input;
         readonly routeDelay?: Duration.Input;
         readonly config?: typeof settings;
+        /** The open session's own route read; with it the caller sets no limit. */
+        readonly liveRoute?: Capacity.NativeRouteRead;
       },
       waits: ReadonlyArray<Duration.Input>,
     ) => {
@@ -987,7 +989,8 @@ describe("native session admission", () => {
                   "/workspace",
                   undefined,
                   null,
-                  LIMIT,
+                  input.liveRoute === undefined ? LIMIT : undefined,
+                  input.liveRoute,
                 )
                 .pipe(
                   Effect.match({ onSuccess: () => "admitted", onFailure: (error) => error.detail }),
@@ -1073,6 +1076,12 @@ describe("native session admission", () => {
         "5 seconds",
       ]);
       expect(route.results).toEqual([expect.stringMatching(/route check timed out/)]);
+    });
+
+    it("stops waiting for an open process that never answers and asks a fresh one", async () => {
+      const hung = { native: provider0, statusDelay: 0, liveRoute: () => Effect.never };
+      expect((await starts(hung, ["9 seconds"])).results).toEqual(["waiting"]);
+      expect((await starts(hung, ["11 seconds"])).results).toEqual(["admitted"]);
     });
 
     it.each<[string, Parameters<typeof starts>[0], RegExp]>([
