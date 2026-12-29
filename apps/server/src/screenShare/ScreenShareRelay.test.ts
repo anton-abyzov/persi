@@ -14,7 +14,7 @@ import {
   type ScreenShareViewerDevice,
 } from "@specweave-studio/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - the test reads the relay's own source.
-import { readFileSync } from "node:fs";
+import * as NodeFS from "node:fs";
 
 import { makeScreenShareSealer } from "@specweave-studio/shared/screenShareChannel";
 import { describe, expect, it } from "vite-plus/test";
@@ -344,7 +344,7 @@ describe("ScreenShareRelay", () => {
     expect(host.binaries).toEqual([encodeScreenShareHostFrame(SID, record)]);
     expect(Buffer.from(record).includes(Buffer.from(secret))).toBe(false);
     // The relay is never given a key, and its source uses nothing that could open a record.
-    const source = readFileSync(new URL("./ScreenShareRelay.ts", import.meta.url), "utf8");
+    const source = NodeFS.readFileSync(new URL("./ScreenShareRelay.ts", import.meta.url), "utf8");
     expect(source).not.toMatch(/screenShareChannel|decodeScreenShareFrame|subtle|createDecipher/);
   });
 
