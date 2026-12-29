@@ -16,6 +16,8 @@ const state = vi.hoisted(() => ({
   variants: new Map<string, string | undefined>(),
   /** Marks a newly signed URL; a refresh changes it. */
   signature: "",
+  /** What every asset reads as instead of a signed URL. */
+  asset: null as { _tag: "Loading" } | { _tag: "Failure"; errorTag: string } | null,
   refresh: vi.fn<(path: string | undefined, variant: string | undefined) => void>(),
   openExternal: vi.fn(),
   missing: new Set<string>(),
@@ -168,6 +170,7 @@ vi.mock("~/assets/assetUrls", () => ({
     if (resource === null) return { _tag: "Loading" };
     state.minted.push(resource);
     if (resource.path !== undefined) state.variants.set(resource.path, variant);
+    if (state.asset !== null) return state.asset;
     return {
       _tag: "Success",
       url: `https://host.test/api/assets/t/${resource.path ?? resource.attachmentId}${state.signature}`,
@@ -178,7 +181,8 @@ vi.mock("~/assets/assetUrls", () => ({
       state.refresh(resource?.path, variant);
       return null;
     },
-  isTransientAssetFailure: () => false,
+  isTransientAssetFailure: (asset: { errorTag?: string }) =>
+    asset.errorTag === "AssetWorkspaceAssetInspectionError",
 }));
 vi.mock("~/localApi", () => ({
   readLocalApi: () => ({ shell: { openExternal: state.openExternal } }),
@@ -272,6 +276,7 @@ beforeEach(() => {
   state.minted = [];
   state.variants = new Map();
   state.signature = "";
+  state.asset = null;
   state.refresh.mockReset();
   state.openExternal.mockReset();
   state.messages = [
@@ -520,6 +525,57 @@ it("shows a tile's image again from a new URL, and stops asking after two", asyn
   await act(async () => renderer!.root.findByType("img").props.onError());
   expect(state.refresh).toHaveBeenCalledTimes(2);
   expect(renderer!.root.findAllByType("img")).toHaveLength(0);
+  expect(thumbnailIcons()).toHaveLength(1);
+});
+
+/** Shows one image tile with what its asset reads as now. */
+async function showTile(asset: typeof state.asset) {
+  state.asset = asset;
+  const cards = (
+    <ArtifactCards threadRef={threadRef} cwd={CWD} text="Cover `/tmp/example/cover.png`." />
+  );
+  await act(async () => {
+    if (renderer) renderer.update(cards);
+    else renderer = create(cards);
+  });
+}
+
+async function passTime(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+it("asks again for a busy machine's thumbnail five seconds after each refusal, at most twice", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const busy = { _tag: "Failure", errorTag: "AssetWorkspaceAssetInspectionError" } as const;
+  await showTile(busy);
+  expect(thumbnailIcons()).toHaveLength(1);
+  await passTime(4_999);
+  expect(state.refresh).not.toHaveBeenCalled();
+  await passTime(1);
+  expect(state.refresh.mock.calls).toEqual([["/tmp/example/cover.png", "thumb"]]);
+  // The asset reads as loading while it is asked for, then the machine refuses again.
+  await showTile({ _tag: "Loading" });
+  await passTime(20_000);
+  expect(state.refresh).toHaveBeenCalledTimes(1);
+  await showTile(busy);
+  await passTime(4_999);
+  expect(state.refresh).toHaveBeenCalledTimes(1);
+  await passTime(1);
+  expect(state.refresh).toHaveBeenCalledTimes(2);
+  await showTile({ _tag: "Loading" });
+  await showTile(busy);
+  await passTime(60_000);
+  expect(state.refresh).toHaveBeenCalledTimes(2);
+  expect(thumbnailIcons()).toHaveLength(1);
+});
+
+it("never asks again for a thumbnail the machine refused for good", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  await showTile({ _tag: "Failure", errorTag: "AssetWorkspaceAssetNotFoundError" });
+  await passTime(60_000);
+  expect(state.refresh).not.toHaveBeenCalled();
   expect(thumbnailIcons()).toHaveLength(1);
 });
 

@@ -118,8 +118,11 @@ const STRIP = ".viewer-thread-artifacts-list";
 const RETRY = "[data-artifact-retry]";
 const BUSY = "capture-one.png could not be loaded yet. The machine is busy checking files.";
 const FAILED = "capture-one.png could not be loaded from the host.";
-// A refused request takes 1, 2 and 4 second pauses before it settles.
-const SETTLE_MS = 40_000;
+// A refused request takes 1, 2 and 4 second pauses before it settles, and a tile asks for
+// two more such rounds, 5 seconds apart.
+const SETTLE_MS = 60_000;
+// Longer than a tile waits before it asks again.
+const QUIET_MS = 8_000;
 // React takes a failed image away right after its error event, not in the same frame.
 const BROKEN_LIMIT_MS = 250;
 
@@ -238,15 +241,16 @@ const SCENARIOS = {
         fail("want one refusal and one answer per file");
     },
   },
-  // Nothing is pressed: the request gave up after its retries, and the viewer asked once more.
+  // Nothing is pressed: each request gave up after its retries. The viewer asked again at once,
+  // and each tile 5 seconds later.
   "busy-long-then-ok": {
     async run({ page, fail }) {
       await viewerLoads(page);
+      await loadTiles(page);
       const facts = await readFacts(page);
-      if (facts.viewerWidth !== SIZES.full[0]) fail(`viewer image width ${facts.viewerWidth}`);
-      if (facts.requests["full:capture-one.png"] !== 5)
-        fail(`viewer file asked for ${facts.requests["full:capture-one.png"]} times, want 5`);
-      if (facts.stageText.includes("could not be loaded")) fail(`error text "${facts.stageText}"`);
+      expectLoaded(facts, fail);
+      if (!everyRequest(facts, "thumb", 5) || !everyRequest(facts, "full", 5))
+        fail("want four refusals and one answer per file");
     },
   },
   "bytes-fail-then-ok": {
@@ -275,20 +279,30 @@ const SCENARIOS = {
   },
   "always-busy": {
     async run({ page, fail }) {
-      // The viewer asks once more by itself, so wait for the second refusal.
+      // The viewer asks for one more round by itself, and each tile for two.
       await page.waitForFunction(
-        ({ retry, asked }) =>
-          window.fixtureRequests["full:capture-one.png"] === asked &&
-          document.querySelector(retry)?.disabled === false,
-        { retry: RETRY, asked: 8 },
+        ({ retry, tiles }) => {
+          const asked = Object.entries(window.fixtureRequests);
+          const thumbs = asked.filter(([key]) => key.startsWith("thumb:"));
+          return (
+            window.fixtureRequests["full:capture-one.png"] >= 8 &&
+            thumbs.length === tiles &&
+            thumbs.every(([, count]) => count >= 12) &&
+            document.querySelector(retry)?.disabled === false
+          );
+        },
+        { retry: RETRY, tiles: TILES },
         { timeout: SETTLE_MS },
       );
+      await page.waitForTimeout(QUIET_MS);
       if (!(await page.getByText(BUSY, { exact: true }).isVisible())) fail("no busy message");
       if (!(await page.getByRole("button", { name: "Try again" }).isVisible()))
         fail("no Try again button");
       const facts = await readFacts(page);
       if (facts.tileIcons !== TILES) fail(`${facts.tileIcons} tile icons, want ${TILES}`);
       if (facts.tileImages + facts.viewerImages > 0) fail("an image element is on the page");
+      if (!everyRequest(facts, "thumb", 12) || !everyRequest(facts, "full", 8))
+        fail(`asking did not stop: ${JSON.stringify(facts.requests)}`);
     },
   },
 };
