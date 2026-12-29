@@ -334,6 +334,7 @@ import {
   answerChoice,
   namesPageOnly,
   asksForGuarded,
+  asksForGuardedApp,
   resolveOpen,
   withAnswer,
   type OpenLookup,
@@ -3748,7 +3749,8 @@ export class LiveAgentLoop {
     }
     let assistantIntent = settled && !split ? this.#jarvisAssistantIntent(instruction) : null;
     let barePersiContext = assistantIntent ? this.#hasRecentFontTopic() : false;
-    const bareFont = !assistantIntent && settled && !split ? this.#bareFontIntent(instruction) : null;
+    const bareFont =
+      !assistantIntent && settled && !split ? this.#bareFontIntent(instruction) : null;
     if (bareFont) {
       // No font question came before it: it means Persi's font only while Persi is in front.
       const ctx = await this.#deps.appControl?.readWindowContext?.().catch(() => null);
@@ -8126,6 +8128,34 @@ export class LiveAgentLoop {
       return null;
     }
     if (plan.kind === "ask") {
+      // A tie among protected apps opens one by the answer alone, so the person's own words must
+      // ask for each protected app in it before the question is put.
+      const guarded =
+        this.#platform === "macos" && this.#mode === "act" && this.#share?.kind !== "app"
+          ? (plan.choice?.slot === "app" || plan.choice?.slot === "appFor"
+              ? (plan.choice.entries as readonly AppEntry[])
+              : []
+            ).filter((entry) => opensAlone(entry.bundleId))
+          : [];
+      if (guarded.length > 0) {
+        const before = this.#recent.at(-1)?.request ?? "";
+        const said = [task.original, before];
+        if (
+          !guarded.every((entry) =>
+            asksForGuardedApp(
+              said,
+              entry.bundleId,
+              entry.names[0] ?? entry.bundleId,
+              // A folder's app tie carries the folder's name, never the app's.
+              plan.choice?.slot === "app" ? name : undefined,
+            ),
+          )
+        ) {
+          this.#history(task, line, "denied", "opens only when the person names it");
+          this.#halt(task, turn, NOT_ASKED_FOR, "refused");
+          return null;
+        }
+      }
       // A tie, or a name close to others: one plain answer ends the request, no guessing.
       task.ended = plan.end;
       task.steps.push("refused");
@@ -8142,7 +8172,7 @@ export class LiveAgentLoop {
     if (step.alone && this.#mode === "act" && this.#share?.kind !== "app") {
       // Words on the screen could have written this line, so the person's own words must ask for it.
       const before = this.#recent.at(-1)?.request ?? "";
-      if (!asksForGuarded([task.original, before], step)) {
+      if (!asksForGuarded([task.original, before], step, folder ? undefined : name)) {
         this.#history(task, line, "denied", "opens only when the person names it");
         this.#halt(task, turn, NOT_ASKED_FOR, "refused");
         return null;
