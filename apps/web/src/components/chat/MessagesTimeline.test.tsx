@@ -545,6 +545,55 @@ describe("MessagesTimeline", () => {
     }
   });
 
+  it("holds the end position in Results only until the older page has settled", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const props = buildProps();
+    const routeThreadKey = "environment-local:recover-concise";
+    rememberTimelinePosition(routeThreadKey, {
+      atEnd: false,
+      rowId: "outside",
+      offsetWithinRow: 24,
+    });
+    const scrollToEnd = vi.fn().mockResolvedValue(undefined);
+    props.listRef.current = {
+      getScrollableNode: () => null,
+      scrollToEnd,
+      scrollToIndex: vi.fn().mockResolvedValue(undefined),
+    } as unknown as LegendListRef;
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, timelineDetail: "concise" });
+    let settle = () => {};
+    const onLoadEarlier = vi.fn(() => new Promise<void>((resolve) => (settle = resolve)));
+    let renderer: ReactTestRenderer | undefined;
+    try {
+      await act(() => {
+        renderer = create(
+          <MessagesTimeline
+            {...props}
+            routeThreadKey={routeThreadKey}
+            timelineEntries={[buildUserTimelineEntry("Loaded turn")]}
+            historyControls={{
+              hasMoreHistory: true,
+              historyCursor: "first",
+              loading: false,
+              error: null,
+              onLoadEarlier,
+            }}
+          />,
+        );
+      });
+      expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+      expect(scrollToEnd).not.toHaveBeenCalled();
+      await act(async () => settle());
+      expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+      expect(scrollToEnd).toHaveBeenCalled();
+    } finally {
+      await act(() => renderer?.unmount());
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    }
+  });
+
   it("requests only one older page for a filtered window and leaves retries to the reader", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("requestAnimationFrame", () => 0);
