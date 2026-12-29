@@ -35,7 +35,7 @@ final class LinkedProjectsUITests: SWCUITestCase {
     launchLinked("live", route: "coordinator")
     let chip = app.buttons["chat.coordinator"]
     waitForHittable(chip)
-    XCTAssertTrue(chip.label.contains("M4") && chip.label.contains("Fable"), chip.label)
+    XCTAssertTrue(chip.label.contains("M4") && chip.label.contains("Default"), chip.label)
     settle()
     capture("coordinator-phone")
     tap(chip)
@@ -46,13 +46,13 @@ final class LinkedProjectsUITests: SWCUITestCase {
     tap(model)
     let search = app.searchFields.firstMatch
     tap(search)
-    search.typeText("opus")
-    tap(app.buttons["model-picker.search.claudeAgent/claude-opus-5-5"])
+    search.typeText("thorough")
+    tap(app.buttons["model-picker.search.coding-agent/thorough"])
     let effort = app.buttons["coordinator.option.effort"]
     tap(effort)
     tap(button("High"))
     tap(app.buttons["coordinator.save"])
-    XCTAssertTrue(waitUntil { chip.isHittable && chip.label.contains("Opus") })
+    XCTAssertTrue(waitUntil { chip.isHittable && chip.label.contains("Thorough") })
     tap(chip)
     waitForHittable(effort)
     XCTAssertTrue(effort.label.contains("High") || (effort.value as? String)?.contains("High") == true)

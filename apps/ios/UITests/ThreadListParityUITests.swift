@@ -10,8 +10,8 @@ final class ThreadListParityUITests: SWCUITestCase {
     waitFor(app.windows.firstMatch)
     try requireModalDrawer("its rows and headings differ from the drawer's date groups and provider labels")
     waitFor(text(startingWith: "Recents"))
-    XCTAssertTrue(button(startingWith: "Release 3.1 checklist").label.contains("Claude Code · Opus 5.5"))
-    XCTAssertTrue(button(startingWith: "Write handoff docs").label.contains("Codex · GPT-6.1 Sol"))
+    XCTAssertTrue(button(startingWith: "Release 3.1 checklist").label.contains("Coding agent · Default"))
+    XCTAssertTrue(button(startingWith: "Write handoff docs").label.contains("Docs agent · Default"))
     // Scroll through the real drawer, retaining the same chronological order.
     for label in ["Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"] {
       let heading = text(startingWith: label)
@@ -47,7 +47,7 @@ final class ThreadListParityUITests: SWCUITestCase {
     XCTAssertFalse(button(startingWith: "Investigate flaky").exists)
     XCTAssertFalse(text(startingWith: "Idle").exists)
     XCTAssertFalse(text(startingWith: "Offline").exists)
-    XCTAssertTrue(button(startingWith: "Release 3.1 checklist").label.contains("Claude Code · Opus 5.5"))
+    XCTAssertTrue(button(startingWith: "Release 3.1 checklist").label.contains("Coding agent · Default"))
     attachScreenshot("Project-groups-\(appearance)")
 
     // Opened in place: the older failure shows under the line.
@@ -64,12 +64,12 @@ final class ThreadListParityUITests: SWCUITestCase {
     let working = text(startingWith: "Working")
     for _ in 0..<4 where !working.isHittable { app.swipeUp() }
     waitForHittable(working)
-    XCTAssertTrue(button(startingWith: "Write handoff docs").label.contains("Codex · GPT-6.1 Sol"))
+    XCTAssertTrue(button(startingWith: "Write handoff docs").label.contains("Docs agent · Default"))
     let waiting = text(startingWith: "Waiting")
     for _ in 0..<4 where !waiting.isHittable { app.swipeUp() }
     waitForHittable(waiting)
     XCTAssertLessThan(working.frame.minY, waiting.frame.minY)
-    XCTAssertTrue(button(startingWith: "Fix ledger merge conflicts").label.contains("GitHub Copilot · Opus 5.5"))
+    XCTAssertTrue(button(startingWith: "Fix ledger merge conflicts").label.contains("Review agent · Default"))
     let finished = text(startingWith: "Finished")
     for _ in 0..<4 where !finished.isHittable { app.swipeUp() }
     waitForHittable(finished)

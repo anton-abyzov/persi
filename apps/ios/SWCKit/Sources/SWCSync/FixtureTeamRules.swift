@@ -10,7 +10,7 @@ enum FixtureTeamRules {
           owner: "Acme IT",
           contact: "https://acme.example/ai-policy",
           ceiling: .autoAcceptEdits,
-          providers: ["claudeAgent", "codex"],
+          providers: ["coding-agent", "review-agent"],
           ownsProviderLaunch: true,
           reach: .init(connect: false, machines: "same-rules"),
           tools: .init(chrome: false, computerUse: false)

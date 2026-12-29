@@ -28,6 +28,15 @@ struct AddDeviceTests {
     #expect(AddDeviceView.steps(.computer, account: "a").last?.contains("turn on Persi remote access") == true)
   }
 
+  /// The App Store does not allow an app to name another platform's store.
+  @Test func phoneTextNamesNoOtherStoreOrPlatform() {
+    let text = (AddDeviceView.steps(.phone, account: "sam@example.com")
+      + [AddDeviceView.shownLink(.phone), AddDeviceView.label(.phone), AddDeviceView.footer(.phone)]).joined(separator: "\n")
+    #expect(!text.contains("Google"))
+    #expect(!text.contains("Android"))
+    #expect(text.contains("Get Persi"))
+  }
+
   @Test func routeRoundTrips() throws {
     let data = try JSONEncoder().encode(Route.addDevice)
     #expect(try JSONDecoder().decode(Route.self, from: data) == .addDevice)

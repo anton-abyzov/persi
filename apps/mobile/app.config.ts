@@ -252,7 +252,7 @@ const config: ExpoConfig = {
   slug: "studio-code",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
-  // Matches the native iPhone app (apps/ios MARKETING_VERSION).
+  // This Expo app's own version. The App Store app is apps/ios, which is versioned separately.
   version: "0.1.1",
   runtimeVersion: {
     // Development manifests resolve on every launch, so avoid fingerprint's

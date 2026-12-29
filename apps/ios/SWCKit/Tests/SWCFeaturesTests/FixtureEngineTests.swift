@@ -41,6 +41,58 @@ struct FixtureEngineTests {
     #expect(statuses == [.needsYou, .working, .failed, .idle])
   }
 
+  /// "Explore with sample data" and the store screenshots show this data.
+  @Test(arguments: [FixtureScenario.default, .running, .long, .fleet, .threadLists])
+  func sampleDataNamesNoProviderOrModel(_ scenario: FixtureScenario) async throws {
+    let (model, engine) = make(scenario)
+    let threads = model.threadsByProject.values.flatMap { $0 }
+    var shown: [String] = []
+    for thread in threads {
+      #expect(thread.identity.providerBrand == nil, "\(thread.title) draws a provider logo")
+      #expect(thread.identity.modelBrand == nil, "\(thread.title) draws a model logo")
+      #expect(thread.modelChoices.allSatisfy { $0.brand == nil })
+      shown += [thread.identity.label, thread.title, thread.preview ?? ""]
+      shown += thread.modelChoices.flatMap { [$0.id, $0.provider, $0.name] }
+      let session = model.session(for: .thread(thread.ref))
+      engine.open(session)
+      shown += session.rows.map { String(describing: $0.kind) }
+    }
+    if let aide = model.aide {
+      let session = model.session(for: .aide(aide.ref))
+      engine.open(session)
+      shown += session.rows.map { String(describing: $0.kind) }
+    }
+    let project = try #require(model.projects.first)
+    let settings = try await engine.loadProjectSettings(project.ref)
+    #expect(settings.coordinatorChoices.allSatisfy { $0.brand == nil })
+    shown += settings.coordinatorChoices.flatMap { [$0.provider, $0.name] }
+    let text = shown.joined(separator: "\n")
+    for name in ["Claude", "Codex", "OpenAI", "GPT", "Gemini", "Copilot", "GitHub", "Grok", "Opus", "Sonnet", "Fable", "npm"] {
+      #expect(!text.localizedCaseInsensitiveContains(name), "The sample data names \(name)")
+    }
+  }
+
+  @Test func sampleThreadsKeepAModelListWithOptions() throws {
+    let (model, _) = make()
+    let thread = try #require(model.thread(release))
+    #expect(thread.identity.label == "Coding agent · Default")
+    #expect(thread.modelChoices.map(\.name) == ["Default", "Fast", "Thorough"])
+    #expect(thread.modelChoices.map(\.descriptors.isEmpty) == [false, true, false])
+    #expect(thread.traits != nil)
+  }
+
+  @Test(arguments: [FixtureScenario.providers, .streaming])
+  func providerScenariosKeepTheLongModelList(_ scenario: FixtureScenario) throws {
+    let (model, _) = make(scenario)
+    let thread = try #require(model.thread(release))
+    #expect(thread.identity.label == "Claude Code · Opus 5.5")
+    #expect(Set(thread.modelChoices.map(\.instanceId)).count == 11)
+    #expect(thread.traits != nil)
+    let other = try #require(model.thread(ThreadRef(environmentId: studio, threadId: "t-ledger")))
+    #expect(other.identity.providerBrand == "copilot")
+    #expect(other.identity.modelBrand == "claude")
+  }
+
   @Test func aideTurnedOffIsHiddenAndNeverSetUp() async throws {
     let engine = FixtureEngine(scenario: .default, aideEnabled: false)
     engine.latency = .zero
@@ -237,7 +289,7 @@ struct FixtureEngineTests {
     let session = model.session(for: .thread(release))
     engine.open(session)
     try await engine.respond(to: "req-publish", in: .thread(release), decision: .approve)
-    #expect(session.rows.contains { $0.kind == .approval(requestId: "req-publish", prompt: "npm publish --tag next", resolved: true) })
+    #expect(session.rows.contains { $0.kind == .approval(requestId: "req-publish", prompt: "./release.sh --channel next", resolved: true) })
     #expect(session.plan == PlanProgress(completed: 4, total: 5))
     #expect(model.thread(release)?.activity == .working)
     await settle { !session.isRunning }

@@ -5,7 +5,7 @@ import XCTest
 @MainActor
 final class ModelOptionsUITests: SWCUITestCase {
   func testOptionsMenuTurnsOnUltracodeForTheNextMessage() throws {
-    launch(route: "thread", appearance: "dark")
+    launch(fixture: "providers", route: "thread", appearance: "dark")
     // The chip appears once the thread has loaded.
     let chip = app.buttons["chat.model-options"]
     waitForHittable(chip, "The composer should show the thread's model options")
@@ -32,9 +32,21 @@ final class ModelOptionsUITests: SWCUITestCase {
     attachScreenshot("Ultracode chosen")
   }
 
+  /// Sample mode and the store screenshots use the default fixture: a neutral agent and models.
+  func testSampleDataOffersNeutralModels() throws {
+    launch(route: "thread", appearance: "dark")
+    let chip = app.buttons["chat.model-options"]
+    waitForHittable(chip, "The composer should show the thread's model options")
+    XCTAssertTrue(chip.label.contains("Default"), "The chip should name the neutral model: \(chip.label)")
+    XCTAssertTrue(chip.label.contains("High"), "The chip should show the reasoning effort: \(chip.label)")
+    openModelPicker()
+    waitFor(reveal(row("coding-agent", "coding-agent/thorough")), "The sample agent's other models are listed")
+    attachScreenshot("Sample model picker")
+  }
+
   /// The chip's model name opens the model picker; the next message runs on the pick.
   func testModelPickerSwitchesTheModelForTheNextMessage() throws {
-    launch(route: "thread", appearance: "dark")
+    launch(fixture: "providers", route: "thread", appearance: "dark")
     // The chip appears once the thread has loaded.
     let chip = app.buttons["chat.model-options"]
     waitForHittable(chip, "The composer should show the thread's model options")
@@ -74,7 +86,7 @@ final class ModelOptionsUITests: SWCUITestCase {
 
   /// The picked model's family leads the list, across the providers that serve it.
   func testModelPickerPutsTheFamilyFirst() throws {
-    launch(route: "thread", appearance: "dark")
+    launch(fixture: "providers", route: "thread", appearance: "dark")
     openModelPicker()
     let current = row("family", "claudeAgent/claude-opus-5-5")
     waitFor(current, "The thread's own model should lead the list")
@@ -119,7 +131,7 @@ final class ModelOptionsUITests: SWCUITestCase {
 
   /// One search covers every model and provider, and says so when it guesses.
   func testModelPickerSearchFindsModelsAndProviders() throws {
-    launch(route: "thread", appearance: "dark")
+    launch(fixture: "providers", route: "thread", appearance: "dark")
     openModelPicker()
     let search = app.searchFields.firstMatch
     waitForHittable(search, "The picker should have a search field")

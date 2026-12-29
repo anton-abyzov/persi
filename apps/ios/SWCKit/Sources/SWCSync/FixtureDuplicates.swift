@@ -13,8 +13,8 @@ enum FixtureDuplicates {
   ]
 
   static func output(now: Date) -> ShellSummaries.Output {
-    let easychamp = "github.com/anton-abyzov/sw-easychamp"
-    let specweave = "github.com/anton-abyzov/specweave"
+    let easychamp = "code.example.com/sample/sw-easychamp"
+    let specweave = "code.example.com/sample/specweave"
     let specweaveLogical = "logical:specweave"
     func shell(_ projects: [ProjectShell], _ threads: [ThreadShell]) -> ShellSnapshot {
       ShellSnapshot(threads: threads, projects: projects)
@@ -58,7 +58,7 @@ enum FixtureDuplicates {
   private static func thread(_ id: String, _ projectId: String, _ title: String, _ updatedAt: Date) -> ThreadShell {
     let json = """
     {"createdBy":"user","creationSource":"mobile","id":"\(id)","projectId":"\(projectId)","title":"\(title)",
-     "providerInstanceId":"claude","modelSelection":{"instanceId":"claude","model":"claude-opus-4-5"},
+     "providerInstanceId":"Coding agent","modelSelection":{"instanceId":"Coding agent","model":"Default"},
      "runtimeMode":"full-access","interactionMode":"default","branch":null,"worktreePath":null,
      "lineage":{"parentThreadId":null,"relationshipToParent":null,"rootThreadId":"\(id)"},
      "forkedFrom":null,"activeProviderThreadId":null,"latestRunId":null,"activeRunId":null,"status":"idle",

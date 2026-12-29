@@ -111,7 +111,7 @@ public struct WatchSnapshot: Codable, Hashable, Sendable {
 public struct WatchVoice: Codable, Hashable, Sendable, Identifiable {
   public var id: String
   public var name: String
-  /// "ElevenLabs" or "GPT-Live".
+  /// "ElevenLabs" or "GPT-Live" from a real computer; sample data has its own.
   public var provider: String
   public var detail: String?
 
@@ -120,6 +120,15 @@ public struct WatchVoice: Codable, Hashable, Sendable, Identifiable {
     self.name = String(name.prefix(WatchLimits.title))
     self.provider = provider
     self.detail = detail.map { String($0.prefix(60)) }
+  }
+
+  /// The providers the picker groups by: ElevenLabs, then GPT-Live, then any
+  /// other in the order the voices list it.
+  public static func providers(in voices: [WatchVoice]) -> [String] {
+    let listed = voices.map(\.provider)
+    var ordered = ["ElevenLabs", "GPT-Live"].filter { listed.contains($0) }
+    for provider in listed where !ordered.contains(provider) { ordered.append(provider) }
+    return ordered
   }
 }
 

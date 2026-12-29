@@ -1,7 +1,7 @@
 #!/bin/bash
 # Archive, export and upload the iPhone app and its watch companion to TestFlight (Internal group).
-# It never submits for App Store review; that stays a separate, guarded
-# `asc review submit` after a real-device launch (see docs/app-store.md).
+# It never submits for App Store review; `make submit` does that, after its
+# checks and a real-device launch (see docs/app-store.md).
 #
 # usage: Tools/release.sh <version> <build> [what-to-test]
 # Needs ~/.config/skill-studio-release/release.env (App Store Connect API key,
