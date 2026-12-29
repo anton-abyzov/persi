@@ -8142,7 +8142,7 @@ export class LiveAgentLoop {
         const said = [task.original, before];
         if (
           !guarded.every((entry) =>
-            asksForGuardedApp(said, entry.bundleId, entry.names[0] ?? entry.bundleId),
+            asksForGuardedApp(said, entry.bundleId, [...entry.names.slice(0, 1), name]),
           )
         ) {
           this.#history(task, line, "denied", "opens only when the person names it");
