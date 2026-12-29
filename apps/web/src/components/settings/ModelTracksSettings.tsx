@@ -92,11 +92,7 @@ import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
   useRelativeTimeTick,
 } from "./settingsLayout";
-import {
-  ADVERSARIAL_REVIEW_TIME_NOTE,
-  AUTO_REVIEW_COVERAGE_NOTE,
-  SLOWER_WORK_NOTE_LABEL,
-} from "./slowerWorkNotes";
+import { ADVERSARIAL_REVIEW_TIME_NOTE, AUTO_REVIEW_COVERAGE_NOTE } from "./slowerWorkNotes";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -1216,6 +1212,9 @@ export function ModelTracksSettings(
   const reviewAutoWords = useMixedSwitch(
     (candidate) => candidate.adversarialReview?.autoOnFeatureComplete === true,
   );
+  const autoReviewNote = `${tx(
+    "When a thread you started finishes and every task of its increment is done or skipped, a model from another family reviews the work in a new thread, once per increment. Applies to this machine's projects unless a project overrides it. Reviews you or an agent ask for, and the review at increment close, run either way.",
+  )} ${tx(AUTO_REVIEW_COVERAGE_NOTE)}`;
   const fallbackWords = useMixedSwitch((candidate) =>
     complexFallsBackToDaily(candidate.modelLanes),
   );
@@ -1393,12 +1392,7 @@ export function ModelTracksSettings(
             ) : track === "review" && props.reviewSwitch !== false ? (
               // The note sits outside the label: a button inside it would take the label's click.
               <span className="flex items-center gap-1">
-                <label
-                  className="flex items-center gap-2 text-xs text-muted-foreground"
-                  title={`${tx(
-                    "When a thread you started finishes and every task of its increment is done or skipped, a model from another family reviews the work in a new thread, once per increment. Applies to this machine's projects unless a project overrides it. Reviews you or an agent ask for, and the review at increment close, run either way.",
-                  )} ${tx(AUTO_REVIEW_COVERAGE_NOTE)}`}
-                >
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
                   {tx("Review each finished increment")}
                   <Switch
                     size="sm"
@@ -1406,17 +1400,18 @@ export function ModelTracksSettings(
                     mixedWords={reviewAutoWords}
                     checked={reviewAutoWords !== null ? false : review.autoOnFeatureComplete}
                     aria-label={tx("Review each finished increment automatically")}
+                    aria-description={autoReviewNote}
                     onCheckedChange={(checked) =>
                       updateSettings({ adversarialReview: { autoOnFeatureComplete: checked } })
                     }
                   />
                 </label>
                 <PolicyTooltip
-                  label={tx(SLOWER_WORK_NOTE_LABEL, {
-                    setting: tx("Review each finished increment automatically"),
+                  label={tx("About {name}", {
+                    name: tx("Review each finished increment automatically"),
                   })}
                 >
-                  {tx(ADVERSARIAL_REVIEW_TIME_NOTE)}
+                  {`${autoReviewNote} ${tx(ADVERSARIAL_REVIEW_TIME_NOTE)}`}
                 </PolicyTooltip>
               </span>
             ) : undefined
