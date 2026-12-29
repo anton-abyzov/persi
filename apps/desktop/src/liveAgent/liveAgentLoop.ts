@@ -8142,7 +8142,13 @@ export class LiveAgentLoop {
         const said = [task.original, before];
         if (
           !guarded.every((entry) =>
-            asksForGuardedApp(said, entry.bundleId, [...entry.names.slice(0, 1), name]),
+            asksForGuardedApp(
+              said,
+              entry.bundleId,
+              entry.names[0] ?? entry.bundleId,
+              // A folder's app tie carries the folder's name, never the app's.
+              plan.choice?.slot === "app" ? name : undefined,
+            ),
           )
         ) {
           this.#history(task, line, "denied", "opens only when the person names it");
@@ -8166,7 +8172,7 @@ export class LiveAgentLoop {
     if (step.alone && this.#mode === "act" && this.#share?.kind !== "app") {
       // Words on the screen could have written this line, so the person's own words must ask for it.
       const before = this.#recent.at(-1)?.request ?? "";
-      if (!asksForGuarded([task.original, before], step)) {
+      if (!asksForGuarded([task.original, before], step, folder ? undefined : name)) {
         this.#history(task, line, "denied", "opens only when the person names it");
         this.#halt(task, turn, NOT_ASKED_FOR, "refused");
         return null;
