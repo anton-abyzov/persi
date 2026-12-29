@@ -3978,6 +3978,7 @@ function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event"
                 text={presentation.detail}
                 cwd={ctx.markdownCwd}
                 threadRef={ctx.threadRef ?? undefined}
+                onImageExpand={ctx.onImageExpand}
                 skills={ctx.skills}
                 lineBreaks
               />
@@ -4059,6 +4060,7 @@ function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event"
                 text={presentation.detail}
                 cwd={ctx.markdownCwd}
                 threadRef={ctx.threadRef ?? undefined}
+                onImageExpand={ctx.onImageExpand}
                 skills={ctx.skills}
                 lineBreaks
               />
@@ -6104,6 +6106,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
       text={props.text}
       cwd={props.markdownCwd}
       threadRef={ctx.threadRef ?? undefined}
+      onImageExpand={ctx.onImageExpand}
       skills={props.skills}
       className={props.tone === "muted" ? "text-muted-foreground" : "text-foreground"}
       lineBreaks
@@ -6142,6 +6145,7 @@ function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentConte
           text={formatReviewCommentFence(fenceLanguage, comment.diff)}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
+          onImageExpand={ctx.onImageExpand}
           skills={ctx.skills}
           className="text-foreground"
         />
