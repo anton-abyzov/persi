@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import {
   attentionActionWord,
+  attentionCountTitle,
   buildChatGroups,
   buildThreadPaneGroups,
   chatListOptionsAreDefault,
@@ -15,6 +16,7 @@ import {
   parseChatListOptions,
   parseThreadSort,
   providerShortLabel,
+  remoteAskWord,
   shortModelName,
   threadAttentionOpenTarget,
   threadAttentionWord,
@@ -1420,5 +1422,30 @@ describe("the Threads header splits working from waiting on threads", () => {
     expect(lead.tone).toBe("failed");
     expect(lead.tip).toBe("Stalled: Audit A and Audit B");
     expect(lead.spoken).toBe("2 threads stalled");
+  });
+});
+
+describe("a remote worker's ask", () => {
+  const ask = { environmentId: "worker-host", threadId: "w", title: "Release notes" };
+  it("says what it needs, and stays plain when its machine does not say", () => {
+    expect(remoteAskWord({ reason: "approval" })).toBe(attentionActionWord("approval"));
+    expect(remoteAskWord({})).toBe("Needs you");
+  });
+
+  it("names each counted ask and its machine in the count's tooltip", () => {
+    const approval = attentionActionWord("approval");
+    const title = (remoteAsks: ProjectAttention["remoteAsks"]) =>
+      attentionCountTitle({ label: "3 need you", remoteAsks });
+    expect(
+      title([
+        { ...ask, machineLabel: "Build host", reason: "approval" },
+        { ...ask, machineLabel: "Build host", reason: "approval" },
+        { ...ask, machineLabel: null, reason: "message" },
+        { ...ask, machineLabel: "Build host", reason: "signin", raised: false },
+        { ...ask, machineLabel: "Build host" },
+      ]),
+    ).toBe(`3 need you · ${approval} on Build host (2) · ${attentionActionWord("message")}`);
+    expect(title(undefined)).toBe("3 need you");
+    expect(attentionCountTitle(undefined)).toBeUndefined();
   });
 });

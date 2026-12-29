@@ -153,6 +153,17 @@ function world(seed: number) {
             title: `Worker ${worker}`,
             reachable: chance(0.8),
             machineLabel: pick(MACHINES),
+            ...(chance(0.5)
+              ? {
+                  asks: {
+                    projectId: pick(PROJECTS),
+                    pending: chance(0.5)
+                      ? [{ id: `ask-${worker}`, kind: pick(["command", "user_input"]) }]
+                      : [],
+                    openDecision: maybe(0.5, () => ({ text: "Which key?", runId: "run" })),
+                  },
+                }
+              : {}),
           }))
         : [],
     })) as AttentionMember[];

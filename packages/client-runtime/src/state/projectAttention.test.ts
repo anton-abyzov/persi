@@ -7,6 +7,8 @@ import {
   threadDependencyWait,
   isLeadHandledPendingRequest,
   observeProjectThread,
+  remoteAskAlerts,
+  sameAttentionMembers,
   subagentQuestionWait,
   type AttentionMember,
 } from "./projectAttention.js";
@@ -705,6 +707,106 @@ describe("remote follower aliases", () => {
         raises: () => false,
       }),
     ).toMatchObject({ count: 0, elsewhere: 1 });
+  });
+  const follower = {
+    environmentId: "host",
+    remoteThreadId: "remote",
+    state: "following",
+    lastStatus: "waiting_on_you",
+    title: "Fix the build",
+    machineLabel: "m4",
+  };
+  const asks = (over: object = {}) => ({
+    projectId: "remote-project",
+    pending: [],
+    openDecision: null,
+    ...over,
+  });
+  const attentionOf = (
+    worker: NonNullable<AttentionMember["remoteWorkers"]>[number],
+    threads: EnvironmentThreadShell[] = [],
+  ) =>
+    aggregateProjectAttention({
+      members: [{ ...member, remoteWorkers: [worker] }],
+      roots: threads,
+      threads,
+    });
+  it.each([
+    ["command", "approval"],
+    ["permission", "approval"],
+    ["user_input", "input"],
+    ["auth_refresh", "signin"],
+    ["a-kind-from-later", undefined],
+  ] as const)("names what a remote ask of kind %s needs (1864)", (kind, reason) => {
+    const result = attentionOf({ ...follower, asks: asks({ pending: [{ id: "r", kind }] }) });
+    expect(result).toMatchObject({ count: 1, complete: true });
+    expect(result.remoteAsks?.[0]?.reason).toBe(reason);
+  });
+  it("counts a finished remote worker's open decision until it closes (1864)", () => {
+    const openDecision = { text: "Which region?", runId: "run-1" };
+    const finished = { ...follower, state: "idle", lastStatus: "completed" };
+    const open = attentionOf({ ...finished, asks: asks({ openDecision }) });
+    expect(open).toMatchObject({ count: 1, complete: true, label: "1 needs you" });
+    expect(open.remoteAsks).toMatchObject([{ threadId: "remote", reason: "message" }]);
+    // The caller could not be woken yet: the decision is the person's all the same.
+    expect(
+      attentionOf({ ...finished, state: "wake_pending", asks: asks({ openDecision }) }).count,
+    ).toBe(1);
+    expect(attentionOf(finished)).toMatchObject({ count: 0, complete: true });
+    // Loaded here, the thread itself is the row, counted once.
+    const root = thread("remote", { reportedBlocker: "Which region?" });
+    const loaded = attentionOf({ ...finished, asks: asks({ openDecision }) }, [root]);
+    expect(loaded).toMatchObject({ count: 1, complete: true });
+    expect(loaded.remoteAsks).toBeUndefined();
+    // Its machine is away: its last word is not counted, and the machine is named.
+    expect(
+      attentionOf({ ...finished, reachable: false, asks: asks({ openDecision }) }),
+    ).toMatchObject({ count: 0, complete: false, unreadMachines: ["m4"] });
+    // At work again, the report before it asks nothing.
+    expect(
+      attentionOf({ ...follower, lastStatus: "running", asks: asks({ openDecision }) }).count,
+    ).toBe(0);
+  });
+  it("sees a changed ask as a changed reading (1864)", () => {
+    const of = (id: string): AttentionMember[] => [
+      {
+        ...member,
+        remoteWorkers: [{ ...follower, asks: asks({ pending: [{ id, kind: "command" }] }) }],
+      },
+    ];
+    expect(sameAttentionMembers(of("a"), of("a"))).toBe(true);
+    expect(sameAttentionMembers(of("a"), of("b"))).toBe(false);
+  });
+  it("alerts for a remote ask under the key its thread would use once loaded (1864)", () => {
+    const pending = [{ id: "request-1", kind: "command" }];
+    const alertsOf = (worker: NonNullable<AttentionMember["remoteWorkers"]>[number]) =>
+      remoteAskAlerts([{ ...member, projectId: "launching", remoteWorkers: [worker] }]);
+    const run = { runId: "run-1", status: "completed" } as EnvironmentThreadShell["latestRun"];
+    const [asking] = alertsOf({ ...follower, asks: asks({ pending }) });
+    expect(asking).toMatchObject({
+      certain: true,
+      launchedIn: { environmentId: "host", projectId: "launching" },
+      action: { projectId: "remote-project", reason: "approval", requestId: "request-1" },
+    });
+    const openDecision = { text: "Which region?", runId: "run-1" };
+    const [decided] = alertsOf({ ...follower, state: "idle", asks: asks({ openDecision }) });
+    const [same] = classifyProjectActions(
+      observeProjectThread(
+        thread("remote", {
+          projectId: "remote-project" as never,
+          reportedBlocker: "Which region?",
+          latestRun: run,
+        }),
+      ),
+    );
+    expect(decided?.action?.key).toBe(same!.key);
+    // Away: still open as far as anyone knows, but nothing new is raised from it.
+    expect(alertsOf({ ...follower, reachable: false, asks: asks({ pending }) })[0]?.certain).toBe(
+      false,
+    );
+    // An older machine says only that it waits.
+    expect(alertsOf(follower)[0]).toMatchObject({ certain: true, action: null });
+    expect(alertsOf({ ...follower, lastStatus: "running" })).toEqual([]);
   });
   it("names the machine whose worker could not be read instead of partial (1863)", () => {
     const running = {
