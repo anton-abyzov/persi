@@ -29,6 +29,7 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import { DesktopAppActivationBroker } from "./DesktopAppActivationBroker.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
+import { noteWindowReady } from "../updates/updateTimingRecord.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -404,6 +405,7 @@ export const make = Effect.gen(function* () {
           clearRegisteredRenderer();
           return;
         }
+        yield* Effect.sync(() => noteWindowReady());
         if (Option.isNone(main)) return;
         const webContents = main.value.webContents;
         if (webContents.isDestroyed()) return;

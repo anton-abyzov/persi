@@ -18,6 +18,12 @@ import {
   serializeInstallRecord,
   versionReached,
 } from "./installAttempt.ts";
+import {
+  configureUpdateTiming,
+  noteDownloadProgress,
+  noteInstallQuit,
+  noteUpdateDownloaded,
+} from "./updateTimingRecord.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -1039,6 +1045,14 @@ export const make = Effect.gen(function* () {
     );
 
   const installAttemptPath = environment.path.join(updateRestartMarkerDir, INSTALL_ATTEMPT_FILE);
+  yield* Effect.sync(() =>
+    configureUpdateTiming({
+      dir: updateRestartMarkerDir,
+      runningVersion: environment.appVersion,
+      platform: environment.platform,
+      arch: process.arch,
+    }),
+  );
   const installFailurePath = environment.path.join(updateRestartMarkerDir, INSTALL_FAILURE_FILE);
   const readRuntimeFile = (path: string) =>
     fileSystem.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
@@ -1512,6 +1526,8 @@ export const make = Effect.gen(function* () {
             return { accepted: true, completed: false, failed: true };
           }
           yield* markRestartStep("quit-and-install");
+          const installing = (yield* Ref.get(updateStateRef)).downloadedVersion;
+          yield* Effect.sync(() => noteInstallQuit(installing));
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,
@@ -2029,9 +2045,11 @@ export const make = Effect.gen(function* () {
         runEffect(handleUpdaterError(error));
       });
       yield* electronUpdater.on("download-progress", (progress: unknown) => {
+        noteDownloadProgress(progress);
         runEffect(handleDownloadProgress(progress));
       });
       yield* electronUpdater.on("update-downloaded", (info: unknown) => {
+        noteUpdateDownloaded(info);
         runEffect(handleUpdateDownloaded(info));
       });
 
