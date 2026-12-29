@@ -11,11 +11,16 @@ export function protectVideoSession(key: string, proceed: () => void) {
     proceed();
     return;
   }
-  void requestConfirmDialog(
+  void mayDiscardVideo(key, editor).then((allowed) => {
+    if (allowed) proceed();
+  });
+}
+
+export async function mayDiscardVideo(key: string, editor: Element) {
+  const confirmed = await requestConfirmDialog(
     "Discard this video session? Save your review and export before leaving.",
     { confirmLabel: "Discard session", variant: "destructive" },
-  )?.then((confirmed) => {
-    const current = useViewerOverlayStore.getState();
-    if (confirmed && current.active?.key === key && current.slot?.contains(editor)) proceed();
-  });
+  );
+  const current = useViewerOverlayStore.getState();
+  return Boolean(confirmed && current.active?.key === key && current.slot?.contains(editor));
 }

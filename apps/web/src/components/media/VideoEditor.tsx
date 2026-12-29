@@ -264,7 +264,7 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
               setStatus(
                 cancelled
                   ? "Export cancelled"
-                  : "Export interrupted. Keep this tab visible and use a shorter clip.",
+                  : "Export interrupted. Keep this tab visible and the source connected.",
               );
               return;
             }
@@ -399,7 +399,17 @@ export default function VideoEditor({ src, name }: { src: string | null; name: s
         </header>
         {!src && <div role="alert">Source unavailable. Local cuts and notes are still here.</div>}
         {cut.playbackOnly && !cut.failed && (
-          <small>This site allows playback only. Add a local copy to meter audio or export.</small>
+          <>
+            <small>
+              Playback only. Retry loading or add a local copy for audio levels and export.
+            </small>
+            <button
+              disabled={playing || exporting}
+              onClick={() => patch(selected, { playbackOnly: false, failed: false, duration: 0 })}
+            >
+              Retry with export
+            </button>
+          </>
         )}
         <div ref={stage} className="ve-stage" data-solo={!compare}>
           {cuts.map((item, i) => (

@@ -157,7 +157,14 @@ function ExpandedVideo({
 export const ExpandedImageDialog = memo(function ExpandedImageDialog(
   props: ExpandedImageDialogProps,
 ) {
-  return props.threadRef ? (
+  // A cut opened from the conversation should sit above a work in progress.
+  // Decide once on mount so this viewer never switches modes as notes change.
+  const [aboveEditor] = useState(
+    () =>
+      typeof document !== "undefined" &&
+      Boolean(document.querySelector?.("[data-viewer-overlay-content] [data-unsaved-video]")),
+  );
+  return props.threadRef && !aboveEditor ? (
     <ExpandedMediaOverlay
       preview={props.preview}
       onClose={props.onClose}

@@ -175,23 +175,3 @@ describe("ViewerOverlayRouteGuard", () => {
     expect(useFocusedFileStore.getState()).toEqual({ file: null, from: null });
   });
 });
-
-it("leaves a dirty video open on navigation when discard is declined", async () => {
-  const dialog = await import("../confirmDialog");
-  const confirm = vi.spyOn(dialog, "requestConfirmDialog").mockResolvedValue(false);
-  try {
-    await mountAt({ pathname: "/one", search: {} });
-    const editor = {};
-    useViewerOverlayStore.getState().setSlot({
-      querySelector: (selector: string) => (selector === "[data-unsaved-video]" ? editor : null),
-      contains: (element: unknown) => element === editor,
-    } as unknown as HTMLElement);
-    expect((await navigate({ pathname: "/two", search: {} }))?.key).toBe(report.key);
-    expect(confirm).toHaveBeenCalledTimes(1);
-    confirm.mockResolvedValue(true);
-    expect(await navigate({ pathname: "/three", search: {} })).toBeNull();
-  } finally {
-    confirm.mockRestore();
-    useViewerOverlayStore.getState().setSlot(null);
-  }
-});

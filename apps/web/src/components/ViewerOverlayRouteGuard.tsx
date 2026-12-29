@@ -1,7 +1,7 @@
-import { useLocation } from "@tanstack/react-router";
+import { useBlocker, useLocation } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
-import { protectVideoSession } from "./media/protectVideoSession";
+import { mayDiscardVideo } from "./media/protectVideoSession";
 import { useViewerOverlayStore } from "~/viewerOverlayStore";
 
 // The search keys that name what a page shows: the project pane's thread, the
@@ -37,13 +37,31 @@ export function viewerRouteIdentity(location: {
  * page the reader asked for is the one in front.
  */
 export function ViewerOverlayRouteGuard() {
+  const video = useViewerOverlayStore((state) => state.active?.kind === "Video");
   const destination = useLocation({ select: viewerRouteIdentity });
   const previous = useRef(destination);
   useEffect(() => {
     if (previous.current === destination) return;
     previous.current = destination;
     const { active, close } = useViewerOverlayStore.getState();
-    if (active) protectVideoSession(active.key, () => close(active.key));
+    if (active) close(active.key);
   }, [destination]);
+  return video ? <VideoNavigationGuard /> : null;
+}
+
+// The thread page owns the editor. Wait before the router unmounts that page.
+// A post-navigation confirmation cannot restore its files or draft notes.
+function VideoNavigationGuard() {
+  useBlocker({
+    enableBeforeUnload: () =>
+      Boolean(useViewerOverlayStore.getState().slot?.querySelector("[data-unsaved-video]")),
+    shouldBlockFn: ({ current, next }) => {
+      if (viewerRouteIdentity(current) === viewerRouteIdentity(next)) return false;
+      const { active, slot } = useViewerOverlayStore.getState();
+      const draft = slot?.querySelector("[data-unsaved-video]");
+      if (!active || !draft) return false;
+      return mayDiscardVideo(active.key, draft).then((allowed) => !allowed);
+    },
+  });
   return null;
 }
