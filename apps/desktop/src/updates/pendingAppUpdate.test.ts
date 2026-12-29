@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 
-import { removeInstalledAppDownload } from "./pendingAppUpdate.ts";
+import { removeAppDownloadOf, removeInstalledAppDownload } from "./pendingAppUpdate.ts";
 
 // electron-updater's cache as MacUpdater 6.8.9 leaves it after a download:
 // pending/update-info.json, pending/<download> and the update.zip copy.
@@ -44,6 +44,46 @@ describe("removeInstalledAppDownload", () => {
         assert.isTrue(yield* fileSystem.exists(cacheDir));
       }),
     ),
+  );
+
+  // Differential downloads on (macDifferentialBase.ts): update.zip is the next download's base.
+  it.effect("removes the installed download and keeps update.zip as the base", () =>
+    withCache("SpecWithCode-1.0.74-arm64.zip", (cacheDir, fileSystem) =>
+      Effect.gen(function* () {
+        const removed = yield* removeInstalledAppDownload(
+          fileSystem,
+          join,
+          cacheDir,
+          "1.0.74",
+          true,
+        );
+        assert.equal(removed, "1.0.74");
+        assert.isFalse(yield* fileSystem.exists(join(cacheDir, "pending")));
+        assert.equal(yield* fileSystem.readFileString(join(cacheDir, "update.zip")), "zip");
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { keepBase: false, baseLeft: false },
+    { keepBase: true, baseLeft: true },
+  ])(
+    "a dropped pre-release's download goes; update.zip stays is $baseLeft",
+    ({ keepBase, baseLeft }) =>
+      withCache("SpecWithCode-1.0.75-beta.1-arm64.zip", (cacheDir, fileSystem) =>
+        Effect.gen(function* () {
+          const removed = yield* removeAppDownloadOf(
+            fileSystem,
+            join,
+            cacheDir,
+            ["1.0.75-beta.1"],
+            keepBase,
+          );
+          assert.equal(removed, "1.0.75-beta.1");
+          assert.isFalse(yield* fileSystem.exists(join(cacheDir, "pending")));
+          assert.equal(yield* fileSystem.exists(join(cacheDir, "update.zip")), baseLeft);
+        }),
+      ),
   );
 
   it.effect("keeps the download of a newer release", () =>

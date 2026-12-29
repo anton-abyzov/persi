@@ -38,6 +38,7 @@ const DesktopSettingsPatch = Schema.Struct({
   wslMode: Schema.optionalKey(Schema.Literals(["local", "wsl"])),
   wslDistro: Schema.optionalKey(Schema.NullOr(Schema.String)),
   wslOnly: Schema.optionalKey(Schema.Boolean),
+  macDifferentialUpdates: Schema.optionalKey(Schema.Boolean),
 });
 
 const decodeDesktopSettingsPatch = Schema.decodeEffect(Schema.fromJsonString(DesktopSettingsPatch));
@@ -213,6 +214,7 @@ describe("DesktopSettings", () => {
           updateChannel: "latest",
           updateChannelConfiguredByUser: true,
           updatePreferences: DesktopAppSettings.DEFAULT_UPDATE_PREFERENCES,
+          macDifferentialUpdates: true,
           wslBackendEnabled: false,
           wslOnly: false,
           wslDistro: null,
@@ -323,6 +325,7 @@ describe("DesktopSettings", () => {
           updateChannel: "latest",
           updateChannelConfiguredByUser: false,
           updatePreferences: DesktopAppSettings.DEFAULT_UPDATE_PREFERENCES,
+          macDifferentialUpdates: true,
           wslBackendEnabled: false,
           wslOnly: false,
           wslDistro: null,
@@ -383,6 +386,7 @@ describe("DesktopSettings", () => {
             updateChannel: "latest",
             updateChannelConfiguredByUser: false,
             updatePreferences: DesktopAppSettings.DEFAULT_UPDATE_PREFERENCES,
+            macDifferentialUpdates: true,
             wslBackendEnabled: false,
             wslOnly: false,
             wslDistro: null,
@@ -409,6 +413,32 @@ describe("DesktopSettings", () => {
           mainWindowMaximized: true,
           serverExposureMode: "network-accessible",
         } satisfies typeof DesktopSettingsPatch.Type);
+      }),
+    ),
+  );
+
+  // Differential app updates on macOS (updates/macDifferentialBase.ts): on unless the file says
+  // false, and a false survives every other write.
+  it.effect("keeps macDifferentialUpdates off once the file turns it off", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        assert.isTrue((yield* settings.load).macDifferentialUpdates);
+
+        yield* writeSettingsPatch({ macDifferentialUpdates: false });
+        assert.isFalse((yield* settings.load).macDifferentialUpdates);
+
+        yield* settings.setServerExposureMode("network-accessible");
+        const persisted = yield* decodeDesktopSettingsPatch(
+          yield* fileSystem.readFileString(environment.desktopSettingsPath),
+        );
+        assert.deepEqual(persisted, {
+          macDifferentialUpdates: false,
+          serverExposureMode: "network-accessible",
+        } satisfies typeof DesktopSettingsPatch.Type);
+        assert.isFalse((yield* settings.load).macDifferentialUpdates);
       }),
     ),
   );
@@ -462,6 +492,7 @@ describe("DesktopSettings", () => {
           updateChannel: "nightly",
           updateChannelConfiguredByUser: false,
           updatePreferences: DesktopAppSettings.DEFAULT_UPDATE_PREFERENCES,
+          macDifferentialUpdates: true,
           wslBackendEnabled: false,
           wslOnly: false,
           wslDistro: null,
@@ -493,6 +524,7 @@ describe("DesktopSettings", () => {
           updateChannel: "latest",
           updateChannelConfiguredByUser: true,
           updatePreferences: DesktopAppSettings.DEFAULT_UPDATE_PREFERENCES,
+          macDifferentialUpdates: true,
           wslBackendEnabled: false,
           wslOnly: false,
           wslDistro: null,
@@ -523,6 +555,7 @@ describe("DesktopSettings", () => {
           updateChannel: "latest",
           updateChannelConfiguredByUser: false,
           updatePreferences: DesktopAppSettings.DEFAULT_UPDATE_PREFERENCES,
+          macDifferentialUpdates: true,
           wslBackendEnabled: false,
           wslOnly: false,
           wslDistro: null,

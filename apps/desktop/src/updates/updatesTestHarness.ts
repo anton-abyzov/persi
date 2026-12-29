@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { DesktopUpdateState } from "@specweave-studio/contracts";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as ByteSize from "effect/ByteSize";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import * as Layer from "effect/Layer";
@@ -38,6 +39,8 @@ export interface UpdatesHarnessOptions {
   readonly beforeSetUpdateChannel?: Effect.Effect<void>;
   /** The running build's version; a `-nightly` one is a developer build. Defaults to 1.2.3. */
   readonly appVersion?: string;
+  /** Desktop settings over the defaults; given ones are served from memory. */
+  readonly desktopSettings?: Partial<DesktopAppSettings.DesktopSettings>;
   readonly setUpdateChannelError?: DesktopAppSettings.DesktopSettingsWriteError;
   readonly setDisableDifferentialDownload?: Effect.Effect<void>;
   readonly downloadUpdate?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterDownloadUpdateError>;
@@ -292,10 +295,11 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
     updateChannel: DesktopAppSettings.resolveDefaultDesktopSettings(options.appVersion ?? "1.2.3")
       .updateChannel,
+    ...options.desktopSettings,
   };
   const setUpdateChannelError = options.setUpdateChannelError;
   const layerSettings =
-    setUpdateChannelError || options.beforeSetUpdateChannel
+    setUpdateChannelError || options.beforeSetUpdateChannel || options.desktopSettings
       ? Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
           get: Effect.sync(() => testSettings),
           load: Effect.sync(() => testSettings),
@@ -360,6 +364,19 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
               }),
             ),
     exists: (path) => Effect.sync(() => files.has(key(path))),
+    stat: (path) =>
+      files.has(key(path))
+        ? Effect.succeed({
+            size: ByteSize.bytes(files.get(key(path))?.length ?? 0),
+          } as FileSystem.File.Info)
+        : Effect.fail(
+            PlatformError.systemError({
+              module: "FileSystem",
+              method: "stat",
+              _tag: "NotFound",
+              pathOrDescriptor: path,
+            }),
+          ),
     makeDirectory: () => Effect.void,
     writeFileString: (path, data) =>
       Effect.sync(() => {
