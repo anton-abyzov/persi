@@ -29,6 +29,7 @@ import { guidedAddRu } from "./guidedAdd/ru";
 import { newYearRu } from "./newYear/ru";
 import { starNoticeRu } from "./starNotice/ru";
 import { allowedDevicesRu } from "./allowedDevices/ru";
+import { screenAccessRu } from "./screenAccess/ru";
 import { phoneInstallsRu } from "./phoneInstalls/ru";
 import { featureLoadRu } from "./featureLoad/ru";
 import { connectAdminFiltersRu } from "./connectAdminFilters/ru";
@@ -58,6 +59,7 @@ export const ru: PhraseCatalog = {
   ...newYearRu,
   ...starNoticeRu,
   ...allowedDevicesRu,
+  ...screenAccessRu,
   ...phoneInstallsRu,
   ...featureLoadRu,
   ...connectAdminFiltersRu,

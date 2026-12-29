@@ -69,7 +69,7 @@ const readPicture = (): ScreenSharePicture => {
 const newViewToken = (): string => `view-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
 
 /** `failed`: the app could not answer the ask at all, which says nothing about other windows. */
-type Claim = "asking" | "ok" | "elsewhere" | "failed";
+type Claim = "asking" | "ok" | "elsewhere" | "failed" | "not_confirmed";
 
 /** Ends the view in the main process, with what it measured; once only. */
 type FinishRef = MutableRefObject<(() => void) | null>;
@@ -129,7 +129,10 @@ function useViewClaim(
   receiptRef: ReceiptRef,
   finishRef: FinishRef,
   token: string,
+  machine: string,
 ): Claim {
+  // Named in this Mac's own dialog (2101). A rename while the view is open asks nobody again.
+  const machineRef = useRef(machine);
   const [claim, setClaim] = useState<Claim>(() =>
     window.desktopBridge?.screenShare?.beginView === undefined ? "ok" : "asking",
   );
@@ -158,16 +161,22 @@ function useViewClaim(
       void bridge.endView?.(token, measured());
     };
     finishRef.current = finish;
-    void bridge.beginView({ token, environmentId, picture: readPicture() }).then(
-      (answer) => {
-        // Only "elsewhere" means another window has it; anything else is a failed open.
-        if (live)
-          setClaim(answer === "ok" ? "ok" : answer === "elsewhere" ? "elsewhere" : "failed");
-      },
-      () => {
-        if (live) setClaim("failed");
-      },
-    );
+    void bridge
+      .beginView({ token, environmentId, picture: readPicture(), name: machineRef.current })
+      .then(
+        (answer) => {
+          // Only "elsewhere" means another window has it; anything else is a failed open.
+          if (live)
+            setClaim(
+              answer === "ok" || answer === "elsewhere" || answer === "not_confirmed"
+                ? answer
+                : "failed",
+            );
+        },
+        () => {
+          if (live) setClaim("failed");
+        },
+      );
     // A closing window runs no effect cleanup: the receipt goes out on the way.
     window.addEventListener("pagehide", finish);
     return () => {
@@ -574,7 +583,7 @@ function ScreenViewerClaimed(props: {
   const finishRef: FinishRef = useRef(null);
   const [token] = useState(newViewToken);
   useEndViewsAsked(token, props.onClose);
-  const claim = useViewClaim(props.environmentId, receiptRef, finishRef, token);
+  const claim = useViewClaim(props.environmentId, receiptRef, finishRef, token, props.machine);
   if (claim === "ok")
     return (
       <ScreenViewerSessionRun
@@ -607,7 +616,8 @@ export function ScreenViewerRun({
   const [attempt, setAttempt] = useState<{ count: number; takeOver?: string }>({ count: 0 });
   return (
     <ScreenViewerClaimed
-      key={attempt.count}
+      // Another machine is another view, with its own claim and its own check.
+      key={`${environmentId}:${attempt.count}`}
       environmentId={environmentId}
       machine={machine}
       {...(attempt.takeOver === undefined ? {} : { takeOver: attempt.takeOver })}

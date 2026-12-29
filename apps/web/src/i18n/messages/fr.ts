@@ -72,6 +72,28 @@ export const fr: Messages = {
   "Ready while away": "Prêt pour votre absence",
   "Remote unlock from {device} works until {date}":
     "Le déverrouillage à distance depuis {device} fonctionne jusqu’au {date}",
+  "Restart before you leave if the system is waiting to restart.":
+    "Redémarrez avant de partir si le système attend un redémarrage.",
+  "Connect a display and keep it connected.": "Branchez un écran et laissez-le branché.",
+  "Turn on Can sign in at the login screen for {device}.":
+    "Activez « Can sign in at the login screen » pour {device}.",
+  "Lock this computer and test unlocking from {device}.":
+    "Verrouillez cet ordinateur et testez le déverrouillage depuis {device}.",
+  "Make Persi’s services start before anyone signs in.":
+    "Faites démarrer les services de Persi avant toute connexion.",
+  "Make the network connect before anyone signs in.":
+    "Faites en sorte que le réseau se connecte avant toute connexion d’utilisateur.",
+  "Keep this computer plugged in.": "Gardez cet ordinateur branché au secteur.",
+  "Turn off automatic suspend on AC power in your session.":
+    "Désactivez la mise en veille automatique sur secteur dans votre session.",
+  "Turn off automatic suspend on AC power at the login screen.":
+    "Désactivez la mise en veille automatique sur secteur à l’écran de connexion.",
+  "Keep the lid open if this computer has one.": "Si cet ordinateur a un capot, laissez-le ouvert.",
+  "Plan for someone to type the disk passphrase after a restart.":
+    "Prévoyez que quelqu’un saisisse la phrase secrète du disque après un redémarrage.",
+  "On {machine}: {step}": "Sur {machine} : {step}",
+  "On this computer: {step}": "Sur cet ordinateur : {step}",
+  "Version {version}": "Version {version}",
   "On this Mac: {step}": "Sur ce Mac : {step}",
   "Since {date}": "Depuis le {date}",
   "Last unlocked {date}": "Dernier déverrouillage le {date}",

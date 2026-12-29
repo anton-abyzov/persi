@@ -33,9 +33,12 @@ that machine's own key. If either machine has ever held such a key, first read
 continue. See
 [Add a machine](./add-a-machine.md) for what a main machine does.
 
-To connect your phone after setup, see
-[Connect an iPhone to your computers](./phone.md#connect-an-iphone-to-your-computers). Android works
-the same way.
+After setup, open Persi on your phone and sign in with the same account.
+On iPhone, tap **Connect your computers** to reach sign-in. On Android, tap
+**Continue with Google** or **Continue with GitHub** on the welcome screen.
+Choose **Connect with a QR code or link** on Android only if you want to
+[connect without an account](./remote-access.md#connect-without-an-account).
+See [Link your phone](./phone.md#get-the-app-and-link-it) for the next steps.
 
 **Use without an account** skips this stage. You can sign in later from the
 account button.

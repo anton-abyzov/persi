@@ -580,6 +580,23 @@ describe("a live session", () => {
     expect(r.closes).toEqual([{ sid: SID, reason: "time_limit" }]);
   }, 60_000);
 
+  it("tells the time left as a duration, by the device's session or the 2 hours, whichever is first", async () => {
+    const r = rig();
+    const device = await makeDevice();
+    const hour = 60 * 60_000;
+    const viewer = await live(r, device, { sessionLeftMs: hour });
+    const left = () => (viewer.states.at(-1) as { endsInMs?: number }).endsInMs;
+    expect(left()).toBe(hour - (r.now() - START));
+    // A later update counts from its own time, not from the first one's.
+    await r.advance(60_000);
+    await viewer.tell(SCREEN_SHARE_RECORD.showDisplay, { displayId: "2" });
+    expect(left()).toBe(hour - (r.now() - START));
+
+    const long = rig();
+    const other = await live(long, await makeDevice(), { sessionLeftMs: 24 * hour });
+    expect(other.states.at(-1)).toMatchObject({ endsInMs: SCREEN_SHARE_SESSION_MAX_MS });
+  });
+
   it("records each attempt with how it was allowed, when, why it ended, and never a frame", async () => {
     const r = rig();
     const device = await makeDevice();

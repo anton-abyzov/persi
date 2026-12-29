@@ -44,6 +44,11 @@ import {
  * byte-identical across an update. Written only when something changes.
  */
 const FILE_NAME = "work-grants.json";
+/**
+ * Empty file beside it, kept once the grants were saved or read here. With it, a
+ * missing grants file means lost limits, never a first start.
+ */
+const INITIALIZED_FILE_NAME = "work-grants.initialized";
 const ORIGIN_KEEP = Duration.days(90);
 const MAX_ORIGINS = 5_000;
 
@@ -318,9 +323,10 @@ export const withOwnRoutines = (
     : record;
 
 /**
- * A coordinator that holds this machine's management pairing is a machine of
- * the same owner, even if an older join or a corrected policy left it marked
- * as "other". Normalize it to the owner's full, renewable grant.
+ * A coordinator that holds this machine's management pairing gets the owner's
+ * full, renewable grant, unless the owner marked it as someone else's. Only the
+ * owner's own choice writes "other", and a join line gives any machine that
+ * pairing, so holding it never overrules the mark or its limits (1296).
  */
 export const withOwnIdentity = (
   record: WorkGrantPolicyRecord,
@@ -328,9 +334,9 @@ export const withOwnIdentity = (
   now: string,
 ): WorkGrantPolicyRecord =>
   !record.legacy &&
+  record.owner === "self" &&
   managers.has(record.coordinatorEnvironmentId) &&
-  (record.owner !== "self" ||
-    record.projects.kind !== "all" ||
+  (record.projects.kind !== "all" ||
     record.accounts.kind !== "all" ||
     record.revokedAt !== null ||
     (record.endsAt !== undefined && record.endsAt !== null) ||
@@ -338,7 +344,6 @@ export const withOwnIdentity = (
     record.interruptedAt !== null)
     ? {
         ...record,
-        owner: "self",
         projects: { kind: "all" },
         accounts: { kind: "all" },
         revokedAt: null,
@@ -359,6 +364,7 @@ export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const filePath = path.join(config.stateDir, FILE_NAME);
+  const initializedPath = path.join(config.stateDir, INITIALIZED_FILE_NAME);
   const lock = yield* Semaphore.make(1);
   const storageError = (cause: unknown) => new WorkGrantsError({ reason: "storage", cause });
 
@@ -402,14 +408,35 @@ export const make = Effect.gen(function* () {
       yield* fileSystem.rename(temporary, filePath);
     }).pipe(Effect.mapError(storageError));
 
+  let initialized = false;
+  /** Remembers that grants are kept here; a failure is retried at the next start. */
+  const rememberInitialized = Effect.suspend(() => {
+    if (initialized) return Effect.void;
+    initialized = true;
+    return fileSystem.exists(initializedPath).pipe(
+      Effect.flatMap((exists) =>
+        exists ? Effect.void : fileSystem.writeFileString(initializedPath, "", { mode: 0o600 }),
+      ),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not note that who may run work here is saved.", { error }),
+      ),
+    );
+  });
+
   /**
    * The first read after an update finds no file: every coordinator already
    * allowed here keeps working as before (legacy, unscoped). Grants made
-   * after that start scoped.
+   * after that start scoped. Once grants were kept here, a missing file is
+   * refused like a damaged one: rebuilding it would lift every limit in it.
    */
   const read: Effect.Effect<StoreFile, WorkGrantsError> = Effect.gen(function* () {
-    if (yield* fileSystem.exists(filePath))
-      return yield* decodeStoreFile(yield* fileSystem.readFileString(filePath));
+    if (yield* fileSystem.exists(filePath)) {
+      const saved = yield* decodeStoreFile(yield* fileSystem.readFileString(filePath));
+      yield* rememberInitialized;
+      return saved;
+    }
+    if (initialized || (yield* fileSystem.exists(initializedPath)))
+      return yield* storageError(new Error(`${filePath} is missing; its limits are unknown.`));
     const now = isoOf(yield* Clock.currentTimeMillis);
     const existing = yield* liveCoordinators;
     const file: StoreFile = {
@@ -431,6 +458,7 @@ export const make = Effect.gen(function* () {
       origins: [],
     };
     yield* write(file);
+    yield* rememberInitialized;
     return file;
   }).pipe(Effect.mapError((cause) => (isWorkGrantsError(cause) ? cause : storageError(cause))));
 

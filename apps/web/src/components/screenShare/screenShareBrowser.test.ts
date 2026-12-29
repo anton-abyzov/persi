@@ -5,7 +5,9 @@ import {
   browserScreenViewerDeps,
   readMachineReadiness,
   askMachineToSetUp,
+  readScreenAccess,
   screenShareRouteOf,
+  takeScreenAccessBack,
 } from "./screenShareBrowser";
 
 const prepared = vi.hoisted(() => new Map<string, unknown>());
@@ -23,6 +25,14 @@ it("answers readiness and setup without waiting for a missing connection", async
   vi.useFakeTimers();
   await expect(readMachineReadiness(target)).resolves.toBe("unreachable");
   await expect(askMachineToSetUp(target)).resolves.toBeNull();
+});
+
+it("answers the access list and a take-back without waiting for a missing connection (2101)", async () => {
+  vi.useFakeTimers();
+  await expect(readScreenAccess(target)).resolves.toBe("unreachable");
+  await expect(takeScreenAccessBack(target, "thumbprint-of-a-lost-phone")).resolves.toBe(
+    "unreachable",
+  );
 });
 
 it("opens without an announcement in a desktop window with the local environment disabled", () => {

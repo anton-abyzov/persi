@@ -15,6 +15,7 @@ import {
   ScreenShareHost,
   type HostSocket,
 } from "./ScreenShareHost.ts";
+import type { ScreenShareHostAccess } from "./screenShareTakeBack.logic.ts";
 
 const SID = "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9";
 const DEVICE: ScreenShareViewerDevice = {
@@ -23,10 +24,14 @@ const DEVICE: ScreenShareViewerDevice = {
   shortId: "7F3A",
   kind: "connect",
 };
+/** 2101: a thumbprint in the shape a take-back must name, and the device that asks for it. */
+const THUMBPRINT = "abcdefghijklmnopqrstuvwxyz0123456789_-ABCDE";
+const TAKER = { label: "Travel laptop", shortId: "9C1E" };
 
 function rig(
   target: { url: string; proof: string } | null = { url: "ws://h/host?wsTicket=t", proof: "p1" },
   answersAsks = true,
+  access?: ScreenShareHostAccess,
 ) {
   const sockets: Array<
     HostSocket & { sent: Array<string | Uint8Array>; closed: boolean; url: string }
@@ -34,6 +39,7 @@ function rig(
   const timers: Array<{ ms: number; run: () => void; live: boolean }> = [];
   const calls: Array<string> = [];
   const devices: Array<ScreenShareViewerDevice> = [];
+  const sessionsLeft: Array<number | undefined> = [];
   const links: Array<string> = [];
   const asks: Array<ScreenShareViewerDevice> = [];
   const askIds: Array<string> = [];
@@ -74,8 +80,9 @@ function rig(
     },
     sessions: {
       status: () => state.status,
-      opened: (sid, environmentId, device) => {
+      opened: (sid, environmentId, device, sessionLeftMs) => {
         devices.push(device);
+        sessionsLeft.push(sessionLeftMs);
         calls.push(`opened:${sid}:${environmentId}:${device.label}`);
       },
       received: (sid, payload) => void calls.push(`received:${sid}:${[...payload].join(",")}`),
@@ -94,6 +101,7 @@ function rig(
           },
         }
       : {}),
+    ...(access === undefined ? {} : { access }),
     onAttached: () => void attachedAfter.push(texts(sockets.length - 1).at(-1)?.t),
   });
   const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -123,6 +131,7 @@ function rig(
     timers,
     calls,
     devices,
+    sessionsLeft,
     links,
     asks,
     askIds,
@@ -476,5 +485,104 @@ describe("ScreenShareHost", () => {
     expect(r.attachedAfter).toEqual(["status"]);
     r.sockets[1]!.onMessage?.(JSON.stringify({ t: "attached" }));
     expect(r.attachedAfter).toEqual(["status", "status"]);
+  });
+
+  it("passes on how long the device's session lasts; a bad value costs only that (2101)", async () => {
+    const r = rig();
+    await r.attached();
+    const open = (sessionLeftMs?: unknown) =>
+      r.sockets[0]!.onMessage?.(
+        JSON.stringify({
+          t: "open",
+          sid: SID,
+          environmentId: "env",
+          device: DEVICE,
+          sessionLeftMs,
+        }),
+      );
+    open(3_600_000);
+    open(0);
+    expect(r.sessionsLeft).toEqual([3_600_000, 0]);
+    // An older server says nothing. NaN travels as null.
+    const bad = [undefined, -1, Number.NaN, "3600000", {}];
+    for (const value of bad) open(value);
+    // Too large for a number: it reads as Infinity.
+    r.sockets[0]!.onMessage?.(
+      `{"t":"open","sid":"${SID}","environmentId":"env","device":${JSON.stringify(DEVICE)},"sessionLeftMs":1e999}`,
+    );
+    expect(r.sessionsLeft.slice(2)).toEqual([...bad, "infinite"].map(() => undefined));
+    expect(r.calls).toHaveLength(8);
+  });
+
+  it("answers about access only when something here does, and says so (2101)", async () => {
+    const without = rig();
+    await without.attached();
+    expect(without.texts().at(-1)?.status).not.toHaveProperty("takesBack");
+    const sent = without.texts().length;
+    for (const t of ["access_request", "take_back"])
+      without.sockets[0]!.onMessage?.(
+        JSON.stringify({ t, id: "ask-0001", thumbprint: THUMBPRINT, by: TAKER }),
+      );
+    expect(without.texts()).toHaveLength(sent);
+
+    const devices = [
+      {
+        thumbprint: THUMBPRINT,
+        label: "Work laptop",
+        shortId: "7F3A",
+        grants: { view: true, control: true, unlock: false, login: false },
+      },
+    ];
+    const r = rig(undefined, true, { list: () => devices, takeBack: () => true });
+    await r.attached();
+    expect(r.texts().at(-1)).toMatchObject({ t: "status", status: { takesBack: true } });
+    r.sockets[0]!.onMessage?.(JSON.stringify({ t: "access_request", id: "ask-0002" }));
+    expect(r.texts().at(-1)).toEqual({ t: "access", id: "ask-0002", devices });
+  });
+
+  it("takes access back for the device that asked, and says whether it was saved (2101)", async () => {
+    const taken: Array<unknown> = [];
+    let result: () => boolean = () => true;
+    const r = rig(undefined, true, {
+      list: () => [],
+      takeBack: (thumbprint, by) => {
+        taken.push({ thumbprint, by });
+        return result();
+      },
+    });
+    await r.attached();
+    const ask = (fields: object) => {
+      r.sockets[0]!.onMessage?.(JSON.stringify({ t: "take_back", id: "ask-0001", ...fields }));
+      return r.texts().at(-1);
+    };
+    const good = { thumbprint: THUMBPRINT, by: TAKER };
+    const answer = (saved: boolean) => ({ t: "taken_back", id: "ask-0001", saved });
+    expect(ask(good)).toEqual(answer(true));
+    expect(taken).toEqual([good]);
+    result = () => false;
+    expect(ask(good)).toEqual(answer(false));
+    result = () => {
+      throw new Error("no store");
+    };
+    expect(ask(good)).toEqual(answer(false));
+    expect(taken).toHaveLength(3);
+
+    // What does not read removes nothing, and is still answered.
+    result = () => true;
+    const sent = r.texts().length;
+    const bad = [
+      { by: TAKER },
+      { thumbprint: "short", by: TAKER },
+      { thumbprint: `${THUMBPRINT} x`, by: TAKER },
+      { thumbprint: 7, by: TAKER },
+      { thumbprint: THUMBPRINT },
+      { thumbprint: THUMBPRINT, by: null },
+      { thumbprint: THUMBPRINT, by: { label: TAKER.label } },
+    ];
+    for (const fields of bad) expect(ask(fields)).toEqual(answer(false));
+    expect(r.texts()).toHaveLength(sent + bad.length);
+    expect(taken).toHaveLength(3);
+    // Neither opened nor closed a session.
+    expect(r.calls).toEqual([]);
   });
 });

@@ -29,6 +29,7 @@ import { guidedAddKo } from "./guidedAdd/ko";
 import { newYearKo } from "./newYear/ko";
 import { starNoticeKo } from "./starNotice/ko";
 import { allowedDevicesKo } from "./allowedDevices/ko";
+import { screenAccessKo } from "./screenAccess/ko";
 import { phoneInstallsKo } from "./phoneInstalls/ko";
 import { featureLoadKo } from "./featureLoad/ko";
 import { connectAdminFiltersKo } from "./connectAdminFilters/ko";
@@ -58,6 +59,7 @@ export const ko: PhraseCatalog = {
   ...newYearKo,
   ...starNoticeKo,
   ...allowedDevicesKo,
+  ...screenAccessKo,
   ...phoneInstallsKo,
   ...featureLoadKo,
   ...connectAdminFiltersKo,

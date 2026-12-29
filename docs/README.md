@@ -27,7 +27,7 @@
 - [Mods](./user/mods.md)
 - [The command line](./user/command-line.md)
 - [Shared projects](./user/shared-projects.md)
-- [Share files as a ZIP](./user/sharing.md)
+- [Share files by link or ZIP](./user/sharing.md)
 - [Appearance and themes](./user/appearance.md)
 - [Keyboard shortcuts](./user/keybindings.md)
 - [Grok Build with a Cursor account](./user/cursor.md)

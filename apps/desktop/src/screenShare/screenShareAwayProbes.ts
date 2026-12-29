@@ -1,7 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Local read-only macOS probes, outside Effect.
-import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+
 import type {
   DesktopUpdateState,
   ScreenShareAwayReadiness,
@@ -9,16 +10,26 @@ import type {
   StudioServiceUpdateState,
 } from "@specweave-studio/contracts";
 
+import { linuxAwayIo, readLinuxAwaySystem } from "./screenShareAwayLinux.ts";
+
 type SystemRows = Pick<
   ScreenShareAwayReadiness,
-  "power" | "sleep" | "fileVault" | "installs" | "lockDelay" | "autoLogout" | "clamshell"
+  | "power"
+  | "sleep"
+  | "fileVault"
+  | "installs"
+  | "lockDelay"
+  | "autoLogout"
+  | "clamshell"
+  | "restart"
+  | "linux"
 >;
 type Read = (file: string, args: string[]) => Promise<string>;
 
 const readCommand: Read = (file, args) =>
   new Promise((resolve, reject) => {
     // No shell, TTY, interactive input, privilege elevation or unbounded wait.
-    const child = execFile(
+    const child = NodeChildProcess.execFile(
       file,
       args,
       {
@@ -41,6 +52,7 @@ const unknown = {
   lockDelay: "unknown",
   autoLogout: "unknown",
   clamshell: "unknown",
+  restart: "unknown",
 } as const;
 
 export async function readAwaySystem(platform: NodeJS.Platform, read: Read): Promise<SystemRows> {
@@ -81,6 +93,8 @@ export async function readAwaySystem(platform: NodeJS.Platform, read: Read): Pro
   const closed = lid.match(/"AppleClamshellState"\s*=\s*(Yes|No)\b/)?.[1];
   const logoutValues = [globalLogout, userLogout].filter((value) => /^\d+(?:\.\d+)?$/.test(value));
   return {
+    // macOS has no documented sign, readable without rights, that a restart is waiting (2101).
+    restart: "unknown",
     // Missing lid information is common on desktops. Never infer a closed lid.
     clamshell: closed === "Yes" ? "warn" : closed === "No" ? "pass" : "unknown",
     autoLogout: logoutValues.some((value) => Number(value) > 0)
@@ -112,11 +126,16 @@ export async function readAwaySystem(platform: NodeJS.Platform, read: Read): Pro
   };
 }
 
+const readSystem = (platform: NodeJS.Platform): Promise<SystemRows> =>
+  platform === "linux"
+    ? readLinuxAwaySystem(linuxAwayIo(readCommand)).then((rows) => ({ ...unknown, ...rows }))
+    : readAwaySystem(platform, readCommand);
+
 let cached: { until: number; rows: Promise<SystemRows> } | undefined;
-function systemRows() {
+function systemRows(platform: NodeJS.Platform) {
   const now = Date.now();
   if (!cached || cached.until <= now || cached.until - now > 30_000)
-    cached = { until: now + 30_000, rows: readAwaySystem(process.platform, readCommand) };
+    cached = { until: now + 30_000, rows: readSystem(platform) };
   return cached.rows;
 }
 
@@ -147,6 +166,15 @@ export function awayAppUpdate(app?: App): Update {
   )
     return update("held", app.checkedAt);
   return update("unknown");
+}
+
+/**
+ * 2101: a Linux service has no updater of its own. One of the app's version stands as the app does;
+ * one of another version waits for a person.
+ */
+export function awayLinuxServiceUpdate(app: Update, appVersion: string, service?: string): Update {
+  if (service === undefined) return update("unknown");
+  return { status: service === appVersion ? app.status : "held", version: service };
 }
 
 export function awayServiceUpdate(read?: () => Service): Update {
@@ -217,6 +245,7 @@ export function loginItemCheck(read?: () => string | undefined): "pass" | "warn"
 export async function getAwayReadiness(
   state: ScreenShareLocalState,
   input: {
+    platform: NodeJS.Platform;
     stateDir: string;
     loginItem?: () => string | undefined;
     helper?: boolean | undefined;
@@ -225,8 +254,8 @@ export async function getAwayReadiness(
   },
 ): Promise<ScreenShareAwayReadiness> {
   const [rows, linked] = await Promise.all([
-    systemRows(),
-    readFile(join(input.stateDir, "connect-devices.json"), "utf8")
+    systemRows(input.platform),
+    NodeFSP.readFile(NodePath.join(input.stateDir, "connect-devices.json"), "utf8")
       .then((text) => linkedControls(text, state.controlGrants))
       .catch(() => undefined),
   ]);
