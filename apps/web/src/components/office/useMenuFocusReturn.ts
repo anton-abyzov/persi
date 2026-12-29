@@ -11,7 +11,9 @@ export function useMenuFocusReturn(onPicked: (popup: HTMLElement | null) => void
   return {
     popupRef,
     onOpenChange: (open: boolean, details: { readonly reason: string }) => {
-      picked.current = !open && details.reason === "item-press";
+      // One closing can be reported twice: the pointer leaving the picked row closes it again.
+      if (open) picked.current = false;
+      else if (details.reason === "item-press") picked.current = true;
     },
     onOpenChangeComplete: (open: boolean) => {
       if (open || !picked.current) return;

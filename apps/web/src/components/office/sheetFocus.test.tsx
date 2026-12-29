@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { SheetView } from "./SheetView";
+import { useMenuFocusReturn } from "./useMenuFocusReturn";
 
 const SHEET = JSON.stringify({
   v: 1,
@@ -41,6 +42,13 @@ const click = async (selector: string, button = 0) => {
 };
 /** Waits for a check to hold, letting React and the menu finish what they started. */
 const until = (check: () => void) => act(async () => void (await vi.waitFor(check)));
+/** Holds a menu's fade until it is released; jsdom has no animations of its own. */
+const holdFade = (popup: HTMLElement) => {
+  let resolve = () => {};
+  const finished = new Promise<void>((done) => (resolve = done));
+  popup.getAnimations = vi.fn(() => [{ finished }] as unknown as Animation[]);
+  return { resolve };
+};
 const pick = async (item: string) => {
   await until(() => void find(item));
   await click(item);
@@ -146,15 +154,12 @@ describe("focus the sheet leaves alone", () => {
   });
 
   it("stays in a menu opened while the picked one fades out", async () => {
-    // jsdom has no animations; this one holds the first menu's fade until it is released.
-    const fade = Promise.withResolvers<void>();
-    const animations = vi.fn(() => [{ finished: fade.promise }] as unknown as Animation[]);
     await click('[data-sheet-tool="fill"]');
     await until(() => void find('[data-sheet-fill="accent"]'));
     const popup = find('[data-sheet-fill="accent"]').closest<HTMLElement>('[role="menu"]')!;
-    popup.getAnimations = animations;
+    const fade = holdFade(popup);
     await click('[data-sheet-fill="accent"]');
-    await until(() => expect(animations).toHaveBeenCalled());
+    await until(() => expect(popup.getAnimations).toHaveBeenCalled());
     await click('[data-sheet-tool="borders"]');
     await until(() =>
       expect(document.activeElement?.closest('[role="menu"]')).toBe(
@@ -174,5 +179,33 @@ describe("focus the sheet leaves alone", () => {
     await click("[data-chat-box]");
     expect(document.querySelector('[data-sheet-tab="Costs"]')).not.toBeNull();
     expect(document.activeElement).toBe(find("[data-chat-box]"));
+  });
+});
+
+describe("the menu's close reports", () => {
+  // Browsers report one closing twice when the pointer rests on the picked row; jsdom does not.
+  it("counts a pick once, through a second report, and never an Esc", async () => {
+    const onPicked = vi.fn();
+    let menu: ReturnType<typeof useMenuFocusReturn> | null = null;
+    const Probe = () => {
+      menu = useMenuFocusReturn(onPicked);
+      return null;
+    };
+    await act(async () => root.render(<Probe />));
+    const report = (open: boolean, reason: string) => menu!.onOpenChange(open, { reason });
+    report(true, "trigger-press");
+    menu!.onOpenChangeComplete(true);
+    report(false, "item-press");
+    report(false, "trigger-hover");
+    menu!.onOpenChangeComplete(false);
+    expect(onPicked).toHaveBeenCalledTimes(1);
+    report(true, "trigger-press");
+    report(false, "escape-key");
+    menu!.onOpenChangeComplete(false);
+    report(false, "item-press");
+    report(true, "trigger-press");
+    report(false, "escape-key");
+    menu!.onOpenChangeComplete(false);
+    expect(onPicked).toHaveBeenCalledTimes(1);
   });
 });
