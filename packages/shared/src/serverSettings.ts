@@ -208,7 +208,9 @@ export function applyProjectSettingsOverrideChange(
 }
 
 /** A project's saved default model never keeps a long-running effort either. */
-function withoutOverrideLongRunningEffort(entry: ProjectSettingsOverrides): ProjectSettingsOverrides {
+function withoutOverrideLongRunningEffort(
+  entry: ProjectSettingsOverrides,
+): ProjectSettingsOverrides {
   const saved = entry.defaultModelSelection;
   if (saved == null) return entry;
   const kept = withoutLongRunningEffort(saved);

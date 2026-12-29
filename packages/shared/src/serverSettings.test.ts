@@ -37,7 +37,9 @@ describe("serverSettings helpers", () => {
     const kept = { ...persistent, options: [{ id: "fastMode", value: true }] };
     const saved = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       defaultModelSelection: persistent,
-      projectSettingsOverrideChanges: { [projectId]: { set: { defaultModelSelection: persistent } } },
+      projectSettingsOverrideChanges: {
+        [projectId]: { set: { defaultModelSelection: persistent } },
+      },
     });
     expect(saved.defaultModelSelection).toEqual(kept);
     expect(saved.projectSettingsOverrides[projectId]?.defaultModelSelection).toEqual(kept);

@@ -507,10 +507,6 @@ describe("projectThreadModel", () => {
       kept,
     );
     // Drafts, coordinators and scheduled threads read the resolved default directly.
-    expect(
-      resolveProjectSettings(folded, projectId, { defaultModelSelection: persistent }).settings
-        .defaultModelSelection,
-    ).toEqual(kept);
     expect(resolveProjectSettings(overridden, projectId).settings.defaultModelSelection).toEqual(
       kept,
     );

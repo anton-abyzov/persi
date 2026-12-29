@@ -797,9 +797,10 @@ export const make = Effect.gen(function* () {
         ...(input.initialWorkerModelSelection === undefined
           ? {}
           : {
-              initialWorkerModelSelection: withoutLongRunningEffort(
-                input.initialWorkerModelSelection,
-              ),
+              initialWorkerModelSelection:
+                input.initialWorkerModelSelection === null
+                  ? null
+                  : withoutLongRunningEffort(input.initialWorkerModelSelection),
             }),
         ...(input.temporarySessionId === undefined
           ? {}

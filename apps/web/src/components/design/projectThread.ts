@@ -73,7 +73,7 @@ export function waitingThreadModel(
   const configured = resolveProjectSettings(settings, project?.id ?? null, project).settings
     .defaultModelSelection;
   for (const selection of [configured, settings.defaultModelSelection])
-    if (known(selection)) return withoutLongRunningEffort(selection);
+    if (selection && known(selection)) return withoutLongRunningEffort(selection);
   for (const entry of [
     ...entries.filter((candidate) => candidate.enabled),
     ...entries.filter((candidate) => !candidate.enabled),

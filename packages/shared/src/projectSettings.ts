@@ -115,7 +115,7 @@ export function resolveProjectSettings(
  */
 function withoutSavedLongRunningEffort(resolved: ResolvedProjectSettings): ResolvedProjectSettings {
   const saved = resolved.settings.defaultModelSelection;
-  if (saved === null) return resolved;
+  if (saved == null) return resolved;
   const kept = withoutLongRunningEffort(saved);
   return kept === saved
     ? resolved
