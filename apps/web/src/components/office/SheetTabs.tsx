@@ -1,6 +1,6 @@
 import type { SheetTab } from "@specweave-studio/shared/officeSheet";
 import { PlusIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import { useTx } from "../../i18n";
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
@@ -15,6 +15,9 @@ export function SheetTabs(props: {
   /** Returns a problem to show, or null when the name was taken. */
   readonly onRename: (index: number, name: string) => string | null;
   readonly onDelete: (index: number) => void;
+  /** Enter or Esc closed the name field: the sheet takes the keyboard back. */
+  readonly onRenameClosed: () => void;
+  readonly onMenuClosed: () => void;
 }): ReactNode {
   const tx = useTx();
   const [renaming, setRenaming] = useState<{
@@ -27,6 +30,15 @@ export function SheetTabs(props: {
     readonly x: number;
     readonly y: number;
   } | null>(null);
+  // Told once the field is gone: moving focus sooner would blur it, and a blur saves the name
+  // Esc drops. A click elsewhere closes the field too, and keeps the focus it chose.
+  const closedByKey = useRef(false);
+  const { onRenameClosed } = props;
+  useLayoutEffect(() => {
+    if (renaming || !closedByKey.current) return;
+    closedByKey.current = false;
+    onRenameClosed();
+  }, [renaming, onRenameClosed]);
   const finish = (save: boolean) => {
     if (!renaming) return;
     if (save) {
@@ -57,6 +69,7 @@ export function SheetTabs(props: {
             onBlur={() => finish(true)}
             onKeyDown={(event) => {
               event.stopPropagation();
+              closedByKey.current = event.key === "Enter" || event.key === "Escape";
               if (event.key === "Enter") finish(true);
               if (event.key === "Escape") finish(false);
             }}
@@ -101,7 +114,11 @@ export function SheetTabs(props: {
           {problem}
         </span>
       ) : null}
-      <Menu open={menu !== null} onOpenChange={(open) => !open && setMenu(null)}>
+      <Menu
+        open={menu !== null}
+        onOpenChange={(open) => !open && setMenu(null)}
+        onOpenChangeComplete={(open) => !open && props.onMenuClosed()}
+      >
         <MenuPopup
           align="start"
           side="top"
