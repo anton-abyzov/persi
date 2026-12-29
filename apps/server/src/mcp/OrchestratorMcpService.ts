@@ -1261,6 +1261,7 @@ import {
   modelSelectionEffortValue,
   resolveEffort,
   withEffortSelection,
+  withoutLongRunningEffort,
 } from "@specweave-studio/shared/effortLevel";
 import { upgradeLegacyUltracodeEffort } from "@specweave-studio/shared/model";
 import {
@@ -2157,7 +2158,10 @@ const make = Effect.gen(function* () {
         );
       }
 
-      const inheritedSelection = input.parent.thread.modelSelection;
+      const parentSelection = input.parent.thread.modelSelection;
+      // A long-running effort stays with the thread that chose it: a child gets
+      // it only when the caller names it in target.effort or target.options.
+      const inheritedSelection = withoutLongRunningEffort(parentSelection);
       const requestedModel = input.target?.model;
       // A provider named without a model starts on its tier model.
       const tierModel =
@@ -2257,7 +2261,7 @@ const make = Effect.gen(function* () {
           ? ((limitFallbackPairing(
               input.parent.messages ?? [],
               input.parent.runs ?? [],
-              inheritedSelection,
+              parentSelection,
               input.parent.thread.launchFallbackFrom,
             )?.original as ModelSelection | undefined) ?? null)
           : null;
@@ -3410,7 +3414,9 @@ const make = Effect.gen(function* () {
         const inherited =
           parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
         const modelSelection =
-          input.modelSelection ?? withoutRowClaudeFast(inherited, yield* loadProviders);
+          input.modelSelection ??
+          // Nor a long-running effort: each unattended run would use limits faster.
+          withoutLongRunningEffort(withoutRowClaudeFast(inherited, yield* loadProviders));
         const derivedTitle = input.prompt.split("\n")[0]?.trim() ?? "";
         const title =
           input.title ?? (derivedTitle.length > 0 ? derivedTitle.slice(0, 80) : "Scheduled task");

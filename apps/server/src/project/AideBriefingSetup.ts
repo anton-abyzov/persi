@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 /**
  * The assistant is proactive by default: once this machine's assistant may
  * read the person's Gmail or Calendar, it gets the daily briefing routine
@@ -114,7 +115,11 @@ export function briefingSetupStep(input: BriefingSetupInput): BriefingSetupStep 
   }
   // Without a model there is nothing to run it on yet; try again later.
   if (assistant.defaultModelSelection === null) return null;
-  return { kind: "create", projectId, model: assistant.defaultModelSelection };
+  return {
+    kind: "create",
+    projectId,
+    model: withoutLongRunningEffort(assistant.defaultModelSelection),
+  };
 }
 
 export function briefingRoutine(

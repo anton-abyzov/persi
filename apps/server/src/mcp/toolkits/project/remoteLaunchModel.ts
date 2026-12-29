@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 /**
  * The model this project's settings pick for a thread on another machine
  * whose caller names none.
@@ -79,10 +80,11 @@ export const remotePickedModel = Effect.fn("mcp.remotePickedModel")(function* (i
 }) {
   const { project } = input;
   // What a remote launch inherited before it followed the project's models.
-  const inherited =
+  const inheritedRaw =
     (input.isCoordinator
       ? project?.defaultModelSelection
       : (input.callerModel ?? project?.defaultModelSelection)) ?? undefined;
+  const inherited = inheritedRaw && withoutLongRunningEffort(inheritedRaw);
   if (project === undefined) return inherited;
   const settingsService = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
@@ -101,13 +103,14 @@ export const remotePickedModel = Effect.fn("mcp.remotePickedModel")(function* (i
   // selection if present, otherwise the same eligible seed as a local launch.
   const routesTracks =
     tracks && (input.grantAccounts === undefined || input.grantAccounts.kind === "all");
-  const baseline =
+  const baselineRaw =
     projectModel ??
     (tracks ? (input.isCoordinator ? undefined : input.callerModel) : inherited) ??
     ((!tracks && input.isCoordinator) || routesTracks
       ? (defaultWorkerModelSelection(providers) ?? undefined)
       : undefined);
-  if (baseline === undefined) return undefined;
+  if (baselineRaw === undefined) return undefined;
+  const baseline = withoutLongRunningEffort(baselineRaw);
   if (
     // As here: work under a grant that lists accounts is never routed.
     (input.grantAccounts !== undefined && input.grantAccounts.kind !== "all") ||

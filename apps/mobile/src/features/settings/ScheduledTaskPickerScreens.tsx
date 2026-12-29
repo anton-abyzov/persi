@@ -1,3 +1,4 @@
+import { withoutLongRunningEffortModels } from "@specweave-studio/shared/effortLevel";
 import { useNavigation } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { teamRulesClampRoutineMode } from "@specweave-studio/shared/teamRules";
@@ -27,7 +28,11 @@ export function ScheduledTaskModelPickerRouteScreen() {
   const { editor, setEditor } = useScheduledTaskEditor();
   const config = useEnvironmentServerConfig(editor?.environmentId ?? null);
   const selectedModel = editor?.draft.modelSelection ?? null;
-  const models = useMemo(() => buildModelOptions(config, selectedModel), [config, selectedModel]);
+  // A routine runs unattended, so the long-running level is not offered.
+  const models = useMemo(
+    () => withoutLongRunningEffortModels(buildModelOptions(config, selectedModel)),
+    [config, selectedModel],
+  );
   const providerGroups = useMemo(() => groupByProvider(models), [models]);
   const selectedOption = models.find(
     (option) =>

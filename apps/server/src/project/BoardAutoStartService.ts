@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off - Reads local SpecWeave board metadata and coordinates with Scheduler/ProjectAdmission.
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -713,7 +714,11 @@ const makeLive = Effect.gen(function* () {
           runtimePolicy: { runtimeMode: "full-access", interactionMode: "default" },
         }).pipe(Effect.orElseSucceed(() => null));
         if (launch === null || !hasWorkerLaunchRoom(launch.reason)) return null;
-        return { selection: launch.selection, fallbackFrom: launch.fallbackFrom };
+        // Started by the board, not a person: a default's long-running effort stays out.
+        return {
+          selection: withoutLongRunningEffort(launch.selection),
+          fallbackFrom: launch.fallbackFrom,
+        };
       }),
     launchWorker: ({ project, card, commandId, modelSelection, fallbackFrom }) =>
       threadLaunch

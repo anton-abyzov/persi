@@ -12,7 +12,10 @@ import {
   type TaskRoutingDecision,
 } from "@specweave-studio/contracts";
 import { withDefaultModelOptions } from "@specweave-studio/shared/coordinatorDefault";
-import { modelSelectionEffortValue } from "@specweave-studio/shared/effortLevel";
+import {
+  isLongRunningEffort,
+  modelSelectionEffortValue,
+} from "@specweave-studio/shared/effortLevel";
 import {
   formatProbability,
   readRoutingDecision,
@@ -396,10 +399,14 @@ export function routedTarget(
 ): OrchestratorMcpTarget | undefined {
   if (!decision.moved) return original;
   // A track entry's saved effort is the person's choice for that model and beats the baseline's.
+  // A long-running baseline level is not carried to another model: only the caller can name it.
+  const baselineEffort = modelSelectionEffortValue(decision.baseline);
   const effort =
     original?.effort ??
     modelSelectionEffortValue(decision.selection) ??
-    modelSelectionEffortValue(decision.baseline) ??
+    (baselineEffort !== undefined && isLongRunningEffort(baselineEffort)
+      ? undefined
+      : baselineEffort) ??
     undefined;
   return {
     providerInstanceId: decision.selection.instanceId,

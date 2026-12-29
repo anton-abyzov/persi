@@ -3,7 +3,12 @@ import type {
   ProviderOptionSelection,
 } from "@specweave-studio/contracts";
 
-import { findEffortDescriptor, isEffortId, resolveEffort } from "./effortLevel.ts";
+import {
+  findEffortDescriptor,
+  isEffortId,
+  resolveEffort,
+  withoutLongRunningEffortOptions,
+} from "./effortLevel.ts";
 import { upgradeLegacyUltracodeEffort } from "./model.ts";
 
 /**
@@ -92,10 +97,12 @@ export function carryModelOptions(input: {
   /** The next model's provider kind; left out, its Fast switch counts as Claude's. */
   readonly nextDriver?: string | undefined;
 }): CarriedModelOptions {
-  const previous =
+  // Every caller picks a default (project model, routine), which never keeps a long-running effort.
+  const previous = withoutLongRunningEffortOptions(
     (input.previousDescriptors
       ? upgradeLegacyUltracodeEffort(input.previousDescriptors, input.previous)
-      : input.previous) ?? [];
+      : input.previous) ?? [],
+  );
   if (!input.nextDescriptors) {
     return previous.length > 0
       ? { options: [], dropped: [], adjusted: [], unknown: true }
@@ -260,7 +267,7 @@ export function heldModelOptions(
   currentDescriptors: Descriptors,
 ): ReadonlyArray<ProviderOptionSelection> {
   const own = new Set((current ?? []).map((selection) => selection.id));
-  return (held ?? []).filter((selection) => {
+  return withoutLongRunningEffortOptions(held ?? []).filter((selection) => {
     if (own.has(selection.id)) return false;
     if (selection.id === "ultracode") return !hasUltracode(currentDescriptors);
     if (selection.id === "fastMode") return !hasFast(currentDescriptors);

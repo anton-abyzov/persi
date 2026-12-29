@@ -33,6 +33,7 @@ import {
   formatCodexModelName,
   readCustomModelEntries,
 } from "@specweave-studio/shared/model";
+import { withoutLongRunningEffortChoice } from "@specweave-studio/shared/effortLevel";
 import { modelFamily } from "@specweave-studio/shared/modelTiers";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { resolveSpawnCommand } from "@specweave-studio/shared/shell";
@@ -99,6 +100,15 @@ const REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {
   xhigh: "Extra High",
   max: "Max",
   ultra: "Ultra",
+  persistent: "Persistent",
+};
+
+/**
+ * Our own line for a level whose cost is not obvious from its name. The other
+ * levels keep each client's wording, so only these are sent as descriptions.
+ */
+const REASONING_EFFORT_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  persistent: "Keeps working on long tasks. Uses limits faster.",
 };
 
 const DEFAULT_SERVICE_TIER_ID = "default";
@@ -110,6 +120,11 @@ const SERVICE_TIER_LABELS: Readonly<Record<string, string>> = {
 
 function reasoningEffortLabel(reasoningEffort: string): string {
   return REASONING_EFFORT_LABELS[reasoningEffort] ?? reasoningEffort;
+}
+
+function reasoningEffortDescription(reasoningEffort: string): { description?: string } {
+  const description = REASONING_EFFORT_DESCRIPTIONS[reasoningEffort];
+  return description === undefined ? {} : { description };
 }
 
 function codexAccountAuthLabel(account: CodexSchema.V2GetAccountResponse["account"]) {
@@ -192,20 +207,23 @@ export function codexSupportedReasoningEfforts(
 export function mapCodexModelCapabilities(
   model: CodexSchema.V2ModelListResponse__Model,
 ): ModelCapabilities {
-  const reasoningOptions = codexSupportedReasoningEfforts(model).map((reasoningEffort) =>
-    reasoningEffort ===
-    (modelFamily(codexModelFamily(model.model))?.stem === "gpt-astra"
-      ? "medium"
-      : model.defaultReasoningEffort)
-      ? {
-          id: reasoningEffort,
-          label: reasoningEffortLabel(reasoningEffort),
-          isDefault: true,
-        }
-      : {
-          id: reasoningEffort,
-          label: reasoningEffortLabel(reasoningEffort),
-        },
+  const reasoningOptions = codexSupportedReasoningEfforts(model).map(
+    (reasoningEffort): { id: string; label: string; description?: string; isDefault?: true } =>
+      reasoningEffort ===
+      (modelFamily(codexModelFamily(model.model))?.stem === "gpt-astra"
+        ? "medium"
+        : model.defaultReasoningEffort)
+        ? {
+            id: reasoningEffort,
+            label: reasoningEffortLabel(reasoningEffort),
+            ...reasoningEffortDescription(reasoningEffort),
+            isDefault: true,
+          }
+        : {
+            id: reasoningEffort,
+            label: reasoningEffortLabel(reasoningEffort),
+            ...reasoningEffortDescription(reasoningEffort),
+          },
   );
   const defaultReasoning = reasoningOptions.find((option) => option.isDefault)?.id;
   const serviceTiers =
@@ -368,7 +386,15 @@ function appendCustomCodexModels(
   }
 
   const seen = new Set(models.map((model) => model.slug));
-  const fallbackCapabilities = models.find((model) => model.capabilities)?.capabilities ?? null;
+  // A borrowed effort list never includes the long-running level: only a model whose own
+  // catalog entry lists it is known to accept it.
+  const listedCapabilities = models.find((model) => model.capabilities)?.capabilities ?? null;
+  const fallbackCapabilities = listedCapabilities?.optionDescriptors
+    ? {
+        ...listedCapabilities,
+        optionDescriptors: withoutLongRunningEffortChoice(listedCapabilities.optionDescriptors),
+      }
+    : listedCapabilities;
   const customEntries: ServerProviderModel[] = [];
   for (const entry of readCustomModelEntries(customModels)) {
     if (seen.has(entry.slug)) {

@@ -2,6 +2,7 @@ import { useTx } from "../../i18n";
 import { useNavigate } from "@tanstack/react-router";
 import { ProviderDriverKind, type ProviderInstanceId } from "@specweave-studio/contracts";
 import { DEFAULT_UNIFIED_SETTINGS } from "@specweave-studio/contracts/settings";
+import { withoutLongRunningEffortModels } from "@specweave-studio/shared/effortLevel";
 import { createModelSelection } from "@specweave-studio/shared/model";
 import * as Equal from "effect/Equal";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -164,7 +165,7 @@ export function TextGenerationSettings() {
                     // first-kind-match) so a custom text-gen instance like
                     // `codex_personal` gets its own model list, not the
                     // default Codex one.
-                    textGenInstanceEntry?.models ?? []
+                    withoutLongRunningEffortModels(textGenInstanceEntry?.models ?? [])
                   }
                   model={textGenModel}
                   prompt=""

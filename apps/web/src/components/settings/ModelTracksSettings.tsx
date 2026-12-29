@@ -24,6 +24,7 @@ import {
   effortLabel,
   isEffortSelection,
   findEffortDescriptor,
+  isLongRunningEffort,
   resolveEffort,
   withEffortSelection,
 } from "@specweave-studio/shared/effortLevel";
@@ -316,11 +317,14 @@ export function TrackEffortSelect(props: {
         </SelectValue>
       </SelectTrigger>
       <SelectPopup align="end" alignItemWithTrigger={false}>
-        {descriptor.options.map((choice) => (
-          <SelectItem key={choice.id} value={choice.id}>
-            {levelLabel(choice)}
-          </SelectItem>
-        ))}
+        {descriptor.options
+          // A track level is a default for every thread on it, so the long-running level is not offered.
+          .filter((choice) => !isLongRunningEffort(choice.id))
+          .map((choice) => (
+            <SelectItem key={choice.id} value={choice.id}>
+              {levelLabel(choice)}
+            </SelectItem>
+          ))}
       </SelectPopup>
     </Select>
   );

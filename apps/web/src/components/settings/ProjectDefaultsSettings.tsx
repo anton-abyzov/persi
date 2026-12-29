@@ -8,6 +8,7 @@ import {
   type ProviderInstanceId,
   type WorktreeSubmodules,
 } from "@specweave-studio/contracts";
+import { withoutLongRunningEffortModels } from "@specweave-studio/shared/effortLevel";
 import { createModelSelection, resolveSelectableModel } from "@specweave-studio/shared/model";
 import { joinLabels, missingCommonOptions } from "@specweave-studio/shared/modelOptionCarry";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
@@ -325,7 +326,8 @@ export function ProjectDefaultsSettings({
             {!mixedModel ? (
               <TraitsPicker
                 provider={activeEntry.driverKind}
-                models={activeEntry.models}
+                // A project default starts every new thread, so the long-running level is not offered.
+                models={withoutLongRunningEffortModels(activeEntry.models)}
                 model={selection.model}
                 prompt=""
                 onPromptChange={() => {}}

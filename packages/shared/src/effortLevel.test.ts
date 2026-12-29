@@ -1,7 +1,15 @@
 import type { ProviderOptionDescriptor } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveEffort, withEffortForModel, withEffortSelection } from "./effortLevel.ts";
+import {
+  effortLabel,
+  effortRank,
+  resolveEffort,
+  withEffortForModel,
+  withEffortSelection,
+  withoutLongRunningEffort,
+  withoutLongRunningEffortModels,
+} from "./effortLevel.ts";
 
 const select = (id: string, label: string, levels: ReadonlyArray<string>, currentValue?: string) =>
   ({
@@ -114,5 +122,64 @@ describe("withEffortForModel", () => {
     expect(withEffortForModel(none, codex)).toBe(none);
     const foreign = { options: [{ id: "effort", value: "high" }] };
     expect(withEffortForModel(foreign, null)).toBe(foreign);
+  });
+});
+
+describe("the long-running level", () => {
+  const astra = [
+    {
+      id: "reasoningEffort",
+      label: "Reasoning",
+      type: "select",
+      options: [
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Medium", isDefault: true },
+        { id: "ultra", label: "Ultra" },
+        { id: "persistent", label: "Persistent" },
+      ],
+    } as ProviderOptionDescriptor,
+  ];
+  it("is named but has no rank, so no other level resolves to it", () => {
+    expect(effortLabel("persistent")).toBe("Persistent");
+    expect(effortRank("persistent")).toBeUndefined();
+    expect(resolveEffort("ultra", astra)).toMatchObject({ value: "ultra", exact: true });
+    expect(resolveEffort("max", astra)).toMatchObject({ value: "ultra", exact: false });
+  });
+  it("resolves exactly where offered, and to the model's default level elsewhere", () => {
+    expect(resolveEffort("persistent", astra)).toMatchObject({ value: "persistent", exact: true });
+    expect(resolveEffort("persistent", copilot)).toMatchObject({
+      ok: true,
+      value: "medium",
+      exact: false,
+    });
+    expect(resolveEffort("Persistent", grok)).toMatchObject({ value: "medium", exact: false });
+  });
+  it("is removed from a selection handed to another thread, and only it", () => {
+    const fast = { id: "fastMode", value: true };
+    expect(
+      withoutLongRunningEffort({
+        model: "m",
+        options: [{ id: "reasoningEffort", value: "persistent" }, fast],
+      }),
+    ).toEqual({ model: "m", options: [fast] });
+    expect(
+      withoutLongRunningEffort({ model: "m", options: [{ id: "effort", value: "persistent" }] }),
+    ).toEqual({ model: "m" });
+    const kept = { options: [{ id: "reasoningEffort", value: "ultra" }, fast] };
+    expect(withoutLongRunningEffort(kept)).toBe(kept);
+    // A non-effort option that happens to hold the same word is not an effort.
+    const other = { options: [{ id: "mode", value: "persistent" }] };
+    expect(withoutLongRunningEffort(other)).toBe(other);
+  });
+  it("is left out of the models a default picker offers", () => {
+    const models = [{ slug: "a", capabilities: { optionDescriptors: astra } }, { slug: "b" }];
+    const offered = withoutLongRunningEffortModels(models);
+    expect(JSON.stringify(offered)).not.toContain("persistent");
+    expect(offered[0]?.capabilities?.optionDescriptors?.[0]).toMatchObject({
+      options: [{ id: "low" }, { id: "medium" }, { id: "ultra" }],
+    });
+    expect(offered[1]).toBe(models[1]);
+    const plain = [{ slug: "c", capabilities: { optionDescriptors: copilot } }];
+    expect(withoutLongRunningEffortModels(plain)).toBe(plain);
   });
 });

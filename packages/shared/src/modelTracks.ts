@@ -15,6 +15,7 @@ import {
   modelSelectionEffortValue,
   resolveEffort,
   withEffortSelection,
+  withoutLongRunningEffort,
 } from "./effortLevel.ts";
 import {
   complexFallsBackToDaily,
@@ -571,7 +572,8 @@ export function effectiveModelLanes(
   const saved = (lane: ModelLane) =>
     (lanes?.[lane] ?? []).map((entry) => ({
       entry: withTrackEffort(
-        fitSavedTrackEntry(TRACK_OF_LANE[lane], entry, providers, order),
+        // A row saved with the long-running level runs at the track's start effort.
+        fitSavedTrackEntry(TRACK_OF_LANE[lane], withoutLongRunningEffort(entry), providers, order),
         providers,
         trackStartEffort(TRACK_OF_LANE[lane], entry.model),
       ),
@@ -717,6 +719,9 @@ export function projectDraftModelSelection(
   },
   providers: ReadonlyArray<TrackProvider>,
 ): ModelSelection | null {
-  if (settings.threadModelMode !== "tracks") return settings.defaultModelSelection;
-  return firstDailyTrackEntry(settings, providers) ?? settings.defaultModelSelection;
+  // A default saved with the long-running level starts a draft at the model's own level.
+  const saved =
+    settings.defaultModelSelection && withoutLongRunningEffort(settings.defaultModelSelection);
+  if (settings.threadModelMode !== "tracks") return saved;
+  return firstDailyTrackEntry(settings, providers) ?? saved;
 }

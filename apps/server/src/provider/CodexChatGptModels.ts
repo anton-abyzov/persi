@@ -1,4 +1,5 @@
 import type { ServerProviderModel } from "@specweave-studio/contracts";
+import { withoutLongRunningEffortChoice } from "@specweave-studio/shared/effortLevel";
 import { compareSemverVersions } from "@specweave-studio/shared/semver";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -62,7 +63,13 @@ function borrowedCapabilities(
           (descriptor) => descriptor.id === "reasoningEffort",
         );
         return line?.line === wanted.line && effort !== undefined
-          ? [{ version: line.version, capabilities: { optionDescriptors: [effort] } }]
+          ? [
+              {
+                version: line.version,
+                // Only a model's own catalog entry shows it accepts the long-running level.
+                capabilities: { optionDescriptors: withoutLongRunningEffortChoice([effort]) },
+              },
+            ]
           : [];
       })
       .sort((a, b) => newer(b.version, a.version))[0]?.capabilities ?? null

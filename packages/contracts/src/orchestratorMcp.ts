@@ -262,7 +262,7 @@ const OrchestratorMcpTargetFields = {
   ),
   effort: Schema.optional(TrimmedNonEmptyString).annotate({
     description:
-      "Reasoning effort the user asked for, e.g. 'low', 'medium', 'high', 'xhigh' (extra high) or 'max'. Mapped to the model's own effort option; when the model lacks that level the nearest one it offers is used, and a model without an effort setting is rejected.",
+      "Reasoning effort the user asked for, e.g. 'low', 'medium', 'high', 'xhigh' (extra high) or 'max'. Mapped to the model's own effort option, or the nearest it offers; a model with no effort setting is rejected. 'persistent' (works longer, uses limits faster) is never inherited.",
   }),
   tier: Schema.optional(OrchestratorMcpTierHint),
 };
