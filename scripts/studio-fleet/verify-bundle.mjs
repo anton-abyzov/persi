@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Verifies a server bundle: every file against studio-manifest.json, nothing unindexed, legal
-// notices, runtime roots loading from inside it, `bin.mjs --version/--help` under a bare env,
+// notices, no source map and no native build for a target the bundle does not serve, the
+// target's own native builds present, runtime roots loading from inside it (resolving only, on
+// a machine that is not the bundle's target), `bin.mjs --version/--help` under a bare env,
 // and the resource monitor helper: present where the server looks, executable, built for the
 // bundle's target, and giving a real reading when this machine can run it.
 //
@@ -34,6 +36,13 @@ import {
   probeResourceMonitor,
   resourceMonitorBundlePath,
 } from "./resource-monitor-helper.mjs";
+import {
+  bundleNativeTargets,
+  foreignBundleFiles,
+  nativeTargetKey,
+  parseNativeTarget,
+  requiredNativeBuilds,
+} from "./bundle-targets.mjs";
 
 assert.equal(process.versions.node, "22.20.0", "Verify with the pinned production Node22 runtime");
 assert.ok(process.argv[2], "Usage: verify-bundle.mjs <runtime dir | bundle .tar.gz>");
@@ -118,12 +127,18 @@ for (const path of [
   assert.ok(existsSync(join(root, path)), `Required legal notice missing: ${path}`);
 }
 const req = createRequire(join(root, "bin.mjs"));
+// Native modules load only on their own target. A Mac checks the Linux bundles it builds by
+// resolving each root inside the bundle; the bundle starts for real on Linux.
+const loadsHere =
+  manifest.platform === undefined ||
+  (manifest.platform === process.platform && manifest.arch === process.arch);
 const loaded = [];
 for (const name of manifest.runtimeRoots) {
   assert.ok(
     realpathSync(req.resolve(name)).startsWith(root + sep),
     "Module resolved outside artifact",
   );
+  if (!loadsHere) continue;
   req(name);
   loaded.push(name);
 }
@@ -190,6 +205,64 @@ if (manifest.resourceMonitor) {
       : { ran: false, reason: `built for ${manifest.platform}-${manifest.arch}` }),
   };
 }
+// No source map, no debug symbols and nothing for a target the bundle does not serve. A bundle
+// that names a platform names its native targets too (bundle.mjs writes both).
+assert.ok(
+  manifest.platform === undefined || Array.isArray(manifest.nativeTargets),
+  "The bundle names no native targets",
+);
+const nativeTargets = manifest.nativeTargets
+  ? manifest.nativeTargets.flatMap(parseNativeTarget)
+  : [];
+if (manifest.platform !== undefined) {
+  const expected = bundleNativeTargets(
+    manifest.platform,
+    manifest.arch,
+    manifest.nativeTargets.join(","),
+  ).map(nativeTargetKey);
+  assert.deepEqual(
+    nativeTargets.map(nativeTargetKey),
+    expected,
+    "The bundle's native targets are not a valid list for its platform",
+  );
+}
+const PACKAGE_JSON =
+  /^node_modules\/\.pnpm\/[^/]+\/node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/;
+const packageDirs = new Map(
+  manifest.files
+    .filter((entry) => entry.type === "file" && PACKAGE_JSON.test(entry.path))
+    .map((entry) => [
+      entry.path.slice(0, -"/package.json".length),
+      JSON.parse(readFileSync(join(root, entry.path), "utf8")),
+    ]),
+);
+// A directory without a platform (a hand-made runtime) is held to the source map rule only.
+const foreign = foreignBundleFiles({
+  files: manifest.files,
+  packages: packageDirs,
+  targets: nativeTargets,
+}).filter((entry) => manifest.platform !== undefined || entry.reason === "source map");
+assert.deepEqual(
+  foreign.slice(0, 20),
+  [],
+  `The bundle carries ${foreign.length} file(s) it should not, such as these`,
+);
+// The target's own native builds, checked by name, so a bundle for another machine is held to
+// them as well as one this machine loads below.
+if (manifest.platform !== undefined) {
+  const required = requiredNativeBuilds(manifest.platform, manifest.arch);
+  assert.ok(
+    manifest.files.some((entry) =>
+      entry.path.includes(`/node_modules/${required.prebuild}/pty.node`),
+    ),
+    `node-pty has no prebuild for ${manifest.platform}-${manifest.arch}`,
+  );
+  for (const prefix of required.volumePrefixes)
+    assert.ok(
+      manifest.files.some((entry) => entry.path.startsWith(`node_modules/.pnpm/${prefix}`)),
+      `Native build for ${manifest.platform}-${manifest.arch} is not bundled: ${prefix}`,
+    );
+}
 console.log(
   JSON.stringify({
     sourceCommit: manifest.sourceCommit,
@@ -198,6 +271,8 @@ console.log(
     version,
     filesVerified: manifest.files.length,
     runtimeRootsLoaded: loaded,
+    runtimeRootsResolved: manifest.runtimeRoots,
+    nativeTargets: manifest.nativeTargets ?? null,
     legalNoticesVerified: true,
     resourceMonitor,
     inferenceExecuted: false,
