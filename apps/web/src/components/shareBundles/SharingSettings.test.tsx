@@ -339,6 +339,36 @@ it("folds past links, dates each state and refreshes after a failed revoke", asy
   expect(host.textContent).not.toContain("Could not revoke");
   calls.enabled = true;
 });
+it("warns before a revoke that leaves another link to the same bundle working", async () => {
+  const grant = {
+    grantId: "g",
+    bundleId: "one",
+    channel: "private-link",
+    permission: "view",
+    createdAt: Date.UTC(2026, 5, 1),
+    expiresAt: Date.UTC(2099, 5, 1),
+    expiredAt: null,
+    revokedAt: null,
+    opens: 0,
+    bytesSent: 0,
+    lastOpenedAt: null,
+  };
+  const other = { ...grant, grantId: "b" };
+  const warning = "Another link to this bundle stays active. Revoke it too to stop all access.";
+  for (const [rest, warned] of [
+    [[other], true],
+    [[], false],
+    [[{ ...other, channel: "file" }], false],
+    [[{ ...other, bundleId: "two" }], false],
+    [[{ ...other, revokedAt: 1 }], false],
+  ] as const) {
+    calls.grants = [grant, ...rest];
+    await render(<BundleList environmentId={environmentId} />);
+    await click("Revoke");
+    expect(host.textContent.includes(warning)).toBe(warned);
+    await click("Cancel");
+  }
+});
 it("explains a failed list read before retry", async () => {
   calls.failure = true;
   await render(<BundleList environmentId={environmentId} />);

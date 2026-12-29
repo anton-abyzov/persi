@@ -139,6 +139,8 @@ export function receiveFailure(error: unknown, tx: TranslatePhrase) {
     return tx("This share is busy. Try again later.");
   if (message === "Too many attempts. Try again later.")
     return tx("Too many attempts. Try again later.");
+  if (message === "The download took too long. Try again later.")
+    return tx("The download took too long. Try again later.");
   if (code === "invalid") return tx("Check the link and passcode. The sender must allow copies.");
   return tx("Could not receive this bundle.");
 }

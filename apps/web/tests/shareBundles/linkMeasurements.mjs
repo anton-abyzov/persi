@@ -16,8 +16,8 @@ export async function slotChecks(s, { dep, issue, check, probe, note }) {
   const { gate, run, E } = s;
   const Scope = await dep("effect/Scope"),
     Exit = await dep("effect/Exit");
-  const first = await issue(s, s.small),
-    second = await issue(s, s.small);
+  const first = await issue(s, await s.freeze("course-small")),
+    second = await issue(s, await s.freeze("course-small"));
   const scopes = new Set(),
     order = [],
     pending = [];
@@ -295,6 +295,8 @@ async function gallery(s, m, count, mode, { issue, newPage, tally, check, shot, 
     NodePath.join(report, "gallery-" + count + "-" + mode + ".json"),
     JSON.stringify({ data, requests: rows, admissions: stats.rows }, null, 2),
   );
+  // The next run of this page needs a link of its own, and a bundle takes one at a time.
+  await s.run(s.sharing.revoke(issued.grant.grantId));
   await note("Gallery " + count + " " + mode, data);
 }
 export async function measurements(s, helpers) {

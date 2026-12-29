@@ -255,4 +255,11 @@ export const shareBundlesFr = {
   "Undo the last change": "Annuler la dernière modification",
   "Turning Web links on also resumes paused links on this machine.":
     "Activer les liens web réactive aussi les liens en pause sur cette machine.",
+  "This bundle already has an active link. Revoke it in Sharing before creating another.":
+    "Ce lot a déjà un lien actif. Révoquez-le dans Partage avant d’en créer un autre.",
+  "The download took too long. Try again later.":
+    "Le téléchargement a pris trop de temps. Réessayez plus tard.",
+  "Received from {host}": "Reçu de {host}",
+  "Another link to this bundle stays active. Revoke it too to stop all access.":
+    "Un autre lien vers ce lot reste actif. Révoquez-le aussi pour couper tout accès.",
 };

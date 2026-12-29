@@ -223,7 +223,13 @@ function headerRefusal(entry: Entry, local: LocalFileHeader) {
   return cursor === (sizes?.length ?? 0) ? null : malformed();
 }
 
-export const importZip = (path: string, policy: Policy, store: BundleStore["Service"]) =>
+/** `host` is where the receiving code downloaded the zip, never something a caller or the zip says. */
+export const importZip = (
+  path: string,
+  policy: Policy,
+  store: BundleStore["Service"],
+  host?: string,
+) =>
   Effect.gen(function* () {
     const archive = yield* Effect.uninterruptible(
       Effect.gen(function* () {
@@ -395,6 +401,7 @@ export const importZip = (path: string, policy: Policy, store: BundleStore["Serv
             local: {
               origin: "received" as const,
               signerFingerprint,
+              ...(host === undefined ? {} : { host }),
               importedAt: DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis)),
             },
           };
