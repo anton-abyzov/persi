@@ -143,28 +143,34 @@ function innerQuoteCloses(text: string, from = 0, to = text.length, depth = 0) {
  * In `"$(echo "a b")"` the quotes inside `$(...)` do not close the one around it.
  */
 function partEnds(text: string, parenEnd: (open: number) => number) {
-  /** Where the outer quote closes after a `$(...)` that ends at the key. */
-  const closes = new Map<number, number>();
-  const doubleQuoteEnd = (open: number): number => {
-    const passed: Array<number> = [];
-    let end: number | undefined;
-    for (let at = open + 1; end === undefined; at += 1) {
-      if (at >= text.length) end = text.length;
-      else if (text[at] === "\\") at += 1;
-      else if (text[at] === '"') end = at + 1;
-      else if (text[at] === "$" && text[at + 1] === "(") {
-        const after = parenEnd(at + 1);
-        end = closes.get(after);
-        passed.push(after);
-        at = after - 1;
+  const closeAfterParens = (close: '"' | '\\"') => {
+    /** Where the outer quote closes after a `$(...)` that ends at the key. */
+    const closes = new Map<number, number>();
+    return (open: number): number => {
+      const passed: Array<number> = [];
+      let end: number | undefined;
+      for (let at = open + close.length; end === undefined; at += 1) {
+        if (at >= text.length) end = text.length;
+        else if (text.startsWith(close, at)) end = at + close.length;
+        else if (text[at] === "\\") at += 1;
+        else if (text[at] === "$" && text[at + 1] === "(") {
+          const after = parenEnd(at + 1);
+          end = closes.get(after);
+          passed.push(after);
+          at = after - 1;
+        }
       }
-    }
-    for (const after of passed) closes.set(after, end);
-    return end;
+      for (const after of passed) closes.set(after, end);
+      return end;
+    };
   };
+  const doubleQuoteEnd = closeAfterParens('"');
+  const escapedDoubleQuoteEnd = closeAfterParens('\\"');
   return (at: number, last: number): number | null | undefined => {
-    const end = text[at] === "`" ? quoteEnd(text, at, last) : quotedPartEnd(text, at, last);
-    return end && text[at] === '"' && text.slice(at, end).includes("$(") ? doubleQuoteEnd(at) : end;
+    const char = text[at];
+    const end = char === "`" ? quoteEnd(text, at, last) : quotedPartEnd(text, at, last);
+    if (!end || char === "'" || char === "`" || !text.slice(at, end).includes("$(")) return end;
+    return char === '"' ? doubleQuoteEnd(at) : escapedDoubleQuoteEnd(at);
   };
 }
 
@@ -177,7 +183,7 @@ function closesEmptyValue(text: string, name: number, at: number): boolean {
   const quote = text[at] === "\\" ? text[at + 1] : text[at];
   for (let before = name - 1; before >= Math.max(0, name - 200); before -= 1) {
     if (text[before] === quote) return true;
-    if (/\s/.test(text[before]!)) return false;
+    if (/[\s;&|()]/.test(text[before]!)) return false;
   }
   return false;
 }
@@ -335,7 +341,7 @@ const JSON_FIELD = /"([A-Za-z_][A-Za-z0-9_.-]*)\\*"\s*:\s*/g;
 const SCHEME = String.raw`(?:(?:Bearer|Basic|Digest|Token)[ \t]+)?`;
 /** `-H "Name: `, `-HName:` or `--header=Name:`; group 1 is the quote, group 2 the name. */
 const HEADER = new RegExp(
-  String.raw`(?<![^\s"'])(?:-H|--header)[ \t=]*(\\?["']|)([A-Za-z_][A-Za-z0-9_.-]*):[ \t]*${SCHEME}`,
+  String.raw`(?<![^\s"'])(?:-H|--header)(?:[ \t=]|\\\r?\n)*(\\?["']|)([A-Za-z_][A-Za-z0-9_.-]*):[ \t]*${SCHEME}`,
   "gi",
 );
 /** A bare `Name: `; group 1 is the name. */
@@ -347,38 +353,62 @@ const BARE_FIELD = new RegExp(
 const FLAG = new RegExp(String.raw`(?<![^\s"'])(-{1,2}[A-Za-z][A-Za-z0-9_-]*)(?:\s|\\\r?\n)+`, "g");
 /** `-u name:` or `--user=name:` before its password; not `-u 1000:1000`, a user and group. */
 const USER_FLAG =
-  /(?<=(?<![^\s"'])(?:-u|--user)[ \t=]{0,8}\\?["']?)(?!\d+:\d+(?![^\s"']))[^\s:"'/\\]*:(?![\s/])/g;
+  /(?<=(?<![^\s"'])(?:-u|--user)(?:[ \t=]|\\\r?\n){0,40}\\?["']?)(?!\d+:\d+(?![^\s"']))[^\s:"'/\\=]*:/g;
 
 /** The script in `bash -c "TOKEN=x pnpm test"`, whose first word ends at a space. */
 const SCRIPT_BEFORE = /(?:^|\s)-[A-Za-z]{0,8}c\s+$/;
 
-/** Where the quote closes that opens right before the match, as in `-e "NAME=a b"`; else 0. */
-function quotedArgumentEnds(text: string): (name: number) => number {
+/**
+ * Where the argument ends whose first word holds the name at `name`: at the close
+ * of its quote, as in `-e "NAME=a b"` and `"--env=NAME=a b"`, or at the end of a
+ * text that is one argument. A field of a URL or form ends at the next `&`.
+ * Else 0: the value ends where its word ends.
+ */
+function argumentEnds(text: string, isOneArgument: boolean) {
   const partEnd = partEnds(text, parenEnds(text));
-  return (name) => {
-    if (!/["']/.test(text[name - 1] ?? "")) return 0;
-    // Two backslashes are a letter; an odd one belongs to the quote.
-    let slashes = 0;
-    while (text[name - 2 - slashes] === "\\") slashes += 1;
-    const width = slashes % 2 === 0 ? 1 : 2;
-    const open = name - width;
-    if (SCRIPT_BEFORE.test(text.slice(Math.max(0, open - 16), open))) return 0;
-    const end = partEnd(open, text.length);
-    return end ? end - width : 0;
+  return (name: number, start: number): number => {
+    let close = 0;
+    for (let at = name - 1; at >= name - 200; at -= 1) {
+      const char = text[at];
+      if (char === undefined) {
+        close = isOneArgument ? text.length : 0;
+        break;
+      }
+      if (char === '"' || char === "'") {
+        // Two backslashes are a letter; an odd one belongs to the quote.
+        let slashes = 0;
+        while (text[at - 1 - slashes] === "\\") slashes += 1;
+        const width = slashes % 2 === 0 ? 1 : 2;
+        const open = at + 1 - width;
+        if (SCRIPT_BEFORE.test(text.slice(Math.max(0, open - 16), open))) return 0;
+        close = (partEnd(open, text.length) ?? width) - width;
+        break;
+      }
+      if (/[\s;|{]/.test(char) || (char === "&" && text[at - 1] === "&")) return 0;
+    }
+    if (close <= start || !/[?&]/.test(text[name - 1] ?? "")) return close;
+    const next = text.slice(start, close).indexOf("&");
+    return next === -1 ? close : start + next;
   };
 }
 
-/** Redacts the secrets inside one argument or command text. */
-export function redactCommandText(text: string): string {
+/** Redacts the secrets inside a command text. */
+export const redactCommandText = (text: string): string => redactText(text, false);
+
+/** `isOneArgument`: spaces and operators in the text belong to its values. */
+function redactText(text: string, isOneArgument: boolean): string {
   const shown = text.replace(URL_CREDENTIALS, `$1${REDACTED}@`);
   const wordsAfter = (head: RegExp, isSecret: (name: string) => boolean) => {
     const wordEnd = wordEnds(shown);
-    const argumentEnd = quotedArgumentEnds(shown);
+    const argumentEnd = argumentEnds(shown, isOneArgument);
     return valuesAfter(shown, head, (match, start) =>
-      isSecret(match[1]!) ? Math.max(wordEnd(start, match.index), argumentEnd(match.index)) : null,
+      isSecret(match[1]!)
+        ? Math.max(wordEnd(start, match.index), argumentEnd(match.index, start))
+        : null,
     );
   };
   const headerWordEnd = wordEnds(shown);
+  const headerArgumentEnd = argumentEnds(shown, isOneArgument);
   const headerPartEnd = partEnds(shown, parenEnds(shown));
   const headers = valuesAfter(
     shown,
@@ -386,7 +416,8 @@ export function redactCommandText(text: string): string {
     outermost((match, start) => {
       if (!isSecretHeader(match[2]!)) return null;
       const quote = match[1]!;
-      if (quote === "") return headerWordEnd(start, match.index);
+      if (quote === "")
+        return Math.max(headerWordEnd(start, match.index), headerArgumentEnd(match.index, start));
       // The quote is already open: the value runs to its close, which stays.
       const open = match.index + match[0].indexOf(quote);
       const end = headerPartEnd(open, shown.length) ?? null;
@@ -436,7 +467,7 @@ export function redactArgv(argv: ReadonlyArray<string>): Array<string> {
   return argv.map((arg, index) => {
     const previous = index > 0 ? argv[index - 1]! : "";
     if (isSecretFlag(previous)) return REDACTED;
-    const user = /^(?:-u|--user)$/.test(previous) ? /^([^\s:/]*:)(?!\d+$)./.exec(arg) : null;
+    const user = /^(?:-u|--user)$/.test(previous) ? /^(?!\d+:\d+$)([^\s:/]*:)./.exec(arg) : null;
     if (user !== null) return `${user[1]}${REDACTED}`;
     const header = WHOLE_HEADER.exec(arg);
     if (
@@ -448,6 +479,6 @@ export function redactArgv(argv: ReadonlyArray<string>): Array<string> {
     const assignment = WHOLE_ASSIGNMENT.exec(arg);
     if (assignment !== null && !SHELL_TEXT_FLAG.test(previous) && SECRET_NAME.test(assignment[1]!))
       return `${assignment[1]}=${REDACTED}`;
-    return redactCommandText(arg);
+    return redactText(arg, !SHELL_TEXT_FLAG.test(previous));
   });
 }
