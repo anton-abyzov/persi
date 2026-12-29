@@ -2605,5 +2605,32 @@ describe("makeSensitivePathGuard", () => {
           reason: `ancestor-stat-failed:EMFILE:${outsideDir}`,
         });
       }));
+
+    it("refuses a file that does not exist yet when a folder above it cannot be checked", () =>
+      withBusyHome(async ({ outsideDir, newGuard }) => {
+        const created = NodePath.join(outsideDir, "new.bin");
+        for (const code of ["EMFILE", "EACCES"]) {
+          const { stop } = failCalls("stat", outsideDir, code);
+          const guard = newGuard();
+          expect(await guard.matchesProtectedIdentity(created, new Map(), "write")).toBe(true);
+          expect(await guard.protectedIdentityStatus(created, new Map(), "write")).toEqual({
+            status: "unknown",
+            reason: `ancestor-stat-failed:${code}:${outsideDir}`,
+          });
+          stop();
+          expect(await guard.protectedIdentityStatus(created, new Map(), "write")).toEqual({
+            status: "clear",
+          });
+        }
+      }));
+
+    it("refuses an existing target when a folder above it fails for a lasting reason", () =>
+      withBusyHome(async ({ outsideDir, ordinary, newGuard }) => {
+        failCalls("stat", outsideDir, "EACCES");
+        expect(await newGuard().protectedIdentityStatus(ordinary)).toEqual({
+          status: "unknown",
+          reason: `ancestor-stat-failed:EACCES:${outsideDir}`,
+        });
+      }));
   });
 });

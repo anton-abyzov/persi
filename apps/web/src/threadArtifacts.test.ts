@@ -147,6 +147,10 @@ it("lists a relative name the host settled and a full path to the same file once
     ["x.png", "m3"],
     ["notes.md", "m2"],
   ]);
+  // Listed where it is newest, under the key of its oldest mention: a viewer opened on the
+  // older entry stays open when the newer message arrives.
+  expect(artifacts[0]?.key).toBe(relative.key);
+  expect(new Set(artifacts.map((artifact) => artifact.key)).size).toBe(artifacts.length);
   // Alone, it keeps the key it was written under, so an open viewer stays on it, and points at
   // the file the host found.
   const [alone] = settleThreadArtifacts([relative], settled);
@@ -165,9 +169,15 @@ it("leaves out placeholder paths and keeps real names with other punctuation", (
   }
   expect(names("Saved `/tmp/<id>/{a,b}.png`.")).toEqual([]);
   expect(names("Saved [the shot](</tmp/a (1)/x.png>).")).toEqual(["x.png"]);
-  for (const path of ["/tmp/a(1)/x.png", "/tmp/a$b/x.png", "/tmp/a...b/x.png"]) {
+  for (const path of ["/tmp/$" + "{run}/x.png", "/tmp/$RUN_DIR/x.png"]) {
+    expect(names(`Saved [the shot](${path}).`)).toEqual([]);
+  }
+  for (const path of ["/tmp/a(1)/x.png", "/tmp/a$b/x.png", "/tmp/a...b/x.png", "/tmp/$id/x.png"]) {
     expect(names(`Saved \`${path}\`.`)).toEqual(["x.png"]);
   }
+  // Route files and prices start with a dollar sign.
+  expect(names("See [the route](/work/src/routes/$id.tsx).")).toEqual(["$id.tsx"]);
+  expect(names("See [the plan](/work/$100-plan.png).")).toEqual(["$100-plan.png"]);
 });
 
 it("keeps a file named beside a placeholder once the host finds it", () => {

@@ -1400,7 +1400,9 @@ export function makeSensitivePathGuard(
     }
     // The same folder kept changing, as one the app writes every second does. Refusing every
     // file on the machine for that is wrong, so everything either listing saw stays protected.
-    // The empty stamp keeps these names out of both per-directory caches.
+    // The empty stamp keeps these names out of both per-directory caches. The answer is reused
+    // for the identity cache's few seconds like any other scan: a file made during the scan is
+    // missed no longer than one made just after a scan of a quiet folder.
     return {
       directory,
       dirKey,
@@ -1738,17 +1740,16 @@ export function makeSensitivePathGuard(
     ]);
     let unknownReason = readBase.incompleteReason ?? writeKnown?.incompleteReason;
     // A cached null is a missing path or a failed stat. Ask again to tell them apart: reading
-    // a failed target as missing would skip the hard-link check below. When the target exists
-    // so do its folders, and one that stays unreadable for want of file handles or the like
-    // could be a protected folder under another name.
+    // a failed target as missing would skip the hard-link check below, and a folder that could
+    // not be read, for any reason, could be a protected folder under another name. That holds
+    // for a file that does not exist yet too, since a write would create it in that folder.
     for (const [index, entry] of chain.entries()) {
       if (stats[index] != null) continue;
-      if (index > 0 && stats[0] == null) break;
       const again = await statStatusLimited(entry);
       if (again.status === "ok") {
         stats[index] = again.stat;
         statCache.set(entry, Promise.resolve(again.stat));
-      } else if (again.status === "error" && (index === 0 || TRANSIENT_FS_ERRORS.has(again.code))) {
+      } else if (again.status === "error") {
         unknownReason ??= `${index === 0 ? "target" : "ancestor"}-${statFailed(entry, again)}`;
       }
     }

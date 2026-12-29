@@ -170,11 +170,14 @@ function namedArtifacts<Source extends object>(
   return artifacts;
 }
 
+/** A whole segment that is a shell variable (`$RUN`, `${run}`); `$id.tsx` and `$100.png` are files. */
+const SHELL_VARIABLE = /^\$(?:[A-Z_][A-Z0-9_]*|\{[^}]*\})$/;
+
 /** `/tmp/<id>/x.png`, `/tmp/$RUN/x.png` and `/tmp/.../x.png` describe files; they name none. */
 function isPlaceholderPath(path: string): boolean {
   return path
     .split(/[\\/]/)
-    .some((segment) => /[<>]/.test(segment) || segment.startsWith("$") || segment === "...");
+    .some((segment) => /[<>]/.test(segment) || SHELL_VARIABLE.test(segment) || segment === "...");
 }
 
 /** Whether every place a reference may point is a placeholder. */
@@ -278,39 +281,37 @@ export function settleThreadArtifacts(
   authored: ReadonlyArray<ThreadArtifact>,
   settled: ReadonlyMap<string, MarkdownFileLinkMeta>,
 ): ThreadArtifact[] {
+  // A file named in several ways lists once, where it is newest, under the key of its oldest
+  // mention: that key was in the list first, so a viewer open on it stays open when a newer
+  // message names the file another way or the host settles a path. Only the comparison uses
+  // where the host found the file.
+  const entries = authored.flatMap((artifact): Array<readonly [string, ThreadArtifact]> => {
+    if (!("meta" in artifact)) return [[artifact.key, artifact]];
+    const meta = settled.get(artifact.key) ?? artifact.meta;
+    if (meta.glob || meta.expansions) {
+      // Newest first, like the rest, so stepping through reads in written order.
+      return (meta.expansions ?? [])
+        .filter((file) => !file.unresolved && !file.requiresHost)
+        .map((file) => fileArtifact(file, artifact.messageId))
+        .map((file) => [file.key, file] as const)
+        .toReversed();
+    }
+    // A file the host does not have, or a bare name it has not confirmed
+    // yet, is not something to open.
+    if (meta.unresolved || meta.requiresHost) return [];
+    // The first guess may sit beside a placeholder; wait for the host's answer.
+    if (meta.candidates && isPlaceholderPath(meta.filePath)) return [];
+    const found = fileArtifact(meta, artifact.messageId);
+    return [[found.key, { ...found, key: artifact.key }]];
+  });
+  const oldestKey = new Map(entries.map(([foundKey, artifact]) => [foundKey, artifact.key]));
   const seen = new Set<string>();
-  // Each entry keeps the key it was written under, so a viewer open on it stays open while the
-  // host settles the list again. Only the comparison uses where the host found the file.
-  return authored
-    .flatMap((artifact): Array<readonly [string, ThreadArtifact]> => {
-      if (!("meta" in artifact)) return [[artifact.key, artifact]];
-      const meta = settled.get(artifact.key) ?? artifact.meta;
-      if (meta.glob || meta.expansions) {
-        // Newest first, like the rest, so stepping through reads in written order.
-        return (meta.expansions ?? [])
-          .filter((file) => !file.unresolved && !file.requiresHost)
-          .map((file) => fileArtifact(file, artifact.messageId))
-          .map((file) => [file.key, file] as const)
-          .toReversed();
-      }
-      // A file the host does not have, or a bare name it has not confirmed
-      // yet, is not something to open.
-      if (meta.unresolved || meta.requiresHost) return [];
-      // The first guess may sit beside a placeholder; wait for the host's answer.
-      if (meta.candidates && isPlaceholderPath(meta.filePath)) return [];
-      // Compared by where the host found it, so a relative name and a full path
-      // to the same file are one entry.
-      const found = fileArtifact(meta, artifact.messageId);
-      return [[found.key, { ...found, key: artifact.key }]];
-    })
-    .filter(
-      ([foundKey, artifact]) =>
-        !seen.has(foundKey) &&
-        !seen.has(artifact.key) &&
-        !!seen.add(foundKey) &&
-        !!seen.add(artifact.key),
-    )
-    .map(([, artifact]) => artifact);
+  return entries.flatMap(([foundKey, artifact]) => {
+    const key = oldestKey.get(foundKey) ?? artifact.key;
+    if (seen.has(foundKey) || seen.has(key)) return [];
+    seen.add(foundKey).add(key);
+    return [{ ...artifact, key }];
+  });
 }
 
 /**
@@ -346,6 +347,11 @@ export function fileArtifact(meta: MarkdownFileLinkMeta, messageId: string): Thr
     meta: file,
     messageId,
   };
+}
+
+/** One value per file, however an entry's own key was written (a relative name, a full path). */
+export function artifactFileKey(artifact: ThreadArtifact): string {
+  return "meta" in artifact ? fileArtifact(artifact.meta, artifact.messageId).key : artifact.key;
 }
 
 export function nativeArtifact(native: NativeArtifactReference): ThreadNativeArtifact {

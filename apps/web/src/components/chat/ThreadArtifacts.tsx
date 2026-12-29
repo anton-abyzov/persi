@@ -52,6 +52,7 @@ import { InViewerOverlay } from "~/viewerOverlayStore";
 import {
   collectThreadArtifacts,
   settleThreadArtifacts,
+  artifactFileKey,
   isViewableArtifact,
   nativeArtifact,
   type ThreadArtifact,
@@ -759,11 +760,24 @@ function ThreadSequenceViewer(props: {
   const thread = useThreadArtifacts(props.threadRef, props.cwd);
   const sequence = useMemo(() => {
     const inThread = thread.filter(isViewableArtifact).toReversed();
-    const keys = new Set(inThread.map((artifact) => artifact.key));
-    return [...inThread, ...props.local.filter((artifact) => !keys.has(artifact.key))];
+    // The thread lists a file under the key of its first mention; the click may name it by path.
+    const keys = new Set(inThread.flatMap((artifact) => [artifact.key, artifactFileKey(artifact)]));
+    return [
+      ...inThread,
+      ...props.local.filter(
+        (artifact) => !keys.has(artifact.key) && !keys.has(artifactFileKey(artifact)),
+      ),
+    ];
   }, [props.local, thread]);
   const [key, setKey] = useState(props.initialKey);
-  const index = sequence.findIndex((artifact) => artifact.key === key);
+  const clicked = props.local.find((artifact) => artifact.key === key);
+  const exact = sequence.findIndex((artifact) => artifact.key === key);
+  const index =
+    exact >= 0 || !clicked
+      ? exact
+      : sequence.findIndex(
+          (artifact) => artifactFileKey(artifact) === artifactFileKey(clicked),
+        );
   if (sequence.length === 0) return null;
   return (
     <ArtifactViewer
