@@ -11,7 +11,7 @@ import { BundleService } from "./BundleService.ts";
 import { BundleStore } from "./BundleStore.ts";
 import { canonicalBlobStore } from "./ZipWriter.ts";
 import { parseResource, serveBundle, unavailable } from "./BundleViewHttp.ts";
-import { commonHeaders, refusalHeaders } from "./bundlePolicy.ts";
+import { commonHeaders, refusalHeaders, sharedFrom } from "./bundlePolicy.ts";
 import { dayMs, storedClientKey } from "./ShareEvents.ts";
 import { byteRange } from "./rangeStream.ts";
 import { linkClient, makeLinkLimits, tunnelPeer } from "./linkLimits.ts";
@@ -42,7 +42,7 @@ function passcodePage(wrapper: string, head: boolean, status: 200 | 403 | 429 | 
   return Response.text(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open a shared bundle</title>
 <style>body{font:1rem/1.5 system-ui;color:#172033;background:#f8fafc;margin:0}main{margin:12vh auto;max-width:28rem;padding:1.5rem}input,button{box-sizing:border-box;width:100%;margin-top:.75rem;padding:.8rem;border:1px solid #64748b;border-radius:.5rem;font:inherit}button{background:#244ea0;color:white;cursor:pointer}</style>
-<main><strong>Persi</strong><h1>Open a shared bundle</h1>${message ? '<p role="alert">' + message + "</p>" : ""}<form method="post" action="${wrapper}/"><label>Six-word passcode<input name="passcode" type="password" autocomplete="off" required maxlength="512"></label><button>Open bundle</button></form></main></html>`,
+<main><strong>Persi</strong><h1>Open a shared bundle</h1><p>${sharedFrom}</p>${message ? '<p role="alert">' + message + "</p>" : ""}<form method="post" action="${wrapper}/"><label>Six-word passcode<input name="passcode" type="password" autocomplete="off" required maxlength="512"></label><button>Open bundle</button></form></main></html>`,
     { headers, status },
   );
 }

@@ -6,6 +6,7 @@ import {
   AuthFilesystemReadScope,
   ShareBundleId,
   ShareBundleError,
+  SHARE_ACTIVE_LINK_MESSAGE,
   type ShareBundleDetail,
   type CardAnswerProvenance,
   WsShareBundlesRpcGroup,
@@ -322,13 +323,79 @@ describe("grant history", () => {
       expect(yield* lookup).toBeNull();
     }),
   );
+  it.effect("keeps one active link per bundle across both link kinds", () =>
+    Effect.gen(function* () {
+      const { sharing } = yield* fixture;
+      const pub = { ...input, channel: "public-link", confirmedTitle: "Book" } as const;
+      const attempts = yield* Effect.all(
+        [input, pub, input, pub].map((next) => sharing.grant(next).pipe(Effect.result)),
+        { concurrency: "unbounded" },
+      );
+      const issued = attempts.flatMap((a) => (a._tag === "Success" ? [a.success.grant] : []));
+      expect(issued).toHaveLength(1);
+      for (const a of attempts)
+        if (a._tag === "Failure")
+          expect(a.failure).toMatchObject({ code: "invalid", message: SHARE_ACTIVE_LINK_MESSAGE });
+      const only = issued[0]!;
+      expect((yield* sharing.grants(id)).grants).toEqual([only]);
+      // Neither a saved zip, an account record nor another bundle is a link on this one.
+      yield* sharing.grant({ ...input, channel: "file" });
+      yield* sharing.recordAccountGrant(input, "fixture", "view", 3600);
+      yield* sharing.grant({ ...input, ...target });
+      yield* sharing.revoke(only.grantId);
+      const again = yield* sharing.grant({ ...pub, expiresInSeconds: 3600 });
+      expect(again.grant.grantId).not.toBe(only.grantId);
+      expect(yield* sharing.resolveLink(only.grantId)).toBeNull();
+      // An expired link leaves room before the hourly sweep, and stays dead if the clock goes back.
+      yield* TestClock.adjust("1 hour");
+      const after = yield* sharing.grant(input);
+      yield* TestClock.setTime(0);
+      expect(yield* sharing.resolveLink(again.grant.grantId)).toBeNull();
+      expect(yield* sharing.resolveLink(after.grant.grantId)).not.toBeNull();
+      expect(
+        (yield* sharing.events({ grantId: again.grant.grantId })).events.map((e) => e.kind),
+      ).toEqual(["expired", "granted"]);
+    }),
+  );
+  it.effect("refuses to move a link onto a bundle that has one", () =>
+    Effect.gen(function* () {
+      const { sharing } = yield* fixture;
+      const { grant } = yield* sharing.grant(input);
+      const other = (yield* sharing.grant({ ...input, ...target })).grant;
+      const ticket = yield* sharing.links.gate.register(grant.grantId);
+      const move = sharing.moveGrant({ ...target, grantId: grant.grantId });
+      expect(yield* move.pipe(Effect.flip)).toMatchObject({ message: SHARE_ACTIVE_LINK_MESSAGE });
+      expect(yield* sharing.get(grant.grantId)).toEqual(grant);
+      expect(ticket.stopped).toBe(false);
+      yield* sharing.revoke(other.grantId);
+      expect((yield* move).bundleId).toBe(next);
+    }),
+  );
+  it.effect("leaves links made before the limit working until each one ends", () =>
+    Effect.gen(function* () {
+      const { sharing, sql } = yield* fixture;
+      const { grant } = yield* sharing.grant(input);
+      const older = "e".repeat(32);
+      yield* sql`INSERT INTO share_grants(grant_id,bundle_id,root_hash,channel,permission,created_at,expires_at)
+        VALUES(${older},${id},${input.rootHash},'public-link','view',0,${grant.expiresAt})`;
+      yield* sharing.grant(input).pipe(Effect.flip);
+      expect(yield* sharing.resolveLink(older)).not.toBeNull();
+      yield* sharing.revoke(grant.grantId);
+      expect(yield* sharing.resolveLink(older)).not.toBeNull();
+      yield* sharing.grant(input).pipe(Effect.flip);
+      yield* sharing.revoke(older);
+      yield* sharing.grant(input);
+    }),
+  );
   it.effect("rolls back a grant, move and revocation if the event cannot commit", () =>
     Effect.gen(function* () {
       const { sql, sharing } = yield* fixture;
       const pub = { ...input, channel: "public-link", confirmedTitle: "Book" } as const;
       const { grant } = yield* sharing.grant(pub);
       yield* sql`CREATE TRIGGER reject_events BEFORE INSERT ON share_events BEGIN SELECT RAISE(ABORT,'fixture'); END`;
-      yield* sharing.grant(pub).pipe(Effect.flip);
+      expect(yield* sharing.grant({ ...pub, ...target }).pipe(Effect.flip)).toMatchObject({
+        code: "failed",
+      });
       yield* sharing
         .moveGrant({ ...target, grantId: grant.grantId, confirmedTitle: "Book" })
         .pipe(Effect.flip);

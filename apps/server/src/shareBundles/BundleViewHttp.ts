@@ -360,7 +360,11 @@ export const serveBundle = (
     if (!blob) return unavailable();
     const file = yield* openMediaFile(blob);
     if (!file || file.info.size !== BigInt(entry.size)) return unavailable();
-    return rangeResponse(request, entryHeaders(view, type, entry.path), manifest.rootHash, {
+    const headers = entryHeaders(view, type, entry.path, {
+      dest: request.headers["sec-fetch-dest"],
+      mode: request.headers["sec-fetch-mode"],
+    });
+    return rangeResponse(request, headers, manifest.rootHash, {
       file,
       ranged: type.ranged,
     });

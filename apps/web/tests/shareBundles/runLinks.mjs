@@ -587,6 +587,7 @@ async function forward(s, request, res) {
     "content-type",
     "content-length",
     "sec-fetch-dest",
+    "sec-fetch-mode",
     "origin",
   ]) {
     if (request.headers[name]) headers.set(name, request.headers[name]);
@@ -1129,8 +1130,20 @@ async function receiveTests(s) {
   NodeAssert.equal(refusal.message, "A received bundle cannot be shared onward.");
   NodeAssert.equal(s.trace[1].range, s.trace[2].range);
   NodeAssert.ok(s.trace[1].drop && s.trace.every((r) => r.status === 206));
-  s.moving = await issue(s, s.large);
-  s.replacement = await s.freeze("course-small", s.large.id);
+  // A bundle takes one active link, so each further link gets a snapshot of its own.
+  const source = await s.freeze("course-large");
+  s.moving = await issue(s, source);
+  NodeAssert.equal(
+    (
+      await s.run(
+        s.E.flip(
+          s.sharing.grant({ ...target(source), permission: "view", channel: "public-link" }),
+        ),
+      )
+    ).message,
+    "This bundle already has an active link.",
+  );
+  s.replacement = await s.freeze("course-small", source.id);
   await dialog(s, s.moving, "move", "The share changed. Start again.");
   NodeAssert.deepEqual(
     s.trace.map((r) => r.status),
@@ -1342,7 +1355,7 @@ async function isolation(s) {
     await NodeFSP.lstat(NodePath.join(s.project, "course-large", "source", path));
   await NodeFSP.lstat(NodePath.join(s.project, "course-small/source/poll-responses.sheet.json"));
   for (const path of excluded) NodeAssert.ok(!s.large.entries.some((e) => e.path === path), path);
-  const large = await issue(s, s.large, "view");
+  const large = await issue(s, await s.freeze("course-large"), "view");
   const url = s.view.url,
     dest = { "sec-fetch-dest": "iframe" };
   NodeAssert.equal((await probe(s, large.url + "f/guide3.pdf", dest)).status, 200);

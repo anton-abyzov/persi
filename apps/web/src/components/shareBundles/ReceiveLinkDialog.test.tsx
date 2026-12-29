@@ -81,6 +81,11 @@ it.each([true, false])("waits for exact host confirmation, desktop launch %s", a
 it.each([
   ["invalid", "Check the passcode.", "Check the passcode."],
   ["failed", "Too many attempts. Try again later.", "Too many attempts. Try again later."],
+  [
+    "failed",
+    "The download took too long. Try again later.",
+    "The download took too long. Try again later.",
+  ],
   ["changed", link, "share changed"],
   ["too_large", link, "too large"],
   ["quota", link, "Not enough space"],

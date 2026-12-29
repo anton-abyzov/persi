@@ -241,6 +241,12 @@ const setupWith = (extra: number, compare?: Parameters<typeof makeRoutes>[0], la
           }),
         );
         expect(response.headers.get("cache-control")).toBe("private, no-store, no-transform");
+        // Every answer on a link, refusals and the passcode page included. The one
+        // exception is a page's own image, media, script or style.
+        const file = headers["sec-fetch-mode"] === "no-cors" && response.status < 300;
+        expect(response.headers.get("cross-origin-resource-policy")).toBe(
+          file ? null : "same-origin",
+        );
         expect(response.headers.has("content-encoding")).toBe(false);
         const bytes = Buffer.from(await response.arrayBuffer());
         return {
@@ -296,6 +302,7 @@ it.effect("shares inline entries through the sandbox only and hides disabled or 
     expect(wrapper.status).toBe(200);
     expect(wrapper.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(wrapper.text).toContain("not shown on a view link");
+    expect(wrapper.text).toContain("<p>Shared from Persi</p>");
     expect(wrapper.text).not.toMatch(/Download zip|Open in Persi|<script/);
     expect((yield* request(url + "zip")).status).toBe(403);
     expect((yield* request(url + "f/a.bin", frame)).status).toBe(403);
@@ -580,15 +587,22 @@ it.effect("requires a tunnel peer and rejects a frame prefix on a public link", 
 );
 it.effect("isolates wrapper and ZIP starts per grant from per-client entries and ranges", () =>
   Effect.gen(function* () {
-    const { request, grant } = yield* setup;
+    const { request, grant, sharing, replacement } = yield* setup;
     const url = (yield* grant("copy")).url!;
+    const other = yield* sharing.grant({
+      channel: "public-link",
+      permission: "view",
+      bundleId: replacement.id,
+      rootHash: replacement.rootHash,
+      confirmedTitle: replacement.title,
+    });
     for (let i = 0; i < 120; i++) expect((yield* request(url)).status).toBe(200);
     expect((yield* request(url)).status).toBe(429);
     expect(
       (yield* request(url, formHeaders, "POST", "passcode=test")).headers.get("retry-after"),
     ).toBe("60");
     expect((yield* request(url + "zip")).status).toBe(429);
-    expect((yield* request((yield* grant("view")).url!)).status).toBe(200);
+    expect((yield* request(other.url!)).status).toBe(200);
     const serve = vi.spyOn(Viewer, "serveBundle");
     try {
       for (const range of ["bytes=0-", "x", "bytes=0-3"])
@@ -964,14 +978,18 @@ it.effect(
 );
 it.effect("shares verified ZIP layouts across resumes and discards them on move and delete", () =>
   Effect.gen(function* () {
-    const { sharing, request, grant, manifest, replacement, dir } = yield* setup;
-    const first = yield* grant("copy"),
-      second = yield* grant("copy");
+    const { sharing, request, grant, manifest, replacement, dir, sql, signer } = yield* setup;
+    const first = yield* grant("copy");
+    // A second link on one bundle can only be from before the one-link limit.
+    const older = "e".repeat(32);
+    yield* sql`INSERT INTO share_grants(grant_id,bundle_id,root_hash,channel,permission,created_at,expires_at)
+      VALUES(${older},${manifest.id},${manifest.rootHash},'public-link','copy',0,${first.grant.expiresAt})`;
+    const second = { url: site + "/s/" + signer.token(older) + "/" };
     const read = (url: string) => request(url + "zip", { range: "bytes=1-1" });
     const verify = vi.spyOn(Signing, "verifyManifest");
     try {
       expect((yield* read(first.url!)).status).toBe(206);
-      expect((yield* read(second.url!)).status).toBe(206);
+      expect((yield* read(second.url)).status).toBe(206);
       expect(verify).toHaveBeenCalledTimes(1);
       yield* sharing.moveGrant({
         grantId: first.grant.grantId,
@@ -979,7 +997,7 @@ it.effect("shares verified ZIP layouts across resumes and discards them on move 
         rootHash: replacement.rootHash,
         confirmedTitle: replacement.title,
       });
-      expect((yield* read(second.url!)).status).toBe(206);
+      expect((yield* read(second.url)).status).toBe(206);
       expect(verify).toHaveBeenCalledTimes(2);
       expect((yield* read(first.url!)).status).toBe(206);
       expect(verify).toHaveBeenCalledTimes(3);

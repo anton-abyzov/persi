@@ -2,7 +2,7 @@ import {
   isTransportConnectionErrorMessage,
   isRpcTransportError,
 } from "@specweave-studio/client-runtime/errors";
-import { AuthSettingsWriteScope } from "@specweave-studio/contracts";
+import { AuthSettingsWriteScope, SHARE_ACTIVE_LINK_MESSAGE } from "@specweave-studio/contracts";
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useAtomValue } from "@effect/atom-react";
@@ -368,6 +368,21 @@ export function LinkGrantDialog({
         return;
       }
       if (granting && code === "not_found") onStale?.(code);
+      if (
+        granting &&
+        e instanceof Object &&
+        "message" in e &&
+        e.message === SHARE_ACTIVE_LINK_MESSAGE
+      ) {
+        // The other link may have been made elsewhere. Refresh so that it can be revoked.
+        onCreated();
+        setError(
+          tx(
+            "This bundle already has an active link. Revoke it in Sharing before creating another.",
+          ),
+        );
+        return;
+      }
       setError(
         granting && code === "not_found"
           ? tx("This bundle no longer exists.")
