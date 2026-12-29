@@ -179,6 +179,7 @@ it.effect(
           start: false,
           title: "Persi",
           peer: starter,
+          removedHere: new Set(),
           nowIso: "2026-11-24T10:00:00.000Z",
           switchOn: Effect.succeed(true),
         },

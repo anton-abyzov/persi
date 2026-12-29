@@ -177,7 +177,6 @@ describe("personalSwitchGuard", () => {
       } as unknown as ServerSettingsValue);
       const guard = personalSwitchGuard(settingsWith(on), {
         pending: Effect.succeed(new Set([PEER])),
-        drop: () => Effect.void,
       });
       const refusal = yield* refusalOf(guard(copyOf("personal"), PEER));
       assert.strictEqual(refusal.code, "needs_grant");
@@ -187,7 +186,6 @@ describe("personalSwitchGuard", () => {
       assert.strictEqual((yield* guard(copyOf("code"), PEER)).id, SELF_SEAT);
       const blind = personalSwitchGuard(settingsWith(on), {
         pending: Effect.fail(new PersonalRemovalNotesError({ cause: "unreadable" })),
-        drop: () => Effect.void,
       });
       assert.strictEqual((yield* refusalOf(blind(copyOf("personal"), other))).code, "needs_grant");
     }),

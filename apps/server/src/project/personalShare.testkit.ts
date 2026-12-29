@@ -46,6 +46,7 @@ import { describeCopy, linkedCopyFor } from "./LinkedPeerRoute.ts";
 import { type LinkedPeerSyncDeps, makeLinkedPeerSync } from "./LinkedPeerSync.ts";
 import * as LinkedPeerSyncState from "./LinkedPeerSyncState.ts";
 import { personalPeerSyncDeps, unlinkedPersonalIdentity } from "./PersonalPeerSync.ts";
+import type { PersonalRemovalNote } from "./personalRemovalNotes.ts";
 import { makePersonalShareEngine, type PersonalShareEngine } from "./PersonalShareEngine.ts";
 import { makePersonalShareReconciler } from "./PersonalShareReconciler.ts";
 import type { PersonalRestorePointSummary } from "./personalRestorePoint.ts";
@@ -351,10 +352,10 @@ export const makeShareSeat = (
         }),
     };
 
-    /** The machines the owner removed here whose removal is not finished. */
-    let removing: ReadonlySet<EnvironmentId> = new Set();
+    /** The machines the owner removed from this one's list. */
+    let removals: ReadonlyArray<PersonalRemovalNote> = [];
     const engine: PersonalShareEngine["Service"] = yield* makePersonalShareEngine({
-      removing: Effect.sync(() => removing),
+      removedHere: Effect.sync(() => removals),
       selfEnvironmentId: environmentId,
       selfLabel: Effect.succeed(label),
       account: Effect.sync(() => account),
@@ -488,8 +489,17 @@ export const makeShareSeat = (
       failNextLinkWrites: (count: number) => {
         failLinkWrites = count;
       },
+      /** The owner removed `machines` here; each removal still waits. */
       setRemoving: (machines: ReadonlyArray<EnvironmentId>) => {
-        removing = new Set(machines);
+        removals = machines.map((id) => ({
+          environmentId: id,
+          removedAt: "2026-11-02T00:00:00.000Z",
+          waiting: true,
+        }));
+      },
+      /** The owner removed `machine` here at `removedAt`, and it is carried out. */
+      setRemoved: (machine: EnvironmentId, removedAt: string) => {
+        removals = [{ environmentId: machine, removedAt, waiting: false }];
       },
       isOnline: () => online,
       isOldVersion: () => oldVersion,

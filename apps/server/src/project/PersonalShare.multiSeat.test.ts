@@ -274,6 +274,44 @@ describe("PersonalShare: a copied userdata folder on two machines", () => {
   );
 });
 
+describe("PersonalShare: a copy that left its link before it knew of the other copy", () => {
+  it.effect("runs again when it comes back, for the other copy rests", () =>
+    Effect.gen(function* () {
+      const network: Network = new Map();
+      const desktop = yield* makeShareSeat(network, "desktop", "Desktop");
+      const clone = yield* makeShareSeat(network, "clone", "Clone", { copiedFrom: "desktop" });
+      const tower = yield* makeShareSeat(network, "tower", "Tower");
+      const all = [clone, desktop, tower];
+      pairUp(desktop, clone);
+      pairUp(desktop, tower);
+      pairUp(clone, tower);
+      const others = (seat: ShareSeat) =>
+        all.filter((other) => other !== seat).map((other) => other.environmentId);
+      tower.switchOn(others(tower), { start: true });
+      desktop.switchOn(others(desktop));
+      yield* serverRounds([desktop, tower], 4);
+      // The copy joins through Tower while Desktop is away, so Desktop never lists it.
+      desktop.setOnline(false);
+      clone.switchOn(others(clone));
+      yield* serverRounds([clone, tower], 4);
+      assert.notInclude(desktop.members(), "env-clone");
+      desktop.switchOff();
+      yield* desktop.unlink;
+      desktop.setOnline(true);
+      yield* serverRounds([clone, tower], 3);
+      desktop.switchOn(others(desktop), { enabledAt: yield* laterThanNow });
+      yield* serverRounds(all, 8);
+      assert.include(desktop.members(), "env-tower");
+      assert.notStrictEqual(
+        [desktop, clone].filter(
+          (seat) => seat.current().workspaceSettings?.coordinatorBinding?.routineOwner !== false,
+        ).length,
+        0,
+      );
+    }),
+  );
+});
+
 describe("PersonalShare: a copy that left its link before the runner was recorded", () => {
   it.effect("runs again as before when it comes back, so the pair never rests both", () =>
     Effect.gen(function* () {
@@ -348,25 +386,55 @@ describe("PersonalShare: a machine the owner removed (1448 AC-07)", () => {
       }),
   );
 
-  it.effect("is not listed again through a third machine while its removal waits", () =>
+  const three = Effect.gen(function* () {
+    const network: Network = new Map();
+    const desktop = yield* makeShareSeat(network, "desktop", "Desktop");
+    const laptop = yield* makeShareSeat(network, "laptop", "Laptop");
+    const tower = yield* makeShareSeat(network, "tower", "Tower");
+    pairUp(desktop, laptop);
+    pairUp(desktop, tower);
+    pairUp(laptop, tower);
+    return { desktop, laptop, tower, all: [desktop, laptop, tower] };
+  });
+  const REMOVED_AT = "2026-11-20T00:00:00.000Z";
+  const BEFORE = "2026-11-19T00:00:00.000Z";
+  const AFTER = "2026-11-21T00:00:00.000Z";
+
+  it.effect("is not listed again through a third machine that lists it later", () =>
     Effect.gen(function* () {
-      const network: Network = new Map();
-      const desktop = yield* makeShareSeat(network, "desktop", "Desktop");
-      const laptop = yield* makeShareSeat(network, "laptop", "Laptop");
-      const tower = yield* makeShareSeat(network, "tower", "Tower");
-      const all = [desktop, laptop, tower];
-      pairUp(desktop, laptop);
-      pairUp(desktop, tower);
-      pairUp(laptop, tower);
+      const { desktop, laptop, tower, all } = yield* three;
       desktop.switchOn([tower.environmentId], { start: true });
       tower.switchOn([desktop.environmentId, laptop.environmentId]);
-      desktop.setRemoving([laptop.environmentId]);
       yield* serverRounds([desktop, tower], 4);
-      assert.deepStrictEqual(desktop.members(), ["env-desktop", "env-tower"]);
-      laptop.switchOn([tower.environmentId]);
+      desktop.setRemoved(laptop.environmentId, REMOVED_AT);
+      laptop.switchOn([tower.environmentId], { enabledAt: BEFORE });
       yield* serverRounds(all, 6);
       assert.include(tower.members(), "env-laptop");
       assert.deepStrictEqual(desktop.members(), ["env-desktop", "env-tower"]);
+      // The owner turns Persi on there after the removal: it is on the link everywhere.
+      laptop.switchOn([tower.environmentId], { enabledAt: AFTER });
+      yield* serverRounds(all, 6);
+      assert.include(desktop.members(), "env-laptop");
+    }),
+  );
+
+  it.effect("stays linked with the others when the machine that removed it joins them", () =>
+    Effect.gen(function* () {
+      const { desktop, laptop, tower, all } = yield* three;
+      tower.switchOn([desktop.environmentId, laptop.environmentId], { start: true });
+      laptop.switchOn([tower.environmentId], { enabledAt: BEFORE });
+      yield* serverRounds([tower, laptop], 4);
+      desktop.setRemoved(laptop.environmentId, REMOVED_AT);
+      desktop.switchOn([tower.environmentId]);
+      yield* serverRounds(all, 8);
+      assert.deepStrictEqual(desktop.members(), ["env-desktop", "env-tower"]);
+      assert.include(tower.members(), "env-laptop");
+      assert.include(laptop.members(), "env-tower");
+      assert.isTrue(
+        desktop.sent
+          .filter((entry) => entry.to === laptop.environmentId)
+          .every((entry) => entry.request.content === undefined),
+      );
     }),
   );
 

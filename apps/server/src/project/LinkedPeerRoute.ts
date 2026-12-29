@@ -255,7 +255,7 @@ export const PERSONAL_SWITCH_OFF_MESSAGE =
  */
 export const personalSwitchGuard = (
   settings: Option.Option<ServerSettings.ServerSettingsService["Service"]>,
-  removals: PersonalRemovalNotes = noPersonalRemovalNotes,
+  removals: Pick<PersonalRemovalNotes, "pending"> = noPersonalRemovalNotes,
 ) => {
   const off = Option.match(settings, {
     onNone: () => Effect.succeed(false),

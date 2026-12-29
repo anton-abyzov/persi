@@ -173,6 +173,7 @@ describe("containsMemorySecret: formats the first scan missed (1448 AC-06)", () 
     ["a letters-only refresh token in mixed case", `refresh_token: ${letters}`],
     ["a letters-only quoted token", `{"access_token": "${letters}"}`],
     ["a service before the key name", "OpenAI api key: ak7Hd92KfLq0Zx3Vb8"],
+    ["a quoted key with a service", `{"OpenAI api key": "ak7Hd92KfLq0Zx3Vb8"}`],
     ["a compact table row", "|token|ak7Hd92KfLq0Zx3Vb8|"],
     ["a table row with a service", "| Database password | Tr0ub4dor3xyzQ |"],
     ["a password with a hash sign", "password: Tr0ub4#dor3xyzQ"],

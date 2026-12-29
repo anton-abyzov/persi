@@ -97,7 +97,7 @@ const SECRET_NAME =
   "(?:token|secret|pass(?:word|wd|phrase)|(?:api|private|access|secret|signing|encryption)[ _-]?key)";
 /** Quoted keys and values anywhere (JSON), so a bare "token" or "secret" counts too. */
 const QUOTED_SECRET_FIELD = new RegExp(
-  `["'][A-Za-z0-9_-]{0,40}?${SECRET_NAME}["'][ \\t]*[:=][ \\t]*["']([^\\s"']{12,512})["']`,
+  `["'][A-Za-z0-9_ -]{0,40}?${SECRET_NAME}["'][ \\t]*[:=][ \\t]*["']([^\\s"']{12,512})["']`,
   "gi",
 );
 /** A line, list item or table row that gives a secret's name and then its value. */

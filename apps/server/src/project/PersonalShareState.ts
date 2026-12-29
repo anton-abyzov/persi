@@ -26,7 +26,6 @@ export const REFUSED_GRANT_HOLD_MS = 30 * 60_000;
 interface Store {
   readonly states: ReadonlyMap<EnvironmentId, PersonalSharePeerState & { readonly at: number }>;
   readonly vouches: ReadonlyMap<EnvironmentId, ReadonlySet<string>>;
-  readonly vouchedAt: ReadonlyMap<EnvironmentId, number>;
   readonly refused: ReadonlyMap<EnvironmentId, number>;
   readonly inbound: ReadonlyMap<EnvironmentId, number>;
 }
@@ -47,10 +46,6 @@ export class PersonalShareStates extends Context.Service<
       members: ReadonlyArray<string>,
     ) => Effect.Effect<void>;
     readonly vouches: Effect.Effect<ReadonlyMap<EnvironmentId, ReadonlySet<string>>>;
-    /** `vouches` of the members heard after `since`, in epoch milliseconds. */
-    readonly vouchedSince: (
-      since: number,
-    ) => Effect.Effect<ReadonlyMap<EnvironmentId, ReadonlySet<string>>>;
     /** The peer refused the grant this machine holds there; held out of the driver rule for a while. */
     readonly markHeldRefused: (environmentId: EnvironmentId) => Effect.Effect<void>;
     readonly heldRefused: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
@@ -72,7 +67,6 @@ export const make = Effect.gen(function* () {
   const store = yield* Ref.make<Store>({
     states: new Map(),
     vouches: new Map(),
-    vouchedAt: new Map(),
     refused: new Map(),
     inbound: new Map(),
   });
@@ -109,25 +103,11 @@ export const make = Effect.gen(function* () {
     recordedAt: (environmentId) =>
       Ref.get(store).pipe(Effect.map((current) => current.states.get(environmentId)?.at ?? null)),
     setVouches: (member, members) =>
-      Clock.currentTimeMillis.pipe(
-        Effect.flatMap((now) =>
-          update((current) => ({
-            ...current,
-            vouches: new Map(current.vouches).set(member, new Set(members.slice(0, 64))),
-            vouchedAt: new Map(current.vouchedAt).set(member, now),
-          })),
-        ),
-      ),
+      update((current) => ({
+        ...current,
+        vouches: new Map(current.vouches).set(member, new Set(members.slice(0, 64))),
+      })),
     vouches: Ref.get(store).pipe(Effect.map((current) => current.vouches)),
-    vouchedSince: (since) =>
-      Ref.get(store).pipe(
-        Effect.map(
-          (current) =>
-            new Map(
-              [...current.vouches].filter(([id]) => (current.vouchedAt.get(id) ?? 0) > since),
-            ),
-        ),
-      ),
     markHeldRefused: (environmentId) =>
       Clock.currentTimeMillis.pipe(
         Effect.flatMap((now) =>
@@ -172,10 +152,6 @@ export const layerPeers = Layer.effect(
   PersonalSharePeers,
   Effect.gen(function* () {
     const states = yield* PersonalShareStates;
-    return PersonalSharePeers.of({
-      states: states.states,
-      changing: states.changing,
-      vouchedSince: states.vouchedSince,
-    });
+    return PersonalSharePeers.of({ states: states.states, changing: states.changing });
   }),
 );

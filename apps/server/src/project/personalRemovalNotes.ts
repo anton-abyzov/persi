@@ -1,17 +1,22 @@
 // @effect-diagnostics nodeBuiltinImport:off - shared with the CLI, which removes machines without a server.
 /**
- * Machines the owner removed from this one's list, until they are out of this
- * machine's Persi too (1448 AC-07). The removal writes a note before anything
- * else, so a server that stops, or a removal made from the command line while no
- * server runs, never leaves the removed machine on the link. While a note is
- * there, this machine shares nothing of Persi with that machine;
- * `PersonalShare.forgetRemoved` takes the machine out of the confirmed list and
- * the link, then drops the note.
+ * Machines the owner removed from this one's list, and so from this machine's Persi
+ * (1448 AC-07). The removal writes a dated note before anything else, so a server that
+ * stops, or a removal made from the command line while no server runs, never leaves the
+ * removed machine on the link. While a note waits, this machine shares nothing of Persi
+ * with that machine. `PersonalShare.forgetRemoved` takes the machine out of the confirmed
+ * list and the link, then marks the note done.
  *
- * One small file per machine, so two removals never overwrite each other.
+ * A done note stays, for a link does not remember a machine it did not list: it keeps
+ * the machine from coming back through another member's list, until its owner turns
+ * Persi on there again after the removal (`removalStands`) or confirms it here again.
+ *
+ * Small files per machine, so two removals never overwrite each other: the removal's
+ * time, and the time of the removal that is done.
  *
  * @module personalRemovalNotes
  */
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -24,7 +29,15 @@ import * as Option from "effect/Option";
 import * as ServerConfig from "../config.ts";
 
 const FOLDER = "personal-removals";
-const PREFIX = "machine-";
+const NOTED = "machine-";
+const DONE = "done-";
+
+/** One removal: which machine, when, and whether it is still to be carried out here. */
+export interface PersonalRemovalNote {
+  readonly environmentId: EnvironmentId;
+  readonly removedAt: string;
+  readonly waiting: boolean;
+}
 
 /** The notes could not be read or written; callers then share nothing. */
 export class PersonalRemovalNotesError extends Data.TaggedError("PersonalRemovalNotesError")<{
@@ -35,41 +48,81 @@ export class PersonalRemovalNotesError extends Data.TaggedError("PersonalRemoval
   }
 }
 
-const fileOf = (stateDir: string, environmentId: string) =>
-  NodePath.join(stateDir, FOLDER, `${PREFIX}${encodeURIComponent(environmentId)}`);
+const fileOf = (stateDir: string, prefix: string, environmentId: string) =>
+  NodePath.join(stateDir, FOLDER, `${prefix}${encodeURIComponent(environmentId)}`);
 
-/** Notes that the owner removed `environmentId`; on disk once this returns. */
-export async function notePersonalRemoval(stateDir: string, environmentId: string): Promise<void> {
+/** Writes one file whole: a reader sees the old text or the new one, never a part. */
+async function writeWhole(stateDir: string, target: string, text: string): Promise<void> {
   await NodeFSP.mkdir(NodePath.join(stateDir, FOLDER), { recursive: true, mode: 0o700 });
-  const file = await NodeFSP.open(fileOf(stateDir, environmentId), "w", 0o600);
+  const draft = NodePath.join(stateDir, FOLDER, `writing-${NodeCrypto.randomUUID()}`);
+  const file = await NodeFSP.open(draft, "wx", 0o600);
   try {
+    await file.writeFile(text);
     await file.sync();
   } finally {
     await file.close();
   }
+  await NodeFSP.rename(draft, target);
 }
 
-export async function dropPersonalRemoval(stateDir: string, environmentId: string): Promise<void> {
-  await NodeFSP.rm(fileOf(stateDir, environmentId), { force: true });
-}
+/** Null when there is no such file. */
+const readOf = (path: string) =>
+  NodeFSP.readFile(path, "utf8").catch((error: unknown) => {
+    if ((error as { readonly code?: unknown }).code === "ENOENT") return null;
+    throw error;
+  });
 
-/** The machines whose removal is not finished; none when no machine was ever removed. */
-export async function pendingPersonalRemovals(stateDir: string): Promise<ReadonlySet<string>> {
+/** Notes that the owner removed `environmentId` at `removedAt`; on disk once this returns. */
+export const notePersonalRemoval = (
+  stateDir: string,
+  environmentId: string,
+  removedAt: string,
+): Promise<void> => writeWhole(stateDir, fileOf(stateDir, NOTED, environmentId), removedAt);
+
+/** Every removal this machine remembers; none when no machine was ever removed. */
+export async function readPersonalRemovals(
+  stateDir: string,
+): Promise<ReadonlyArray<PersonalRemovalNote>> {
   const names = await NodeFSP.readdir(NodePath.join(stateDir, FOLDER)).catch((error: unknown) => {
     if ((error as { readonly code?: unknown }).code === "ENOENT") return [];
     throw error;
   });
-  return new Set(
-    names
-      .filter((name) => name.startsWith(PREFIX))
-      .map((name) => decodeURIComponent(name.slice(PREFIX.length))),
-  );
+  const notes: PersonalRemovalNote[] = [];
+  for (const name of names) {
+    if (!name.startsWith(NOTED)) continue;
+    const environmentId = EnvironmentId.make(decodeURIComponent(name.slice(NOTED.length)));
+    const removedAt = await readOf(fileOf(stateDir, NOTED, environmentId));
+    if (removedAt === null) continue;
+    const done = await readOf(fileOf(stateDir, DONE, environmentId));
+    notes.push({ environmentId, removedAt, waiting: done !== removedAt });
+  }
+  return notes;
+}
+
+const waitingOf = (notes: ReadonlyArray<PersonalRemovalNote>): ReadonlySet<EnvironmentId> =>
+  new Set(notes.filter((note) => note.waiting).map((note) => note.environmentId));
+
+/** The machines whose removal is not carried out here yet. */
+export const pendingPersonalRemovals = (stateDir: string): Promise<ReadonlySet<EnvironmentId>> =>
+  readPersonalRemovals(stateDir).then(waitingOf);
+
+/** Forgets `note`, unless the machine was removed again since it was read. */
+async function dropPersonalRemoval(stateDir: string, note: PersonalRemovalNote): Promise<void> {
+  const noted = fileOf(stateDir, NOTED, note.environmentId);
+  if ((await readOf(noted)) !== note.removedAt) return;
+  await NodeFSP.rm(noted, { force: true });
+  await NodeFSP.rm(fileOf(stateDir, DONE, note.environmentId), { force: true });
 }
 
 /** The notes of one server, as effects. */
 export interface PersonalRemovalNotes {
+  readonly all: Effect.Effect<ReadonlyArray<PersonalRemovalNote>, PersonalRemovalNotesError>;
+  /** The machines whose removal is not carried out here yet. */
   readonly pending: Effect.Effect<ReadonlySet<EnvironmentId>, PersonalRemovalNotesError>;
-  readonly drop: (environmentId: EnvironmentId) => Effect.Effect<void, PersonalRemovalNotesError>;
+  /** The removal is carried out here; a later one of the same machine waits again. */
+  readonly settle: (note: PersonalRemovalNote) => Effect.Effect<void, PersonalRemovalNotesError>;
+  /** The owner's newer word ends this removal, but not one made after it was read. */
+  readonly drop: (note: PersonalRemovalNote) => Effect.Effect<void, PersonalRemovalNotesError>;
 }
 
 export const makePersonalRemovalNotes = (stateDir: string): PersonalRemovalNotes => {
@@ -78,17 +131,23 @@ export const makePersonalRemovalNotes = (stateDir: string): PersonalRemovalNotes
       try: run,
       catch: (cause) => new PersonalRemovalNotesError({ cause }),
     });
+  const all = attempt(() => readPersonalRemovals(stateDir));
   return {
-    pending: attempt(() => pendingPersonalRemovals(stateDir)).pipe(
-      Effect.map((ids) => new Set([...ids].map((id) => EnvironmentId.make(id)))),
-    ),
-    drop: (environmentId) => attempt(() => dropPersonalRemoval(stateDir, environmentId)),
+    all,
+    pending: all.pipe(Effect.map(waitingOf)),
+    settle: (note) =>
+      attempt(() =>
+        writeWhole(stateDir, fileOf(stateDir, DONE, note.environmentId), note.removedAt),
+      ),
+    drop: (note) => attempt(() => dropPersonalRemoval(stateDir, note)),
   };
 };
 
 /** No notes at all: a part under test without a server folder. */
 export const noPersonalRemovalNotes: PersonalRemovalNotes = {
+  all: Effect.succeed([]),
   pending: Effect.succeed(new Set<EnvironmentId>()),
+  settle: () => Effect.void,
   drop: () => Effect.void,
 };
 
@@ -105,7 +164,10 @@ export const personalRemovalNotes: Effect.Effect<PersonalRemovalNotes> = Effect.
 );
 
 /** Whether this machine still has to take `environmentId` out of its Persi; unreadable counts as yes. */
-export const removalPending = (notes: PersonalRemovalNotes, environmentId: EnvironmentId) =>
+export const removalPending = (
+  notes: Pick<PersonalRemovalNotes, "pending">,
+  environmentId: EnvironmentId,
+) =>
   notes.pending.pipe(
     Effect.map((ids) => ids.has(environmentId)),
     Effect.orElseSucceed(() => true),

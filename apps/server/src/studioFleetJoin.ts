@@ -667,6 +667,7 @@ export async function removeFleetMachineEverywhere(input: {
     await notePersonalRemoval(
       input.stateDir ?? join(input.baseDir, "userdata"),
       target.environmentId,
+      new Date().toISOString(),
     ).catch(() => {
       throw new FleetJoinError("write");
     });
