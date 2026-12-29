@@ -520,12 +520,11 @@ const layerTest = (
             revealSnapShotWindow: () => Effect.sync(activateWindowMock),
             // The window that asked: the focused one, else the first open one.
             snapShotOwner: () =>
-              Effect.sync(() => {
-                const open = allWindowsMock() as ReadonlyArray<Electron.BrowserWindow> | undefined;
-                return Option.fromNullishOr<Electron.BrowserWindow | undefined>(
-                  focusedWindowMock() ?? open?.find((window) => !window.isDestroyed()),
-                );
-              }),
+              Effect.sync(() =>
+                Option.fromNullishOr(
+                  focusedWindowMock() ?? allWindowsMock()?.find((window) => !window.isDestroyed()),
+                ),
+              ),
             prepareCaptureReveal: Effect.sync(prepareCaptureRevealMock),
             dispatchMenuAction: () => Effect.void,
             dispatchSnapShotEvent: () => Effect.void,
