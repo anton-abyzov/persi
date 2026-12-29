@@ -6,6 +6,7 @@ import {
   UsageLimitSourceId,
   type ServerProvider,
 } from "@specweave-studio/contracts";
+import type { LimitPresentations } from "@specweave-studio/shared/usageLimits";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -360,7 +361,10 @@ describe("two machines on one account", () => {
       hub: { checkedAt: string; left: ReadonlyArray<ReturnType<typeof credit>>; lists?: boolean },
     ) => {
       const next = hub.left[0];
-      const presentations = new Map([
+      const presentations = new Map<
+        EnvironmentId,
+        NonNullable<ReturnType<LimitPresentations["get"]>>
+      >([
         [first, native],
         [
           second,
