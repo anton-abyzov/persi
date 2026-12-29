@@ -19,7 +19,9 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
-import * as NodeWorker from "node:worker_threads";
+import * as NodeWorkerThreads from "node:worker_threads";
+
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 
 import { randomBytes } from "../nodeCrypto.ts";
 import { LIVE_DATABASE_SUFFIXES } from "./liveDatabaseGuard.ts";
@@ -55,10 +57,10 @@ export function openLiveDatabaseReadOnly(dbPath: string): NodeSqlite.DatabaseSyn
 }
 
 // macOS and Windows volumes are case-insensitive by default, and APFS ignores Unicode normalization.
-const nameKey = (path: string): string =>
-  process.platform === "darwin" || process.platform === "win32"
-    ? path.normalize("NFC").toLowerCase()
-    : path;
+const nameKey = (path: string): string => {
+  const platform = HostProcessPlatform.defaultValue();
+  return platform === "darwin" || platform === "win32" ? path.normalize("NFC").toLowerCase() : path;
+};
 
 const statOf = (path: string): NodeFS.BigIntStats | undefined => {
   try {
@@ -82,7 +84,7 @@ const realPathOf = (path: string): string => {
  * the low bits that tell them apart. An ID of 0 means the volume has none, so
  * the real paths are compared instead.
  */
-const sameFile = (left: string, right: string): boolean => {
+export const sameFile = (left: string, right: string): boolean => {
   const resolvedLeft = NodePath.resolve(left);
   const resolvedRight = NodePath.resolve(right);
   if (nameKey(resolvedLeft) === nameKey(resolvedRight)) return true;
@@ -201,11 +203,13 @@ export const processIsRunning = (pid: number): boolean => {
  * of a process that is no longer running, and this process's own. Call it
  * only while this process runs no copy into `target`. A partial of another
  * running process (a `db snapshot` into the same file) is left alone, as is a
- * name that carries no process id.
+ * name that carries no process id, and any file `keep` returns true for (a
+ * command that reads a file of that name keeps it).
  */
 export function removeStalePartials(
   target: string,
   isRunning: (pid: number) => boolean = processIsRunning,
+  keep: (path: string) => boolean = () => false,
 ): ReadonlyArray<string> {
   const resolved = NodePath.resolve(target);
   const dir = NodePath.dirname(resolved);
@@ -222,6 +226,7 @@ export function removeStalePartials(
     const pid = Number(/^(\d+)(?:-|$)/.exec(name.slice(prefix.length))?.[1] ?? Number.NaN);
     if (!Number.isSafeInteger(pid) || pid <= 0) continue;
     if (pid !== process.pid && isRunning(pid)) continue;
+    if (keep(NodePath.join(dir, name))) continue;
     NodeFS.rmSync(NodePath.join(dir, name), { force: true });
     removed.push(name);
   }
@@ -258,7 +263,7 @@ export function checkDatabaseCopy(
 ): Promise<{ readonly quickCheck: string; readonly pages: number }> {
   return new Promise((resolve, reject) => {
     let answer: { readonly quickCheck: string; readonly pages: number } | undefined;
-    const worker = new NodeWorker.Worker(CHECK_COPY_WORKER, {
+    const worker = new NodeWorkerThreads.Worker(CHECK_COPY_WORKER, {
       eval: true,
       workerData: { path, makeSelfContained: options.makeSelfContained === true },
     });
@@ -273,7 +278,15 @@ export function checkDatabaseCopy(
   });
 }
 
-const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK", "ENOSYS"]);
+/** Error codes of `link(2)` on a volume or file system that has no hard links. */
+export const NO_HARD_LINKS = new Set([
+  "EPERM",
+  "ENOTSUP",
+  "EOPNOTSUPP",
+  "EXDEV",
+  "EMLINK",
+  "ENOSYS",
+]);
 
 const alreadyExists = (target: string) =>
   new Error(`${target} already exists; another copy was saved there first.`);
@@ -300,6 +313,7 @@ export function publishWithoutReplacing(
     if (code !== undefined && NO_HARD_LINKS.has(code)) {
       throw new Error(
         `The copy cannot be saved at ${target}: that volume has no hard links (${code}), which saving without replacing another copy needs. Choose a folder on a volume that has them.`,
+        { cause: error },
       );
     }
     throw error;
