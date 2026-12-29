@@ -226,6 +226,33 @@ export interface LimitAccount {
 export const creditsReadAt = (limits: ServerProviderUsageLimits): string =>
   limits.resetCreditsObservedAt ?? limits.checkedAt;
 
+/** When a reading was taken, oldest when its time is not readable. */
+export const readTime = (iso: string): number => {
+  const at = Date.parse(iso);
+  return Number.isFinite(at) ? at : -Infinity;
+};
+
+/** Whether a reading's reset balance counts, even when it reports no usage windows. */
+export const hasResetBalance = (limits: ServerProviderUsageLimits): boolean =>
+  limits.resetCredits !== undefined && !limits.unavailable;
+
+/** Where a hub account's next reset is redeemed; null when the hub names none. */
+export const hubRedeemTarget = (
+  environmentId: EnvironmentId,
+  source: UsageLimitSourceSnapshots[number],
+  account: UsageLimitSourceSnapshots[number]["accounts"][number],
+): LimitAccount["redeem"] =>
+  account.usageLimits.resetCredits?.nextCreditId
+    ? {
+        environmentId,
+        input: {
+          sourceId: source.id,
+          accountId: account.id,
+          creditId: account.usageLimits.resetCredits.nextCreditId,
+        },
+      }
+    : null;
+
 /**
  * Every account with usable windows across the connected environments, one
  * entry per distinct account. The freshest reads supply windows and credits;
@@ -241,7 +268,9 @@ export function collectLimitAccounts(
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
-  const merge = (key: string, next: LimitAccount) => {
+  /** Hub readings with a balance but no windows, merged once every account is known. */
+  const balances: Array<readonly [key: string, reading: LimitAccount]> = [];
+  const merge = (key: string, next: LimitAccount, balanceOnly = false) => {
     // Redeeming through a hub also clears the routing cooldown that hub holds
     // for the account. Redeeming natively against the same subscription resets
     // it upstream but leaves the hub refusing to route to the account until
@@ -251,7 +280,7 @@ export function collectLimitAccounts(
     if (
       next.redeem &&
       "sourceId" in next.redeem.input &&
-      (!previousHub || Date.parse(next.limits.checkedAt) > Date.parse(previousHub.limits.checkedAt))
+      (!previousHub || readTime(next.limits.checkedAt) > readTime(previousHub.limits.checkedAt))
     ) {
       hubRedeems.set(key, next);
     }
@@ -263,17 +292,18 @@ export function collectLimitAccounts(
         // so its balance gives way to any connected read, then the newest read wins.
         (previousCredit.offline && !next.offline) ||
         (previousCredit.offline === next.offline &&
-          Date.parse(creditsReadAt(next.limits)) >
-            Date.parse(creditsReadAt(previousCredit.limits))))
+          readTime(creditsReadAt(next.limits)) > readTime(creditsReadAt(previousCredit.limits))))
     ) {
       creditSources.set(key, next);
     }
     const previous = accounts.get(key);
     if (!previous) {
-      accounts.set(key, next);
+      // A balance alone has no usage to draw, so it is not an account of its own.
+      if (!balanceOnly) accounts.set(key, next);
       return;
     }
-    const fresher = Date.parse(next.limits.checkedAt) > Date.parse(previous.limits.checkedAt);
+    const fresher =
+      !balanceOnly && readTime(next.limits.checkedAt) > readTime(previous.limits.checkedAt);
     // Two instances on one machine sharing an account still name it once.
     const environments = [
       ...previous.environments,
@@ -295,7 +325,8 @@ export function collectLimitAccounts(
       login: previous.login ?? next.login,
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
-      offline: previous.offline && next.offline,
+      // Without windows a connected hub does not make an offline machine's usage current.
+      offline: previous.offline && (balanceOnly || next.offline),
       // A hub only names the account when no environment has it natively.
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
@@ -348,13 +379,15 @@ export function collectLimitAccounts(
         ? `${presentation.entry.target.label} · ${source.label}`
         : source.label;
       for (const account of source.accounts) {
-        if (limitsNotice(account.usageLimits) !== null) continue;
+        const balanceOnly = limitsNotice(account.usageLimits) !== null;
+        if (balanceOnly && !hasResetBalance(account.usageLimits)) continue;
         // Loopback URLs name a different hub on each machine. Shared hubs keep their identity.
         const sourceKey = /^cliproxy-(?:127\.0\.0\.1|localhost|1)(?:-\d+)?$/.test(source.id)
           ? `${environmentId}:${source.id}`
           : source.id;
         const key = `${sourceKey}:${account.id}`;
-        merge(accountKey(account.driver, account.email, account.usageLimits) ?? key, {
+        const pooledKey = accountKey(account.driver, account.email, account.usageLimits) ?? key;
+        const reading: LimitAccount = {
           key,
           driver: account.driver,
           displayName: account.email ? null : account.id.replace(/\.json$/i, ""),
@@ -364,21 +397,15 @@ export function collectLimitAccounts(
           environments: [],
           sourceLabel,
           offline: !isConnected(presentation),
-          redeem: account.usageLimits.resetCredits?.nextCreditId
-            ? {
-                environmentId,
-                input: {
-                  sourceId: source.id,
-                  accountId: account.id,
-                  creditId: account.usageLimits.resetCredits.nextCreditId,
-                },
-              }
-            : null,
+          redeem: hubRedeemTarget(environmentId, source, account),
           limits: account.usageLimits,
-        });
+        };
+        if (balanceOnly) balances.push([pooledKey, reading]);
+        else merge(pooledKey, reading);
       }
     }
   }
+  for (const [key, reading] of balances) merge(key, reading, true);
   const pooled = [...accounts.values()];
   const numbers = accountMaskNumbers(pooled.map((account) => account.email));
   return pooled.map((account) => {
@@ -1122,13 +1149,14 @@ export function collectProviderUsageLimits(
         ({ account }) =>
           key !== null &&
           accountKey(account.driver, account.email, account.usageLimits) === key &&
-          account.usageLimits.resetCredits &&
-          !limitsNotice(account.usageLimits),
+          hasResetBalance(account.usageLimits),
       )
-      .sort(
-        (a, b) =>
-          Date.parse(b.account.usageLimits.checkedAt) - Date.parse(a.account.usageLimits.checkedAt),
-      )[0];
+      .sort((a, b) => {
+        const left = readTime(a.account.usageLimits.checkedAt);
+        const right = readTime(b.account.usageLimits.checkedAt);
+        // Two unreadable times are equal; subtracting them would not say so.
+        return left === right ? 0 : right > left ? 1 : -1;
+      })[0];
     // Two independent decisions. Which balance to *display* follows whichever
     // snapshot is fresher. Which path to *redeem through* always prefers the
     // hub, because only the hub path clears the routing cooldown it holds for
@@ -1141,8 +1169,8 @@ export function collectProviderUsageLimits(
     const showHubCredits =
       hubCredits &&
       (!provider.usageLimits.resetCredits ||
-        Date.parse(hubCredits.account.usageLimits.checkedAt) >
-          Date.parse(provider.usageLimits.checkedAt));
+        readTime(hubCredits.account.usageLimits.checkedAt) >
+          readTime(provider.usageLimits.checkedAt));
     accounts.push({
       id: provider.instanceId,
       driver: provider.driver,
