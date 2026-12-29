@@ -217,4 +217,70 @@ describe("redactArgv", () => {
     assert.strictEqual(shown(String.raw`TOKEN=ab\ tail pnpm test`), `TOKEN=${REDACTED} pnpm test`);
     assert.strictEqual(shown(`TOKEN=ab"cd tail" pnpm test`), `TOKEN=${REDACTED} pnpm test`);
   });
+
+  // Forms a review found still readable after the first version of these rules.
+  it.each([
+    [["curl", "--header=Private-Token:plain"], `--header=Private-Token:${REDACTED}`],
+    [["curl", "-HX-Api-Key:plain"], `-HX-Api-Key:${REDACTED}`],
+    [["curl", "-HX-Api-Key: plain value"], `-HX-Api-Key: ${REDACTED}`],
+    [["-H", 'X-Api-Key: "plain" and a"b'], `X-Api-Key: ${REDACTED}`],
+    [["-d", '{"tokens":["plain","two"],"page":2}'], `{"tokens":${REDACTED},"page":2}`],
+    [
+      ["-c", 'curl -H "Private-Token:plain" https://x.dev'],
+      `curl -H "Private-Token:${REDACTED}" https://x.dev`,
+    ],
+    [
+      ["-c", 'curl -H "X-Api-Key: plain" -H "Accept: text/html" x'],
+      `curl -H "X-Api-Key: ${REDACTED}" -H "Accept: text/html" x`,
+    ],
+    [["-c", "tool --token $(echo plain (a) b) pnpm"], `tool --token ${REDACTED} pnpm`],
+    [["-c", String.raw`tool --token ab\ plain pnpm`], `tool --token ${REDACTED} pnpm`],
+    [["-c", 'tool --token ab"cd plain" pnpm'], `tool --token ${REDACTED} pnpm`],
+    [["-c", "TOKEN=$(echo $(echo plain) tail) pnpm"], `TOKEN=${REDACTED} pnpm`],
+    [["-c", "TOKEN=`echo plain tail` pnpm"], `TOKEN=${REDACTED} pnpm`],
+    [
+      ["-c", String.raw`bash -c "TOKEN=\"plain tail\" pnpm"`],
+      `bash -c "TOKEN=${REDACTED} pnpm"`,
+    ],
+    [
+      ["-c", String.raw`curl -d "{\"password\":\"a\\b plain\"}" x`],
+      String.raw`curl -d "{\"password\":` + `${REDACTED}}" x`,
+    ],
+  ])("hides the whole value in %j", (argv, shown) => {
+    assert.strictEqual(redactArgv(argv).at(-1), shown);
+    assert.deepStrictEqual(redactArgv(redactArgv(argv)), redactArgv(argv), "stable when read back");
+  });
+
+  it("leaves ordinary commands and labels readable", () => {
+    for (const argv of [
+      ["tool", "--no-auth-check", "pnpm", "test"],
+      ["tool", "--skip-auth-tests", "pnpm"],
+      ["tool", "--authProvider", "github"],
+      ["vitest", "run", "-t", "auth: rejects expired"],
+      ["--label", "author: Anton"],
+      ["--label", "keyboard: tests"],
+    ])
+      assert.deepStrictEqual(redactArgv(argv), argv);
+    assert.strictEqual(
+      redactCommandText("curl -H Authorization: Bearer plain https://x.dev && pnpm test"),
+      `curl -H Authorization: Bearer ${REDACTED} https://x.dev && pnpm test`,
+    );
+  });
+
+  it("reads hostile input in linear time", () => {
+    const began = performance.now();
+    for (const text of [
+      `--${"token-".repeat(20_000)}!`,
+      "a=$( ".repeat(20_000),
+      "token=$( ".repeat(20_000),
+      'token=a" '.repeat(20_000),
+      '"token":"'.repeat(20_000),
+      '-H "token: '.repeat(20_000),
+      "a".repeat(200_000),
+    ]) {
+      redactCommandText(text);
+      redactArgv([text, text]);
+    }
+    assert.isBelow(performance.now() - began, 2_000);
+  });
 });

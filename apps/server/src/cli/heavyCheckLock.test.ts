@@ -690,8 +690,9 @@ describe("heavy-check gate", () => {
   it("redacts a raw command in a lock record when it is read back", () => {
     const token = `ghp_${"z9Y8x7W6v5".repeat(4)}`;
     // An older build wrote the command as it was typed.
-    writeLock({ command: ["env", `GITHUB_TOKEN=${token}`, "gh", "--password", "hunter2"] });
+    writeLock({ command: ["env", `GITHUB_TOKEN=${token}`, "gh", "--password", "hunter2"], label: "API_KEY=hunter2" });
     const holder = readHolder(paths);
+    assert.strictEqual(holder?.label, "API_KEY=[redacted]");
     assert.deepStrictEqual(holder?.command, [
       "env",
       "GITHUB_TOKEN=[redacted]",

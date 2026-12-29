@@ -20,7 +20,7 @@ public enum VoiceEngineResolver {
     case .sessionLimit: "This GPT-Live session reached its time limit. Using built-in voice."
     case .unsupported: "GPT-Live is not available on this \(kind.noun) yet. Using built-in voice."
     case .lockedOff: VoiceLockedPhone.switchedOffNotice(on: kind)
-    case .needsUnlock: VoiceLockedPhone.renewNotice(on: kind)
+    case .needsUnlock: VoiceLockedPhone.unlockNotice(on: kind)
     case .lockedDisabled: VoiceLockedPhone.offNotice(on: kind)
     case .phoneSuspended: "Your iPhone paused live voice in the background. Using built-in voice."
     }
@@ -33,7 +33,7 @@ public enum VoiceEngineResolver {
     case .spendLimit: "You reached this month's GPT-Live limit."
     case .sessionLimit: "This GPT-Live session reached its time limit."
     case .lockedOff: VoiceLockedPhone.switchedOffNotice(on: kind)
-    case .needsUnlock: VoiceLockedPhone.renewNotice(on: kind)
+    case .needsUnlock: VoiceLockedPhone.unlockNotice(on: kind)
     case .unreachable: "Lost the connection to your computer."
     case .lockedDisabled: VoiceLockedPhone.offNotice(on: kind)
     case .notSetUp, .unsupported, .phoneUnreachable, .phoneIncompatible, .phoneSuspended: nil

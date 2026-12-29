@@ -152,14 +152,13 @@ public final class VoiceSettings {
     guard let source else { return apply(.unavailable, explicit: false) }
     let answer = await source.voiceAnswer()
     guard !Task.isCancelled else { return }
-    if !decides, case let .answered(status) = answer { return apply(status, explicit: false) }
-    take(answer)
+    take(answer, decides: decides)
   }
 
-  /// Takes one answer to a status read.
-  public func take(_ answer: VoiceStatusAnswer) {
+  /// Takes one answer to a status read; `decides` as in `refresh`.
+  public func take(_ answer: VoiceStatusAnswer, decides: Bool = true) {
     switch answer {
-    case let .answered(status): apply(status)
+    case let .answered(status): apply(status, explicit: decides)
     // A failed call is not a "no" from the owner: keep the switch.
     case .failed: apply(.unavailable, explicit: false)
     // Offline for a moment is not a "no": keep the owner's settings.

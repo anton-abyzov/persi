@@ -29,6 +29,9 @@ public final class VoiceTalk {
   /// The voice calls on Persi's machine, for GPT-Live turns through it
   /// (1690 D-08). Nil for sample data or with no Persi.
   @ObservationIgnored public var liveRoute: @MainActor (AppModel) -> (any VoiceRpc)? = VoiceTalk.machineRoute
+  /// Whether the machine `liveRoute` reaches is the voice machine itself, so
+  /// that its "no" may turn Talk while locked off (1795 AC-02).
+  @ObservationIgnored var liveRouteDecides: @MainActor (AppModel) -> Bool = VoiceTalk.voiceMachineAnswers
   /// The microphone and speaker for a GPT-Live turn; nil where there is none.
   @ObservationIgnored public var liveAudio: @MainActor () -> (any LiveMicrophone & LivePlayback)? = VoiceTalk.deviceAudio
   @ObservationIgnored private var liveTurn: LiveTurn?
@@ -178,7 +181,7 @@ public final class VoiceTalk {
         return .lockedBuiltIn(rpc, notice: Self.notice(problem))
       case let problem?:
         lockedEnded(model, problem)
-        return .stopped(notice: VoiceEngineResolver.endNotice(for: problem) ?? VoiceLockedPhone.renewNotice(on: .current))
+        return .stopped(notice: Self.endNotice(problem, locked: true) ?? VoiceLockedPhone.renewNotice(on: .current))
       }
     }
     // The person picked Built-in. Never chosen means GPT-Live when the
@@ -307,6 +310,7 @@ public final class VoiceTalk {
   /// it did not answer in time: its last known status stays.
   private func readStatus(_ rpc: any VoiceRpc, machine: String?) async -> Bool {
     let source = RpcVoiceStatusSource(rpc: rpc)
+    let decides = statusModel.map(liveRouteDecides) ?? true
     let answer = StatusAnswerBox()
     let read = Task { answer.value = await source.voiceAnswer() }
     let clock = ContinuousClock()
@@ -320,11 +324,11 @@ public final class VoiceTalk {
         await read.value
         // Only while voice still talks to the computer that answered.
         guard let self, let late = answer.value, let model = self.statusModel, Self.voiceEnvironment(model) == machine else { return }
-        settings.take(late)
+        settings.take(late, decides: decides && self.liveRouteDecides(model))
       }
       return false
     }
-    settings.take(value)
+    settings.take(value, decides: decides)
     if case .none = value { return false }
     statusReadAt = Date()
     statusReadMachine = machine
@@ -423,6 +427,12 @@ public final class VoiceTalk {
     return nil
   }
 
+  /// On a locked phone `needsUnlock` means the voice login is missing or was
+  /// refused: names the switch and how to renew it (1795 AC-05).
+  private static func endNotice(_ problem: LiveUnavailable, locked: Bool) -> String? {
+    locked && problem == .needsUnlock ? VoiceLockedPhone.renewNotice(on: .current) : VoiceEngineResolver.endNotice(for: problem)
+  }
+
   /// The Mac closes GPT-Live at a limit or when its owner turns locked-phone
   /// voice off, without speaking; the phone says why in the built-in voice.
   private func liveEnded(_ problem: LiveUnavailable?, model: AppModel, locked: Bool) {
@@ -434,7 +444,7 @@ public final class VoiceTalk {
     #if os(iOS)
     try? VoiceAudioPolicy.apply(.idle)
     #endif
-    guard let problem, let notice = VoiceEngineResolver.endNotice(for: problem) else {
+    guard let problem, let notice = Self.endNotice(problem, locked: locked) else {
       setPhase(.ready)
       return finish()
     }
