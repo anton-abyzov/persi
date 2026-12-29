@@ -11,7 +11,22 @@ it.each([
   "Run FFmpeg and Logic Pro",
   "Run Python 3.12",
   "Use WidgetMaker",
-  "Use widgetmaker",
+  // Replaced bare lowercase "Use widgetmaker" (2073 standalone rule encoded the
+  // false-positive bug where any lowercase clause-ending English word such as
+  // "scheduled run alone", "the run saw", "its run status", or "run headless"
+  // became an unknown program). Lowercase unfamiliar programs with explicit
+  // markers or flags remain refused:
+  "Required program: widgetmaker",
+  "Use the widgetmaker app",
+  "Open widgetmaker.app",
+  "Use the installed Python",
+  "Use the installed python",
+  "Required program: curl",
+  "Required program: python3",
+  "Required program: `WidgetMaker`",
+  "Open OBS",
+  "Use GIMP",
+  "Use VLC",
   "Use iMovie",
   "Use Docker",
   "Use Chrome",
@@ -19,6 +34,8 @@ it.each([
   "Inspect the WidgetMaker executable",
   "Use WidgetMaker to create a document",
   "Use Blender, FFmpeg, and WidgetMaker",
+  "Use Postiz API and WidgetMaker",
+  "Use Git, Postiz API, and WidgetMaker",
   "Please open WidgetMaker and export the clips",
   "Launch GraphMaster Pro",
   "This task requires Photoshop",
@@ -55,6 +72,9 @@ it.effect.each([
   "Requires Xcode version 16",
   "Requires macOS 15.2",
   "Use Node 22",
+  "Run python 3.12",
+  "Run curl 8.5",
+  "Use curl >= 8",
   "Use Blender 4",
   "Use WidgetMaker v3",
   "Use FFmpeg. Minimum version 7.",
@@ -109,6 +129,39 @@ it.each([
   "Explain how to use FFmpeg 7.0",
   "Use the project style and existing helpers",
   "Summarize the thread",
+  // Real December 28, 2026 diagnosis phrases (routines & thread launches):
+  "Run `curl -s -A 'facebookexternalhit/1.1' https://example.com` and confirm:",
+  "In /Users/anton/.specwithcode/m5/evidence/new-year/, run `python3 -I status.py`.",
+  "A later successful scheduled run alone cannot prove this one.",
+  "Spoken requests need Anton at the Mac, so they cannot run in the same idle window.",
+  "If it still arrives after January 15, 2027, recommend that the owner open Bing Webmaster Tools to read the example URLs.",
+  "Report how many such pages the run saw; fix it once",
+  "Read the owner thread with studio_thread_read: the latest messages and its run status.",
+  'On M5 run python3 -B "/Users/anton/.specwithcode/m4/scratch/2026-12-24-s1-s5-release/s1-preflight.py".',
+  "Read expected exact caption and use GET only on the scheduler.",
+  "For Instagram, only use the Postiz API for the status and returned release URL.",
+  "The run finished.",
+  "Run headless in CI.",
+  "Run headless",
+  // Additional prose, CLI, HTTP verb, person, and web-service regressions:
+  "Use POST for webhook creation and HEAD to check headers",
+  "Use PUT or PATCH only on draft records, never DELETE",
+  "Run git -C repo status",
+  "Run vitest --run",
+  "Run status.py --json",
+  "Needs Anton to unlock the phone",
+  "Requires Elena's approval before proceeding",
+  "Open Google Search Console to check indexing",
+  "Open Cloudflare Dashboard for error counts",
+  "Start Monday at 10:00 AM",
+  "Run Step 1 and verify outputs",
+  "Use JSON or YAML for configuration",
+  "Verify Persi #2134 in normal use",
+  "On January 2, 2027 (run date 20270102): fetch public receipt.",
+  "Run sleep 60 before retrying",
+  "Made with Claude in Persi, the free open source app I build.",
+  "Use transferId to check progress or resume interrupted transfers.",
+  "Always use clientRequestId f12-threads-2026-12-27-handoff in every run.",
 ])("leaves ordinary work unconstrained in %s", (message) => {
   expect(resolve(message)).toEqual({ needs: [], unknown: undefined });
 });
@@ -116,6 +169,10 @@ it.each([
 it.each([
   ["Run FFmpeg without audio", "ffmpeg"],
   ["Run FFmpeg 2 times", "ffmpeg"],
+  ["Run `ffmpeg -i input.mp4`", "ffmpeg"],
+  ["Use `Blender`", "blender"],
+  ["Use Git and Blender", "blender"],
+  ["Use FFmpeg and Anton will review", "ffmpeg"],
   ["Use Blender 3D to render the scene", "blender"],
   ["Run on macOS: 1. Build the app", "macos"],
   ["Never guess, render with Blender", "blender"],
@@ -136,7 +193,18 @@ it("combines typed and inferred constraints without relaxing explicit ones", () 
     needs: ["macos"],
     unknown: undefined,
   });
+  expect(
+    resolveNeeds(
+      ["macos"],
+      "Check status",
+      "Run `curl -s https://example.com` and use GET only. Spoken requests need Anton at the Mac.",
+    ),
+  ).toEqual({
+    needs: ["macos"],
+    unknown: undefined,
+  });
   expect(resolveNeeds(["macos"], "", "Use WidgetMaker").unknown).toBe("widgetmaker");
+  expect(resolveNeeds(["macos"], "", "Use Postiz API and WidgetMaker").unknown).toBe("widgetmaker");
   expect(resolveNeeds(["linux"], "Render", "Use Blender and FFmpeg").needs.sort()).toEqual([
     "blender",
     "ffmpeg",
