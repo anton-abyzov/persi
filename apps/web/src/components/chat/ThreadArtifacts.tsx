@@ -775,9 +775,7 @@ function ThreadSequenceViewer(props: {
   const index =
     exact >= 0 || !clicked
       ? exact
-      : sequence.findIndex(
-          (artifact) => artifactFileKey(artifact) === artifactFileKey(clicked),
-        );
+      : sequence.findIndex((artifact) => artifactFileKey(artifact) === artifactFileKey(clicked));
   if (sequence.length === 0) return null;
   return (
     <ArtifactViewer
