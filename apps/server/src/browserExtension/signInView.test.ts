@@ -1009,8 +1009,8 @@ describe("a sign-in tab the service lost sight of (1488 AC-02, AC-06)", () => {
     },
   );
 
-  // The origin every extension of the store shares, and the label two profiles may share.
-  const LEGACY = "\u0000Personal";
+  // How an install that sends no id is known: the extension and the label two profiles may share.
+  const LEGACY = "ext-Personal\u0000Personal";
 
   it.each([
     [
