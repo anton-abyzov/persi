@@ -516,17 +516,28 @@ export class ScreenShareRelay<Standing = unknown> {
   }
 
   private async tellTakeBack({ thumbprint, by }: ScreenShareTakeBack): Promise<AccessEnd> {
+    let asked: string | undefined;
     const end = await this.askHost((id) => {
+      asked = id;
+      // This question takes the place of an earlier one, and of a retry that waits.
+      this.stopRetry(thumbprint);
       this.told.set(thumbprint, id);
       return { t: "take_back", id, thumbprint, by };
     });
-    if (end === "no_answer") this.tellAgain(thumbprint);
+    if (end === "no_answer" && (asked === undefined || this.told.get(thumbprint) === asked))
+      this.tellAgain(thumbprint);
     return end;
+  }
+
+  private stopRetry(thumbprint: string): void {
+    this.retries.get(thumbprint)?.();
+    this.retries.delete(thumbprint);
   }
 
   /** Asks the attached host once more after a while, unless it confirmed by then. */
   private tellAgain(thumbprint: string): void {
     if (this.host === null || this.retries.has(thumbprint)) return;
+    if (!this.takeBacks.has(thumbprint)) return;
     const cancel = this.after(TAKE_BACK_RETRY_MS, () => {
       this.retries.delete(thumbprint);
       this.told.delete(thumbprint);
@@ -575,8 +586,7 @@ export class ScreenShareRelay<Standing = unknown> {
     this.told.delete(thumbprint);
     const saved = envelope.saved === true;
     if (saved) {
-      this.retries.get(thumbprint)?.();
-      this.retries.delete(thumbprint);
+      this.stopRetry(thumbprint);
       this.takeBacks.clear(thumbprint);
     } else this.tellAgain(thumbprint);
     this.accessWaits.get(id)?.({ saved });

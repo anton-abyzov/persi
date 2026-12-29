@@ -198,12 +198,11 @@ async function sleepOf(
   // logind's own idle action holds for the session and for the login screen.
   const system: Check = idle === undefined ? "unknown" : staysOn(idle) ? "pass" : "fail";
   const gnome = /(^|:)GNOME(:|$)/i.test(io.desktop ?? "");
-  // A desktop can only suspend here, or do what its setting says when that reads.
+  // Where suspend is impossible, a setting that says "suspend" does nothing. One that does not read
+  // may still say to power off.
   const asleep = (kind: string | undefined, otherwise: Check): Check =>
-    never && /^(suspend|nothing)?$/.test(kind?.trim().replace(/^'|'$/g, "") ?? "")
-      ? "pass"
-      : otherwise;
-  const session = all([system, asleep(type, gnome ? suspends(type, timeout) : "unknown")]);
+    never && kind?.trim().replace(/^'|'$/g, "") === "suspend" ? "pass" : otherwise;
+  const session = all([system, gnome ? asleep(type, suspends(type, timeout)) : "unknown"]);
   const gdm = /\/gdm3?\s*$/.test(manager ?? "");
   const given = greeter ? greeterPower(greeter) : {};
   // Without a value of its own the login screen follows a default that this user cannot read.
@@ -213,7 +212,7 @@ async function sleepOf(
       : given.type !== undefined && given.timeout !== undefined
         ? "fail"
         : "unknown";
-  const login = all([system, asleep(given.type, gdm ? explicit : "unknown")]);
+  const login = all([system, gdm ? asleep(given.type, explicit) : "unknown"]);
 
   const form = chassis?.trim() ?? "";
   const lidClosed = /^b true$/m.test(closed ?? "")

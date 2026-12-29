@@ -795,6 +795,22 @@ describe("ScreenShareRelay take-back (2101)", () => {
     expect(toldOf(host)).toHaveLength(4);
   });
 
+  it("a second take-back takes the place of the retry that waits", async () => {
+    const { relay, host, hostIn, time } = answering();
+    const first = relay.takeBack(ENTRY);
+    hostIn.text(takenBack(toldOf(host)[0]?.id, false));
+    await first;
+    time.advance(TAKE_BACK_RETRY_MS - 1);
+    const second = relay.takeBack(ENTRY);
+    time.advance(1);
+    // The old timer neither asked again nor dropped the question that is open.
+    expect(toldOf(host)).toHaveLength(2);
+    hostIn.text(takenBack(toldOf(host)[1]?.id, true));
+    expect(await second).toEqual({ state: "taken_back" });
+    time.advance(TAKE_BACK_RETRY_MS);
+    expect(toldOf(host)).toHaveLength(2);
+  });
+
   it("lets nobody in while the list does not read, until sharing is turned off and on there", () => {
     const { file, open } = storedList();
     file.text = "damaged";

@@ -176,6 +176,12 @@ describe("away readiness of a Linux computer", () => {
       expect([never.sleep, never.linux?.loginSleep]).toEqual([answer, answer]);
     }
     expect((await read({}, { desktop: "KDE" })).sleep).toBe("unknown");
+    // Another desktop or login screen may power off when idle, so no suspend is no pass.
+    const others = await read(
+      { CanSuspend: 's "na"', ...files({ "/etc/X11/default-display-manager": "/usr/bin/sddm" }) },
+      { desktop: "KDE" },
+    );
+    expect([others.sleep, others.linux?.loginSleep]).toEqual(["unknown", "unknown"]);
   });
 
   it("warns about battery power and a lid", async () => {

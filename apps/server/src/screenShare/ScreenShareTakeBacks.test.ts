@@ -127,6 +127,10 @@ describe("the list of take-backs (2101)", () => {
     expect(file.text).toBe("damaged");
     expect(open().healthy).toBe(false);
 
+    file.broken = true;
+    list.startAfresh();
+    expect(list.healthy).toBe(false);
+    file.broken = false;
     list.startAfresh();
     expect(list.healthy).toBe(true);
     expect(open().list()).toEqual([entry("a")]);

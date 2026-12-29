@@ -69,7 +69,8 @@ export class ScreenShareTakeBacks {
   startAfresh(): void {
     if (this.readable) return;
     this.readable = true;
-    this.save();
+    // Not saved: the damaged file is still there, and says so again until this works.
+    if (!this.save()) this.readable = false;
   }
 
   private load(): boolean {
