@@ -70,8 +70,8 @@ public nonisolated enum FixtureArtifacts {
       pie title Checks by platform
         "iOS" : 40
         "macOS" : 25
-        "Linux" : 15
-        "Windows" : 12
+        "iPadOS" : 15
+        "watchOS" : 12
         "Web" : 8
       ```
       """, streaming: false),

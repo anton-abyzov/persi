@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class VoiceSettingsTests: SWCUITestCase {
   func testVoiceSettingsShowEngineConsentSpendAndLockedSwitch() {
-    launch(route: "settings")
+    launch(fixture: "providers", route: "settings")
     let engine = app.descendants(matching: .any).matching(identifier: "settings.voice.engine").firstMatch
     for _ in 0..<8 where !(engine.exists && engine.isHittable) { app.swipeUp() }
     waitFor(engine, "No voice engine row")
@@ -23,5 +23,23 @@ final class VoiceSettingsTests: SWCUITestCase {
     alert.buttons["OK"].tap()
     XCTAssertEqual(toggle.value as? String, "Off", "The locked-phone switch turns on before the computer can mint its key")
     attachScreenshot("Voice settings")
+  }
+
+  /// Sample mode and the store screenshots use the default fixture: Settings names no voice or dictation service.
+  func testSampleSettingsNameNoService() {
+    launch(route: "settings")
+    let toggle = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ OR label == %@", "settings.voice.locked", "Talk while locked")).firstMatch
+    let services = ["OpenAI", "GPT", "ElevenLabs", "Wispr"]
+    func check() {
+      for name in services { XCTAssertFalse(element(containing: name).exists, "Sample settings name \(name)") }
+    }
+    waitFor(button("Light appearance"))
+    check()
+    for _ in 0..<12 where !(toggle.exists && toggle.isHittable) {
+      app.swipeUp()
+      check()
+    }
+    waitFor(toggle, "No locked-phone switch")
+    attachScreenshot("Sample voice settings")
   }
 }

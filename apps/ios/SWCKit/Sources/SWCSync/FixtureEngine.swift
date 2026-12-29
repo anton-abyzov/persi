@@ -78,12 +78,12 @@ public enum FixtureScenario: String, Sendable, CaseIterable {
   /// checks of how the phone shows what agents hand over.
   case artifacts
   /// Like `default`, with real provider names, logos and a long model list,
-  /// for checks of the model picker. Never used for sample mode or store shots.
+  /// for checks of the model picker and Settings. Never used for sample mode or store shots.
   case providers
 
   var isFleet: Bool { self == .fleet || self == .m4Blip || self == .minisBlip }
   /// Whether threads run on real providers instead of the neutral sample agents.
-  var usesProviders: Bool { self == .providers || self == .streaming }
+  public var usesProviders: Bool { self == .providers || self == .streaming }
   var isOnePercy: Bool { self == .onePercy || self == .onePercyAway }
 }
 

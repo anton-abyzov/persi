@@ -68,7 +68,9 @@ extension FixtureSample {
     return [
       thread("i-inventory", "In-progress tasks inventory", claude, updated: 28, resolved: false),
       thread("i-workouts", "Plan this week of workouts", claude, updated: 3 * 60),
+      // listing-lint: off
       thread("i-readme", "Initialize Git and add a README.", codex, updated: 26 * 60),
+      // listing-lint: on
       thread("i-login", "/sw-do fix the login page", claude, updated: 2 * day),
       thread("i-prices", "Compare the three pricing tables", codex, updated: 4 * day),
       thread("i-older", "<environment_context>", codex, updated: 9 * day),

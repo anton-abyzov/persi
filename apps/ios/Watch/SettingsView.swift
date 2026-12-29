@@ -94,7 +94,7 @@ struct SettingsView: View {
   }
 }
 
-/// Persi's live voice (1705 AC-05): ElevenLabs voices first, then GPT-Live's.
+/// Persi's live voice (1705 AC-05), in the provider order of `WatchVoice.providers(in:)`.
 struct VoicePickerView: View {
   let store: WatchStore
 
@@ -106,7 +106,7 @@ struct VoicePickerView: View {
           .font(.footnote)
           .foregroundStyle(WatchTheme.muted)
       }
-      ForEach(["ElevenLabs", "GPT-Live"], id: \.self) { provider in
+      ForEach(WatchVoice.providers(in: voices), id: \.self) { provider in
         let group = voices.filter { $0.provider == provider }
         if !group.isEmpty {
           Section(provider) {

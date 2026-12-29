@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
  * Checks that the App Store listing, the App Review notes and the sample data
- * the app ships name no other company's product. It needs no installed
+ * the app ships name no other company's product. The sample data is every
+ * Fixture*.swift of SWCSync and the Watch app's FixtureLink.swift; --fixture <file>, which
+ * may repeat, checks other files instead. It needs no installed
  * packages, so CI also runs it on pull requests that change only docs.
  *
  *   node scripts/app-store-listing.mjs
@@ -18,7 +20,8 @@ import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
 const DOC = "apps/ios/docs/app-store.md";
-const FIXTURE = "apps/ios/SWCKit/Sources/SWCSync/FixtureEngine.swift";
+const FIXTURE_FOLDER = "apps/ios/SWCKit/Sources/SWCSync";
+const WATCH_FIXTURE = "apps/ios/Watch/FixtureLink.swift";
 
 export const LISTING_HEADINGS = [
   "App name",
@@ -31,25 +34,54 @@ export const LISTING_HEADINGS = [
 ];
 export const NOTES_HEADING = "App Review notes";
 
-/** Names that fail in any letter case. The last row is the model families of the sample data. */
+/** Names that fail in any letter case. */
 const FAIL = [
-  ...["Claude", "Anthropic", "Codex", "OpenAI", "ChatGPT", "GPT", "Gemini", "Copilot"],
-  ...["GitHub", "Google", "Google Play", "Microsoft", "Grok", "xAI", "Devin", "Windsurf"],
-  ...["Antigravity", "Mistral", "DeepSeek", "Qwen", "Kimi", "Ollama", "OpenCode", "Tailscale"],
-  ...["Android", "Opus", "Sonnet", "Haiku", "Fable", "Llama"],
-  ...["Muse", "Wonder Full", "Sol", "Luna", "Astra"],
+  ...["Claude", "Anthropic", "Codex", "Open AI", "ChatGPT", "GPT", "Gemini", "Copilot"],
+  ...["GitHub", "Google", "Google Play", "Play Store", "Microsoft", "Grok", "xAI", "Devin"],
+  ...["Windsurf", "Antigravity", "Mistral", "Deep Seek", "Qwen", "Kimi", "Ollama", "OpenCode"],
+  ...["Tailscale", "Android", "Eleven Labs", "Wispr", "Cursor AI", "Meta AI"],
+  ...["Opus", "Sonnet", "Haiku", "Fable", "Llama"],
 ];
-/** Ordinary words in lower case, so only the capitalised form fails. */
+/** Model families of the sample data. They are ordinary words too, so "muses" passes. */
+const FAIL_FAMILY = ["Muse", "Wonder Full", "Sol", "Luna", "Astra"];
+/**
+ * Spellings that no ordinary English word contains, so they fail inside a longer word too, in
+ * any letter case: "claudecode", "GPTPRO". "OpenAI" leaves out "openair" and "openaid".
+ */
+const FAIL_ANYWHERE = [
+  ...["Claude", "Codex", "ChatGPT", "GPT", "Copilot", "GitHub", "Google", "Google Play"],
+  ...["Microsoft", "Antigravity", "Deep Seek", "Qwen", "Ollama", "OpenCode", "Tailscale"],
+  ...["Eleven Labs", "Wispr", "Cursor AI", "Meta AI"],
+].map((term) => [term, term.replaceAll(" ", "")]);
+FAIL_ANYWHERE.push(["Open AI", "OpenAI(?![rd])"]);
+/** Ordinary words in lower case, so only "Cursor" and "CURSOR" fail. */
 const FAIL_CAPITALISED = ["Cursor", "Meta"];
-const WARN = ["git", "npm", "Linux", "React", "Windows", "Slack", "Notion", "YouTube"];
+const WARN = ["git", "npm", "Linux", "YouTube"];
+const WARN_CAPITALISED = ["React", "Windows", "Slack", "Notion"];
 /** App Review needs these to follow the notes. "Google Play" is a term of its own and still fails. */
 const NOTES_ALLOWED = new Set(["Tailscale", "Google", "GitHub"]);
 
-const pattern = (term, flags) => new RegExp(term.replaceAll(" ", "\\s+"), flags);
+/** Between two parts of a name: nothing, spaces, dashes or one mark. A comma splits keywords. */
+const GAP = String.raw`(?:[\s_\p{Pd}]*|[./:\u00b7])`;
+const anyCase = (term) => new RegExp(term.replaceAll(" ", GAP), "giu");
+const capitalised = (term) => new RegExp(`${term}|${term.toUpperCase()}`, "gu");
+/** How a finding spells the names that are written as one word. */
+const SPELLED = {
+  "Open AI": "OpenAI",
+  "Deep Seek": "DeepSeek",
+  "Eleven Labs": "ElevenLabs",
+};
+const terms = (names, level, options, toRegex) =>
+  names.map((name) => ({ term: SPELLED[name] ?? name, level, ...options, regex: toRegex(name) }));
 const TERMS = [
-  ...FAIL.map((term) => ({ term, level: "fail", glued: true, regex: pattern(term, "gi") })),
-  ...FAIL_CAPITALISED.map((term) => ({ term, level: "fail", regex: pattern(term, "g") })),
-  ...WARN.map((term) => ({ term, level: "warn", regex: pattern(term, "gi") })),
+  ...terms(FAIL, "fail", { glued: true, plural: true }, anyCase),
+  ...terms(FAIL_FAMILY, "fail", { glued: true }, anyCase),
+  ...FAIL_ANYWHERE.flatMap(([name, spelling]) =>
+    terms([name], "fail", { anywhere: true }, () => new RegExp(spelling, "gi")),
+  ),
+  ...terms(FAIL_CAPITALISED, "fail", { glued: true, plural: true }, capitalised),
+  ...terms(WARN, "warn", {}, anyCase),
+  ...terms(WARN_CAPITALISED, "warn", {}, capitalised),
 ];
 
 // Only Latin letters join a word: a name directly beside Japanese or Cyrillic text still counts.
@@ -57,28 +89,53 @@ const WORD = /[\p{Script=Latin}\p{N}]/u;
 const LOWER = /\p{Ll}/u;
 const UPPER = /\p{Lu}/u;
 
-/**
- * Whether text[start, end) stands as a word. `glued` names also count inside identifiers
- * (claudeAgent, myClaude) and before a version number (GPT5).
- */
-function isWord(text, start, end, glued) {
+/** Folds full-width letters and drops trademark signs and characters that do not show. */
+const normalise = (text) =>
+  text
+    .replace(/[\u2122\u00ae\u00a9\u2120]/g, "")
+    .normalize("NFKC")
+    .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");
+
+/** Whether a name may start at `start`; `glued` also takes myClaude, APIClaude and v4GPT. */
+function opensWord(text, start, glued) {
   const before = text[start - 1] ?? "";
+  if (!WORD.test(before)) return true;
+  if (!glued) return false;
+  if (/\d/.test(before)) return true;
+  if (!UPPER.test(text[start])) return false;
+  return LOWER.test(before) || LOWER.test(text[start + 1] ?? "");
+}
+
+/** Whether a name may end at `end`; `glued` also takes claudeAgent, OpenAIKey and GPT5. */
+function closesWord(text, start, end, glued) {
   const after = text[end] ?? "";
-  const opens = !WORD.test(before) || (glued && LOWER.test(before) && UPPER.test(text[start]));
-  const closes =
-    !WORD.test(after) ||
-    (glued && (/\d/.test(after) || (LOWER.test(text[end - 1]) && UPPER.test(after))));
-  return opens && closes;
+  if (!WORD.test(after)) return true;
+  if (!glued) return false;
+  if (/\d/.test(after)) return true;
+  // In an all-caps word the next capital says nothing (METADATA), unless a new word starts there.
+  return (
+    UPPER.test(after) && (LOWER.test(text.slice(start, end)) || LOWER.test(text[end + 1] ?? ""))
+  );
+}
+
+/** Whether text[start, end) stands as a word, or with `plural` as a word and its plural s. */
+function isWord(text, start, end, { glued, plural }) {
+  if (!opensWord(text, start, glued)) return false;
+  if (closesWord(text, start, end, glued)) return true;
+  return plural === true && /s/i.test(text[end] ?? "") && closesWord(text, start, end + 1, glued);
 }
 
 /** The terms in one text, in order: `[{ term, level, excerpt }]`. */
-export function findTerms(text, { notes = false } = {}) {
+export function findTerms(raw, { notes = false } = {}) {
+  const text = normalise(raw);
   const hits = [];
-  for (const { term, level, glued, regex } of TERMS) {
+  for (const { term, level, anywhere, regex, ...shape } of TERMS) {
     for (const match of text.matchAll(regex)) {
       const start = match.index;
       const end = start + match[0].length;
-      if (isWord(text, start, end, glued)) hits.push({ term, level, start, end });
+      if (!anywhere && !isWord(text, start, end, shape)) continue;
+      if (hits.some((hit) => hit.term === term && hit.start === start && hit.end === end)) continue;
+      hits.push({ term, level, start, end });
     }
   }
   return (
@@ -131,7 +188,11 @@ export function textFences(markdown) {
     if (open) {
       fence = { heading, mark: open[1], language: open[2], lines: [], closed: false };
       fences.push(fence);
-    } else heading = /^## (.+)$/.exec(line)?.[1] ?? heading;
+      continue;
+    }
+    // A level-1 heading ends the section, so nothing under it counts as the field above.
+    const title = /^ {0,3}(#{1,2})(?:[ \t]+(.*))?$/.exec(line);
+    if (title) heading = (title[1] === "##" && title[2]?.trim()) || null;
   }
   return fences
     .filter((entry) => entry.heading !== null && entry.language === "text")
@@ -148,11 +209,16 @@ export function lintDoc(markdown, source) {
   return [...LISTING_HEADINGS, NOTES_HEADING].flatMap((heading) => {
     const own = fences.filter((fence) => headingKey(fence.heading) === headingKey(heading));
     if (own.length === 0) return [problem(source, heading, "has no ```text fence")];
-    return own.flatMap(({ text, closed }) => {
+    const extra =
+      own.length > 1
+        ? [problem(source, heading, `has ${own.length} \`\`\`text fences, not one`)]
+        : [];
+    const found = own.flatMap(({ text, closed }) => {
       if (!closed) return [problem(source, heading, "its ```text fence is never closed")];
       if (text.trim() === "") return [problem(source, heading, "its ```text fence is empty")];
       return lint(source, heading, text, { notes: heading === NOTES_HEADING });
     });
+    return [...extra, ...found];
   });
 }
 
@@ -176,24 +242,32 @@ function readText(file) {
   }
 }
 
-function localeFiles(directory) {
+/** The files of one folder whose name matches, sorted. None at all is an input error. */
+function filesIn(directory, name, what) {
   let names;
   try {
     names = NodeFS.readdirSync(directory);
   } catch (error) {
     throw new InputError(`cannot read ${directory} (${error.code})`);
   }
-  const files = names.filter((name) => name.endsWith(".json") && !name.startsWith(".")).toSorted();
-  if (files.length === 0) throw new InputError(`${directory} has no locale files`);
-  return files.map((name) => NodePath.join(directory, name));
+  const files = names.filter((file) => name.test(file)).toSorted();
+  if (files.length === 0) throw new InputError(`${directory} has no ${what}`);
+  return files.map((file) => NodePath.join(directory, file));
 }
+const localeFiles = (directory) => filesIn(directory, /^[^.].*\.json$/, "locale files");
+
+/** Everything the app can show as sample data, on the phone and on the watch. */
+const defaultFixtures = (root) => [
+  ...filesIn(NodePath.join(root, FIXTURE_FOLDER), /^Fixture.*\.swift$/, "Fixture*.swift files"),
+  NodePath.join(root, WATCH_FIXTURE),
+];
 
 /** Findings for an `asc metadata pull` directory: every locale of every version in it. */
 export function lintMetadata(directory) {
   const versions = NodePath.join(directory, "version");
   const folders = NodeFS.existsSync(versions)
     ? NodeFS.readdirSync(versions, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
         .map((entry) => NodePath.join(versions, entry.name))
         .toSorted()
     : [];
@@ -211,8 +285,10 @@ export function lintMetadata(directory) {
       throw new InputError(`${file} is not valid JSON`);
     }
     const source = NodePath.relative(directory, file);
+    if (values === null || typeof values !== "object" || Array.isArray(values))
+      return [problem(source, "file", "is not a JSON object")];
     return FIELDS[kind].flatMap((field) => {
-      const value = values?.[field] ?? "";
+      const value = values[field] ?? "";
       return typeof value === "string"
         ? lint(source, field, value)
         : [problem(source, field, "is not text")];
@@ -266,7 +342,7 @@ export function scanSwift(source) {
         continue;
       }
       advance(escape.length);
-      const unicode = /^u\{([0-9a-fA-F]{1,6})\}/.exec(source.slice(at, at + 10));
+      const unicode = /^u\{([0-9a-fA-F]{1,8})\}/.exec(source.slice(at, at + 11));
       const lineEnd = /^[ \t]*\r?\n/.exec(source.slice(at, at + 80));
       if (source[at] === "(") {
         advance(1);
@@ -293,7 +369,8 @@ export function scanSwift(source) {
       if (source.startsWith("//", at)) {
         const end = source.indexOf("\n", at);
         const text = source.slice(at, end === -1 ? source.length : end);
-        comments.push({ line, text });
+        const before = source.slice(source.lastIndexOf("\n", at - 1) + 1, at);
+        comments.push({ line, text, alone: at === 0 || before.trim() === "" });
         advance(text.length);
         continue;
       }
@@ -332,15 +409,15 @@ export function scanSwift(source) {
 
 /**
  * Findings for the sample data: every string literal counts as visible, except those between a
- * "// listing-lint: off" and a "// listing-lint: on" line.
+ * "// listing-lint: off" and a "// listing-lint: on" marker, each alone on its line.
  */
 export function lintFixture(swift, source) {
   const { literals, comments, problems } = scanSwift(swift);
   const findings = problems.map(({ line, message }) => problem(source, `line ${line}`, message));
   const skipped = [];
   let off = null;
-  for (const { line, text } of comments) {
-    const marker = /\/\/ listing-lint: (off|on)\b/.exec(text)?.[1];
+  for (const { line, text, alone } of comments) {
+    const marker = alone ? /^\/\/[ \t]*listing-lint:[ \t]*(off|on)\s*$/.exec(text)?.[1] : null;
     if (marker === "off") {
       if (off === null) off = line;
       else findings.push(problem(source, `line ${line}`, "listing-lint is already off"));
@@ -380,7 +457,7 @@ function check(argv, root) {
     options: {
       doc: { type: "string" },
       metadata: { type: "string" },
-      fixture: { type: "string" },
+      fixture: { type: "string", multiple: true },
       notes: { type: "string" },
       "print-fence": { type: "string" },
       strict: { type: "boolean" },
@@ -389,7 +466,6 @@ function check(argv, root) {
     },
   });
   const doc = values.doc ?? NodePath.join(root, DOC);
-  const fixture = values.fixture ?? NodePath.join(root, FIXTURE);
   const label = (file) => {
     const relative = NodePath.relative(root, NodePath.resolve(file));
     return relative.startsWith("..") ? file : relative;
@@ -397,11 +473,14 @@ function check(argv, root) {
 
   const wanted = values["print-fence"];
   if (wanted !== undefined) {
-    const fence = textFences(readText(doc)).find(
-      ({ heading, closed }) => closed && headingKey(heading) === headingKey(wanted),
+    const own = textFences(readText(doc)).filter(
+      ({ heading }) => headingKey(heading) === headingKey(wanted),
     );
-    if (!fence) throw new InputError(`${label(doc)} has no \`\`\`text fence under "## ${wanted}"`);
-    return { code: 0, out: [fence.text], err: [] };
+    if (own.length !== 1 || !own[0].closed)
+      throw new InputError(
+        `${label(doc)} needs exactly one closed \`\`\`text fence under "## ${wanted}", found ${own.length}`,
+      );
+    return { code: 0, out: [own[0].text], err: [] };
   }
 
   const checked = [];
@@ -411,7 +490,9 @@ function check(argv, root) {
     findings.push(...found);
   };
   if (!values["no-doc"]) add(label(doc), lintDoc(readText(doc), label(doc)));
-  if (!values["no-fixture"]) add(label(fixture), lintFixture(readText(fixture), label(fixture)));
+  if (!values["no-fixture"])
+    for (const file of values.fixture ?? defaultFixtures(root))
+      add(label(file), lintFixture(readText(file), label(file)));
   if (values.metadata !== undefined) add(label(values.metadata), lintMetadata(values.metadata));
   if (values.notes !== undefined)
     add(label(values.notes), lintNotes(readText(values.notes), label(values.notes)));
@@ -428,7 +509,8 @@ function check(argv, root) {
     return { code: 1, out: [], err };
   }
   const count = warnings.length === 1 ? "1 warning" : `${warnings.length} warnings`;
-  return { code: 0, out: [`${checked.join(", ")}: no forbidden names, ${count}`], err };
+  const names = checked.length > 3 ? `${checked.length} files` : checked.join(", ");
+  return { code: 0, out: [`${names}: no forbidden names, ${count}`], err };
 }
 
 if (

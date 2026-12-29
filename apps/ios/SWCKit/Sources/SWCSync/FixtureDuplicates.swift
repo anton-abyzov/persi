@@ -13,8 +13,8 @@ enum FixtureDuplicates {
   ]
 
   static func output(now: Date) -> ShellSummaries.Output {
-    let easychamp = "github.com/anton-abyzov/sw-easychamp"
-    let specweave = "github.com/anton-abyzov/specweave"
+    let easychamp = "code.example.com/sample/sw-easychamp"
+    let specweave = "code.example.com/sample/specweave"
     let specweaveLogical = "logical:specweave"
     func shell(_ projects: [ProjectShell], _ threads: [ThreadShell]) -> ShellSnapshot {
       ShellSnapshot(threads: threads, projects: projects)

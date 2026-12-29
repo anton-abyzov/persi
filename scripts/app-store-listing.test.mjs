@@ -133,6 +133,72 @@ it("matches whole words only", () => {
   NodeAssert.deepEqual(terms("google\nplay"), ["Google Play"]);
 });
 
+it("finds every way to write a name", () => {
+  const cases = {
+    GPT: "GPTs|GPTPro|GPTPRO|gptpro|v4GPT|GPT-5|G\u200bPT",
+    ChatGPT: "ChatGPTPlus|CHATGPTPLUS|ChatGPT\u2122",
+    Copilot: "Copilots",
+    OpenAI:
+      "OpenAIs|OpenAIKey|OpenAIKEY|openaikey|v4OpenAI|Open-AI|open ai|Open\u2011AI|Open\nAI|open/ai",
+    Claude:
+      "Claudes|claudecode|MyClaude|APIClaude|Clau\u00adde|Clau\u200bde|\uff23\uff4c\uff41\uff55\uff44\uff45",
+    Gemini: "Geminis|GEMINIS|GeminiPro",
+    xAI: "xAIAgent|xai|XAI",
+    Cursor: "CURSOR|Cursor|CursorPro|Cursor2|Cursors|CURSOR\u2122",
+    Meta: "META|Meta|MetaGlasses",
+    "Cursor AI": "CursorAI|cursor ai|cursorai",
+    "Meta AI": "MetaAI|META AI|meta-ai",
+    "Google Play": "Google-Play|googleplay|coding,googleplay,ai|GooglePlay|google_play|Google Play",
+    "Play Store": "Play Store|play-store|PlayStore|playstore",
+    DeepSeek: "Deep-Seek|Deep Seek|deepseek",
+    ElevenLabs: "ElevenLabs|elevenlabs:sarah|Eleven Labs|eleven-labs",
+    Wispr: "Wispr Flow|WisprFlow",
+    "Wonder Full": "Wonder Full|wonder-full",
+    Opus: "Opus5|2Opus|OpusModel",
+    Astra: "Astra|ASTRA|astra-2",
+  };
+  for (const [term, texts] of Object.entries(cases))
+    for (const text of texts.split("|")) NodeAssert.deepEqual([text, ...terms(text)], [text, term]);
+});
+
+it("does not let the notes name Google Play in any spelling", () => {
+  for (const name of [
+    "Google Play",
+    "Google-Play",
+    "GooglePlay",
+    "googleplaystore",
+    "Google\u00a0Play",
+  ])
+    NodeAssert.deepEqual(brief(lintNotes(`Get it on ${name}.`, "notes")), [
+      [NOTES_HEADING, "Google Play"],
+    ]);
+  NodeAssert.deepEqual(brief(lintNotes("Get it on the Play Store.", "notes")), [
+    [NOTES_HEADING, "Play Store"],
+  ]);
+  NodeAssert.deepEqual(lintNotes("Sign in with Google. Play the recording.", "notes"), []);
+});
+
+it("leaves ordinary words alone", () => {
+  const passing = [
+    ...["the cursor, meta description", "metadata METADATA", "factory", "solution resolve solid"],
+    ...["lunar castrate astral", "digit legitimate gitter", "wonderful", "philanthropic"],
+    ...["octopus", "muses sols lunas astras", "keyword,cursor,ai"],
+    ...["open air, openair", "a cursor aid", "display store", "reopen AI chats"],
+    ...["resize multiple windows", "react to approvals", "a slack hour", "the notion of time"],
+  ];
+  for (const text of passing) NodeAssert.deepEqual([text, ...terms(text)], [text]);
+});
+
+it("warns about ordinary words only when they are capitalised", () => {
+  const found = findTerms("Windows, REACT, Slack, Notion, Git, npm, linux and youtube");
+  NodeAssert.deepEqual(
+    found.map(({ term, level }) => `${level} ${term}`),
+    ["Windows", "React", "Slack", "Notion", "git", "npm", "Linux", "YouTube"].map(
+      (term) => `warn ${term}`,
+    ),
+  );
+});
+
 it("finds names in versions, identifiers and text with no spaces", () => {
   NodeAssert.deepEqual(terms("GPT-5.5 gpt-6-mini GPT5"), ["GPT", "GPT", "GPT"]);
   NodeAssert.deepEqual(terms("claudeAgent acpRegistry_copilot"), ["Claude", "Copilot"]);
@@ -179,6 +245,28 @@ let c = "Grok"
   ]);
 });
 
+it("takes a marker only when it is alone on its line", () => {
+  for (const line of [
+    "// Use // listing-lint: off to exempt a block",
+    "// listing-lint: off for this block",
+    'let a = "x" // listing-lint: off',
+    "/* // listing-lint: off */",
+  ])
+    NodeAssert.deepEqual(brief(lintFixture(`${line}\nlet b = "Claude"\n`, "swift")), [
+      ["line 2", "Claude"],
+    ]);
+  const indented = '  // listing-lint: off  \r\n  let b = "Claude"\r\n  // listing-lint: on\r\n';
+  NodeAssert.deepEqual(lintFixture(indented, "swift"), []);
+});
+
+it("reads Swift escapes of up to eight digits", () => {
+  const swift = String.raw`let a = "\u{43}laude \u{00000043}odex"`;
+  NodeAssert.deepEqual(brief(lintFixture(swift, "swift")), [
+    ["line 1", "Claude"],
+    ["line 1", "Codex"],
+  ]);
+});
+
 it("reports markers that do not pair up, and checks what follows them", () => {
   NodeAssert.deepEqual(brief(lintFixture('// listing-lint: off\nlet a = "Claude"\n', "swift")), [
     ["line 1", "listing-lint: off is never turned on again"],
@@ -206,6 +294,65 @@ it("reports a field with no fence, an open fence or an empty one", () => {
   NodeAssert.deepEqual(brief(lintDoc(open, "doc")), [
     [NOTES_HEADING, "its ```text fence is never closed"],
   ]);
+});
+
+it("ends a section at a level-1 heading", () => {
+  const notes = doc({ [NOTES_HEADING]: "Sign in with Google." });
+  const fence = "\n```text\nSign in with Google.\n```\n";
+  NodeAssert.deepEqual(lintDoc(`${notes}\n# Another part\n${fence}`, "doc"), []);
+  const moved = doc().replace(`## ${NOTES_HEADING}`, `## ${NOTES_HEADING}\n\n# Another part`);
+  NodeAssert.deepEqual(brief(lintDoc(moved, "doc")), [[NOTES_HEADING, "has no ```text fence"]]);
+});
+
+it("refuses two fences for one field, in the check and in --print-fence", () => {
+  inTempDir((directory) => {
+    const text = `${doc()}\n## Keywords\n\n\`\`\`text\nClaude\n\`\`\`\n`;
+    NodeAssert.deepEqual(brief(lintDoc(text, "doc")), [
+      ["Keywords", "has 2 ```text fences, not one"],
+      ["Keywords", "Claude"],
+    ]);
+    const file = write(directory, "doc.md", text);
+    const print = (heading) => run(["--doc", file, "--print-fence", heading], directory).code;
+    NodeAssert.deepEqual([print("Keywords"), print("Subtitle")], [2, 0]);
+  });
+});
+
+it("checks every sample data file by default, and only the named ones with --fixture", () => {
+  inTempDir((directory) => {
+    const folder = "apps/ios/SWCKit/Sources/SWCSync";
+    const lintAll = (...flags) => run(["--no-doc", ...flags], directory);
+    const clean = write(directory, `${folder}/Other.swift`, 'let a = "Claude"\n');
+    const watch = write(directory, "apps/ios/Watch/FixtureLink.swift", 'let a = "ElevenLabs"\n');
+    NodeAssert.equal(lintAll().code, 2);
+    write(directory, `${folder}/FixtureB.swift`, 'let a = "Grok"\n');
+    write(directory, `${folder}/FixtureA.swift`, 'let a = "Kimi"\n');
+    const { code, err } = lintAll();
+    NodeAssert.equal(code, 1);
+    NodeAssert.deepEqual(
+      err.slice(1).map((line) => /([^/]+) \[line 1\]: "(\w+)"/.exec(line).slice(1)),
+      [
+        ["FixtureA.swift", "Kimi"],
+        ["FixtureB.swift", "Grok"],
+        ["FixtureLink.swift", "ElevenLabs"],
+      ],
+    );
+    NodeAssert.equal(lintAll("--fixture", clean, "--fixture", watch).err.length, 3);
+    NodeFS.rmSync(watch);
+    NodeAssert.equal(lintAll().code, 2);
+  });
+});
+
+it("reports a locale file that is not a JSON object, and skips dotfiles", () => {
+  for (const text of ["null", "[]", '"Persi"', "42"])
+    inTempDir((directory) => {
+      metadata(directory);
+      write(directory, "app-info/.hidden.json", "not json");
+      write(directory, "version/.cache/en-US.json", "not json");
+      write(directory, "app-info/ja.json", text);
+      const { code, err } = lintPull(directory);
+      NodeAssert.equal(code, 1);
+      NodeAssert.match(err[1], /app-info\/ja\.json \[file\]: is not a JSON object/);
+    });
 });
 
 it("prints one fence, with either apostrophe in the heading", () => {

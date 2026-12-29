@@ -16,7 +16,7 @@ enum FixtureOnePercy {
     [
       MachineSummary(id: studio, label: "Studio", status: .connected, platform: "macOS · arm64", serverVersion: "1.1.0", address: "https://studio.local:3773", tokenDaysLeft: 28),
       MachineSummary(id: laptop, label: "Laptop", status: away ? .offline : .connected, platform: "macOS · arm64", serverVersion: "1.1.0", address: "https://laptop.local:3773", tokenDaysLeft: 28),
-      MachineSummary(id: desktop, label: "Desktop", status: .connected, platform: "Windows · x64", serverVersion: "1.1.0", address: "https://desktop.local:3773", tokenDaysLeft: 28),
+      MachineSummary(id: desktop, label: "Desktop", status: .connected, platform: "macOS · x64", serverVersion: "1.1.0", address: "https://desktop.local:3773", tokenDaysLeft: 28),
     ]
   }
 

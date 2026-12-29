@@ -28,10 +28,12 @@ Counts are Unicode characters, counted with Python `len()` on the text inside ea
 1. No third-party product, company or model name, and no third-party logo, in the name, subtitle, promotional text, description, keywords, What's New, What to Test, any screenshot or any preview video. The only exception is written permission from the owner of the name.
 2. Say what the app does in general words: "your AI coding agents", "the AI tools you already use", "your own computers".
 3. The sample data in the app and every screenshot count as listing. App Review and store visitors see both.
-4. The App Review notes may name Tailscale, Google and GitHub, because App Review needs them to follow the steps. They name no other third party.
+4. The App Review notes may name Tailscale, Google and GitHub, because App Review needs them to follow the steps. They name no other third party: where the app itself shows another name, the notes describe it in general words.
 5. Apple's own names are fine where they describe a feature: iPhone, iPad, Mac, Siri, Apple Watch, App Store, TestFlight, Sign in with Apple, Keychain. Apple rejects an app name that contains "iPhone".
 
-`node scripts/app-store-listing.mjs`, run from the repository root, checks the blocks in this file and the sample data. It reads text only. Nothing but a person can check a picture.
+`node scripts/app-store-listing.mjs`, run from the repository root, checks the blocks in this file and the sample data: every `Fixture*.swift` in `SWCKit/Sources/SWCSync` and the Watch app's `Watch/FixtureLink.swift`. CI and `make submit` run it with `--strict`, where a warning fails too. It warns about "git", "npm", "Linux" and "YouTube" in any letter case, and about "Windows", "React", "Slack" and "Notion" only when capitalised, so do not start a sentence with "React". It reads text only. Nothing but a person can check a picture.
+
+The microphone permission text (`INFOPLIST_KEY_NSMicrophoneUsageDescription` in `project.yml`, and in `project-watch.yml` for the Apple Watch) is the one exception to rule 1. It names the voice services the app can send audio to. That is a required disclosure, not marketing: the person must know who receives their voice before they allow the microphone. App Review sees this text when the app asks for the microphone. Keep the names there and nowhere in the listing, and add a service to the text in the same build that first sends audio to it.
 
 ## App name
 
@@ -187,7 +189,7 @@ The App ID needs Sign in with Apple and Push Notifications, and the App Group `g
 
 ## App Review notes
 
-Limit 4000. Count: 3509.
+Limit 4000. Count: 3621.
 
 Three paragraphs answer earlier App Review messages, so keep them in every submission. The VPN paragraph answers the automated VPN check that rejected 0.1.0 (2) under 2.1.0 on October 19, 2026, because the app recognizes Tailscale addresses. The Live Activity and Apple Watch paragraphs answer the question of December 10, 2026 (guideline 2.1): does the app include widgets, and how to view them.
 
@@ -218,7 +220,7 @@ PERMISSIONS
 - Background audio: keeps a voice turn going when the phone locks.
 
 DATA
-With sign-in we keep the account name, email and user ID, a device ID, the phone's name and the push token. We also keep project and thread titles with their status, for notifications. Messages go to the user's own computers, which pass them to the AI tools the user set up. Speech recognition is Apple's, on the device when the language allows. Voice audio goes to a voice provider only when the user has set one up with their own key; a recorded memo is sent only after the user agrees. No ads, no tracking.
+With sign-in we keep the account name, email and user ID, a device ID, the phone's name and the push token. We also keep project and thread titles with their status, for notifications. Messages go to the user's own computers, which pass them to the AI tools the user set up. Speech recognition is Apple's, on the device when the language allows. Voice audio goes to an outside voice service only when the user has set one up with their own key; a recorded memo goes to one through the user's Mac, only after the user agrees. Service names in the microphone permission text are there to disclose this. No ads, no tracking.
 
 VPN: the app has no VPN functionality. It does not use the NetworkExtension framework, has no VPN entitlement, and never creates, configures or routes traffic through a VPN. It opens standard HTTP, HTTPS and WebSocket connections. Some users reach their computers over a private network they already run with a separate app, such as Tailscale; Persi then connects to that address, as a browser would.
 
@@ -234,7 +236,8 @@ Check on a device before submitting. These steps are read from source, not prove
 - The Live Activity stays visible while Persi listens, on the Lock Screen and in the Dynamic Island. In sample data the same microphone button runs a scripted turn that is over in a few seconds, too short to show it. The sample data does not reach Siri.
 - "Hey Siri, talk to Persi" works on the demo account. From a locked phone it also needs Settings > Voice > Talk while locked.
 - The Apple Watch app shows the demo account's threads, answers an approval, and offers the "Talk" complication. It never shows the phone's sample data.
-- The microphone text in `project.yml` names CarPlay. The store build is signed without the CarPlay entitlement, so be ready to answer that question, or remove the word.
+- The microphone text in `project.yml` names the voice services that receive audio, as it must (see Rules for every listing). Read it on the device and check that every service the build can send audio to is in it, "Transcribe with" in Settings > Voice included. On December 29, 2026 the text leaves out the service behind that switch: add it before the next store build. If App Review asks, answer that it is a disclosure: audio goes there only with the user's own key or permission.
+- The same text names CarPlay. The store build is signed without the CarPlay entitlement, so be ready to answer that question, or remove the word.
 
 ## What to Test (TestFlight)
 
@@ -266,6 +269,8 @@ To send feedback, take a screenshot in the app and tap Share Beta Feedback.
 
 No third-party name or logo in any picture. The lint cannot see a picture, so open every file at full size before upload, and look again in App Store Connect after it.
 
+Settings > Voice and the Apple Watch voice screens name voice services. They never appear in a screenshot or a preview video.
+
 > **Replace in the next version.** The live `02-drawer-projects`, `03-thread-approval` and `04-threads-overview` show third-party product and model names, and logos. `03` also shows a command of a third-party tool. Screenshots are locked on a live version, and a new version starts with the old ones, so replace them on the staged version.
 
 iPhone, 6.9-inch display (1320 x 2868), six pictures from sample data on an iPhone 17 Pro Max simulator with a 9:41 status bar. Upload one appearance; light is the default.
@@ -279,7 +284,7 @@ iPhone, 6.9-inch display (1320 x 2868), six pictures from sample data on an iPho
 
 Apple Watch, four pictures from `make watch-shots`, renamed: `01-home`, `02-reply`, `03-approval` and `04-talking`. The live `03-approval` shows a command of a third-party tool; replace it in the next version too.
 
-The sample data must show a neutral agent name and the model "Default". It lives in `SWCKit/Sources/SWCSync/FixtureEngine.swift` and is what App Review sees through Explore with sample data. Take the pictures from a build that has it. The Expo screenshot harness (`docs/operations/mobile-app-store-screenshots.md`) captures another app: do not use its output.
+The sample data must show a neutral agent name and the model "Default". It lives in the `Fixture*.swift` files of `SWCKit/Sources/SWCSync`, mostly `FixtureEngine.swift`, and is what App Review sees through Explore with sample data. The Apple Watch pictures use `Watch/FixtureLink.swift`. Take the pictures from a build that has it. The Expo screenshot harness (`docs/operations/mobile-app-store-screenshots.md`) captures another app: do not use its output.
 
 There is no preview video. If one is added, the same rule applies to every frame.
 
@@ -287,7 +292,7 @@ There is no preview video. If one is added, the same rule applies to every frame
 
 Builds from `main` are Universal: device families 1 and 2, all four orientations on iPad, resizable windows, no `UIRequiresFullScreen`. The live version is iPhone only and has no iPad pictures. Before the first App Store version with iPad support:
 
-- Upload a 13-inch iPad set (2064 x 2752 portrait or 2752 x 2064 landscape) of the same six scenes, from sample data on an iPad Pro 13-inch simulator: `SIM_NAME="SWC iPad 13" SIM_DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB make sim-run FIXTURE=fleet ROUTE=thread`. The previous version has no iPad set to carry forward.
+- Upload a 13-inch iPad set (2064 x 2752 portrait or 2752 x 2064 landscape) of the same six scenes, from sample data on an iPad Pro 13-inch simulator: `SIM_NAME="SWC iPad 13" SIM_DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB make sim-run FIXTURE=default ROUTE=thread`. The previous version has no iPad set to carry forward.
 - Install the TestFlight build on a real iPad as well as a real iPhone and launch it.
 - Check the archive: `UIDeviceFamily` holds 1 and 2 and `UISupportedInterfaceOrientations~ipad` holds four orientations, for the app; `UIDeviceFamily` holds 1 and 2 for the voice extension.
 
@@ -300,7 +305,7 @@ A store version cannot drop a device family the live version supports, so the fi
 1. The listing lint passes on the staged version, not only on this file.
 2. The review notes on the staged version equal the block above, and someone re-read them against the build.
 3. The demo account signs in on a clean phone, and its Mac is online with Persi running. It stays online until the review ends. Its credentials are only in the App Review sign-in fields, never in the notes or this repository.
-4. A short screen recording of the real flow is attached as a review attachment: first run, sample data, sign-in, connecting a computer, a thread, an approval, voice and Apple Watch. The rules above apply to it as well.
+4. A short screen recording of the real flow is attached as a review attachment, and its upload is `COMPLETE`: first run, sample data, sign-in, connecting a computer, a thread, an approval, voice and Apple Watch. The rules above apply to it as well.
 5. Every screenshot was opened and shows no third-party name or logo.
 6. The Support, Marketing and Privacy policy URLs return 200.
 7. The App Privacy answers match the build.
@@ -335,7 +340,7 @@ A store version cannot drop a device family the live version supports, so the fi
    ASC_LAUNCH_VERIFIED="<iPhone or iPad, OS version, time as HH:MM>" make submit V=<version> BUILD=<buildId>
    ```
 
-`make submit` runs `Tools/submit.sh`. It reads the staged version with `asc versions list`, `asc metadata pull`, `asc review details-for-version` and `asc review attachments-list`, runs the lint, compares the notes, opens the URLs, and lists every failure together. Only when all pass does it run `asc review submit --app 6824245458 --version <version> --build <buildId> --confirm`. Do not type that command by hand: the local `asc` guard only asks for `ASC_LAUNCH_VERIFIED` and checks nothing else. The result is in `build/submit/<version>/receipt.json`.
+`make submit` runs `Tools/submit.sh`. It reads the staged version with `asc versions list`, `asc metadata pull`, `asc review details-for-version` and `asc review attachments-list`, runs the lint, compares the notes, checks that the demo account has a name and a password and that every review attachment is `COMPLETE`, opens the URLs, and lists every failure together. Only when all pass does it run `asc review submit --app 6824245458 --version <version> --build <buildId> --confirm`. Do not type that command by hand: the local `asc` guard only asks for `ASC_LAUNCH_VERIFIED` and checks nothing else. The result is in `build/submit/<version>/receipt.json`.
 
 ## Still needed from the owner
 

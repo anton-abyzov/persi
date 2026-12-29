@@ -48,13 +48,13 @@ final class FixtureLink: PhoneLinking {
   private let fixture: WatchFixture
   private var chats: [WatchTarget: WatchConversation] = [:]
   private var replyCount = 0
-  private var voiceId: String? = "elevenlabs:fixture-sarah"
+  private var voiceId: String? = "live:one"
 
   static let voices = [
-    WatchVoice(id: "elevenlabs:fixture-sarah", name: "Sarah", provider: "ElevenLabs", detail: "American, female, professional"),
-    WatchVoice(id: "elevenlabs:fixture-george", name: "George", provider: "ElevenLabs", detail: "British, male, warm narrator"),
-    WatchVoice(id: "gpt:marin", name: "Marin", provider: "GPT-Live", detail: "Warm and natural. The default."),
-    WatchVoice(id: "gpt:cedar", name: "Cedar", provider: "GPT-Live", detail: "Deep, calm and natural."),
+    WatchVoice(id: "live:one", name: "Voice 1", provider: "Live voice", detail: "Warm and natural. The default."),
+    WatchVoice(id: "live:two", name: "Voice 2", provider: "Live voice", detail: "Deep, calm and natural."),
+    WatchVoice(id: "live:three", name: "Voice 3", provider: "Live voice", detail: "Bright and clear."),
+    WatchVoice(id: "live:four", name: "Voice 4", provider: "Live voice", detail: "Soft and slow."),
   ]
 
   init(fixture: WatchFixture) {

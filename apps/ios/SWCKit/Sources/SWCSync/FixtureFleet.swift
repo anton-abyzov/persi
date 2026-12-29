@@ -59,7 +59,7 @@ enum FixtureFleet {
 
   /// Threads that run on another machine than the one they live on.
   static let runsOn: [ThreadRef: String] = [
-    ThreadRef(environmentId: m4, threadId: "f-windows"): minis,
+    ThreadRef(environmentId: m4, threadId: "f-desktop"): minis,
   ]
 
   static func threads(now: Date) -> [ThreadSummary] {
@@ -86,8 +86,8 @@ enum FixtureFleet {
     return [
       thread("f-release", on: m4, "Release checklist", .needsYou, "Wants to run the release script", updated: 1, started: 7, unread: true, plan: (2, 4)),
       thread("f-phone", on: m4, "Phone keeps working when M4 is off", .working, "Running the fleet tests", updated: 0.5, started: 12, plan: (6, 10)),
-      thread("f-windows", on: m4, "Windows installer", .working, "Building the MSI on Minis", updated: 2, started: 30, plan: (3, 7)),
-      thread("f-linux", on: minis, "Linux packages", .working, "Signing the .deb", updated: 3, started: 18, plan: (2, 5)),
+      thread("f-desktop", on: m4, "Desktop installer", .working, "Building the installer on Minis", updated: 2, started: 30, plan: (3, 7)),
+      thread("f-server", on: minis, "Server packages", .working, "Signing the packages", updated: 3, started: 18, plan: (2, 5)),
       thread("f-docs", on: minis, "Docs for machine nicknames", .idle, "Draft ready for review", updated: 45),
     ]
   }

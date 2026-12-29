@@ -70,7 +70,8 @@ else
 fi
 
 # 2. What is staged. The review detail holds the contact and the demo password, so it is
-# never written to disk or printed: only the notes and two yes-or-no answers leave the pipe.
+# never written to disk or printed: only the notes and three yes-or-no answers leave the pipe.
+# A parse error would quote the response, so the scripts that read it print a fixed text instead.
 META=$OUT/metadata
 NOTES=$OUT/notes.txt
 if asc metadata pull --app "$APP_ID" --version "$V" --platform IOS --dir "$META" --output json > "$OUT/pull.json"; then
@@ -80,13 +81,16 @@ else
 fi
 if REVIEW=$(asc review details-for-version --version-id "$VERSION_ID" --output json | node -e '
   let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
-    const { id, attributes: a = {} } = JSON.parse(s).data;
-    require("node:fs").writeFileSync(process.argv[1], (a.notes ?? "") + "\n");
-    console.log(id, a.demoAccountName?.trim() ? "set" : "not-set", a.demoAccountRequired === true ? "yes" : "no");
+    try {
+      const { id, attributes: a = {} } = JSON.parse(s).data;
+      const has = (value) => (typeof value === "string" && value.trim() ? "set" : "not-set");
+      require("node:fs").writeFileSync(process.argv[1], (a.notes ?? "") + "\n");
+      console.log(id, has(a.demoAccountName), has(a.demoAccountPassword), a.demoAccountRequired === true ? "yes" : "no");
+    } catch { console.error("The review details could not be read."); process.exitCode = 1; }
   })' "$NOTES"); then
-  read -r REVIEW_ID DEMO_NAME DEMO_REQUIRED <<< "$REVIEW"
+  read -r REVIEW_ID DEMO_NAME DEMO_PASSWORD DEMO_REQUIRED <<< "$REVIEW"
 else
-  REVIEW_ID=""; fail "review details" "asc review details-for-version failed"
+  REVIEW_ID=""; fail "review details" "asc review details-for-version failed, or its answer was not readable"
 fi
 
 # 3. No third-party names: the staged text, then the document and the sample data.
@@ -115,7 +119,7 @@ if [ "$HAVE_META" = 1 ] && (cd "$ROOT" && node "$LINT" --print-fence "What's New
     const fs = require("node:fs"), path = require("node:path");
     const [dir, template] = process.argv.slice(1);
     const placeholder = fs.readFileSync(template, "utf8").trim();
-    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".json"));
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".json") && !f.startsWith("."));
     const texts = files.map((f) => (JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")).whatsNew ?? "").trim());
     process.exit(texts.length > 0 && texts.every((t) => t !== "" && t !== placeholder) ? 0 : 1);
   ' "$META/version/$V" "$OUT/whats-new-template.txt"; then
@@ -145,12 +149,23 @@ fi
 # 6. Sign-in for App Review, and the demo video.
 if [ -n "$REVIEW_ID" ]; then
   if [ "$DEMO_NAME" = set ]; then pass "demo account name" "set"; else fail "demo account name" "not set"; fi
+  if [ "$DEMO_PASSWORD" = set ]; then pass "demo account password" "set"; else fail "demo account password" "not set"; fi
   if [ "$DEMO_REQUIRED" = yes ]; then pass "demo account required" "set"; else fail "demo account required" "not set"; fi
-  if COUNT=$(asc review attachments-list --review-detail "$REVIEW_ID" --output json | node -e '
-    let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => console.log((JSON.parse(s).data ?? []).length))'); then
-    if [ "$COUNT" -gt 0 ]; then pass "review attachment" "$COUNT attached"; else fail "review attachment" "none: attach the screen recording"; fi
+  # Only COMPLETE reaches App Review: an upload can be created and never finish, or fail later.
+  if ATTACHED=$(asc review attachments-list --review-detail "$REVIEW_ID" --fields fileName,assetDeliveryState --limit 200 --output json | node -e '
+    let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+      try {
+        const states = (JSON.parse(s).data ?? []).map((item) => item.attributes?.assetDeliveryState?.state)
+          .map((state) => (/^[A-Z_]+$/.test(state ?? "") ? state : "UNKNOWN"));
+        const open = states.filter((state) => state !== "COMPLETE");
+        if (states.length === 0) console.log("fail none: attach the screen recording");
+        else if (open.length > 0) console.log(`fail ${open.length} of ${states.length} not COMPLETE: ${[...new Set(open)].join(", ")}`);
+        else console.log(`pass ${states.length} COMPLETE`);
+      } catch { console.error("The review attachments could not be read."); process.exitCode = 1; }
+    })'); then
+    if [ "${ATTACHED%% *}" = pass ]; then pass "review attachment" "${ATTACHED#* }"; else fail "review attachment" "${ATTACHED#* }"; fi
   else
-    fail "review attachment" "asc review attachments-list failed"
+    fail "review attachment" "asc review attachments-list failed, or its answer was not readable"
   fi
 else
   fail "demo account and attachment" "could not run: the review details were not read"
@@ -161,7 +176,7 @@ if [ "$HAVE_META" = 1 ] && node -e '
   const fs = require("node:fs"), path = require("node:path");
   const [dir, version] = process.argv.slice(1);
   const read = (folder, fields) => {
-    for (const f of fs.readdirSync(folder).filter((f) => f.endsWith(".json"))) {
+    for (const f of fs.readdirSync(folder).filter((f) => f.endsWith(".json") && !f.startsWith("."))) {
       const values = JSON.parse(fs.readFileSync(path.join(folder, f), "utf8"));
       for (const field of fields) console.log([field, f.replace(".json", ""), values[field] || "-"].join("\t"));
     }
@@ -171,7 +186,7 @@ if [ "$HAVE_META" = 1 ] && node -e '
 ' "$META" "$V" > "$OUT/urls.tsv"; then
   while IFS=$'\t' read -r FIELD LOCALE URL; do
     if [ "$URL" = - ]; then fail "$FIELD ($LOCALE)" "empty"; continue; fi
-    CODE=$(curl -sL --proto '=http,https' --max-time 30 -o /dev/null -w '%{http_code}' -- "$URL" < /dev/null) || CODE="no answer"
+    CODE=$(curl -sL --proto '=http,https' --proto-redir '=http,https' --max-time 30 -o /dev/null -w '%{http_code}' -- "$URL" < /dev/null) || CODE="no answer"
     if [ "$CODE" = 200 ]; then pass "$FIELD ($LOCALE)" "$URL HTTP 200"; else fail "$FIELD ($LOCALE)" "$URL HTTP $CODE"; fi
   done < "$OUT/urls.tsv"
 else

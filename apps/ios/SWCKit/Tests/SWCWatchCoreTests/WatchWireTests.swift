@@ -94,6 +94,14 @@ import Testing
     #expect(WatchText.plain(markdown: "![shot](a.png) after") == "shot after")
   }
 
+  @Test func theVoicePickerGroupsEveryProviderKnownOnesFirst() {
+    func voice(_ id: String, _ provider: String) -> WatchVoice { WatchVoice(id: id, name: id, provider: provider) }
+    #expect(WatchVoice.providers(in: [voice("a", "GPT-Live"), voice("b", "ElevenLabs"), voice("c", "GPT-Live")]) == ["ElevenLabs", "GPT-Live"])
+    #expect(WatchVoice.providers(in: [voice("a", "GPT-Live")]) == ["GPT-Live"])
+    #expect(WatchVoice.providers(in: [voice("a", "Live voice"), voice("b", "Live voice")]) == ["Live voice"], "Sample voices still get a section")
+    #expect(WatchVoice.providers(in: []).isEmpty)
+  }
+
   @Test func firstLineSkipsBlankLines() {
     #expect(WatchText.firstLine("\n\n  git push origin HEAD \nmore") == "git push origin HEAD")
     #expect(WatchText.firstLine("") == "")
