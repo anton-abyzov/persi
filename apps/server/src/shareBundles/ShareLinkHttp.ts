@@ -10,7 +10,7 @@ import { ServerConfig } from "../config.ts";
 import { BundleService } from "./BundleService.ts";
 import { BundleStore } from "./BundleStore.ts";
 import { canonicalBlobStore } from "./ZipWriter.ts";
-import { parseResource, serveBundle, unavailable } from "./BundleViewHttp.ts";
+import { parseResource, failed, serveBundle, unavailable } from "./BundleViewHttp.ts";
 import { commonHeaders, refusalHeaders, sharedFrom } from "./bundlePolicy.ts";
 import { dayMs, storedClientKey } from "./ShareEvents.ts";
 import { byteRange } from "./rangeStream.ts";

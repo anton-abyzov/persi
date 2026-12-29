@@ -503,6 +503,10 @@ it.effect("accounts only successful empty file GETs and enforces the daily budge
     expect(transfers).toHaveBeenCalledTimes(2);
     const head = yield* request(page, frame, "HEAD");
     expect([head.status, head.headers.get("content-length")]).toEqual([200, null]);
+    // The request helper checks the headers of this answer as well.
+    const serve = vi.spyOn(Viewer, "serveBundle").mockImplementation(() => Effect.die("synthetic"));
+    expect((yield* request(page, frame)).status).toBe(500);
+    serve.mockRestore();
   }),
 );
 
