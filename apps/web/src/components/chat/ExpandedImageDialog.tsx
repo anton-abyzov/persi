@@ -1,3 +1,4 @@
+import { requestConfirmDialog } from "../../confirmDialog";
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import {
@@ -117,9 +118,11 @@ function MediaFilePath({ path }: { readonly path: string }) {
 function ExpandedVideo({
   item,
   editing,
+  canRead = true,
 }: {
   readonly item: ExpandedImageItem;
   readonly editing?: boolean;
+  readonly canRead?: boolean;
 }) {
   const asset = item.actionsSource?.asset;
   const assetUrl = useAssetUrlState(asset?.environmentId ?? null, asset?.resource ?? null);
@@ -129,10 +132,10 @@ function ExpandedVideo({
       ? assetUrl.url + (item.srcFragment ?? "")
       : null
     : item.src;
-  if (editing && src)
+  if (editing)
     return (
       <Suspense fallback="Opening editor…">
-        <VideoEditor src={src} name={item.name} />
+        <VideoEditor src={canRead ? (src?.split("#")[0] ?? null) : null} name={item.name} />
       </Suspense>
     );
   return (
@@ -278,8 +281,23 @@ function ExpandedMediaOverlay({
           />
         </Button>
       ) : null}
-      {item.type === "video" && !unavailable ? (
-        <Button size="sm" variant="ghost" onClick={() => setEditing(!editing)}>
+      {item.type === "video" && (editing || !unavailable) ? (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={async () => {
+            if (
+              editing &&
+              slots.content.querySelector("[data-unsaved-video]") &&
+              !(await requestConfirmDialog(
+                "Close the editor and discard this session? Save your review and export first.",
+                { confirmLabel: "Discard session", variant: "destructive" },
+              ))
+            )
+              return;
+            setEditing(!editing);
+          }}
+        >
           {editing ? "Close editor" : "Edit video"}
         </Button>
       ) : null}
@@ -399,7 +417,8 @@ function ExpandedMediaOverlay({
                 item.actionsSource?.asset?.resource ?? item.src,
               ])}
               item={item}
-              editing={editing && !unavailable}
+              editing={editing}
+              canRead={!unavailable}
             />
           </div>
         ) : showingAccessibilityDetails && accessibilityDetails ? (

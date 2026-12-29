@@ -16,19 +16,24 @@ export function dissolve(time: number, start: number, end: number) {
   return t * t * (3 - 2 * t);
 }
 
-type Capturable = HTMLVideoElement & { captureStream?: () => MediaStream };
-
-export function audioStream(video: Capturable) {
-  const stream = video.captureStream?.();
-  if (!stream) throw new Error("Media capture unavailable");
-  for (const track of stream.getVideoTracks()) track.stop();
-  return stream;
+// Chrome can return a live but permanently silent captureStream track after
+// playback ends. Keep one audio graph per element across seeks and exports.
+export function connectAudio(video: HTMLVideoElement) {
+  const context = new AudioContext();
+  const source = context.createMediaElementSource(video);
+  const analyser = context.createAnalyser();
+  const destination = context.createMediaStreamDestination();
+  source.connect(analyser);
+  analyser.connect(context.destination);
+  source.connect(destination);
+  return { context, analyser, destination };
 }
 
 // Capture the chosen cut's original sound. The insert is picture only.
 // The caller owns transport and cancels on stalls, hidden windows and unmount.
 export function recordCut(
   base: HTMLVideoElement,
+  sound: MediaStream,
   overlay: HTMLVideoElement | null,
   start: number,
   end: number,
@@ -40,7 +45,7 @@ export function recordCut(
   const ctx = canvas.getContext("2d");
   if (!ctx || !MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus"))
     throw new Error("WebM unavailable");
-  function paint() {
+  function compose() {
     if (!ctx) return;
     ctx.drawImage(base, 0, 0);
     const opacity = dissolve(base.currentTime, start, end);
@@ -54,12 +59,29 @@ export function recordCut(
     ctx.drawImage(overlay, (w - width) / 2, (h - height) / 2, width, height);
     ctx.globalAlpha = 1;
   }
-  paint();
-  const stream = canvas.captureStream(30);
+  compose();
+  // Chromium packetizes Opus in 60 ms groups. Hold two 30 fps frames
+  // to keep the canvas on the audio clock, including across repeated takes.
+  const output = canvas.cloneNode() as HTMLCanvasElement;
+  const buffer = canvas.cloneNode() as HTMLCanvasElement;
+  const target = output.getContext("2d");
+  const delayed = buffer.getContext("2d");
+  if (!target || !delayed) throw new Error("Canvas unavailable");
+  target.drawImage(canvas, 0, 0);
+  delayed.drawImage(canvas, 0, 0);
+  let lastFrame = 0;
+  const paint = (time = base.currentTime) => {
+    const frame = Math.floor(time * 30);
+    if (frame === lastFrame) return;
+    lastFrame = frame;
+    target.drawImage(buffer, 0, 0);
+    delayed.drawImage(canvas, 0, 0);
+    compose();
+  };
+  const stream = output.captureStream(30);
   const release = () => stream.getTracks().forEach((track) => track.stop());
   try {
-    const sound = audioStream(base);
-    sound.getAudioTracks().forEach((track) => stream.addTrack(track));
+    sound.getAudioTracks().forEach((track) => stream.addTrack(track.clone()));
     const recorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp8,opus" });
     const chunks: Blob[] = [];
     let complete = false;
@@ -85,7 +107,7 @@ export function recordCut(
       finish(complete && size ? new Blob(chunks, { type: "video/webm" }) : null);
     };
     recorder.start(500);
-    paint();
+    target.drawImage(canvas, 0, 0);
     return { paint, stop };
   } catch (error) {
     release();

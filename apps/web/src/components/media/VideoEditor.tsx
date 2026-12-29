@@ -10,7 +10,7 @@ import {
   Download,
   Scissors,
 } from "lucide-react";
-import { audioStream, dissolve, recordCut, timecode } from "./videoCut";
+import { connectAudio, dissolve, recordCut, timecode } from "./videoCut";
 import "./videoEditor.css";
 
 type Note = { time: number; text: string };
@@ -27,12 +27,7 @@ function clip(src: string, name: string): Clip {
   return { src, name, duration: 0, size: "", prompt: "", notes: [], failed: false };
 }
 
-function meter(video: HTMLVideoElement, bar: HTMLMeterElement) {
-  const stream = audioStream(video);
-  if (!stream.getAudioTracks().length) return;
-  const context = new AudioContext();
-  const analyser = context.createAnalyser();
-  context.createMediaStreamSource(stream).connect(analyser);
+function meter(analyser: AnalyserNode, bar: HTMLMeterElement) {
   const samples = new Float32Array(analyser.fftSize);
   let frame = 0;
   const tick = () => {
@@ -45,14 +40,13 @@ function meter(video: HTMLVideoElement, bar: HTMLMeterElement) {
   tick();
   return () => {
     cancelAnimationFrame(frame);
-    stream.getTracks().forEach((t) => t.stop());
-    void context.close();
+
     bar.value = 0;
   };
 }
 
-export default function VideoEditor({ src, name }: { src: string; name: string }) {
-  const [cuts, setCuts] = useState(() => [clip(src, name)]);
+export default function VideoEditor({ src, name }: { src: string | null; name: string }) {
+  const [cuts, setCuts] = useState(() => [clip(src ?? "", name)]);
   const [selected, select] = useState(0);
   const [compare, setCompare] = useState(true);
   const stage = useRef<HTMLDivElement>(null);
@@ -69,11 +63,12 @@ export default function VideoEditor({ src, name }: { src: string; name: string }
   const [exporting, setExporting] = useState(false);
   const [output, setOutput] = useState("");
   const [status, setStatus] = useState("");
-  const [brief, setBrief] = useState(
+  const initialBrief =
     "Use " +
-      name +
-      ". Edit the same intro independently with Astra, Claude and Gemini. Use the same footage and prior approved edits. Save three separate cuts and keep the originals.",
-  );
+    name +
+    ". Edit the same intro independently with Astra, Claude and Gemini. Use the same footage and prior approved edits. Save three separate cuts and keep the originals.";
+  const [brief, setBrief] = useState(initialBrief);
+  const graphs = useRef(new Map<HTMLVideoElement, ReturnType<typeof connectAudio>>());
   const active = useRef(false);
   const urls = useRef(new Set<string>());
   const videos = useRef(new Map<number, HTMLVideoElement>());
@@ -84,20 +79,29 @@ export default function VideoEditor({ src, name }: { src: string; name: string }
   const cut = cuts[selected]!;
   // Keep active playback pinned while a signed capability is refreshed.
   useEffect(() => {
+    if (!src) {
+      if (selected === 0) run.current?.cancel();
+      return;
+    }
     if (playing || exporting) return;
     setCuts((list) =>
       list[0]?.src === src
         ? list
         : list.map((item, i) => (i === 0 ? { ...item, src, failed: false } : item)),
     );
-  }, [src, playing, exporting]);
+  }, [src, playing, exporting, selected]);
   const layer = insert?.owner === selected ? insert : null;
   const start = layer?.at ?? 0;
   const end = Math.min(cut.duration, start + (layer?.clip.duration ?? 0));
-  const ready = cut.duration > 0 && !cut.failed && (!layer || (end > start && !layer.clip.failed));
+  const ready =
+    (selected !== 0 || Boolean(src)) &&
+    cut.duration > 0 &&
+    !cut.failed &&
+    (!layer || (end > start && !layer.clip.failed));
 
   useEffect(() => {
     active.current = true;
+    const audio = graphs.current;
     const owned = urls.current;
     const hide = () => {
       if (document.hidden) {
@@ -110,6 +114,8 @@ export default function VideoEditor({ src, name }: { src: string; name: string }
       active.current = false;
       document.removeEventListener("visibilitychange", hide);
       run.current?.cancel();
+      audio.forEach((graph) => void graph.context.close());
+      audio.clear();
       owned.forEach((url) => URL.revokeObjectURL(url));
     };
   }, []);
@@ -145,7 +151,9 @@ export default function VideoEditor({ src, name }: { src: string; name: string }
     let recorder: ReturnType<typeof recordCut> | undefined;
     let stopMeter: (() => void) | undefined;
     let frame = 0;
+    let drainingFrom: number | null = null;
     let stopped = false;
+    let cancelled = false;
     const stop = (success = false) => {
       if (stopped) return;
       stopped = true;
@@ -162,7 +170,12 @@ export default function VideoEditor({ src, name }: { src: string; name: string }
       }
       run.current = null;
     };
-    run.current = { cancel: () => stop() };
+    run.current = {
+      cancel: () => {
+        cancelled = true;
+        stop();
+      },
+    };
     setPlaying(true);
     setExporting(render);
     setStatus(render ? "Exporting in real time · keep this view open" : "");
@@ -203,7 +216,16 @@ export default function VideoEditor({ src, name }: { src: string; name: string }
         stop();
         return;
       }
-      recorder?.paint();
+      if (base.ended && recorder) {
+        // Deliver the buffered tail as well, unless the user cancels.
+        drainingFrom ??= performance.now();
+        const elapsed = (performance.now() - drainingFrom) / 1000;
+        recorder.paint(base.duration + elapsed);
+        if (elapsed < 3 / 30) {
+          frame = requestAnimationFrame(tick);
+          return;
+        }
+      } else recorder?.paint();
       if (base.ended) {
         stop(true);
         return;
@@ -213,13 +235,23 @@ export default function VideoEditor({ src, name }: { src: string; name: string }
     const begin = () => {
       if (stopped) return;
       try {
+        let graph = graphs.current.get(base);
+        if (!graph) {
+          graph = connectAudio(base);
+          graphs.current.set(base, graph);
+        }
+        void graph.context.resume();
         if (render) {
-          recorder = recordCut(base, over, start, end, (file) => {
+          recorder = recordCut(base, graph.destination.stream, over, start, end, (file) => {
             if (!active.current) return;
             setExporting(false);
             if (!file) {
               stop();
-              setStatus("Export interrupted. Keep this tab visible and use a shorter clip.");
+              setStatus(
+                cancelled
+                  ? "Export cancelled"
+                  : "Export interrupted. Keep this tab visible and use a shorter clip.",
+              );
               return;
             }
             const url = own(file);
@@ -232,7 +264,7 @@ export default function VideoEditor({ src, name }: { src: string; name: string }
           });
         }
         try {
-          if (!render && level.current) stopMeter = meter(base, level.current);
+          if (!render && level.current) stopMeter = meter(graph.analyser, level.current);
         } catch {
           /* optional meter */
         }
@@ -240,6 +272,7 @@ export default function VideoEditor({ src, name }: { src: string; name: string }
           .play()
           .then(tick)
           .catch(() => {
+            if (stopped) return;
             stop();
             setStatus("Playback unavailable. Try a local cut.");
           });
@@ -280,7 +313,24 @@ export default function VideoEditor({ src, name }: { src: string; name: string }
       : []),
   ].join("\n");
   return (
-    <section className="ve" aria-label="Video editor" onKeyDown={(e) => e.stopPropagation()}>
+    <section
+      data-unsaved-video={
+        cuts.length > 1 ||
+        insert ||
+        output ||
+        exporting ||
+        cut.notes.length ||
+        cut.prompt ||
+        note ||
+        brief !== initialBrief
+          ? ""
+          : undefined
+      }
+      data-viewer-escape="own"
+      className="ve"
+      aria-label="Video editor"
+      onKeyDown={(e) => e.stopPropagation()}
+    >
       <div className="ve-inner">
         <header>
           <strong>
@@ -328,6 +378,7 @@ export default function VideoEditor({ src, name }: { src: string; name: string }
             <Download /> Export WebM
           </button>
         </header>
+        {!src && <div role="alert">Source unavailable. Local cuts and notes are still here.</div>}
         <div ref={stage} className="ve-stage" data-solo={!compare}>
           {cuts.map((item, i) => (
             <button
@@ -351,10 +402,11 @@ export default function VideoEditor({ src, name }: { src: string; name: string }
                     if (el) videos.current.set(i, el);
                     else videos.current.delete(i);
                   }}
+                  crossOrigin="anonymous"
                   muted={i !== selected}
                   playsInline
                   preload="auto"
-                  src={item.src}
+                  src={i === 0 && !src ? undefined : item.src.split("#")[0] || undefined}
                   onDurationChange={(e) => {
                     const v = e.currentTarget;
                     if (
@@ -378,7 +430,7 @@ export default function VideoEditor({ src, name }: { src: string; name: string }
                       return;
                     }
                     patch(i, { duration: v.duration, size: v.videoWidth + " × " + v.videoHeight });
-                    if (time) v.currentTime = Math.min(time, v.duration);
+                    v.currentTime = Math.min(time, v.duration);
                   }}
                   onError={() => {
                     patch(i, { failed: true });
@@ -403,7 +455,13 @@ export default function VideoEditor({ src, name }: { src: string; name: string }
                         selected === i && !insert.clip.failed ? dissolve(time, start, end) : 0,
                     }}
                     onLoadedMetadata={(e) => {
+                      if (e.currentTarget.duration === Infinity)
+                        e.currentTarget.currentTime = Number.MAX_SAFE_INTEGER;
+                    }}
+                    onDurationChange={(e) => {
                       const duration = e.currentTarget.duration;
+                      if (duration === Infinity) return;
+                      e.currentTarget.currentTime = 0;
                       setInsert(
                         (old) =>
                           old && {

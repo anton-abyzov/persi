@@ -1,3 +1,4 @@
+import { requestConfirmDialog } from "../confirmDialog";
 import type { ScopedThreadRef } from "@specweave-studio/contracts";
 import {
   ArrowLeftIcon,
@@ -18,6 +19,7 @@ import {
   lazy,
   type ReactNode,
   Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -517,7 +519,7 @@ function ViewerOverlayDialog(props: {
   readonly renderThread?: (threadRef: ScopedThreadRef, options: OverlayThreadOptions) => ReactNode;
 }) {
   const active = useViewerOverlayStore((state) => state.active);
-  const close = useViewerOverlayStore((state) => state.close);
+  const closeOverlay = useViewerOverlayStore((state) => state.close);
   const setSlot = useViewerOverlayStore((state) => state.setSlot);
   const setActionsSlot = useViewerOverlayStore((state) => state.setActionsSlot);
   const collapsed = useViewerOverlayStore((state) => state.threadCollapsed);
@@ -546,6 +548,21 @@ function ViewerOverlayDialog(props: {
     pickedIndex >= 0
       ? picked
       : (artifacts.find((entry) => entry.name === active?.title)?.key ?? null);
+  const close = useCallback(
+    (key: string) => {
+      if (!contentRef.current?.querySelector("[data-unsaved-video]")) {
+        closeOverlay(key);
+        return;
+      }
+      void requestConfirmDialog(
+        "Close the viewer and discard this video session? Save your review and export first.",
+        { confirmLabel: "Discard session", variant: "destructive" },
+      )?.then((confirmed) => {
+        if (confirmed) closeOverlay(key);
+      });
+    },
+    [closeOverlay],
+  );
   useEscapeCloses(active, close);
   const renderThread =
     props.renderThread ??
