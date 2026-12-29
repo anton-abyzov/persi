@@ -5,8 +5,20 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
 import { DOCUMENT_SESSION_MAX_UPDATE_CHARS as MAX_UPDATE } from "@specweave-studio/contracts";
-import { SHEET_LIMITS, type SheetDocument, serializeSheetDocument, setCells, sheetContentRevision } from "@specweave-studio/shared/officeSheet";
-import { applySheetUpdate, encodeSheetState, readSheetYDoc, sheetUpdateFromBase64, sheetUpdateToBase64 } from "@specweave-studio/shared/sheetCollab";
+import {
+  SHEET_LIMITS,
+  type SheetDocument,
+  serializeSheetDocument,
+  setCells,
+  sheetContentRevision,
+} from "@specweave-studio/shared/officeSheet";
+import {
+  applySheetUpdate,
+  encodeSheetState,
+  readSheetYDoc,
+  sheetUpdateFromBase64,
+  sheetUpdateToBase64,
+} from "@specweave-studio/shared/sheetCollab";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -15,8 +27,26 @@ import * as Stream from "effect/Stream";
 
 import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import * as DocumentSession from "./DocumentSession.ts";
-import { SHEET_SIDECAR_DIR, SHEET_SIDECAR_MAX_LINES, loadSheet, parseSheetSidecar, sheetSidecarPath } from "./sheetYDoc.ts";
-import { layerTest, sheet, BUDGET, TEXT, RELATIVE, PROJECT, project, openWindow, logOf, at, put } from "./DocumentSession.testkit.ts";
+import {
+  SHEET_SIDECAR_DIR,
+  SHEET_SIDECAR_MAX_LINES,
+  loadSheet,
+  parseSheetSidecar,
+  sheetSidecarPath,
+} from "./sheetYDoc.ts";
+import {
+  layerTest,
+  sheet,
+  BUDGET,
+  TEXT,
+  RELATIVE,
+  PROJECT,
+  project,
+  openWindow,
+  logOf,
+  at,
+  put,
+} from "./DocumentSession.testkit.ts";
 
 it.layer(layerTest, { excludeTestServices: true })("DocumentSession", (it) => {
   describe("windows", () => {

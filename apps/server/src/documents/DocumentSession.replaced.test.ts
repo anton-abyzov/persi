@@ -26,7 +26,10 @@ import {
 
 /** Close to the sheet: the same tab, one cell apart. */
 const SIMILAR = setCells(BUDGET, 0, [[at("B2"), 77]]);
-const UNLIKE = sheet({ title: "Other", tabs: [{ name: "Plan", cells: { A1: "Name", B1: "Age" } }] });
+const UNLIKE = sheet({
+  title: "Other",
+  tabs: [{ name: "Plan", cells: { A1: "Name", B1: "Age" } }],
+});
 it.layer(layerTest, { excludeTestServices: true })("a file put in an open sheet's place", (it) => {
   /** Windows does not tell what became of a replaced file. */
   const itTells = NodePath.sep === "\\" ? it.effect.skip : it.effect;

@@ -587,10 +587,7 @@ const make = Effect.gen(function* () {
       const continues = sheetContinues(session.saved.document, read.file.document);
       const savedOver = held.gone()
         ? !dirty || continues
-        : continues &&
-          !dirty &&
-          !held.elsewhere() &&
-          read.file.revision !== session.fileRevision;
+        : continues && !dirty && !held.elsewhere() && read.file.revision !== session.fileRevision;
       if (replaced && !savedOver) {
         // Another sheet under the name: this one went elsewhere, or reads unlike it. Nothing made
         // in this one, now or by an edit still being typed, is written into what took its place.

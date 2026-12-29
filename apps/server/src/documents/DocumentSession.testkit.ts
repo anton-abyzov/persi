@@ -5,9 +5,26 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect } from "@effect/vitest";
-import { type DocumentSessionAccess, type DocumentSessionEvent, ProjectId } from "@specweave-studio/contracts";
-import { type SheetDocument, serializeSheetDocument, setCells, validateSheetDocument } from "@specweave-studio/shared/officeSheet";
-import { applySheetUpdate, createSheetYDoc, onSheetUpdate, readSheetYDoc, sheetUpdateFromBase64, sheetUpdateToBase64, writeSheetChange } from "@specweave-studio/shared/sheetCollab";
+import {
+  type DocumentSessionAccess,
+  type DocumentSessionEvent,
+  ProjectId,
+} from "@specweave-studio/contracts";
+import {
+  type SheetDocument,
+  serializeSheetDocument,
+  setCells,
+  validateSheetDocument,
+} from "@specweave-studio/shared/officeSheet";
+import {
+  applySheetUpdate,
+  createSheetYDoc,
+  onSheetUpdate,
+  readSheetYDoc,
+  sheetUpdateFromBase64,
+  sheetUpdateToBase64,
+  writeSheetChange,
+} from "@specweave-studio/shared/sheetCollab";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -156,4 +173,3 @@ export const at = (name: string) => {
 };
 export const put = (name: string, value: string | number) => (document: SheetDocument) =>
   setCells(document, 0, [[at(name), value]]);
-

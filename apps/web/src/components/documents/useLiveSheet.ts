@@ -200,7 +200,16 @@ export function useLiveSheet(input: {
 
   const subscription = useEnvironmentQuery(
     supported && relativePath !== null && listening === sessionKey
-      ? documentSession.open({ environmentId, input: { cwd, relativePath, sessionKey, access, ...(continues === undefined ? {} : { continues }) } })
+      ? documentSession.open({
+          environmentId,
+          input: {
+            cwd,
+            relativePath,
+            sessionKey,
+            access,
+            ...(continues === undefined ? {} : { continues }),
+          },
+        })
       : null,
   );
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);

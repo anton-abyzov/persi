@@ -36,7 +36,8 @@ export class OutlivedWindows {
   ): string | undefined {
     const known = (key: string) => this.#reasons.get(OutlivedWindows.named(input, key));
     return (
-      known(input.sessionKey) ?? (input.continues === undefined ? undefined : known(input.continues))
+      known(input.sessionKey) ??
+      (input.continues === undefined ? undefined : known(input.continues))
     );
   }
 }
