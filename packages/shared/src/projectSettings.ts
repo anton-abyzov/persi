@@ -103,7 +103,23 @@ export function resolveProjectSettings(
   projectFile?: StudioProjectFile | null,
 ): ResolvedProjectSettings {
   const resolved = resolveProjectOverrides(settings, projectId, project);
-  return projectFile === undefined ? resolved : applyProjectFile(resolved, projectFile);
+  return withoutSavedLongRunningEffort(
+    projectFile === undefined ? resolved : applyProjectFile(resolved, projectFile),
+  );
+}
+
+/**
+ * A long-running effort stays with the thread that chose it. Every reader of
+ * the resolved default starts something else on it (a draft, a new thread, a
+ * worker, a fallback), so a default saved with that effort resolves without it.
+ */
+function withoutSavedLongRunningEffort(resolved: ResolvedProjectSettings): ResolvedProjectSettings {
+  const saved = resolved.settings.defaultModelSelection;
+  if (saved === null) return resolved;
+  const kept = withoutLongRunningEffort(saved);
+  return kept === saved
+    ? resolved
+    : { ...resolved, settings: { ...resolved.settings, defaultModelSelection: kept } };
 }
 
 function applyProjectFile(

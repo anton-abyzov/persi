@@ -506,6 +506,14 @@ describe("projectThreadModel", () => {
     expect(projectThreadModel(overridden, projectId, { defaultModelSelection: null })).toEqual(
       kept,
     );
+    // Drafts, coordinators and scheduled threads read the resolved default directly.
+    expect(
+      resolveProjectSettings(folded, projectId, { defaultModelSelection: persistent }).settings
+        .defaultModelSelection,
+    ).toEqual(kept);
+    expect(resolveProjectSettings(overridden, projectId).settings.defaultModelSelection).toEqual(
+      kept,
+    );
   });
 
   it("prefers a Project settings override over the saved field", () => {

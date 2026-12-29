@@ -5,6 +5,7 @@
  * message waits in its composer until the person signs in to a provider and
  * presses Send.
  */
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { scopeThreadRef } from "@specweave-studio/client-runtime/environment";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
@@ -72,7 +73,7 @@ export function waitingThreadModel(
   const configured = resolveProjectSettings(settings, project?.id ?? null, project).settings
     .defaultModelSelection;
   for (const selection of [configured, settings.defaultModelSelection])
-    if (known(selection)) return selection;
+    if (known(selection)) return withoutLongRunningEffort(selection);
   for (const entry of [
     ...entries.filter((candidate) => candidate.enabled),
     ...entries.filter((candidate) => !candidate.enabled),

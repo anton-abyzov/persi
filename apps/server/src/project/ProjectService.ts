@@ -796,7 +796,11 @@ export const make = Effect.gen(function* () {
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
         ...(input.initialWorkerModelSelection === undefined
           ? {}
-          : { initialWorkerModelSelection: input.initialWorkerModelSelection }),
+          : {
+              initialWorkerModelSelection: withoutLongRunningEffort(
+                input.initialWorkerModelSelection,
+              ),
+            }),
         ...(input.temporarySessionId === undefined
           ? {}
           : { temporarySessionId: input.temporarySessionId }),
@@ -1017,6 +1021,13 @@ export const make = Effect.gen(function* () {
           : {
               workspaceSettings: {
                 ...input.workspaceSettings,
+                ...(input.workspaceSettings.coordinatorModelSelection == null
+                  ? {}
+                  : {
+                      coordinatorModelSelection: withoutLongRunningEffort(
+                        input.workspaceSettings.coordinatorModelSelection,
+                      ),
+                    }),
                 ...(environment === undefined ? {} : { environment }),
               },
             }),
@@ -1063,7 +1074,9 @@ export const make = Effect.gen(function* () {
       yield* dropProjectModelOverride(
         input.projectId,
         existing.value.defaultModelSelection,
-        input.defaultModelSelection,
+        input.defaultModelSelection == null
+          ? input.defaultModelSelection
+          : withoutLongRunningEffort(input.defaultModelSelection),
         input.onlyIfDefaultModelUnset,
       );
       return yield* readCommitted(input.projectId);

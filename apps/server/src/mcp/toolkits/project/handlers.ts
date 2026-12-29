@@ -27,6 +27,7 @@ import {
   PERSONAL_ASSISTANT_PRIVATE_MESSAGE,
 } from "@specweave-studio/shared/personalAssistant";
 import {
+  isLongRunningEffortSelection,
   modelSelectionEffortValue,
   resolveEffort,
   withEffortSelection,
@@ -1570,6 +1571,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           });
         if (work !== undefined && input.defaultModelSelection != null)
           yield* assertAccountInGrant(work, input.defaultModelSelection.instanceId);
+        if ((input.defaultModelSelection?.options ?? []).some(isLongRunningEffortSelection))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "Persistent stays with the thread that chose it and cannot be saved as a default. Name another effort, or leave it out.",
+          });
         // A project with no folder: only a record, nothing on disk (1646).
         if (noFolder === true) {
           if (
