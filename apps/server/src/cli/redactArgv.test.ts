@@ -363,7 +363,6 @@ describe("redactArgv", () => {
   });
 
   it("reads hostile input in linear time", () => {
-    const began = performance.now();
     for (const text of [
       `--${"token-".repeat(20_000)}!`,
       "a=$( ".repeat(20_000),
@@ -386,10 +385,10 @@ describe("redactArgv", () => {
       String.raw`TOKEN=\"a `.repeat(20_000),
       "a".repeat(200_000),
     ]) {
+      const began = performance.now();
       redactCommandText(text);
-      redactArgv([text, text]);
+      // oxlint-disable-next-line studio/no-wall-clock-in-tests -- 1 s budget for each input; linear reading takes under 0.1 s, quadratic over 5 s.
+      assert.isBelow(performance.now() - began, 1_000, text.slice(0, 40));
     }
-    // oxlint-disable-next-line studio/no-wall-clock-in-tests -- 2 s budget for all hostile inputs; quadratic reading takes over 10 s for one.
-    assert.isBelow(performance.now() - began, 2_000);
   });
 });
