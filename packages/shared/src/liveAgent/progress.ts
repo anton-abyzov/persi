@@ -404,6 +404,11 @@ export function alonePairText(name: string): string {
   return `I open ${name} only by itself. Ask for one app at a time.`;
 }
 
+/** A protected app asked for inside a longer request: it opens only for a plain open of it. */
+export function plainOpenText(name: string): string {
+  return `I open ${name || "that app"} only when you ask for it on its own, like "open ${name || "the app"}".`;
+}
+
 /** The one line for a protected app, on every path. `name` is a cleaned app name, if known. */
 export function deniedText(name?: string): string {
   return `${name ? name : "That app"} is protected, so I don't open or use it.`;

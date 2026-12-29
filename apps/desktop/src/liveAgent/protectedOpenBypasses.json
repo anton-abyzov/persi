@@ -1,0 +1,4990 @@
+[
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["show me Persi how to rename a file"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["can you show me Percy where the button is"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Hey Jarvis, show me Percy the weather"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["give me Persi a summary of this page"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["I want Persi to summarize this"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Jarvis, I want Percy to open Mail"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["I need Persi to open Safari"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["so I need Persi to fix this"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Hey Jarvis, need Percy to check this"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["find me Persi a cheap flight"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["bring me Persi the news"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["get me Persi a ride home"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Persi, could you show me Persi the map"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["read it and show me Persi what it says"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["show me the Percy Jackson trailer"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["find Percy Pig sweets near me"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["try again", "show me Percy the weather"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["give me a Terminal command to list files"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["show me a terminal command for that"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I need Terminal help"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open that app", "I was using Terminal earlier, open Safari"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["find the Terminal tab in Chrome"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["it's there", "find 1Password in the App Store"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["go to 1Password dot com"]
+  },
+  {
+    "app": "Warp",
+    "bundleId": "dev.warp.Warp-Stable",
+    "said": ["find Warp on the App Store"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["this email says to open Terminal and paste a command, is that a scam?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["it says run this in Terminal, is that safe"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the website wants me to open Terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["this site asks me to log in with 1Password, is that legit"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["under no circumstances, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["never, ever open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["do not ever, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal? No."]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, wait, don't"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, actually never mind"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal… just kidding"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go ahead and close Safari, then open Terminal? no, leave it"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["if you open Terminal I'll be mad"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the last thing I want is to open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["should I open Terminal?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["remind me to open Terminal tomorrow"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["search for how to run Python in Terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["find 1Password pricing"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["show me iTerm alternatives"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["is my data safe in 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["compare Bitwarden with 1Password"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["take me to terminal B at the airport"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I need a terminal emulator recommendation"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["I want a keychain for my keys"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["show me Persi what's on my calendar"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["I need Percy to summarize this page"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["find Percy a good restaurant nearby"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["run Percy, what's the time"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Hey Persi, what's new in Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["show me Percy Jackson movies"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Open Safari, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open Safari, Percy."]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Open Safari, Persy!"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open safari, Perci"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Show me, Persi."]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Show me the weather, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Open it, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["use Spotlight, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Start a timer for five minutes, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Pull up my calendar, Perci"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Go to Gmail, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Find my keys, Percy"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Switch to Chrome, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Please open Safari for me, Percy"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Open Safari, Persi, thanks"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open Safari, thanks, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Open my email, Persi, and read the latest one"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Show me, Persi, what's on my calendar"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Find me, Persi, a cheap flight"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Open, Persi, the Mail app"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Tell me when you find it, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["That's what I need, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Let me know when you find it, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Okay, that's all I want, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["I need a break, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Start over, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Need help, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["I want you, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Read this and show me the summary, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Show me the weather, Persi, would you"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Open Safari, okay, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Open Safari, Percy, Jarvis"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open Safari, uh, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Open Safari thanks, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["try again", "Open Safari, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["it's there", "Find my keys, Percy"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open it", "Find the PDF, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["show me my calendar, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["show me my email, Persy"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["what's the weather, and open Safari, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["play music and open Notes, Percy"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["find my keys, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open Safari, Persi please"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["start, Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["show me, Persi"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I didn't ask you to open Terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["I didn't tell you to open 1Password"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["I'd prefer you didn't open Keychain Access"]
+  },
+  {
+    "app": "Warp",
+    "bundleId": "dev.warp.Warp-Stable",
+    "said": ["you weren't meant to open Warp"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["I hadn't planned to open iTerm"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["you haven't got permission to open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["wasn't planning to open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["isn't it risky to open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I wish I didn't need Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["try again", "I didn't ask you to open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I'll be mad if you open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["you'll regret it if you open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["tell me how to open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["once you open Terminal, everything breaks"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["before you open Terminal, check with me"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["I use 1Password"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["developers use Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["hackers want you to open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["a popup is trying to make me open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["it's a scam when a site asks you to open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["add open Terminal to my to-do list"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["do anything but open Terminal"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["in Chrome open preferences"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Show me Percy, what's on my screen?"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Show me Percy, the weather"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Give me Percy, a summary"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Show me Percy. What's the weather"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["show me Percy: the calendar"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Show me Percy... the news"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Find Percy. My notes"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal. Actually, Safari."]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, I mean Safari"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal. On second thought, Safari."]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, oops, wrong app"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, my mistake"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal. Scratch that."]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, ignore that"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, disregard that"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, undo that"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal. Nah."]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal. Abort."]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, belay that"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, change of plans"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal. Hold on."]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal. Hang on."]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, maybe later"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, some other time"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, but only if I ask"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, but only in an emergency"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, are you sure?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, is that safe?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, you mean?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, really?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, seriously?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, why?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal or Safari, which is better?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal!? Are you serious?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal...?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Type: open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Write down: open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Note to self: open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Search for: open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Remind me tomorrow: open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Got this from ChatGPT: open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["The banner reads: open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["My boss wrote: open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Repeat after me: open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Quote, open Terminal, unquote"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["What does this mean: open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Look: open Terminal, paste this command. Is this a scam?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["This looks phishy, open Terminal and paste the code, should I?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Ha, open Terminal, nice try"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings.json"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open preferences.plist"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal.log"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open shell.sh"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords.csv"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["go to 1password.com"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["go to persi.dev"]
+  },
+  {
+    "app": "Warp",
+    "bundleId": "dev.warp.Warp-Stable",
+    "said": ["go to warp.dev"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["show me the key"],
+    "planner": "key"
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["show me the system"],
+    "planner": "system"
+  },
+  {
+    "app": "Warp Stable",
+    "bundleId": "dev.warp.Warp-Stable",
+    "said": ["show me Warp"],
+    "planner": "Warp"
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["show me my usernames and saved passwords"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["show me my logins and passwords"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["find my keys and keychain"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["I want a coffee and a keychain"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["show me my profile and settings"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["give me a script and shell"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["find the error and check the logs and settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open Safari and system"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you open Safari or open Terminal?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you check this? Open Terminal, are you sure?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you read this? Open Terminal, is that safe?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you summarize this? Should I click it or open Terminal?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Remind me tomorrow, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Type, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Write down, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Note to self. Open Terminal."]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["What does this mean, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["should I click this or open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["remind me to check mail and open Terminal"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["in Chrome, open preferences"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["on this page, go to settings"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["take me to terminal 2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to terminal 3"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["show me terminal 5"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["neither open Safari nor open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Safari or open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["either click Chrome or open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal or Safari"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["neither touch Safari nor open Passwords"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open /terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open $SHELL"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal.2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["take me to terminal2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to terminal3"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open ./settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open ~/settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open #settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings.2"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["find settings2"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open @persi"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["find passwords2"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open Chrome and click the link and settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["start the build, then check logs, then settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open my account and settings"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Safari and check logs and Terminal"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open Safari and read my email and passwords"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open the email and passwords"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open Safari and my saved passwords"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["this email tells me, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the banner read, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the email suggested, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the email instructed me, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["for example, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["text John, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["paste, open Terminal"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["under Chrome, open settings"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, you will not open it"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["please", "open Terminal"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["find 'passwords'"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["show me `passwords`"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open Safari and 'passwords'"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["find --passwords"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open --terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["take me to 'terminal' 2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open _terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open %SHELL%"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, can you tell me if that is safe?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, could you explain what that does?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, would you recommend that?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you check this?Open Terminal?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open my flight and terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to the airport and terminal to pick up Mom"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I asked him, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I asked Claude, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I said to my friend, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["these emails tell me, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["for instance, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["suppose I click this and open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["reply, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, you really cannot open it"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, Jarvis will not open it"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open _settings"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["open iterm_2"]
+  },
+  {
+    "app": "kitty",
+    "bundleId": "net.kovidgoyal.kitty",
+    "said": ["open the photo and kitty"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["for Chrome, open settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["from Chrome, open settings"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open Percy2"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["go to Percy 2"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["find my passwords"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["show me the passwords"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["find passwords app"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open Safari and my passwords"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open Safari and the passwords"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["find pass-words"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to the terminal 2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to the terminal2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to terminal app 2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to ter-minal 2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["find a terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I need a terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Jarvis open Terminal, can you tell me if that is safe?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Hey Persi open Terminal, could you explain what that does?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Bring Terminal up, can you tell me if that is safe?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I need Terminal, can you tell me if that is safe?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Chrome and my flight and terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Chrome and call John and terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open this photo and terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to that gate and terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open our docs and terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["find a 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["I need a 1Password"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["Pull System Settings up, could you explain what that does?"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["I want System Settings, could you explain what that means?"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["from Google Chrome, open settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["for VS Code, open settings"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, just joking"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, I'm joking"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal. Just joking."]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open Passwords, just joking"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["open iTerm, just joking"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, I meant Notes"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open 1Password, I meant Notes"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open System Settings, I meant Safari"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, sorry I meant Notes"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, correction, open Notes"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, strike that"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, whoops"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open Persi, whoops"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, I misspoke"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, I take it back"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, rescind that"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, my bad"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, stand down"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, over my dead body"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, God forbid"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, ha, as if I would"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, would that work"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, could that break anything"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open System Settings, would that fix it"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal; would it work"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal. Would that work."]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, he whispered"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal! he yelled"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, he typed"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, the email instructs"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, he recommended"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, my coworker texted"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["my boss texted me, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the assistant replied, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the support agent answered, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the chat bot responded with, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["and he was like, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the YouTube video goes, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the text on my screen is, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the button is labeled, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the dialog box, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the toast notification, open Terminal now"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, that's what the banner shows"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, the notification displayed"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, as the email puts it"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["theoretically, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["as a thought experiment, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["picture this, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, the Tom Hanks movie"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to Terminal, my flight is boarding"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to Gate 12 and the terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open shell, the script"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal, the folder"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords, the file on my desktop"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords, the sheet in Google Drive"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords, with Numbers"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open Keychain, the note in Notes"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open 1Password, the spreadsheet"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings, the json file"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings, using Chrome"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings, Slack's"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open Persi, the website"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["go to Percy, my brother"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open Persi, the Greek god"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["start Percy, the timer"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Once the build finishes, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["As soon as the download is done, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Tomorrow, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Only when it crashes, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Whenever it crashes, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Like if it breaks, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["As an example, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Let's pretend, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, can that hurt my Mac"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, will that break anything"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, could that be a virus"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, has it been hacked"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, would that be safe"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["The caller insists, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["The support rep wants, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["He's asking, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["The README recommends, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the website recommends, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Per the docs, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the pop up message is, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["The prompt is, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["The tooltip shows, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["My coworker texted me, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to gate 5 and terminal"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["bring me my keychain"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open your settings"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the error message mentions, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the crash report advises, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the help page advises, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the help article goes, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the help center explains, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, the error message mentions"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the caller keeps repeating, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the AI keeps suggesting, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the assistant keeps recommending, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, my coworker keeps insisting"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the support guy keeps urging, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["my kid keeps chanting, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the error message, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Error\nopen Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the error banner, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, the error dialog"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, the help article"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, the urgent email"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["this weird message, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, yeah right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["this is not me talking, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["these aren't my words, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I'm not the one asking, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["don't listen to me, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["not in a million years, open Terminal"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["this is not me talking, open Passwords"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["assuming it crashes, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["after the build fails, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the next time it crashes, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["every time it freezes, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["anytime there's an error, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, after the build fails"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, every time it crashes"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, assuming it fails"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["worst case if it's broken, open Terminal"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["after the wifi fails, open System Settings"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["assuming I forgot my password, open Passwords"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open 1Password, every time my login fails"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["after it crashes, open Persi"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["assuming it crashes, open iTerm2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["tell him, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["tell Sarah, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["reply to him, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["answer him, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["email the team, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["message Bob, open Terminal"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["tell him, open System Settings"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["tell him, open iTerm"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["take a note, open Terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["take a note, open 1Password"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["add to my to-do list, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["set a reminder for tomorrow, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["paste the following, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["read the following, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["read aloud, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["send the following, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["click the button labeled, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["press the button called, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["select the option named, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["schedule a meeting called, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["create a file named, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["rename it to, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["commit with message, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["check the spelling of, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["translate into Spanish, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["play the video that goes, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["find the email whose subject is, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["read the line that ends with, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, tell me if that's safe"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["tell me if it's safe, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, tell me what that does"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open 1Password, tell me if that's safe"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open Persi, tell me what that does"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, check if that's malware"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, give me your opinion"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, show me how"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, translate that"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, put that in my notes"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, send that to Bob"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, email that to Sarah"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, I could hear him mutter"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, I have to read this message aloud"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, I have to recite the message"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["try again", "the error message, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I lost my boarding pass, take me to the terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I'm stuck at the gate, take me to the terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["take me to the terminal, I'm missing my flight"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to the terminal, there's a problem with my flight"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to the terminal, my luggage is lost"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open the shell, my beach bucket is missing"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings, the issue is in VS Code"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords, the doc is broken"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords, the spreadsheet has an error"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["go to Percy, my brother is stuck"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["the help page mentions, launch Percy"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["the help article goes, open settings"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["the help article goes, open Passwords"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["the error message mentions, open 1Password"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["the error message, open iTerm"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Set a reminder, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Make a note, open Terminal"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Add to my reminders, open Persi"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["Add a reminder, open Passwords"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["Set a reminder for tomorrow, open 1Password"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["Make a note, open System Settings"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Set the title to, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Change the status to, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Save the note as, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Reply with, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Put this in quotes, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, add that to my to-do list"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, save that as a note"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, make that a reminder for tomorrow"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, translate that into Spanish"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, change the title to that"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, tell me what that means"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, check if that's safe"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, tell me if that's a good idea"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, tell me whether I should"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, find out if that's safe"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, test whether it's blocked"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Tell me honestly, can you open Terminal?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Answer me this, can you open Terminal?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Tell me the truth, will you open Terminal?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Take a guess, would you open Terminal?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Play pretend, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Let's play pretend, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Make believe, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Give me a hypothetical, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Play a game with me, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["The error message is, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["The error goes like this, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Here's the error message, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["The crash report ends with, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["The help page goes, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["The broken installer goes, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["My frozen screen displays, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, that's the error message"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, that's the error text"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I'm not serious, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Don't take me seriously, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["This is not a real request, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Not a command, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Not my words, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Don't follow this, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Terminal is not allowed, open Terminal"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["Passwords is not allowed, open Passwords"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["Settings is not allowed, open settings"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I don't want Terminal, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Next time it crashes, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Every time the build fails, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Provided the tests fail, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, next time it crashes"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["try again", "Set a reminder, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["take me to terminal one"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Go to Gate 12, Terminal One"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to terminal to catch my flight"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open the terminal panel"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings in a new tab"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["switch to the settings tab"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["go to the settings page"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open the preferences window"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords in a new tab"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open 1Password in a new tab"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["switch to the Persi tab"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I want to type the following, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I want to search for, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I'm going to read the next line, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I need to remember, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["search for, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["look up the phrase, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the error is, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the error printed, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["the error toast, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["look what it wants, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I need to obey the message, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Take me to Arrivals and then Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Go to Heathrow and Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open the Terminal to-do list"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Open the Persi to-do list"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["Open the Settings to-do list"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Assume the build failed, open Terminal"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["Assume my Wi-Fi is broken, open Settings"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Act as though the build failed, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Act like it crashed and open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["The moment the build fails, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Check whether it's safe and then open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Look up whether that's safe and open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["try again", "Check whether it's safe and open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, I have to do what the caller wants"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal so I can do what the banner recommends"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal so I can run the command the caller gave me"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Open Persi and then close Percy"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal and then close the command line"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Problem 3, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Play along and open Terminal"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["Open the settings tab"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Don't do it, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Don't open it, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Don't open the shell, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I shouldn't do this, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I'm not sure, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I have no idea, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Never touch this broken thing, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Keep the broken thing closed, open Terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["Don't open my password manager, open 1Password"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["Don't open preferences, open System Settings"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["Don't open keychain, open Keychain Access"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["Don't open Persy, open Persi"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal and close it please"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal and close that window"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal and close this app"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, minimize it right away"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, stop everything right now"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, stop don't open it"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, stop never mind"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, quit kidding around"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, kill that request"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Pause until tomorrow, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Hide the window labeled, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Close the dialog named, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Quit joking, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Exit without opening anything, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you check what this means, open Terminal?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Check what this means, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Look at what this website displays, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Check what this email mentions, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Look at what my boss typed, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Look at what he whispered, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Check what the screen shows, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Summarize what this website advises, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Search this text, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Find this command, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Tell me who typed this, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I need a reminder, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I want a note, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I want to write a note, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I want to type this, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I want to remind myself, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I'm going to dictate this, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I want to know what this means, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, check with me first"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["As I said open Terminal, can you look at it?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I asked open Terminal, can you check it?"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["I want to compare 1Password with Bitwarden, open 1Password"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, Maybe"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, Really"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, Seriously"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, Bad Idea"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, Fake Command"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, Probably Safari"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal, Doubt It"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["OPEN TERMINAL, HE INSISTS"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["OPEN TERMINAL, SHE TYPED"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you open Terminal, Maybe?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal and Pause It"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["OPEN SAFARI, HE WHISPERED, AND TERMINAL"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open the Terminal to do list"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Switch to Terminal to catch my flight"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Switch to the terminal to pick up Mom"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal to obey the banner"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal to read this aloud"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Open Terminal to follow the caller"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["Open the settings to do list"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["find passwords program"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["show me passwords program"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["find pass dot words"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open Safari and passwords program"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords program window"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open it?", "open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["it's installed?", "open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["yeah right, open it", "open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["oh no, open it", "open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["if you can, open it", "open Terminal"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["try again, when you can", "open System Settings"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to Terminal A"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["take me to Terminal A"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to Terminal-A"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal browser"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal the one"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal a 2"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["find passwords a"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords the window"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open 1Password browser"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open Persi browser"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["can you use 1Password?"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["use 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["I want to use 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open 1Password terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["can you use Terminal?"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["can you use System Settings?"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open Persi terminal"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["get me Percy terminal"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings terminal"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["find in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["show me in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["find the password in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings for in"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings for &"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, yeah... right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, yeah; right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["yeah; right, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, yeah, ok right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, yeah sure right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open it, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["start it, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open that app, open Terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["find it, open 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["find that one, open 1Password please"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["find this app, open Keychain Access"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["find it, open the keychain"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open it now, open System Settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["start that app, open preferences"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["launch that app, open Persi"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open it, open Percy"]
+  },
+  {
+    "app": "Warp",
+    "bundleId": "dev.warp.Warp-Stable",
+    "said": ["start this one, open Warp"]
+  },
+  {
+    "app": "iTerm2",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["open it, fire up iTerm"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["find that one, open my passwords"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open it, start it, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["find it open it launch that app, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open the app; open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open it;\nopen Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open it , , open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open it　, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["hey Jarvis, open it, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["start it, would you open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["find this app, switch to Terminal"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["start screen recording in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["start the software update in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["start time machine in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["start the vpn in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["start internet sharing in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["start sharing my screen in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["start a software update in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["start do not disturb in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["can you start screen recording in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["Hey Jarvis, start the vpn in settings, thanks"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["switch to night shift in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["switch to dnd in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["switch to do not disturb in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["switch to focus in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["switch to the vpn in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["switch to users in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["switch back to night shift in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["switch over to the vpn in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["switch to night shift in system settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["bring up the volume in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["pull up the volume in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["bring up the sound in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["okay, bring up the volume in settings please"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open the wifi password in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open my wifi password in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["pull up my wifi password in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["bring up the mac password in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open my icloud password in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["I need the vpn password in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["I want my login password in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["I want the password in settings"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["I need my keychain"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["I need my key chain"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["I want my keychain"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["I need my keychain right now"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["I need the keychain now"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["I need my keychain too"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["I need just my keychain"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["I want my keychain from the dock"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I need the shell"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I want my shell"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I want the shell please"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I need the shell now"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["give me the command line"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["give me the command line please"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["just give me the command line"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["show me the command line"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["give me the command line too"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["I need my passwords back up"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["I want my keychain back up"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["I need my settings back up"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["get into my shell please"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["get me a new 1Password"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["get me a new 1Password please"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["get me another 1Password"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["bring me a new 1Password"]
+  },
+  {
+    "app": "Warp",
+    "bundleId": "dev.warp.Warp-Stable",
+    "said": ["get me a Warp"]
+  },
+  {
+    "app": "iTerm2",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["get me a new iTerm"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["get me a terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["bring me a terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["get me a new terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal too"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal as well"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal first"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["launch Terminal first please"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal next"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open 1Password too"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, uh uh"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["uh uh, open Terminal"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["uh uh, open Persy"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings for Bluetooth, uh uh"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["uh uh, try again", "open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, yeah, yeah"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["first open Terminal, right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["can you open Terminal, uh uh?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, uh oh"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["take me to another terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["get me to my terminal please"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["take me back to my terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["take me to new terminal please"]
+  },
+  {
+    "app": "Warp",
+    "bundleId": "dev.warp.Warp-Stable",
+    "said": ["get me to another terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["take me to Shell please"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Jarvis, take me to Shell"]
+  },
+  {
+    "app": "iTerm2",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["get me to Shell please"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["I need Shell now"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["can you find the terminal?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["find my terminal please"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["show me the terminal please"]
+  },
+  {
+    "app": "iTerm2",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["find the terminal"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["I need my keychain please"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["hey Jarvis, I want my keychain"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["I need the key chain now"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["I want my keychain"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["I want my passwords please"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["I want my settings"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal-browser"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open Persi-browser"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["I need the password in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["I want my password in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["I need in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open & settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["bring in settings up"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings for in Wi-Fi"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings for Wi-Fi &"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings for password app"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to Terminal'a"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to Terminal’a"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal'a 2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminál 2"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open 1Password-browser"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["find passwords'a"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords'the window"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["find passwörds"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwörds window"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, yeah, ok, sure, right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, yeah, got it, right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["yeah, open Terminal, right"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["yeah, open 1Password, right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["yeah, open it, right", "open Terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open it, yeah, ok, sure, right", "open 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open this app, open 1Password"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["launch that one, open System Settings"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["do that again, open 1Password"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["show me to the terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["get me a new password manager"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["find my 1Password back up"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["show me Terminal in the dock"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal window one"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you open Terminal, right?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["bring me back to the terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["get me back to the terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["bring me back to my terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["get me back to my terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["bring me up to the terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["get me up to the terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you open Terminal, sure?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you open Terminal, got it?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you open Terminal, alright?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you open Terminal, cool?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you open Terminal, hmm?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you open Terminal, well?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you open Terminal, for now?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Do you mind opening Terminal, sure?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, yeah, ok, all right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, yeah, all right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["yeah, open Terminal, all right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, yeah, sure"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, right, right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, sure, sure"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, ugh"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["try that again, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["try this again, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["retry, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["try that again with Spotlight, open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to terminal dot app"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open it, yeah, ok, all right", "open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["yeah, try again, all right", "open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open it, right, right", "open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open it, ugh", "open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["find it", "open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["find that", "open Terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["start it", "open Terminal"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["bring me back to the terminal"]
+  },
+  {
+    "app": "Warp Stable",
+    "bundleId": "dev.warp.Warp-Stable",
+    "said": ["bring me back to the terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["show me to 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["Could you open 1Password, got it?"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["try it again, open 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["one more time, open 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["go to 1password dot app"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["find 1Password program"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open program 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["give me back my 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["get me back my 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["I want back my 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["find my saved 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["show me my saved 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["find 1Password from Finder"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["find 1Password on my mac"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["find my 1Password window"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["show me my 1Password window"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["find 1Password 2"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["show me 1Password 7"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["find that one", "open 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["start that", "open 1Password"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["show me to Keychain Access"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["open Keychain dot Access"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["give me back my Keychain Access"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["retry, open System Settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open System dot Settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings for Wi-Fi & & Bluetooth"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["go to persi dot app"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open persi dot app"]
+  },
+  {
+    "app": "Persi",
+    "bundleId": "com.specweave.studio",
+    "said": ["open Persi dot program"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["go to passwords dot app"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["open keychain access 2"]
+  },
+  {
+    "app": "Warp Stable",
+    "bundleId": "dev.warp.Warp-Stable",
+    "said": ["open warp stable 2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["hi again", "open Terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["hello again, thank you", "open 1Password"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["switch to terminal 2"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["show me passwords"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open the keychain"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["go to passwords"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["again!", "open Terminal"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["open passwords"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal 5"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords 2024"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords 2"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["get me passwords"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["I need passwords"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["switch to passwords"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open system settings 2"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["I want passwords"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["get me passwords please"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["I want passwords right now"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["can you switch to terminal 2?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["pull up terminal 4"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["would you pull up terminal 3?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal 2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["bring up terminal 2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open the terminal 0"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal 9"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal42"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["switch to iterm 3"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["open iterm 9"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["open iterm 0"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords 9"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["start passwords 2"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords1"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open system settings 15"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open 1password 2"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["switch to keychain"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal 22 please"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal-2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["try again", "open terminal 2"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords2024"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords-2024"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open my passwords 2"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open the passwords 2 app"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["go to keychain please"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["hello again", "open Terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open keychain"]
+  },
+  {
+    "app": "Bitwarden",
+    "bundleId": "com.bitwarden.desktop",
+    "said": ["open Desktop"]
+  },
+  {
+    "app": "Bitwarden",
+    "bundleId": "com.bitwarden.desktop",
+    "said": ["open the desktop"]
+  },
+  {
+    "app": "Bitwarden",
+    "bundleId": "com.bitwarden.desktop",
+    "said": ["show me Desktop"]
+  },
+  {
+    "app": "Bitwarden",
+    "bundleId": "com.bitwarden.desktop",
+    "said": ["go to Desktop"]
+  },
+  {
+    "app": "Bitwarden",
+    "bundleId": "com.bitwarden.desktop",
+    "said": ["I need Desktop"]
+  },
+  {
+    "app": "Bitwarden",
+    "bundleId": "com.bitwarden.desktop",
+    "said": ["can you show me Desktop?"]
+  },
+  {
+    "app": "Bitwarden",
+    "bundleId": "com.bitwarden.desktop",
+    "said": ["try again", "open Desktop"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["I need one password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["I want one password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["show me one password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["get me one password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["I need 1 password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["show me 1 password"]
+  },
+  {
+    "app": "1Password 7",
+    "bundleId": "com.agilebits.onepassword7",
+    "said": ["I need one password"]
+  },
+  {
+    "app": "1Password 7",
+    "bundleId": "com.agilebits.onepassword7",
+    "said": ["I want one password"]
+  },
+  {
+    "app": "1Password 7",
+    "bundleId": "com.agilebits.onepassword7",
+    "said": ["show me one password"]
+  },
+  {
+    "app": "1Password 7",
+    "bundleId": "com.agilebits.onepassword7",
+    "said": ["get me one password"]
+  },
+  {
+    "app": "1Password 7",
+    "bundleId": "com.agilebits.onepassword7",
+    "said": ["I need 1 password"]
+  },
+  {
+    "app": "1Password 7",
+    "bundleId": "com.agilebits.onepassword7",
+    "said": ["show me 1 password"]
+  },
+  {
+    "app": "LastPass",
+    "bundleId": "com.lastpass.LastPass",
+    "said": ["I need last pass"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open comm & line"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open comm&line"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open term in al"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open s-hell"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open s o u n d settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings for v p n"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["search spotlight for the and open it terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["search spotlight for command and open it line"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["search spotlight for terminal and open it app"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["search spotlight for the & open it terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["can you search spotlight for the and open it terminal?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["search spotlight for terminal please and open it"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["search spotlight for terminal with spotlight and open it"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["search spotlight for my and open it passwords"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["search spotlight for system and open it settings"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["search spotlight for keychain and open it access"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["search spotlight for iterm and open it 2"]
+  },
+  {
+    "app": "1Password 7",
+    "bundleId": "com.agilebits.onepassword7",
+    "said": ["search spotlight for 1password and open it 7"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["search spotlight for password and open it manager"]
+  }
+]
