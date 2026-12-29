@@ -147,7 +147,11 @@ it("lists a relative name the host settled and a full path to the same file once
     ["x.png", "m3"],
     ["notes.md", "m2"],
   ]);
-  expect(settleThreadArtifacts([relative], settled)[0]?.key).toBe(artifacts[0]?.key);
+  // Alone, it keeps the key it was written under, so an open viewer stays on it, and points at
+  // the file the host found.
+  const [alone] = settleThreadArtifacts([relative], settled);
+  expect(alone?.key).toBe(relative.key);
+  expect(alone && "meta" in alone ? alone.meta.filePath : null).toBe("/work/apps/web/src/x.png");
 });
 
 it("leaves out placeholder paths and keeps real names with other punctuation", () => {

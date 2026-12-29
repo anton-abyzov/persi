@@ -279,15 +279,18 @@ export function settleThreadArtifacts(
   settled: ReadonlyMap<string, MarkdownFileLinkMeta>,
 ): ThreadArtifact[] {
   const seen = new Set<string>();
+  // Each entry keeps the key it was written under, so a viewer open on it stays open while the
+  // host settles the list again. Only the comparison uses where the host found the file.
   return authored
-    .flatMap((artifact): ThreadArtifact[] => {
-      if (!("meta" in artifact)) return [artifact];
+    .flatMap((artifact): Array<readonly [string, ThreadArtifact]> => {
+      if (!("meta" in artifact)) return [[artifact.key, artifact]];
       const meta = settled.get(artifact.key) ?? artifact.meta;
       if (meta.glob || meta.expansions) {
         // Newest first, like the rest, so stepping through reads in written order.
         return (meta.expansions ?? [])
           .filter((file) => !file.unresolved && !file.requiresHost)
           .map((file) => fileArtifact(file, artifact.messageId))
+          .map((file) => [file.key, file] as const)
           .toReversed();
       }
       // A file the host does not have, or a bare name it has not confirmed
@@ -295,11 +298,19 @@ export function settleThreadArtifacts(
       if (meta.unresolved || meta.requiresHost) return [];
       // The first guess may sit beside a placeholder; wait for the host's answer.
       if (meta.candidates && isPlaceholderPath(meta.filePath)) return [];
-      // Keyed by where the host found it, so a relative name and a full path
+      // Compared by where the host found it, so a relative name and a full path
       // to the same file are one entry.
-      return [fileArtifact(meta, artifact.messageId)];
+      const found = fileArtifact(meta, artifact.messageId);
+      return [[found.key, { ...found, key: artifact.key }]];
     })
-    .filter((artifact) => !seen.has(artifact.key) && !!seen.add(artifact.key));
+    .filter(
+      ([foundKey, artifact]) =>
+        !seen.has(foundKey) &&
+        !seen.has(artifact.key) &&
+        !!seen.add(foundKey) &&
+        !!seen.add(artifact.key),
+    )
+    .map(([, artifact]) => artifact);
 }
 
 /**

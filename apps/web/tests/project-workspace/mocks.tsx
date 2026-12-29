@@ -1402,6 +1402,7 @@ export const useArchivedThreadSnapshots = () => {
 
 export const useAssetUrlState = () => ({ _tag: "Loading" });
 export const useAssetUrlRefresh = () => async () => null;
+export const isTransientAssetFailure = () => false;
 export const AttachmentFilePreview = () => <p>Attachment preview fixture</p>;
 export const ReadOnlySourcePreview = () => <p>Source preview fixture</p>;
 
