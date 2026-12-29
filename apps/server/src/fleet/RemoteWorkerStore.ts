@@ -1,3 +1,4 @@
+import { OrchestratorMcpThreadAsks } from "@specweave-studio/contracts";
 import {
   StudioFleetRemoteWorkerState,
   StudioFleetWorkerAccess,
@@ -130,6 +131,11 @@ export const RemoteWorkerRecord = Schema.Struct({
       woke: Schema.optionalKey(Schema.Struct({ at: Schema.String, key: Schema.String })),
     }),
   ),
+  /**
+   * What its thread holds open for the person there, as its machine last
+   * said. Null once that is settled; absent from a machine that never said.
+   */
+  asks: Schema.optionalKey(Schema.NullOr(OrchestratorMcpThreadAsks)),
   /** The mode it was started with; rows written before this have none. */
   runtimeMode: Schema.optionalKey(StudioFleetWorkerAccess),
   /** The caller's own mode when the machine's worker grant lowered it to `runtimeMode`. */
@@ -172,7 +178,7 @@ export class RemoteWorkerStore extends Context.Service<
       id: string,
       change: (current: RemoteWorkerRecord | undefined) => RemoteWorkerRecord | undefined,
     ) => Effect.Effect<RemoteWorkerRecord | undefined, RemoteWorkerStoreError>;
-    /** Drops settled rows untouched for 30 days. */
+    /** Drops settled rows untouched for 30 days, unless one still holds a decision open. */
     readonly prune: (now: number) => Effect.Effect<number, RemoteWorkerStoreError>;
   }
 >()("specweave-studio/fleet/RemoteWorkerStore") {}
@@ -241,9 +247,11 @@ const make = Effect.gen(function* () {
         const workers = yield* read;
         const kept = workers.filter(
           (worker) =>
+            (worker.state === "idle" && worker.asks?.decision != null) ||
             !["idle", "stopped", "disposed", "launch_unknown", "paused_auth"].includes(
               worker.state,
-            ) || now - Date.parse(worker.updatedAt) < Duration.toMillis(PRUNE_AFTER),
+            ) ||
+            now - Date.parse(worker.updatedAt) < Duration.toMillis(PRUNE_AFTER),
         );
         if (kept.length !== workers.length) yield* write(kept);
         return workers.length - kept.length;

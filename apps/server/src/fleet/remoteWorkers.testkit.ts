@@ -432,6 +432,9 @@ export const setup = (
   const timings = Layer.succeed(RemoteWorkerFollower.RemoteWorkerFollowerTimings, {
     waitMs: 50,
     confirmWaitingMs: 5,
+    askFloorMs: 2,
+    askFirstLookMs: 5,
+    askRecheckMs: 10,
     backoffStartMs: 5,
     backoffMaxMs: 20,
     lostContactMs: 60_000,

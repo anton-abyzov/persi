@@ -1,18 +1,12 @@
 import * as DateTime from "effect/DateTime";
 import {
   CommandId,
-  EnvironmentId,
   MessageId,
   type OrchestrationV2Notification,
   projectExecutionIsFenced,
   ThreadId,
 } from "@specweave-studio/contracts";
-import {
-  formatStudioThreadHref,
-  studioThreadLinkLabel,
-} from "@specweave-studio/shared/studioThreadLinks";
-import { coordinatorSourceTitle } from "@specweave-studio/shared/coordinatorReplySources";
-import type { RemoteWorkerRef } from "./remoteWorkerMatching.ts";
+import { formatStudioThreadHref } from "@specweave-studio/shared/studioThreadLinks";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -46,6 +40,7 @@ import {
 } from "./handoffDelivery.ts";
 import * as HandoffLocalThread from "./handoffLocalThread.ts";
 import { ownerMachineNames } from "./machineNames.ts";
+import { makeRemoteWorkerAsks } from "./remoteWorkerAsks.ts";
 import * as RemoteStudioMcpClient from "./RemoteStudioMcpClient.ts";
 import {
   isTerminalThreadStatus,
@@ -62,6 +57,11 @@ export interface RemoteWorkerFollowerTimingsShape {
    * on the person; the next full wait would leave them a wait longer without the ask.
    */
   readonly confirmWaitingMs: number;
+  /** The least time between two waits on a machine that reports what its threads ask. */
+  readonly askFloorMs: number;
+  /** How soon after a run ends its report is looked at, and how often until its decision closes. */
+  readonly askFirstLookMs: number;
+  readonly askRecheckMs: number;
   readonly backoffStartMs: number;
   readonly backoffMaxMs: number;
   readonly lostContactMs: number;
@@ -92,6 +92,9 @@ export const RemoteWorkerFollowerTimings = Context.Reference<RemoteWorkerFollowe
     defaultValue: () => ({
       waitMs: 120_000,
       confirmWaitingMs: 15_000,
+      askFloorMs: 1_000,
+      askFirstLookMs: 5_000,
+      askRecheckMs: 30_000,
       backoffStartMs: 5_000,
       backoffMaxMs: 5 * 60_000,
       lostContactMs: 24 * 60 * 60_000,
@@ -126,41 +129,7 @@ type WakeOutcome = "sent" | "pending" | "disposed" | "transferred";
 
 const TRANSFERRED_MESSAGE = "Another machine took over as coordinator. It follows this worker now.";
 
-/**
- * The status a followed worker shows while its run is blocked on the person
- * on its own machine (a question, a sign-in or an approval there), instead of
- * reading as working for as long as nobody answers it.
- */
-export const REMOTE_WORKER_WAITING_ON_YOU = "waiting_on_you";
-
-/**
- * Tells the caller, once per run, that its worker waits on the person. The
- * words are fixed; nothing from the remote agent is quoted. The ask belongs
- * to the worker's thread, where the app shows it and the notification points:
- * a caller that restated it would hold a second, stale copy of one ask.
- */
-export function remoteWorkerWaitingOnYou(input: RemoteWorkerRef): {
-  readonly text: string;
-  readonly notification: OrchestrationV2Notification;
-} {
-  const link = `[${studioThreadLinkLabel(input.title.slice(0, 200), "worker")}](${input.threadRef})`;
-  return {
-    text: `Remote worker ${link} on ${input.machineLabel} is waiting on the user: its run asked for an answer, a sign-in or an approval there. Persi shows the user that ask in the worker's thread, and it is that thread's to hold: do not tell the user, and never write Blockers for it. End this turn without a reply unless you can settle it yourself. You are woken again when its run finishes.`,
-    notification: {
-      source: { kind: "background_task" },
-      replySources: [
-        {
-          kind: "thread",
-          threadId: ThreadId.make(input.remoteThreadId),
-          environmentId: EnvironmentId.make(input.environmentId),
-          title: coordinatorSourceTitle(input.title) ?? "Worker",
-        },
-      ],
-      outcome: "unknown",
-      summary: `${link} on ${input.machineLabel} needs you.`,
-    },
-  };
-}
+export { REMOTE_WORKER_WAITING_ON_YOU, remoteWorkerWaitingOnYou } from "./remoteWorkerAsks.ts";
 
 export class RemoteWorkerFollower extends Context.Service<
   RemoteWorkerFollower,
@@ -385,79 +354,19 @@ const make = Effect.gen(function* () {
       ? `remote-worker-wake:${row.id}`
       : `remote-worker-wake:${row.id}:${key}`;
 
-  /** Rows whose last poll saw a pending request. */
-  const pendingSeen = new Set<string>();
-  /**
-   * Whether the worker's thread has a request open to the person: true only
-   * once one is seen on two polls in a row. Undefined when the other machine
-   * could not say or the request is new; the last answer then stands.
-   */
-  const waitsOnPerson = (row: RemoteWorkerStore.RemoteWorkerRecord) =>
-    Effect.gen(function* () {
-      if (row.remoteThreadId === null) return undefined;
-      const semaphore = yield* permitFor(row.machineId);
-      const read = yield* semaphore
-        .withPermits(1)(
-          ask(row, {
-            tool: "studio_thread_read",
-            arguments: { threadId: row.remoteThreadId, limit: 1, runLimit: 1 },
-          }),
-        )
-        .pipe(Effect.result);
-      if (read._tag === "Failure") return undefined;
-      const thread = isRecord(read.success) ? read.success.thread : undefined;
-      const count = isRecord(thread) ? thread.pendingRequestCount : undefined;
-      if (typeof count !== "number") return undefined;
-      if (count === 0) {
-        pendingSeen.delete(row.id);
-        return false;
-      }
-      // A Full access machine answers its own approvals within moments; only a
-      // request still open on the next poll is waiting on the person.
-      if (pendingSeen.has(row.id)) return true;
-      pendingSeen.add(row.id);
-      return undefined;
-    });
-
-  /** Notes a run blocked on the person and tells the caller once for that run. */
-  const noteWaitingOnYou = (
-    row: RemoteWorkerStore.RemoteWorkerRecord,
-    runId: string | null,
-    status: string,
-  ) =>
-    Effect.gen(function* () {
-      let waiting = yield* waitsOnPerson(row);
-      if (waiting === undefined && pendingSeen.has(row.id)) {
-        // First sight of an open request: confirm it now, not a full wait from now.
-        yield* Effect.sleep(Duration.millis(timings.confirmWaitingMs));
-        waiting = yield* waitsOnPerson(row);
-      }
-      const shown =
-        waiting === true ||
-        (waiting === undefined && row.lastStatus === REMOTE_WORKER_WAITING_ON_YOU)
-          ? REMOTE_WORKER_WAITING_ON_YOU
-          : status;
-      if (row.lastStatus !== shown) yield* update(row.id, () => ({ lastStatus: shown }));
-      if (
-        shown !== REMOTE_WORKER_WAITING_ON_YOU ||
-        row.lastStatus === REMOTE_WORKER_WAITING_ON_YOU ||
-        !row.reportBack ||
-        row.remoteThreadId === null
-      )
-        return;
-      // One notice per run: the orchestrator ignores a command id it already took.
-      yield* wake(
-        row,
-        `remote-worker-waiting:${row.id}:${runId ?? "no-run"}`,
-        remoteWorkerWaitingOnYou({
-          environmentId: row.environmentId,
-          remoteThreadId: row.remoteThreadId,
-          title: row.title,
-          threadRef: formatStudioThreadHref(row.remoteThreadId, row.environmentId),
-          machineLabel: yield* machineLabel(row.machineId),
-        }),
-      );
-    });
+  const asks = makeRemoteWorkerAsks({
+    timings,
+    scope,
+    findRow,
+    update,
+    ask: (row, input) =>
+      Effect.flatMap(permitFor(row.machineId), (semaphore) =>
+        semaphore.withPermits(1)(ask(row, input)),
+      ),
+    setReachable,
+    machineLabel,
+    wake,
+  });
 
   const wakeMessage = (row: RemoteWorkerStore.RemoteWorkerRecord, status: string) =>
     Effect.map(machineLabel(row.machineId), (label) =>
@@ -960,6 +869,8 @@ const make = Effect.gen(function* () {
         const owed = owesResult(row) ? row.handoff : undefined;
         const awaiting = owed?.awaiting;
         const semaphore = yield* permitFor(row.machineId);
+        const askedAt = yield* now;
+        const waitFor = asks.waitArguments(row, row.followedRunId);
         const result = yield* semaphore
           .withPermits(1)(
             ask(
@@ -970,9 +881,9 @@ const make = Effect.gen(function* () {
                     arguments: {
                       threadId: row.remoteThreadId,
                       ...(row.followedRunId === null ? {} : { runId: row.followedRunId }),
-                      timeoutMs: timings.waitMs,
+                      ...waitFor,
                     },
-                    timeoutMs: timings.waitMs + 15_000,
+                    timeoutMs: waitFor.timeoutMs + 15_000,
                   }
                 : {
                     // No run to wait on yet: its runs and their messages say what to do.
@@ -1036,11 +947,10 @@ const make = Effect.gen(function* () {
           }
           if (answer.timedOut === true || !isTerminalThreadStatus(status)) {
             // A run still open may be held on a question to the person over there.
-            yield* noteWaitingOnYou(row, runId, status);
-            if (answer.timedOut !== true)
-              yield* Effect.sleep(Duration.millis(timings.backoffStartMs));
+            yield* asks.noteOpenRun(row, runId, status, answer, askedAt);
             continue;
           }
+          yield* asks.noteEndedRun(row, answer);
           if (owed !== undefined) {
             // Its run ended: what that means is read from the thread's runs, the same
             // way whoever saw it end. A run that was only stopped reports nothing.
@@ -1146,7 +1056,7 @@ const make = Effect.gen(function* () {
     });
 
   const follow: RemoteWorkerFollower["Service"]["follow"] = (rowId) =>
-    exclusive(`follow:${rowId}`, followLoop(rowId));
+    exclusive(`follow:${rowId}`, followLoop(rowId).pipe(Effect.andThen(asks.watchEnded(rowId))));
 
   /**
    * A row reported failed before fallback runs were followed: picks up the
@@ -1494,6 +1404,12 @@ const make = Effect.gen(function* () {
         current - Date.parse(row.updatedAt) < timings.redeliverWithinMs
       )
         yield* redeliver(row);
+      // Finished with something open, or just before this server stopped.
+      if (
+        row.asks ||
+        (row.state === "idle" && current - Date.parse(row.updatedAt) < timings.redeliverWithinMs)
+      )
+        yield* asks.watch(row.id);
       if (
         row.state === "idle" &&
         row.lastStatus === "failed" &&

@@ -476,6 +476,19 @@ export const StudioFleetRemoteWorker = Schema.Struct({
    * going ("run"). Absent once a run is followed, and for every other worker.
    */
   awaiting: Schema.optionalKey(Schema.Literals(["handoff", "run"])),
+  /** What its thread asks the person there. Absent when nothing, and from an older machine. */
+  asks: Schema.optionalKey(
+    Schema.Struct({
+      /** The project the thread is in on its own machine. */
+      projectId: Schema.String,
+      /** Kinds are open: a newer machine may add one. */
+      pending: Schema.Array(Schema.Struct({ id: Schema.String, kind: Schema.String })),
+      /** The decision a finished worker's report left open, and the run it belongs to. */
+      openDecision: Schema.NullOr(
+        Schema.Struct({ text: Schema.String, runId: Schema.NullOr(Schema.String) }),
+      ),
+    }),
+  ),
 });
 export type StudioFleetRemoteWorker = typeof StudioFleetRemoteWorker.Type;
 

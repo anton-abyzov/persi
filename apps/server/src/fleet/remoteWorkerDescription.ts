@@ -10,6 +10,17 @@ import { Effect } from "effect";
 import { owesResult } from "./handoffDelivery.ts";
 import { launcherOf, type RemoteWorkerRecord } from "./RemoteWorkerStore.ts";
 
+/** What the row's thread asks the person now, for a row whose machine is still asked about it. */
+const openAsks = (row: RemoteWorkerRecord): Pick<StudioFleetRemoteWorker, "asks"> => {
+  if (!row.asks || !["following", "idle", "wake_pending"].includes(row.state)) return {};
+  const { projectId, requests: pending } = row.asks;
+  // While a run is followed its thread is at work again: the report before it asks nothing.
+  const openDecision = row.state === "following" ? null : row.asks.decision;
+  return pending.length === 0 && openDecision === null
+    ? {}
+    : { asks: { projectId, pending, openDecision } };
+};
+
 function describeRemoteWorker(
   row: RemoteWorkerRecord,
   machineLabel: string,
@@ -40,6 +51,7 @@ function describeRemoteWorker(
     ...(owesResult(row) && row.handoff.awaiting !== undefined
       ? { awaiting: row.handoff.awaiting === "continuation" ? "handoff" : "run" }
       : {}),
+    ...openAsks(row),
   };
 }
 
@@ -70,7 +82,13 @@ export function describeWorkersByProject(
     Effect.map(
       Effect.forEach(
         (byProject.get(projectId) ?? [])
-          .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+          .sort(
+            (left, right) =>
+              // One that asks the person is never cut from the list.
+              Number(openAsks(right).asks !== undefined) -
+                Number(openAsks(left).asks !== undefined) ||
+              right.updatedAt.localeCompare(left.updatedAt),
+          )
           .slice(0, 50),
         describeWorker,
       ),
