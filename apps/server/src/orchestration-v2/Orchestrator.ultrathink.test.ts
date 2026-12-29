@@ -157,3 +157,47 @@ it.effect("keeps an Ultrathink an agent asked for as the thread's effort", () =>
     );
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("puts back the effort of the message queued before it, not the thread's older one", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const queued = (name: string, saved: ModelSelection, picks: ReadonlyArray<ModelSelection>) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make(`thread:${name}`);
+        yield* sendOne({ name, saved, picked: saved });
+        for (const [index, modelSelection] of picks.entries()) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`queue:${name}:${index}`),
+            threadId,
+            messageId: MessageId.make(`queued:${name}:${index}`),
+            text: `Queued ${index}`,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "mobile",
+          });
+        }
+        return (yield* orchestrator.getThreadProjection(threadId)).runs
+          .filter((run) => run.status === "queued")
+          .map((run) => run.modelSelection);
+      });
+    const low = selection("low");
+    const ultrathink = selection("ultrathink");
+    assert.deepEqual(yield* queued("queued-effort", selection("high"), [low, ultrathink]), [
+      low,
+      low,
+    ]);
+    // The thread's own older Ultrathink is replaced by the queued pick too.
+    assert.deepEqual(yield* queued("queued-legacy", ultrathink, [low, ultrathink]), [low, low]);
+    const other = selection("low", "claude-sonnet-5-5", false);
+    assert.deepEqual(
+      yield* queued("queued-model", selection("high"), [
+        other,
+        selection("ultrathink", "claude-sonnet-5-5", false),
+      ]),
+      [other, other],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);

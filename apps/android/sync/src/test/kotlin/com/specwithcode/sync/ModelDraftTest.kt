@@ -93,6 +93,10 @@ class ModelDraftTest {
         val next = assertNotNull(composer(send.draft).sending(2).selection)
         assertEquals(sonnet.slug, next.model)
         assertEquals(listOf(fast), next.options)
+
+        // Picked on a selection that has an effort, later messages go back to that one.
+        val low = ModelOption("effort", ModelOption.Value.Text("low"))
+        assertEquals(listOf(low, fast), ModelTraits.repeating(pick, pick.copy(options = listOf(low))).options)
     }
 
     @Test

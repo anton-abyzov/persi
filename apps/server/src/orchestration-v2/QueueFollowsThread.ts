@@ -100,6 +100,29 @@ export function queuedRunStartSelection(
 }
 
 /**
+ * The selection the thread will have once its queue has run: the last queued
+ * run's own, since each saves its selection on the thread when it starts, or
+ * the thread's when nothing queued carries one.
+ */
+export function selectionAfterQueue(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages" | "runs">,
+): ModelSelection {
+  let last: OrchestrationV2Run | undefined;
+  for (const run of projection.runs) {
+    if (run.status !== "queued") continue;
+    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    if (message !== undefined && followsThreadSelection(message)) continue;
+    if (
+      last === undefined ||
+      (run.queuePosition ?? run.ordinal) > (last.queuePosition ?? last.ordinal)
+    ) {
+      last = run;
+    }
+  }
+  return last?.modelSelection ?? projection.thread.modelSelection;
+}
+
+/**
  * Provider-buffered wakes (a provider's own background task finished) queued
  * on an instance other than the one a server continuation moves the thread to.
  * Their buffered output belongs to that provider, which is limited or cannot

@@ -119,10 +119,18 @@ public struct ModelTraits: Hashable, Sendable {
   }
 
   /// A sent selection as later messages repeat it. Ultrathink is for the one
-  /// message it was picked for, so it is not repeated.
-  public static func repeating(_ sent: ModelSelection) -> ModelSelection {
+  /// message it was picked for, so later ones go back to the effort of the
+  /// selection it was picked on, or to the model's default.
+  public static func repeating(_ sent: ModelSelection, pickedOn base: ModelSelection) -> ModelSelection {
+    let ultrathink = ModelOption(id: "effort", value: .string("ultrathink"))
+    guard let index = sent.options?.firstIndex(of: ultrathink) else { return sent }
     var next = sent
-    let options = (sent.options ?? []).filter { !($0.id == "effort" && $0.value == .string("ultrathink")) }
+    var options = sent.options ?? []
+    if let effort = base.options?.first(where: { $0.id == "effort" }), effort != ultrathink {
+      options[index] = effort
+    } else {
+      options.remove(at: index)
+    }
     next.options = options.isEmpty ? nil : options
     return next
   }

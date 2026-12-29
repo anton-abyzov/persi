@@ -156,7 +156,7 @@ data class ComposerModel(
         }
         val kept = if (sentModel == null) null else draft.sent
         val sent = if (modelBase != null && selection != null) {
-            SentModel(sendId, ModelTraits.repeating(selection), thread?.modelSelection, thread?.latestRunStartedAt)
+            SentModel(sendId, ModelTraits.repeating(selection, modelBase), thread?.modelSelection, thread?.latestRunStartedAt)
         } else {
             null
         }

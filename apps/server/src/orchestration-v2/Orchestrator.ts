@@ -245,6 +245,7 @@ import {
   isServerContinuation,
   queuedRunStartSelection,
   wakesLeftOnAnotherInstance,
+  selectionAfterQueue,
 } from "./QueueFollowsThread.ts";
 import {
   failedRunBreakerRefusal,
@@ -6264,7 +6265,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) =>
     Effect.gen(function* () {
       let projection = yield* getProjectionWithPendingEvents(requested.threadId, events);
-      const command = ultrathinkForOneMessage(requested, projection.thread.modelSelection);
+      // A message that waits in the queue follows the selections queued before it.
+      const command = ultrathinkForOneMessage(
+        requested,
+        resolveMessageDispatchIntent(projection, requested.dispatchMode, requested.deliveryIntent)
+          .type === "queue_after_active"
+          ? selectionAfterQueue(projection)
+          : projection.thread.modelSelection,
+      );
       // A thread moved to another project would work in the wrong project's
       // folder and memory, whatever starts the turn: a send, a wake or an
       // answer to a question it asked. Its replacement thread takes the work.
