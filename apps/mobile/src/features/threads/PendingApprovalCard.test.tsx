@@ -80,6 +80,12 @@ function buttonLabels(html: string): string[] {
 }
 
 describe("PendingApprovalCard", () => {
+  it("shows the command it asks to approve", () => {
+    const html = render(approval());
+    expect(html).toMatch(/aria-label="Command"/);
+    expect(html).toMatch(/>cat &lt;&lt;&#x27;EOF&#x27;/);
+  });
+
   it("shows the file path for a file change", () => {
     const html = render(
       approval({

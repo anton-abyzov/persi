@@ -337,6 +337,7 @@ describe("resolveAgentSignInCommand", () => {
   it.each([
     ["cursor", "cursor-agent login"],
     ["grok", "grok login"],
+    ["muse", "muse login"],
     ["opencode", "opencode auth login"],
     // Pi has no sign-in command: it signs in from inside.
     ["pi", "pi"],

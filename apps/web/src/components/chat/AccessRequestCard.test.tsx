@@ -158,6 +158,17 @@ describe("AccessRequestPrompt app bundle id (1973)", () => {
 });
 
 describe("AccessRequestPrompt details", () => {
+  it("shows a device's detail under its name and keeps an app's as the tooltip", () => {
+    const markup = renderToStaticMarkup(
+      <AccessRequestPrompt item={item()} agentLabel="Claude" onAnswer={noAnswer} />,
+    );
+
+    expect(markup).toMatch(/data-access-subject-detail[^>]*>See its screen, tap and type</);
+    expect(markup).not.toMatch(/data-access-subject-detail[^>]*>See and control its windows</);
+    expect(markup).toContain('title="See and control its windows"');
+    expect(markup).not.toContain('title="See its screen, tap and type"');
+  });
+
   it("turns every answer off for a viewer who cannot operate the thread", () => {
     const markup = renderToStaticMarkup(
       <AccessRequestPrompt item={item()} agentLabel="Claude" onAnswer={noAnswer} disabled />,
