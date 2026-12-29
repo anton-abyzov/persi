@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 
 import { expandBraceShorthand, fileLinkMetaAtPath } from "./markdown-links";
-import { collectThreadArtifacts, settleThreadArtifacts } from "./threadArtifacts";
+import { collectThreadArtifacts, findArtifactIndex, settleThreadArtifacts } from "./threadArtifacts";
 
 const CWD = "/Users/me/Projects/github/specweave-studio";
 
@@ -156,6 +156,29 @@ it("lists a relative name the host settled and a full path to the same file once
   const [alone] = settleThreadArtifacts([relative], settled);
   expect(alone?.key).toBe(relative.key);
   expect(alone && "meta" in alone ? alone.meta.filePath : null).toBe("/work/apps/web/src/x.png");
+});
+
+it("finds a file opened under its newer name once the older name settles", () => {
+  const authored = collectThreadArtifacts(
+    [
+      { id: "m1", text: "Saved `src/x.png`." },
+      { id: "m2", text: "See [the shot](/work/apps/web/src/x.png)." },
+    ],
+    "/work",
+  );
+  const [newer, older] = authored;
+  // Before the host answers, the older name points at a first guess: two entries.
+  const before = settleThreadArtifacts(authored, new Map());
+  expect(before.map((artifact) => artifact.key)).toEqual([newer!.key, older!.key]);
+  const opened = newer!.key;
+
+  const settled = new Map([[older!.key, fileLinkMetaAtPath({}, "/work/apps/web/src/x.png", "/work")]]);
+  const after = settleThreadArtifacts(authored, settled);
+  expect(after).toHaveLength(1);
+  expect(after[0]?.key).toBe(older!.key);
+  expect(findArtifactIndex(after, opened)).toBe(0);
+  expect(findArtifactIndex(after, older!.key)).toBe(0);
+  expect(findArtifactIndex(after, "file:/work/other.png")).toBe(-1);
 });
 
 it("leaves out placeholder paths and keeps real names with other punctuation", () => {

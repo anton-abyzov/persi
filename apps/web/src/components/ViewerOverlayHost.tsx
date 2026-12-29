@@ -50,6 +50,7 @@ import { useProjectFileQuery } from "./files/projectFilesQueryState";
 import { mayBeMissing } from "./chat/MissingFileNotice";
 import { ArtifactViewer } from "./chat/ArtifactViewer";
 import { ThreadArtifactStrip, useThreadViewables } from "./chat/ThreadArtifacts";
+import { findArtifactIndex } from "~/threadArtifacts";
 import { HtmlSourceModeProvider, HtmlSourceSwitch } from "./files/LinkedFileBody";
 import { ViewerLinkedPane, viewerLinkHeader } from "./chat/ViewerLinkedPane";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
@@ -541,10 +542,10 @@ function ViewerOverlayDialog(props: {
   const artifacts = useThreadViewables(threadRef, cwd);
   // An artifact picked from the strip; it takes the viewer until closed or replaced.
   const [picked, setPicked] = useState<string | null>(null);
-  const pickedIndex = picked === null ? -1 : artifacts.findIndex((entry) => entry.key === picked);
+  const pickedIndex = picked === null ? -1 : findArtifactIndex(artifacts, picked);
   const currentKey =
     pickedIndex >= 0
-      ? picked
+      ? (artifacts[pickedIndex]?.key ?? picked)
       : (artifacts.find((entry) => entry.name === active?.title)?.key ?? null);
   useEscapeCloses(active, close);
   const renderThread =

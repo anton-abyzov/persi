@@ -45,6 +45,8 @@ export interface ThreadFileArtifact extends ThreadArtifactBase {
   readonly kind: Exclude<ThreadArtifactKind, "link" | "native">;
   /** How the message named it; the host settles where it is. */
   readonly meta: MarkdownFileLinkMeta;
+  /** Other keys the same file was listed under, so something opened by one of them is found. */
+  readonly aliases?: ReadonlyArray<string>;
 }
 
 export interface ThreadLinkArtifact extends ThreadArtifactBase {
@@ -305,13 +307,31 @@ export function settleThreadArtifacts(
     return [[found.key, { ...found, key: artifact.key }]];
   });
   const oldestKey = new Map(entries.map(([foundKey, artifact]) => [foundKey, artifact.key]));
+  const names = new Map<string, Set<string>>();
+  for (const [foundKey, artifact] of entries) {
+    names.set(foundKey, (names.get(foundKey) ?? new Set([foundKey])).add(artifact.key));
+  }
   const seen = new Set<string>();
-  return entries.flatMap(([foundKey, artifact]) => {
+  return entries.flatMap(([foundKey, artifact]): ThreadArtifact[] => {
     const key = oldestKey.get(foundKey) ?? artifact.key;
     if (seen.has(foundKey) || seen.has(key)) return [];
     seen.add(foundKey).add(key);
-    return [{ ...artifact, key }];
+    if (!("meta" in artifact)) return [artifact];
+    // The older name may settle after a newer one was opened, so every name stays findable.
+    const aliases = [...(names.get(foundKey) ?? [])].filter((name) => name !== key);
+    return [aliases.length > 0 ? { ...artifact, key, aliases } : { ...artifact, key }];
   });
+}
+
+/** Where the entry opened under `key` is now: by its key, else by another name of the same file. */
+export function findArtifactIndex(
+  artifacts: ReadonlyArray<{ readonly key: string; readonly aliases?: ReadonlyArray<string> }>,
+  key: string,
+): number {
+  const exact = artifacts.findIndex((artifact) => artifact.key === key);
+  return exact >= 0
+    ? exact
+    : artifacts.findIndex((artifact) => artifact.aliases?.includes(key) === true);
 }
 
 /**

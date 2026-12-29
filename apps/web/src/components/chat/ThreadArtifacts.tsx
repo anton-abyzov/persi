@@ -53,6 +53,7 @@ import {
   collectThreadArtifacts,
   settleThreadArtifacts,
   artifactFileKey,
+  findArtifactIndex,
   isViewableArtifact,
   nativeArtifact,
   type ThreadArtifact,
@@ -385,7 +386,7 @@ export function ThreadArtifactsMenu(props: {
   );
   // Entries, not artifacts: a thread that only named a pull request has nothing to list.
   if (entries.length === 0 || props.threadRef === null) return null;
-  const index = viewable.findIndex((artifact) => artifact.key === openKey);
+  const index = openKey === null ? -1 : findArtifactIndex(viewable, openKey);
   // Logs fold away and are not counted, unless the thread named nothing else.
   const listed = entries.filter((entry) => !entry.hidden);
   const visible = listed.filter((entry) => entry.pinned || !entry.log).length || listed.length;
@@ -771,7 +772,7 @@ function ThreadSequenceViewer(props: {
   }, [props.local, thread]);
   const [key, setKey] = useState(props.initialKey);
   const clicked = props.local.find((artifact) => artifact.key === key);
-  const exact = sequence.findIndex((artifact) => artifact.key === key);
+  const exact = findArtifactIndex(sequence, key);
   const index =
     exact >= 0 || !clicked
       ? exact
