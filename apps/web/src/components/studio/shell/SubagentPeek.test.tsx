@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
+import { useViewerOverlayStore } from "~/viewerOverlayStore";
 import {
   EnvironmentId,
   ProjectId,
@@ -122,6 +123,7 @@ describe("SubagentPeek", () => {
   const renderPeek = async (
     thread: EnvironmentThreadShell | null,
     entry: SubagentEntry | null = null,
+    onClose: () => void = () => undefined,
   ) => {
     await act(async () => {
       root.render(
@@ -132,11 +134,26 @@ describe("SubagentPeek", () => {
           projectId={projId}
           entry={entry}
           parentTitle="Persi Jarvis for Mac"
-          onClose={() => undefined}
+          onClose={onClose}
         />,
       );
     });
   };
+
+  it("leaves Escape to a viewer opened from its transcript", async () => {
+    const onClose = vi.fn();
+    await renderPeek(makeShell(null), null, onClose);
+    const escape = () =>
+      act(async () => {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+    useViewerOverlayStore.setState({ active: { key: "video" } as never });
+    await escape();
+    expect(onClose).not.toHaveBeenCalled();
+    useViewerOverlayStore.setState({ active: null });
+    await escape();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 
   it("stays read-only with pending actions off for ordinary subagents and lead-handled questions", async () => {
     await renderPeek(makeShell(null));

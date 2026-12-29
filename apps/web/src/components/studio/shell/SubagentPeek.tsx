@@ -7,6 +7,7 @@
  * parent.
  */
 import { scopeThreadRef } from "@specweave-studio/client-runtime/environment";
+import { useViewerOverlayStore } from "~/viewerOverlayStore";
 import { isLeadHandledPendingRequest } from "@specweave-studio/client-runtime/state/projectAttention";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import { derivePendingThreadRequests } from "@specweave-studio/client-runtime/state/thread-requests";
@@ -149,6 +150,8 @@ export function SubagentPeek(props: {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       // A sheet over the app (Usage) and its menus close first; the peek behind it stays.
       if (isAppSheetOpen()) return;
+      // So does the viewer in front, which may show media this transcript opened.
+      if (useViewerOverlayStore.getState().active) return;
       event.stopPropagation();
       onClose();
     };
