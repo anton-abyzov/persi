@@ -54,6 +54,8 @@ import { findSecretLocations, secretPatternMatcher } from "./secretLocations.ts"
 import { liveSecretFiles, readSecretBytes, type SecretRoots } from "./sourceSecrets.ts";
 import {
   type SecretApproval,
+  SECRET_NOT_APPROVED,
+  SECRETS_CHANGED,
   SecretStepError,
   selectSecretFiles,
   SentSecretsLedger,
@@ -258,6 +260,8 @@ interface Loaded {
   pulledAt: number;
   terminalUpdate: Promise<void>;
   saving: Promise<void>;
+  /** The ticket of the newest secrets request that took effect; an older one never lands after it. */
+  secretsTicket: number;
 }
 
 /** How long `close` lets running chunk reads and transitions finish. */
@@ -312,6 +316,7 @@ const newLoaded = (record: SourceOperationRecord): Loaded => ({
   pulledAt: Number.NEGATIVE_INFINITY,
   terminalUpdate: Promise.resolve(),
   saving: Promise.resolve(),
+  secretsTicket: 0,
 });
 
 /**
@@ -330,6 +335,7 @@ export class SourceTransfers {
   private readonly operations = new Map<string, Loaded>();
   private readonly now: () => number;
   private closed = false;
+  private secretsTickets = 0;
 
   readonly stateRoot: string;
   readonly sentSecrets: SentSecretsLedger;
@@ -1495,22 +1501,43 @@ export class SourceTransfers {
   }
 
   /**
+   * This request's place among the secrets requests, taken before it waits on anything.
+   * In memory only: a restart ends every request that holds one.
+   */
+  secretsTicket(): number {
+    this.secretsTickets += 1;
+    return this.secretsTickets;
+  }
+
+  /**
    * Records the secret files the person ticked for this destination. Only files
    * the scan classified as secret can be listed; an empty list withdraws them.
    * With `sealTo` (the destination machine's receiving key) the files are served
    * only sealed to it; without it they are served as they are.
+   *
+   * The last request made wins, not the last one to finish: an approval that waited for
+   * the destination's key or the disk is refused once a later withdrawal or list landed.
    */
   async approveSecrets(input: {
     readonly operationId: string;
     readonly paths: ReadonlyArray<string>;
     readonly destinationLabel: string;
     readonly sealTo?: string;
+    /** From `secretsTicket`, when the request waited on something before this call. */
+    readonly ticket?: number;
   }): Promise<SourceOperationRecord> {
+    const ticket = input.ticket ?? this.secretsTicket();
     // A list accepted while the service stops is never written: refuse it instead.
     this.assertOpen();
     const loaded = await this.load(input.operationId);
     if (!loaded) throw new SourceTransferError(404, "not_found");
     if (TERMINAL.has(loaded.record.state)) throw new SourceTransferError(409, loaded.record.state);
+    // A withdrawal waits for nothing, and reaches the disk even while the service stops.
+    if (input.paths.length === 0) {
+      this.landSecrets(loaded, ticket);
+      await this.save(loaded, { secrets: null }, true);
+      return loaded.record;
+    }
     if (!loaded.record.summary) throw new SourceTransferError(409, "scanning");
     // A key that cannot seal is refused here, not when the first file is pulled.
     if (input.sealTo !== undefined && !sealsTo(input.sealTo))
@@ -1529,18 +1556,35 @@ export class SourceTransfers {
         throw new SourceTransferError(400, cause.code, cause.message);
       throw cause;
     }
-    await this.save(loaded, {
-      secrets:
-        files.length === 0
-          ? null
-          : {
-              files,
-              approvedAt: this.now(),
-              destinationLabel: input.destinationLabel.slice(0, 200),
-              ...(input.sealTo !== undefined ? { sealTo: input.sealTo } : {}),
-            },
-    });
+    // Checked again after the disk reads above, in the same step as the approval.
+    this.assertOpen();
+    if (TERMINAL.has(loaded.record.state)) throw new SourceTransferError(409, loaded.record.state);
+    this.landSecrets(loaded, ticket);
+    const secrets: SecretApproval = {
+      files,
+      approvedAt: this.now(),
+      destinationLabel: input.destinationLabel.slice(0, 200),
+      ...(input.sealTo !== undefined ? { sealTo: input.sealTo } : {}),
+    };
+    try {
+      await this.save(loaded, { secrets });
+    } catch (cause) {
+      // The window hears that this failed, so nothing may be served from it.
+      if (loaded.record.secrets === secrets) loaded.record = { ...loaded.record, secrets: null };
+      throw cause;
+    }
     return loaded.record;
+  }
+
+  /** Refuses a secrets request that a later one already overtook; otherwise it is the newest. */
+  private landSecrets(loaded: Loaded, ticket: number) {
+    if (ticket < loaded.secretsTicket)
+      throw new SourceTransferError(
+        409,
+        SECRETS_CHANGED,
+        "The secret files for this copy changed while they were being set, so this list was not used. Review them and try again.",
+      );
+    loaded.secretsTicket = ticket;
   }
 
   /** Where this copy's secret files are read: the folder, and the home for `~/` files. */
@@ -1575,15 +1619,33 @@ export class SourceTransfers {
   }
 
   /**
+   * The approval that lets this file go now. Everything is read afresh, so call it again
+   * after any wait: a cancel, a revoked or expired grant, a withdrawal or a new approval
+   * with other sealing than `before` refuses the file.
+   */
+  private approvedSecret(loaded: Loaded, path: string, before?: SecretApproval): SecretApproval {
+    const { state, grant, secrets } = loaded.record;
+    if (TERMINAL.has(state)) throw new SourceTransferError(409, state);
+    if (grant.revokedAt !== null || this.now() >= transferGrantExpiresAt(grant))
+      throw new SourceTransferError(401, "unauthorized");
+    if (
+      !secrets?.files.some((file) => file.path === path) ||
+      (before !== undefined && secrets.sealTo !== before.sealTo)
+    )
+      throw new SourceTransferError(403, SECRET_NOT_APPROVED);
+    return secrets;
+  }
+
+  /**
    * One approved secret file, read without following links: its bytes, or ciphertext
    * sealed to the destination's receiving key when the approval names one. Each file
-   * served is recorded in the sent-secrets ledger (path and size, never content).
+   * served is recorded in the sent-secrets ledger (path and size, never content); a file
+   * refused after that record stays listed, so the ledger never misses one that left.
    */
   async secretFile(loaded: Loaded, path: string): Promise<ServedSecret> {
-    if (TERMINAL.has(loaded.record.state)) throw new SourceTransferError(409, loaded.record.state);
-    const approved = loaded.record.secrets?.files.find((file) => file.path === path);
-    if (!approved) throw new SourceTransferError(403, "not_approved");
+    const approval = this.approvedSecret(loaded, path);
     const bytes = await readSecretBytes(this.secretRoots(loaded.record), path);
+    this.approvedSecret(loaded, path, approval);
     if (!bytes) throw new SourceTransferError(409, "changed");
     // The drift check compares the live secret with these bytes before a move.
     await recordServedSecret(servedSecretsFile(this.directory(loaded.record.operationId)), {
@@ -1594,13 +1656,18 @@ export class SourceTransfers {
     await this.sentSecrets.record({
       operationId: loaded.record.operationId,
       destinationEnvironmentId: loaded.record.destinationEnvironmentId,
-      destinationLabel: loaded.record.secrets?.destinationLabel ?? "",
+      destinationLabel: approval.destinationLabel,
       folder: loaded.record.folder,
       path,
       size: bytes.byteLength,
       sentAt: new Date(this.now()).toISOString(),
     });
-    const sealTo = loaded.record.secrets?.sealTo;
+    // Team rules and the offering device's approval, as they stand now; unreadable sends nothing.
+    const refused = (await this.hooks.authority?.(loaded.record)) ?? null;
+    if (refused !== null) throw new SourceTransferError(refused.status, refused.code);
+    // The last word, with no wait between it and the answer. Keep it that way: the sealing
+    // comes from this approval, never from a record a withdrawal could have emptied.
+    const { sealTo } = this.approvedSecret(loaded, path, approval);
     return sealTo === undefined
       ? { bytes, sealed: false }
       : { bytes: new Uint8Array(Buffer.from(seal(bytes, sealTo), "utf8")), sealed: true };

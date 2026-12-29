@@ -264,8 +264,11 @@ const sourceRpc = (
       ),
     copySecrets: (input) =>
       attempt(() => transfers.approveSecrets(input)).pipe(Effect.map(sourceStatus)),
-    copySecretsSealedTo: (input, sealTo) =>
-      attempt(() => transfers.approveSecrets({ ...input, sealTo })).pipe(Effect.map(sourceStatus)),
+    secretsTicket: Effect.sync(() => transfers.secretsTicket()),
+    copySecretsSealedTo: (input, sealTo, ticket) =>
+      attempt(() => transfers.approveSecrets({ ...input, sealTo, ticket })).pipe(
+        Effect.map(sourceStatus),
+      ),
   });
   return RpcTest.makeClient(WsFolderCopyRpcGroup).pipe(
     Effect.provide(

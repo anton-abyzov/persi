@@ -47,7 +47,12 @@ import {
   UnavailableSnapshotError,
 } from "./sourceClient.ts";
 import { previewUndo, undoApply, type UndoPreview, type UndoResult } from "./undo.ts";
-import { type ReceivedSecret, removeReceivedSecrets, writeSecretFile } from "./secrets.ts";
+import {
+  type ReceivedSecret,
+  removeReceivedSecrets,
+  SECRET_NOT_APPROVED,
+  writeSecretFile,
+} from "./secrets.ts";
 import { dropReceivingKey, openSealedSecret, receivingKeyFor } from "./secretsKey.ts";
 import { previewRevision } from "./destinationPreviewRevision.ts";
 import {
@@ -1489,7 +1494,16 @@ export class DestinationCopies {
           : !isSafeRelativePath(file.path)
       )
         throw new CopyError("refused", "The source offered a secret file outside the folder.");
-      const served = await client.secretFile(file.path);
+      const served = await client.secretFile(file.path).catch((cause: unknown) => {
+        // The approval went after the list was read: the same refusal as a list without it.
+        if (!(cause instanceof SourceClientError) || cause.message !== SECRET_NOT_APPROVED)
+          throw cause;
+        const here = new Set((current.secrets ?? []).map((item) => item.path));
+        const missing = offered.filter((item) => !here.has(item.path)).length;
+        throw new CopyError("refused", Messages.secretsNotOfferedMessage(current, missing), {
+          missingSecrets: missing,
+        });
+      });
       const bytes = await this.secretBytes(current, served, offer.sealed);
       const written = await writeSecretFile({
         targetRoot:
