@@ -343,11 +343,8 @@ export function useVoiceCall(
           ? "Checking voice support…"
           : !hostStatus.supported
             ? (hostStatus.reason ?? "Voice calls are unavailable on this device.")
-            : !projectName &&
-                voice.provider === "elevenlabs" &&
-                (!voice.elevenLabsApiKey.trim() ||
-                  !/^[a-zA-Z0-9_-]+$/.test(voice.elevenLabsVoiceId))
-              ? `Add your ElevenLabs API key and voice ID in Voice settings, or select the free ${isLinuxVoiceHost() ? "local" : "macOS"} voice.`
+            : !projectName && voice.provider === "elevenlabs" && !voice.elevenLabsApiKey.trim()
+              ? `Add your ElevenLabs API key in Voice settings, or select the free ${isLinuxVoiceHost() ? "local" : "macOS"} voice.`
               : null));
   const [consentOpen, setConsentOpen] = useState(false);
   const [microphoneBlocked, setMicrophoneBlocked] = useState(false);

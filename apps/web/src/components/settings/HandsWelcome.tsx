@@ -643,8 +643,7 @@ export function HandsSteps({
   // Jev's provider and key, saved in the generic settings on this Mac: they decide whether Jev is
   // suggested. Nothing here changes a saved check.
   const jevSettings = usePrimarySettings((settings) => settings.decisionModel);
-  const paid =
-    voice.provider === "elevenlabs" && !!voice.elevenLabsApiKey && !!voice.elevenLabsVoiceId;
+  const paid = voice.provider === "elevenlabs" && !!voice.elevenLabsApiKey;
   const lock = useRef(false);
   const active = useRef(true);
   const host = window.desktopBridge?.getAppBranding?.()?.displayName ?? "Persi";
@@ -797,9 +796,7 @@ export function HandsSteps({
   // Keep a known screen owner in the same retry row as a failed access check.
   const screenBlocker =
     typeof probe !== "string" &&
-    ["live_control_on", "project_call_on", "computer_action_on", "jarvis2_on"].includes(
-      probe.error,
-    )
+    ["live_control_on", "project_call_on", "computer_action_on", "jarvis2_on"].includes(probe.error)
       ? liveAgentErrorText(probe.error, tx, platform)
       : undefined;
   // A queued read may finish on another page. Access and review have their own retry messages.

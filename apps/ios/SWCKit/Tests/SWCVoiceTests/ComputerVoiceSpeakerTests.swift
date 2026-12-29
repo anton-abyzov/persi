@@ -156,4 +156,40 @@ import SWCWire
     await Task.yield()
     #expect(local.words == ["reply"])
   }
+
+  /// A voice that keeps speaking, as the system voice does for a real reply.
+  final class Speaking: VoiceSpeaking {
+    var onFinish: (() -> Void)?
+    var onStop: (() -> Void)?
+    var words: [String] = []
+    var onSpeak: (() -> Void)?
+    func speak(_ text: String) { words.append(text); onSpeak?() }
+    func stop() {}
+  }
+
+  /// A sleep that has already ended returns normally when cancelled: the timer
+  /// resumes only after the answer has settled the request.
+  @Test func answerThatBeatsAnAlreadyWokenTimerSpeaksOnce() async {
+    let local = Speaking()
+    var answer: CheckedContinuation<Data?, Never>?
+    var wake: CheckedContinuation<Void, Never>?
+    var timerEnded = false
+    let speaker = ComputerVoiceSpeaker(makeFallback: { local }) { _ in
+      await withCheckedContinuation { answer = $0 }
+    }
+    speaker.sleepUntil = { _ in
+      await withCheckedContinuation { wake = $0 }
+      timerEnded = true
+    }
+    speaker.speak("reply")
+    while answer == nil || wake == nil { await Task.yield() }
+    await withCheckedContinuation { spoken in
+      local.onSpeak = { local.onSpeak = nil; spoken.resume() }
+      answer?.resume(returning: nil)
+    }
+    wake?.resume()
+    while !timerEnded { await Task.yield() }
+    await Task.yield()
+    #expect(local.words == ["reply"])
+  }
 }

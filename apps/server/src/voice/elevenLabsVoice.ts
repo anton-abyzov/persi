@@ -1,4 +1,4 @@
-import type { VoiceSettings } from "@specweave-studio/contracts";
+import { DEFAULT_ELEVENLABS_VOICE_ID, type VoiceSettings } from "@specweave-studio/contracts";
 
 export interface ElevenLabsVoiceConfig {
   apiKey: string;
@@ -13,10 +13,8 @@ export interface ElevenLabsVoiceConfig {
 export function elevenLabsConfigFromSettings(voice: VoiceSettings): ElevenLabsVoiceConfig | null {
   if (voice.provider !== "elevenlabs") return null;
   const apiKey = voice.elevenLabsApiKey.trim();
-  const voiceId = voice.elevenLabsVoiceId.trim();
-  if (!apiKey || !voiceId) {
-    throw new Error("Add your ElevenLabs API key and voice ID in Voice settings.");
-  }
+  const voiceId = voice.elevenLabsVoiceId.trim() || DEFAULT_ELEVENLABS_VOICE_ID;
+  if (!apiKey) throw new Error("Add your ElevenLabs API key and voice ID in Voice settings.");
   if (!/^[a-zA-Z0-9_-]+$/.test(voiceId)) throw new Error("Enter a valid ElevenLabs voice ID.");
   return { apiKey, voiceId, modelId: "eleven_flash_v2_5" };
 }

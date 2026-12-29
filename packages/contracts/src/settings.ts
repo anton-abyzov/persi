@@ -1498,6 +1498,8 @@ const ElevenLabsVoiceId = TrimmedString.check(
   Schema.isMaxLength(100),
   Schema.isPattern(/^[a-zA-Z0-9_-]*$/),
 );
+/** Talia. Speaks when no ElevenLabs voice is chosen: the phones' "Default" saves an empty voice ID. */
+export const DEFAULT_ELEVENLABS_VOICE_ID = "OZ0L6eISlOejga3XjDFt";
 export const VoiceSettings = Schema.Struct({
   provider: Schema.Literals(["local", "elevenlabs"]).pipe(
     Schema.withDecodingDefault(Effect.succeed("local" as const)),
