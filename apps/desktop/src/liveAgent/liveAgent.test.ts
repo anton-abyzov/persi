@@ -13214,6 +13214,50 @@ describe("opening by name and the progress rule (t80)", () => {
     );
   });
 
+  it.each(["send", "cancel"] as const)(
+    "keeps a protected app shut when it is the foreground of a two-part request (%s)",
+    async (answer) => {
+      const r = guardedRig({
+        turns: [stream('open "Terminal"\ndone\n')],
+        answers: { handoff: () => ({ answer, text: "draft a report" }) } as never,
+      });
+      r.typed("draft a report while you open Terminal");
+      await vi.waitFor(() => expect(r.rows.length).toBeGreaterThan(0));
+      await flush();
+      r.typed("try again");
+      await vi.waitFor(() => expect(r.rows.length).toBeGreaterThan(1));
+      await flush();
+      expect(r.acts().filter((act) => "name" in act && act.name === "com.apple.Terminal")).toEqual(
+        [],
+      );
+    },
+  );
+
+  it.each(["never mind", "cancel", "stop"])(
+    "ends a protected tie and its carry-on with %s",
+    async (stop) => {
+      const r = guardedRig({
+        answers: {
+          apps: () => ({
+            generation: 1,
+            apps: [
+              { bundleId: "dev.warp.Warp-Stable", names: ["Warp Stable"], running: false },
+              { bundleId: "dev.warp.warp-preview", names: ["Warp Preview"], running: false },
+            ],
+          }),
+        } as never,
+      });
+      r.typed("open Warp");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      r.typed(stop);
+      await flush();
+      r.typed("the first one");
+      await vi.waitFor(() => expect(r.rows.length).toBeGreaterThan(1));
+      await flush();
+      expect(r.acts()).toEqual([]);
+    },
+  );
+
   it("never keeps a protected tie asked in one mode for another", async () => {
     const r = guardedRig({
       turns: [stream('open "Warp"\ndone\n')],

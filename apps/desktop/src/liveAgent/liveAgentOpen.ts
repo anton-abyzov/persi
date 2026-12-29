@@ -358,6 +358,8 @@ function grammarWords(raw: string): { words: string[]; question: boolean } | nul
   const body = text.slice(0, text.length - ending.length).trim();
   // A hyphen only inside a word: "Wi-Fi", never "--terminal" or "Terminal-".
   if (!PLAIN_CHARS.test(body) || /(?:^|[\s,&])-|-(?:$|[\s,&])|--/.test(body)) return null;
+  // A comma only between words: never ",,, open Terminal".
+  if (/^\s*,|,\s*,|,\s*$/.test(body)) return null;
   const words = body.replace(/&/g, " and ").replace(/,/g, " , ").split(" ").filter(Boolean);
   return { words, question: ending.includes("?") };
 }
@@ -447,6 +449,7 @@ export function asksForGuardedApp(
     at: number,
     kind: VerbKind,
     verb: string,
+    courtesy = true,
   ): boolean => {
     let i = at;
     const article = words[i] === "the" || words[i] === "my";
@@ -477,7 +480,7 @@ export function asksForGuardedApp(
       if (!isOwn && kind === "place" && guarded === "terminal") continue;
       let end = i + size;
       if (words[end] === "app" || words[end] === "application") end++;
-      if (courtesyFrom(words, end)) return true;
+      if (courtesy ? courtesyFrom(words, end) : end === words.length) return true;
     }
     return false;
   };
@@ -513,13 +516,17 @@ export function asksForGuardedApp(
     while (words[i] === "please" || (polite && words[i] === ",")) i++;
     // "Use Spotlight to open Terminal" (AC-03).
     if (phraseAt(words, i, ["use spotlight to"]) === 3 && words[i + 3] === "open") i += 3;
-    // "Search Spotlight for Terminal and open it" (AC-03): the name, then exactly "and open it".
+    // "Search Spotlight for Terminal and open it" (AC-03): the name alone, then exactly "and open
+    // it", then only courtesy. Nothing stands between the name and "and open it".
     if (phraseAt(words, i, ["search spotlight for"]) === 3) {
       const tail = words.findIndex(
-        (word, at) => at > i + 3 && phraseAt(words, at, ["and open it"]) === 3,
+        (_, at) => at > i + 3 && phraseAt(words, at, ["and open it"]) === 3,
       );
-      if (tail < 0) return false;
-      return namesApp([...words.slice(0, tail), ...words.slice(tail + 3)], i + 3, "opens", "open");
+      return (
+        tail > 0 &&
+        courtesyFrom(words, tail + 3) &&
+        namesApp(words.slice(0, tail), i + 3, "opens", "open", false)
+      );
     }
     for (const [verb, kind] of GRAMMAR_VERBS) {
       const size = phraseAt(words, i, [verb]);

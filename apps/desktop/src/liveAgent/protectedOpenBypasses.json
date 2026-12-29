@@ -4921,5 +4921,70 @@
     "app": "System Settings",
     "bundleId": "com.apple.systempreferences",
     "said": ["open settings for v p n"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["search spotlight for the and open it terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["search spotlight for command and open it line"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["search spotlight for terminal and open it app"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["search spotlight for the & open it terminal"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["can you search spotlight for the and open it terminal?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["search spotlight for terminal please and open it"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["search spotlight for terminal with spotlight and open it"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["search spotlight for my and open it passwords"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["search spotlight for system and open it settings"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["search spotlight for keychain and open it access"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["search spotlight for iterm and open it 2"]
+  },
+  {
+    "app": "1Password 7",
+    "bundleId": "com.agilebits.onepassword7",
+    "said": ["search spotlight for 1password and open it 7"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["search spotlight for password and open it manager"]
   }
 ]
