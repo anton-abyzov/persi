@@ -358,4 +358,27 @@ struct PersiSeatReturnTests {
     router.settleAideSeat(in: model)
     #expect(router.root == .aide(bravo))
   }
+
+  /// A launch that restores one of Persi's threads: nothing is pinned beside
+  /// it while the machines load, and the column still keeps its seat.
+  @Test func theColumnBesideALoadingThreadStaysInTheBackground() throws {
+    let seats = [alpha, bravo, zulu]
+    let fleet = try chosen(seats)
+    let router = fleet.router, model = fleet.model
+    let ref = ThreadRef(environmentId: alpha.environmentId, threadId: "topic")
+    model.machines = [MachineSummary(id: alpha.environmentId, label: "Alpha", status: .connected)]
+    model.recentThreads = [ThreadSummary(ref: ref, projectRef: alpha, title: "Topic", activity: .idle, updatedAt: Date(), machineLabel: "Alpha", machineOnline: true)]
+    router.root = .thread(ref)
+    router.chosenCoordinator = nil
+    model.isLoading = true
+    #expect(router.openThreadCoordinator(in: model) == .aide(alpha))
+
+    router.setAppActive(false, in: model)
+    try publish(fleet, seats: seats, offline: [alpha])
+    model.isLoading = true
+    #expect(router.landing(in: model) == .thread(ref))
+    #expect(router.openThreadCoordinator(in: model) == .aide(alpha))
+    router.setAppActive(true, in: model)
+    #expect(router.openThreadCoordinator(in: model) == .aide(bravo))
+  }
 }

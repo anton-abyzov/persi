@@ -480,8 +480,9 @@ final class AppRouter {
   func setAppActive(_ active: Bool, in model: AppModel) {
     if active {
       seatOnLeaving = nil
-    } else if isAppActive, case let .aide(shown)? = landing(in: model) {
-      seatOnLeaving = shown
+    } else if isAppActive {
+      // At the root, or in the column beside a thread that is still loading.
+      for case let .aide(shown)? in [openThreadCoordinator(in: model), landing(in: model)] { seatOnLeaving = shown }
     }
     isAppActive = active
   }
