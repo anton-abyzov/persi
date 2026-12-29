@@ -6,8 +6,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthAccessReadScope,
+  AuthAccessTokenType,
+  AuthEnvironmentBootstrapTokenType,
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
+  AuthTokenExchangeGrantType,
   EnvironmentHttpApi,
   EnvironmentId,
 } from "@specweave-studio/contracts";
@@ -20,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as PlatformError from "effect/PlatformError";
 import * as Etag from "effect/http/Etag";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -45,12 +49,16 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { VoiceKeyStore } from "../voice/live/VoiceKeyStore.ts";
+import { routeLayer as voiceSyncRoute, VOICE_LIVE_SYNC_PATH } from "../voice/live/VoiceLiveSync.ts";
 import { persistServerRuntimeState } from "../serverRuntimeState.ts";
 import * as FleetHttp from "../studioFleetHttp.ts";
 import { FLEET_INVITE_MAKER_SCOPES } from "../studioFleetInvite.ts";
 import { decodeFleetJoinCode } from "../studioFleetJoin.ts";
 import * as FleetTargets from "./FleetTargets.ts";
+import { newReceivingKey } from "./fileTransfer/seal.ts";
 import * as FleetWorkerGrants from "./FleetWorkerGrants.ts";
+import { GUEST_SECRET_REFUSAL } from "./guestAccess.ts";
 import * as WorkGrants from "./WorkGrants.ts";
 
 const WORKER = EnvironmentId.make("env-worker");
@@ -58,6 +66,7 @@ const COORDINATOR = EnvironmentId.make("env-coordinator");
 const CONNECT_HOST = "prod-0123456789abcdef.spec-weave.com";
 const CONNECT = `https://${CONNECT_HOST}`;
 const LOCAL = "http://127.0.0.1:8319";
+const VOICE_KEY = "sk-synthetic-voice-key";
 const GRANTS_PATH = "/api/studio/fleet/work-grants";
 
 class JoinHttpApi extends HttpApi.make("environment")
@@ -135,6 +144,16 @@ const makeRoutes = (capture: (services: Services) => void) =>
         });
       }),
     ),
+    voiceSyncRoute.pipe(
+      Layer.provide(
+        Layer.succeed(VoiceKeyStore, {
+          get: Effect.succeed(Redacted.make(VOICE_KEY)),
+          lookup: Effect.succeed(Redacted.make(VOICE_KEY)),
+          set: () => Effect.void,
+          clear: Effect.void,
+        }),
+      ),
+    ),
     HttpApiBuilder.layer(JoinHttpApi).pipe(
       Layer.provide(AuthHttp.layer),
       Layer.provide(
@@ -190,6 +209,10 @@ const withWorker = <A, E>(
     readonly redeem: (line: string) => Effect.Effect<string>;
     /** The coordinator's request with its management token. */
     readonly manager: (token: string, path: string, body: unknown) => Effect.Effect<Response>;
+    /** A request with a session that is not bound to a key, over the tailnet. */
+    readonly bearer: (token: string, path: string, body: unknown) => Effect.Effect<Response>;
+    /** A form sent without a session, as a code is exchanged. */
+    readonly form: (path: string, fields: Record<string, string>) => Effect.Effect<Response>;
   }) => Effect.Effect<A, E>,
 ) =>
   Effect.gen(function* () {
@@ -244,16 +267,18 @@ const withWorker = <A, E>(
             ],
             label: "Owner",
           });
-          const owner = (path: string, body?: unknown) =>
+          const withBearer = (token: string, path: string, body?: unknown) =>
             call(path, {
               method: body === undefined ? "GET" : "POST",
               headers: {
                 host: "localhost:8319",
-                authorization: `Bearer ${ownerSession.token}`,
+                authorization: `Bearer ${token}`,
                 "content-type": "application/json",
               },
               ...(body === undefined ? {} : { body: JSON.stringify(body) }),
             });
+          const owner = (path: string, body?: unknown) =>
+            withBearer(ownerSession.token, path, body);
           const key = makeTestDpopKey();
           const connectPost = (path: string, body: unknown, token?: string) =>
             call(path, {
@@ -297,6 +322,16 @@ const withWorker = <A, E>(
                 )).managementToken;
               }),
             manager: (token, path, body) => connectPost(path, body, token),
+            bearer: withBearer,
+            form: (path, fields) =>
+              call(path, {
+                method: "POST",
+                headers: {
+                  host: "localhost:8319",
+                  "content-type": "application/x-www-form-urlencoded",
+                },
+                body: new URLSearchParams(fields).toString(),
+              }),
           });
         }),
       (web) => Effect.promise(() => web.dispose()),
@@ -448,6 +483,181 @@ describe("a machine marked as someone else's that joins with a join line", () =>
   );
 });
 
+describe("the owner's voice key and a machine that holds a management key", () => {
+  const askForKey = (worker: Worker, token: string) =>
+    worker
+      .manager(token, VOICE_LIVE_SYNC_PATH, {
+        state: { key: null, preferences: null },
+        receivingKey: newReceivingKey().publicKey,
+      })
+      .pipe(
+        Effect.flatMap((response) =>
+          Effect.promise(async () => ({ status: response.status, body: await response.text() })),
+        ),
+      );
+  const refused = { status: 403, body: JSON.stringify({ error: "forbidden" }) };
+
+  it.live("goes to the owner's own machine, and to nobody else's", () =>
+    withWorker((worker) =>
+      Effect.gen(function* () {
+        const token = yield* worker.redeem(yield* worker.makeLine);
+        // Before any grant is kept, and once it is the owner's own.
+        expect((yield* askForKey(worker, token)).status).toBe(200);
+        yield* worker.services.grants.forCoordinator(COORDINATOR);
+        const own = yield* askForKey(worker, token);
+        expect(own.status).toBe(200);
+        expect(own.body).toContain("sealedKey");
+
+        yield* markSomeoneElses(worker);
+        expect(yield* askForKey(worker, token)).toEqual(refused);
+        // A fresh line buys no way around the mark.
+        expect(yield* askForKey(worker, yield* worker.redeem(yield* worker.makeLine))).toEqual(
+          refused,
+        );
+
+        yield* worker.owner(`${GRANTS_PATH}/update`, {
+          coordinatorEnvironmentId: COORDINATOR,
+          owner: "self",
+        });
+        expect((yield* askForKey(worker, token)).status).toBe(200);
+      }),
+    ),
+  );
+
+  it.live("stays here when the marks cannot be read", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      return yield* withWorker((worker) =>
+        Effect.gen(function* () {
+          const token = yield* worker.redeem(yield* worker.makeLine);
+          yield* worker.services.grants.forCoordinator(COORDINATOR);
+          yield* markSomeoneElses(worker);
+          const file = path.join(worker.services.config.stateDir, "work-grants.json");
+          yield* fileSystem.writeFileString(file, "{");
+          expect(yield* askForKey(worker, token)).toEqual(refused);
+          yield* fileSystem.remove(file);
+          expect(yield* askForKey(worker, token)).toEqual(refused);
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("the owner's other machines and a machine marked as someone else's", () => {
+  it.live("gives it no code for them", () =>
+    withWorker((worker) =>
+      Effect.gen(function* () {
+        const token = yield* worker.redeem(yield* worker.makeLine);
+        yield* worker.services.grants.forCoordinator(COORDINATOR);
+        const connect = () =>
+          worker.manager(token, "/api/studio/fleet/connect", { id: "synthetic-machine" }).pipe(
+            Effect.flatMap((response) =>
+              Effect.promise(async () => ({
+                status: response.status,
+                body: await response.text(),
+              })),
+            ),
+          );
+        // The owner's own machine gets past the mark; there is no fleet file here to go on with.
+        const own = yield* connect();
+        expect(own.status).not.toBe(403);
+        yield* markSomeoneElses(worker);
+        const guest = yield* connect();
+        expect(guest.status).toBe(403);
+        expect(guest.body).toContain(GUEST_SECRET_REFUSAL);
+      }),
+    ),
+  );
+
+  it.live("refuses it also when it says it is a phone", () =>
+    withWorker((worker) =>
+      Effect.gen(function* () {
+        const token = yield* worker.redeem(yield* worker.makeLine);
+        yield* worker.services.grants.forCoordinator(COORDINATOR);
+        // It makes itself a code and signs in with it as a phone.
+        const made = yield* worker.manager(token, "/api/auth/pairing-token", {
+          scopes: [AuthOrchestrationReadScope],
+        });
+        expect(made.status).toBe(200);
+        const { credential } = yield* Effect.promise(
+          () => made.json() as Promise<{ credential: string }>,
+        );
+        const session = yield* worker.form("/oauth/token", {
+          grant_type: AuthTokenExchangeGrantType,
+          subject_token: credential,
+          subject_token_type: AuthEnvironmentBootstrapTokenType,
+          requested_token_type: AuthAccessTokenType,
+          client_device_type: "mobile",
+        });
+        expect(session.status).toBe(200);
+        const phone = yield* Effect.promise(
+          () => session.json() as Promise<{ access_token: string }>,
+        );
+        const roster = worker.bearer(phone.access_token, "/api/studio/fleet/phone", { mint: [] });
+        expect((yield* roster).status).toBe(200);
+        yield* markSomeoneElses(worker);
+        expect((yield* roster).status).toBe(403);
+      }),
+    ),
+  );
+});
+
+describe("marking a machine as someone else's", () => {
+  it.live("turns off what only an own machine gets, unless chosen in the same edit", () =>
+    Effect.gen(function* () {
+      const sessions = yield* EnvironmentAuth.EnvironmentAuth;
+      yield* sessions.issueSession({
+        subject: EnvironmentAuth.MCP_CLIENT_SUBJECT,
+        principal: { kind: "coordinator", environmentId: COORDINATOR },
+        scopes: [AuthOrchestrationReadScope],
+        label: "synthetic",
+      });
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = (yield* Config.ServerConfig).stateDir;
+      // A first start with a machine already allowed: a grant from before limits.
+      const legacy = Effect.gen(function* () {
+        yield* fileSystem.remove(path.join(stateDir, "work-grants.json"), { force: true });
+        yield* fileSystem.remove(path.join(stateDir, "work-grants.initialized"), { force: true });
+        const grants = yield* WorkGrants.make;
+        expect(yield* grants.forCoordinator(COORDINATOR)).toMatchObject({
+          legacy: true,
+          routines: true,
+          projects: { kind: "all" },
+        });
+        return grants;
+      });
+      const marked = yield* legacy;
+      yield* marked.update({ coordinatorEnvironmentId: COORDINATOR, owner: "other" });
+      expect(yield* marked.forCoordinator(COORDINATOR)).toMatchObject({
+        owner: "other",
+        routines: false,
+        projects: { kind: "linked" },
+        accounts: { kind: "none" },
+      });
+      const chosen = yield* legacy;
+      yield* chosen.update({
+        coordinatorEnvironmentId: COORDINATOR,
+        owner: "other",
+        routines: true,
+        projects: { kind: "all" },
+      });
+      expect(yield* chosen.forCoordinator(COORDINATOR)).toMatchObject({
+        owner: "other",
+        routines: true,
+        projects: { kind: "all" },
+      });
+      // Later edits keep what the owner chose.
+      yield* chosen.update({ coordinatorEnvironmentId: COORDINATOR, owner: "other" });
+      expect(yield* chosen.forCoordinator(COORDINATOR)).toMatchObject({
+        routines: true,
+        projects: { kind: "all" },
+      });
+    }).pipe(Effect.provide(store)),
+  );
+});
+
 describe("when the marks cannot be read", () => {
   const principal = { kind: "coordinator" as const, environmentId: COORDINATOR };
   /** A joined, working coordinator marked as someone else's, and the file that says so. */
@@ -477,8 +687,15 @@ describe("when the marks cannot be read", () => {
           grants.forClient({ principal, label: "synthetic", access: "full-access" }),
         ),
         yield* Effect.result(grants.policies),
+        // The read-only lookup says it cannot tell, not that nobody allowed this machine.
+        yield* Effect.result(grants.peekPolicy!(COORDINATOR)),
       ];
-      expect(results.map((result) => result._tag)).toEqual(["Failure", "Failure", "Failure"]);
+      expect(results.map((result) => result._tag)).toEqual([
+        "Failure",
+        "Failure",
+        "Failure",
+        "Failure",
+      ]);
     });
 
   it.live("refuses, and grants nothing new, when the saved marks are gone", () =>
@@ -512,6 +729,39 @@ describe("when the marks cannot be read", () => {
       yield* fileSystem.remove(path.join(path.dirname(file), "work-grants.initialized"));
       const restarted = yield* WorkGrants.make;
       expect((yield* restarted.forCoordinator(COORDINATOR)).owner).toBe("other");
+      yield* fileSystem.remove(file);
+      yield* expectRefused(yield* WorkGrants.make);
+    }).pipe(Effect.provide(store)),
+  );
+
+  it.live("tries again to note that marks are kept here when the first try failed", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const file = yield* marked;
+      const note = path.join(path.dirname(file), "work-grants.initialized");
+      yield* fileSystem.remove(note);
+      let failures = 0;
+      const restarted = yield* WorkGrants.make.pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          writeFileString: (target, text, options) =>
+            target === note && failures++ === 0
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "Unknown",
+                    module: "FileSystem",
+                    method: "writeFileString",
+                    cause: new Error("disk full"),
+                  }),
+                )
+              : fileSystem.writeFileString(target, text, options),
+        }),
+      );
+      expect(failures).toBe(1);
+      expect(yield* fileSystem.exists(note)).toBe(false);
+      yield* restarted.policies;
+      expect(yield* fileSystem.exists(note)).toBe(true);
       yield* fileSystem.remove(file);
       yield* expectRefused(yield* WorkGrants.make);
     }).pipe(Effect.provide(store)),

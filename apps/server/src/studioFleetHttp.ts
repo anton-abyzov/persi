@@ -2,6 +2,7 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   type AuthEnvironmentScope,
+  type AuthPrincipal,
   type EnvironmentId,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -118,6 +119,7 @@ import * as FleetTargets from "./fleet/FleetTargets.ts";
 import { defaultLocalMachineFacts } from "./fleet/machineProbeFacts.ts";
 import * as PhoneLinks from "./fleet/phoneLinks.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import { GUEST_SECRET_REFUSAL, sessionMayReceiveSecrets } from "./fleet/guestAccess.ts";
 import * as WorkGrants from "./fleet/WorkGrants.ts";
 import { coordinatorOfPrincipal, managingCoordinators } from "./fleet/workGrantPolicy.ts";
 import { coordinatorLabels, workGrantsSnapshot } from "./fleet/workGrantsSnapshot.ts";
@@ -256,6 +258,12 @@ export const layer = HttpApiBuilder.group(
           : Effect.void,
       ),
     );
+    /** A machine marked as someone else's gets no way into the owner's other machines (1296). */
+    const refuseSomeoneElses = (session: { readonly principal?: AuthPrincipal | undefined }) =>
+      Effect.gen(function* () {
+        if (!(yield* sessionMayReceiveSecrets(yield* WorkGrants.WorkGrants, session)))
+          return yield* new EnvironmentHttpForbiddenError({ message: GUEST_SECRET_REFUSAL });
+      });
     const directEndpoints = yield* Effect.serviceOption(DirectEndpoints.DirectEndpoints);
     const personalShare = yield* Effect.serviceOption(PersonalShare.PersonalShare);
     const managedFolders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
@@ -1314,6 +1322,8 @@ export const layer = HttpApiBuilder.group(
             yield* noStore;
             const fleetConfig = yield* attempt(() => readFleetConfig(config.baseDir));
             const principal = yield* requireEnvironmentScope(fleetConnectPermission(fleetConfig));
+            // The code opens another of the owner's machines.
+            yield* refuseSomeoneElses(principal);
             const request = yield* HttpServerRequest.HttpServerRequest;
             if (
               !capacityMutationOriginAllowed({
@@ -1353,6 +1363,7 @@ export const layer = HttpApiBuilder.group(
               return yield* new EnvironmentHttpForbiddenError({
                 message: "Only a phone paired with this machine can link to the other machines.",
               });
+            yield* refuseSomeoneElses(principal);
             const hub = yield* serverEnvironment.getDescriptor;
             const fleetConfig = yield* Effect.tryPromise(() =>
               readFleetConfig(config.baseDir),

@@ -3455,7 +3455,12 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not schedule task: ${error.message}`),
             ),
           );
-        return yield* summarizeScheduledTask(scope, { parent, limits }, task);
+        return yield* summarizeScheduledTask(
+          scope,
+          // Someone else's machine that may keep routines here still gets no run URL (1296).
+          { parent, limits, underGrant: work?.grant.owner === "other" },
+          task,
+        );
       }),
     listScheduledTasks: (scope, input) =>
       Effect.gen(function* () {
@@ -3637,7 +3642,12 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not update scheduled task: ${error.message}`),
             ),
           );
-        return yield* summarizeScheduledTask(scope, { parent, limits }, task);
+        return yield* summarizeScheduledTask(
+          scope,
+          // Someone else's machine that may keep routines here still gets no run URL (1296).
+          { parent, limits, underGrant: work?.grant.owner === "other" },
+          task,
+        );
       }),
     deleteScheduledTask: (scope, input) =>
       Effect.gen(function* () {

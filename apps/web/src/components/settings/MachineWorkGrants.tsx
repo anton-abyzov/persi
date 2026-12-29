@@ -459,24 +459,21 @@ export function MachineWorkGrantRow({
           {tx("Limits")}
         </summary>
         <dl className="mt-2 grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
-          {grant.kind === "own" ? null : (
-            <>
-              <dt className="text-muted-foreground">{tx("Who is it for")}</dt>
-              <dd className="min-w-0">
-                <ChoiceSelect
-                  label={tx("Whose machine {machine} is", { machine })}
-                  heading={tx("Whose machine is it")}
-                  value={grant.owner}
-                  choices={(["self", "other"] as const).map((value) => ({
-                    value,
-                    label: tx(OWNER_LABELS[value]),
-                  }))}
-                  disabled={busy}
-                  onChange={(owner) => update({ owner })}
-                />
-              </dd>
-            </>
-          )}
+          <dt className="text-muted-foreground">{tx("Who is it for")}</dt>
+          <dd className="min-w-0">
+            <ChoiceSelect
+              label={tx("Whose machine {machine} is", { machine })}
+              heading={tx("Whose machine is it")}
+              value={grant.owner}
+              choices={(["self", "other"] as const).map((value) => ({
+                value,
+                label: tx(OWNER_LABELS[value]),
+              }))}
+              // Not locked while its access lapsed: its management key outlives that.
+              disabled={pending || !canManage || revoked}
+              onChange={(owner) => update({ owner })}
+            />
+          </dd>
           <dt className="self-start pt-0.5 text-muted-foreground">{tx("Projects")}</dt>
           <dd className="flex min-w-0 flex-col gap-1.5">
             <div className="flex min-w-0 flex-wrap items-center gap-2">

@@ -38,6 +38,8 @@ import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as FleetTargets from "../../fleet/FleetTargets.ts";
+import { machineMayReceiveSecrets } from "../../fleet/guestAccess.ts";
+import * as WorkGrants from "../../fleet/WorkGrants.ts";
 import { newReceivingKey, seal, unseal } from "../../fleet/fileTransfer/seal.ts";
 import { type FleetLink, fleetRequest, toFleetLink } from "../../fleet/fleetTransport.ts";
 import { type FleetFetch, type FleetTarget, readBoundedJson } from "../../studioFleet.ts";
@@ -107,6 +109,20 @@ export const voicePeersFrom = (
           },
         ]
       : [],
+  );
+
+/**
+ * The peers whose key and preferences this machine takes: the owner's own. One marked
+ * as someone else's could put its own key here and see what live voice sends (1296).
+ */
+export const ownPeers = (
+  grants: Parameters<typeof machineMayReceiveSecrets>[0],
+  peers: ReadonlyArray<VoiceSyncPeer>,
+): Effect.Effect<ReadonlyArray<VoiceSyncPeer>> =>
+  Effect.filter(peers, (peer) =>
+    machineMayReceiveSecrets(grants, {
+      principal: { kind: "coordinator", environmentId: peer.environmentId },
+    }),
   );
 
 export const voiceLiveSyncPath = (stateDir: string) =>
@@ -368,6 +384,7 @@ export const layer = Layer.effectDiscard(
     const budget = yield* VoiceLiveBudget;
     const bridge = yield* VoiceBridge;
     const targets = yield* FleetTargets.FleetTargets;
+    const grants = yield* WorkGrants.WorkGrants;
     const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
     const self = Option.isSome(environment)
       ? Effect.map(environment.value.getEnvironmentId, String)
@@ -397,11 +414,9 @@ export const layer = Layer.effectDiscard(
     };
     const round = targets.load.pipe(
       Effect.flatMap((fleet) =>
-        syncVoiceLive({
-          ask: askOverFleet(FleetTargets.linkOf(targets)),
-          peers: voicePeersFrom(fleet?.machines),
-          target,
-        }),
+        Effect.flatMap(ownPeers(grants, voicePeersFrom(fleet?.machines)), (peers) =>
+          syncVoiceLive({ ask: askOverFleet(FleetTargets.linkOf(targets)), peers, target }),
+        ),
       ),
       Effect.catchCause(() => Effect.void),
     );
@@ -421,6 +436,8 @@ const refusal = (status: number, error: string) =>
 /**
  * The answering half. Only a paired machine's management session with settings
  * write may ask: a window's or a phone's token never reads the key, even sealed.
+ * Nor does a machine the owner marked as someone else's, which holds such a
+ * session too once it joined with a join line (1296).
  * Read-only here; the asking machine applies what it takes on its own side.
  */
 export const routeLayer = Layer.unwrap(
@@ -444,6 +461,8 @@ export const routeLayer = Layer.unwrap(
           session.value.subject !== EnvironmentAuth.FLEET_INVITATION_SUBJECT ||
           !session.value.scopes.includes(AuthSettingsWriteScope)
         )
+          return refusal(403, "forbidden");
+        if (!(yield* machineMayReceiveSecrets(yield* WorkGrants.WorkGrants, session.value)))
           return refusal(403, "forbidden");
         const body = yield* request.json.pipe(
           Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_BODY_BYTES)),

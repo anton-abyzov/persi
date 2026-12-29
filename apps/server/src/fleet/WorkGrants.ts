@@ -408,19 +408,36 @@ export const make = Effect.gen(function* () {
       yield* fileSystem.rename(temporary, filePath);
     }).pipe(Effect.mapError(storageError));
 
+  /** Grants were kept here since this start: a missing file is refused from now on. */
   let initialized = false;
-  /** Remembers that grants are kept here; a failure is retried at the next start. */
+  /** The same, noted on disk for the next start. */
+  let noted = false;
+  let warned = false;
+  /** Remembers that grants are kept here; a failed note is retried at the next read. */
   const rememberInitialized = Effect.suspend(() => {
-    if (initialized) return Effect.void;
     initialized = true;
+    if (noted) return Effect.void;
     return fileSystem.exists(initializedPath).pipe(
       Effect.flatMap((exists) =>
         exists ? Effect.void : fileSystem.writeFileString(initializedPath, "", { mode: 0o600 }),
       ),
-      Effect.catch((error) =>
-        Effect.logWarning("Could not note that who may run work here is saved.", { error }),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          noted = true;
+        }),
       ),
+      Effect.catch((error) => {
+        if (warned) return Effect.void;
+        warned = true;
+        return Effect.logWarning("Could not note that who may run work here is saved.", { error });
+      }),
     );
+  });
+
+  /** Fails when grants were kept here before, so their file should be there. */
+  const refuseMissing = Effect.gen(function* () {
+    if (initialized || (yield* fileSystem.exists(initializedPath)))
+      return yield* storageError(new Error(`${filePath} is missing; its limits are unknown.`));
   });
 
   /**
@@ -435,8 +452,7 @@ export const make = Effect.gen(function* () {
       yield* rememberInitialized;
       return saved;
     }
-    if (initialized || (yield* fileSystem.exists(initializedPath)))
-      return yield* storageError(new Error(`${filePath} is missing; its limits are unknown.`));
+    yield* refuseMissing;
     const now = isoOf(yield* Clock.currentTimeMillis);
     const existing = yield* liveCoordinators;
     const file: StoreFile = {
@@ -682,14 +698,19 @@ export const make = Effect.gen(function* () {
         return upsertPolicy(file, input.coordinatorEnvironmentId, now, (record) => {
           // A legacy record holds the unscoped values, so editing it starts from them.
           const owner = input.owner ?? record.owner;
-          // Marking it another person's withdraws the sign-ins unless chosen in the same edit.
+          // Marking it another person's withdraws what came with being the owner's (all projects,
+          // sign-ins, routines), unless chosen in the same edit. Chosen projects stay chosen.
+          const givenAway = owner === "other" && record.owner !== "other";
           const accounts =
-            input.accounts ??
-            (owner === "other" && record.owner !== "other"
-              ? ({ kind: "none" } as const)
-              : record.accounts);
+            input.accounts ?? (givenAway ? ({ kind: "none" } as const) : record.accounts);
+          const projects =
+            input.projects ??
+            (givenAway && record.projects.kind === "all"
+              ? ({ kind: "linked" } as const)
+              : record.projects);
           // A legacy grant allowed routines, so leaving legacy keeps them unless turned off.
-          const routines = input.routines ?? (record.legacy || record.routines === true);
+          const routines =
+            input.routines ?? (!givenAway && (record.legacy || record.routines === true));
           // Marking it another person's turns this off for good, not only while it is theirs.
           const messageThreads =
             owner === "self" && (input.messageThreads ?? record.messageThreads === true);
@@ -717,7 +738,7 @@ export const make = Effect.gen(function* () {
             ...(input.routines === undefined || record.routinesSettledAt !== undefined
               ? {}
               : { routinesSettledAt: isoOf(now) }),
-            projects: input.projects ?? record.projects,
+            projects,
             accounts,
             owner,
             routines,
@@ -902,7 +923,10 @@ export const make = Effect.gen(function* () {
       lock.withPermit(
         Effect.gen(function* () {
           // No file yet: nothing is kept, and the first-read migration is not this read's to run.
-          if (!(yield* fileSystem.exists(filePath))) return undefined;
+          if (!(yield* fileSystem.exists(filePath))) {
+            yield* refuseMissing;
+            return undefined;
+          }
           const file = yield* decodeStoreFile(yield* fileSystem.readFileString(filePath));
           return file.policies.find(
             (policy) => policy.coordinatorEnvironmentId === coordinatorEnvironmentId,
