@@ -873,6 +873,53 @@ it.layer(layerTest, { excludeTestServices: true })("DocumentSession", (it) => {
       }),
     );
 
+    it.effect("keeps an edit still being typed out of a different workbook under the name", () =>
+      Effect.gen(function* () {
+        const { target, file, read } = yield* project;
+        const sessions = yield* DocumentSession.DocumentSession;
+        const moved = NodePath.join(NodePath.dirname(NodePath.dirname(file)), "moved.json");
+        // One close to this sheet while this one went elsewhere, and one unlike it saved over it.
+        for (const [other, away] of [
+          [setCells(BUDGET, 0, [[at("B2"), 77]]), true],
+          [
+            sheet({ title: "Other", tabs: [{ name: "Plan", cells: { A1: "Name", B1: "Age" } }] }),
+            false,
+          ],
+        ] as const) {
+          NodeFS.writeFileSync(file, TEXT);
+          const window = yield* openWindow(target, "window-aaaa");
+          const typed = window.edit(put("A1", "For the first sheet"));
+          const text = serializeSheetDocument(other);
+          NodeFS.writeFileSync(`${file}.tmp`, text);
+          if (away) NodeFS.renameSync(file, moved);
+          NodeFS.renameSync(`${file}.tmp`, file);
+          yield* sessions.reconcile(target);
+          expect((yield* window.nextOf("closed")).reason).toContain("replaced by another file");
+          const refused = yield* sessions
+            .update({ ...target, sessionKey: "window-aaaa", update: typed })
+            .pipe(Effect.flip);
+          expect(refused.code).toBe("not_open");
+          yield* sessions.settleAll;
+          expect(read()).toBe(text);
+        }
+      }),
+    );
+
+    it.effect("follows a tool that saves by replacing the file while nothing is unsaved", () =>
+      Effect.gen(function* () {
+        const { target, file, read } = yield* project;
+        const sessions = yield* DocumentSession.DocumentSession;
+        const window = yield* openWindow(target, "window-aaaa");
+        const theirs = setCells(BUDGET, 0, [[at("B2"), 2000]]);
+        NodeFS.writeFileSync(`${file}.tmp`, serializeSheetDocument(theirs));
+        NodeFS.renameSync(`${file}.tmp`, file);
+        yield* sessions.reconcile(target);
+        yield* window.send(put("A4", "Mine"));
+        yield* sessions.settleAll;
+        expect(sheet(JSON.parse(read())).tabs[0]!.cells).toMatchObject({ B2: 2000, A4: "Mine" });
+      }),
+    );
+
     it.effect("does not put kept edits into another file that reads the same", () =>
       Effect.gen(function* () {
         const { target, file } = yield* project;
