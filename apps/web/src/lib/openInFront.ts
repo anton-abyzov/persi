@@ -10,6 +10,7 @@ import { scopedThreadKey } from "@specweave-studio/client-runtime/environment";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { create } from "zustand";
 
+import { mayDiscardVideo } from "../components/media/protectVideoSession";
 import { type RightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import {
   useViewerOverlayStore,
@@ -343,9 +344,17 @@ export function openPullRequestInFront(target: ViewerPullRequestTarget): boolean
  * Closes the overlay so what opens next in the app (the in-app browser, a
  * panel the reader asked for) is in front instead of behind it.
  */
-export function stepOutOfViewerOverlay(): void {
-  const overlay = useViewerOverlayStore.getState();
-  if (overlay.active !== null) overlay.close(overlay.active.key);
+export function stepOutOfViewerOverlay(): boolean | Promise<boolean> {
+  const { active, slot, close } = useViewerOverlayStore.getState();
+  if (!active) return true;
+  const draft = slot?.querySelector?.("[data-unsaved-video]");
+  if (draft)
+    return mayDiscardVideo(active.key, draft).then((allowed) => {
+      if (allowed) close(active.key);
+      return allowed;
+    });
+  close(active.key);
+  return true;
 }
 
 /** Moves a pull request from the overlay to the thread's side panel, which it reveals. */

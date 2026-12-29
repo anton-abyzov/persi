@@ -16,11 +16,25 @@ export function protectVideoSession(key: string, proceed: () => void) {
   });
 }
 
+export function protectActiveVideo(proceed: () => void) {
+  const { active } = useViewerOverlayStore.getState();
+  if (active) protectVideoSession(active.key, proceed);
+  else proceed();
+}
+
+// Ignore competing requests while the user is deciding on the first one.
+const asking = new WeakSet<Element>();
 export async function mayDiscardVideo(key: string, editor: Element) {
-  const confirmed = await requestConfirmDialog(
-    "Discard this video session? Save your review and export before leaving.",
-    { confirmLabel: "Discard session", variant: "destructive" },
-  );
-  const current = useViewerOverlayStore.getState();
-  return Boolean(confirmed && current.active?.key === key && current.slot?.contains(editor));
+  if (asking.has(editor)) return false;
+  asking.add(editor);
+  try {
+    const confirmed = await requestConfirmDialog(
+      "Discard this video session? Save your review and export before leaving.",
+      { confirmLabel: "Discard session", variant: "destructive" },
+    );
+    const current = useViewerOverlayStore.getState();
+    return Boolean(confirmed && current.active?.key === key && current.slot?.contains(editor));
+  } finally {
+    asking.delete(editor);
+  }
 }

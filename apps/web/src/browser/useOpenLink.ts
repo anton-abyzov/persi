@@ -56,7 +56,7 @@ export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
       if (target === "app" && targetThreadRef) {
         // The in-app browser is in the side panel: step out of the viewer
         // overlay so the page opens in front, not behind it.
-        stepOutOfViewerOverlay();
+        if (!(await stepOutOfViewerOverlay())) return;
         const result = await openUrlInPreview({ threadRef: targetThreadRef, url, openPreview });
         if (isAtomCommandInterrupted(result)) return;
         if (result._tag === "Success") {

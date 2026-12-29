@@ -1,3 +1,4 @@
+import { protectActiveVideo } from "../media/protectVideoSession";
 import { useTx } from "../../i18n";
 import type { EnvironmentId, ScopedThreadRef } from "@specweave-studio/contracts";
 import {
@@ -184,10 +185,11 @@ function HtmlStageFrame(props: HtmlRenderFrameProps) {
     onClose: close,
   });
   const { src, failed } = useHtmlRenderSrc(props.environmentId, attachmentId, title);
-  const open = () => {
-    useViewerOverlayStore.getState().setThreadCollapsed(true);
-    setExpanded(true);
-  };
+  const open = () =>
+    protectActiveVideo(() => {
+      useViewerOverlayStore.getState().setThreadCollapsed(true);
+      setExpanded(true);
+    });
   return (
     <section className="html-report-card" aria-label={title} data-html-render-stage="true">
       <header className="html-report-card-head">
@@ -373,10 +375,11 @@ function HtmlReportFrame(props: HtmlRenderFrameProps) {
     },
     [mount],
   );
-  const open = () => {
-    useViewerOverlayStore.getState().setThreadCollapsed(true);
-    setExpanded(true);
-  };
+  const open = () =>
+    protectActiveVideo(() => {
+      useViewerOverlayStore.getState().setThreadCollapsed(true);
+      setExpanded(true);
+    });
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   useLayoutEffect(() => {
     const box = boxRef.current;
