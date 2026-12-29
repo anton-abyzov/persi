@@ -46,4 +46,6 @@ export const screenAccessZh: PhraseCatalog = {
   "Access taken back by {device}": "已通过 {device} 撤销访问权限",
   "Confirm with Touch ID or this Mac's password to open the screen of {machine}. Nothing was opened.":
     "请使用Touch ID 或这台 Mac 的密码确认，以打开 {machine} 的屏幕。未打开任何内容。",
+  "{machine} cannot read which devices it has to refuse, so nobody can view it. A person there has to turn screen sharing off and on again.":
+    "{machine} 无法读取应拒绝哪些设备，因此任何人都无法查看其屏幕。需要有人在那台设备上关闭屏幕共享，然后重新开启。",
 };

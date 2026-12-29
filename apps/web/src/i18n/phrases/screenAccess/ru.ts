@@ -46,4 +46,6 @@ export const screenAccessRu: PhraseCatalog = {
   "Access taken back by {device}": "Доступ отозван через {device}",
   "Confirm with Touch ID or this Mac's password to open the screen of {machine}. Nothing was opened.":
     "Подтвердите с помощью Touch ID или пароля этого Mac, чтобы открыть экран {machine}. Ничего не открыто.",
+  "{machine} cannot read which devices it has to refuse, so nobody can view it. A person there has to turn screen sharing off and on again.":
+    "{machine} не может прочитать, каким устройствам отказывать, поэтому экран не может смотреть никто. Кто-то на месте должен выключить и снова включить показ экрана.",
 };

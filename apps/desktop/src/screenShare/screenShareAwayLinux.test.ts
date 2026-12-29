@@ -120,6 +120,15 @@ describe("away readiness of a Linux computer", () => {
       { "connection.autoconnect": "no" },
     ])
       expect(await network({ "11-22": profile(change) })).toBe("fail");
+    // Where the password is kept did not read, or the service itself waits to be started.
+    expect(await network({ "11-22": profile({ "802-11-wireless-security.psk-flags": "" }) })).toBe(
+      "unknown",
+    );
+    const manager = (file: string) => ({
+      units: [unit("NetworkManager.service", "loaded", file, "active")],
+    });
+    expect(await network(manager("disabled"))).toBe("fail");
+    expect(await network(manager(""))).toBe("unknown");
     // One link of two would do, and which one carries the traffic is not known.
     expect(
       await network({
@@ -157,6 +166,15 @@ describe("away readiness of a Linux computer", () => {
       units: [unit("sleep.target", "masked", "masked")],
     });
     expect([masked.sleep, masked.linux?.loginSleep]).toEqual(["pass", "pass"]);
+    // Without suspend a computer can still power itself off, or not say what it does.
+    for (const [idleAction, answer] of [
+      ['s "poweroff"\ns "ignore"\ns ""', "fail"],
+      ['s "suspend"\ns "ignore"\ns ""', "pass"],
+      ["", "unknown"],
+    ] as const) {
+      const never = await read({ CanSuspend: 's "na"', IdleAction: idleAction });
+      expect([never.sleep, never.linux?.loginSleep]).toEqual([answer, answer]);
+    }
     expect((await read({}, { desktop: "KDE" })).sleep).toBe("unknown");
   });
 
@@ -175,6 +193,9 @@ describe("away readiness of a Linux computer", () => {
     const ignored = { IdleAction: 's "ignore"\ns "suspend"\ns "ignore"' };
     expect((await read({ ...laptop, ...ignored })).clamshell).toBe("pass");
     expect((await read({ ...laptop, ...ignored, LidClosed: "b true" })).clamshell).toBe("warn");
+    expect((await read({ ...laptop, ...ignored, LidClosed: "" })).clamshell).toBe("unknown");
+    const halts = { IdleAction: 's "ignore"\ns "poweroff"\ns ""', CanSuspend: 's "na"' };
+    expect((await read({ ...laptop, ...halts })).clamshell).toBe("warn");
   });
 
   it("tells a waiting restart from a system that would not say", async () => {

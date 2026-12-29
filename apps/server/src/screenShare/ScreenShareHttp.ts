@@ -836,7 +836,7 @@ export const routeLayer = HttpRouter.use((router) =>
     );
     if (!takeBacks.healthy)
       yield* Effect.logWarning(
-        "The list of screen access taken back from a distance did not read. A device in it may be let in again.",
+        "The list of screen access taken back from a distance did not read. No device can view this machine until sharing is turned off and on again there.",
       );
     const relay = new ScreenShareRelay<HostStanding>({ takeBacks });
     const setupServices = { relay, trust, secrets, systemKey };

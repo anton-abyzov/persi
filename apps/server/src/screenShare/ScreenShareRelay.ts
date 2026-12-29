@@ -253,8 +253,13 @@ export class ScreenShareRelay<Standing = unknown> {
   private readonly takeBacks: ScreenShareTakeBacks;
   /** 2101: questions the attached host has not answered, by id. They end with its link. */
   private readonly accessWaits = new Map<string, (end: AccessEnd) => void>();
-  /** 2101: take-backs the attached host was told of, by id. An answer after the wait still counts. */
+  /**
+   * 2101: the last take-back the attached host was told of, by device. An answer after the wait
+   * still counts; one to an earlier question about that device does not.
+   */
   private readonly told = new Map<string, string>();
+  /** 2101: devices the attached host is asked about again after a while. One timer each. */
+  private readonly retries = new Map<string, () => void>();
 
   constructor(options: ScreenShareRelayOptions = {}) {
     this.takeBacks =
@@ -453,6 +458,8 @@ export class ScreenShareRelay<Standing = unknown> {
   private hostGone(): void {
     // The next link is told again of every take-back that was not confirmed on this one.
     this.told.clear();
+    for (const cancel of this.retries.values()) cancel();
+    this.retries.clear();
     for (const settle of this.accessWaits.values()) settle("not_running");
     for (const [thumbprint, ask] of this.sent) {
       if (ask.state === "sent" && ask.settle === null) this.sent.delete(thumbprint);
@@ -494,9 +501,8 @@ export class ScreenShareRelay<Standing = unknown> {
    * refusal, and then a person there is asked about the device again.
    */
   async takeBack(entry: ScreenShareTakeBack): Promise<ScreenShareTakeBackResult> {
+    // With a full list it is not refused here, and only the host's own word can still do it.
     const kept = this.takeBacks.add(entry);
-    // Not even in memory: the list is full, and nothing was taken back.
-    if (!this.takeBacks.has(entry.thumbprint)) return { state: "failed", reason: "not_saved" };
     // The host hears first, so its own list says why the session ended.
     const answer = this.tellTakeBack(entry);
     for (const session of this.sessions.values())
@@ -508,19 +514,32 @@ export class ScreenShareRelay<Standing = unknown> {
     return { state: kept ? "waiting" : "failed", reason };
   }
 
-  private tellTakeBack({ thumbprint, by }: ScreenShareTakeBack): Promise<AccessEnd> {
-    return this.askHost((id) => {
-      this.told.set(id, thumbprint);
+  private async tellTakeBack({ thumbprint, by }: ScreenShareTakeBack): Promise<AccessEnd> {
+    const end = await this.askHost((id) => {
+      this.told.set(thumbprint, id);
       return { t: "take_back", id, thumbprint, by };
     });
+    if (end === "no_answer") this.tellAgain(thumbprint);
+    return end;
+  }
+
+  /** Asks the attached host once more after a while, unless it confirmed by then. */
+  private tellAgain(thumbprint: string): void {
+    if (this.host === null || this.retries.has(thumbprint)) return;
+    const cancel = this.after(TAKE_BACK_RETRY_MS, () => {
+      this.retries.delete(thumbprint);
+      this.told.delete(thumbprint);
+      this.tellTakeBacks();
+    });
+    this.retries.set(thumbprint, cancel);
   }
 
   /** Every take-back this host was not told of on this link, or could not save. */
   private tellTakeBacks(): void {
     this.takeBacks.flush();
-    const told = new Set(this.told.values());
     for (const entry of this.takeBacks.list())
-      if (!told.has(entry.thumbprint)) void this.tellTakeBack(entry);
+      if (!this.told.has(entry.thumbprint) && !this.retries.has(entry.thumbprint))
+        void this.tellTakeBack(entry);
   }
 
   private askHost(question: (id: string) => ScreenShareHostInbound): Promise<AccessEnd> {
@@ -543,25 +562,22 @@ export class ScreenShareRelay<Standing = unknown> {
   }
 
   /** The attached host's answer to a question of this link. Anything else is dropped. */
-  private answered(host: Host<Standing>, envelope: Record<string, unknown>): void {
+  private answered(envelope: Record<string, unknown>): void {
     const { id } = envelope;
     if (typeof id !== "string") return;
     if (envelope.t === "access") {
       this.accessWaits.get(id)?.({ devices: envelope.devices });
       return;
     }
-    const thumbprint = this.told.get(id);
+    const thumbprint = [...this.told].find(([, told]) => told === id)?.[0];
     if (thumbprint === undefined) return;
+    this.told.delete(thumbprint);
     const saved = envelope.saved === true;
     if (saved) {
-      this.told.delete(id);
+      this.retries.get(thumbprint)?.();
+      this.retries.delete(thumbprint);
       this.takeBacks.clear(thumbprint);
-    } else
-      this.after(TAKE_BACK_RETRY_MS, () => {
-        if (this.host !== host) return;
-        this.told.delete(id);
-        this.tellTakeBacks();
-      });
+    } else this.tellAgain(thumbprint);
     this.accessWaits.get(id)?.({ saved });
   }
 
@@ -653,6 +669,8 @@ export class ScreenShareRelay<Standing = unknown> {
             ...(envelope.status.arbitrates === true ? { arbitrates: true } : {}),
             ...(envelope.status.takesBack === true ? { takesBack: true } : {}),
           };
+          // Only a person at the machine turns sharing off and on again.
+          if (!envelope.status.enabled) this.takeBacks.startAfresh();
           if (host.status.takesBack === true) this.tellTakeBacks();
           // Turned off while a session runs: the app ends it too, this is the belt.
           if (!envelope.status.enabled) this.endAll("turned_off");
@@ -675,7 +693,7 @@ export class ScreenShareRelay<Standing = unknown> {
         ) {
           this.acked(envelope.id, envelope.state);
         } else if (envelope.t === "access" || envelope.t === "taken_back") {
-          this.answered(host, envelope);
+          this.answered(envelope);
         } else if (
           envelope.t === "close" &&
           typeof envelope.sid === "string" &&
@@ -734,6 +752,8 @@ export class ScreenShareRelay<Standing = unknown> {
       } {
     // 2101: taken back from a distance, whether or not the host has heard of it yet.
     if (this.takeBacks.has(device.thumbprint)) return { refused: "grant_removed" };
+    // The list did not read, so this device may have been on it. Nobody gets in on a guess.
+    if (!this.takeBacks.healthy) return { refused: "refusals_lost" };
     const host = this.host;
     // An app that attached a moment ago and has not said where it stands is not there yet.
     if (host === null || host.status === null) return { refused: "no_host" };

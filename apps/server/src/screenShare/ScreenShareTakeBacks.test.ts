@@ -1,8 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - the list is a real file in a temporary folder.
+// @effect-diagnostics nodeBuiltinImport:off - the list is a real file in a temporary folder.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - finds the temporary folder.
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - joins paths under the temporary folder.
 import * as NodePath from "node:path";
 
 import { SCREEN_SHARE_TAKE_BACKS_MAX } from "@specweave-studio/contracts";
@@ -117,5 +115,20 @@ describe("the list of take-backs (2101)", () => {
     expect(open().list()).toEqual([]);
     list.flush();
     expect(file.writes).toBe(2);
+  });
+
+  it("never writes over a list that did not read, until a person decides again", () => {
+    const { file, open } = memory();
+    file.text = "damaged";
+    const list = open();
+    expect(list.add(entry("a"))).toBe(false);
+    expect(list.has(entry("a").thumbprint)).toBe(true);
+    list.flush();
+    expect(file.text).toBe("damaged");
+    expect(open().healthy).toBe(false);
+
+    list.startAfresh();
+    expect(list.healthy).toBe(true);
+    expect(open().list()).toEqual([entry("a")]);
   });
 });

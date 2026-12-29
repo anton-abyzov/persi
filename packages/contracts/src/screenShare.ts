@@ -841,6 +841,8 @@ export const ScreenShareEndReason = Schema.Literals([
   "grant_removed",
   "host_refused",
   "host_replaced",
+  /** 2101: the server could not read whom it was told to refuse, so it lets nobody in. */
+  "refusals_lost",
 ]);
 export type ScreenShareEndReason = typeof ScreenShareEndReason.Type;
 

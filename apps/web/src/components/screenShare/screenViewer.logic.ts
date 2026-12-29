@@ -1160,6 +1160,8 @@ const REASON_WORDS: Readonly<Record<ScreenShareEndReason, string>> = {
     "Another program holds the screen sharing link of {machine}. Check at that machine.",
   host_replaced:
     "Another program took over the screen sharing link of {machine}. Check at that machine.",
+  refusals_lost:
+    "{machine} cannot read which devices it has to refuse, so nobody can view it. A person there has to turn screen sharing off and on again.",
 };
 
 /** Honest busy-slot wording keyed by sealed `ScreenShareBusyDetail` (2090). */

@@ -53,12 +53,23 @@ export class ScreenShareTakeBacks {
   private readonly io: ScreenShareTakeBacksIo;
   /** The last change did not reach the file. */
   private unsaved = false;
-  /** False when the file was there and did not read: whom it refused is not known any more. */
-  readonly healthy: boolean;
+  private readable: boolean;
 
   constructor(io: ScreenShareTakeBacksIo) {
     this.io = io;
-    this.healthy = this.load();
+    this.readable = this.load();
+  }
+
+  /** False when the file was there and did not read: whom it refused is not known any more. */
+  get healthy(): boolean {
+    return this.readable;
+  }
+
+  /** A person at the machine turned sharing off, so whom to let in is theirs to decide again. */
+  startAfresh(): void {
+    if (this.readable) return;
+    this.readable = true;
+    this.save();
   }
 
   private load(): boolean {
@@ -103,6 +114,8 @@ export class ScreenShareTakeBacks {
 
   private save(): boolean {
     this.unsaved = true;
+    // A damaged file is not written over: it would then read as a whole list after a restart.
+    if (!this.readable) return false;
     try {
       this.io.write(JSON.stringify({ v: 1, devices: this.list() }));
       this.unsaved = false;

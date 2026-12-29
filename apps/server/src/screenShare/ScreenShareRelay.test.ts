@@ -755,15 +755,55 @@ describe("ScreenShareRelay take-back (2101)", () => {
     expect(open().list()).toEqual([ENTRY]);
   });
 
-  it("says failed and does nothing when the list is full", async () => {
+  it("with a full list, ends the view and leaves the rest to the host's own word", async () => {
     const takeBacks = storedList().open();
     for (let index = 0; index < SCREEN_SHARE_TAKE_BACKS_MAX; index += 1)
       takeBacks.add({ ...ENTRY, thumbprint: `another-device-${String(index).padStart(4, "0")}` });
-    const { relay, host } = answering({ takeBacks });
-    const before = host.json().length;
-    expect(await relay.takeBack(ENTRY)).toEqual({ state: "failed", reason: "not_saved" });
-    expect(host.json()).toHaveLength(before);
+    const { relay, host, hostIn } = answering({ takeBacks });
+    const lost = peer();
+    relay.openViewer(lost.end, LOST, "env");
+    const asked = () => toldOf(host).filter((told) => told.thumbprint === LOST.thumbprint);
+    const failed = relay.takeBack(ENTRY);
+    expect(lost.closes).toEqual([{ code: SCREEN_SHARE_CLOSE_ENDED, reason: "grant_removed" }]);
+    hostIn.text(takenBack(asked()[0]?.id, false));
+    expect(await failed).toEqual({ state: "failed", reason: "not_saved" });
+    const done = relay.takeBack(ENTRY);
+    hostIn.text(takenBack(asked()[1]?.id, true));
+    expect(await done).toEqual({ state: "taken_back" });
+  });
+
+  it("asks a silent host again, and an answer to the first question does not count for the next", async () => {
+    const { relay, host, hostIn, time } = answering();
+    const answer = relay.takeBack(ENTRY);
+    time.advance(SCREEN_SHARE_ACCESS_WAIT_MS);
+    await answer;
+    time.advance(TAKE_BACK_RETRY_MS);
+    expect(toldOf(host)).toHaveLength(2);
+    hostIn.text(takenBack(toldOf(host)[1]?.id, true));
     expect(knock(relay)).toBe("open");
+
+    // Allowed again by a person there, and taken back once more.
+    void relay.takeBack(ENTRY);
+    hostIn.text(takenBack(toldOf(host)[0]?.id, true));
+    hostIn.text(takenBack(toldOf(host)[1]?.id, true));
+    expect(knock(relay)).toBe("grant_removed");
+    // Repeated answers start one retry, not one each.
+    const third = toldOf(host)[2]?.id;
+    hostIn.text(takenBack(third, false));
+    hostIn.text(takenBack(third, false));
+    time.advance(TAKE_BACK_RETRY_MS);
+    expect(toldOf(host)).toHaveLength(4);
+  });
+
+  it("lets nobody in while the list does not read, until sharing is turned off and on there", () => {
+    const { file, open } = storedList();
+    file.text = "damaged";
+    const { relay, hostIn } = answering({ takeBacks: open() });
+    expect(knock(relay)).toBe("refusals_lost");
+    hostIn.text(status({ ...on, enabled: false }));
+    hostIn.text(status(on));
+    expect(knock(relay)).toBe("open");
+    expect(open().healthy).toBe(true);
   });
 });
 

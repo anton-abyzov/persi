@@ -183,17 +183,27 @@ async function sleepOf(
       quiet(io.names("/proc/acpi/button/lid")),
       quiet(io.text("/sys/class/dmi/id/chassis_type")),
     ]);
+  const sleepless = units.get("sleep.target")?.LoadState === "masked";
   const never =
-    units.get("sleep.target")?.LoadState === "masked" ||
+    sleepless ||
     units.get("suspend.target")?.LoadState === "masked" ||
     /^s "na"$/.test(can?.trim() ?? "");
+  // What logind may do and still leave the computer on. Powering off is not a kind of sleep.
+  const staysOn = (action: string): boolean =>
+    /^(ignore|lock)$/.test(action) ||
+    (never && action === "suspend") ||
+    (sleepless && /^(sleep|hibernate|hybrid-sleep|suspend-then-hibernate)$/.test(action));
   const words = [...(properties ?? "").matchAll(/^s "([^"]*)"\s*$/gm)].map((match) => match[1]!);
   const [idle, lid, lidOnPower] = words.length === 3 ? words : [];
   // logind's own idle action holds for the session and for the login screen.
-  const system: Check =
-    idle === undefined ? "unknown" : /^(ignore|lock)$/.test(idle) ? "pass" : "fail";
+  const system: Check = idle === undefined ? "unknown" : staysOn(idle) ? "pass" : "fail";
   const gnome = /(^|:)GNOME(:|$)/i.test(io.desktop ?? "");
-  const session = never ? "pass" : all([system, gnome ? suspends(type, timeout) : "unknown"]);
+  // A desktop can only suspend here, or do what its setting says when that reads.
+  const asleep = (kind: string | undefined, otherwise: Check): Check =>
+    never && /^(suspend|nothing)?$/.test(kind?.trim().replace(/^'|'$/g, "") ?? "")
+      ? "pass"
+      : otherwise;
+  const session = all([system, asleep(type, gnome ? suspends(type, timeout) : "unknown")]);
   const gdm = /\/gdm3?\s*$/.test(manager ?? "");
   const given = greeter ? greeterPower(greeter) : {};
   // Without a value of its own the login screen follows a default that this user cannot read.
@@ -203,12 +213,16 @@ async function sleepOf(
       : given.type !== undefined && given.timeout !== undefined
         ? "fail"
         : "unknown";
-  const login = never ? "pass" : all([system, gdm ? explicit : "unknown"]);
+  const login = all([system, asleep(given.type, gdm ? explicit : "unknown")]);
 
   const form = chassis?.trim() ?? "";
-  const lidClosed = /^b true$/m.test(closed ?? "");
+  const lidClosed = /^b true$/m.test(closed ?? "")
+    ? true
+    : /^b false$/m.test(closed ?? "")
+      ? false
+      : undefined;
   const hasLid =
-    lidClosed || (buttons?.length ?? 0) > 0 || LID_CHASSIS.has(form)
+    lidClosed === true || (buttons?.length ?? 0) > 0 || LID_CHASSIS.has(form)
       ? true
       : LIDLESS_CHASSIS.has(form)
         ? false
@@ -224,15 +238,15 @@ async function sleepOf(
         : hasLid === undefined
           ? "unknown"
           : // A closed lid also turns the built-in display off, whatever the system does about it.
-            lidClosed
+            lidClosed === true
             ? "warn"
-            : never
-              ? "pass"
-              : action === undefined
-                ? "unknown"
-                : /^(ignore|lock)$/.test(action)
-                  ? "pass"
-                  : "warn",
+            : action === undefined
+              ? "unknown"
+              : !staysOn(action)
+                ? "warn"
+                : lidClosed === undefined
+                  ? "unknown"
+                  : "pass",
   };
 }
 
@@ -257,14 +271,20 @@ export function connectsAlone(profile: string | undefined): Check {
   const kept = [...values].filter(([name]) =>
     /(?:psk|password|key|leap-password)-flags$/.test(name),
   );
-  return kept.some(([, flags]) => (Number.parseInt(flags, 10) & 3) !== 0) ? "fail" : "pass";
+  return all([
+    "pass",
+    ...kept.map(([, flags]): Check =>
+      !/^\d+/.test(flags) ? "unknown" : (Number.parseInt(flags, 10) & 3) !== 0 ? "fail" : "pass",
+    ),
+  ]);
 }
 
 async function networkOf(
   io: LinuxAwayIo,
   units: ReadonlyMap<string, Record<string, string>>,
 ): Promise<Check> {
-  if (units.get("NetworkManager.service")?.ActiveState === "active") {
+  const manager = units.get("NetworkManager.service");
+  if (manager?.ActiveState === "active") {
     const listed = await quiet(
       io.run("/usr/bin/nmcli", ["-t", "-f", "UUID,TYPE", "connection", "show", "--active"]),
     );
@@ -282,7 +302,8 @@ async function networkOf(
         ),
       );
       // Which of several links carries the traffic is not known here.
-      return checks.includes("fail") && checks.includes("pass") ? "warn" : all(checks);
+      const mixed = checks.includes("fail") && checks.includes("pass");
+      return all([starts(manager), mixed ? "warn" : all(checks)]);
     }
   }
   const networkd = units.get("systemd-networkd.service");

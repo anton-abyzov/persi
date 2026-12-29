@@ -371,11 +371,12 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
                   keys: 0,
                   keysBlocked: {},
                 };
+          const kept = seed !== undefined && isKeptReceipt(seed) ? seed : undefined;
           const begun = screenViewing.begin(
             owner,
             input.token,
             input.environmentId,
-            seed !== undefined && isKeptReceipt(seed) ? seed : undefined,
+            personCheck === null ? kept : undefined,
           );
           if (begun.kind === "elsewhere") {
             viewerWindows.revealOwner(begun.owner);
@@ -384,7 +385,11 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
           if (begun.kind !== "ok" || personCheck === null) return begun.kind;
           // The view is counted while the dialog is up: no second window opens the same machine.
           const machine = input.name?.trim() || "another machine";
-          if (await personCheck.passes(owner, input.token, machine, held)) return "ok" as const;
+          if (await personCheck.passes(owner, input.token, machine, held)) {
+            // Only a view that opened leaves a receipt.
+            if (!held && kept !== undefined) screenViewing.note(owner, input.token, kept);
+            return "ok" as const;
+          }
           // Nothing was opened, so nothing is kept of it.
           if (!personCheck.waits(owner, input.token)) screenViewing.end(owner, input.token);
           return "not_confirmed" as const;

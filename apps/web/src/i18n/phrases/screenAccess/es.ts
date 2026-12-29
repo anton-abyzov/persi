@@ -46,4 +46,6 @@ export const screenAccessEs: PhraseCatalog = {
   "Access taken back by {device}": "Acceso revocado desde {device}",
   "Confirm with Touch ID or this Mac's password to open the screen of {machine}. Nothing was opened.":
     "Confirma con Touch ID o la contraseña de este Mac para abrir la pantalla de {machine}. No se abrió nada.",
+  "{machine} cannot read which devices it has to refuse, so nobody can view it. A person there has to turn screen sharing off and on again.":
+    "{machine} no puede leer qué dispositivos debe rechazar, así que nadie puede ver su pantalla. Una persona allí tiene que desactivar y volver a activar el uso compartido de pantalla.",
 };

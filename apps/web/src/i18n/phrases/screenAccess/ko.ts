@@ -46,4 +46,6 @@ export const screenAccessKo: PhraseCatalog = {
   "Access taken back by {device}": "{device}에서 접근 권한을 취소함",
   "Confirm with Touch ID or this Mac's password to open the screen of {machine}. Nothing was opened.":
     "{machine}의 화면을 열려면 Touch ID 또는 이 Mac의 암호로 확인하세요. 아무것도 열리지 않았습니다.",
+  "{machine} cannot read which devices it has to refuse, so nobody can view it. A person there has to turn screen sharing off and on again.":
+    "{machine}에서 거부할 기기 목록을 읽을 수 없어 아무도 화면을 볼 수 없습니다. 그곳에 있는 사람이 화면 공유를 껐다가 다시 켜야 합니다.",
 };

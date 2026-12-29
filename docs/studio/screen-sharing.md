@@ -272,6 +272,9 @@ is there. The machine lists it under **Recent sessions**, with the device that d
   also after a restart of the server. The device stays in the list as "Refused. Waiting for Mac Studio
   to delete its permissions." until the app, or the screen service on Linux, is back or updated. While
   the machine cannot say which devices have access, the list shows its approved devices instead.
+- **The list of refused devices is damaged.** The server cannot tell whom it had to refuse, so nobody can
+  view the machine. A person there turns screen sharing off and on again, which starts a new list.
+  Check the devices under **Screen sharing** first: the damaged list may have held one to remove.
 - **The machine cannot be reached at all.** The device keeps its access until you reach the machine
   and take it back then. Nothing is queued on the device you are using. Nobody can view a machine that
   is off or offline, but the device can when it comes back.

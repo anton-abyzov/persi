@@ -46,4 +46,6 @@ export const screenAccessJa: PhraseCatalog = {
   "Access taken back by {device}": "{device} からアクセスを取り消しました",
   "Confirm with Touch ID or this Mac's password to open the screen of {machine}. Nothing was opened.":
     "{machine} の画面を開くには、Touch ID またはこの Mac のパスワードで確認してください。何も開いていません。",
+  "{machine} cannot read which devices it has to refuse, so nobody can view it. A person there has to turn screen sharing off and on again.":
+    "{machine} は拒否すべきデバイスの一覧を読み取れないため、誰も画面を表示できません。その場にいる人が画面共有をオフにしてから、もう一度オンにする必要があります。",
 };
