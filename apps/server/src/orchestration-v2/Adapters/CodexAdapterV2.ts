@@ -269,7 +269,9 @@ const CODEX_KEEPS_CONTEXT_VERSION = "0.171.0";
  */
 export function codexCompactionKeepsContext(userAgent: string): boolean {
   // Only the first slash: a terminal named later in the text has a version too.
-  const version = /^[^/]*\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?:\s|$)/.exec(userAgent)?.[1];
+  const version = /^[^/]*\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?:\s|$)/.exec(
+    userAgent,
+  )?.[1];
   return version !== undefined && compareSemverVersions(version, CODEX_KEEPS_CONTEXT_VERSION) >= 0;
 }
 
@@ -5182,8 +5184,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               contextWindow > 0 &&
               context.subagent === null &&
               (servedModel === undefined || servedModel === selection.model)
-            )
-            {
+            ) {
               const cwd = context.input.runtimePolicy.cwd ?? null;
               reportedModelWindows = [
                 ...reportedModelWindows.filter(
@@ -6703,10 +6704,10 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 isCodexAuthChangedMessage(input.failureMessage) ||
                 previousFailure?.failure.code === CODEX_AUTH_CHANGED_FAILURE_CODE;
               if (accountChanged) {
-              authChanged = true;
-              // Another account can have other limits.
-              reportedModelWindows = [];
-            }
+                authChanged = true;
+                // Another account can have other limits.
+                reportedModelWindows = [];
+              }
               const tokenRejected =
                 !accountChanged &&
                 (isCodexSignInExpiredMessage(input.failureMessage) ||

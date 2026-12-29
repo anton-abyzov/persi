@@ -3558,6 +3558,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             prompt: "next",
           });
           const nextRequestId = sent ? 5 : 4;
+          const activeGoal = {
+            threadId: nativeThreadId,
+            objective: "Ship it",
+            status: "active",
+            tokenBudget: null,
+            tokensUsed: 10,
+            timeUsedSeconds: 3,
+            createdAt: 1782622440,
+            updatedAt: 1782622450,
+          };
           const transcript = makeCodexReplayTranscript({
             scenario: `compaction-context-${name}`,
             entries: [
@@ -3586,16 +3596,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                         params: {
                           threadId: nativeThreadId,
                           turnId: nativeTurnId,
-                          goal: {
-                            threadId: nativeThreadId,
-                            objective: "Ship it",
-                            status: "active",
-                            tokenBudget: null,
-                            tokensUsed: 10,
-                            timeUsedSeconds: 3,
-                            createdAt: 1782622440,
-                            updatedAt: 1782622450,
-                          },
+                          goal: activeGoal,
                         },
                       },
                     },
@@ -3651,6 +3652,23 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                       frame: { id: 4, result: {} },
                     },
                   ]),
+              // A paused goal lets the turn end, so the app can start the next one.
+              ...(goal
+                ? [
+                    {
+                      type: "emit_inbound" as const,
+                      label: "goal paused",
+                      frame: {
+                        method: "thread/goal/updated",
+                        params: {
+                          threadId: nativeThreadId,
+                          turnId: nativeTurnId,
+                          goal: { ...activeGoal, status: "paused" },
+                        },
+                      },
+                    },
+                  ]
+                : []),
               withReplayRequestId(next[5]!, nextRequestId),
               withReplayRequestId(next[6]!, nextRequestId),
               next[7]!,
@@ -3767,8 +3785,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ],
           });
           const harness = yield* makeCodexReplayHarness(transcript);
-          const windowOf = (selection: ModelSelection) =>
-            harness.runtime.getModelContextWindow?.(selection);
+          const windowOf = (selection: ModelSelection, cwd: string = process.cwd()) =>
+            harness.runtime.getModelContextWindow?.(selection, cwd);
           assert.isUndefined(windowOf(CODEX_TEST_MODEL_SELECTION));
           yield* harness.runtime.startTurn(
             makeCodexTestTurnInput({
@@ -3785,6 +3803,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             return;
           }
           assert.equal(windowOf(CODEX_TEST_MODEL_SELECTION), 200_000);
+          // Another folder's project config can set another window.
+          assert.isUndefined(windowOf(CODEX_TEST_MODEL_SELECTION, "/another/project"));
           assert.isUndefined(windowOf({ ...CODEX_TEST_MODEL_SELECTION, model: "another-model" }));
 
           // The thread filled 180K of a larger model, then switched to this one.
