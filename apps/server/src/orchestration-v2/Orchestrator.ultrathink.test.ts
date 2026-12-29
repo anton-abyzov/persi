@@ -209,6 +209,13 @@ it.effect("puts back the effort of the message queued before it, not the thread'
       ]),
       [other, other],
     );
+    // Queued work on another model does not hide the effort saved for this one.
+    assert.deepEqual(yield* queued("back-to-thread", low, [other, ultrathink]), [other, low]);
+    assert.deepEqual(yield* queued("back-to-queued", selection("high"), [low, other, ultrathink]), [
+      low,
+      other,
+      low,
+    ]);
   }).pipe(Effect.provide(layerTest)),
 );
 

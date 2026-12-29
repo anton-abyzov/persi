@@ -101,14 +101,21 @@ export function queuedRunStartSelection(
 }
 
 /**
- * The selection the thread will have once its queue has run: the last queued
- * run's own, since each saves its selection on the thread when it starts, or
- * the thread's when nothing queued carries one.
+ * The newest selection saved for `picked`'s model once the queue has run: that
+ * of the last queued run on the model, since each saves its selection on the
+ * thread when it starts, or the thread's own, which may be on another model.
  */
-export function selectionAfterQueue(
+export function savedSelectionAfterQueue(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages" | "runs">,
+  picked: ModelSelection | undefined,
 ): ModelSelection {
   const last = queuedRunsInDeliveryOrder(projection).findLast((run) => {
+    if (
+      run.modelSelection.instanceId !== picked?.instanceId ||
+      run.modelSelection.model !== picked.model
+    ) {
+      return false;
+    }
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
     return message === undefined || !followsThreadSelection(message);
   });

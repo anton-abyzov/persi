@@ -245,7 +245,7 @@ import {
   isServerContinuation,
   queuedRunStartSelection,
   wakesLeftOnAnotherInstance,
-  selectionAfterQueue,
+  savedSelectionAfterQueue,
 } from "./QueueFollowsThread.ts";
 import {
   failedRunBreakerRefusal,
@@ -6673,7 +6673,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.runs.some(isBlockingRun) &&
           dispatchMode.type !== "steer_active" &&
           dispatchMode.type !== "restart_active"
-          ? selectionAfterQueue(projection)
+          ? savedSelectionAfterQueue(projection, command.modelSelection)
           : projection.thread.modelSelection,
       );
       const modelSelection = oneMessage.modelSelection ?? projection.thread.modelSelection;
