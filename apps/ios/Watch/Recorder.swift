@@ -7,6 +7,8 @@ import SWCWatchCore
 protocol VoiceRecording: AnyObject {
   /// 0 to 1, how loud the last moment was; drives the listening mark.
   var level: Double { get }
+  /// False while nobody can see the mark: recording goes on, the level rests.
+  var showsLevel: Bool { get set }
   /// The phrase ended by itself: a pause after speech, or the time limit.
   var onPause: (() -> Void)? { get set }
   /// Opens the microphone; false when the person has not allowed it, or when
@@ -22,6 +24,7 @@ protocol VoiceRecording: AnyObject {
 @MainActor @Observable
 final class MicrophoneRecorder: VoiceRecording {
   private(set) var level: Double = 0
+  @ObservationIgnored var showsLevel = true { didSet { if !showsLevel, level != 0 { level = 0 } } }
   @ObservationIgnored var onPause: (() -> Void)?
   @ObservationIgnored private var recorder: AVAudioRecorder?
   @ObservationIgnored private var watch: Task<Void, Never>?
@@ -77,7 +80,7 @@ final class MicrophoneRecorder: VoiceRecording {
         guard recorder.isRecording else { self.onPause?(); return }
         recorder.updateMeters()
         let power = recorder.averagePower(forChannel: 0)
-        self.level = Double(max(0, min(1, (power + 50) / 40)))
+        if let level = WatchMotion.level(power: power, seen: self.showsLevel) { self.level = level }
         if power > Self.speechLevel {
           self.spoke = true
           quietSince = nil
@@ -119,6 +122,7 @@ final class MicrophoneRecorder: VoiceRecording {
 @MainActor
 final class NoRecorder: VoiceRecording {
   var level: Double { 0.5 }
+  var showsLevel = true
   var onPause: (() -> Void)?
   func start(wanted: () async -> Bool) async -> Bool { false }
   func finish() -> Data? { nil }
