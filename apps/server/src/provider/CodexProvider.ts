@@ -33,6 +33,7 @@ import {
   formatCodexModelName,
   readCustomModelEntries,
 } from "@specweave-studio/shared/model";
+import { withoutLongRunningEffortChoice } from "@specweave-studio/shared/effortLevel";
 import { modelFamily } from "@specweave-studio/shared/modelTiers";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { resolveSpawnCommand } from "@specweave-studio/shared/shell";
@@ -208,21 +209,21 @@ export function mapCodexModelCapabilities(
 ): ModelCapabilities {
   const reasoningOptions = codexSupportedReasoningEfforts(model).map(
     (reasoningEffort): { id: string; label: string; description?: string; isDefault?: true } =>
-    reasoningEffort ===
-    (modelFamily(codexModelFamily(model.model))?.stem === "gpt-astra"
-      ? "medium"
-      : model.defaultReasoningEffort)
-      ? {
-          id: reasoningEffort,
-          label: reasoningEffortLabel(reasoningEffort),
-          ...reasoningEffortDescription(reasoningEffort),
-          isDefault: true,
-        }
-      : {
-          id: reasoningEffort,
-          label: reasoningEffortLabel(reasoningEffort),
-          ...reasoningEffortDescription(reasoningEffort),
-        },
+      reasoningEffort ===
+      (modelFamily(codexModelFamily(model.model))?.stem === "gpt-astra"
+        ? "medium"
+        : model.defaultReasoningEffort)
+        ? {
+            id: reasoningEffort,
+            label: reasoningEffortLabel(reasoningEffort),
+            ...reasoningEffortDescription(reasoningEffort),
+            isDefault: true,
+          }
+        : {
+            id: reasoningEffort,
+            label: reasoningEffortLabel(reasoningEffort),
+            ...reasoningEffortDescription(reasoningEffort),
+          },
   );
   const defaultReasoning = reasoningOptions.find((option) => option.isDefault)?.id;
   const serviceTiers =
@@ -385,7 +386,15 @@ function appendCustomCodexModels(
   }
 
   const seen = new Set(models.map((model) => model.slug));
-  const fallbackCapabilities = models.find((model) => model.capabilities)?.capabilities ?? null;
+  // A borrowed effort list never includes the long-running level: only a model whose own
+  // catalog entry lists it is known to accept it.
+  const listedCapabilities = models.find((model) => model.capabilities)?.capabilities ?? null;
+  const fallbackCapabilities = listedCapabilities?.optionDescriptors
+    ? {
+        ...listedCapabilities,
+        optionDescriptors: withoutLongRunningEffortChoice(listedCapabilities.optionDescriptors),
+      }
+    : listedCapabilities;
   const customEntries: ServerProviderModel[] = [];
   for (const entry of readCustomModelEntries(customModels)) {
     if (seen.has(entry.slug)) {
