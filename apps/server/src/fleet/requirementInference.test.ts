@@ -100,6 +100,19 @@ it.effect.each([
   "Use Blender and Node 22",
   "Use Blender and Python >= 3.12",
   "Use Node and Python 3.12",
+  // Review round 2 regressions: .x wildcards, prerelease tags, and slash ranges
+  "Use FFmpeg 7.x",
+  "Requires FFmpeg >= 7.x",
+  "Requires Blender 4.x",
+  "Requires Xcode 26.x",
+  "Requires macOS 15.x",
+  "Use macOS 15-beta",
+  "Run FFmpeg v7-beta",
+  "Use FFmpeg 7/8",
+  "Use Node 22.x",
+  "Requires Node >=22.x",
+  "Use Python 3.x",
+  "Use Node 22-alpine",
   "Use Blender 4",
   "Use WidgetMaker v3",
   "Use FFmpeg. Minimum version 7.",
@@ -207,6 +220,19 @@ it.each([
   "Inspect Slide 4",
   "Needs Anton for approval",
   "Needs Anton and Elena to confirm",
+  // Review round 2 regressions: desktop-app APIs, determiner+run, function calls
+  "Use the Slack API",
+  "Use the Notion API to read the page",
+  "Use the Telegram API for the status",
+  "Use the Figma API",
+  "Use the Linear API",
+  "this run uses --jobs 1",
+  "In this run WebFetch saved files",
+  "The scheduled run Anton started",
+  "Use crypto.randomBytes(32)",
+  "Use setTimeout(100)",
+  "Use Math.max(3)",
+  "Use Array(10)",
 ])("leaves ordinary work unconstrained in %s", (message) => {
   expect(resolve(message)).toEqual({ needs: [], unknown: undefined });
 });
@@ -229,6 +255,11 @@ it.each([
   ["Without audio, run FFmpeg", "ffmpeg"],
   ["Do not use Blender and then run FFmpeg", "ffmpeg"],
   ["Convert the video with FFmpeg", "ffmpeg"],
+  ["Requires Anton and Blender at the Mac", "blender"],
+  ["Run build.sh and ffmpeg", "ffmpeg"],
+  ["Run checks and FFmpeg", "ffmpeg"],
+  ["Use tests and Blender", "blender"],
+  ["Use the postiz API and Blender", "blender"],
 ])("keeps the execution requirement in %s", (message, program) => {
   expect(resolve(message)).toEqual({ needs: [program], unknown: undefined });
 });

@@ -23,13 +23,15 @@ const programId = (name: string): OrchestratorMcpLaunchNeed | undefined => {
 const reference =
   /\b(?:compare|comparison|alternatives?|document(?:ation)?|docs?|write about|describe how to|explain how to)\b/iu;
 const negated = /\b(?:not|no|never|avoid|without|don't|doesn't|isn't|cannot|can't|skip)\b/iu;
-// Require a whole version number (1-4 digit major or dotted, not an IPv4
-// address, leading-zero script prefix, filename/slug like 01-build.sh or
-// 2026-report.py, Blender 3D, a count, or a bare 8-digit YYYYMMDD date).
+// Require a whole version number (1-4 digit major, dotted, or .x wildcard),
+// not a function call like randomBytes(32), IPv4 address, Blender 3D, a count,
+// or a bare 8-digit YYYYMMDD date.
 const releaseSuffix =
-  /^\s*[@:(]?\s*(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*)?(?:[<>=~^]+\s*)?v?(?!\d+\.\d+\.\d+\.\d+\b)(?!0\d)\d{1,4}(?:\.\d+){0,2}\b(?![-][a-z]|-\d{2}\b|\.[a-z]|\/)(?!\s*(?:times?|runs?|copies|files?|frames?|clips?|videos?|seconds?|minutes?)\b)/iu;
+  /^(?:\s+[@:(]?|\s*[@:])\s*(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*)?(?:[<>=~^]+\s*)?v?(?!\d+\.\d+\.\d+\.\d+\b)\d{1,4}(?:\.(?:\d+|x))*\b(?!\s*(?:times?|runs?|copies|files?|frames?|clips?|videos?|seconds?|minutes?)\b)/iu;
 const explicitVersionSuffix =
-  /^\s*(?:[@:(]\s*)?(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*v?\d+(?:\.\d+){0,2}|(?:[<>=~^]+\s*v?|v)\d+(?:\.\d+){0,2})\b(?![-][a-z]|-\d{2}\b|\.[a-z]|\/)/iu;
+  /^(?:\s+[@:(]?|\s*[@:])\s*(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*v?\d+(?:\.(?:\d+|x))*|(?:[<>=~^]+\s*v?|v)\d+(?:\.(?:\d+|x))*)\b/iu;
+const cliFileOrIpArg =
+  /^\s*(?:0\d\b|\d+-[a-z0-9_-]*\.(?:sh|bash|zsh|py|mjs|cjs|js|ts|rb|pl|txt|json|ya?ml|md|csv|log)\b|\d+\.\d+\.\d+\.\d+\b)/iu;
 const namedRelease = /\b(?:macOS|Mac OS X)\s+(?:Sonoma|Sequoia|Ventura|Tahoe|Monterey|Big Sur)\b/iu;
 const releaseFirst =
   /\b(?:(?:latest|newest|current|specific|exact|minimum)\s+(?:version of )?|version\s+v?\d[\w.+-]*\s+of\s+)(?:ffmpeg|blender|skydive|xcode|macos|windows|linux|ios simulator)\b/iu;
@@ -540,11 +542,12 @@ const googleWebProduct =
   /^\s+(?:search console|analytics|cloud console|webmaster tools|docs|sheets|slides|forms|calendar|ads|workspace|maps|fonts|translate|trends|colab|scholar|news)\b/iu;
 const personNameShape = /^[A-Z][a-z]{1,15}$/u;
 const personContext =
-  /^(\s+and\s+[A-Z][a-z]{1,15})?\s+(?:to\s+(?:approve|confirm|decide|unlock|sign in|log in|sign off|authenticate|authorize|reply|respond|answer|consent|acknowledge|pay|buy|book)\b|for\s+(?:approval|confirmation|sign-off|a decision|permission|unlock|2fa|two-factor|passcode|face id|touch id)\b|at\s+(?:the\s+|his\s+|her\s+|their\s+)?(?:mac|desk|keyboard|office|home)\b|(?:in person|on the (?:call|phone)|awake)\b)/iu;
+  /^(\s+and\s+([A-Z][a-z]{1,15}))?\s+(?:to\s+(?:approve|confirm|decide|unlock|sign in|log in|sign off|authenticate|authorize|reply|respond|answer|consent|acknowledge|pay|buy|book)\b|for\s+(?:approval|confirmation|sign-off|a decision|permission|unlock|2fa|two-factor|passcode|face id|touch id)\b|at\s+(?:the\s+|his\s+|her\s+|their\s+)?(?:mac|desk|keyboard|office|home)\b|(?:in person|on the (?:call|phone)|awake)\b)/iu;
 const tailNewClause =
   /^(?:'s\b|\s+(?:will|would|can|could|should|must|may|might|shall|is|are|was|were|has|have|had|does|did|said|asked|noted|wrote|replied|reported|told|needs?|requires?|checks?|reviews?|confirms?|approves?|runs?|opens?|uses?)\b)/iu;
 
 function hasCliVersion(name: string, rest: string): boolean {
+  if (cliFileOrIpArg.test(rest)) return false;
   if (versionedCli.has(name) && releaseSuffix.test(rest)) return true;
   if (standardCli.has(name) && explicitVersionSuffix.test(rest)) return true;
   return false;
@@ -562,7 +565,13 @@ function ordinaryTargetSpan(action: string, token: string, rest: string): number
   if (/^(?:needs?|requires?)$/iu.test(action) && isPersonLike) {
     if (/^'s\b/iu.test(rest)) return 0;
     const person = personContext.exec(rest);
-    if (person) return person[1]?.length ?? 0;
+    if (person) {
+      if (person[2]) {
+        const second = normalize(person[2]);
+        if (programId(second) || osName(second) || knownDesktopApps.has(second)) return 0;
+      }
+      return person[1]?.length ?? 0;
+    }
   }
   if (name === "google") {
     const gwp = googleWebProduct.exec(rest);
@@ -570,7 +579,7 @@ function ordinaryTargetSpan(action: string, token: string, rest: string): number
     return null;
   }
   const codeOrWeb = codeOrWebQualifier.exec(rest);
-  if (codeOrWeb && !knownDesktopApps.has(name)) return codeOrWeb[0].length;
+  if (codeOrWeb) return codeOrWeb[0].length;
   if (webServices.has(name)) {
     const ui = serviceUiQualifier.exec(rest);
     return ui ? ui[0].length : 0;
@@ -722,9 +731,7 @@ export function resolveNeeds(
           !known &&
           !named &&
           !installedPrefix &&
-          !explicitApp &&
-          !cliFlag &&
-          !namedProduct(token)
+          !explicitApp
         )
           continue;
         if (
@@ -733,9 +740,7 @@ export function resolveNeeds(
           !known &&
           !named &&
           !installedPrefix &&
-          !explicitApp &&
-          !cliFlag &&
-          !namedProduct(token)
+          !explicitApp
         )
           continue;
 
@@ -781,12 +786,14 @@ export function resolveNeeds(
             // known catalog programs in the tail ("Use HTML and Blender").
             tailMode = "known-only";
           } else if (!explicitApp && !named && !installedPrefix && isScriptFile) {
-            // Script filename without software markers.
+            // Script filename without software markers; still detect catalog programs in tail.
+            tailMode = "known-only";
           } else if (!explicitApp && generic.test(name)) {
-            // Generic English prose word.
+            // Generic English prose word; still detect catalog programs in tail.
+            tailMode = "known-only";
           } else if (ordinarySpan !== null) {
             tailOffset = ordinarySpan;
-            if (namedProduct(token)) tailMode = "full";
+            tailMode = namedProduct(token) ? "full" : "known-only";
           } else if (named || installedPrefix || executable || namedProduct(token)) {
             checkVersion = true;
             record(token);
