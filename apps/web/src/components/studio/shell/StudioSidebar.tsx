@@ -160,6 +160,7 @@ import { threadMoveBlockedReason } from "../../threadMove.logic";
 import { useProjectPaneThreadParam } from "../../../studio/useProjectPaneThreadParam";
 import {
   askedOncePerThread,
+  attentionCountTitle,
   buildChatGroups,
   CHAT_ACTIVITY_FILTERS,
   CHAT_GROUPINGS,
@@ -1070,7 +1071,7 @@ export default function StudioSidebar() {
                         ? 0
                         : (waitingByProject.get(group.projectKey) ?? 0)
                     }
-                    attentionLabel={attentionByProject.get(group.projectKey)?.label}
+                    attentionLabel={attentionCountTitle(attentionByProject.get(group.projectKey))}
                     attentionComplete={attentionByProject.get(group.projectKey)?.complete}
                     onOpenNeedsYou={openNeedsYouByProject.get(group.projectKey)}
                     current={group.projectKey === activeProjectKey}
@@ -1134,7 +1135,7 @@ export default function StudioSidebar() {
                   displayedProject: displayedCheckouts.get(group.projectKey),
                   archived: isArchivedGroup(group, scratchRootFor),
                   waiting: waitingByProject.get(group.projectKey) ?? 0,
-                  attentionLabel: attentionByProject.get(group.projectKey)?.label,
+                  attentionLabel: attentionCountTitle(attentionByProject.get(group.projectKey)),
                   attentionComplete: attentionByProject.get(group.projectKey)?.complete,
                   onOpenNeedsYou: openNeedsYouByProject.get(group.projectKey),
                   current: group.projectKey === activeProjectKey,
@@ -1194,7 +1195,9 @@ export default function StudioSidebar() {
                     automated={!archived}
                     waiting={archived ? 0 : (waitingByProject.get(group.projectKey) ?? 0)}
                     attentionLabel={
-                      archived ? undefined : attentionByProject.get(group.projectKey)?.label
+                      archived
+                        ? undefined
+                        : attentionCountTitle(attentionByProject.get(group.projectKey))
                     }
                     attentionComplete={
                       archived ? undefined : attentionByProject.get(group.projectKey)?.complete

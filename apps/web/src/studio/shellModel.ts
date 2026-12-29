@@ -11,7 +11,10 @@ import {
   type ThreadDependencySummary,
 } from "@specweave-studio/client-runtime/state/thread-status-engine";
 import { openModelPresetById } from "@specweave-studio/shared/openModelPresets";
-import type { ProjectAttention } from "@specweave-studio/client-runtime/state/projectAttention";
+import type {
+  ProjectAttention,
+  RemoteAsk,
+} from "@specweave-studio/client-runtime/state/projectAttention";
 /**
  * View logic for the three-pane shell: the projects and chats sidebar, the
  * orchestrator pane and the project's Threads pane. Pure, so every rule that
@@ -844,6 +847,30 @@ const ATTENTION_WORDS = {
 /** What an attention action asks of the person, in the rows' own words. */
 export const attentionActionWord = (reason: keyof typeof ATTENTION_WORDS): string =>
   ATTENTION_WORDS[reason];
+
+/** A remote worker's ask in the rows' words; plain while its machine does not say what it is. */
+export const remoteAskWord = (ask: Pick<RemoteAsk, "reason">): string =>
+  ask.reason === undefined ? "Needs you" : attentionActionWord(ask.reason);
+
+/**
+ * The project count's tooltip. A worker on another machine has no row here, so
+ * the count says what each one it counts needs: "1 needs you · Approval requested on M4".
+ */
+export function attentionCountTitle(
+  attention: Pick<ProjectAttention, "label" | "remoteAsks"> | undefined,
+): string | undefined {
+  if (attention === undefined) return undefined;
+  const counts = new Map<string, number>();
+  for (const ask of attention.remoteAsks ?? []) {
+    if (ask.raised === false || ask.reason === undefined) continue;
+    const words = `${remoteAskWord(ask)}${ask.machineLabel ? ` on ${ask.machineLabel}` : ""}`;
+    counts.set(words, (counts.get(words) ?? 0) + 1);
+  }
+  return [
+    attention.label,
+    ...[...counts].map(([words, count]) => (count > 1 ? `${words} (${count})` : words)),
+  ].join(" · ");
+}
 
 /**
  * What a row says when the project's attention, not the thread itself, puts it

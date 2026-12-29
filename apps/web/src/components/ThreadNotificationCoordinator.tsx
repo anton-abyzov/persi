@@ -98,6 +98,7 @@ import { toastManager } from "./ui/toast";
 import { createAlertToastRegistry, type AlertToastRegistry } from "../alertToasts";
 import { HandoffNotices } from "./handoff/HandoffNotices";
 import { CoordinatorStepNotifications } from "./CoordinatorStepNotifications";
+import { RemoteAskNotifications } from "./RemoteAskNotifications";
 import { isAccessWait } from "../studio/accessWait";
 import { paneWords } from "../studio/assistantTerms";
 import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAssistant";
@@ -110,7 +111,7 @@ import { ActionMachineName, actionMachineAt, onMachineText } from "../studio/act
 // The desktop bridge accepts notification titles up to 256 characters.
 const SYSTEM_TITLE_MAX_LENGTH = 256;
 
-interface ShownNotification {
+export interface ShownNotification {
   readonly environmentId: EnvironmentId;
   readonly close: () => void;
   readonly actionKey?: string | null;
@@ -131,7 +132,7 @@ export function isStaleExecutionCopy(
 }
 
 /** Records a shown notification, or forgets it with `posted` false when the system declined it. */
-type OnNotification = (tag: string, shown: ShownNotification, posted?: boolean) => void;
+export type OnNotification = (tag: string, shown: ShownNotification, posted?: boolean) => void;
 
 /**
  * Whether a thread's open question is its lead's to settle (see
@@ -298,20 +299,30 @@ export function ThreadNotificationCoordinator() {
 
   if (mode === "off" && !inAppNotificationsEnabled && !inputNeededAlertsEnabled) return null;
 
-  return environmentIds.map((environmentId) => (
-    <Fragment key={environmentId}>
-      <EnvironmentNotifications
-        environmentId={environmentId}
+  return (
+    <>
+      {environmentIds.map((environmentId) => (
+        <Fragment key={environmentId}>
+          <EnvironmentNotifications
+            environmentId={environmentId}
+            onNotification={onNotification}
+            onWithdraw={onWithdraw}
+            alertToasts={alertToasts}
+          />
+          {/* An automatic hand off, on the source and the destination (1390 AC-28). */}
+          <HandoffNotices environmentId={environmentId} />
+          {/* A step another machine's coordinator asks the person to take (1427 AC-19). */}
+          <CoordinatorStepNotifications environmentId={environmentId} />
+        </Fragment>
+      ))}
+      {/* A worker on another machine asks, and its thread is not loaded here (1864). */}
+      <RemoteAskNotifications
         onNotification={onNotification}
         onWithdraw={onWithdraw}
         alertToasts={alertToasts}
       />
-      {/* An automatic hand off, on the source and the destination (1390 AC-28). */}
-      <HandoffNotices environmentId={environmentId} />
-      {/* A step another machine's coordinator asks the person to take (1427 AC-19). */}
-      <CoordinatorStepNotifications environmentId={environmentId} />
-    </Fragment>
-  ));
+    </>
+  );
 }
 
 interface NotificationState {

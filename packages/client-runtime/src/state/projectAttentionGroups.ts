@@ -21,6 +21,7 @@ import {
   MACHINES_UNREACHABLE_LABEL,
   needsYouLabel,
   observeProjectThread,
+  readRemoteFollower,
   remoteWorkerLaunchers,
   reportsToParentAgent,
   sameAttentionMembers,
@@ -390,46 +391,27 @@ function readGroup(
     for (const place of conversationAt.keys())
       represented.add(attentionKeysOf(index.all[place]!).environmentThread);
   const asked = new Set<string>();
+  const followerThreads = {
+    loaded: (key: string) => index.byId.has(key),
+    represented: (key: string) => represented.has(key),
+  };
   for (const member of members) {
     if (member.remoteWorkersComplete === false) {
       complete = false;
       otherGap = true;
     }
     for (const follower of member.remoteWorkers ?? []) {
-      if (["disposed", "idle", "wake_pending"].includes(follower.state)) continue;
-      if (follower.state === "paused_auth") {
-        complete = false;
-        otherGap = true;
-        continue;
-      }
-      const followed = follower.remoteThreadId
-        ? `${follower.environmentId}\u0000${follower.remoteThreadId}`
-        : null;
-      if (followed !== null && represented.has(followed)) continue;
-      const waits =
-        followed !== null &&
-        follower.state === "following" &&
-        member.freshness === "live" &&
-        follower.reachable !== false &&
-        follower.lastStatus === "waiting_on_you" &&
-        // Loaded here under any project, it is that project's row to count.
-        !index.byId.has(followed);
-      if (waits) {
-        if (asked.has(followed)) continue;
-        asked.add(followed);
+      const seen = readRemoteFollower(member, follower, followerThreads);
+      if (seen === null) continue;
+      if (seen.kind === "ask") {
+        if (asked.has(seen.key)) continue;
+        asked.add(seen.key);
         const raised = raises?.({ environmentId: follower.environmentId }, member.environmentId);
-        remoteAsks.push({
-          environmentId: follower.environmentId,
-          threadId: follower.remoteThreadId!,
-          title: follower.title?.trim() ?? "",
-          machineLabel: follower.machineLabel ?? null,
-          ...(raised === undefined ? {} : { raised }),
-        });
+        remoteAsks.push({ ...seen.ask, ...(raised === undefined ? {} : { raised }) });
         continue;
       }
       complete = false;
-      if (follower.machineLabel && member.freshness === "live")
-        unreadMachines.add(follower.machineLabel);
+      if (seen.machine) unreadMachines.add(seen.machine);
       else otherGap = true;
     }
   }

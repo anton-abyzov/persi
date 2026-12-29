@@ -380,7 +380,7 @@ export function scopeProject(
  * The request kinds the person answers. Others, such as a dynamic tool call,
  * are answered by the app, so a run waiting on one is not waiting on the person.
  */
-const AWAITING_PERSON_BY_REQUEST_KIND: Partial<
+export const AWAITING_PERSON_BY_REQUEST_KIND: Partial<
   Record<
     NonNullable<OrchestrationV2ThreadShell["pendingRuntimeRequest"]>["kind"],
     RunAwaitingPerson

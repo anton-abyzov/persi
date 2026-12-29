@@ -6,9 +6,11 @@ import {
   classifyProjectActions,
   type AttentionFreshness,
   type AttentionObservation,
+  type AttentionReason,
   type ProjectAction,
 } from "@specweave-studio/shared/projectAttention";
 import {
+  AWAITING_PERSON_BY_REQUEST_KIND,
   threadAwaitingPerson,
   subagentExecutionStatus,
   threadRunHealth,
@@ -373,6 +375,19 @@ export interface AttentionMember {
         /** False while the worker's machine does not answer: its status is its last word. */
         reachable?: boolean | undefined;
         machineLabel?: string | undefined;
+        /** When the row last changed: since when it waits, while it waits. */
+        updatedAt?: string | undefined;
+        /** What the worker's thread asks the person there; an older machine sends none (1864). */
+        asks?:
+          | {
+              readonly projectId: string;
+              readonly pending: readonly { readonly id: string; readonly kind: string }[];
+              readonly openDecision: {
+                readonly text: string;
+                readonly runId: string | null;
+              } | null;
+            }
+          | undefined;
       }[]
     | undefined;
   readonly remoteWorkersComplete?: boolean | undefined;
@@ -403,6 +418,8 @@ export interface RemoteAsk {
   readonly threadId: string;
   readonly title: string;
   readonly machineLabel: string | null;
+  /** What it needs; absent when its machine says only that it waits. */
+  readonly reason?: AttentionReason;
   /** False when another app raises this item: it is listed here, not counted. */
   readonly raised?: boolean;
 }
@@ -437,9 +454,163 @@ const sameRemoteWorkers = (left: RemoteWorkers, right: RemoteWorkers) =>
         worker.lastStatus === other.lastStatus &&
         worker.title === other.title &&
         worker.reachable === other.reachable &&
-        worker.machineLabel === other.machineLabel
+        worker.machineLabel === other.machineLabel &&
+        (worker.asks === other.asks || JSON.stringify(worker.asks) === JSON.stringify(other.asks))
       );
     }));
+
+type RemoteFollower = NonNullable<RemoteWorkers>[number];
+
+/**
+ * What a followed worker asks the person now, as a loaded thread's own
+ * observation would say it, or null when it asks nothing. `request` is null
+ * when its machine says only that it waits. A run still followed asks through
+ * its open requests; one that ended also through the decision it left open.
+ */
+function remoteAskOf(follower: RemoteFollower): {
+  readonly request: { readonly reason: AttentionReason | undefined; readonly id: string } | null;
+} | null {
+  const following = follower.state === "following";
+  if (!following && follower.state !== "idle" && follower.state !== "wake_pending") return null;
+  if (following && follower.lastStatus !== REMOTE_WAITING_ON_YOU) return null;
+  // The last one is the request the thread's own row would show.
+  const pending = follower.asks?.pending.at(-1);
+  if (pending !== undefined) {
+    const person = (
+      AWAITING_PERSON_BY_REQUEST_KIND as Readonly<
+        Record<string, "answer" | "sign-in" | "approval" | undefined>
+      >
+    )[pending.kind];
+    const reason =
+      person === "answer" ? "input" : person === "sign-in" ? "signin" : (person ?? undefined);
+    return { request: { reason, id: pending.id } };
+  }
+  if (following) return { request: null };
+  const decision = follower.asks?.openDecision;
+  return decision ? { request: { reason: "message", id: `blocker:${decision.text}` } } : null;
+}
+
+/**
+ * What one follower adds to its project's attention: an ask to count, a gap
+ * (a worker that may ask something nobody here can see), or nothing. Counted
+ * only when it is certain and nothing else can count it: on a live member,
+ * from a machine that answers, for a thread not loaded here at all. A stopped
+ * row keeps its last status, a stale member's rows are old news, an
+ * unreachable machine's status is its last word, and a thread loaded here
+ * under another project is that project's row to count.
+ */
+export function readRemoteFollower(
+  member: AttentionMember,
+  follower: RemoteFollower,
+  /** Whether a thread is loaded here, and whether it is counted among this project's roots. */
+  has: {
+    readonly loaded: (key: string) => boolean;
+    readonly represented: (key: string) => boolean;
+  },
+):
+  | { readonly kind: "ask"; readonly key: string; readonly ask: RemoteAsk }
+  | { readonly kind: "gap"; readonly machine: string | null }
+  | null {
+  if (follower.state === "disposed") return null;
+  if (follower.state === "paused_auth") return { kind: "gap", machine: null };
+  const asked = remoteAskOf(follower);
+  const ended = follower.state === "idle" || follower.state === "wake_pending";
+  // A finished run with nothing left open asks nothing more; its card says Done.
+  if (ended && asked === null) return null;
+  const key = follower.remoteThreadId
+    ? `${follower.environmentId}\u0000${follower.remoteThreadId}`
+    : null;
+  if (key !== null && (has.represented(key) || (ended && has.loaded(key)))) return null;
+  if (
+    key !== null &&
+    asked !== null &&
+    member.freshness === "live" &&
+    follower.reachable !== false &&
+    !has.loaded(key)
+  )
+    return {
+      kind: "ask",
+      key,
+      ask: {
+        environmentId: follower.environmentId,
+        threadId: follower.remoteThreadId!,
+        title: follower.title?.trim() ?? "",
+        machineLabel: follower.machineLabel ?? null,
+        ...(asked.request?.reason === undefined ? {} : { reason: asked.request.reason }),
+      },
+    };
+  return {
+    kind: "gap",
+    machine: member.freshness === "live" ? (follower.machineLabel ?? null) : null,
+  };
+}
+
+/** An ask of a remote worker, as an alert needs it. */
+export interface RemoteAskAlert {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly title: string;
+  readonly machineLabel: string | null;
+  /** The project here that started the worker: its notification level applies. */
+  readonly launchedIn: { readonly environmentId: string; readonly projectId: string };
+  /**
+   * The action its thread would raise once loaded here, with the same key, so
+   * whichever comes first is the only alert. Null when its machine names no request.
+   */
+  readonly action: ProjectAction | null;
+  /** Since when it waits, which tells two unnamed asks apart. */
+  readonly since: string;
+  /** The decision its report left open, for the alert to quote. */
+  readonly decision: string | null;
+  /** False while the member or the worker's machine is away: nothing new is raised from it. */
+  readonly certain: boolean;
+}
+
+/** Every ask the followers of these members report, one per thread. */
+export function remoteAskAlerts(members: readonly AttentionMember[]): RemoteAskAlert[] {
+  const alerts = new Map<string, RemoteAskAlert>();
+  for (const member of members)
+    for (const follower of member.remoteWorkers ?? []) {
+      const asked = follower.remoteThreadId ? remoteAskOf(follower) : null;
+      if (asked === null) continue;
+      const threadId = follower.remoteThreadId!;
+      const key = `${follower.environmentId}\u0000${threadId}`;
+      const certain = member.freshness === "live" && follower.reachable !== false;
+      if (alerts.get(key)?.certain || (alerts.has(key) && !certain)) continue;
+      const { request } = asked;
+      const decision = request?.reason === "message" ? follower.asks!.openDecision! : null;
+      const title = follower.title?.trim() ?? "";
+      const [action] =
+        request?.reason === undefined
+          ? []
+          : classifyProjectActions({
+              environmentId: follower.environmentId,
+              projectId: follower.asks!.projectId,
+              threadId,
+              generation: decision?.runId ?? "legacy",
+              revision: "",
+              title,
+              freshness: "live",
+              excluded: false,
+              settled: false,
+              settledAt: null,
+              active: decision === null,
+              requests: [{ reason: request.reason, id: request.id, createdAt: null }],
+            });
+      alerts.set(key, {
+        environmentId: follower.environmentId,
+        threadId,
+        title,
+        machineLabel: follower.machineLabel ?? null,
+        launchedIn: { environmentId: member.environmentId, projectId: member.projectId },
+        action: action ?? null,
+        since: follower.updatedAt ?? "",
+        decision: decision?.text ?? null,
+        certain,
+      });
+    }
+  return [...alerts.values()];
+}
 
 /** Whether two readings say the same about every member, so the earlier one can stand. */
 export function sameAttentionMembers(
@@ -684,53 +855,30 @@ export function aggregateProjectAttention(input: {
   const remoteAsks: RemoteAsk[] = [];
   const askedRemotely = new Set<string>();
   const unreadMachines = new Set<string>();
+  const followerThreads = {
+    loaded: (key: string) => uniqueByEnvironmentThread.has(key),
+    represented: (key: string) => representedThreads.has(key),
+  };
   for (const member of input.members) {
     if (member.remoteWorkersComplete === false) {
       complete = false;
       otherGap = true;
     }
     for (const follower of member.remoteWorkers ?? []) {
-      // A finished run whose wake is pending has nothing more to ask; its card says Done.
-      if (["disposed", "idle", "wake_pending"].includes(follower.state)) continue;
-      if (follower.state === "paused_auth") {
-        complete = false;
-        otherGap = true;
-        continue;
-      }
-      const followed = follower.remoteThreadId
-        ? `${follower.environmentId}\u0000${follower.remoteThreadId}`
-        : null;
-      if (followed !== null && representedThreads.has(followed)) continue;
-      // Counted only when it is certain and nothing else can count it: a run still
-      // followed, on a live member, whose machine answers, and whose thread is not
-      // loaded here at all. A stopped row keeps its last status, a stale member's rows
-      // are old news, an unreachable machine's status is its last word, and a thread
-      // loaded here under another project is that project's row to count.
-      const waits =
-        followed !== null &&
-        follower.state === "following" &&
-        member.freshness === "live" &&
-        follower.reachable !== false &&
-        follower.lastStatus === REMOTE_WAITING_ON_YOU &&
-        !uniqueByEnvironmentThread.has(followed);
-      if (waits && !askedRemotely.has(followed)) {
-        askedRemotely.add(followed);
+      const read = readRemoteFollower(member, follower, followerThreads);
+      if (read === null) continue;
+      if (read.kind === "ask") {
+        if (askedRemotely.has(read.key)) continue;
+        askedRemotely.add(read.key);
         const raised = input.raises?.(
           { environmentId: follower.environmentId },
           member.environmentId,
         );
-        remoteAsks.push({
-          environmentId: follower.environmentId,
-          threadId: follower.remoteThreadId!,
-          title: follower.title?.trim() ?? "",
-          machineLabel: follower.machineLabel ?? null,
-          ...(raised === undefined ? {} : { raised }),
-        });
+        remoteAsks.push({ ...read.ask, ...(raised === undefined ? {} : { raised }) });
+        continue;
       }
-      if (waits) continue;
       complete = false;
-      if (follower.machineLabel && member.freshness === "live")
-        unreadMachines.add(follower.machineLabel);
+      if (read.machine) unreadMachines.add(read.machine);
       else otherGap = true;
     }
   }

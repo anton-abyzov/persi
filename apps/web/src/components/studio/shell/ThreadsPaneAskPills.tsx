@@ -5,7 +5,7 @@ import type {
 } from "@specweave-studio/client-runtime/state/projectAttention";
 import type { AttentionReason, ProjectAction } from "@specweave-studio/shared/projectAttention";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
-import { attentionActionWord } from "../../../studio/shellModel";
+import { attentionActionWord, remoteAskWord } from "../../../studio/shellModel";
 import { shortAskTitle, WORKER_ASK_LIMIT, type PaneAsks } from "../../../studio/threadsPaneAsks";
 import { Tip } from "./Tip";
 
@@ -56,7 +56,11 @@ export function needsYouOpeners(
     ...input.workers.map((root) => () => openWorkerAsk(root, onOpen, onOpenAction)),
     ...input.remote.map(
       (ask) => () =>
-        onOpenAction(ask.threadId as ThreadId, ask.environmentId as EnvironmentId, "approval"),
+        onOpenAction(
+          ask.threadId as ThreadId,
+          ask.environmentId as EnvironmentId,
+          ask.reason ?? "approval",
+        ),
     ),
   ];
 }
@@ -125,6 +129,7 @@ export function ThreadsPaneAskPills(props: {
       {props.asks.remote.map((ask) => {
         const title = ask.title || say("Untitled thread");
         const where = ask.machineLabel ? ` · ${ask.machineLabel}` : "";
+        const word = remoteAskWord(ask);
         return (
           <Tip key={`${ask.environmentId}:${ask.threadId}`} label={title}>
             <button
@@ -132,18 +137,19 @@ export function ThreadsPaneAskPills(props: {
               className="sws-threads-ask"
               data-remote-ask
               data-worker-machine={ask.machineLabel ?? undefined}
-              aria-label={`${title} · Needs you${where}`}
+              aria-label={`${title} · ${word}${where}`}
               onClick={() =>
                 // Not loaded in this pane, so it opens as its own page on its machine.
                 props.onOpenAction(
                   ask.threadId as ThreadId,
                   ask.environmentId as EnvironmentId,
-                  "approval",
+                  ask.reason ?? "approval",
                 )
               }
             >
               <span className="sws-dot" data-tone="waiting" aria-hidden />
-              {shortAskTitle(title)} · Needs you{where}
+              {shortAskTitle(title)} · {word}
+              {where}
             </button>
           </Tip>
         );
