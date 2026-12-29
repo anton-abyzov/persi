@@ -23,12 +23,13 @@ const programId = (name: string): OrchestratorMcpLaunchNeed | undefined => {
 const reference =
   /\b(?:compare|comparison|alternatives?|document(?:ation)?|docs?|write about|describe how to|explain how to)\b/iu;
 const negated = /\b(?:not|no|never|avoid|without|don't|doesn't|isn't|cannot|can't|skip)\b/iu;
-// Require a whole version number (1-4 digit major or dotted), not the start of a
-// word (Blender 3D), a count, or a bare 8-digit YYYYMMDD date.
+// Require a whole version number (1-4 digit major or dotted, not an IPv4
+// address, leading-zero script prefix, filename/slug like 01-build.sh or
+// 2026-report.py, Blender 3D, a count, or a bare 8-digit YYYYMMDD date).
 const releaseSuffix =
-  /^\s*[@:(]?\s*(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*)?(?:[<>=~^]+\s*)?v?\d{1,4}(?:\.\d+)*\b(?!\s*(?:times?|runs?|copies|files?|frames?|clips?|videos?|seconds?|minutes?)\b)/iu;
+  /^\s*[@:(]?\s*(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*)?(?:[<>=~^]+\s*)?v?(?!\d+\.\d+\.\d+\.\d+\b)(?!0\d)\d{1,4}(?:\.\d+){0,2}\b(?![-][a-z]|-\d{2}\b|\.[a-z]|\/)(?!\s*(?:times?|runs?|copies|files?|frames?|clips?|videos?|seconds?|minutes?)\b)/iu;
 const explicitVersionSuffix =
-  /^\s*(?:[@:(]\s*)?(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*v?\d+|(?:[<>=~^]+\s*v?|v)\d+|\d+\.\d+)\b/iu;
+  /^\s*(?:[@:(]\s*)?(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*v?\d+(?:\.\d+){0,2}|(?:[<>=~^]+\s*v?|v)\d+(?:\.\d+){0,2})\b(?![-][a-z]|-\d{2}\b|\.[a-z]|\/)/iu;
 const namedRelease = /\b(?:macOS|Mac OS X)\s+(?:Sonoma|Sequoia|Ventura|Tahoe|Monterey|Big Sur)\b/iu;
 const releaseFirst =
   /\b(?:(?:latest|newest|current|specific|exact|minimum)\s+(?:version of )?|version\s+v?\d[\w.+-]*\s+of\s+)(?:ffmpeg|blender|skydive|xcode|macos|windows|linux|ios simulator)\b/iu;
@@ -344,6 +345,20 @@ const standardCli = new Set([
   "uname",
   "sw_vers",
   "sysctl",
+  "touch",
+  "ln",
+  "rmdir",
+  "file",
+  "basename",
+  "dirname",
+  "pwd",
+  "whoami",
+  "hostname",
+  "killall",
+  "nohup",
+  "dig",
+  "ping",
+  "nc",
 ]);
 // Standard CLI runtimes and toolchains where a bare major version number
 // ("Use Node 22", "Run python 3.12") is a version constraint rather than a
@@ -382,7 +397,6 @@ const versionedCli = new Set([
 // "installed", "Required program:") still take precedence.
 const webServices = new Set([
   "bing",
-  "google",
   "gitlab",
   "bitbucket",
   "cloudflare",
@@ -406,8 +420,6 @@ const webServices = new Set([
   "higgsfield",
   "jira",
   "confluence",
-  "linear",
-  "notion",
   "airtable",
   "supabase",
   "firebase",
@@ -415,29 +427,128 @@ const webServices = new Set([
   "datadog",
   "persi",
 ]);
+// Single-word desktop applications that should never be treated as a person's
+// name in human-context heuristics (e.g. "Requires Photoshop at the Mac").
+const knownDesktopApps = new Set([
+  "photoshop",
+  "illustrator",
+  "indesign",
+  "premiere",
+  "lightroom",
+  "acrobat",
+  "figma",
+  "sketch",
+  "docker",
+  "chrome",
+  "firefox",
+  "safari",
+  "slack",
+  "discord",
+  "zoom",
+  "spotify",
+  "notion",
+  "linear",
+  "obsidian",
+  "raycast",
+  "alfred",
+  "finder",
+  "terminal",
+  "iterm",
+  "warp",
+  "cursor",
+  "zed",
+  "vscode",
+  "sublime",
+  "neovim",
+  "vim",
+  "emacs",
+  "gimp",
+  "krita",
+  "inkscape",
+  "audacity",
+  "obs",
+  "vlc",
+  "handbrake",
+  "steam",
+  "unity",
+  "unreal",
+  "godot",
+  "maya",
+  "houdini",
+  "zbrush",
+  "cubase",
+  "ableton",
+  "reaper",
+  "logic",
+  "keynote",
+  "pages",
+  "numbers",
+  "excel",
+  "word",
+  "outlook",
+  "teams",
+  "telegram",
+  "whatsapp",
+  "signal",
+  "authy",
+  "bitwarden",
+  "postman",
+  "insomnia",
+  "orbstack",
+  "colima",
+  "parallels",
+  "vmware",
+  "virtualbox",
+  "wireshark",
+  "charles",
+  "proxyman",
+  "transmit",
+  "cyberduck",
+  "fork",
+  "sourcetree",
+  "tower",
+  "kaleidoscope",
+]);
 const generic =
   /^(?:a|an|any|all|and|available|build|check|checks|current|data|default|dependencies|existing|file|files|fixtures|helpers|it|its|local|logs|me|my|new|one|or|our|output|packages|project|report|scripts|shell|source|style|suite|task|test|tests|that|the|their|these|this|tools|unit|us|what|whatever|your|care|caution|discretion|reasoning|lint|typecheck|feedback|evidence|examples|bullets|tables|screenshots|names|numbers|defaults|permissions|only|best|changes|now|locally|again|commands?|quickly|manually|automatically|benchmarks?|migration|verification|context|code|codebase|plan|issues?|branch|repository|notes|formatting|history|summaries|comments|instructions|directly|safely|step|phase|stage|part|section|chapter|round|pass|option|choice|track|tier|level|mode|method|approach|case|rule|policy|status|state|result|receipt|proof|claim|audit|probe|scan|watch|monitor|metric|draft|copy|backup|snapshot|diff|patch|commit|tag|release|thread|message|reply|post|caption|title|link|endpoint|route|query|request|response|header|cookie|session|token|secret|grant|scope|role|account|profile|channel|feed|routine|prompt|brief|spec|schema|format|template|layout|cache|memory|storage|network|headless|unattended|quietly|silently|alone|separately|independently|once|twice|saw|finished|failed|passed|started|stopped|skipped|ran|worked)$/iu;
 const namedProduct = (token: string) =>
-  /^[A-Z][a-z]/u.test(token) || /^[a-z][A-Z]/u.test(token) || /^[A-Z]{3,}$/u.test(token);
+  /^[A-Z][a-z]/u.test(token) || /[a-z][A-Z]/u.test(token) || /^[A-Z]{3,}$/u.test(token);
+// Multi-letter lowercase-start camelCase code/API parameter names such as
+// transferId, clientRequestId, useState, runPolicy. Leaves product names like
+// iMovie and openSCAD untouched.
+const camelIdentifier =
+  /^[a-z]{2,}[a-zA-Z0-9]*(?:Ids?|Keys?|Paths?|Urls?|Uri|Dir|File|Name|Mode|State|Status|Flags?|Config|Options?|Params?|Args?|Token|Ref|Tag|Hash|Digest|Count|Limit|Offset|Timeout|Interval|Date|Time|Type|Kind|Role|Scope|Track|Effort|Policy|Prompt|Text|Body|Headers?|Payload|Event|Action|Target|Source|Result|Error|Message|Thread|Task|Run|Job|Step|Check|Rule|Size|Width|Height|Values?|Data|Info|Meta|Spec|Schema|List|Map|Set|Array|Object|Json|Html|String|Number|Bool|Boolean|Handler|Callback|Hook|Effect|Service|Store|Client|Helper|Context|Provider|Request|Response|Version|Revision|Branch|Commit|Repo|Workspace|Project|Machine|Session|Account|Profile|Channel|Window|Tab|Node|Item|Entry|Record|Row|Field|Column|Index|Order|Sort|Filter|Query|Cursor|Page|Batch|Chunk|Stream|Buffer|Queue|Cache|Lock|Lease|Grant|Permit|Receipt|Proof|Claim|Signal|Metric|Report|Summary|Detail|Output|Input)$/u;
 const normalize = (token: string) => token.toLowerCase().replace(/\.app$/u, "");
 
-// Preceding modifiers that mark "run" or "use" as a noun phrase rather than an
-// imperative execution verb (e.g. "the run saw", "its run status", "scheduled
-// run alone", "in normal use").
+// Preceding determiner + modifiers that mark "run" or "use" as a noun phrase
+// rather than an imperative verb (e.g. "the run saw", "its run status",
+// "a later successful scheduled run alone", "in normal use"). Bare ordinals
+// ("First run X") and agent subjects ("Have the agent run X") are excluded.
 const nounRunBefore =
-  /(?:^|\s)(?:the|a|an|this|that|these|those|its|my|our|your|their|each|every|one|same|next|last|latest|previous|prior|first|second|third|final|scheduled|manual|normal|quiet|idle|daily|hourly|weekly|monthly|test|dry|full|single|failed|successful|recent|current|earlier|later|another|other|such|live|active|short|long|routine|ci|audit|check|monitor|agent|worker|provider)\s+$/iu;
+  /(?:^|\s)(?:the|a|an|this|that|these|those|its|my|our|your|their|same|another|such)\s+(?:(?:scheduled|manual|normal|quiet|idle|daily|hourly|weekly|monthly|first|second|third|final|next|last|latest|previous|prior|failed|successful|recent|current|earlier|later|live|active|short|long|dry|full|single|test|routine|ci|audit|check|monitor)\s+){0,3}$/iu;
 const nounUseBefore =
   /(?:^|\s)(?:the|a|an|this|that|its|my|our|your|their|normal|screen|daily|continuous|heavy|light|actual|real|cpu|memory|disk|token|tool|computer|in|for|of|during|under|with)\s+$/iu;
-// Advisory recommendations directing a human (not the agent) to open or use something.
+// Advisory recommendations directing a human role (not an agent) to open or use something.
 const advisoryHuman =
-  /\b(?:recommend|suggest|advise|ask|tell|prompt|remind|instruct)(?:s|ed|ing)?\s+(?:that\s+)?(?:(?:the\s+)?(?:owner|user|person|human|reviewer|admin)|[A-Z][a-z]+)\s+(?:to\s+)?$/iu;
+  /\b(?:recommend|suggest|advise|ask|tell|prompt|remind|instruct)(?:s|ed|ing)?\s+(?:that\s+)?(?:the\s+)?(?:owner|user|person|human|reviewer|admin)\s+(?:to\s+)?$/iu;
 
-const nonProgramQualifier =
-  /^\s+(?:(?:webmaster|search|developer|cloud|admin|billing|rest|graphql|http)\s+)?(?:api|sdk|webmaster tools|search console|dashboard|console|portal|website|web site|site|page|pages|analytics|settings|preferences|account|profile|channel|webhook|endpoint|service|platform|scheduler|integration|integrations|class|function|method|interface|type|variable|component|module)\b/iu;
+const codeOrWebQualifier =
+  /^\s+(?:class|function|method|interface|type|variable|component|module|(?:(?:webmaster|search|developer|cloud|rest|graphql|http)\s+)?(?:api|sdk|webmaster tools|search console|webhook|endpoint|website|web site))\b/iu;
+const serviceUiQualifier =
+  /^\s+(?:(?:webmaster|search|developer|cloud|admin|billing)\s+)?(?:dashboard|console|portal|site|page|pages|analytics|settings|preferences|account|profile|channel|service|platform|scheduler|integration|integrations)\b/iu;
+const googleWebProduct =
+  /^\s+(?:search console|analytics|cloud console|webmaster tools|docs|sheets|slides|forms|calendar|ads|workspace|maps|fonts|translate|trends|colab|scholar|news)\b/iu;
+const personNameShape = /^[A-Z][a-z]{1,15}$/u;
 const personContext =
-  /^\s+(?:to\s+(?:approve|confirm|decide|reply|review|sign off|sign in|log in|unlock|enter|provide|give|say|speak|answer|respond|check|test|verify|run|open|close|click|tap|press|allow|grant|accept|decline|pick|choose|send|post|pay|buy|book|authorize|authenticate|complete|finish|handle|do)\b|at\s+(?:the\s+|a\s+|this\s+|his\s+|her\s+|their\s+)?(?:mac|desk|keyboard|screen|computer|machine|phone|iphone|device|console|terminal|office|home)\b|(?:here|present|in person|on the (?:call|phone)|available|awake|nearby)\b)/iu;
+  /^(\s+and\s+[A-Z][a-z]{1,15})?\s+(?:to\s+(?:approve|confirm|decide|unlock|sign in|log in|sign off|authenticate|authorize|reply|respond|answer|consent|acknowledge|pay|buy|book)\b|for\s+(?:approval|confirmation|sign-off|a decision|permission|unlock|2fa|two-factor|passcode|face id|touch id)\b|at\s+(?:the\s+|his\s+|her\s+|their\s+)?(?:mac|desk|keyboard|office|home)\b|(?:in person|on the (?:call|phone)|awake)\b)/iu;
 const tailNewClause =
-  /^(?:'s\b|\s+(?:will|would|can|could|should|must|may|might|shall|is|are|was|were|has|have|had|does|did|needs?|requires?|checks?|reviews?|confirms?|approves?|runs?|opens?|uses?)\b)/iu;
+  /^(?:'s\b|\s+(?:will|would|can|could|should|must|may|might|shall|is|are|was|were|has|have|had|does|did|said|asked|noted|wrote|replied|reported|told|needs?|requires?|checks?|reviews?|confirms?|approves?|runs?|opens?|uses?)\b)/iu;
+
+function hasCliVersion(name: string, rest: string): boolean {
+  if (versionedCli.has(name) && releaseSuffix.test(rest)) return true;
+  if (standardCli.has(name) && explicitVersionSuffix.test(rest)) return true;
+  return false;
+}
 
 // Code inspection, project commands, web services/APIs, and requests involving
 // a person are common in routine and worker briefs. Explicit software markers
@@ -445,18 +556,32 @@ const tailNewClause =
 // (so list scanning can continue with subsequent operands), or null if the
 // target is not ordinary.
 function ordinaryTargetSpan(action: string, token: string, rest: string): number | null {
+  const name = normalize(token);
   if (/^inspect$/iu.test(action)) return 0;
-  if (/^'s\b/iu.test(rest)) return 0;
-  if (/^(?:needs?|requires?)$/iu.test(action) && personContext.test(rest)) return 0;
-  const qualifier = nonProgramQualifier.exec(rest);
-  if (qualifier) return qualifier[0].length;
+  const isPersonLike = personNameShape.test(token) && !knownDesktopApps.has(name);
+  if (/^(?:needs?|requires?)$/iu.test(action) && isPersonLike) {
+    if (/^'s\b/iu.test(rest)) return 0;
+    const person = personContext.exec(rest);
+    if (person) return person[1]?.length ?? 0;
+  }
+  if (name === "google") {
+    const gwp = googleWebProduct.exec(rest);
+    if (gwp) return gwp[0].length;
+    return null;
+  }
+  const codeOrWeb = codeOrWebQualifier.exec(rest);
+  if (codeOrWeb && !knownDesktopApps.has(name)) return codeOrWeb[0].length;
+  if (webServices.has(name)) {
+    const ui = serviceUiQualifier.exec(rest);
+    return ui ? ui[0].length : 0;
+  }
   if (
     /^(?:use|using|invoke)$/iu.test(action) &&
     (/^\s*\(/u.test(rest) ||
+      camelIdentifier.test(token) ||
       (/^[a-z]\w*[A-Z]\w*$/u.test(token) && /^\s+(?:in|from|with|as|instead of)\b/iu.test(rest)))
   )
     return 0;
-  if (webServices.has(normalize(token))) return 0;
   // A gerund introducing a named method, e.g. "using Test Driven Development".
   if (/^using$/iu.test(action) && /^\s+[A-Z]\w+\s+[A-Z]\w+/u.test(rest)) return 0;
   return null;
@@ -571,9 +696,7 @@ export function resolveNeeds(
         /\b(open [\w -]{1,45}? in|(?:render|build|encode|convert|export) with|use|using|run|launch|open|execute|inspect|requires?|needs?|start|invoke)\s+(?:the\s+)?((?:installed copy of |(?:installed |local )?(?:program|app|application|executable) |(?:installed|local) )?)["']?([a-z][\w.+-]*\b)/giu;
       for (const match of clause.matchAll(direct)) {
         const action = match[1]!;
-        const beforeAction = clause.slice(0, match.index);
-        if (/^run$/iu.test(action) && nounRunBefore.test(beforeAction)) continue;
-        if (/^use$/iu.test(action) && nounUseBefore.test(beforeAction)) continue;
+        const beforeAction = clause.slice(Math.max(0, match.index - 96), match.index);
         if (advisoryHuman.test(beforeAction)) continue;
 
         const token = match[3]!;
@@ -584,7 +707,7 @@ export function resolveNeeds(
           match.index + match[0].length + 128,
         );
         const named = /copy of |(?:program|app|application|executable) /iu.test(match[2]!);
-        const installedPrefix = /\b(?:installed|local)\b/iu.test(match[2]!);
+        const installedPrefix = /\binstalled\b/iu.test(match[2]!);
         const explicitApp =
           /\.app$/iu.test(token) ||
           /^\s+(?:(?:desktop|local)\s+)?(?:app|application|executable|binary)\b/iu.test(rest);
@@ -593,54 +716,85 @@ export function resolveNeeds(
         const hasVersion = releaseSuffix.test(rest);
         const known = programId(name) ?? osName(name);
 
+        if (
+          /^run$/iu.test(action) &&
+          nounRunBefore.test(beforeAction) &&
+          !known &&
+          !named &&
+          !installedPrefix &&
+          !explicitApp &&
+          !cliFlag &&
+          !namedProduct(token)
+        )
+          continue;
+        if (
+          /^use$/iu.test(action) &&
+          nounUseBefore.test(beforeAction) &&
+          !known &&
+          !named &&
+          !installedPrefix &&
+          !explicitApp &&
+          !cliFlag &&
+          !namedProduct(token)
+        )
+          continue;
+
         let tailOffset = 0;
         let checkVersion = false;
+        let tailMode: "none" | "known-only" | "full" = "none";
         if (known) {
           needs.add(known);
           checkVersion = true;
+          tailMode = "full";
         } else {
           const isIosSimulator = name === "ios" && /^\s+simulator\b/iu.test(rest);
           const isDocFile = /\.(?:md|txt|html?|tsx?|jsx?|json|py|csv|ya?ml|pdf)$/iu.test(name);
           const isScriptFile = /\.(?:py|sh|bash|zsh|mjs|cjs|js|ts|rb|pl)$/iu.test(name);
           const isStandardCli = standardCli.has(name);
+          const isInspectOrdinary =
+            /^inspect$/iu.test(action) && !named && !installedPrefix && !explicitApp;
           const ordinarySpan =
             !named && !installedPrefix && !explicitApp
               ? ordinaryTargetSpan(action, token, rest)
               : null;
 
-          if (isIosSimulator) {
-            // Handled by the iOS Simulator rule above.
+          if (isIosSimulator || isInspectOrdinary) {
+            // Handled by iOS Simulator rule or ordinary code/artifact inspection.
           } else if (
-            hasVersion &&
             !generic.test(name) &&
-            (named ||
-              installedPrefix ||
-              explicitApp ||
-              versionedCli.has(name) ||
-              (isStandardCli && explicitVersionSuffix.test(rest)) ||
-              (namedProduct(token) && !ordinary.has(name)))
+            ((hasVersion &&
+              (named ||
+                installedPrefix ||
+                explicitApp ||
+                (namedProduct(token) && !ordinary.has(name) && !isStandardCli))) ||
+              hasCliVersion(name, rest))
           ) {
             checkVersion = true;
             if (named || installedPrefix || explicitApp || namedProduct(token)) record(token);
+            tailMode = "full";
+          } else if (!explicitApp && !named && !installedPrefix && isStandardCli) {
+            // Standard OS/dev CLI command example; still inspect list tail for
+            // real programs or version pins ("Use Git and Blender", "Use Node and Python 3.12").
+            tailMode = "full";
           } else if (!explicitApp && !named && (isDocFile || ordinary.has(name))) {
-            // Format, language, HTTP verb, acronym, or document file.
-          } else if (
-            !explicitApp &&
-            !named &&
-            !installedPrefix &&
-            (isScriptFile || isStandardCli)
-          ) {
-            // Standard OS/dev CLI command example or script filename.
+            // Format, language, HTTP verb, acronym, or document file; only surface
+            // known catalog programs in the tail ("Use HTML and Blender").
+            tailMode = "known-only";
+          } else if (!explicitApp && !named && !installedPrefix && isScriptFile) {
+            // Script filename without software markers.
           } else if (!explicitApp && generic.test(name)) {
             // Generic English prose word.
           } else if (ordinarySpan !== null) {
             tailOffset = ordinarySpan;
+            if (namedProduct(token)) tailMode = "full";
           } else if (named || installedPrefix || executable || namedProduct(token)) {
             checkVersion = true;
             record(token);
+            tailMode = "full";
           }
         }
         if (checkVersion && hasVersion) uncertain ??= versionReason;
+        if (tailMode === "none") continue;
 
         // Keep all operands in a direct list, exempting one operand at a time.
         // "Or" is not representable by the conjunction in MachineNeeds, so do
@@ -652,29 +806,48 @@ export function resolveNeeds(
           const next = more[2]!;
           const key = normalize(next);
           const afterNext = tail.slice(more[0].length);
+          const nextExplicitApp =
+            /\.app$/iu.test(next) ||
+            /^\s+(?:(?:desktop|local)\s+)?(?:app|application|executable|binary)\b/iu.test(
+              afterNext,
+            );
           if (programId(key)) {
             if (more[1]?.toLowerCase() === "or")
               uncertain ??=
                 "Cannot verify alternative programs. Specify the required program in needs.";
             else record(next);
+            if (releaseSuffix.test(afterNext)) uncertain ??= versionReason;
+            tail = afterNext;
+            continue;
+          }
+          if (tailMode === "known-only") {
             tail = afterNext;
             continue;
           }
           if (tailNewClause.test(afterNext)) break;
-          if (ordinary.has(key) || standardCli.has(key)) {
+          if (!nextExplicitApp && hasCliVersion(key, afterNext)) {
+            uncertain ??= versionReason;
+            if (namedProduct(next)) record(next);
             tail = afterNext;
             continue;
           }
-          const nextOrdinarySpan = ordinaryTargetSpan(action, next, afterNext);
+          if (!nextExplicitApp && (ordinary.has(key) || standardCli.has(key))) {
+            tail = afterNext;
+            continue;
+          }
+          const nextOrdinarySpan = !nextExplicitApp
+            ? ordinaryTargetSpan(action, next, afterNext)
+            : null;
           if (nextOrdinarySpan !== null) {
             tail = afterNext.slice(nextOrdinarySpan);
             continue;
           }
-          if (!namedProduct(next)) break;
+          if (!nextExplicitApp && !namedProduct(next)) break;
           if (more[1]?.toLowerCase() === "or")
             uncertain ??=
               "Cannot verify alternative programs. Specify the required program in needs.";
           else record(next);
+          if (releaseSuffix.test(afterNext)) uncertain ??= versionReason;
           tail = afterNext;
         }
       }
