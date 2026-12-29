@@ -368,11 +368,107 @@ describe("an approval that arrives after a withdrawal", () => {
       authorization: `Bearer ${copy.token}`,
       body: async () => new TextEncoder().encode(JSON.stringify({ path: ".env" })),
     });
-    expectNothingSent({ ...answer, text: Buffer.from(answer.body).toString("utf8") }, 409);
+    expectNothingSent({ ...answer, text: Buffer.from(answer.body).toString("utf8") });
     await copy.service.close();
     expect(copy.onDisk().secrets).toBeNull();
     finish();
     expect((await cancelled).state).toBe("cancelled");
+  });
+
+  /** A moving copy whose cancels each wait in the coordinator hand-back until let go. */
+  async function movingCopy(name: string) {
+    const holds: Array<PromiseWithResolvers<void>> = [];
+    let arrived = Promise.withResolvers<void>();
+    const copy = await restarted(name, {
+      release: () => {
+        const hold = Promise.withResolvers<void>();
+        holds.push(hold);
+        arrived.resolve();
+        return hold.promise;
+      },
+    });
+    Object.assign((await copy.service.read(copy.operationId))!, { mode: "copy-and-move" });
+    return {
+      ...copy,
+      cancel: () => copy.service.cancel(copy.operationId, "Stopped here."),
+      /** The next hand-back that started. */
+      held: async () => {
+        await arrived.promise;
+        arrived = Promise.withResolvers<void>();
+        return holds.at(-1)!;
+      },
+      pull: async () => {
+        const answer = await handleSourceRequest(copy.service, SOURCE, {
+          method: "POST",
+          path: `/${copy.operationId}/secret`,
+          authorization: `Bearer ${copy.token}`,
+          body: async () => new TextEncoder().encode(JSON.stringify({ path: ".env" })),
+        });
+        return { ...answer, text: Buffer.from(answer.body).toString("utf8") };
+      },
+    };
+  }
+
+  it("drops an approval whose write is running when a cancel is asked for, also at shutdown", async () => {
+    for (const name of ["widened", "new-key"]) {
+      const copy = await movingCopy(`cancel-${name}`);
+      const { input, service } = copy;
+      const keep = name === "widened";
+      if (keep) await service.approveSecrets({ ...input, paths: [".env"], sealTo: copy.publicKey });
+      else await service.approveSecrets({ ...input, paths: [] });
+      let cancelled: Promise<unknown> = Promise.resolve();
+      saving.after = async () => {
+        // The new list is on disk, and not served yet.
+        expect(copy.onDisk().secrets?.files).toHaveLength(FILES.length);
+        cancelled = copy.cancel();
+        await copy.held();
+      };
+      await expect(
+        service.approveSecrets({ ...input, paths: FILES, sealTo: copy.publicKey }),
+      ).rejects.toThrow("changed while");
+      expectNothingSent(await copy.pull());
+      await service.close();
+      expect(copy.onDisk().secrets).toBeNull();
+      void cancelled;
+    }
+  });
+
+  it("accepts no approval while a cancel waits, and brings none back when it fails", async () => {
+    const copy = await movingCopy("cancel-fails");
+    const cancelled = copy.cancel();
+    const hold = await copy.held();
+    await expect(
+      copy.service.approveSecrets({ ...copy.input, paths: FILES, sealTo: copy.publicKey }),
+    ).rejects.toThrow("being stopped");
+    hold.reject(new Error("The coordinator did not answer."));
+    await expect(cancelled).rejects.toThrow("did not answer");
+    expectNothingSent(await copy.pull());
+    expect(copy.onDisk().secrets).toBeNull();
+    await copy.service.close();
+  });
+
+  it("stays stopped for a second cancel when the first one fails", async () => {
+    const copy = await movingCopy("cancel-twice");
+    const first = copy.cancel();
+    const hold = await copy.held();
+    const second = copy.cancel();
+    hold.reject(new Error("The coordinator did not answer."));
+    await expect(first).rejects.toThrow("did not answer");
+    const next = await copy.held();
+    expectNothingSent(await copy.pull());
+    await expect(
+      copy.service.approveSecrets({ ...copy.input, paths: FILES, sealTo: copy.publicKey }),
+    ).rejects.toThrow("being stopped");
+    next.resolve();
+    expect((await second).state).toBe("cancelled");
+    await copy.service.close();
+    expect(copy.onDisk().secrets).toBeNull();
+  });
+
+  it("refuses a cancel that arrives once the service has stopped", async () => {
+    const copy = await restarted("cancel-after-close", {});
+    await copy.service.close();
+    await expect(copy.service.cancel(copy.operationId, "Late.")).rejects.toThrow("stopped");
   });
 
   it("keeps a file a newer list left out while the service stops", async () => {

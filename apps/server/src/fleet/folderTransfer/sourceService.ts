@@ -258,8 +258,8 @@ interface Loaded {
   building: Promise<void> | null;
   /** Stops the running scan or build; a cancel or release aborts it. */
   stop: AbortController | null;
-  /** A cancel or release is waiting for the running scan or build to stop. */
-  stopRequested: boolean;
+  /** Cancels and releases asked for and not settled yet; two can overlap. */
+  stops: number;
   /** When `scan` was measured, on this service's clock. */
   scannedAt: number;
   readers: Set<Promise<void>>;
@@ -327,7 +327,7 @@ const newLoaded = (record: SourceOperationRecord): Loaded => ({
   capturedIndex: null,
   building: null,
   stop: null,
-  stopRequested: false,
+  stops: 0,
   scannedAt: 0,
   readers: new Set(),
   pulledAt: Number.NEGATIVE_INFINITY,
@@ -450,7 +450,7 @@ export class SourceTransfers {
         );
       },
       lanDeny: async (operationId, denial) => {
-        const loaded = await need(operationId);
+        const loaded = await tracked(this.withdrawals, need(operationId));
         await this.stopping(loaded, async () => {
           if (loaded.building) await loaded.building;
           if (!TERMINAL.has(loaded.record.state))
@@ -506,14 +506,7 @@ export class SourceTransfers {
       bound,
     ]);
     clearTimeout(timer);
-    await Promise.all(
-      latest.map((item) =>
-        // A cancel or release that could not finish still takes the secrets back.
-        item.stopRequested && item.record.secrets && !TERMINAL.has(item.record.state)
-          ? this.save(item, { secrets: null }, true)
-          : item.saving,
-      ),
-    );
+    await Promise.all(latest.map((item) => item.saving));
     return pending.filter((item): item is PendingAtClose => item !== null);
   }
 
@@ -684,7 +677,7 @@ export class SourceTransfers {
   private async scan(loaded: Loaded): Promise<void> {
     const stop = new AbortController();
     loaded.stop = stop;
-    if (loaded.stopRequested) stop.abort();
+    if (loaded.stops > 0) stop.abort();
     try {
       const scanned = await scanFolder(loaded.record.folder, {
         shouldStop: () => this.closed || stop.signal.aborted,
@@ -768,18 +761,35 @@ export class SourceTransfers {
     loaded: Loaded,
     change: () => Promise<SourceOperationRecord>,
   ): Promise<SourceOperationRecord> {
-    loaded.stopRequested = true;
+    loaded.stops += 1;
     loaded.stop?.abort();
+    const removed = this.withdrawForStop(loaded);
     try {
       return await this.transition(loaded, change);
     } finally {
-      loaded.stopRequested = false;
-      if (!this.closed && !loaded.building) {
+      await removed;
+      loaded.stops -= 1;
+      if (!this.closed && !loaded.building && loaded.stops === 0) {
         if (loaded.record.state === "scanning") loaded.building = this.scan(loaded);
         else if (loaded.record.state === "building" && loaded.record.selection)
           loaded.building = this.build(loaded, new Set(loaded.record.selection));
       }
     }
+  }
+
+  /**
+   * Asking for a cancel or release takes the secrets back at once, in memory and on disk:
+   * the stop itself may wait for a build or the coordinator, fail, or be cut off by a
+   * shutdown. An approval still being saved is overtaken, as by any withdrawal.
+   */
+  private async withdrawForStop(loaded: Loaded) {
+    if (TERMINAL.has(loaded.record.state)) return;
+    loaded.secretsTicket = this.secretsTicket();
+    if (!loaded.record.secrets) return;
+    // A failed write is left to the stop's own save, which reports it.
+    await tracked(this.withdrawals, this.save(loaded, { secrets: null }, true)).catch(
+      () => undefined,
+    );
   }
 
   async checkScan(operationId: string): Promise<SourceOperationRecord | null> {
@@ -924,7 +934,7 @@ export class SourceTransfers {
         return loaded.record;
       }
       if (loaded.building) await loaded.building;
-      if (loaded.stopRequested) throw new SourceTransferError(409, "stopping");
+      if (loaded.stops > 0) throw new SourceTransferError(409, "stopping");
       if (loaded.record.state !== "scanned" && loaded.record.state !== "scanning")
         throw new SourceTransferError(409, loaded.record.state);
       // The classes approved for this copy are frozen here, with its first selection.
@@ -956,7 +966,7 @@ export class SourceTransfers {
     this.lan?.ended(loaded.record.operationId, "manifest_changed");
     const stop = new AbortController();
     loaded.stop = stop;
-    if (loaded.stopRequested) stop.abort();
+    if (loaded.stops > 0) stop.abort();
     const shouldStop = () => this.closed || stop.signal.aborted;
     const checkStop = () => {
       if (stop.signal.aborted) throw new FolderScanError("stopped");
@@ -1605,6 +1615,12 @@ export class SourceTransfers {
       this.assertOpen();
       if (TERMINAL.has(loaded.record.state))
         throw new SourceTransferError(409, loaded.record.state);
+      if (loaded.stops > 0)
+        throw new SourceTransferError(
+          409,
+          SECRETS_CHANGED,
+          "This copy is being stopped, so its secret files were not set.",
+        );
       this.landSecrets(loaded, ticket);
     };
     stillOpen();
@@ -1692,8 +1708,6 @@ export class SourceTransfers {
   private approvedSecret(loaded: Loaded, path: string, before?: SecretApproval): SecretApproval {
     const { state, grant, secrets } = loaded.record;
     if (TERMINAL.has(state)) throw new SourceTransferError(409, state);
-    // A cancel or release was asked for and may still wait for a running build.
-    if (loaded.stopRequested) throw new SourceTransferError(409, "stopping");
     if (grant.revokedAt !== null || this.now() >= transferGrantExpiresAt(grant))
       throw new SourceTransferError(401, "unauthorized");
     if (
@@ -1816,6 +1830,8 @@ export class SourceTransfers {
 
   /** The person cancelled on the source. Refused once the destination committed. */
   async cancel(operationId: string, reason: string): Promise<SourceOperationRecord> {
+    // One asked for after the service stopped would be lost: say so instead.
+    this.assertOpen();
     const loaded = await tracked(this.withdrawals, this.load(operationId));
     if (!loaded) throw new SourceTransferError(404, "not_found");
     return this.stopping(loaded, async () => {
@@ -1862,8 +1878,7 @@ export class SourceTransfers {
           if (record.snapshotCleanupPending && !cached?.readers.size) await this.read(operationId);
           continue;
         }
-        if (cached && (cached.building || cached.readers.size > 0 || cached.stopRequested))
-          continue;
+        if (cached && (cached.building || cached.readers.size > 0 || cached.stops > 0)) continue;
         if (record.grant.revokedAt !== null || this.now() < transferGrantExpiresAt(record.grant))
           continue;
         // Not load(): an expired scan or build is not restarted only to be cancelled.
