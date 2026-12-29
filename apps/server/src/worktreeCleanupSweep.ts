@@ -47,8 +47,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { otherHomeUses, readOtherHomesLivePaths } from "./accountLivePaths.ts";
 import { casesFoldOn } from "./scratchPrune.ts";
 import * as ServerConfig from "./config.ts";
-import { newestFinite } from "./failClosedAge.ts";
+import { newestFinite, olderThan } from "./failClosedAge.ts";
 import {
+  DEPENDENCY_IDLE_DAYS,
+  DEPENDENCY_IDLE_MS,
   decideFinishedWorktree,
   type FinishedChatState,
   type FinishedFolderFacts,
@@ -57,6 +59,13 @@ import {
   dependencyPruneBlocker,
 } from "./finishedWorktrees.ts";
 import * as GitManager from "./git/GitManager.ts";
+import {
+  apparentBytes,
+  type ChangedAt,
+  rebuildableTargetsLastChangedAt,
+  repositoriesLastUsedAt,
+} from "./idleRebuildablePrune.ts";
+import type { CleanupRemoval } from "./storageCleanupState.ts";
 import {
   canonicalPath,
   isOpenThreadOwner,
@@ -141,6 +150,8 @@ export interface WorktreeSweepResult {
   readonly complete: boolean;
   /** Kept folders whose dependency installs an apply sweep pruned (storageReclaim.ts counts them). */
   readonly prunedDependencies?: ReadonlyArray<string>;
+  /** What those prunes removed, each with its apparent size read before it went. */
+  readonly dependencyRemovals?: ReadonlyArray<CleanupRemoval>;
 }
 
 export interface WorktreeSweepOptions {
@@ -165,6 +176,8 @@ function chatState(thread: OrchestrationV2ThreadShell, now: number): FinishedCha
   return storageCleanupThreadFinished(thread, now) ? "finished" : "open";
 }
 
+const USED_RECENTLY = `Its Git index, HEAD, a changed file, an install or a build is newer than ${DEPENDENCY_IDLE_DAYS} days, or when is unknown.`;
+
 export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(function* (options: {
   /** Live terminals, as the storage cleanup tracks them. */
   readonly liveTerminals: () => ReadonlyArray<TerminalSummary>;
@@ -173,8 +186,11 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
    * again before each removal, since one may start while a sweep runs.
    */
   readonly sharedWithAnotherInstance?: Effect.Effect<boolean>;
+  /** How a file's last change is read; tests can set mtimes but not ctimes. */
+  readonly changedAt?: ChangedAt;
 }) {
   const ANOTHER_ACCOUNT = "Another Persi account on this computer uses it, or may.";
+  const changedAtOption = options.changedAt === undefined ? {} : { changedAt: options.changedAt };
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* Settings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
@@ -568,6 +584,7 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
           path: memberPath,
           repository: inSet || !registration.ok ? member.repository : registration.repository,
           registration: problem,
+          gitDir: registration.ok ? registration.gitDir : null,
           locked: registration.ok && registration.locked,
           inside: [],
           head: null,
@@ -689,7 +706,17 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
       decision = decideFinishedWorktree(facts(), rules, ctx.now);
     }
     const owner = heads[0] ?? group.chats[0];
-    const dependencyBlocker = dependencyPruneBlocker(facts(), rules, ctx.now);
+    // A commit, checkout or staged change restarts the idle days, whatever the chats say.
+    let dependencyBlocker = dependencyPruneBlocker(facts(), rules, ctx.now);
+    if (dependencyBlocker === null) {
+      const gitUsedAt = yield* Effect.promise(() =>
+        repositoriesLastUsedAt(
+          members.map((state) => ({ path: state.path, gitDir: state.gitDir ?? null })),
+          { changedFiles: true, ...changedAtOption },
+        ).catch(() => null),
+      );
+      if (!olderThan(gitUsedAt, DEPENDENCY_IDLE_MS, ctx.now)) dependencyBlocker = USED_RECENTLY;
+    }
     return {
       group,
       decision,
@@ -736,6 +763,31 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
     readMemberGit,
     readNested,
   });
+
+  /**
+   * USED_RECENTLY when an install or build output about to go changed within
+   * the idle days, or when is unknown: a `pnpm install` or a build run by hand
+   * moves no Git clock. Null when they may go; null `targets` could not be listed.
+   */
+  const rebuiltRecently = (targets: ReadonlyArray<string> | null, now: number) =>
+    targets === null
+      ? Effect.succeed(USED_RECENTLY)
+      : Effect.promise(() =>
+          rebuildableTargetsLastChangedAt(
+            targets.map((target) => ({
+              path: target,
+              kind:
+                path.basename(target) === "node_modules"
+                  ? ("dependencies" as const)
+                  : ("generated" as const),
+            })),
+            { newerThan: now - DEPENDENCY_IDLE_MS, ...changedAtOption },
+          ).catch(() => null),
+        ).pipe(
+          Effect.map((changedAt) =>
+            olderThan(changedAt, DEPENDENCY_IDLE_MS, now) ? null : USED_RECENTLY,
+          ),
+        );
 
   /** A folder's size within `budgetMs`; null (size unknown) past it or past the entry limit. */
   const measure = (folder: string, budgetMs: number, dependencies = false) =>
@@ -880,7 +932,7 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
     let skipped: string | null = null;
     const skip = (why: string) => {
       skipped ??= why;
-      return { pruned: 0, skipped };
+      return { pruned: 0, skipped, removals: [] as ReadonlyArray<CleanupRemoval> };
     };
     if (
       options.sharedWithAnotherInstance !== undefined &&
@@ -905,6 +957,23 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
     if (again.decision.action !== "keep") return skip("It may be removed now instead.");
     if (again.dependencyBlocker !== null) return skip(again.dependencyBlocker);
     if (again.liveness !== first.liveness) return skip("Its use changed right before pruning.");
+    // Someone editing for days without a commit moves neither HEAD nor the index.
+    const filesUsedAt = yield* Effect.promise(() =>
+      repositoriesLastUsedAt(
+        again.members.map((state) => ({ path: state.path, gitDir: state.gitDir ?? null })),
+        { changedFiles: true, ...changedAtOption },
+      ).catch(() => null),
+    );
+    if (!olderThan(filesUsedAt, DEPENDENCY_IDLE_MS, ctx.now)) return skip(USED_RECENTLY);
+    const generated = settings.storageCleanup.removeIdleRebuildable;
+    const listed = yield* dependencyInstallFolders(again, generated);
+    const rebuilt = yield* rebuiltRecently(listed, ctx.now);
+    if (rebuilt !== null || listed === null) return skip(rebuilt ?? USED_RECENTLY);
+    const targets = listed;
+    // Sizes are read before anything goes, for the record of what cleanup freed.
+    const sizes = new Map<string, number | null>();
+    for (const target of targets)
+      sizes.set(target, yield* Effect.promise(() => apparentBytes(target).catch(() => null)));
     const stillFree = Effect.gen(function* () {
       if (
         options.sharedWithAnotherInstance !== undefined &&
@@ -943,16 +1012,43 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
       if (latestGroup.chats.some((chat) => !live.idleOf(chat))) return false;
       return live.key === again.liveness;
     }).pipe(Effect.orElseSucceed(() => false));
-    const pruned = yield* pruneIdleDependencies(again, stillFree, (why) => {
-      skipped ??= why;
-    });
+    // Generated output goes only while its own switch stays on; installs go
+    // under the worktree rules that stillFree checks.
+    const generatedStillOn = settingsService.getSettings.pipe(
+      Effect.map((latest) => latest.storageCleanup.removeIdleRebuildable),
+      Effect.orElseSucceed(() => false),
+    );
+    const pruned = yield* pruneIdleDependencies(
+      again,
+      stillFree,
+      (why) => {
+        skipped ??= why;
+      },
+      generated ? generatedStillOn : false,
+    );
+    const removals: Array<CleanupRemoval> = [];
+    for (const target of targets)
+      if (!(yield* fs.exists(target).pipe(Effect.orElseSucceed(() => true))))
+        removals.push({
+          rule:
+            path.basename(target) === "node_modules"
+              ? "idle-dependencies"
+              : "idle-generated-output",
+          path: target,
+          apparentBytes: sizes.get(target) ?? null,
+        });
     if (pruned > 0)
       yield* Effect.logInfo("storage cleanup pruned idle chat worktree dependencies", {
         folder: first.group.folder,
         pruned,
+        apparentBytes: removals.reduce((total, removal) => total + (removal.apparentBytes ?? 0), 0),
         threadIds: [...again.group.chats, ...again.group.deleted].map((chat) => chat.id),
       });
-    return { pruned, skipped: pruned > 0 ? skipped : (skipped ?? "Nothing was pruned.") };
+    return {
+      pruned,
+      skipped: pruned > 0 ? skipped : (skipped ?? "Nothing was pruned."),
+      removals,
+    };
   });
 
   const runSweep = Effect.fn("WorktreeCleanupSweep.run")(function* (
@@ -1003,6 +1099,7 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
     const items: Array<StorageCleanupPlanItem> = [];
     const removed: Array<{ readonly path: string; readonly bytes: number | null }> = [];
     const prunedDependencies: Array<string> = [];
+    const dependencyRemovals: Array<CleanupRemoval> = [];
     const toMeasure: Array<{ readonly index: number; readonly folders: ReadonlyArray<string> }> =
       [];
     let complete = true;
@@ -1075,14 +1172,25 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
             !failureStands &&
             assessment.dependenciesPrunable &&
             !(yield* usedByAnotherHome(group))
-          )
-            dependencyFolders = yield* dependencyInstallFolders(assessment);
+          ) {
+            const listed = yield* dependencyInstallFolders(
+              assessment,
+              ctx.settings.storageCleanup.removeIdleRebuildable,
+            );
+            // What changed within the idle days stays, so the plan lists none of it.
+            if ((yield* rebuiltRecently(listed, ctx.now)) === null) dependencyFolders = listed;
+          }
         } else if (decision.action === "keep" && sweepOptions.only !== "removals") {
           if (failureStands) dependencies = "A removal Git could not finish stands.";
           else if (assessment.dependencyBlocker !== null)
             dependencies = assessment.dependencyBlocker;
-          else if (!(yield* hasPrunableDependencies(assessment)))
-            dependencies = "No Git-ignored node_modules in it.";
+          else if (
+            !(yield* hasPrunableDependencies(
+              assessment,
+              ctx.settings.storageCleanup.removeIdleRebuildable,
+            ))
+          )
+            dependencies = "No Git-ignored node_modules or build output in it.";
           else {
             const pruned = yield* leasePaths.reduceRight(
               (effect, leasePath) => withWorkspaceLease(leasePath, effect),
@@ -1090,6 +1198,7 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
             );
             dependencies = pruned.skipped;
             if (pruned.pruned > 0) prunedDependencies.push(group.folder);
+            dependencyRemovals.push(...pruned.removals);
           }
         }
         return { assessment, decision, bytes, dependencies, dependencyFolders };
@@ -1145,7 +1254,13 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
       }
       if (total !== null) items[index] = { ...items[index]!, dependencyBytes: total };
     }
-    return { items, removed, complete, prunedDependencies } satisfies WorktreeSweepResult;
+    return {
+      items,
+      removed,
+      complete,
+      prunedDependencies,
+      dependencyRemovals,
+    } satisfies WorktreeSweepResult;
   });
   return (
     mode: WorktreeSweepMode,

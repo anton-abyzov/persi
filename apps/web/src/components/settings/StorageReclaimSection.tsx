@@ -4,6 +4,8 @@ import {
   type EnvironmentId,
   type StorageReclaimCategory,
   type StorageReclaimOffer,
+  type StorageReclaimOfferCategory,
+  type StorageReclaimRunCategory,
   type StorageReclaimRunInput,
 } from "@specweave-studio/contracts";
 
@@ -15,6 +17,8 @@ import {
   describeStorageReclaimSafe,
   STORAGE_RECLAIM_NO_SCOPE,
   storageReclaimCategoryTitle,
+  storageReclaimOfferOnly,
+  storageReclaimRows,
   storageReclaimShown,
   useStorageReclaim,
 } from "../../lib/storageReclaim";
@@ -28,8 +32,8 @@ export const STORAGE_RECLAIM_TARGET_ID = "storage-reclaim";
 
 /**
  * Settings > Machines > Storage, machine scope: what each kind of data the app keeps
- * holds, what is safe to remove now, and the scratch folders kept for a person to
- * decide on. Shown only for a machine whose app folder is over its warning size.
+ * holds, what is safe to remove now, and the folders kept for a person to decide on:
+ * old scratch folders, leftover worktree folders and Unreal Engine build caches. Shown only for a machine whose app folder is over its warning size.
  */
 export function StorageReclaimSection() {
   const tx = useTx();
@@ -70,7 +74,7 @@ function StorageReclaimMachine({
   const busy = checking || state.status === "running";
   const reclaim = state.reclaim;
 
-  const removeOffer = async (offer: StorageReclaimOffer) => {
+  const removeOffer = async (category: StorageReclaimRunCategory, offer: StorageReclaimOffer) => {
     // Fail closed: no mounted confirm host, or anything but Confirm, removes nothing.
     const confirmed = await requestConfirmDialog(
       tx("Remove {label}?\nIt holds {size}: {reasons}. It is deleted, not moved to the Trash.", {
@@ -81,7 +85,7 @@ function StorageReclaimMachine({
       { variant: "destructive", confirmLabel: tx("Remove") },
     );
     if (confirmed !== true) return;
-    await run({ category: "scratch", offeredPath: offer.path });
+    await run({ category, offeredPath: offer.path });
   };
 
   return (
@@ -124,14 +128,14 @@ function StorageReclaimMachine({
         ) : null}
         {reclaim === null ? null : (
           <ul className="divide-y divide-border rounded-md border border-border">
-            {reclaim.categories.map((category) => (
+            {storageReclaimRows(reclaim).map((category) => (
               <StorageReclaimCategoryRow
                 key={category.key}
                 category={category}
                 disabled={!canWrite || busy}
                 running={state.status === "running" ? state.input : null}
                 onRun={() => void run({ category: category.key })}
-                onRemoveOffer={(offer) => void removeOffer(offer)}
+                onRemoveOffer={(offer) => void removeOffer(category.key, offer)}
               />
             ))}
           </ul>
@@ -148,7 +152,7 @@ function StorageReclaimCategoryRow({
   onRun,
   onRemoveOffer,
 }: {
-  category: StorageReclaimCategory;
+  category: StorageReclaimCategory | StorageReclaimOfferCategory;
   disabled: boolean;
   /** The run in flight on this machine, if any. */
   running: StorageReclaimRunInput | null;
@@ -165,7 +169,13 @@ function StorageReclaimCategoryRow({
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0 space-y-0.5">
           <p className="text-foreground">{tx(storageReclaimCategoryTitle(category.key))}</p>
-          {category.available ? (
+          {storageReclaimOfferOnly(category.key) ? (
+            category.offered.length === 0 ? (
+              <p className="text-muted-foreground" data-offers-none="">
+                {tx("Nothing to decide on right now.")}
+              </p>
+            ) : null
+          ) : category.available ? (
             <>
               <p className="text-muted-foreground" data-held="">
                 {category.heldBytes === null

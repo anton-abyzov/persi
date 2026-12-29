@@ -205,7 +205,7 @@ function verifyDependencyLine(
   return `${label.padEnd(9)} ${prune.copy}  ${count}: ${prune.reason}${detail}`;
 }
 
-function readWorktreeRoots(settingsPath: string, defaultDir: string, path: Path.Path) {
+export function readWorktreeRoots(settingsPath: string, defaultDir: string, path: Path.Path) {
   try {
     const raw = JSON.parse(NodeFS.readFileSync(settingsPath, "utf8")) as unknown;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [defaultDir];

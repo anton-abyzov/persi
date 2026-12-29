@@ -59,6 +59,7 @@ export const NON_AGENT_PROVIDER_SPAWNS: Readonly<Record<string, string>> = {
   "cli/checks.ts": "git metadata probes for check-run verification receipts",
   "cli/heavyCheckLock.ts": "ps start-time lookup for the heavy-check gate holder",
   "cli/verificationCopy.ts": "git and the dependency install for the verification copy",
+  "cli/verificationCopyObjects.ts": "git, to share and prune Git objects of the verification copy",
   "cli/uninstall.ts": "Windows runtime folder removal after the CLI exits",
 };
 

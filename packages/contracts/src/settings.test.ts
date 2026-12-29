@@ -82,6 +82,8 @@ describe("storage cleanup settings", () => {
       scratchAfterDays: 14,
       removeMergedClones: true,
       removeResolvedWorktrees: true,
+      removeIdleRebuildable: true,
+      removeIdleAppData: true,
       homeSizeWarningGb: 50,
       deletedThreadHistoryAfterDays: 7,
       archivedThreadHistoryAfterDays: 2,

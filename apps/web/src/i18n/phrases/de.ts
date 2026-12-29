@@ -493,8 +493,8 @@ export const de: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "Erstellt die Worktrees dieses Projekts vom neuesten passenden Branch auf origin statt vom lokalen Branch.",
   "Current version of the application.": "Aktuelle Version der Anwendung.",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Deleted folders are not copied anywhere.":
-    "Ordner im Arbeitsordner löschen, in denen sich so viele Tage nichts geändert hat, standardmäßig 14. Ordner, die ein Thread, Projekt, eine Agentensitzung, ein Terminal oder ein laufender Prozess nutzt, bleiben immer erhalten. Ein Ordner mit Medien, großen Dateien oder ungesicherter Git-Arbeit wird nie automatisch gelöscht. Er erscheint unter „Speicherplatz freigeben“, und du entscheidest. Gelöschte Ordner werden nirgendwohin kopiert.",
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    "Ordner im Arbeitsordner löschen, in denen sich so viele Tage nichts geändert hat, standardmäßig 14. Ordner, die ein Thread, Projekt, eine Agentensitzung, ein Terminal oder ein laufender Prozess nutzt, bleiben immer erhalten. Ein Ordner mit Medien, großen Dateien oder ungesicherter Git-Arbeit wird nie automatisch gelöscht. Er erscheint unter „Speicherplatz freigeben“, und du entscheidest. Alte Ordner im eigenen Arbeitsordner eines Rechners werden ebenfalls nie automatisch gelöscht: Sie erscheinen dort auch. Gelöschte Ordner werden nirgendwohin kopiert.",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "Inaktive rotierte Logdateien nach so vielen Tagen löschen. Aktuelle Logs bleiben erhalten.",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":
@@ -6395,4 +6395,26 @@ export const de: PhraseCatalog = {
   "That machine could not be reached.": "Jener Rechner war nicht erreichbar.",
   "A different Persi answers at that machine's address.":
     "Unter der Adresse jenes Rechners antwortet ein anderes Persi.",
+  "Remove dependencies and build output of idle worktrees":
+    "Abhängigkeiten und Build-Ausgabe ungenutzter Worktrees entfernen",
+  "After 3 days without use, removes build output from chat worktrees; dependencies and build output from worktrees no chat records and from worktrees in scratch folders; and dependencies from old chat folders without a worktree and, with Delete merged scratch clones on, from clones in each machine's scratch folder. An install or a build brings them back. Changed, new and tracked files are never touched. Turned off, the worktree rules still remove dependencies from chat worktrees after 3 days, and from finished worktrees no chat records.":
+    "Nach 3 Tagen ohne Nutzung werden entfernt: Build-Ausgabe aus Chat-Worktrees; Abhängigkeiten und Build-Ausgabe aus Worktrees, die kein Chat erfasst, und aus Worktrees in Arbeitsordnern; sowie Abhängigkeiten aus alten Chat-Ordnern ohne Worktree und, wenn „Delete merged scratch clones“ an ist, aus Klonen im Arbeitsordner jedes Rechners. Eine Installation oder ein Build holt sie zurück. Geänderte, neue und versionierte Dateien werden nie angetastet. Ausgeschaltet entfernen die Worktree-Regeln Abhängigkeiten aus Chat-Worktrees weiterhin nach 3 Tagen und aus abgeschlossenen Worktrees, die kein Chat erfasst.",
+  "Remove idle checks copies and old downloads":
+    "Ungenutzte Prüfkopien und alte Downloads entfernen",
+  "Checks copies after 14 idle days; old tool versions, update downloads and leftover review folders after 7 days.":
+    "Prüfkopien nach 14 ungenutzten Tagen; alte Werkzeugversionen, Update-Downloads und übrig gebliebene Review-Ordner nach 7 Tagen.",
+  "Cleanup removed nothing in the last 30 days.":
+    "Die Bereinigung hat in den letzten 30 Tagen nichts entfernt.",
+  "Cleanup removed 1 item in the last 30 days. Its size could not be measured.":
+    "Die Bereinigung hat in den letzten 30 Tagen 1 Element entfernt. Seine Größe konnte nicht gemessen werden.",
+  "Cleanup removed {count} items in the last 30 days. Their sizes could not be measured.":
+    "Die Bereinigung hat in den letzten 30 Tagen {count} Elemente entfernt. Ihre Größen konnten nicht gemessen werden.",
+  "Cleanup removed at least {size} in the last 30 days, {count} items. Some sizes could not be measured.":
+    "Die Bereinigung hat in den letzten 30 Tagen mindestens {size} entfernt, {count} Elemente. Einige Größen konnten nicht gemessen werden.",
+  "Cleanup removed {size} in the last 30 days, 1 item.":
+    "Die Bereinigung hat in den letzten 30 Tagen {size} entfernt, 1 Element.",
+  "Cleanup removed {size} in the last 30 days, {count} items.":
+    "Die Bereinigung hat in den letzten 30 Tagen {size} entfernt, {count} Elemente.",
+  "This is the apparent size: copies that share disk space count in full, so the disk gained less.":
+    "Das ist die scheinbare Größe: Kopien, die Speicherplatz teilen, zählen voll, die Festplatte hat also weniger gewonnen.",
 };

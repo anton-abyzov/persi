@@ -489,8 +489,8 @@ export const ru: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "Создаёт worktree этого проекта от последней подходящей ветки в origin, а не от локальной ветки.",
   "Current version of the application.": "Текущая версия приложения.",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Deleted folders are not copied anywhere.":
-    "Удалять папки в черновой папке, в которых ничего не менялось столько дней, по умолчанию 14. Папки, которые использует тред, проект, сессия агента, терминал или запущенный процесс, всегда сохраняются. Папка с медиафайлами, большими файлами или несохранённой работой в Git никогда не удаляется автоматически. Она появляется в «Освободить место», и решаете вы. Удалённые папки никуда не копируются.",
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    "Удалять папки в черновой папке, в которых ничего не менялось столько дней, по умолчанию 14. Папки, которые использует тред, проект, сессия агента, терминал или запущенный процесс, всегда сохраняются. Папка с медиафайлами, большими файлами или несохранённой работой в Git никогда не удаляется автоматически. Она появляется в «Освободить место», и решаете вы. Старые папки в собственной черновой папке компьютера тоже никогда не удаляются автоматически: они тоже появляются там. Удалённые папки никуда не копируются.",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "Удалять неактивные ротированные логи через столько дней. Текущие логи сохраняются.",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":
@@ -6337,4 +6337,25 @@ export const ru: PhraseCatalog = {
   "That machine could not be reached.": "Не удалось связаться с той машиной.",
   "A different Persi answers at that machine's address.":
     "По адресу той машины отвечает другой Persi.",
+  "Remove dependencies and build output of idle worktrees":
+    "Удалять зависимости и результаты сборки неиспользуемых worktree",
+  "After 3 days without use, removes build output from chat worktrees; dependencies and build output from worktrees no chat records and from worktrees in scratch folders; and dependencies from old chat folders without a worktree and, with Delete merged scratch clones on, from clones in each machine's scratch folder. An install or a build brings them back. Changed, new and tracked files are never touched. Turned off, the worktree rules still remove dependencies from chat worktrees after 3 days, and from finished worktrees no chat records.":
+    "После 3 дней без использования удаляет результаты сборки из worktree чатов; зависимости и результаты сборки из worktree, которые не записал ни один чат, и из worktree в черновых папках; а также зависимости из старых папок чатов без worktree и, если включено «Delete merged scratch clones», из клонов в черновой папке каждого компьютера. Установка или сборка вернёт их. Изменённые, новые и отслеживаемые файлы не затрагиваются. Если выключить, правила worktree всё равно удаляют зависимости из worktree чатов через 3 дня, а также из завершённых worktree, которые не записал ни один чат.",
+  "Remove idle checks copies and old downloads":
+    "Удалять неиспользуемые копии для проверок и старые загрузки",
+  "Checks copies after 14 idle days; old tool versions, update downloads and leftover review folders after 7 days.":
+    "Копии для проверок через 14 дней без использования; старые версии инструментов, загрузки обновлений и оставшиеся папки ревью через 7 дней.",
+  "Cleanup removed nothing in the last 30 days.": "За последние 30 дней очистка ничего не удалила.",
+  "Cleanup removed 1 item in the last 30 days. Its size could not be measured.":
+    "За последние 30 дней очистка удалила 1 элемент. Его размер измерить не удалось.",
+  "Cleanup removed {count} items in the last 30 days. Their sizes could not be measured.":
+    "За последние 30 дней очистка удалила элементов: {count}. Их размеры измерить не удалось.",
+  "Cleanup removed at least {size} in the last 30 days, {count} items. Some sizes could not be measured.":
+    "За последние 30 дней очистка удалила не менее {size}, элементов: {count}. Некоторые размеры измерить не удалось.",
+  "Cleanup removed {size} in the last 30 days, 1 item.":
+    "За последние 30 дней очистка удалила {size}, 1 элемент.",
+  "Cleanup removed {size} in the last 30 days, {count} items.":
+    "За последние 30 дней очистка удалила {size}, элементов: {count}.",
+  "This is the apparent size: copies that share disk space count in full, so the disk gained less.":
+    "Это видимый размер: копии с общим местом на диске учитываются полностью, так что на диске освободилось меньше.",
 };

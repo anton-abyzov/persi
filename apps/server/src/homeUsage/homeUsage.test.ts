@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import type { StorageHomeUsage } from "@specweave-studio/contracts";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Effect from "effect/Effect";
 import * as EffectVitest from "@effect/vitest";
 import { describe, expect, it } from "vite-plus/test";
@@ -15,7 +16,11 @@ import {
   HOME_USAGE_INTERVAL_MS,
 } from "./measure.ts";
 import { listProcessCwds, parseLsofCwds } from "./processCwds.ts";
-import { decideScratchRetention, runScratchRetention } from "./scratchRetention.ts";
+import {
+  decideScratchRetention,
+  runScratchRetention,
+  type ScratchPassReport,
+} from "./scratchRetention.ts";
 import type { WalkChild, WalkResult } from "./walkTree.ts";
 
 const DAY = 86_400_000;
@@ -195,6 +200,11 @@ describe("scratch retention", () => {
     readonly onLease?: (path: string) => void;
     /** Real paths that differ from the folder's own (a link swapped in). */
     readonly realPaths?: ReadonlyMap<string, string | null>;
+    /** The keep rules' answer for each read of a path (a checks copy borrowing from it). */
+    readonly keep?: (path: string) => string | null;
+    /** Offers every old folder instead of removing it, as in a machine root. */
+    readonly offerOnly?: string;
+    readonly report?: ScratchPassReport;
   }) => {
     const removed: Array<string> = [];
     const ownerChecks: Array<string> = [];
@@ -251,8 +261,35 @@ describe("scratch retention", () => {
               (entry) => NodePath.posix.join(SCRATCH, entry.name) === path,
             )?.newestMs ?? null,
         }),
+      keepReason: (path) => Effect.sync(() => input.keep?.(path) ?? null),
+      offerOnly: input.offerOnly ?? null,
+      report: input.report ?? { evaluated: false, offers: [] },
     }).pipe(Effect.map((result) => ({ result, removed, ownerChecks, steps })));
   };
+
+  EffectVitest.it.effect(
+    "keeps a folder a keep rule names, at the first pass and in the last checks",
+    () =>
+      Effect.gen(function* () {
+        const reads = new Map<string, number>();
+        const { result, removed, ownerChecks } = yield* runRetention({
+          children: [child("borrowed", 30), child("late", 30), child("plain", 30)],
+          keep: (path) => {
+            const name = NodePath.posix.basename(path);
+            const count = (reads.get(name) ?? 0) + 1;
+            reads.set(name, count);
+            if (name === "borrowed") return "a checks copy reads Git objects from it";
+            // A checks copy made while the content check ran: seen under the lease.
+            return name === "late" && count > 1 ? "a checks copy reads Git objects from it" : null;
+          },
+        });
+        expect(result.map((entry) => entry.name)).toEqual(["plain"]);
+        expect(removed).toEqual([`${SCRATCH}/plain`]);
+        // A kept folder never reaches the owner check of the first pass.
+        expect(ownerChecks).not.toContain(`${SCRATCH}/borrowed`);
+        expect(reads.get("late")).toBe(2);
+      }),
+  );
 
   EffectVitest.it.effect("removes unowned old folders and reports their size", () =>
     Effect.gen(function* () {
@@ -262,6 +299,32 @@ describe("scratch retention", () => {
       expect(removed).toEqual([`${SCRATCH}/old`]);
       expect(result).toEqual([{ name: "old", path: `${SCRATCH}/old`, bytes: 6.6e9 }]);
     }),
+  );
+
+  EffectVitest.it.effect(
+    "with offerOnly offers every old unowned folder and removes none, still skipping owned ones",
+    () =>
+      Effect.gen(function* () {
+        const report: ScratchPassReport = { evaluated: false, offers: [] };
+        const { result, removed } = yield* runRetention({
+          children: [child("notes", 30, 4096), child("owned", 30), child("new", 2)],
+          owned: new Set([`${SCRATCH}/owned`]),
+          offerOnly: "Old work in a machine scratch folder.",
+          report,
+        });
+        expect(removed).toEqual([]);
+        expect(result).toEqual([]);
+        expect(report.evaluated).toBe(true);
+        expect(report.offers).toEqual([
+          {
+            path: `${SCRATCH}/notes`,
+            bytes: 4096,
+            newestMs: NOW - 30 * DAY,
+            reasons: ["machine-scratch"],
+            detail: "Old work in a machine scratch folder.",
+          },
+        ]);
+      }),
   );
 
   EffectVitest.it.effect("keeps folders a thread, session or project owns", () =>
@@ -364,7 +427,7 @@ describe("scratch retention", () => {
   );
 
   // lsof is a macOS adapter; the executable fixture needs POSIX shebang support.
-  describe.skipIf(process.platform === "win32")("POSIX lsof execution", () => {
+  describe.skipIf(HostProcessPlatform.defaultValue() === "win32")("POSIX lsof execution", () => {
     EffectVitest.it.effect("treats a failed lsof as unknown, even with partial output", () =>
       Effect.gen(function* () {
         const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lsof-"));

@@ -2,13 +2,24 @@
 /**
  * `specweave-studio scratch prune`: the supported way to clear old folders
  * from `<baseDir>/scratch`, which holds the Scratch project's chat-thread
- * folders as well as agents' probes and run logs.
+ * folders as well as agents' probes and run logs, and from the home's other
+ * scratch roots (each machine's `<home>/<machine>/scratch`, found as the
+ * service finds them in `homeUsage/scratchRoots.ts`). Each line names its
+ * root, and the summary totals the apparent size (as `du` reports it) of what
+ * would go.
  *
  * It reads the live database read-only, as `worktree owners` does, and keeps
  * every folder a project, a thread (open, archived, or deleted at any time),
- * or a live agent session uses, plus anything whose age it cannot read. By
+ * or a live agent session uses, any folder a checks copy reads Git objects
+ * from, plus anything whose age it cannot read. By
  * default it only prints what it would do. `--apply` moves folders into
  * `--archive-to`; deleting needs `--delete` as well.
+ *
+ * A machine root gets stricter rules than `<baseDir>/scratch`: this command
+ * cannot check Git work or media the way the app's own retention does, so
+ * there `--delete` keeps every folder and only `--archive-to` moves them
+ * (nothing is lost), and a folder a running process works in, or every
+ * folder when those working folders cannot be read, stays.
  *
  * Exit codes: 0 done, 1 some folder could not be moved or deleted (or the
  * run stopped after acting on one), 2 refused (no readable database, bad
@@ -21,6 +32,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { formatStorageFreeSpace } from "@specweave-studio/contracts";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -58,6 +70,15 @@ import {
   type ScratchLivePath,
   SourcePartlyRemovedError,
 } from "../scratchPrune.ts";
+import {
+  borrowerHomes,
+  discoverScratchRoots,
+  readScratchBorrowers,
+  type ScratchRoot,
+  scratchBorrowReason,
+} from "../homeUsage/scratchRoots.ts";
+import { listProcessCwds } from "../homeUsage/processCwds.ts";
+import { walkTreeSync } from "../homeUsage/walkTree.ts";
 import { baseDirFlag } from "./config.ts";
 import { resolveHome } from "./db.ts";
 
@@ -188,7 +209,7 @@ const pruneCommand = Command.make("prune", {
   ),
 }).pipe(
   Command.withDescription(
-    "List, archive or delete old folders in <base-dir>/scratch that no project, thread or live agent session uses. Prints a dry run unless --apply is given.",
+    "List, archive or delete old folders in <base-dir>/scratch and each machine's scratch folder beside it that no project, thread or live agent session uses. Prints a dry run unless --apply is given.",
   ),
   Command.withHandler(
     Effect.fn("cli.scratch.prune")(
@@ -214,7 +235,8 @@ const pruneCommand = Command.make("prune", {
         const { home, paths } = yield* resolveHome(flags.baseDir);
         const rows = yield* readStore(paths.dbPath);
         const scratch = NodePath.resolve(home, "scratch");
-        if (!NodeFS.existsSync(scratch)) {
+        const { roots } = yield* Effect.promise(() => discoverScratchRoots({ baseDir: home }));
+        if (roots.length === 0) {
           yield* Console.log(
             flags.json
               ? // @effect-diagnostics-next-line preferSchemaOverJson:off - one output line, like `worktree owners --json`.
@@ -223,13 +245,12 @@ const pruneCommand = Command.make("prune", {
           );
           return;
         }
-        const scratchReal = NodeFS.realpathSync(scratch);
-        const scratchRoots = scratchReal === scratch ? [scratchReal] : [scratchReal, scratch];
         const foldCase = casesFoldOn(yield* HostProcessPlatform);
         let archiveReal: string | null = null;
         if (flags.apply && archiveDir !== null) {
           const resolved = NodePath.resolve(archiveDir);
-          const inside = (target: string) => pathInside(scratchReal, target, foldCase);
+          const inside = (target: string) =>
+            roots.some((root) => pathInside(root.path, target, foldCase));
           // Checked before mkdir, so a refused run leaves nothing behind.
           if (inside(realPathToBe(resolved)))
             return yield* refuse("--archive-to must be outside the scratch folder.");
@@ -241,56 +262,79 @@ const pruneCommand = Command.make("prune", {
 
         const livePaths = yield* livePathsOf(rows);
         const now = yield* Clock.currentTimeMillis;
-        const entries = readScratchEntries(scratchReal, scratchRoots.slice(1));
-        const decisions = decideScratchPrune({
-          scratchRoots,
-          entries,
-          livePaths,
-          now,
-          olderThanMs,
-          foldCase,
-        });
+        const homes = borrowerHomes(home);
+        const readBorrowers = Effect.promise(() => readScratchBorrowers(homes));
+        const borrowers = yield* readBorrowers;
+        const planned = roots.map((root) =>
+          planRoot(root, livePaths, now, olderThanMs, foldCase, borrowers, flags.delete),
+        );
+        const decisionCount = planned.reduce((sum, plan) => sum + plan.decisions.length, 0);
+        const removable = planned.reduce(
+          (sum, plan) =>
+            sum + plan.decisions.filter((decision) => decision.action === "remove").length,
+          0,
+        );
+        const removableBytes = planned.reduce(
+          (sum, plan) => sum + [...plan.bytes.values()].reduce((total, bytes) => total + bytes, 0),
+          0,
+        );
 
         // The walk can take a while: a thread bound to an old folder meanwhile
         // keeps it. A database that stopped being readable refuses as before.
         const latestLivePaths =
-          flags.apply && decisions.some((decision) => decision.action === "remove")
+          flags.apply && removable > 0
             ? yield* livePathsOf(yield* readStore(paths.dbPath))
             : livePaths;
-        const entryByName = new Map(entries.map((entry) => [entry.name, entry]));
 
         let failed = 0;
         const results = { archived: 0, deleted: 0, skipped: 0 };
-        for (const decision of decisions) {
-          let outcome: ScratchOutcome | null = null;
-          if (flags.apply && decision.action === "remove") {
-            outcome = actOnFolder({
-              decision,
-              entry: entryByName.get(decision.name),
-              scratchRoots,
-              livePaths: latestLivePaths,
-              archiveDir: archiveReal,
-              olderThanMs,
-              now: yield* Clock.currentTimeMillis,
-              foldCase,
-            });
-            if (outcome.result !== "skipped") progress.acted += 1;
-            if (outcome.result === "failed" || outcome.result === "partial") failed += 1;
-            else results[outcome.result] += 1;
+        for (const { root, entries, decisions, bytes } of planned) {
+          if (!flags.json) yield* Console.log(`Scratch folder ${root.path}:`);
+          const entryByName = new Map(entries.map((entry) => [entry.name, entry]));
+          // Machine roots: running processes' folders, read once before acting there.
+          const cwds =
+            flags.apply && !root.primary && decisions.some((entry) => entry.action === "remove")
+              ? yield* listProcessCwds(yield* HostProcessPlatform)
+              : null;
+          for (const decision of decisions) {
+            let outcome: ScratchOutcome | null = null;
+            if (flags.apply && decision.action === "remove") {
+              // Read again right before acting: a checks copy made meanwhile keeps the folder.
+              const latestBorrowers = yield* readBorrowers;
+              outcome = actOnFolder({
+                decision,
+                entry: entryByName.get(decision.name),
+                scratchRoots: root.spellings,
+                livePaths: latestLivePaths,
+                archiveDir: archiveReal,
+                olderThanMs,
+                now: yield* Clock.currentTimeMillis,
+                foldCase,
+                keepReason: (folder) => scratchBorrowReason(latestBorrowers, [folder], foldCase),
+                ...(root.primary ? {} : { machineRoot: { processCwds: cwds } }),
+              });
+              if (outcome.result !== "skipped") progress.acted += 1;
+              if (outcome.result === "failed" || outcome.result === "partial") failed += 1;
+              else results[outcome.result] += 1;
+            }
+            yield* Console.log(
+              line(decision, outcome, flags.apply, flags.json, root.path, bytes.get(decision.name)),
+            );
           }
-          yield* Console.log(line(decision, outcome, flags.apply, flags.json));
         }
-        const removable = decisions.filter((decision) => decision.action === "remove").length;
+        const primary = roots.find((root) => root.primary) ?? roots[0]!;
         if (flags.json)
           yield* Console.log(
             // @effect-diagnostics-next-line preferSchemaOverJson:off - one output line, like `worktree owners --json`.
             JSON.stringify({
               kind: "summary",
-              scratch: scratchReal,
+              scratch: primary.path,
+              roots: roots.map((root) => root.path),
               applied: flags.apply,
               olderThanDays: olderThanMs / DAY_MS,
               removable,
-              kept: decisions.length - removable,
+              removableApparentBytes: removableBytes,
+              kept: decisionCount - removable,
               ...results,
               failed,
             }),
@@ -298,8 +342,8 @@ const pruneCommand = Command.make("prune", {
         else
           yield* Console.log(
             flags.apply
-              ? `${results.archived} archived, ${results.deleted} deleted, ${results.skipped} skipped, ${failed} failed; ${decisions.length - removable} kept.`
-              : `Dry run: ${removable} of ${decisions.length} folders would go. Pass --apply --archive-to DIR to move them.`,
+              ? `${results.archived} archived, ${results.deleted} deleted, ${results.skipped} skipped, ${failed} failed; ${decisionCount - removable} kept. Apparent size of the folders decided removable: ${formatStorageFreeSpace(removableBytes)}.`
+              : `Dry run: ${removable} of ${decisionCount} folders in ${roots.length} scratch ${roots.length === 1 ? "folder" : "folders"} would go, ${formatStorageFreeSpace(removableBytes)} apparent size. Pass --apply --archive-to DIR to move them.`,
           );
         if (failed > 0) process.exitCode = 1;
       },
@@ -320,6 +364,76 @@ const pruneCommand = Command.make("prune", {
     ),
   ),
 );
+
+/** One scratch root's folders, decisions and the apparent size of each removable one. */
+interface RootPlan {
+  readonly root: ScratchRoot;
+  readonly entries: ReadonlyArray<ScratchEntry>;
+  readonly decisions: ReadonlyArray<ScratchDecision>;
+  readonly bytes: ReadonlyMap<string, number>;
+}
+
+/** A walk this long or this large stops; the folders it did not finish count as unmeasured (0). */
+const SIZE_WALK_DEADLINE_MS = 10 * 60_000;
+const SIZE_WALK_MAX_ENTRIES = 5_000_000;
+
+/** Why `--delete` keeps a folder in a machine root. */
+export const MACHINE_ROOT_DELETE_REASON =
+  "in a machine scratch folder: only --archive-to moves folders there, --delete keeps them";
+
+/**
+ * Decides one root's folders: the shared rules, then a folder a checks copy
+ * reads Git objects from stays, and with `--delete` every folder of a
+ * machine root stays. Removable folders are measured as the home
+ * folder walk measures them (allocated size, links once, never followed).
+ */
+function planRoot(
+  root: ScratchRoot,
+  livePaths: ReadonlyArray<ScratchLivePath>,
+  now: number,
+  olderThanMs: number,
+  foldCase: boolean,
+  borrowers: Parameters<typeof scratchBorrowReason>[0],
+  deleting: boolean,
+): RootPlan {
+  const entries = readScratchEntries(root.path, root.spellings.slice(1));
+  const decisions = decideScratchPrune({
+    scratchRoots: root.spellings,
+    entries,
+    livePaths,
+    now,
+    olderThanMs,
+    foldCase,
+  }).map((decision): ScratchDecision => {
+    if (decision.action !== "remove") return decision;
+    if (deleting && !root.primary)
+      return { ...decision, action: "keep", reason: MACHINE_ROOT_DELETE_REASON };
+    const reason = scratchBorrowReason(borrowers, [decision.path], foldCase);
+    return reason === null ? decision : { ...decision, action: "keep", reason };
+  });
+  const names = decisions
+    .filter((decision) => decision.action === "remove")
+    .map((decision) => decision.name);
+  const bytes = new Map<string, number>();
+  if (names.length > 0) {
+    const startedAt = performance.now();
+    const walk = walkTreeSync(
+      {
+        root: root.path,
+        parts: [{ key: "scratch", paths: [root.path], children: true, onlyChildren: names }],
+        maxEntries: SIZE_WALK_MAX_ENTRIES,
+        deadlineMs: SIZE_WALK_DEADLINE_MS,
+        measureRest: false,
+      },
+      NodeFS,
+      NodePath,
+      () => false,
+      () => performance.now() - startedAt,
+    );
+    for (const child of walk.parts[0]?.children ?? []) bytes.set(child.name, child.bytes);
+  }
+  return { root, entries, decisions, bytes };
+}
 
 /** How many folders this run has acted on, for the exit code when it stops early. */
 const progress = { acted: 0 };
@@ -343,6 +457,13 @@ export function actOnFolder(input: {
   readonly olderThanMs: number;
   readonly now: number;
   readonly foldCase: boolean;
+  /** Why the folder must stay besides age and use (a checks copy borrows from it), or null. */
+  readonly keepReason?: (path: string) => string | null;
+  /**
+   * Set for a folder in a machine root: it is only ever moved, and stays when
+   * a running process works in it or those folders are unknown (null).
+   */
+  readonly machineRoot?: { readonly processCwds: ReadonlyArray<string> | null };
 }): ScratchOutcome {
   const { decision } = input;
   if (input.entry === undefined) return { result: "skipped", detail: "no longer listed" };
@@ -357,6 +478,17 @@ export function actOnFolder(input: {
   });
   if (recheck === undefined || recheck.action !== "remove")
     return { result: "skipped", detail: `changed since the check: ${recheck?.reason ?? "gone"}` };
+  const keep = input.keepReason?.(decision.path) ?? null;
+  if (keep !== null) return { result: "skipped", detail: `changed since the check: ${keep}` };
+  if (input.machineRoot !== undefined) {
+    if (input.archiveDir === null) return { result: "skipped", detail: MACHINE_ROOT_DELETE_REASON };
+    const cwds = input.machineRoot.processCwds;
+    if (cwds === null)
+      return { result: "skipped", detail: "running processes' working folders are unknown" };
+    const spellings = [decision.path, ...input.entry.paths];
+    if (cwds.some((cwd) => spellings.some((spelling) => pathInside(spelling, cwd, input.foldCase))))
+      return { result: "skipped", detail: "a running process works in it" };
+  }
   try {
     if (input.archiveDir !== null)
       return { result: "archived", detail: archiveFolder(decision.path, input.archiveDir) };
@@ -374,15 +506,19 @@ function line(
   outcome: ScratchOutcome | null,
   apply: boolean,
   json: boolean,
+  root: string,
+  bytes: number | undefined,
 ): string {
   if (json)
     return JSON.stringify({
       kind: "folder",
+      root,
       name: decision.name,
       path: decision.path,
       action: decision.action,
       reason: decision.reason,
       newest: iso(decision.newestMs),
+      ...(bytes === undefined ? {} : { apparentBytes: bytes }),
       ...(outcome === null ? {} : { result: outcome.result }),
       ...(outcome?.detail === undefined ? {} : { detail: outcome.detail }),
     });
@@ -395,12 +531,13 @@ function line(
           ? "remove"
           : "would go";
   const detail = outcome?.detail === undefined ? "" : ` -> ${outcome.detail}`;
-  return `${label.padEnd(9)} ${decision.path}  ${decision.reason}${detail}`;
+  const size = bytes === undefined ? "" : ` (${formatStorageFreeSpace(bytes)})`;
+  return `${label.padEnd(9)} ${decision.path}  ${decision.reason}${size}${detail}`;
 }
 
 export const scratchCommand = Command.make("scratch").pipe(
   Command.withDescription(
-    "Clear old folders from <base-dir>/scratch safely. Chat-thread folders there cannot be recreated.",
+    "Clear old folders from <base-dir>/scratch and each machine's scratch folder safely. Chat-thread folders there cannot be recreated.",
   ),
   Command.withSubcommands([pruneCommand]),
 );

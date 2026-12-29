@@ -19,6 +19,7 @@ import {
 } from "./ChildContinuationContext.ts";
 import * as Path from "effect/Path";
 import { makeEnvironmentSkipNotice } from "../project/ProjectEnvironmentNotice.ts";
+import { makePrunedDependencyTurnNotice } from "../prunedDependencyNotice.ts";
 import * as ServerConfig from "../config.ts";
 import { makeRepositorySyncRuntime } from "../project/ProjectRepositorySync.ts";
 import { makeEnvironmentRuntime } from "../project/ProjectEnvironmentRuntime.ts";
@@ -336,6 +337,7 @@ export const layer: Layer.Layer<
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const environmentRuntime = yield* makeEnvironmentRuntime;
     const environmentSkipNotice = yield* makeEnvironmentSkipNotice;
+    const prunedDependencyNotice = yield* makePrunedDependencyTurnNotice;
     const repositorySyncRuntime = yield* makeRepositorySyncRuntime;
     const fileSystem = yield* FileSystem.FileSystem;
     const projects = yield* ProjectService.ProjectService;
@@ -1889,17 +1891,26 @@ export const layer: Layer.Layer<
           : yield* knownProviderCommands(run.providerInstanceId),
       );
       // An answer to a question reads, for the agent, with the questions it
-      // answers. The open decision goes in front of all of it, never between
+      // answers. Cleanup's dependency note is told until a start carries it.
+      const prunedDependencies = yield* prunedDependencyNotice({
+        run,
+        providerThreadId: runningProviderThread.id,
+        worktreePath,
+        text: yield* withAskedQuestions(projectionStore, message, composedUserText),
+      });
+      // The open decision goes in front of all of it, never between
       // "Their answer:" and the answer.
       const userText = withOpenDecisionNote({
-        text: yield* withAskedQuestions(projectionStore, message, composedUserText),
+        text: prunedDependencies.text,
         openDecision,
         sentByPerson: typedByPerson,
         settledTopics,
       });
-      const contextSession = Option.isSome(projectContextService)
-        ? withProjectContext(environmentSession, projectContextService.value, projects.getById)
-        : environmentSession;
+      const contextSession = prunedDependencies.clearOnDelivery(
+        Option.isSome(projectContextService)
+          ? withProjectContext(environmentSession, projectContextService.value, projects.getById)
+          : environmentSession,
+      );
       // Delivered once: this run's provider turn marks the work as told. A
       // restart continuation is prompted by its own text or resumes natively.
       const noteContinuation = isRestartNoteContinuation(
