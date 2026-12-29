@@ -223,9 +223,11 @@ final class AppRouter {
   /// The machine picked in the column's switcher. It changes only the column,
   /// so the thread beside it stays open.
   var chosenCoordinator: ProjectRef?
-  /// False while the app is not in front: a linked Persi's seat never settles
-  /// then, since every socket is closed and no machine has been tried.
-  @ObservationIgnored var isAppActive = true
+  /// False while the app is not in front: a linked Persi's seat never changes
+  /// then, stored or drawn, whether the sockets are closed or a Watch, CarPlay
+  /// or voice session keeps them open. Observed, so the chat is drawn again
+  /// when the app is back in front.
+  var isAppActive = true
   /// Sends on their way out of each chat's composer; see `beginSend`.
   private(set) var sendsInFlight: [ChatTarget: Int] = [:]
   /// How long after a send is through its chat still counts as in use.
@@ -460,9 +462,15 @@ final class AppRouter {
   /// the row's and still reachable, else the seat the phone talks to.
   private func aideChat(of row: ProjectSummary) -> ChatTarget {
     // A seat viewed from the switcher beside a thread stays beside it.
-    if let chosen = chosenCoordinator, row.contains(chosen) { return .aide(row.aideSeat(showing: chosen)) }
-    if case let .aide(shown)? = root, row.contains(shown) { return .aide(row.aideSeat(showing: shown)) }
+    if let chosen = chosenCoordinator, row.contains(chosen) { return .aide(shownSeat(chosen, of: row)) }
+    if case let .aide(shown)? = root, row.contains(shown) { return .aide(shownSeat(shown, of: row)) }
     return .aide(row.ref)
+  }
+
+  /// The seat to draw for a chat on `shown`: that seat itself while the app is
+  /// not in front, whatever its machine does (1989).
+  private func shownSeat(_ shown: ProjectRef, of row: ProjectSummary) -> ProjectRef {
+    isAppActive ? row.aideSeat(showing: shown) : shown
   }
 
   /// Whether Persi's row is the chat at the root, on whichever of its seats.
@@ -685,7 +693,7 @@ final class AppRouter {
 
   /// The chat to show at the root right now.
   func landing(in model: AppModel) -> ChatTarget? {
-    if let root, Self.isValid(root, in: model) { return Self.onShownSeat(root, in: model) }
+    if let root, Self.isValid(root, in: model) { return onShownSeat(root, in: model) }
     // A saved chat shows as soon as it is in, whatever else is still loading;
     // until then the screen shows loading, not Persi.
     if let saved = pendingRestore, model.isLoading {
@@ -697,10 +705,11 @@ final class AppRouter {
 
   /// A linked Persi's open chat stays on the seat it shows while that machine
   /// is reachable, so it never changes machines under someone typing; once
-  /// the machine is offline it moves to the seat the phone talks to.
-  static func onShownSeat(_ target: ChatTarget, in model: AppModel) -> ChatTarget {
+  /// the machine is offline it moves to the seat the phone talks to, but
+  /// never while the app is in the background.
+  private func onShownSeat(_ target: ChatTarget, in model: AppModel) -> ChatTarget {
     guard case let .aide(ref) = target, let row = model.project(ref) else { return target }
-    return .aide(row.aideSeat(showing: ref))
+    return .aide(shownSeat(ref, of: row))
   }
 
   /// Persi opened afresh (a cold start, its row, a new chat) is on the seat

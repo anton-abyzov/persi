@@ -298,6 +298,11 @@ struct PersiSeatReturnTests {
     router.isAppActive = false
     try publish(fleet, seats: seats, offline: [alpha, bravo, zulu])
     #expect(router.root == .aide(alpha))
+    // A Watch, CarPlay or voice session keeps the machines connected there, so
+    // one of them can answer: the chat on screen stays where it is too.
+    try publish(fleet, seats: seats, offline: [alpha])
+    #expect(router.root == .aide(alpha))
+    #expect(router.landing(in: model) == .aide(alpha))
     // While another machine stood in, a return does not happen there either.
     router.isAppActive = true
     try publish(fleet, seats: seats, offline: [alpha])
@@ -309,5 +314,23 @@ struct PersiSeatReturnTests {
     router.isAppActive = true
     router.settleAideSeat(in: model)
     #expect(router.root == .aide(alpha))
+  }
+
+  /// The same beside an open thread, where the column draws the chat.
+  @Test func theChatBesideAThreadStaysInTheBackground() throws {
+    let seats = [alpha, bravo, zulu]
+    let fleet = try chosen(seats)
+    let router = fleet.router, model = fleet.model
+    router.push(.chat(.thread(ThreadRef(environmentId: alpha.environmentId, threadId: "topic"))))
+    router.chosenCoordinator = alpha
+    #expect(router.openThreadCoordinator(in: model) == .aide(alpha))
+
+    router.isAppActive = false
+    try publish(fleet, seats: seats, offline: [alpha])
+    #expect(router.openThreadCoordinator(in: model) == .aide(alpha))
+    // In front again: the machine that answers takes over.
+    router.isAppActive = true
+    router.settleAideSeat(in: model)
+    #expect(router.openThreadCoordinator(in: model) == .aide(bravo))
   }
 }
