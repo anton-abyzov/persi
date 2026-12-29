@@ -51,22 +51,21 @@ const FileTransferTool = Tool.make("studio_file_transfer", {
   ...shared,
   dependencies: [...shared.dependencies, ProjectActionRequests.ProjectActionRequests],
   description:
-    'Transfer over an existing Persi grant. Prefer a cheap local rebuild. Never use SSH, Remote Login, Tailscale, AirDrop, scp or rsync. Report any refusal verbatim to the coordinator or owner. Use "get" for a remote file or "send" for a local file. Without destinationPath a file lands in a new inbox folder. SHA-256 verified, no overwrites. Folders and large files work both ways. Omit folder for automatic detection. Resume with transferId or repeat the call. A finished copy keeps its result; repeat the call to retry failed files. Pass abandon with transferId to stop a copy and remove its partial files. Check skipped and failed entries. Choosing a destination requires full access. The owner adds external drives to project folders. Use studio_project_add_to_machine for project setup. Send ignored files separately before launch or migration. A secret (.env, keystore or key, up to 1 MB) needs owner approval and travels encrypted with owner-only access. Never read, print or paste it. On awaiting_user end the turn, then repeat with approvalId. Use transferId alone for progress.',
+    'Transfer over an existing Persi grant. Prefer a cheap local rebuild. Never use SSH, Remote Login, Tailscale, AirDrop, scp or rsync. Report refusals verbatim to coordinator or owner. "get" a remote file or "send" a local one. Without destinationPath it lands in a new inbox folder. SHA-256 verified, no overwrites. Folders and large files work both ways. Omit folder to detect it. Pass transferId alone to read progress or resume, or with abandon to stop and remove partial files. Repeat the call to retry failures. Check skipped and failed files. Choosing a destination requires full access. The owner adds external drives to project folders. Use studio_project_add_to_machine for project setup. Send ignored files separately before launch or migration. A secret (.env, keystore or key, up to 1 MB) needs owner approval and travels encrypted with owner-only access. Never read, print or paste it. On awaiting_user end the turn, then repeat with approvalId.',
   parameters: Schema.Struct({
     machine: Schema.optional(
-      Schema.String.annotate({ description: "A machine id or label from studio_machine_list." }),
+      Schema.String.annotate({ description: "An id or label from studio_machine_list." }),
     ),
     direction: Schema.optional(Direction),
     folder: Schema.optional(Schema.Boolean),
     path: Schema.optional(
       Schema.String.annotate({
-        description: "Absolute path, or ~/..., on the machine that holds the file.",
+        description: "Absolute or ~/ path on the machine holding the file.",
       }),
     ),
     destinationPath: Schema.optional(
       Schema.String.annotate({
-        description:
-          "Where to save it on the receiving machine, inside a folder this transfer may reach.",
+        description: "Where to save it, inside a folder this transfer may reach.",
       }),
     ),
     reason: Schema.optional(
@@ -74,11 +73,7 @@ const FileTransferTool = Tool.make("studio_file_transfer", {
     ),
     approvalId: Schema.optional(Schema.String),
     transferId: Schema.optional(Schema.String),
-    abandon: Schema.optional(
-      Schema.Boolean.annotate({
-        description: "With transferId of a folder or large-file copy: give it up.",
-      }),
-    ),
+    abandon: Schema.optional(Schema.Boolean),
   }),
   success: FileTransferResult,
 })
@@ -105,7 +100,7 @@ export const FileOfferAnswer = Schema.Struct({
 const FileOfferTool = Tool.make("studio_file_offer", {
   ...shared,
   description:
-    "Internal, between Persi machines: opens this machine's side of a studio_file_transfer. Agents never call this.",
+    "Internal, between Persi machines: opens one side of a studio_file_transfer. Agents never call this.",
   parameters: Schema.Struct({
     direction: Direction,
     entryKind: Schema.optional(Schema.Literals(["directory", "file"])),
