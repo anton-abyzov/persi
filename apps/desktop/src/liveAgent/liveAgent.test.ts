@@ -13321,6 +13321,42 @@ describe("opening by name and the progress rule (t80)", () => {
     expect(r.rows[1]).toMatchObject({ outcome: "done" });
   });
 
+  it.each([
+    ["Warp Preview", true],
+    ["the second one", true],
+    ["the second one, please", true],
+    ["Preview", true],
+    ["open Warp Preview", true],
+    ["Warp Preview, no", false],
+    ["Warp Preview no", false],
+    ["Warp Preview? No.", false],
+    ["Warp Preview?", false],
+    ["Warp Preview and type ls", false],
+  ] as const)(
+    "opens a protected app from a tie answer only when %s plainly picks it (%s)",
+    async (answer, opens) => {
+      const r = guardedRig({
+        answers: {
+          apps: () => ({
+            generation: 1,
+            apps: [
+              { bundleId: "dev.warp.Warp-Stable", names: ["Warp Stable"], running: false },
+              { bundleId: "dev.warp.warp-preview", names: ["Warp Preview"], running: false },
+            ],
+          }),
+        } as never,
+      });
+      r.typed("open Warp");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "asked" });
+      r.typed(answer);
+      await vi.waitFor(() => expect(r.rows.length).toBeGreaterThanOrEqual(2));
+      await flush();
+      const warp = r.acts().filter((act) => "name" in act && act.name === "dev.warp.warp-preview");
+      expect(warp).toHaveLength(opens ? 1 : 0);
+    },
+  );
+
   it("opens an app whose own name holds the word directory or folder", async () => {
     const lookup = (names: string) => ({
       apps: async () => [

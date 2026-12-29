@@ -943,6 +943,52 @@ const ORDINAL: Readonly<Record<string, number>> = {
   "4": 3,
 };
 
+/** Ordinal words a plain answer to a tie may use: "the second one", "number 2". */
+const TIE_ORDINALS =
+  /^(?:first|1st|one|1|second|2nd|two|2|third|3rd|three|3|fourth|4th|four|4|last)$/;
+
+/**
+ * Whether an answer to a tie plainly picks this protected app: a position ("the second one",
+ * "number 2"), a run of its own name's words ("Warp Preview", "the preview one"), or a plain open
+ * of it. Greetings may start it and courtesy may end it; nothing else may stand in it, so
+ * "Warp Preview, no" or "Warp Preview?" refuse.
+ */
+export function answersTiePlainly(text: string, bundleId: string, label: string): boolean {
+  if (asksForGuardedApp([text], bundleId, label)) return true;
+  const plain = grammarWords(text);
+  if (plain === null || plain.question) return false;
+  const words = plain.words;
+  let start = 0;
+  while (start < words.length && (GREETINGS.has(words[start]!) || words[start] === ",")) start++;
+  // Courtesy at the end: "the second one, please".
+  let end = words.length;
+  for (;;) {
+    if (end > start && words[end - 1] === ",") {
+      end--;
+      continue;
+    }
+    const tail = COURTESY.map((phrase) => phrase.split(" ")).find(
+      (parts) =>
+        end - parts.length >= start &&
+        parts.every((part, i) => words[end - parts.length + i] === part),
+    );
+    if (!tail) break;
+    end -= tail.length;
+  }
+  let body = words.slice(start, end);
+  if (/^(?:open|pick|choose|take|use)$/.test(body[0] ?? "")) body = body.slice(1);
+  if (body[0] === "the") body = body.slice(1);
+  if (/^(?:number|option)$/.test(body[0] ?? "")) body = body.slice(1);
+  if (body.length > 1 && body.at(-1) === "one") body = body.slice(0, -1);
+  if (body.length === 0 || body.includes(",")) return false;
+  if (body.length === 1 && TIE_ORDINALS.test(body[0]!)) return true;
+  const name = label.toLowerCase().replace(/\s+/g, " ").trim().split(" ");
+  for (let at = 0; at + body.length <= name.length; at++) {
+    if (body.every((word, i) => name[at + i] === word)) return true;
+  }
+  return false;
+}
+
 /**
  * The entry a follow-up names: "the second one", "number 2", "the last one", or a name among the
  * choices ("VS Code"). Null when the words answer nothing; the request is then a new one.

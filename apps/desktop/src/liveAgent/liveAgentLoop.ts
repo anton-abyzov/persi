@@ -333,6 +333,7 @@ import {
   FOLDER_LOOKUP_LIMIT,
   PROJECTS_TTL_MS,
   answerChoice,
+  answersTiePlainly,
   namesPageOnly,
   asksForGuarded,
   asksForGuardedApp,
@@ -5526,7 +5527,8 @@ export class LiveAgentLoop {
         ? (plan.choice.entries as readonly AppEntry[]).filter((entry) => opensAlone(entry.bundleId))
         : [];
     const alone = plan.kind === "run" ? plan.steps.find((step) => step.alone) : undefined;
-    // An answer to a tie was checked when the tie was asked; a new tie it leads to is checked again.
+    // An answer to a tie must plainly pick the app ("the second one", "Warp Preview"); the tie
+    // itself was checked when it was asked, and a new tie it leads to is checked again.
     const said = [task.heard, this.#lastSaid];
     const shutEntry = tied.find(
       (entry) =>
@@ -5534,7 +5536,12 @@ export class LiveAgentLoop {
     );
     const shut: { id: string; name: string } | null =
       plan.kind === "run"
-        ? !answered && alone && plan.steps.length === 1 && !asksForGuarded(said, alone)
+        ? alone &&
+          plan.steps.length === 1 &&
+          (answered
+            ? alone.command.verb !== "open" ||
+              !answersTiePlainly(task.heard, alone.command.name, alone.label)
+            : !asksForGuarded(said, alone))
           ? {
               id: alone.command.verb === "open" ? alone.command.name : alone.label,
               name: alone.label,
