@@ -250,7 +250,7 @@ describe("redactArgv", () => {
     ],
     [
       ["-c", 'curl -H "Cookie: token=plain" -H "X-Api-Key: plain"'],
-      `curl -H "Cookie: token=${REDACTED}" -H "X-Api-Key: ${REDACTED}"`,
+      `curl -H "Cookie: ${REDACTED}" -H "X-Api-Key: ${REDACTED}"`,
     ],
     [
       ["-d", '{"url":"https://x.dev?token=plain", "password": "my plain", "ok": true}'],
@@ -264,6 +264,32 @@ describe("redactArgv", () => {
     [["-d", '{"auth":{"k":"x}y","v":"plain"},"page":2}'], `{"auth":${REDACTED},"page":2}`],
     [["-c", "don't; TOKEN='my plain' pnpm"], `don't; TOKEN=${REDACTED} pnpm`],
     [["-c", 'TOKEN=$(echo "a) plain") pnpm'], `TOKEN=${REDACTED} pnpm`],
+    // An empty value in quotes, and a secret in quotes after it.
+    [
+      ["-c", 'docker run -e "API_KEY=" --token "my plain" img'],
+      `docker run -e "API_KEY=" --token ${REDACTED} img`,
+    ],
+    [
+      ["-c", 'curl -H "X-Api-Key: " --auth "Bearer plain" https://x.dev'],
+      `curl -H "X-Api-Key: " --auth ${REDACTED} https://x.dev`,
+    ],
+    [
+      ["-c", `rock 'n roll; TOKEN='my plain' --token "my plain" pnpm`],
+      `rock 'n roll; TOKEN=${REDACTED} --token ${REDACTED} pnpm`,
+    ],
+    // Quotes inside quotes.
+    [
+      ["-c", String.raw`bash -c "TOKEN=$(echo \"a) plain\") pnpm test"`],
+      `bash -c "TOKEN=${REDACTED} pnpm test"`,
+    ],
+    [
+      ["-c", `curl -d '{"url":"https://x.dev?token=plain", "args":"--api-key plain", "a":1}'`],
+      `curl -d '{"url":"https://x.dev?token=${REDACTED}", "args":"--api-key ${REDACTED}", "a":1}'`,
+    ],
+    [["-c", 'env "TOKEN=$(echo "my plain")" pnpm'], `env "TOKEN=${REDACTED}" pnpm`],
+    [["-c", 'TOKEN="$(echo "my plain")" pnpm'], `TOKEN=${REDACTED} pnpm`],
+    [["-c", 'curl -H "Cookie: sid=plain; b=plain" x'], `curl -H "Cookie: ${REDACTED}" x`],
+    [["-H", "Cookie: sid=plain; b=plain"], `Cookie: ${REDACTED}`],
   ])("hides the whole value in %j", (argv, shown) => {
     assert.strictEqual(redactArgv(argv).at(-1), shown);
     assert.deepStrictEqual(redactArgv(redactArgv(argv)), redactArgv(argv), "stable when read back");
@@ -296,6 +322,11 @@ describe("redactArgv", () => {
       '-H "token: '.repeat(20_000),
       `"${"TOKEN=a ".repeat(20_000)}"`,
       `don't ${"TOKEN=a ".repeat(20_000)}`,
+      '"TOKEN=$(" '.repeat(20_000),
+      'TOKEN="$(" '.repeat(20_000),
+      `TOKEN="$(echo ${'" "'.repeat(50_000)})"`,
+      "TOKEN=".repeat(20_000),
+      String.raw`TOKEN=\"a `.repeat(20_000),
       "a".repeat(200_000),
     ]) {
       redactCommandText(text);
