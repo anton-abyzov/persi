@@ -655,6 +655,37 @@ describe("heavy-check gate", () => {
     assert.isTrue(releaseHeavyCheckLock(paths, record!.id));
   });
 
+  it("keeps secrets out of the lock and queue files of a checks run, label included", async () => {
+    const token = "plain-value-without-a-prefix";
+    const seen: Array<string> = [];
+    const read = (file: string) => seen.push(NodeFS.readFileSync(file, "utf8"));
+    const holder = tryAcquireHeavyCheckLock({ paths, command: ["x"], label: `API_KEY=${token}` });
+    read(paths.lockFile);
+    const run = runUnderHeavyCheckGate({
+      paths,
+      label: `push with API_KEY=${token}`,
+      command: [
+        process.execPath,
+        "-e",
+        "require('fs').copyFileSync(process.argv[1], process.argv[2])",
+        paths.lockFile,
+        NodePath.join(root, "seen.json"),
+        `API_KEY=${token}`,
+      ],
+      stdio: "ignore",
+      pollMs: 20,
+    });
+    for (const name of NodeFS.readdirSync(paths.queueDir)) read(NodePath.join(paths.queueDir, name));
+    assert.lengthOf(seen, 2);
+    releaseHeavyCheckLock(paths, holder!.id);
+    assert.strictEqual((await run).exitCode, 0);
+    read(NodePath.join(root, "seen.json"));
+    for (const text of seen) {
+      assert.include(text, "API_KEY=[redacted]");
+      assert.notInclude(text, token);
+    }
+  });
+
   it("redacts a raw command in a lock record when it is read back", () => {
     const token = `ghp_${"z9Y8x7W6v5".repeat(4)}`;
     // An older build wrote the command as it was typed.

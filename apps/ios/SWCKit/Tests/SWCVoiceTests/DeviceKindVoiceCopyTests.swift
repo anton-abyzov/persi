@@ -52,7 +52,9 @@ import Testing
   @Test func fallbacksNameThisDeviceButWatchReasonsNameTheIPhone() {
     #expect(VoiceEngineResolver.notice(for: .unsupported, on: .phone) == "GPT-Live is not available on this iPhone yet. Using built-in voice.")
     #expect(VoiceEngineResolver.notice(for: .unsupported, on: .tablet) == "GPT-Live is not available on this iPad yet. Using built-in voice.")
-    #expect(VoiceEngineResolver.endNotice(for: .needsUnlock, on: .tablet) == "Unlock your iPad to talk to Persi.")
+    // A refused voice login: names the switch and how to renew it (1795 AC-05).
+    #expect(VoiceEngineResolver.endNotice(for: .needsUnlock, on: .tablet) == VoiceLockedPhone.renewNotice(on: .tablet))
+    #expect(VoiceEngineResolver.notice(for: .needsUnlock, on: .phone) == VoiceLockedPhone.renewNotice)
     for reason in [LiveUnavailable.phoneUnreachable, .phoneIncompatible, .phoneSuspended] {
       #expect(VoiceEngineResolver.notice(for: reason, on: .tablet) == VoiceEngineResolver.notice(for: reason, on: .phone))
     }

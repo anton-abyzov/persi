@@ -163,4 +163,58 @@ describe("redactArgv", () => {
       `deploy --accessToken ${REDACTED} --region eu`,
     );
   });
+
+  it("hides the value of a secret-looking header or JSON field", () => {
+    assert.deepStrictEqual(
+      redactArgv([
+        "curl",
+        "-H",
+        "X-Api-Key: plain value",
+        "--header=X-Auth-Token: plain",
+        "-H",
+        "Private-Token:plain",
+        "-H",
+        "Authorization: Basic cGxhaW4=",
+        "-H",
+        "Accept: text/html",
+        "-d",
+        '{"accessToken":"plain","page":2,"password" : "a \\"b\\" c","name":"x"}',
+      ]),
+      [
+        "curl",
+        "-H",
+        `X-Api-Key: ${REDACTED}`,
+        `--header=X-Auth-Token: ${REDACTED}`,
+        "-H",
+        `Private-Token:${REDACTED}`,
+        "-H",
+        `Authorization: Basic ${REDACTED}`,
+        "-H",
+        "Accept: text/html",
+        "-d",
+        `{"accessToken":${REDACTED},"page":2,"password" : ${REDACTED},"name":"x"}`,
+      ],
+    );
+    assert.strictEqual(
+      redactCommandText(`curl -H "X-Api-Key: plain" -H 'Accept: text/html' https://x.dev/a`),
+      `curl -H "X-Api-Key: ${REDACTED}" -H 'Accept: text/html' https://x.dev/a`,
+    );
+    // A path with a line number, a script name and a test title are not headers.
+    for (const plain of ["src/auth.test.ts:12", "test:auth", "https://x.dev/token/a"])
+      assert.deepStrictEqual(redactArgv(["vitest", plain]), ["vitest", plain]);
+  });
+
+  it("hides the argument after a flag with the secret word in the middle", () => {
+    assert.deepStrictEqual(
+      redactArgv(["tool", "--token-value", "plain", "--api-key-id=plain", "--max-tokens", "9"]),
+      ["tool", "--token-value", REDACTED, `--api-key-id=${REDACTED}`, "--max-tokens", "9"],
+    );
+  });
+
+  it("hides an unquoted shell value up to its real end", () => {
+    const shown = (script: string) => redactArgv(["bash", "-c", script])[2];
+    assert.strictEqual(shown("TOKEN=$(echo plain tail) pnpm test"), `TOKEN=${REDACTED} pnpm test`);
+    assert.strictEqual(shown(String.raw`TOKEN=ab\ tail pnpm test`), `TOKEN=${REDACTED} pnpm test`);
+    assert.strictEqual(shown(`TOKEN=ab"cd tail" pnpm test`), `TOKEN=${REDACTED} pnpm test`);
+  });
 });

@@ -393,6 +393,26 @@ describe("VoiceTranscripts", () => {
     }),
   );
 
+  it.effect("prunes a transcript for its age alone, however few there are", () =>
+    Effect.gen(function* () {
+      const { dir } = yield* setup({});
+      yield* Effect.promise(() => NodeFSP.mkdir(dir, { recursive: true }));
+      const write = (name: string, days: number) =>
+        Effect.promise(async () => {
+          const path = NodePath.join(dir, name);
+          await NodeFSP.writeFile(path, "old", { mode: 0o600 });
+          const at = (T0 - days * 86_400_000) / 1000;
+          await NodeFSP.utimes(path, at, at);
+        });
+      yield* write("2026-01-01-0000-phone-00000001.md", 91);
+      yield* write("2026-01-01-0000-phone-00000002.md", 89);
+      expect(yield* pruneTranscripts(dir, T0)).toBe(1);
+      expect(yield* Effect.promise(() => NodeFSP.readdir(dir))).toEqual([
+        "2026-01-01-0000-phone-00000002.md",
+      ]);
+    }),
+  );
+
   it.effect("removes the temp file when a write fails, and prune removes stale temp files", () =>
     Effect.gen(function* () {
       const { dir } = yield* setup({});
