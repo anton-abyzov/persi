@@ -232,6 +232,8 @@ export const readTime = (iso: string): number => {
   return Number.isFinite(at) ? at : -Infinity;
 };
 
+const hasReadableTime = (iso: string): boolean => readTime(iso) !== -Infinity;
+
 /** Whether a reading's reset balance counts, even when it reports no usage windows. */
 export const hasResetBalance = (limits: ServerProviderUsageLimits): boolean =>
   limits.resetCredits !== undefined && !limits.unavailable;
@@ -254,6 +256,21 @@ export const hubRedeemTarget = (
     : null;
 
 /**
+ * Whether `next` is the balance to show over `best`. A readable time comes
+ * first. Then a machine in reach, which can re-read the balance, beats one out
+ * of reach, which cannot. Then the newest read wins.
+ */
+function isBetterBalance(next: LimitAccount, best: LimitAccount | undefined): boolean {
+  if (!next.limits.resetCredits) return false;
+  if (!best) return true;
+  const nextAt = readTime(creditsReadAt(next.limits));
+  const bestAt = readTime(creditsReadAt(best.limits));
+  if ((nextAt === -Infinity) !== (bestAt === -Infinity)) return nextAt > bestAt;
+  if (next.offline !== best.offline) return best.offline;
+  return nextAt > bestAt;
+}
+
+/**
  * Every account with usable windows across the connected environments, one
  * entry per distinct account. The freshest reads supply windows and credits;
  * native instances supply names and environment labels.
@@ -267,6 +284,8 @@ export function collectLimitAccounts(
 ): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
+  /** The same choice among connected readings only, the ones a reset can be redeemed on. */
+  const connectedCredits = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   /** Hub readings with a balance but no windows, merged once every account is known. */
   const balances: Array<readonly [key: string, reading: LimitAccount]> = [];
@@ -284,18 +303,9 @@ export function collectLimitAccounts(
     ) {
       hubRedeems.set(key, next);
     }
-    const previousCredit = creditSources.get(key);
-    if (
-      next.limits.resetCredits &&
-      (!previousCredit ||
-        // A machine in reach can re-read the balance; one out of reach cannot,
-        // so its balance gives way to any connected read, then the newest read wins.
-        (previousCredit.offline && !next.offline) ||
-        (previousCredit.offline === next.offline &&
-          readTime(creditsReadAt(next.limits)) > readTime(creditsReadAt(previousCredit.limits))))
-    ) {
-      creditSources.set(key, next);
-    }
+    if (isBetterBalance(next, creditSources.get(key))) creditSources.set(key, next);
+    if (!next.offline && isBetterBalance(next, connectedCredits.get(key)))
+      connectedCredits.set(key, next);
     const previous = accounts.get(key);
     if (!previous) {
       // A balance alone has no usage to draw, so it is not an account of its own.
@@ -316,6 +326,11 @@ export function collectLimitAccounts(
     // Credits and their redemption target travel together. A failed credit
     // probe must not erase a successful read from another environment.
     const creditSource = creditSources.get(key);
+    // An offline balance can be the only one with a readable time. It is shown,
+    // but a connected reading of the same account is the one that can redeem.
+    const redeemSource = creditSource?.offline
+      ? (connectedCredits.get(key) ?? creditSource)
+      : creditSource;
     accounts.set(key, {
       ...previous,
       displayName: previous.displayName ?? next.displayName,
@@ -331,9 +346,9 @@ export function collectLimitAccounts(
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
         hubRedeems.get(key)?.redeem ??
-        (creditSource
+        (redeemSource
           ? // A balance-only hub that names no credit leaves the known way to redeem.
-            (creditSource.redeem ?? (balanceOnly ? previous.redeem : null))
+            (redeemSource.redeem ?? (balanceOnly ? previous.redeem : null))
           : (winner.redeem ?? previous.redeem ?? next.redeem)),
       creditsCheckedAt: creditSource ? creditsReadAt(creditSource.limits) : undefined,
       limits: {
@@ -408,7 +423,22 @@ export function collectLimitAccounts(
       }
     }
   }
-  for (const [key, reading] of balances) merge(key, reading, true);
+  // Connected hubs first, so an offline one knows whether another can redeem.
+  for (const [key, reading] of balances.sort(
+    ([, a], [, b]) => Number(a.offline) - Number(b.offline),
+  )) {
+    const hub = hubRedeems.get(key);
+    const connected = accounts.get(key)?.offline === false || hub?.offline === false;
+    // An offline hub gives only its balance while the account can be redeemed
+    // in reach, unless it alone of the hubs has a readable time.
+    const givesTarget =
+      !reading.offline ||
+      !connected ||
+      (hub !== undefined &&
+        !hasReadableTime(hub.limits.checkedAt) &&
+        hasReadableTime(reading.limits.checkedAt));
+    merge(key, givesTarget ? reading : { ...reading, redeem: null }, true);
+  }
   const pooled = [...accounts.values()];
   const numbers = accountMaskNumbers(pooled.map((account) => account.email));
   return pooled.map((account) => {
@@ -1146,20 +1176,24 @@ export function collectProviderUsageLimits(
   for (const provider of native) {
     if (!provider.usageLimits) continue;
     const key = providerAccountKey(provider);
-    const hubCredits = sources
+    const hubs = sources
       .flatMap((source) => source.accounts.map((account) => ({ source, account })))
       .filter(
         ({ account }) =>
           key !== null &&
           accountKey(account.driver, account.email, account.usageLimits) === key &&
-          hasResetBalance(account.usageLimits),
+          hasResetBalance(account.usageLimits) &&
+          // Without a usable machine reading the hub has its own row below, so a
+          // balance alone is not repeated on the machine's.
+          (nativeAccounts.has(key) || limitsNotice(account.usageLimits) === null),
       )
       .sort((a, b) => {
-        const left = readTime(a.account.usageLimits.checkedAt);
-        const right = readTime(b.account.usageLimits.checkedAt);
+        const left = readTime(creditsReadAt(a.account.usageLimits));
+        const right = readTime(creditsReadAt(b.account.usageLimits));
         // Two unreadable times are equal; subtracting them would not say so.
         return left === right ? 0 : right > left ? 1 : -1;
-      })[0];
+      });
+    const hubCredits = hubs[0];
     // Two independent decisions. Which balance to *display* follows whichever
     // snapshot is fresher. Which path to *redeem through* always prefers the
     // hub, because only the hub path clears the routing cooldown it holds for
@@ -1168,12 +1202,14 @@ export function collectProviderUsageLimits(
     // its own cooldown expires. A hub credit id that a fresher native redeem
     // already spent comes back as `alreadyRedeemed`, which still clears the
     // cooldown, so preferring it is safe even when the hub snapshot is stale.
-    const hubCreditId = hubCredits?.account.usageLimits.resetCredits?.nextCreditId;
+    // The newest hub may name no credit, so the target is the newest that does.
+    const hubTarget = hubs.find(({ account }) => account.usageLimits.resetCredits?.nextCreditId);
+    const hubCreditId = hubTarget?.account.usageLimits.resetCredits?.nextCreditId;
     const showHubCredits =
       hubCredits &&
       (!provider.usageLimits.resetCredits ||
-        readTime(hubCredits.account.usageLimits.checkedAt) >
-          readTime(provider.usageLimits.checkedAt));
+        readTime(creditsReadAt(hubCredits.account.usageLimits)) >
+          readTime(creditsReadAt(provider.usageLimits)));
     accounts.push({
       id: provider.instanceId,
       driver: provider.driver,
@@ -1182,10 +1218,10 @@ export function collectProviderUsageLimits(
       instanceId: provider.instanceId,
       ...(provider.openModelPreset ? { openModelPreset: provider.openModelPreset } : {}),
       resetCreditInput:
-        hubCreditId && hubCredits
+        hubCreditId && hubTarget
           ? {
-              sourceId: hubCredits.source.id,
-              accountId: hubCredits.account.id,
+              sourceId: hubTarget.source.id,
+              accountId: hubTarget.account.id,
               creditId: hubCreditId,
             }
           : { instanceId: provider.instanceId },
