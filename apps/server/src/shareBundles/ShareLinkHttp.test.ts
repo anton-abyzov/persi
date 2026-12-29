@@ -46,7 +46,7 @@ import { makeGrants } from "./Grants.ts";
 import { makeStreamGate } from "./streamGate.ts";
 import { linkSigner } from "./linkSigning.ts";
 const site = "https://prod-0123456789abcdef.spec-weave.com";
-const files = ["index.html", "a.bin", "empty.pdf"];
+const files = ["index.html", "a.bin", "empty.pdf", "z.png"];
 async function fixture(extra: number, large: boolean) {
   const temp = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "bundle-http-"));
   const actual = NodePath.join(temp, "actual");
@@ -225,6 +225,7 @@ const setupWith = (extra: number, compare?: Parameters<typeof makeRoutes>[0], la
       headers: Record<string, string> = {},
       method = "GET",
       body?: string | ReadableStream<Uint8Array>,
+      policy: "same-origin" | null = "same-origin",
     ) =>
       Effect.promise(async () => {
         const response = await handler(
@@ -241,12 +242,9 @@ const setupWith = (extra: number, compare?: Parameters<typeof makeRoutes>[0], la
           }),
         );
         expect(response.headers.get("cache-control")).toBe("private, no-store, no-transform");
-        // Every answer on a link, refusals and the passcode page included. The one
-        // exception is a page's own image, media, script or style.
-        const file = headers["sec-fetch-mode"] === "no-cors" && response.status < 300;
-        expect(response.headers.get("cross-origin-resource-policy")).toBe(
-          file ? null : "same-origin",
-        );
+        // Every answer on a link, refusals and the passcode page included. A test
+        // names the one exception: a page's own image, media, script or style.
+        expect(response.headers.get("cross-origin-resource-policy")).toBe(policy);
         expect(response.headers.has("content-encoding")).toBe(false);
         const bytes = Buffer.from(await response.arrayBuffer());
         return {
@@ -318,6 +316,9 @@ it.effect("shares inline entries through the sandbox only and hides disabled or 
     expect(entry.headers.get("access-control-allow-origin")).toBe("null");
     expect(entry.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
     expect(entry.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
+    const image = { "sec-fetch-dest": "image", "sec-fetch-mode": "no-cors" };
+    expect((yield* request(url + "f/z.png", image, "GET", undefined, null)).status).toBe(200);
+    expect((yield* request(file, image)).status).toBe(200);
     expect((yield* request(file, frame, "POST")).status).toBe(405);
     const missing = yield* request(site + "/s");
     expect(missing.status).toBe(404);
@@ -341,6 +342,7 @@ it.effect("keeps private unlocks out of copy actions, redirects and ZIP bytes", 
     const url = link.url!;
     const form = yield* request(url);
     expect(form.headers.get("content-type")).toContain("text/html");
+    expect(form.text).toContain("<p>Shared from Persi</p>");
     expect(form.text).not.toMatch(/<script|iframe/);
     expect(form.headers.get("content-security-policy")).toBe(
       `default-src 'none'; style-src 'unsafe-inline'; form-action ${url}; frame-ancestors 'none'; base-uri 'none'`,

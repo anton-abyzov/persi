@@ -406,6 +406,9 @@ it.each([
   await click("Private link");
   await click("Create link");
   expect(host.textContent).toContain(text);
+  // A link made elsewhere has to show up in the list, or nobody can revoke it.
+  if ("message" in error && error.message === SHARE_ACTIVE_LINK_MESSAGE)
+    expect(props.onCreated).toHaveBeenCalledOnce();
 });
 
 import { ReceiveLinkDialog } from "./ReceiveLinkDialog";

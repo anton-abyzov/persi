@@ -361,14 +361,17 @@ describe("grant history", () => {
     Effect.gen(function* () {
       const { sharing } = yield* fixture;
       const { grant } = yield* sharing.grant(input);
-      const other = (yield* sharing.grant({ ...input, ...target })).grant;
+      const other = (yield* sharing.grant({ ...input, ...target, expiresInSeconds: 3600 })).grant;
       const ticket = yield* sharing.links.gate.register(grant.grantId);
       const move = sharing.moveGrant({ ...target, grantId: grant.grantId });
       expect(yield* move.pipe(Effect.flip)).toMatchObject({ message: SHARE_ACTIVE_LINK_MESSAGE });
       expect(yield* sharing.get(grant.grantId)).toEqual(grant);
       expect(ticket.stopped).toBe(false);
-      yield* sharing.revoke(other.grantId);
+      // An expired link leaves room for the move, and stays dead if the clock goes back.
+      yield* TestClock.adjust("1 hour");
       expect((yield* move).bundleId).toBe(next);
+      yield* TestClock.setTime(0);
+      expect(yield* sharing.resolveLink(other.grantId)).toBeNull();
     }),
   );
   it.effect("leaves links made before the limit working until each one ends", () =>
