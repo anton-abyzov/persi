@@ -49,8 +49,8 @@ public final class SystemSpeaker: NSObject, Speaking, AVSpeechSynthesizerDelegat
   private let synthesizer = AVSpeechSynthesizer()
 
   private var pending: UUID?
-  private var fetch: Task<Void, Never>?
-  private var timeout: Task<Void, Never>?
+  private(set) var fetch: Task<Void, Never>?
+  private(set) var timeout: Task<Void, Never>?
   private var player: AVAudioPlayer?
   private var activeUtterance: AVSpeechUtterance?
   private var failedPlayback: (text: String, rate: () -> SpeechRate?)?
