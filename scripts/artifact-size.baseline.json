@@ -1,0 +1,21 @@
+{
+  "Persi-{version}-arm64.dmg": 215128465,
+  "Persi-{version}-arm64.zip": 207801482,
+  "Persi-{version}-x64.exe": 178677520,
+  "Persi-{version}-arm64.exe": 168452168,
+  "Persi-{version}-x86_64.AppImage": 199318122,
+  "Persi-{version}-arm64.AppImage": 195276452,
+  "Persi-{version}-amd64.deb": 172770748,
+  "Persi-{version}-arm64.deb": 164206268,
+  "unpacked/mac-arm64": 553900000,
+  "unpacked/win": 606200000,
+  "unpacked/win-arm64": 586900000,
+  "unpacked/linux": 556855723,
+  "unpacked/linux-arm64": 548198587,
+  "server/darwin-arm64.tar.gz": 168536180,
+  "server/linux-x64.tar.gz": 168649650,
+  "server/linux-arm64.tar.gz": 168632698,
+  "server-unpacked/darwin-arm64": 560998543,
+  "server-unpacked/linux-x64": 561200000,
+  "server-unpacked/linux-arm64": 561200000
+}
