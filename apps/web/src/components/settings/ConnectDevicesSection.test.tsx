@@ -2,7 +2,13 @@ import type { ConnectDevicesSnapshot } from "@specweave-studio/contracts/connect
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { approveOutcomeMessage, connectDeviceName, isCompleteApprovalCode, makeSeenNotices, takeUnseenNotices } from "../../studio/connectDevices.logic";
+import {
+  approveOutcomeMessage,
+  connectDeviceName,
+  isCompleteApprovalCode,
+  makeSeenNotices,
+  takeUnseenNotices,
+} from "../../studio/connectDevices.logic";
 import { ConnectDevicesList, type ConnectDevicesListActions } from "../devices/ConnectDeviceViews";
 
 const actions: ConnectDevicesListActions = {
