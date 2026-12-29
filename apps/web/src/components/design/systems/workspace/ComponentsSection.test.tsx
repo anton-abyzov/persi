@@ -62,24 +62,27 @@ describe("component preview frames", () => {
   });
 
   it("let the page measure a built preview but never let it run scripts", async () => {
-    await render({
-      ...TEST_SYSTEM,
-      components: [
-        {
-          id: "card",
-          name: "Card",
-          framework: "react",
-          previewFile: "previews/Card.html",
-          provenance: TEST_SYSTEM.components[0]!.provenance,
+    await render(
+      {
+        ...TEST_SYSTEM,
+        components: [
+          {
+            id: "card",
+            name: "Card",
+            framework: "react",
+            previewFile: "previews/Card.html",
+            provenance: TEST_SYSTEM.components[0]!.provenance,
+          },
+        ],
+        previews: {
+          stylesheetFile: "previews/preview.css",
+          builtAt: "2026-10-21T09:00:00.000Z",
+          rendered: 1,
+          total: 1,
         },
-      ],
-      previews: {
-        stylesheetFile: "previews/preview.css",
-        builtAt: "2026-10-21T09:00:00.000Z",
-        rendered: 1,
-        total: 1,
       },
-    }, "Card preview, light");
+      "Card preview, light",
+    );
     for (const theme of ["light", "dark"]) {
       const built = frame(`Card preview, ${theme}`);
       expect(built?.getAttribute("sandbox")).toBe("allow-same-origin");
