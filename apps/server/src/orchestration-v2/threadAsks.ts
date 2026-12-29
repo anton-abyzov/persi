@@ -40,8 +40,10 @@ export interface ThreadAsks {
 export const PERSON_CARD_TYPES = ["secret_request", "access_request"] as const;
 
 /**
- * Every request the thread holds open for the person, oldest first. A thread
- * put away asks nothing; one marked resolved asks only what came after that.
+ * Every request the thread holds open for the person. Cards come first and
+ * runtime requests last, each oldest first: a thread's row shows its newest
+ * runtime request, and a card only without one, so the last entry is what the
+ * row on that machine shows. A thread put away asks nothing; one marked resolved asks only what came after that.
  */
 export function openAsks(
   records: Pick<
@@ -74,9 +76,10 @@ export function openAsks(
     kind: item.type === "access_request" ? "permission" : "user_input",
     openedAt: DateTime.toEpochMillis(item.startedAt ?? item.updatedAt),
   }));
-  return [...requests, ...cards]
-    .filter((ask) => resolvedAt === null || ask.openedAt > resolvedAt)
-    .toSorted((left, right) => left.openedAt - right.openedAt);
+  const oldestFirst = (left: ThreadAsk, right: ThreadAsk) => left.openedAt - right.openedAt;
+  return [...cards.toSorted(oldestFirst), ...requests.toSorted(oldestFirst)].filter(
+    (ask) => resolvedAt === null || ask.openedAt > resolvedAt,
+  );
 }
 
 /**
