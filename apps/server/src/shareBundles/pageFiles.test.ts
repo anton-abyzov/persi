@@ -1,4 +1,5 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
+import postcss from "postcss";
 import { bundleType } from "./bundleTypes.ts";
 import {
   lengthOf,
@@ -11,7 +12,7 @@ import {
 
 const prefix = "https://example.org/s/token/f/";
 type Files = Record<string, string | Buffer>;
-const mark = ' crossorigin="anonymous"';
+const mark = " crossorigin";
 const data = (type: string, text: string) =>
   `data:${type};base64,${Buffer.from(text).toString("base64")}`;
 function bundle(files: Files, scripts = true) {
@@ -106,23 +107,23 @@ it("carries images and fonts that cannot be asked for with CORS", async () => {
   });
   const png = data("image/png", "pixels");
   expect(await page("<video poster=a.png src=https://x.example/v></video>")).toBe(
-    `<video poster="${png}" src=https://x.example/v></video>`,
+    `<video poster=${png} src=https://x.example/v></video>`,
   );
   expect(await page("<svg><title/><image xlink:href=a.png /></svg>")).toBe(
-    `<svg><title/><image xlink:href="${png}" /></svg>`,
+    `<svg><title/><image xlink:href=${png} /></svg>`,
   );
-  expect(await page("<input type=image src=a.png>")).toBe(`<input type=image src="${png}">`);
+  expect(await page("<input type=image src=a.png>")).toBe(`<input type=image src=${png}>`);
   expect(await page(`<p style="color:red;background:url('a.png')">`)).toBe(
-    `<p style="color:red;background:url(&quot;${png}&quot;)">`,
+    `<p style="color:red;background:url(${png})">`,
   );
   expect(await page("<style>p{background:url(a.png)}</style>")).toBe(
-    `<style>p{background:url("${png}")}</style>`,
+    `<style>p{background:url(${png})}</style>`,
   );
   expect(await css("@font-face{src:url(f.woff2) format('woff2')}b{mask:url(x.svg#m)}")).toBe(
-    `@font-face{src:url("${data("font/woff2", "font")}") format('woff2')}b{mask:url("${data("image/svg+xml", "<svg/>")}#m")}`,
+    `@font-face{src:url(${data("font/woff2", "font")}) format('woff2')}b{mask:url(${data("image/svg+xml", "<svg/>")}#m)}`,
   );
   expect(await css("a{background:image-set('a.png' 1x, url(https://x.example/a.png) 2x)}")).toBe(
-    `a{background:image-set("${png}" 1x, url(https://x.example/a.png) 2x)}`,
+    `a{background:image-set(url(${png}) 1x, url(https://x.example/a.png) 2x)}`,
   );
   reads.length = 0;
   // Nothing but an image or a font, and nothing from outside the bundle.
@@ -147,14 +148,14 @@ it("puts imported sheets in place with their conditions and their own addresses"
     "open.css": "o{color:red",
   });
   expect(await css('@import url("css/b.css") layer(x) supports(display:grid) print;a{}')).toBe(
-    `@media print{@supports (display:grid){@layer x{c{background:url("${prefix}css/big.html");cursor:url("${prefix}a.html")}\nb{background:url("${data("image/png", "root")}")}\n}}}a{}`,
+    `@media print{@supports (display:grid){@layer x{\n\nc{background:url(${prefix}css/big.html);cursor:url(${prefix}a.html)}\nb{background:url(${data("image/png", "root")})}\n}}}a{}`,
   );
   expect(await css('@import "https://x.example/b.css";a{}')).toBeNull();
   expect(await css('a{}@import "css/b.css";')).toBeNull();
   expect(await css('@import "loop.css";a{}', "main.css")).toContain("m{}");
   expect(await css('@import "loop.css";a{}', "loop.css")).toBeNull();
   // Text that ends early must not swallow the rules after it.
-  expect(await css('@import "open.css";a{color:blue}')).toBe("a{color:blue}");
+  expect(await css('@import "open.css";a{color:blue}')).toBe("\n\na{color:blue}");
   const html = await page('<style>@import "end.css";</style><p>');
   expect(html!.match(/<\/style>/g)).toHaveLength(1);
   expect(html!.endsWith("</style><p>")).toBe(true);
@@ -210,4 +211,113 @@ it("gets through hostile markup", async () => {
     await page(part.repeat(200_000), true);
   for (const part of ["url(", "(", "@import ", "a{", "\\", "url(a.png)"])
     await css(part.repeat(50_000));
+});
+
+it("keeps the page's structure, whatever an imported sheet or an address holds", async () => {
+  const evil = "/* </svg></style><p id=x> --> <script>1</script> */";
+  const { page, css } = bundle({
+    "a.png": "p",
+    "a.html": "",
+    "evil.css": `${evil}a{content:"</style><p>-->\\<b";width:calc(1px)}@media (1px<width){b{}}`,
+    "query.css": "a{b:url('a.html?\\\\\\')c{}');color:red}",
+  });
+  for (const [before, after] of [
+    ["<svg><style>", "</style></svg>"],
+    ["<style>", "</style>"],
+    // Not a whole comment to a browser, which reads on to the arrow.
+    ["<svg><title><style>", "</style></title></svg>"],
+  ]) {
+    const html = (await page(before + '@import "evil.css";' + after))!;
+    const inner = html.slice(before!.length, -after!.length);
+    expect(html.startsWith(before!) && html.endsWith(after!)).toBe(true);
+    expect(inner).not.toMatch(/<[a-z/!?]|-->/i);
+    expect(inner).toContain('content:"\\3c /style\\3e \\3c p\\3e --\\3e \\3c b"');
+    expect(inner).toContain("(1px< width)");
+  }
+  // A browser reads this comment on to the arrow, so nothing in it is a style element.
+  expect(await page('<!--!><style>@import "evil.css";</style>-->')).toBeNull();
+  expect(await page("<!--><img src=a.png>--><!---><img src=a.png>")).toBe(
+    "<!--><img crossorigin src=a.png>--><!---><img crossorigin src=a.png>",
+  );
+  // A backslash, quote or bracket in an address cannot end the string it came from.
+  const png = data("image/png", "p");
+  expect(await css(String.raw`p{b:url("a.png#\\");c:d}q{content:")}p{e:f}/*"}`)).toBe(
+    String.raw`p{b:url(${png}#%5C);c:d}q{content:")}p{e:f}/*"}`,
+  );
+  expect(await css(`p{b:url("a.png#');x(")}`)).toBe(`p{b:url(${png}#%27%29;x%28)}`);
+  expect(await css('@import "query.css";')).toMatch(/url\([^\s"'()\\]*\);color:red/);
+  // The same edit is harmless where the page has only text.
+  expect(await page(`<p style='b:url("a.png#&apos;")'>`)).toBe(`<p style='b:url(${png}#%27)'>`);
+  expect(await page("<img/src=a.png>")).toBe("<img crossorigin/src=a.png>");
+});
+
+it("reads markup the way a browser does", async () => {
+  const { page, css } = bundle({
+    "a.png": "p",
+    "photo,1.png": "p",
+    "v.mp4": "",
+    "leaf.css": '@charset "utf-8";a{b:url(#part)}',
+  });
+  const img = "<img src=a.png>";
+  const marked = "<img crossorigin src=a.png>";
+  for (const [html, expected] of [
+    // The first end tag closes the inner script only.
+    [`<script>"<!-- <script>";"</script>";"${img}"/* --> */</script>${img}`, null],
+    [`<math><title/>${img}</math>${img}`, `<math><title/>${marked}</math>${marked}`],
+    [`<svg><title>x</title></svg>${img}`, `<svg><title>x</title></svg>${marked}`],
+    [`<svg><foreignObject><style/>${img}</style></foreignObject></svg>`, "same"],
+    [`<svg>${img}<style/>${img}</style>`, `<svg>${marked}<style/>${img}</style>`],
+    [`<svg><![CDATA[>${img}]]></svg>`, "same"],
+    ["<img srcset='photo,1.png 1x'>", "<img crossorigin srcset='photo,1.png 1x'>"],
+    [
+      "<img srcset='https://x.example/b 1x,a.png 2x'>",
+      "<img crossorigin srcset='https://x.example/b 1x,a.png 2x'>",
+    ],
+    [
+      "<img srcset='https://x.example/b, a.png'>",
+      "<img crossorigin srcset='https://x.example/b, a.png'>",
+    ],
+    // Media from elsewhere keeps its own way to ask.
+    ["<video><source src=blob:x></video><picture><img></picture>", "same"],
+    ["<video></video><source src=v.mp4>", "same"],
+  ] as const) {
+    const result = await page(html);
+    if (expected === "same") expect(result, html).toBeNull();
+    else if (expected) expect(result, html).toBe(expected);
+    else expect(result, html).toBe(html.slice(0, -img.length) + marked);
+  }
+  // A browser with scripts on reads no markup here, so there is no script to help.
+  expect(await page(`<noscript><p onclick=x()>${img}</noscript>`, true)).toBeNull();
+  expect(await page(`<noscript>${img}</noscript>`)).toBe(`<noscript>${marked}</noscript>`);
+  const bom = (await page("\ufeff<script>1</script>", true))!;
+  expect(bom.startsWith("\ufeff<script>(() => {")).toBe(true);
+  // The character set rule of a sheet has no place in the middle of another.
+  expect(await css('\ufeff@import "leaf.css" screen;b{}')).toBe(
+    "@media screen{\na{b:url(#part)}\n}b{}",
+  );
+});
+
+it("charges every file, address and level, however small", async () => {
+  const files: Files = { "z.css": "", "z.png": "" };
+  for (let i = 0; i < 300; i++) files[`c${i}.css`] = `@import "c${i + 1}.css";`;
+  files["c300.css"] = "a{b:c}".repeat(20_000);
+  const { css, page, reads, source } = bundle(files);
+  await css('@import "z.css";'.repeat(20_000));
+  expect(reads.length).toBeLessThanOrEqual(PAGE_LIMITS.css / 1024);
+  reads.length = 0;
+  // Each sheet is read and parsed once, however deep it lies.
+  const parse = vi.spyOn(postcss, "parse");
+  expect(await css('@import "c0.css";')).toContain("a{b:c}a{b:c}");
+  expect(parse.mock.calls.length).toBe(302);
+  parse.mockRestore();
+  const intact = vi.spyOn(source, "intact");
+  const html = (await page(`<p style="${"b:url(z.png);".repeat(30_000)}">`))!;
+  expect(intact).toHaveBeenCalledTimes(1);
+  expect(html.split("url(data:").length - 1).toBeLessThanOrEqual(PAGE_LIMITS.addresses);
+  // A style attribute counts as CSS, and takes no import.
+  expect(await page(`<p style="${" ".repeat(PAGE_LIMITS.css)}b:url(z.png)">`)).toBeNull();
+  expect(await page(`<p style='@import "c300.css"'>`)).toBeNull();
+  // Without its limits, either of these holds the server for seconds.
+  expect(await page(`<p ${"a=1 ".repeat(1001)}><img src=z.png>`)).toBeNull();
+  expect(await page(`<img srcset="${"a, ".repeat(400_000)}z.png">`)).toBeNull();
 });

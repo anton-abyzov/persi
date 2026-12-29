@@ -8,10 +8,12 @@
 // that is missed is blocked, and what is put into a page passes the same checks as
 // a request for it.
 import * as NodeCrypto from "node:crypto";
+import * as NodeTimersPromises from "node:timers/promises";
 import type { ShareBundleEntry } from "@specweave-studio/contracts";
 import postcss, { type AtRule } from "postcss";
 import valueParser from "postcss-value-parser";
 import { pageScript } from "./pageScript.ts";
+import { tags, type Attribute } from "./pageTags.ts";
 import type { BlobReader } from "./ZipWriter.ts";
 
 export const PAGE_LIMITS = {
@@ -21,6 +23,9 @@ export const PAGE_LIMITS = {
   css: 2 * 1024 ** 2,
   /** Bytes of images and fonts put into one answer. */
   inlined: 32 * 1024 ** 2,
+  /** Addresses looked up for one answer. */
+  addresses: 20_000,
+  tags: 1_000_000,
 };
 type Entry = Pick<ShareBundleEntry, "path" | "size" | "sha256">;
 /** Literal bytes, or a stored file to send as base64. */
@@ -36,11 +41,31 @@ export interface PageSource {
 }
 export const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
-function makeContext(source: PageSource) {
-  const left = { css: PAGE_LIMITS.css, inlined: PAGE_LIMITS.inlined };
+/** Characters that end nothing: no attribute, string, `url()` or element. */
+const plain = (url: string) =>
+  url.replace(
+    /[^\w.~!$*+,;:@/?%=&#-]/g,
+    (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"),
+  );
+
+/** `embedded`: imported CSS goes into a page, not into a sheet of its own. */
+function makeContext(source: PageSource, embedded: boolean) {
+  const left = {
+    css: PAGE_LIMITS.css,
+    inlined: PAGE_LIMITS.inlined,
+    addresses: PAGE_LIMITS.addresses,
+  };
+  const checked = new Map<string, Promise<boolean>>();
+  const intact = (entry: Entry) => {
+    if (!checked.has(entry.sha256)) checked.set(entry.sha256, source.intact(entry));
+    return checked.get(entry.sha256)!;
+  };
   const mark = NodeCrypto.randomBytes(16).toString("hex");
   const used: Entry[] = [];
   const own = (ref: string, from: string) => {
+    // `#id` names a part of the page itself, wherever the text stands.
+    if (!ref || ref[0] === "#" || ref.length > 8192 || /^data:/i.test(ref)) return null;
+    if (left.addresses-- <= 0) return null;
     let url: URL;
     let path: string;
     try {
@@ -60,15 +85,15 @@ function makeContext(source: PageSource) {
     const found = own(ref, from);
     if (!found || !/^(?:image|font)\//.test(found.entry.contentType)) return null;
     const { entry, url } = found;
-    if (entry.size > left.inlined || !(await source.intact(entry))) return null;
+    if (entry.size > left.inlined || !(await intact(entry))) return null;
     left.inlined -= entry.size;
-    return `data:${entry.contentType};base64,${mark}${(used.push(entry) - 1).toString(36)}.${url.hash}`;
+    return `data:${entry.contentType};base64,${mark}${(used.push(entry) - 1).toString(36)}.${plain(url.hash)}`;
   };
   const pieces = (text: string): Piece[] =>
     text
       .split(new RegExp(mark + "([0-9a-z]+)\\."))
       .map((part, i) => (i % 2 ? used[Number.parseInt(part, 36)]! : Buffer.from(part)));
-  return { source, left, own, inline, pieces };
+  return { source, embedded, left, own, inline, pieces };
 }
 type Context = ReturnType<typeof makeContext>;
 
@@ -85,27 +110,50 @@ const cssText = (value: string) =>
 /** Put images and fonts in. `moved` text left its file, so its other addresses become absolute. */
 async function addresses(text: string, from: string, context: Context, moved: boolean) {
   if (!/url\(|image-set\(/i.test(text)) return text;
-  const parsed = valueParser(text);
-  const refs: Array<valueParser.StringNode | valueParser.WordNode> = [];
-  parsed.walk((node) => {
+  const refs: Array<{ start: number; end: number; ref: string }> = [];
+  valueParser(text).walk((node) => {
     if (node.type !== "function") return;
-    const set = /^(?:-webkit-)?image-set$/i.test(node.value);
-    if (!set && node.value.toLowerCase() !== "url") return;
-    for (const child of node.nodes)
-      if (child.type === "string" || (!set && child.type === "word")) refs.push(child);
-    if (!set) return false;
+    const add = ({ sourceIndex: start, sourceEndIndex: end }: valueParser.Node, ref: string) =>
+      refs.push({ start, end, ref: cssText(ref) });
+    if (node.value.toLowerCase() === "url") {
+      const [child, more] = node.nodes;
+      if (!node.unclosed && !more && (child?.type === "string" || child?.type === "word"))
+        add(node, child.value);
+      return false;
+    }
+    if (/^(?:-webkit-)?image-set$/i.test(node.value))
+      for (const child of node.nodes)
+        if (child.type === "string" && !child.unclosed) add(child, child.value);
   });
-  let changed = false;
-  for (const node of refs) {
-    const ref = cssText(node.value);
-    const found = context.own(ref, from);
-    const next = (await context.inline(ref, from)) ?? (moved && found ? found.url.href : null);
-    if (next === null) continue;
-    Object.assign(node, { type: "string", quote: '"', value: next, unclosed: false });
-    changed = true;
+  let out = "";
+  let done = 0;
+  for (const { start, end, ref } of refs) {
+    const next =
+      (await context.inline(ref, from)) ?? (moved ? context.own(ref, from)?.url.href : undefined);
+    if (next === undefined) continue;
+    // No quotes: `plain` leaves nothing that needs them.
+    out += text.slice(done, start) + `url(${next.startsWith("data:") ? next : plain(next)})`;
+    done = end;
   }
-  return changed ? parsed.toString() : text;
+  return out + text.slice(done);
 }
+
+/**
+ * CSS from another file, fit to stand in a page. Whatever the page around it is to the
+ * browser, no `<` starts markup and no `-->` ends a comment.
+ */
+const contained = (text: string) =>
+  text.replace(
+    /\/\*[\s\S]*?(?:\*\/|$)|"[^"\\]*(?:\\[\s\S][^"\\]*)*"?|'[^'\\]*(?:\\[\s\S][^'\\]*)*'?|<(?=[a-z/!?])|-->/gi,
+    (part) => {
+      if (part === "<") return "< ";
+      if (part === "-->") return "-- >";
+      if (part[0] === "/") return "/**/";
+      return part.replace(/\\[\s\S]|[<>]/g, (c) =>
+        c.endsWith("<") ? "\\3c " : c.endsWith(">") ? "\\3e " : c,
+      );
+    },
+  );
 
 function importOf(rule: AtRule) {
   const nodes = valueParser(rule.params).nodes.filter((n) => n.type !== "comment");
@@ -156,9 +204,14 @@ async function styles(
   stack: string[],
 ): Promise<string> {
   const moved = stack.length > 0;
+  const written = async (start: number, end?: number) => {
+    const part = await addresses(text.slice(start, end), from, context, moved);
+    return moved && context.embedded ? contained(part) : part;
+  };
   try {
-    if (!/@import/i.test(text)) return await addresses(text, from, context, moved);
+    if (!moved && !/@import/i.test(text)) return await written(0);
     // Browsers take an import only before other rules, so the text can move to its place.
+    // Text that leaves something open is refused here: it would swallow what follows it.
     let out = "";
     let done = 0;
     let head = true;
@@ -168,7 +221,7 @@ async function styles(
       const start = node.source!.start!.offset;
       const end = node.source!.end!.offset;
       if (name === "charset" && moved) {
-        out += await addresses(text.slice(done, start), from, context, moved);
+        out += await written(done, start);
         done = end;
         continue;
       }
@@ -184,157 +237,46 @@ async function styles(
         stack.includes(entry.path)
       )
         continue;
-      if (entry.size > context.left.css) continue;
-      context.left.css -= entry.size;
+      // An empty sheet costs a file read too.
+      const cost = Math.max(entry.size, 1024);
+      if (cost > context.left.css) continue;
+      context.left.css -= cost;
       const sheet = (await context.source.read(entry)).toString().replace(/^\ufeff/, "");
       const body = await styles(sheet, entry.path, context, [...stack, from]);
-      out += (await addresses(text.slice(done, start), from, context, moved)) + wanted!.open;
-      // A sheet that ends early would otherwise swallow what follows.
-      out += closed(body) + wanted!.close;
+      const open = context.embedded ? contained(wanted!.open) : wanted!.open;
+      out += (await written(done, start)) + open + "\n" + body + "\n" + wanted!.close;
       done = end;
     }
-    return out + (await addresses(text.slice(done), from, context, moved));
+    return out + (await written(done));
   } catch {
-    // Text no parser takes is served as it is.
-    return text;
-  }
-}
-/** A browser closes what a file leaves open at its end. Do the same before more text follows. */
-function closed(text: string) {
-  try {
-    postcss.parse(text);
-    return text + "\n";
-  } catch {
-    return "";
+    return moved ? "" : text;
   }
 }
 
-const space = "[\\t\\n\\f\\r ]";
-const named: Readonly<Record<string, string>> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-};
-const unescape = (value: string) =>
-  value.replace(
-    /&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(amp|lt|gt|quot|apos));?/gi,
-    (whole, hex?: string, decimal?: string, name?: string) => {
-      if (name) return named[name.toLowerCase()]!;
-      const code = Number.parseInt(hex ?? decimal!, hex ? 16 : 10);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-    },
-  );
-const quoted = (value: string) => `"${value.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"`;
-
-interface Attribute {
-  name: string;
-  value: string;
-  start: number;
-  end: number;
-}
-interface Tag {
-  name: string;
-  kind: "start" | "end" | "other";
-  start: number;
-  /** Just after the tag's name. */
-  after: number;
-  end: number;
-  attributes: Attribute[];
-  /** The end of the text of an element whose content is no markup. */
-  textEnd?: number;
-}
-const rawText = new Set([
-  "script",
-  "style",
-  "textarea",
-  "title",
-  "xmp",
-  "iframe",
-  "noembed",
-  "noframes",
-]);
-
-/** The tags of a page, by byte offset: `html` is the file read as Latin-1. */
-function* tags(html: string): Generator<Tag> {
-  const word = new RegExp("[^\\t\\n\\f\\r />]+", "y");
-  const gap = new RegExp("[\\t\\n\\f\\r /]*", "y");
-  const attribute = new RegExp(`(=?[^\\t\\n\\f\\r />=]*)(?:${space}*(=)${space}*)?`, "y");
-  const bare = new RegExp("[^\\t\\n\\f\\r >]*", "y");
-  const take = (pattern: RegExp, at: number) => {
-    pattern.lastIndex = at;
-    return pattern.exec(html)!;
-  };
-  const text = (start: number, end: number) =>
-    Buffer.from(html.slice(start, end), "latin1").toString();
-  let foreign = 0;
-  for (let at = html.indexOf("<"); at >= 0; at = html.indexOf("<", at)) {
-    const start = at;
-    const plain = { start, name: "", after: start, attributes: [] };
-    if (html.startsWith("<!--", at)) {
-      const close = /--!?>/g;
-      close.lastIndex = at + 2;
-      if (!close.exec(html)) return;
-      at = close.lastIndex;
-      yield { ...plain, kind: "other", end: at };
-      continue;
+/** The candidates of a `srcset`. An address may hold commas, but not end in one. */
+function* candidates(value: string) {
+  let address = true;
+  for (let word of value.split(/[\t\n\f\r ]+/)) {
+    if (!address) {
+      const comma = word.indexOf(",");
+      if (comma < 0) continue;
+      word = word.slice(comma + 1);
     }
-    const closing = html[at + 1] === "/";
-    if (!/[a-z]/i.test(html[at + (closing ? 2 : 1)] ?? "")) {
-      if (!/[!?/]/.test(html[at + 1] ?? "")) {
-        at++;
-        continue;
-      }
-      const end = html.indexOf(">", at);
-      if (end < 0) return;
-      at = end + 1;
-      yield { ...plain, kind: "other", end: at };
-      continue;
-    }
-    const name = take(word, at + (closing ? 2 : 1))[0].toLowerCase();
-    at = word.lastIndex;
-    const after = at;
-    const attributes: Attribute[] = [];
-    for (;;) {
-      take(gap, at);
-      at = gap.lastIndex;
-      if (at >= html.length) return;
-      if (html[at] === ">") break;
-      const from = at;
-      const [, key, equals] = take(attribute, at);
-      at = attribute.lastIndex;
-      let value = "";
-      if (equals) {
-        const quote = html[at];
-        if (quote === '"' || quote === "'") {
-          const end = html.indexOf(quote, at + 1);
-          if (end < 0) return;
-          value = text(at + 1, end);
-          at = end + 1;
-        } else {
-          value = text(at, at + take(bare, at)[0].length);
-          at = bare.lastIndex;
-        }
-      }
-      attributes.push({ name: key!.toLowerCase(), value: unescape(value), start: from, end: at });
-    }
-    const empty = html[at - 1] === "/";
-    at++;
-    const tag: Tag = { name, kind: closing ? "end" : "start", start, after, end: at, attributes };
-    if (name === "svg") foreign = Math.max(0, foreign + (closing ? -1 : empty ? 0 : 1));
-    if (!closing && name === "plaintext") return;
-    if (!closing && rawText.has(name) && !(foreign && empty)) {
-      const close = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, "gi");
-      close.lastIndex = at;
-      at = close.exec(html)?.index ?? html.length;
-      tag.textEnd = at;
-    }
-    yield tag;
+    let start = 0;
+    let end = word.length;
+    while (word[start] === ",") start++;
+    while (end > start && word[end - 1] === ",") end--;
+    address = start === word.length || end < word.length;
+    if (end > start) yield word.slice(start, end);
   }
 }
 
 type Edit = { start: number; end: number; text: string };
+/** Keep the quotes the page has, or its lack of them. */
+const replaced = ({ from, end, quote }: Attribute, value: string): Edit => {
+  const text = value.replace(quote ? /[&"'<>]/g : /[&"'<>`\s]/g, (c) => `&#${c.charCodeAt(0)};`);
+  return { start: from, end, text: quote + text + quote };
+};
 
 /** Null means: serve the stored bytes. */
 export async function pageOf(
@@ -344,49 +286,61 @@ export async function pageOf(
   /** Give scripts the helper: they are on and the bundle holds files a page can load. */
   helper: boolean,
 ): Promise<Piece[] | null> {
-  const context = makeContext(source);
+  const context = makeContext(source, true);
   const html = bytes.toString("latin1");
   const edits: Edit[] = [];
   const own = (ref: string | undefined) => ref !== undefined && !!context.own(ref, path);
-  let top = 0;
+  const ownSet = (value: string | undefined) => {
+    if (value && value.length <= 1024 ** 2)
+      for (const ref of candidates(value)) if (own(ref)) return true;
+    return false;
+  };
+  const ask = (at: number) => edits.push({ start: at, end: at, text: " crossorigin" });
+  let top = html.startsWith("\xef\xbb\xbf") ? 3 : 0;
   let leading = true;
   let scripts = false;
-  let picture = false;
-  for (const tag of tags(html)) {
+  let count = 0;
+  // Inside a picture, and inside a video or sound that names its files in <source>.
+  let picture = { open: false, own: false };
+  let player: number | null = null;
+  for (const tag of tags(html, helper)) {
+    if (++count > PAGE_LIMITS.tags) break;
+    if (count % 2000 === 0) await NodeTimersPromises.setImmediate();
     const { name, attributes } = tag;
     if (leading) {
       leading =
-        !html
-          .slice(top, tag.start)
-          .replace(/^\xef\xbb\xbf/, "")
-          .trim() &&
+        !html.slice(top, tag.start).trim() &&
         (tag.kind === "other" || (tag.kind === "start" && (name === "html" || name === "head")));
       if (leading) top = tag.end;
     }
     if (tag.kind !== "start") {
-      if (name === "picture") picture = false;
+      if (name === "picture") picture = { open: false, own: false };
+      if (name === "video" || name === "audio") player = null;
       continue;
     }
-    if (name === "picture") picture = true;
     const attribute = (key: string) => attributes.find((a) => a.name === key);
     scripts ||= name === "script" || attributes.some((a) => a.name.startsWith("on"));
     const src = attribute("src")?.value;
     const hrefName = name === "image" && !attribute("href") ? "xlink:href" : "href";
     const href = attribute(hrefName)?.value;
-    const loads =
-      name === "img"
-        ? picture ||
-          own(src) ||
-          !!attribute("srcset")
-            ?.value.split(/[\s,]+/)
-            .some(own)
-        : name === "video" || name === "audio"
-          ? src === undefined || own(src)
-          : name === "script"
-            ? own(src)
-            : name === "link" && own(href);
-    if (loads && !attribute("crossorigin"))
-      edits.push({ start: tag.after, end: tag.after, text: ' crossorigin="anonymous"' });
+    const asks = !!attribute("crossorigin");
+    let loads = false;
+    if (name === "picture") picture = { open: true, own: helper };
+    else if (name === "source") {
+      if (picture.open) picture.own ||= ownSet(attribute("srcset")?.value);
+      if (player !== null && own(src)) {
+        ask(player);
+        player = null;
+      }
+    } else if (name === "img")
+      loads = picture.own || own(src) || ownSet(attribute("srcset")?.value);
+    else if (name === "video" || name === "audio") {
+      // A script may name the file later.
+      loads = src === undefined ? helper : own(src);
+      player = src === undefined && !helper && !asks ? tag.after : null;
+    } else if (name === "script") loads = own(src);
+    else if (name === "link") loads = own(href);
+    if (loads && !asks) ask(tag.after);
     // A style sheet may change on the way, so its hash would no longer match.
     const integrity = attribute("integrity");
     if (loads && name === "link" && integrity)
@@ -402,27 +356,20 @@ export async function pageOf(
             : "background";
     const image = attribute(picked);
     const data = image && (await context.inline(image.value.trim(), path));
-    if (data) edits.push({ start: image.start, end: image.end, text: `${picked}=${quoted(data)}` });
-    else if (name === "image" && own(href) && !attribute("crossorigin"))
-      edits.push({ start: tag.after, end: tag.after, text: ' crossorigin="anonymous"' });
+    if (data) edits.push(replaced(image, data));
+    else if (name === "image" && !asks && own(href)) ask(tag.after);
     const style = attribute("style");
-    if (style) {
-      const text = await styles(style.value, path, context, []);
-      if (text !== style.value)
-        edits.push({ start: style.start, end: style.end, text: `style=${quoted(text)}` });
+    if (style && style.value.length <= context.left.css) {
+      context.left.css -= style.value.length;
+      const text = await addresses(style.value, path, context, false).catch(() => style.value);
+      if (text !== style.value) edits.push(replaced(style, text));
     }
     if (name === "style" && tag.textEnd !== undefined) {
       const text = bytes.subarray(tag.end, tag.textEnd).toString();
       if (text.length <= context.left.css) {
         context.left.css -= text.length;
         const next = await styles(text, path, context, []);
-        if (next !== text)
-          // Imported text may name the end of the element it now sits in.
-          edits.push({
-            start: tag.end,
-            end: tag.textEnd,
-            text: next.replace(/<\/(?=style)/gi, "<\\/"),
-          });
+        if (next !== text) edits.push({ start: tag.end, end: tag.textEnd, text: next });
       }
     }
   }
@@ -441,9 +388,9 @@ export async function pageOf(
 
 /** Null means: serve the stored bytes. */
 export async function stylesOf(bytes: Buffer, path: string, source: PageSource) {
-  const context = makeContext(source);
+  const context = makeContext(source, false);
   context.left.css -= bytes.length;
-  const text = bytes.toString();
+  const text = bytes.toString().replace(/^\ufeff/, "");
   const next = await styles(text, path, context, []);
   return next === text ? null : context.pieces(next);
 }

@@ -1,6 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- disposable signed files and synthetic fixture.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
@@ -18,13 +20,15 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ConnectDeviceTrust } from "../fleet/ConnectDeviceTrust.ts";
 import * as Clock from "effect/Clock";
-import { HttpRouter } from "effect/http";
+import { Headers, HttpRouter } from "effect/http";
 import * as Media from "../assets/MediaFile.ts";
 import * as ServerConfig from "../config.ts";
-import { layerBrowserApiCors, layerHttpCompression } from "../http.ts";
+import { guardShareAnswers, layerBrowserApiCors, layerHttpCompression } from "../http.ts";
+import { holdEarlyHttpRequests, MAX_EARLY_HTTP_REQUESTS } from "../httpEarlyRequests.ts";
 import { BundleStore, shareBundleRootHash } from "./BundleStore.ts";
 import { canonicalJson, signedBytes } from "./BundleSigning.ts";
-import { makeLayer, mintView } from "./BundleViewHttp.ts";
+import { adapts, makeLayer, mintView } from "./BundleViewHttp.ts";
+import { PAGE_LIMITS } from "./pageFiles.ts";
 import { zipLayout } from "./zipLayout.ts";
 import { canonicalBlobStore, zipRange, readBlobs } from "./ZipWriter.ts";
 const commonHeaders = {
@@ -462,6 +466,89 @@ it.live(
           await response.body?.cancel();
         }
       }
+    // The addresses without a capability, asked the way a page on another site asks first.
+    for (const path of ["", "/", "/x", "?x", "//"])
+      for (const method of ["OPTIONS", "GET", "HEAD", "PUT"]) {
+        const response = await request(
+          "/api/share-bundles/view" + path,
+          { origin: "https://other.example", "access-control-request-method": "GET" },
+          method,
+        );
+        expect(response.headers.get("cross-origin-resource-policy"), method + path).toBe(
+          "same-origin",
+        );
+        expect(response.headers.get("access-control-allow-origin"), method + path).toBeNull();
+      }
+  }),
+);
+it("changes only a page or sheet that a browser loads next to other files", () => {
+  const kind = (dest: string, type: string, count = 2, size = 1, range?: string) => {
+    const entry = {
+      path: "a",
+      type: "file" as const,
+      size,
+      sha256: "",
+      crc32: "",
+      role: "original" as const,
+    };
+    const headers = Headers.fromInput({ "sec-fetch-dest": dest, ...(range && { range }) });
+    return adapts(
+      { headers },
+      { entries: Array.from({ length: count }, () => entry) },
+      entry,
+      type,
+    );
+  };
+  expect(kind("iframe", "text/html; charset=utf-8")).toBe("page");
+  expect(kind("style", "text/css; charset=utf-8")).toBe("sheet");
+  expect(kind("iframe", "video/mp4", 1)).toBe("player");
+  for (const stored of [
+    kind("iframe", "text/html; charset=utf-8", 1),
+    kind("empty", "text/html; charset=utf-8"),
+    kind("empty", "text/css; charset=utf-8"),
+    kind("iframe", "text/html; charset=utf-8", 2, PAGE_LIMITS.html + 1),
+    kind("style", "text/css; charset=utf-8", 2, PAGE_LIMITS.css + 1),
+    kind("iframe", "video/mp4", 2, 1, "bytes=0-"),
+    kind("video", "video/mp4"),
+  ])
+    expect(stored).toBeNull();
+});
+it.live("labels the answers given outside the routes", () =>
+  Effect.promise(async () => {
+    const node = NodeHttp.createServer();
+    let seen = 0;
+    const full = Promise.withResolvers<void>();
+    node.on("request", () => ++seen === MAX_EARLY_HTTP_REQUESTS && full.resolve());
+    const server = holdEarlyHttpRequests(guardShareAnswers(node));
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const { port } = server.address() as NodeNet.AddressInfo;
+    const sockets: NodeNet.Socket[] = [];
+    try {
+      const ask = (path: string) =>
+        new Promise<string>((done, fail) => {
+          const socket = NodeNet.connect(port, "127.0.0.1", () =>
+            socket.write(`GET ${path} HTTP/1.1\r\nHost: a\r\n\r\n`),
+          );
+          sockets.push(socket.on("error", fail));
+          socket.once("data", (data) => done(data.toString().toLowerCase()));
+        });
+      const held = Array.from({ length: MAX_EARLY_HTTP_REQUESTS }, () => ask("/s/token/"));
+      await full.promise;
+      const refused = await ask("/s/token/f/a.png");
+      expect(refused).toContain("503 service unavailable");
+      expect(refused).toContain("cross-origin-resource-policy: same-origin");
+      expect(await ask("/api/other")).not.toContain("cross-origin-resource-policy");
+      // A route that dies: Node's own headers and the policy, nothing else.
+      server.on("request", (_, response) => response.writeHead(500).end());
+      for (const answer of await Promise.all(
+        held.slice(0, 1).concat(ask("/api/share-bundles/view/x")),
+      ))
+        expect(answer).toContain("cross-origin-resource-policy: same-origin");
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      server.closeAllConnections();
+      server.close();
+    }
   }),
 );
 it.live(

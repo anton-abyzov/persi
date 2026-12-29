@@ -235,6 +235,8 @@ export const makeRoutes = (compare?: Parameters<typeof makeLinkLimits>[1]) =>
             resource,
             possibleResume && !stale ? (resume) => resume || limits.requests(id, now) : undefined,
             { layouts: sharing.zipLayouts, current: () => !ticket.stopped },
+            // The budget only. The transfer below takes the slot once the length is known.
+            links.gate.available(ticket, events, visitor, deadline, true),
           );
           if (!(yield* live) || ticket.stopped || (yield* Clock.currentTimeMillis) >= deadline)
             return unavailable();

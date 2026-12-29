@@ -1,4 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the type of the server whose answers are labelled.
+import type * as NodeHttp from "node:http";
 import * as FindMyWay from "effect/http/FindMyWay";
+import type { HttpMethod } from "effect/http/HttpMethod";
 import * as Mime from "effect/http/Mime";
 import {
   AuthOrchestrationOperateScope,
@@ -346,8 +349,14 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
  */
 const routeMatcher = (paths: ReadonlyArray<`/${string}`>) => {
   const router = FindMyWay.make<true>();
-  for (const path of paths) router.all(path, true);
-  return (request: HttpServerRequest.HttpServerRequest): boolean => {
+  // Like HttpRouter, a wildcard covers its bare prefix too.
+  const all = new Set(
+    paths.flatMap((path) =>
+      path.endsWith("/*") ? [path, path.slice(0, -2) as `/${string}`] : [path],
+    ),
+  );
+  for (const path of all) router.all(path, true);
+  return (request: Pick<HttpServerRequest.HttpServerRequest, "method" | "url">): boolean => {
     try {
       return (
         router.find(request.method, request.url) !== undefined ||
@@ -372,12 +381,21 @@ const isMcpRequest = routeMatcher([
   `${LIVE_AGENT_ROUTE_PREFIX}/*`,
   `${JARVIS2_ROUTE_PREFIX}/*`,
 ]);
-const isContainedView = routeMatcher([
-  "/s",
-  "/s/*",
-  "/api/snapshots/*",
-  "/api/share-bundles/view/*",
-]);
+const SHARE_ROUTES = ["/s/*", "/api/share-bundles/view/*"] as const;
+const isContainedView = routeMatcher([...SHARE_ROUTES, "/api/snapshots/*"]);
+const isShareRequest = routeMatcher(SHARE_ROUTES);
+
+/**
+ * Puts the resource policy on every answer to a shared-bundle address, the ones given
+ * outside the routes too: while they are still being built, or after one of them fails.
+ */
+export function guardShareAnswers<T extends NodeHttp.Server>(server: T): T {
+  server.on("request", ({ method = "GET", url = "/" }, response) => {
+    if (isShareRequest({ method: method as HttpMethod, url }))
+      response.setHeader("cross-origin-resource-policy", "same-origin");
+  });
+  return server;
+}
 
 export const layerHttpCompression = HttpRouter.middleware(HttpMiddleware.compression(), {
   global: true,
@@ -536,10 +554,8 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
 // Signed URLs (webhooks, assets, attachment uploads) carry bearer tokens in
 // the path itself, where query redaction cannot reach them.
 const SIGNED_URL_ROUTES = [
-  "/s",
-  "/s/*",
+  ...SHARE_ROUTES,
   "/api/snapshots/*",
-  "/api/share-bundles/view/*",
   `${WEBHOOK_ROUTE_PREFIX}/*`,
   `${ASSET_ROUTE_PREFIX}/*`,
   `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/*`,

@@ -252,7 +252,7 @@ async function state(scripts) {
     importedImage: await painted("imported"),
     insideImage: await painted("inside"),
     attributeImage: await painted("attribute"),
-    font: [...document.fonts].every((f) => f.status === "loaded"),
+    font: document.fonts.size > 0 && [...document.fonts].every((f) => f.status === "loaded"),
     mp4: plays("mp4"),
     webm: plays("webm"),
     mp3: plays("mp3"),

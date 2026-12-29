@@ -497,6 +497,12 @@ it.effect("accounts only successful empty file GETs and enforces the daily budge
     expect((yield* request(file, frame, "HEAD")).status).toBe(200);
     expect(yield* counts).toEqual([{ files: 1, bytes: budget }]);
     expect(transfers).toHaveBeenCalledTimes(2);
+    // A page is refused before it is read and parsed. Its length is unknown to a HEAD.
+    const page = link.url! + "f/index.html";
+    expect((yield* request(page, frame)).status).toBe(429);
+    expect(transfers).toHaveBeenCalledTimes(2);
+    const head = yield* request(page, frame, "HEAD");
+    expect([head.status, head.headers.get("content-length")]).toEqual([200, null]);
   }),
 );
 

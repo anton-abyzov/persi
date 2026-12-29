@@ -291,36 +291,40 @@ function* linkWrapperChunks(html: Iterable<string>) {
 }
 
 // Two pages at a time are read and parsed. Only the finished pieces outlive that.
-const parsing = Semaphore.makeUnsafe(2);
+// Visitors of a link never hold up the app's own viewer.
+const parsing = { app: Semaphore.makeUnsafe(2), link: Semaphore.makeUnsafe(2) };
 /**
- * The form in which a page or a style sheet can load the bundle's files, or null to
- * serve the stored bytes. Only a frame and a style sheet request get it. A script's
- * fetch reads the file as stored.
+ * What to make of a file so that it can load the bundle's files, or null to serve the
+ * stored bytes. Only a frame and a style sheet request get it. A script's fetch reads
+ * the file as stored, and a page alone in its bundle has nothing to load.
  */
-const pagePieces = (
-  request: HttpServerRequest.HttpServerRequest,
+export function adapts(
+  request: Pick<HttpServerRequest.HttpServerRequest, "headers">,
+  manifest: Pick<ShareBundleManifest, "entries">,
+  entry: ShareBundleManifest["entries"][number],
+  contentType: string,
+) {
+  const dest = request.headers["sec-fetch-dest"];
+  if (dest === "iframe" && /^(?:audio|video)\//.test(contentType))
+    return request.headers.range === undefined ? "player" : null;
+  if (manifest.entries.length < 2) return null;
+  if (dest === "iframe" && contentType.startsWith("text/html"))
+    return entry.size <= PAGE_LIMITS.html ? "page" : null;
+  if (dest === "style" && contentType.startsWith("text/css"))
+    return entry.size <= PAGE_LIMITS.css ? "sheet" : null;
+  return null;
+}
+const adapted = (
+  kind: "page" | "sheet",
   { root, blobPath }: Awaited<ReturnType<typeof canonicalBlobStore>>,
   manifest: ShareBundleManifest,
   view: Viewing,
   entry: ShareBundleManifest["entries"][number],
   file: OpenMediaFile,
 ) => {
-  const dest = request.headers["sec-fetch-dest"];
-  const { contentType } = bundleType(entry.path, scriptsOn(view), view.permission);
-  const prefix = view.files + "/f/";
-  if (dest === "iframe" && /^(?:audio|video)\//.test(contentType))
-    return Effect.succeed(
-      request.headers.range === undefined
-        ? playerOf(prefix + encodePath(entry.path), contentType)
-        : null,
-    );
-  const page = dest === "iframe" && contentType.startsWith("text/html");
-  if (!page && !(dest === "style" && contentType.startsWith("text/css")))
-    return Effect.succeed(null);
-  if (entry.size > (page ? PAGE_LIMITS.html : PAGE_LIMITS.css)) return Effect.succeed(null);
   const entries = new Map(manifest.entries.map((e) => [e.path, e]));
   const source: PageSource = {
-    prefix,
+    prefix: view.files + "/f/",
     // The rules of a direct request: the manifest, the type, the permission and scripts off.
     find: (path) => {
       const found = entries.get(path);
@@ -347,12 +351,15 @@ const pagePieces = (
     );
   return Effect.tryPromise(async () => {
     const bytes = await file.handle.readFile();
-    return page ? pageOf(bytes, entry.path, source, helper) : stylesOf(bytes, entry.path, source);
-  }).pipe(parsing.withPermits(1));
+    if (bytes.length !== entry.size) throw new Error("Bundle unavailable.");
+    return kind === "page"
+      ? pageOf(bytes, entry.path, source, helper)
+      : stylesOf(bytes, entry.path, source);
+  }).pipe(parsing[view.appAncestors === undefined ? "link" : "app"].withPermits(1));
 };
 
 /** Shared after the caller has checked its own capability and local provenance. */
-export const serveBundle = (
+export const serveBundle = <E = never>(
   request: HttpServerRequest.HttpServerRequest,
   { root, blobPath }: Awaited<ReturnType<typeof canonicalBlobStore>>,
   manifest: ShareBundleManifest,
@@ -360,6 +367,8 @@ export const serveBundle = (
   parsed: NonNullable<ReturnType<typeof parseResource>>,
   allowZip?: (resume: boolean) => boolean,
   cache?: { layouts: VerifiedLayouts; current: () => boolean },
+  /** Asked before a page is read and parsed. */
+  admit?: Effect.Effect<boolean, E>,
 ) =>
   Effect.gen(function* () {
     const folder = NodePath.join(root, "bundles", manifest.id);
@@ -427,35 +436,39 @@ export const serveBundle = (
         status: 302,
         headers: refusalHeaders,
       });
-    const type = bundleType(entry.path, view.runScripts, view.permission);
+    const type = bundleType(entry.path, scriptsOn(view), view.permission);
     if (destination === 403 || !type.allowed) return unavailable(403);
     const blob = blobPath(entry.sha256);
     if (!blob) return unavailable();
     const file = yield* openMediaFile(blob);
     if (!file || file.info.size !== BigInt(entry.size)) return unavailable();
-    const pieces = yield* pagePieces(request, { root, blobPath }, manifest, view, entry, file);
-    if (pieces) {
-      const player = /^(?:audio|video)\//.test(type.contentType);
-      const options = {
-        status: 200,
-        headers: {
-          ...entryHeaders(
-            view,
-            player ? bundleType("player.html", true, "view") : type,
-            entry.path,
-          ),
-          etag: '"' + manifest.rootHash + '"',
-          "content-length": String(lengthOf(pieces)),
-        },
-      };
-      if (request.method === "HEAD") return HttpServerResponse.empty(options);
-      return HttpServerResponse.stream(
-        Stream.fromAsyncIterable(
-          sendPieces(pieces, readBlobs(blobPath)),
-          () => new Error("Bundle unavailable."),
+    const kind = adapts(request, manifest, entry, type.contentType);
+    if (kind) {
+      const headers: Record<string, string> = {
+        ...entryHeaders(
+          view,
+          kind === "player" ? bundleType("player.html", true, "view") : type,
+          entry.path,
         ),
-        options,
-      );
+        etag: '"' + manifest.rootHash + '"',
+      };
+      // The length is known only once the page is parsed, which a HEAD is not worth.
+      if (request.method === "HEAD") return HttpServerResponse.empty({ status: 200, headers });
+      if (kind !== "player" && admit && !(yield* admit)) return unavailable(429);
+      const pieces =
+        kind === "player"
+          ? playerOf(view.files + "/f/" + encodePath(entry.path), type.contentType)
+          : yield* adapted(kind, { root, blobPath }, manifest, view, entry, file);
+      if (pieces) {
+        headers["content-length"] = String(lengthOf(pieces));
+        return HttpServerResponse.stream(
+          Stream.fromAsyncIterable(
+            sendPieces(pieces, readBlobs(blobPath)),
+            () => new Error("Bundle unavailable."),
+          ),
+          { status: 200, headers },
+        );
+      }
     }
     return rangeResponse(request, entryHeaders(view, type, entry.path), manifest.rootHash, {
       file,

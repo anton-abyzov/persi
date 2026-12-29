@@ -497,11 +497,13 @@ const layerHttpServer = Layer.unwrap(
     // body may take as long. Headers keep their own, shorter limit.
     const createServer = () =>
       holdEarlyHttpRequests(
-        guardHttpResponseWriteErrors(
-          NodeHttp.createServer({
-            requestTimeout: ATTACHMENT_UPLOAD_URL_TTL_MS,
-            headersTimeout: 60_000,
-          }),
+        ServerHttp.guardShareAnswers(
+          guardHttpResponseWriteErrors(
+            NodeHttp.createServer({
+              requestTimeout: ATTACHMENT_UPLOAD_URL_TTL_MS,
+              headersTimeout: 60_000,
+            }),
+          ),
         ),
       );
     return NodeHttpServer.layer(createServer, {
