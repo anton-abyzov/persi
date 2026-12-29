@@ -529,6 +529,9 @@ public struct AccessRequestRow: Hashable, Sendable {
   /// Waiting for an answer in this chat; an inherited request waits in the original thread.
   public var awaitsAnswerHere: Bool { isPending && !isInherited }
 
+  /// False for a sign-in card: its Allow needs the live view, which this app does not have.
+  public var canAllowHere: Bool { !AccessRequestCopy.isSignIn(copyNames) }
+
   var copyNames: [AccessRequestCopy.SubjectName] { subjects.map { .init(kind: $0.kind, label: $0.label) } }
 
   /// "Claude wants to use Notes"; "The agent wants …" without a name.

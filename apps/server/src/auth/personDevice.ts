@@ -162,6 +162,26 @@ export const approvedNameFrom =
       Effect.orElseSucceed(() => null),
     );
 
+/**
+ * Whether a person is at this session now: this machine's own app
+ * (`ownAppHere`), or a device on the approved list that proved its own key.
+ * Everything a shell can make for itself is not: the command line, a startup
+ * link, a window paired with a one-time code, a worker grant, an MCP client,
+ * a bot, another machine's key. The approved list is read on every use, so a
+ * removed device stops at its next call.
+ */
+export const isPersonHere = (
+  session: PersonDeviceSession,
+  ownAppHere: boolean,
+  approvedName: Parameters<typeof personDeviceOf>[1],
+): Effect.Effect<boolean> => {
+  const scopes = session.scopes;
+  const voice =
+    "has" in scopes ? scopes.has(AuthVoiceConverseScope) : scopes.includes(AuthVoiceConverseScope);
+  if (ownAppHere && !voice) return Effect.succeed(true);
+  return personDeviceOf(session, approvedName).pipe(Effect.map((outcome) => "device" in outcome));
+};
+
 export interface OwnAppSession {
   readonly subject: string;
   readonly scopes: ReadonlyArray<string> | ReadonlySet<string>;

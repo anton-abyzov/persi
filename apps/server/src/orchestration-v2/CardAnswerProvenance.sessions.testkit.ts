@@ -23,6 +23,7 @@ import {
   type CardAnswerProvenance,
   EnvironmentHttpApi,
   EnvironmentId,
+  RpcScopeAuthorization,
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -35,6 +36,8 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { arrivedFromThisMachine } from "../auth/deviceApprover.ts";
+import { approvedNameFrom, isOwnAppSession, isPersonHere } from "../auth/personDevice.ts";
+import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import { makeTestDpopKey, type TestDpopKey } from "../auth/dpopProof.testkit.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as AuthHttp from "../auth/http.ts";
@@ -92,6 +95,10 @@ export interface DerivedSessions {
    * request (`cardAnswerPresence`), or why it could not say.
    */
   readonly sessionState: Readonly<Record<SessionName, string>>;
+  /** What each sign-in view call (1488) answers the session: "ran", or why it was refused. */
+  readonly signInView: Readonly<Record<SessionName | "own-app-forwarded", ReadonlyArray<string>>>;
+  /** The same for the approved Connect device, once the owner removed it from the list. */
+  readonly signInViewRemoved: ReadonlyArray<string>;
   /** B's own app session, over a forwarded (proxied) request instead of straight from B. */
   readonly ownAppForwarded: CardAnswerProvenance;
   /** A worker grant: what `/ws` answered its upgrade, and how the resolver names its session. */
@@ -223,6 +230,38 @@ const deriveSessions = Effect.gen(function* () {
   const answeredBy = {} as Record<SessionName, CardAnswerProvenance>;
   const facts = {} as Record<SessionName, SessionFacts>;
   const sessionState = {} as Record<SessionName, string>;
+  const signInView = {} as Record<SessionName | "own-app-forwarded", ReadonlyArray<string>>;
+  /** Makes the four calls the way `/ws` authorizes them for this session. */
+  const callSignInView = (session: EnvironmentAuth.AuthenticatedSession, arrived: boolean) => {
+    const ownAppHere = isOwnAppSession(session) && arrived;
+    return Effect.forEach(RpcAuthorization.SIGN_IN_VIEW_RPC_METHODS, (method) =>
+      RpcScopeAuthorization.pipe(
+        Effect.flatMap((authorize) =>
+          authorize(
+            Effect.succeed("ran") as never,
+            { rpc: { _tag: method }, payload: {} } as never,
+          ),
+        ),
+        Effect.match({
+          onFailure: (error) => (error as { readonly message: string }).message,
+          onSuccess: String,
+        }),
+      ),
+    ).pipe(
+      Effect.provide(
+        RpcAuthorization.layer(
+          // Scopes are not what stops anyone here: every session gets the owner's.
+          AuthAdministrativeScopes,
+          session.principal,
+          session.deviceKey,
+          trust,
+          ownAppHere,
+          undefined,
+          isPersonHere(session, ownAppHere, approvedNameFrom(trust)),
+        ),
+      ),
+    );
+  };
   /** Authenticates the upgrade as `/ws` does and classifies it as the intake does. */
   const derive = (
     name: SessionName | undefined,
@@ -234,6 +273,7 @@ const deriveSessions = Effect.gen(function* () {
       const session = yield* auth.authenticateWebSocketUpgrade(request);
       const arrived = arrivedFromThisMachine(request);
       const provenance = yield* resolve(session, arrived);
+      signInView[name ?? "own-app-forwarded"] = yield* callSignInView(session, arrived);
       if (name !== undefined) {
         const state = yield* auth.getSessionState(stateRequest()).pipe(
           Effect.map((reported) =>
@@ -333,6 +373,10 @@ const deriveSessions = Effect.gen(function* () {
   yield* derive("connect-device", connectUpgrade(laptop, connect.access_token), () =>
     connectUpgrade(laptop, connect.access_token),
   );
+  // A socket it opened before the owner removes it, below.
+  const openLaptop = yield* auth.authenticateWebSocketUpgrade(
+    connectUpgrade(laptop, connect.access_token),
+  );
 
   // A phone-link code, as `phoneMint` mints one for a session of B's own.
   const phoneLink = yield* auth.createPairingLink({
@@ -419,7 +463,12 @@ const deriveSessions = Effect.gen(function* () {
     false,
   );
 
+  yield* trust.remove(`jkt:${laptop.thumbprint}`);
+  const signInViewRemoved = yield* callSignInView(openLaptop, false);
+
   return {
+    signInView,
+    signInViewRemoved,
     machineB: yield* environment.getEnvironmentId,
     answeredBy,
     facts,

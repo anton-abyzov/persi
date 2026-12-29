@@ -492,8 +492,10 @@ export const TEAM_USAGE_OWNER_RPC_METHODS: ReadonlyArray<string> = [
 
 /**
  * The sign-in view (1488): a person types a password into a Chrome tab here
- * from another device. Another machine's key that reached this socket never
- * opens, watches or types into it; the owner's own windows over Connect do.
+ * from another device. Only a person's session (`isPersonHere`: this machine's
+ * own app, or an approved device) opens, watches or types into it. An agent, a
+ * worker grant, another machine's key, the command line and a window paired
+ * with a one-time code are refused, whatever scopes they hold.
  */
 export const SIGN_IN_VIEW_RPC_METHODS: ReadonlyArray<string> = [
   WS_METHODS.browserSignInStart,
@@ -617,7 +619,7 @@ const ownerOnlyRpcMessage = (method: string) => {
               : ARTIFACT_SNAPSHOT_PERSON_RPC_METHODS.includes(method)
                 ? "Only a person using this machine can open, make, delete or copy a snapshot."
                 : SIGN_IN_VIEW_RPC_METHODS.includes(method)
-                  ? "Only this machine's owner can open or drive a sign-in view here."
+                  ? SIGN_IN_VIEW_REFUSAL
                   : TEAM_USAGE_OWNER_RPC_METHODS.includes(method)
                     ? "Only a person on this machine can change what it shares with a team."
                     : PERSONAL_DATA_RPC_METHODS.includes(method)
@@ -634,6 +636,9 @@ export const CanRetryCopilot = Context.Reference<boolean>(
 
 export const refusesOwnerOnlyRpc = (method: string, principal: AuthPrincipal | undefined) =>
   principal?.kind === "coordinator" && OWNER_ONLY_RPC_METHODS.has(method);
+
+export const SIGN_IN_VIEW_REFUSAL =
+  "Only a person can open or drive a sign-in view, from this machine's own app or a device approved on it.";
 
 const DOCUMENT_SESSION_METHODS: ReadonlySet<string> = new Set(
   Object.values(DOCUMENT_SESSION_RPC_METHODS),
@@ -772,6 +777,8 @@ export const layer = (
    */
   ownAppHere?: boolean,
   transferSession?: { readonly sessionId: string; readonly kind: "owner" | "worker" } | undefined,
+  /** `isPersonHere` for this connection's session (1488), asked on every sign-in view call. Absent means no. */
+  personHere?: Effect.Effect<boolean> | undefined,
 ) =>
   Layer.succeed(RpcScopeAuthorization)((call, { rpc, payload }) => {
     const scoped =
@@ -827,6 +834,18 @@ export const layer = (
     const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
     const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
     if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
+    if (SIGN_IN_VIEW_RPC_METHODS.includes(rpc._tag)) {
+      return Effect.flatMap(personHere ?? Effect.succeed(false), (person) =>
+        person
+          ? effect
+          : Effect.fail(
+              new EnvironmentAuthorizationError({
+                message: SIGN_IN_VIEW_REFUSAL,
+                requiredScope: AuthAccessWriteScope,
+              }),
+            ),
+      );
+    }
     return rpc._tag === WS_METHODS.mcpSignInStatus
       ? effect.pipe(Effect.provideService(CanRetryCopilot, canRetry))
       : effect;
