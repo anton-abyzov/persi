@@ -34,7 +34,8 @@ const knownReleaseSuffix =
 const explicitVersionSuffix =
   /^(?:\s+[@:(]?|\s*[@:]|(?=[<>=~^]))\s*(?:(?:minimum|exact|at least|at most)\s+)?(?:version\s*v?\d+(?:\.(?:\d+|x))*|(?:[<>=~^]+\s*v?|v)\d+(?:\.(?:\d+|x))*)\b/iu;
 const cliFileOrIpArg =
-  /^\s*(?:0\d\b|\d+(?:[-.]+[a-z0-9_]+)*\.(?:sh|bash|zsh|py|mjs|cjs|js|ts|rb|pl|txt|json|ya?ml|md|csv|log)\b|\d+(?:-+[a-z0-9_]+)*(?:\/[a-z0-9_.-]+)+\.(?:sh|bash|zsh|py|mjs|cjs|js|ts|rb|pl|txt|json|ya?ml|md|csv|log)\b|\d+(?:-+[a-z0-9_]+)*\/[a-z_][a-z0-9_.-]*\/[a-z0-9_.-]+|\d{4}-\d{2}-\d{2}\b|\d+\.\d+\.\d+\.\d+\b)/iu;
+  /^\s*(?:0\d\b|\d+(?:[-.]+[a-z0-9_]+)*\.(?:sh|bash|zsh|py|mjs|cjs|js|ts|rb|pl|txt|json|ya?ml|md|csv|log)\b|\d{4}-\d{2}-\d{2}\b|\d+\.\d+\.\d+\.\d+\b)/iu;
+const cliNumericPathArg = /^\s*\d+(?:-+[a-z0-9_]+)*(?:\/\d+)*\/[a-z_]/iu;
 const namedRelease = /\b(?:macOS|Mac OS X)\s+(?:Sonoma|Sequoia|Ventura|Tahoe|Monterey|Big Sur)\b/iu;
 const releaseFirst =
   /\b(?:(?:latest|newest|current|specific|exact|minimum)\s+(?:version of )?|version\s+v?\d[\w.+-]*\s+of\s+)(?:ffmpeg|blender|skydive|xcode|macos|windows|linux|ios simulator)\b/iu;
@@ -551,8 +552,10 @@ const personContext =
 const tailNewClause =
   /^(?:'s\b|\s+(?:will|would|can|could|should|must|may|might|shall|is|are|was|were|has|have|had|does|did|said|asked|noted|wrote|replied|reported|told|needs?|requires?|checks?|reviews?|confirms?|approves?|runs?|opens?|uses?)\b)/iu;
 
-function hasCliVersion(name: string, rest: string): boolean {
+function hasCliVersion(action: string, token: string, name: string, rest: string): boolean {
   if (cliFileOrIpArg.test(rest)) return false;
+  if (/^(?:run|execute)$/iu.test(action) && token === name && cliNumericPathArg.test(rest))
+    return false;
   if (versionedCli.has(name) && releaseSuffix.test(rest)) return true;
   if (standardCli.has(name) && explicitVersionSuffix.test(rest)) return true;
   return false;
@@ -780,7 +783,7 @@ export function resolveNeeds(
                 installedPrefix ||
                 explicitApp ||
                 (namedProduct(token) && !ordinary.has(name) && !isStandardCli))) ||
-              hasCliVersion(name, rest))
+              hasCliVersion(action, token, name, rest))
           ) {
             checkVersion = true;
             if (named || installedPrefix || explicitApp || namedProduct(token)) record(token);
@@ -840,7 +843,7 @@ export function resolveNeeds(
             continue;
           }
           if (tailNewClause.test(afterNext)) break;
-          if (!nextExplicitApp && hasCliVersion(key, afterNext)) {
+          if (!nextExplicitApp && hasCliVersion(action, next, key, afterNext)) {
             uncertain ??= versionReason;
             if (namedProduct(next)) record(next);
             tail = afterNext;
