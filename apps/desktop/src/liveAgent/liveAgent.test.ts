@@ -13002,6 +13002,18 @@ describe("opening by name and the progress rule (t80)", () => {
     ["System Settings", "com.apple.systempreferences", ["open system prefs"], true],
     ["Terminal", "com.apple.Terminal", ["would you mind opening Terminal"], true],
     ["Terminal", "com.apple.Terminal", ["open Terminal, yeah right"], false],
+    ["Terminal", "com.apple.Terminal", ["take me to terminal one"], false],
+    ["Terminal", "com.apple.Terminal", ["go to terminal to catch my flight"], false],
+    ["Terminal", "com.apple.Terminal", ["search for, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["the error is, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["I'm going to read the next line, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["Open the Terminal to-do list"], false],
+    ["System Settings", "com.apple.systempreferences", ["Open the settings tab"], false],
+    ["Persi", "com.specweave.studio", ["Open Safari, Persi"], false],
+    ["Terminal", "com.apple.Terminal", ["Jarvis, I said open Terminal"], true],
+    ["Terminal", "com.apple.Terminal", ["Open Terminal and then open Notes"], true],
+    ["System Settings", "com.apple.systempreferences", ["Open Notes and Settings"], true],
+    ["System Settings", "com.apple.systempreferences", ["Show me Wi-Fi settings."], true],
     // Carrying on an earlier open.
     ["Terminal", "com.apple.Terminal", ["try again...", "open Terminal"], true],
     [
