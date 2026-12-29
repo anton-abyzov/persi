@@ -345,7 +345,7 @@ export function useWorkerHistory(
         batch,
       };
     }
-    return history.onLoadEarlier();
+    history.onLoadEarlier();
   }, [scope, generation, concise, cursor, ids, history]);
   return useMemo(
     () => (history && concise && cursor ? { ...history, onLoadEarlier, managed: true } : history),

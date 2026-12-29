@@ -1162,9 +1162,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     [concise, rawRows],
   );
   const stableRows = useStableRows(presented, listIdentityKey);
+  // Recovering a saved position pages by itself, at most twice. The Results only
+  // batch would keep loading past that, so it waits until the position is settled.
+  const recoveringPosition =
+    restoringThreadPosition && rememberedPosition?.atEnd === false && stableRows.length > 0;
   const historyControls = useWorkerHistory(
     listIdentityKey,
-    concise && !threadDetailLoading && !citationRequest,
+    concise && !threadDetailLoading && !citationRequest && !recoveringPosition,
     stableRows,
     pageControls,
   );
