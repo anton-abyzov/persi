@@ -9,7 +9,11 @@
  * system to authenticate a person, and no call starts a session or returns a
  * picture: sessions start only from an approved device through the server.
  */
-import { getAwayReadiness } from "../../screenShare/screenShareAwayProbes.ts";
+import {
+  awayAppUpdate,
+  awayLinuxServiceUpdate,
+  getAwayReadiness,
+} from "../../screenShare/screenShareAwayProbes.ts";
 import * as DesktopUpdates from "../../updates/DesktopUpdates.ts";
 import { postKeptNotification } from "../../updates/updateNotices.ts";
 import { controllerForAttachedService } from "./serviceUpdates.ts";
@@ -79,7 +83,9 @@ import { appendReceipt, isKeptReceipt } from "../../screenShare/screenShareRecei
 import { screenShareUpdateQuitGuard } from "../../screenShare/screenShareUpdateQuit.ts";
 import { ScreenShareWindows } from "../../screenShare/ScreenShareWindows.ts";
 import { ScreenViewerWindows } from "../../screenShare/ScreenViewerWindows.ts";
+import { screenShareHostAccess } from "../../screenShare/screenShareTakeBack.logic.ts";
 import { screenViewing } from "../../screenShare/screenViewing.logic.ts";
+import { ViewerPersonCheck } from "../../screenShare/viewerPersonCheck.ts";
 import { viewerMenuShortcuts } from "../../screenShare/screenViewerKeys.logic.ts";
 import { liveControlGate } from "../../window/liveControlGate.ts";
 import {
@@ -142,6 +148,13 @@ const dialogReason = (reason: string) =>
     .trim()
     .slice(0, 160);
 
+/** Touch ID, Apple Watch or the account password, in the system's own dialog. */
+const askPerson = (reason: string): Promise<boolean> =>
+  Electron.systemPreferences.promptTouchID(dialogReason(reason)).then(
+    () => true,
+    () => false,
+  );
+
 const openSocket = (url: string): HostSocket => {
   const ws = new WebSocket(url);
   ws.binaryType = "arraybuffer";
@@ -179,6 +192,9 @@ const openSocket = (url: string): HostSocket => {
 const installLinuxSettings = Effect.fn("desktop.ipc.installLinuxScreenShareSettings")(function* (
   ipc: DesktopIpc.DesktopIpc["Service"],
 ) {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const updates = yield* DesktopUpdates.DesktopUpdates;
+  const localService = yield* DesktopLocalService.DesktopLocalService;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const client = yield* Effect.acquireRelease(
     Effect.sync(
@@ -199,7 +215,32 @@ const installLinuxSettings = Effect.fn("desktop.ipc.installLinuxScreenShareSetti
       channel: SCREEN_SHARE_GET_STATE_CHANNEL,
       payload: Schema.Undefined,
       result: ScreenShareLocalState,
-      handler: () => Effect.promise(() => client.getState()),
+      // 2101: with a device that may control, also whether this computer is ready to be left alone.
+      handler: () =>
+        Effect.gen(function* () {
+          const current = yield* Effect.promise(() => client.getState());
+          if (!current.controlGrants?.length) return current;
+          const attached = Option.getOrUndefined(yield* localService.attached);
+          const update = yield* updates.getState;
+          const away = yield* Effect.promise(() =>
+            getAwayReadiness(current, {
+              platform: environment.platform,
+              stateDir: attached
+                ? (attached.stateDir ?? environment.path.join(attached.baseDir, "userdata"))
+                : environment.stateDir,
+              app: update,
+            }),
+          );
+          const app = { ...awayAppUpdate(update), version: environment.appVersion };
+          const service = awayLinuxServiceUpdate(
+            app,
+            environment.appVersion,
+            attached !== undefined && DesktopLocalService.isInstalledService(attached)
+              ? attached.descriptor.serverVersion
+              : undefined,
+          );
+          return { ...current, away: { ...away, app, service } };
+        }),
     }),
   );
   yield* ipc.handle(
@@ -291,21 +332,28 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       screenViewing.release(id);
     });
   };
+  // 2101: every open of another machine's screen asks for the person first. Only a Mac can.
+  const personCheck =
+    environment.platform === "darwin"
+      ? new ViewerPersonCheck({
+          ask: askPerson,
+          holds: (owner, token) => screenViewing.holds(owner, token),
+        })
+      : null;
   yield* ipc.handle(
     DesktopIpc.makeIpcMethod({
       channel: SCREEN_SHARE_BEGIN_VIEW_CHANNEL,
       payload: ScreenShareViewStart,
       result: ScreenShareViewStartResult,
       handler: (input, event) =>
-        Effect.sync(() => {
+        Effect.promise(async () => {
           const contents =
             event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
           if (contents === undefined) return "invalid" as const;
+          const owner = contents.id;
+          const held = screenViewing.holds(owner, input.token);
           // 1884: Ask Persi captures this screen; another machine's picture stays off it.
-          if (
-            (liveControlGate.voiceAgentRunning || screenViewing.closing) &&
-            !screenViewing.holds(contents.id, input.token)
-          )
+          if ((liveControlGate.voiceAgentRunning || screenViewing.closing) && !held)
             return "busy" as const;
           watch(contents);
           // The receipt kept from the start: replaced by what the page notes as the view goes on.
@@ -323,15 +371,28 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
                   keys: 0,
                   keysBlocked: {},
                 };
+          const kept = seed !== undefined && isKeptReceipt(seed) ? seed : undefined;
           const begun = screenViewing.begin(
-            contents.id,
+            owner,
             input.token,
             input.environmentId,
-            seed !== undefined && isKeptReceipt(seed) ? seed : undefined,
+            personCheck === null ? kept : undefined,
           );
-          if (begun.kind !== "elsewhere") return begun.kind;
-          viewerWindows.revealOwner(begun.owner);
-          return "elsewhere" as const;
+          if (begun.kind === "elsewhere") {
+            viewerWindows.revealOwner(begun.owner);
+            return "elsewhere" as const;
+          }
+          if (begun.kind !== "ok" || personCheck === null) return begun.kind;
+          // The view is counted while the dialog is up: no second window opens the same machine.
+          const machine = input.name?.trim() || "another machine";
+          if (await personCheck.passes(owner, input.token, machine, held)) {
+            // Only a view that opened leaves a receipt.
+            if (!held && kept !== undefined) screenViewing.note(owner, input.token, kept);
+            return "ok" as const;
+          }
+          // Nothing was opened, so nothing is kept of it.
+          if (!personCheck.waits(owner, input.token)) screenViewing.end(owner, input.token);
+          return "not_confirmed" as const;
         }),
     }),
   );
@@ -671,12 +732,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     after,
     send: (sid, payload) => host.send(sid, payload),
     close: (sid, reason) => host.close(sid, reason),
-    // Touch ID, Apple Watch or the account password, in the system's own dialog.
-    authenticate: (reason) =>
-      Electron.systemPreferences.promptTouchID(dialogReason(reason)).then(
-        () => true,
-        () => false,
-      ),
+    authenticate: askPerson,
     prompt: { show: (view) => windows.showPrompt(view), hide: () => windows.hidePrompt() },
     banner: {
       show: (view) => windows.showBanner(view),
@@ -823,6 +879,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     onLink: recordLink,
     readiness: () => readiness.current(),
     onSetupRequest: askedToSetUp,
+    access: screenShareHostAccess(store, (thumbprint, by) => sessions.removeGrant(thumbprint, by)),
     onAttached: () => asks.attached(),
   });
 
@@ -878,6 +935,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
           const app = yield* updates.getState;
           const away = yield* Effect.promise(() =>
             getAwayReadiness(current, {
+              platform: environment.platform,
               stateDir: attached
                 ? (attached.stateDir ?? environment.path.join(attached.baseDir, "userdata"))
                 : environment.stateDir,

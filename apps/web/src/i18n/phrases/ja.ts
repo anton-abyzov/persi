@@ -29,6 +29,7 @@ import { guidedAddJa } from "./guidedAdd/ja";
 import { newYearJa } from "./newYear/ja";
 import { starNoticeJa } from "./starNotice/ja";
 import { allowedDevicesJa } from "./allowedDevices/ja";
+import { screenAccessJa } from "./screenAccess/ja";
 import { phoneInstallsJa } from "./phoneInstalls/ja";
 import { featureLoadJa } from "./featureLoad/ja";
 import { connectAdminFiltersJa } from "./connectAdminFilters/ja";
@@ -58,6 +59,7 @@ export const ja: PhraseCatalog = {
   ...newYearJa,
   ...starNoticeJa,
   ...allowedDevicesJa,
+  ...screenAccessJa,
   ...phoneInstallsJa,
   ...featureLoadJa,
   ...connectAdminFiltersJa,

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { AudioLinesIcon, PlayIcon } from "lucide-react";
-import type {
-  DesktopLocalVoice,
-  VoiceSettings as VoiceSettingsValue,
+import {
+  DEFAULT_ELEVENLABS_VOICE_ID,
+  type DesktopLocalVoice,
+  type VoiceSettings as VoiceSettingsValue,
 } from "@specweave-studio/contracts";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
@@ -17,7 +18,7 @@ import { canHostVoiceCall, isLinuxVoiceHost, voiceHostName } from "../../studio/
 
 // Named ElevenLabs defaults. Only applied on explicit save, never to an existing custom voice.
 const presets = [
-  { id: "OZ0L6eISlOejga3XjDFt", label: "Talia · Warm and soft" },
+  { id: DEFAULT_ELEVENLABS_VOICE_ID, label: "Talia · Warm and soft" },
   { id: "gOupLcAkjEnguROwi4oS", label: "Darian · Warm and grounded" },
   { id: "WQP7cQUF5aAS6Axh5yaa", label: "Elara · Clear narration" },
 ] as const;

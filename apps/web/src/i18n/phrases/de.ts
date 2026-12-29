@@ -29,6 +29,7 @@ import { guidedAddDe } from "./guidedAdd/de";
 import { newYearDe } from "./newYear/de";
 import { starNoticeDe } from "./starNotice/de";
 import { allowedDevicesDe } from "./allowedDevices/de";
+import { screenAccessDe } from "./screenAccess/de";
 import { phoneInstallsDe } from "./phoneInstalls/de";
 import { featureLoadDe } from "./featureLoad/de";
 import { connectAdminFiltersDe } from "./connectAdminFilters/de";
@@ -58,6 +59,7 @@ export const de: PhraseCatalog = {
   ...newYearDe,
   ...starNoticeDe,
   ...allowedDevicesDe,
+  ...screenAccessDe,
   ...phoneInstallsDe,
   ...featureLoadDe,
   ...connectAdminFiltersDe,

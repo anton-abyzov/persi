@@ -20,7 +20,8 @@ test("only a complete ElevenLabs choice enables the cloud voice", () => {
     null,
   );
   NodeAssert.throws(
-    () => elevenLabsConfigFromSettings(voice({ provider: "elevenlabs", elevenLabsApiKey: "k" })),
+    () =>
+      elevenLabsConfigFromSettings(voice({ provider: "elevenlabs", elevenLabsVoiceId: "chosen" })),
     /API key and voice ID/,
   );
   NodeAssert.throws(

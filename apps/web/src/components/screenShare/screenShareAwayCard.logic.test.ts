@@ -124,3 +124,58 @@ it("renders a read-only checklist with separate updater states", () => {
   expect(html).toContain("On this Mac: Allow Screen Recording for Persi.");
   expect(html).not.toMatch(/<(button|input|select)\b/);
 });
+
+describe("Ready while away on a Linux computer", () => {
+  const pass = "pass" as const;
+  const linux = {
+    ...state,
+    platform: "linux",
+    loginGrants: [grant],
+    away: {
+      ...state.away,
+      power: pass,
+      sleep: pass,
+      clamshell: pass,
+      restart: pass,
+      app: { status: "current", version: "1.3.50" },
+      service: { status: "current", version: "1.3.50" },
+      linux: { boot: pass, network: pass, loginSleep: pass, disk: pass },
+    },
+  } as const satisfies ScreenShareLocalState;
+  const readLinux = (overrides: Partial<ScreenShareLocalState> = {}) =>
+    awayCard({ ...linux, ...overrides }, grant, now);
+
+  it("passes with nothing left to check, and has no row about macOS", () => {
+    const { rows, missing, tone } = readLinux();
+    expect(rows.filter((row) => row.status !== "pass")).toEqual([]);
+    expect(missing).toBeUndefined();
+    expect(tone).toBe("normal");
+    const html = renderToStaticMarkup(
+      createElement(ScreenShareAwayCard, { state: linux, grant, machine: "Workshop" }),
+    );
+    expect(html).toContain("On Workshop: ");
+    expect(html).not.toMatch(/Mac|FileVault|Screen Recording/);
+  });
+  it("says what a missing display, a new permission and an app that cannot tell leave open", () => {
+    expect(readLinux({ controlBlocked: "no_display" }).missing?.check).toBe("display");
+    // Any permission given after the last unlock asks for a new test.
+    expect(readLinux({ loginGrants: [{ ...grant, grantedAt: stamp(24) }] }).missing?.check).toBe(
+      "linuxTest",
+    );
+    // The login screen matters only after a restart, so its absence is a gap and not a failure.
+    const without = readLinux({ loginGrants: [] });
+    expect(without.missing).toBeUndefined();
+    expect(without.rows).toContainEqual(
+      expect.objectContaining({ check: "canSignIn", status: "warn" }),
+    );
+    const { linux: _rows, restart: _restart, ...older } = linux.away;
+    const statuses = readLinux({ away: older }).rows.filter((row) => row.status === "unknown");
+    expect(statuses.map((row) => row.check)).toEqual([
+      "boot",
+      "network",
+      "loginSleep",
+      "restart",
+      "disk",
+    ]);
+  });
+});

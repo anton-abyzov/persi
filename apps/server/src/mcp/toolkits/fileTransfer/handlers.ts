@@ -11,6 +11,8 @@ import {
 } from "@specweave-studio/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -36,6 +38,8 @@ import {
 } from "../../../fleet/fileTransfer/files.ts";
 import { bulkRemote, control, endpoint } from "./bulkRemote.ts";
 import {
+  abandonBulk,
+  finished,
   jobId,
   needsBulk,
   progress,
@@ -44,7 +48,7 @@ import {
   type Progress,
   type TransferArgs,
 } from "../../../fleet/fileTransfer/bulkJob.ts";
-import type { BulkScope } from "../../../fleet/fileTransfer/bulkFiles.ts";
+import type { BulkRequest, BulkScope } from "../../../fleet/fileTransfer/bulkFiles.ts";
 import { inventory, prepareEntry } from "../../../fleet/fileTransfer/folder.ts";
 import { FileOffers, type OfferCaller } from "../../../fleet/fileTransfer/offers.ts";
 import { newReceivingKey, seal, unseal } from "../../../fleet/fileTransfer/seal.ts";
@@ -106,8 +110,49 @@ interface Job {
   readonly done: Deferred.Deferred<Result, OrchestratorMcpFailure>;
   bytes: number;
   progress?: Progress;
+  /** A folder or large-file job: what runs it, and whether it ended with its answer unread. */
+  fiber?: Fiber.Fiber<unknown, unknown>;
+  ended?: boolean;
+  /** This job gives the copy up; asking again to abandon reads it instead of starting another. */
+  abandoning?: boolean;
 }
 const jobs = new Map<string, Job>();
+
+/** Forgets one job when too many are remembered: a single file's, or an ended copy's. */
+const makeRoom = () => {
+  if (jobs.size < MAX_REMEMBERED_JOBS) return;
+  for (const [id, previous] of jobs)
+    if (!previous.progress || previous.ended) {
+      jobs.delete(id);
+      return;
+    }
+};
+
+/**
+ * Runs a folder or large-file job. It stays remembered until a read has carried its outcome, so a
+ * copy that fails or loses its link between two reads says so instead of starting over.
+ */
+const runRemembered = (
+  transferId: string,
+  job: Job,
+  work: Effect.Effect<Result, OrchestratorMcpFailure>,
+) =>
+  Effect.gen(function* () {
+    makeRoom();
+    jobs.set(transferId, job);
+    job.fiber = yield* work.pipe(
+      Effect.onExit((exit) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            job.ended = true;
+          }),
+          Deferred.done(job.done, exit),
+        ),
+      ),
+      Effect.forkDetach,
+    );
+    return yield* answerWithin(transferId, job);
+  });
 
 /** The grant-holding machine asking here. Everyone else, agents included, is refused. */
 const offerCaller = Effect.gen(function* () {
@@ -435,6 +480,14 @@ const push = Effect.fn("mcp.fileTransfer.push")(function* (
 
 const answerWithin = (transferId: string, job: Job) =>
   Deferred.await(job.done).pipe(
+    // The outcome of a copy is on its way to the caller; its saved record answers from here on.
+    // A read that gives up waiting carries nothing, even when the copy ends that very moment.
+    Effect.onExit((exit) =>
+      Effect.sync(() => {
+        if (!Exit.hasInterrupts(exit) && job.progress && jobs.get(transferId) === job)
+          jobs.delete(transferId);
+      }),
+    ),
     Effect.timeoutOption(`${ANSWER_WITHIN_MS} millis`),
     Effect.map(
       Option.getOrElse((): Result => ({
@@ -530,23 +583,38 @@ export const layer = McpToolAccess.toLayer(FileTransferToolkit, {
         return yield* invalid("Only an agent in a Persi thread can move a file this way.");
       const config = yield* ServerConfig.ServerConfig;
       let resume: TransferArgs | undefined;
+      let abandon = given.abandon === true;
+      if (abandon && !given.transferId?.startsWith("bulk-"))
+        return yield* invalid("Pass abandon with the transferId of a folder or large-file copy.");
       if (given.transferId?.startsWith("bulk-")) {
         const active = jobs.get(given.transferId);
-        if (active?.threadId === thread.id) return yield* answerWithin(given.transferId, active);
+        if (active?.threadId === thread.id && (!abandon || active.abandoning))
+          return yield* answerWithin(given.transferId, active);
         const id = given.transferId;
         const record = yield* io(() => readJob(config.stateDir, id, thread.id));
-        if (record.complete && !record.progress.failed)
+        // The record answers from here on, so no later call may find this outcome a second time.
+        if (active?.ended && (record.complete || record.abandoned === "done")) jobs.delete(id);
+        if (record.complete) return finished(record.args, record.progress, record.target ?? "");
+        if (record.abandoned === "done")
           return {
             ...record.progress,
-            status: "done" as const,
+            status: "abandoned" as const,
             transferId: id,
-            path: record.target ?? "",
-            message: "Transfer finished.",
+            message: "This copy was abandoned. Repeat the original call to start it again.",
           };
+        // Given up earlier, with partial files still to remove: a read finishes that.
+        abandon ||= record.abandoned === "cleaning";
         resume = record.args;
       }
       const input = resume
-        ? { ...given, ...resume, transferId: undefined, approvalId: undefined, folder: false }
+        ? {
+            ...resume,
+            destinationPath: resume.destinationPath,
+            reason: undefined,
+            transferId: undefined,
+            approvalId: undefined,
+            folder: false,
+          }
         : given;
       if (input.transferId !== undefined) {
         const running = jobs.get(input.transferId);
@@ -631,7 +699,8 @@ export const layer = McpToolAccess.toLayer(FileTransferToolkit, {
         yield* refuseNarrowProjectFileTransfer(thread.projectId, false);
         const transferId = jobId(args);
         const existing = jobs.get(transferId);
-        if (existing) return yield* answerWithin(transferId, existing);
+        if (existing && (!abandon || existing.abandoning))
+          return yield* answerWithin(transferId, existing);
         const done = yield* Deferred.make<Result, OrchestratorMcpFailure>();
         const stats = progress();
         const job: Job = { threadId: thread.id, done, bytes: 0, progress: stats };
@@ -642,20 +711,34 @@ export const layer = McpToolAccess.toLayer(FileTransferToolkit, {
           roots,
           canChoose: input.destinationPath !== undefined,
         };
-        jobs.set(transferId, job);
-        yield* runBulk(
-          args,
-          config.stateDir,
-          stats,
-          (request) => io(() => endpoint(scope, request)),
-          peer,
-        ).pipe(
-          Effect.exit,
-          Effect.flatMap((exit) => Deferred.done(done, exit)),
-          Effect.ensuring(Effect.sync(() => jobs.delete(transferId))),
-          Effect.forkDetach,
+        const local = (request: BulkRequest) => io(() => endpoint(scope, request));
+        if (abandon) {
+          job.abandoning = true;
+          const running = existing?.fiber;
+          return yield* runRemembered(
+            transferId,
+            job,
+            Effect.gen(function* () {
+              if (existing)
+                // Whoever still waits for the copy reads this job next.
+                yield* Deferred.succeed(existing.done, {
+                  ...existing.progress,
+                  status: "running",
+                  transferId,
+                  message: "The copy is being abandoned. Call again with transferId alone.",
+                });
+              if (running) yield* Fiber.interrupt(running);
+              return yield* direction === "send"
+                ? abandonBulk(args, config.stateDir, peer, machine.label)
+                : abandonBulk(args, config.stateDir, local, "this machine");
+            }),
+          );
+        }
+        return yield* runRemembered(
+          transferId,
+          job,
+          runBulk(args, config.stateDir, stats, local, peer),
         );
-        return yield* answerWithin(transferId, job);
       }
       if (
         folder &&
@@ -754,13 +837,7 @@ export const layer = McpToolAccess.toLayer(FileTransferToolkit, {
           ),
         );
       }
-      if (jobs.size >= MAX_REMEMBERED_JOBS) {
-        for (const [id, previous] of jobs)
-          if (!previous.progress) {
-            jobs.delete(id);
-            break;
-          }
-      }
+      makeRoom();
       jobs.set(transferId, job);
       yield* moving.pipe(
         Effect.exit,
