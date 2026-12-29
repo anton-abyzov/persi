@@ -14,13 +14,15 @@ import {
   type ChromeSignInNeededResult,
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 
-import { IMPLICIT_ACCESS_TIMEOUT_MS, thisMachineLabel } from "../../../access/accessGate.ts";
+import { thisMachineLabel } from "../../../access/accessGate.ts";
 import * as BrowserExtension from "../../../browserExtension/BrowserExtension.ts";
+import { SIGN_IN_REQUEST_START_MS } from "../../../browserExtension/signInRequests.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import type { McpInvocationScope } from "../../McpInvocationContext.ts";
 
-/** One call waits this long for the person; then the agent calls again with the same id. */
+/** One call waits this long in all, card and sign-in together; then the agent calls again with the same id. */
 export const SIGN_IN_WAIT_MS = 4 * 60_000;
 
 export const SIGN_IN_SUBJECT_DETAIL = "A new Chrome tab, held for you until you press Done.";
@@ -37,7 +39,7 @@ const MESSAGES: Record<BrowserSignInOutcome | "signing_in", string> = {
   expired:
     "Nobody opened the sign-in in time. Tell the user the task still needs it, and ask again when they are back.",
   signing_in:
-    "The user is still signing in. Call chrome_sign_in_needed again with the same clientRequestId to keep waiting; do not use the Chrome profile meanwhile.",
+    "The user has not finished signing in yet. Call chrome_sign_in_needed again with the same clientRequestId to keep waiting; do not use the Chrome profile meanwhile.",
 };
 
 const answer = (status: BrowserSignInOutcome | "signing_in"): ChromeSignInNeededResult => ({
@@ -47,6 +49,39 @@ const answer = (status: BrowserSignInOutcome | "signing_in"): ChromeSignInNeeded
 
 const refused = (reason: string) =>
   new BrowserExtensionToolError({ code: "invalid_request", reason });
+
+type Asked = ReturnType<BrowserExtension.BrowserExtensionShape["signIn"]["ask"]>;
+
+/** Shows the card, waits for its answer and passes it to the request. */
+const showCard = (
+  scope: McpInvocationScope & { readonly thread: { readonly threadId: string } },
+  input: ChromeSignInNeededInput,
+  asked: Asked,
+) =>
+  Effect.gen(function* () {
+    const { signIn } = yield* BrowserExtension.BrowserExtension;
+    const machine = (yield* thisMachineLabel) ?? "this machine";
+    const host = new URL(asked.origin).host;
+    const subject: AccessRequestSubject = {
+      kind: "sign-in",
+      key: `sign-in:${asked.requestId}`,
+      label: host,
+      detail: SIGN_IN_SUBJECT_DETAIL,
+      hostLabel: machine,
+    };
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const card = yield* service
+      .requestAccess(scope, {
+        accessTitle: `Sign-in needed on ${machine}: ${host}`,
+        reason: input.reason,
+        subjects: [subject],
+        timeoutMs: SIGN_IN_REQUEST_START_MS,
+        clientRequestId: `sign-in:${input.clientRequestId}`,
+      })
+      .pipe(Effect.onError(() => Effect.sync(() => signIn.cardFailed(asked.requestId))));
+    if (card.status === "allowed") signIn.allow(asked.requestId);
+    else signIn.decline(asked.requestId, card.status === "denied" ? "declined" : "expired");
+  });
 
 export const signInNeeded = (
   scope: McpInvocationScope & { readonly thread: { readonly threadId: string } },
@@ -71,35 +106,20 @@ export const signInNeeded = (
       catch: (error) => refused(error instanceof Error ? error.message : "Not a sign-in page."),
     });
     if (asked.outcome !== null) return answer(asked.outcome);
-    if (!asked.allowed) {
-      const machine = (yield* thisMachineLabel) ?? "this machine";
-      const host = new URL(asked.origin).host;
-      const subject: AccessRequestSubject = {
-        kind: "sign-in",
-        key: `sign-in:${asked.requestId}`,
-        label: host,
-        detail: SIGN_IN_SUBJECT_DETAIL,
-        hostLabel: machine,
-      };
-      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      const card = yield* service.requestAccess(scope, {
-        accessTitle: `Sign-in needed on ${machine}: ${host}`,
-        reason: input.reason,
-        subjects: [subject],
-        timeoutMs: IMPLICIT_ACCESS_TIMEOUT_MS,
-        clientRequestId: `sign-in:${input.clientRequestId}`,
-      });
-      if (card.status !== "allowed") {
-        extension.signIn.decline(
-          asked.requestId,
-          card.status === "denied" ? "declined" : "expired",
-        );
-        return answer(card.status === "denied" ? "declined" : "expired");
-      }
-      extension.signIn.allow(asked.requestId);
-    }
-    const ended = yield* Effect.promise(() =>
-      extension.signIn.waitForEnd(asked.requestId, SIGN_IN_WAIT_MS).catch(() => "expired" as const),
+    // The card outlives this call: an agent hears "signing_in" after four minutes and calls
+    // again, and the person may answer in between. It closes with the request or the turn.
+    const card = extension.signIn.claimCard(asked.requestId)
+      ? yield* Effect.forkDetach(showCard(scope, input, asked), { startImmediately: true })
+      : null;
+    const ended = yield* Effect.promise((signal) =>
+      extension.signIn
+        .waitForEnd(asked.requestId, SIGN_IN_WAIT_MS, signal)
+        .catch(() => "expired" as const),
+    ).pipe(
+      // A card that could not be shown fails this call; an answered one says no more here.
+      card === null
+        ? (wait) => wait
+        : Effect.raceFirst(Fiber.join(card).pipe(Effect.andThen(Effect.never))),
     );
     return answer(ended ?? "signing_in");
   });

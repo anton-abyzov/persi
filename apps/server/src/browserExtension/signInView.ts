@@ -29,7 +29,7 @@ import {
   type RelayProfile,
 } from "./relayHub.ts";
 
-/** A view with no frame pulled and no input for this long ends on its own. */
+/** A view with no input for this long ends on its own; pulling frames does not count. */
 export const SIGN_IN_VIEW_IDLE_MS = 10 * 60_000;
 /** Frames are captured at most this often; a faster pull gets the last one again. */
 export const SIGN_IN_FRAME_MIN_MS = 450;
@@ -171,7 +171,9 @@ interface View {
   lastFrame: { readonly sealed: string; readonly at: number; readonly location: Location } | null;
   capturing: Promise<{ sealed: string }> | null;
   dialog: string | null;
-  passkey: { kind: "get" | "create"; rpId: string; frame: string } | null;
+  passkey: { kind: "get" | "create"; rpId: string; frame: string; tabId: number } | null;
+  /** Main-frame navigations seen per tab, so a slow passkey lookup never lands on a later page. */
+  readonly navigations: Map<number, number>;
   lastSeq: number;
   /** Frames sent to the viewer, with the origin each showed; input must name one of them. */
   readonly shown: Map<string, string>;
@@ -242,11 +244,20 @@ const textRefused = () =>
     "That text was not typed. Look at the page and try again.",
   );
 
+/** A view whose teardown is not finished: what is still held for it closes or is let go. */
+interface Orphan {
+  readonly id: string;
+  readonly personKey: string;
+  readonly closeTabs: boolean;
+}
+
 export class SignInViews {
   private readonly hub: BrowserRelayHub;
   private readonly views = new Map<string, View>();
   /** Views whose teardown could not finish; finished when their profile reconnects. */
-  private readonly orphans = new Map<string, { view: View; closeTabs: boolean }>();
+  private readonly orphans = new Map<string, Orphan>();
+  /** Orphans being torn down now; true when their profile connected again meanwhile. */
+  private readonly finishing = new Map<string, boolean>();
   private readonly now: () => number;
   private readonly idleMs: number;
   private readonly onEnd: SignInViewsOptions["onEnd"];
@@ -277,21 +288,30 @@ export class SignInViews {
   }
 
   private async retryOrphans() {
-    await Promise.allSettled(
-      [...this.orphans].map(async ([viewId, orphan]) => {
-        this.orphans.delete(viewId);
-        if (!(await this.teardown(orphan.view, orphan.closeTabs).catch(() => false)))
-          this.orphans.set(viewId, orphan);
-      }),
-    );
+    await Promise.allSettled([...this.orphans.keys()].map((viewId) => this.finishOrphan(viewId)));
     if (this.orphans.size === 0 && this.orphanTimer) {
       clearInterval(this.orphanTimer);
       this.orphanTimer = null;
     }
   }
 
-  private keepOrphan(view: View, closeTabs: boolean) {
-    this.orphans.set(view.id, { view, closeTabs });
+  /** One teardown at a time per orphan; it stays an orphan until nothing is held for it. */
+  private async finishOrphan(viewId: string) {
+    const orphan = this.orphans.get(viewId);
+    if (!orphan) return;
+    if (this.finishing.has(viewId)) {
+      this.finishing.set(viewId, true);
+      return;
+    }
+    do {
+      this.finishing.set(viewId, false);
+      if (await this.teardown(orphan).catch(() => false)) this.orphans.delete(viewId);
+    } while (this.orphans.has(viewId) && this.finishing.get(viewId) === true);
+    this.finishing.delete(viewId);
+  }
+
+  private keepOrphan(orphan: Orphan) {
+    this.orphans.set(orphan.id, orphan);
     if (this.orphanTimer) return;
     this.orphanTimer = setInterval(() => void this.retryOrphans(), ORPHAN_RETRY_MS);
     this.orphanTimer.unref?.();
@@ -327,6 +347,8 @@ export class SignInViews {
     try {
       await this.call(view, "chrome.debugger.attach", [{ tabId }, "1.3"]);
     } catch (error) {
+      // Closed while nothing reported it (the extension was away): the view is over.
+      if (tabId === view.mainTab && tabGone(error)) void this.end(view, "tab_closed", true);
       if (/already attached/i.test(error instanceof Error ? error.message : String(error)))
         throw new BrowserRelayError(
           "page_error",
@@ -388,7 +410,17 @@ export class SignInViews {
       if (typeof tab?.id !== "number")
         throw new BrowserRelayError("page_error", "Chrome opened no tab.");
       tabId = tab.id;
-      this.hub.holdForPerson(profile, tabId, id);
+      if (!this.hub.holdForPerson(profile, tabId, id)) {
+        // Still blank: nothing was typed, so nothing is lost by closing it.
+        await this.hub
+          .call(profile.id, "chrome.tabs.remove", [tabId], 5_000, id)
+          .catch(() => undefined);
+        this.hub.releasePersonTab(profile, tabId);
+        throw new BrowserRelayError(
+          "page_error",
+          "This machine could not save the hold on the sign-in tab, so none was opened. Check its free disk space and try again.",
+        );
+      }
     } finally {
       endCreate();
     }
@@ -407,6 +439,7 @@ export class SignInViews {
       capturing: null,
       dialog: null,
       passkey: null,
+      navigations: new Map(),
       lastSeq: 0,
       token: NodeCrypto.randomBytes(24).toString("base64url"),
       shown: new Map(),
@@ -463,7 +496,8 @@ export class SignInViews {
     const at = view.popups.indexOf(tabId);
     if (at >= 0) view.popups.splice(at, 1);
     view.attached.delete(tabId);
-    this.hub.profileByPersonKey(view.personKey)?.personTabs.delete(tabId);
+    const profile = this.hub.profileByPersonKey(view.personKey);
+    if (profile) this.hub.releasePersonTab(profile, tabId);
     view.lastFrame = null;
   }
 
@@ -722,27 +756,38 @@ export class SignInViews {
     await Promise.allSettled(view.busy);
     this.endedViews.set(view.id, closeTabs);
     if (this.endedViews.size > 200) this.endedViews.delete(this.endedViews.keys().next().value!);
-    const finished = await this.teardown(view, closeTabs);
-    if (!finished) this.keepOrphan(view, closeTabs);
+    const left: Orphan = { id: view.id, personKey: view.personKey, closeTabs };
+    if (!(await this.teardown(left))) this.keepOrphan(left);
     this.onEnd?.(view.id, end);
   }
 
-  private async teardown(view: View, closeTabs: boolean): Promise<boolean> {
-    const profile = this.hub.profileByPersonKey(view.personKey);
+  private async teardown({ id, personKey, closeTabs }: Orphan): Promise<boolean> {
+    const profile = this.hub.profileByPersonKey(personKey);
     if (!profile) return false;
-    // Every tab held for this view, popups found by their opener included.
-    const tabs = [
-      ...new Set([view.mainTab, ...view.popups, ...this.hub.tabsHeldFor(profile, view.id)]),
-    ];
+    // Every tab held for this view, popups found by their opener included, and no other:
+    // a tab whose hold is gone was closed.
+    const tabs = this.hub.tabsHeldFor(profile, id);
     const results = await Promise.allSettled(
       tabs.map(async (tabId) => {
+        if (profile.personUnsure.has(tabId)) {
+          // Another tab may have this id now: leave it alone, and let go once it is closed.
+          await this.hub.call(profile.id, "chrome.tabs.get", [tabId], 5_000, id).then(
+            () => {
+              throw new Error("still open");
+            },
+            (error) => {
+              if (!tabGone(error)) throw error;
+            },
+          );
+          return;
+        }
         if (closeTabs) {
           await this.hub
-            .call(profile.id, "chrome.tabs.remove", [tabId], 5_000, view.id)
+            .call(profile.id, "chrome.tabs.remove", [tabId], 5_000, id)
             .catch(async (error) => {
               if (tabGone(error)) return;
               // Already closed is closed; only Chrome's own answer says so.
-              await this.hub.call(profile.id, "chrome.tabs.get", [tabId], 5_000, view.id).then(
+              await this.hub.call(profile.id, "chrome.tabs.get", [tabId], 5_000, id).then(
                 () => {
                   throw error;
                 },
@@ -753,7 +798,7 @@ export class SignInViews {
             });
         } else {
           await this.hub
-            .call(profile.id, "chrome.debugger.detach", [{ tabId }], 5_000, view.id)
+            .call(profile.id, "chrome.debugger.detach", [{ tabId }], 5_000, id)
             .catch((error) => {
               if (
                 !tabGone(error) &&
@@ -764,22 +809,23 @@ export class SignInViews {
         }
       }),
     );
-    if (results.some((result) => result.status === "rejected")) return false;
-    for (const tabId of tabs) {
+    for (const [at, tabId] of tabs.entries()) {
+      if (results[at]?.status !== "fulfilled") continue;
       this.hub.releasePersonTab(profile, tabId);
       profile.attachedTabs.delete(tabId);
     }
-    return true;
+    // A popup held meanwhile, or a tab that did not close, is for the next try.
+    return this.hub.tabsHeldFor(profile, id).length === 0;
   }
 
   private heldEvent(profile: RelayProfile, viewId: string, event: HeldTabEvent) {
     if (event.kind === "reconnected") {
-      const orphan = this.orphans.get(viewId);
-      if (orphan) {
-        this.orphans.delete(viewId);
-        void this.teardown(orphan.view, orphan.closeTabs).then((done) => {
-          if (!done) this.orphans.set(viewId, orphan);
-        });
+      // The last service ended without closing this tab. Nobody can press Done for it any
+      // more, so it closes, as it would have at a normal shutdown.
+      if (event.restored && !this.orphans.has(viewId))
+        this.keepOrphan({ id: viewId, personKey: profile.personKey, closeTabs: true });
+      if (this.orphans.has(viewId)) {
+        void this.finishOrphan(viewId);
         return;
       }
     }
@@ -808,15 +854,65 @@ export class SignInViews {
         this.dropPopup(view, event.tabId);
         return;
       case "detached":
-      case "reconnected":
         view.attached.delete(event.tabId);
         view.lastFrame = null;
         return;
+      case "reconnected":
+        view.attached.delete(event.tabId);
+        view.lastFrame = null;
+        // Chrome started anew: the id may name any tab, so the person is shown nothing more.
+        if (!event.sure) void this.end(view, "tab_closed", true);
+        else void this.backAgain(view, event.tabId);
+        return;
       case "cdp":
         if (event.method === "Page.javascriptDialogOpening") this.answerDialog(view, event);
+        else if (event.method === "Page.frameNavigated") this.navigated(view, event);
+        else if (event.method === "Page.navigatedWithinDocument") this.movedWithin(view, event);
         else if (event.method === "Runtime.bindingCalled") this.passkeyAsked(view, event);
         return;
     }
+  }
+
+  /** The extension is back: a tab closed meanwhile was never reported, so Chrome is asked. */
+  private async backAgain(view: View, tabId: number) {
+    const gone = await this.call(view, "chrome.tabs.get", [tabId], 5_000).then(
+      () => false,
+      (error) => tabGone(error),
+    );
+    if (view.ended) return;
+    if (!gone) {
+      // Attached again, so its closing and its popups are reported from now on.
+      await this.attach(view, tabId).catch(() => {});
+      return;
+    }
+    if (tabId === view.mainTab) await this.end(view, "tab_closed", true);
+    else this.dropPopup(view, tabId);
+  }
+
+  private clearPasskey(view: View, tabId: number) {
+    if (view.passkey?.tabId !== tabId) return;
+    view.passkey = null;
+    view.lastFrame = null;
+  }
+
+  /** A new document, also on reload and Back, which keep or reuse a history entry. */
+  private navigated(view: View, event: Extract<HeldTabEvent, { kind: "cdp" }>) {
+    const { frame } = (event.params ?? {}) as { frame?: { parentId?: unknown } };
+    if (frame?.parentId !== undefined) return;
+    view.navigations.set(event.tabId, (view.navigations.get(event.tabId) ?? 0) + 1);
+    this.clearPasskey(view, event.tabId);
+  }
+
+  /** Same document, maybe another history entry; the notice belongs to the entry it came from. */
+  private movedWithin(view: View, event: Extract<HeldTabEvent, { kind: "cdp" }>) {
+    const asked = view.passkey;
+    if (asked?.tabId !== event.tabId) return;
+    void this.location(view, event.tabId)
+      .then((location) => {
+        if (view.passkey === asked && location.frame !== asked.frame)
+          this.clearPasskey(view, event.tabId);
+      })
+      .catch(() => {});
   }
 
   /** A popup of a view that already ended: closed with a cancelled view, let go after Done. */
@@ -853,13 +949,16 @@ export class SignInViews {
     if (!kind) return;
     // Tied to the document Chrome shows now; a navigation clears it. The site named is the one
     // Chrome reports, never the one the page passes: any script on the page can call the binding.
-    void this.location(view, event.tabId)
+    const { tabId } = event;
+    const page = view.navigations.get(tabId) ?? 0;
+    void this.location(view, tabId)
       .then((location) => {
+        if ((view.navigations.get(tabId) ?? 0) !== page) return;
         let rpId = "";
         try {
           rpId = new URL(location.url).host;
         } catch {}
-        view.passkey = { kind, rpId, frame: location.frame };
+        view.passkey = { kind, rpId, frame: location.frame, tabId };
         view.lastFrame = null;
       })
       .catch(() => {});

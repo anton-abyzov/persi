@@ -5,10 +5,11 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@specweave-studio/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 
 import type { AccessRequestCardResult } from "../../../access/accessRequestCard.ts";
 import * as BrowserExtension from "../../../browserExtension/BrowserExtension.ts";
@@ -17,7 +18,7 @@ import { newReceivingKey, unseal } from "../../../fleet/fileTransfer/seal.ts";
 import { SIGN_IN_SEAL_INFO } from "../../../browserExtension/signInView.ts";
 import type * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
-import { SIGN_IN_SUBJECT_DETAIL, signInNeeded } from "./signInTool.ts";
+import { SIGN_IN_SUBJECT_DETAIL, SIGN_IN_WAIT_MS, signInNeeded } from "./signInTool.ts";
 
 const scope = {
   environmentId: EnvironmentId.make("env-m1"),
@@ -41,6 +42,8 @@ const input = {
 function harness(
   answer: (subjects: ReadonlyArray<AccessRequestSubject>) => AccessRequestCardResult["status"],
   paired = true,
+  /** Runs once the card is up, before its answer. */
+  before: Effect.Effect<unknown, { readonly message: string }> = Effect.void,
 ) {
   const { extension, token } = setup();
   if (paired) connectFake(extension, token);
@@ -52,8 +55,10 @@ function harness(
     ) =>
       Effect.sync(() => {
         cards.push(card);
-        return { status: answer(card.subjects) };
-      }),
+      }).pipe(
+        Effect.andThen(before),
+        Effect.map(() => ({ status: answer(card.subjects) })),
+      ),
   } as unknown as OrchestratorMcpService.OrchestratorMcpService["Service"];
   const layer = Layer.mergeAll(
     Layer.succeed(BrowserExtension.BrowserExtension, extension),
@@ -105,6 +110,54 @@ describe("chrome_sign_in_needed (1488)", () => {
     Effect.gen(function* () {
       const { call } = harness(() => "timed_out");
       expect((yield* call()).status).toBe("expired");
+    }),
+  );
+
+  it.effect("waits four minutes in all, and a second call keeps waiting on the same card", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      const press = yield* Deferred.make<AccessRequestCardResult["status"]>();
+      const { extension, cards, call } = harness(() => "allowed", true, Deferred.await(press));
+      const waitOut = (fiber: Fiber.Fiber<unknown, unknown>, ms: number) =>
+        Effect.promise(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+          return fiber.pollUnsafe() !== undefined;
+        });
+      // Nobody touches the card: the call still answers after four minutes, not nine.
+      const first = yield* Effect.forkChild(call());
+      while (cards.length === 0) yield* Effect.yieldNow;
+      expect(yield* waitOut(first, SIGN_IN_WAIT_MS - 1_000)).toBe(false);
+      yield* waitOut(first, 2_000);
+      expect((yield* Fiber.join(first)).status).toBe("signing_in");
+      // The person presses Allow between two calls; the view still opens.
+      yield* Deferred.succeed(press, "allowed");
+      const requestId = cards[0]!.subjects[0]!.key.slice("sign-in:".length);
+      const viewer = newReceivingKey();
+      yield* Effect.yieldNow;
+      const started = yield* Effect.promise(() =>
+        extension.signIn.start(requestId, viewer.publicKey),
+      );
+      const again = [yield* Effect.forkChild(call()), yield* Effect.forkChild(call())];
+      yield* Effect.yieldNow;
+      yield* Effect.promise(() => extension.signIn.end(started.viewId, "cancel"));
+      for (const fiber of again) expect((yield* Fiber.join(fiber)).status).toBe("cancelled");
+      expect(cards).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a card that could not be shown fails the call, and the next call shows one", () =>
+    Effect.gen(function* () {
+      let broken = true;
+      const { cards, call } = harness(
+        () => "denied",
+        true,
+        Effect.suspend(() => (broken ? Effect.fail({ message: "no live turn" }) : Effect.void)),
+      );
+      expect(yield* Effect.flip(call())).toMatchObject({ message: "no live turn" });
+      broken = false;
+      expect((yield* call()).status).toBe("declined");
+      expect(cards).toHaveLength(2);
     }),
   );
 

@@ -594,21 +594,23 @@ private fun AccessCard(request: AccessRequestRow, busy: Boolean, onAnswer: (Acce
         if (request.awaitsAnswerHere) {
             Text(request.note, style = MaterialTheme.typography.bodySmall, color = colors.muted)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2), verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
-                Button(
-                    onClick = { onAnswer(AccessAnswer.Allow(AccessScope.Thread)) },
-                    enabled = !busy,
-                    modifier = Modifier.defaultMinSize(minHeight = WeaveSize.minTap).testTag("access.allow.thread"),
-                ) { Text("Allow in this thread") }
-                OutlinedButton(
-                    onClick = { onAnswer(AccessAnswer.Allow(AccessScope.Machine)) },
-                    enabled = !busy,
-                    modifier = Modifier.defaultMinSize(minHeight = WeaveSize.minTap).testTag("access.allow.machine"),
-                ) { Text("Allow on this computer") }
+                if (request.canAllowHere) {
+                    Button(
+                        onClick = { onAnswer(AccessAnswer.Allow(AccessScope.Thread)) },
+                        enabled = !busy,
+                        modifier = Modifier.defaultMinSize(minHeight = WeaveSize.minTap).testTag("access.allow.thread"),
+                    ) { Text("Allow in this thread") }
+                    OutlinedButton(
+                        onClick = { onAnswer(AccessAnswer.Allow(AccessScope.Machine)) },
+                        enabled = !busy,
+                        modifier = Modifier.defaultMinSize(minHeight = WeaveSize.minTap).testTag("access.allow.machine"),
+                    ) { Text("Allow on this computer") }
+                }
                 TextButton(
                     onClick = { onAnswer(AccessAnswer.Deny) },
                     enabled = !busy,
                     modifier = Modifier.defaultMinSize(minHeight = WeaveSize.minTap).testTag("access.deny"),
-                ) { Text("Deny") }
+                ) { Text(if (request.canAllowHere) "Deny" else "Not now") }
             }
         } else if (request.isInherited && request.isPending) {
             Text("Answer this in the thread it came from.", style = MaterialTheme.typography.bodySmall, color = colors.muted)

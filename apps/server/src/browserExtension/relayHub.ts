@@ -177,6 +177,12 @@ export interface RelayProfile {
    * map belongs to the Chrome profile install, so a reconnect keeps the holds.
    */
   readonly personTabs: Map<number, string>;
+  /**
+   * Held tabs whose id may name another tab since Chrome started anew. Threads
+   * still never get them; nothing drives or closes them either. They are let
+   * go once Chrome says the id is closed.
+   */
+  readonly personUnsure: Set<number>;
   /** Names the install across reconnects: its instance id, else extension id and label. */
   personKey: string;
 }
@@ -250,6 +256,27 @@ export type RelayLifecycleEvent =
     };
 
 /** A CDP event or tab change in a tab held for a person, for its sign-in view only. */
+/**
+ * One person hold as it is kept on disk, so a crash cannot turn a sign-in tab
+ * into an ordinary one. It names the tab and nothing about its page.
+ */
+export interface PersonHoldRecord {
+  /** The Chrome profile install, `RelayProfile.personKey`. */
+  readonly install: string;
+  /** The Chrome session the tab id belongs to; null when the extension sent none. */
+  readonly session: string | null;
+  readonly tabId: number;
+  readonly viewId: string;
+  /** Kept from threads, but no longer proven to be the sign-in tab. */
+  readonly unsure?: true;
+}
+
+export interface PersonHoldStore {
+  readonly load: () => ReadonlyArray<PersonHoldRecord>;
+  /** Throws when the holds could not be kept. */
+  readonly save: (records: ReadonlyArray<PersonHoldRecord>) => void;
+}
+
 export type HeldTabEvent =
   | {
       readonly kind: "cdp";
@@ -260,8 +287,17 @@ export type HeldTabEvent =
   | { readonly kind: "popup"; readonly tabId: number; readonly openerTabId: number }
   | { readonly kind: "removed"; readonly tabId: number }
   | { readonly kind: "detached"; readonly tabId: number }
-  /** The profile's extension connected again; its debugger sessions are gone. */
-  | { readonly kind: "reconnected"; readonly tabId: number };
+  /**
+   * The profile's extension connected again; its debugger sessions are gone.
+   * `restored`: the hold came from disk, so its view died with the last service.
+   * `sure`: false when the id may name another tab now (Chrome started anew).
+   */
+  | {
+      readonly kind: "reconnected";
+      readonly tabId: number;
+      readonly restored: boolean;
+      readonly sure: boolean;
+    };
 
 export type HeldTabListener = (profile: RelayProfile, viewId: string, event: HeldTabEvent) => void;
 
@@ -307,6 +343,8 @@ export interface BrowserRelayHubOptions {
   readonly onLifecycleEvent?: (event: RelayLifecycleEvent) => void;
   /** Checks the host files `chrome_upload` reads; without it every upload is refused. */
   readonly uploadPathCheck?: UploadPathCheck;
+  /** Keeps person holds across a service restart; without it they last as long as the hub. */
+  readonly personHoldStore?: PersonHoldStore;
 }
 
 /** "Chrome 141" from a user agent; Edge and Brave report their own names. */
@@ -360,6 +398,15 @@ interface SavedProfileTabState {
   updatedAt: number;
 }
 
+/** The value under `key`, made and kept when there is none. */
+function mapEntry<K, V>(map: Map<K, V>, key: K, make: () => V): V {
+  const known = map.get(key);
+  if (known !== undefined) return known;
+  const made = make();
+  map.set(key, made);
+  return made;
+}
+
 export class BrowserRelayHub {
   private readonly options: BrowserRelayHubOptions;
   private readonly connections = new Set<Connection>();
@@ -373,6 +420,12 @@ export class BrowserRelayHub {
   private readonly heldTabListeners = new Set<HeldTabListener>();
   /** Person holds per Chrome profile install, kept across reconnects. */
   private readonly personHolds = new Map<string, Map<number, string>>();
+  /** The Chrome session each install's held tab ids belong to. */
+  private readonly personSessions = new Map<string, string>();
+  /** Held tabs per install that are no longer proven; see `RelayProfile.personUnsure`. */
+  private readonly personUnsure = new Map<string, Set<number>>();
+  /** Installs whose holds came from disk and that have not connected since. */
+  private readonly personRestored = new Set<string>();
   /** Old install keys whose holds moved to the install's instanceId. */
   private readonly personKeyMoved = new Map<string, string>();
   /** Sign-in tabs being created per install; new claims wait until each is held. */
@@ -385,6 +438,51 @@ export class BrowserRelayHub {
   constructor(options: BrowserRelayHubOptions) {
     this.options = options;
     this.now = options.now ?? Date.now;
+    for (const record of options.personHoldStore?.load() ?? []) {
+      const { install, session, tabId, viewId } = record;
+      mapEntry(this.personHolds, install, () => new Map<number, string>()).set(tabId, viewId);
+      if (record.unsure) mapEntry(this.personUnsure, install, () => new Set<number>()).add(tabId);
+      if (session !== null) this.personSessions.set(install, session);
+      this.personRestored.add(install);
+    }
+  }
+
+  /** Writes every hold; false when they could not be kept, so a crash would lose them. */
+  private saveHolds(): boolean {
+    const store = this.options.personHoldStore;
+    if (!store) return true;
+    try {
+      store.save(
+        [...this.personHolds].flatMap(([install, tabs]) =>
+          [...tabs].map(([tabId, viewId]) => ({
+            install,
+            session: this.personSessions.get(install) ?? null,
+            tabId,
+            viewId,
+            ...(this.personUnsure.get(install)?.has(tabId) ? { unsure: true as const } : {}),
+          })),
+        ),
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** An install goes by another key now: its holds and what is known about them go along. */
+  private movePersonState(from: string, to: string) {
+    const holds = this.personHolds.get(from);
+    if (!holds || this.personHolds.has(to)) return false;
+    this.personHolds.delete(from);
+    this.personHolds.set(to, holds);
+    const session = this.personSessions.get(from);
+    this.personSessions.delete(from);
+    if (session !== undefined) this.personSessions.set(to, session);
+    const unsure = this.personUnsure.get(from);
+    this.personUnsure.delete(from);
+    if (unsure) this.personUnsure.set(to, unsure);
+    if (this.personRestored.delete(from)) this.personRestored.add(to);
+    return true;
   }
 
   /** The credential-store check for upload paths, from the server's config. */
@@ -524,14 +622,8 @@ export class BrowserRelayHub {
       const personKey = hello.instanceId || legacyKey;
       // An install that starts sending its instanceId keeps the holds and tab state it had without one.
       if (personKey !== legacyKey) {
-        if (!this.personHolds.has(personKey)) {
-          const legacy = this.personHolds.get(legacyKey);
-          if (legacy) {
-            this.personHolds.delete(legacyKey);
-            this.personHolds.set(personKey, legacy);
-            this.personKeyMoved.set(legacyKey, personKey);
-          }
-        }
+        if (this.movePersonState(legacyKey, personKey))
+          this.personKeyMoved.set(legacyKey, personKey);
         if (!this.savedTabStates.has(personKey)) {
           const legacyTabs = this.savedTabStates.get(legacyKey);
           if (legacyTabs) {
@@ -540,11 +632,21 @@ export class BrowserRelayHub {
           }
         }
       }
-      let personTabs = this.personHolds.get(personKey);
-      if (!personTabs) {
-        personTabs = new Map();
-        this.personHolds.set(personKey, personTabs);
-      }
+      const personTabs = mapEntry(this.personHolds, personKey, () => new Map<number, string>());
+      const personUnsure = mapEntry(this.personUnsure, personKey, () => new Set<number>());
+      // Tab ids belong to one Chrome session. In another one (or, after a restart of this
+      // service, in one that cannot be compared) an id may name any tab, so the hold stays
+      // and nothing acts in the tab.
+      const heldIn = this.personSessions.get(personKey) ?? null;
+      const chromeSession = hello.sessionId || null;
+      const restored = this.personRestored.delete(personKey);
+      if (
+        (heldIn !== null && chromeSession !== null && heldIn !== chromeSession) ||
+        (restored && (heldIn === null || chromeSession === null))
+      )
+        for (const tabId of personTabs.keys()) personUnsure.add(tabId);
+      if (chromeSession !== null) this.personSessions.set(personKey, chromeSession);
+      if (personTabs.size > 0) this.saveHolds();
       // Restore agent tab state only within the same Chrome session (matching sessionId)
       // and only for the intersection of tabs both the server and extension still track.
       // Live state lives on the connected profile; savedTabStates only holds disconnected snapshots.
@@ -583,11 +685,10 @@ export class BrowserRelayHub {
         dialogs: new Map(),
         tabOwners,
         personTabs,
+        personUnsure,
         personKey,
       };
       const reconnected = connection.profile;
-      for (const [tabId, viewId] of personTabs)
-        this.emitHeld(reconnected, viewId, { kind: "reconnected", tabId });
       this.send(connection, {
         method: "welcome",
         // heartbeat: this service answers ping with pong, so the extension can spot a dead socket.
@@ -601,6 +702,14 @@ export class BrowserRelayHub {
           keptAgentTabs: [...agentTabs],
         },
       });
+      // After welcome: the extension answers calls only once it has read it.
+      for (const [tabId, viewId] of [...personTabs])
+        this.emitHeld(reconnected, viewId, {
+          kind: "reconnected",
+          tabId,
+          restored,
+          sure: !personUnsure.has(tabId),
+        });
       this.options.onLifecycleEvent?.({
         kind: prevConnects > 0 ? "reconnected" : "connected",
         profileId: reconnected.id,
@@ -695,7 +804,7 @@ export class BrowserRelayHub {
         const tabId = typeof args[0] === "number" ? args[0] : undefined;
         if (tabId === undefined) return;
         const held = profile.personTabs.get(tabId);
-        profile.personTabs.delete(tabId);
+        if (held !== undefined) this.releasePersonTab(profile, tabId);
         if (held !== undefined) this.emitHeld(profile, held, { kind: "removed", tabId });
         profile.attachedTabs.delete(tabId);
         profile.agentTabs.delete(tabId);
@@ -771,11 +880,7 @@ export class BrowserRelayHub {
         const oldKey = profile.personKey;
         const newKey = `${profile.extensionId}\u0000${nextLabel}`;
         if (oldKey !== newKey) {
-          const holds = this.personHolds.get(oldKey);
-          if (holds && !this.personHolds.has(newKey)) {
-            this.personHolds.delete(oldKey);
-            this.personHolds.set(newKey, holds);
-          }
+          if (this.movePersonState(oldKey, newKey)) this.saveHolds();
           const saved = this.savedTabStates.get(oldKey);
           if (saved && !this.savedTabStates.has(newKey)) {
             this.savedTabStates.delete(oldKey);
@@ -988,6 +1093,9 @@ export class BrowserRelayHub {
     for (const tabId of tabIds) {
       const holder = connection.profile?.personTabs.get(tabId);
       if (holder !== undefined && holder !== person) return Promise.reject(unavailableTab(tabId));
+      // Not proven to be the sign-in tab any more: its view may only ask whether it is closed.
+      if (connection.profile?.personUnsure.has(tabId) && method !== "chrome.tabs.get")
+        return Promise.reject(unavailableTab(tabId));
     }
     const id = connection.nextId++;
     return new Promise((resolve, reject) => {
@@ -1054,18 +1162,28 @@ export class BrowserRelayHub {
 
   /**
    * Hold a tab for a person (1488): every thread loses it at once, whatever
-   * it held, and cannot claim it until the hold is let go.
+   * it held, and cannot claim it until the hold is let go. False when the hold
+   * is in place but could not be kept for after a crash.
    */
-  holdForPerson(profile: RelayProfile, tabId: number, viewId: string, openerTabId?: number) {
+  holdForPerson(
+    profile: RelayProfile,
+    tabId: number,
+    viewId: string,
+    openerTabId?: number,
+  ): boolean {
     const known = profile.personTabs.get(tabId) === viewId;
     profile.personTabs.set(tabId, viewId);
+    const unsure = openerTabId !== undefined && profile.personUnsure.has(openerTabId);
+    if (unsure) profile.personUnsure.add(tabId);
+    const kept = known || this.saveHolds();
     profile.tabOwners.delete(tabId);
     profile.agentTabs.delete(tabId);
     for (const [thread, tab] of profile.lastTabByThread)
       if (tab === tabId) profile.lastTabByThread.delete(thread);
     // A popup found by its opener, wherever it was found, joins its view (shown, then let go).
-    if (!known && openerTabId !== undefined)
+    if (!known && !unsure && openerTabId !== undefined)
       this.emitHeld(profile, viewId, { kind: "popup", tabId, openerTabId });
+    return kept;
   }
 
   /** The tabs held for one view. */
@@ -1074,7 +1192,8 @@ export class BrowserRelayHub {
   }
 
   releasePersonTab(profile: RelayProfile, tabId: number) {
-    profile.personTabs.delete(tabId);
+    profile.personUnsure.delete(tabId);
+    if (profile.personTabs.delete(tabId)) this.saveHolds();
   }
 
   /** A sign-in tab is about to be created: no new claims until `end` is called. */

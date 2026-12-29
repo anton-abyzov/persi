@@ -69,6 +69,9 @@ export function connectFake(
   label = "Personal",
   page: { url: string; title: string } = { url: "https://example.com/", title: "Example" },
   instanceId?: string,
+  sessionId?: string,
+  /** Tabs already open when it connects, besides the mail tab. */
+  open: ReadonlyArray<FakeTab> = [],
 ): FakeChrome {
   const calls: FakeChrome["calls"] = [];
   const closed: FakeChrome["closed"] = [];
@@ -76,8 +79,10 @@ export function connectFake(
   const failNext: FakeChrome["failNext"] = new Map();
   const before: FakeChrome["before"] = new Map();
   let nextTab = 100;
+  let welcomed = false;
   const tabs = new Map<number, FakeTab>([
     [1, { id: 1, url: "https://mail.example.com/", title: "Mail", active: true }],
+    ...open.map((tab): [number, FakeTab] => [tab.id, tab]),
   ]);
   const fake: Omit<FakeChrome, "session"> & { session?: RelaySession } = {
     calls,
@@ -102,10 +107,13 @@ export function connectFake(
       const message = JSON.parse(text);
       if (typeof message.id !== "number") {
         notifications.push(message);
+        if (message.method === "welcome") welcomed = true;
         return;
       }
       const params = message.params as unknown[];
       calls.push({ method: message.method, params });
+      // The real extension listens for calls only once it has read the welcome.
+      if (!welcomed) return;
       // failNext also takes chrome.tabs.* names, for one failed call each.
       const tabsFailure = message.method.startsWith("chrome.tabs.")
         ? failNext.get(message.method)
@@ -297,6 +305,7 @@ export function connectFake(
         jarvisGuide: true,
         extensionId: `ext-${label}`,
         ...(instanceId === undefined ? {} : { instanceId }),
+        ...(sessionId === undefined ? {} : { sessionId }),
         userAgent: "Mozilla/5.0 Chrome/141.0.0.0 Safari/537.36",
       },
     }),
@@ -317,12 +326,15 @@ export function dataHome(stateDir: string) {
 
 const fileSystem = Effect.runSync(Effect.provide(FileSystem.FileSystem, NodeFileSystem.layer));
 
-export function setup() {
-  const baseDir = NodeFS.realpathSync(
-    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "swc-browser-")),
-  );
-  const stateDir = NodePath.join(baseDir, "userdata");
-  NodeFS.mkdirSync(stateDir);
+/** The service on a new state folder, or on `keep`: the folder a service that crashed left. */
+export function setup(keep?: string) {
+  const stateDir =
+    keep ??
+    NodePath.join(
+      NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "swc-browser-"))),
+      "userdata",
+    );
+  NodeFS.mkdirSync(stateDir, { recursive: true });
   const extension = makeBrowserExtension({
     stateDir,
     port: 8319,

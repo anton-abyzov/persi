@@ -41,6 +41,8 @@ interface SignInRequest {
   viewId: string | null;
   /** The person allowed it on the card; a retry of the tool waits without a new card. */
   allowed: boolean;
+  /** Its card is up; a retry of the tool waits on it and shows no second one. */
+  cardUp: boolean;
   readonly allowWaiters: Set<() => void>;
   outcome: BrowserSignInOutcome | null;
   timer: ReturnType<typeof setTimeout> | null;
@@ -135,6 +137,7 @@ export class SignInRequests {
       profile: input.profile,
       viewId: null,
       allowed: false,
+      cardUp: false,
       allowWaiters: new Set(),
       outcome: null,
       timer: null,
@@ -145,6 +148,20 @@ export class SignInRequests {
     this.requests.set(id, request);
     this.trim();
     return { requestId: id, origin: request.origin, allowed: false, outcome: null };
+  }
+
+  /** True for the one caller that shows the card; false while it is up or answered. */
+  claimCard(requestId: string): boolean {
+    const request = this.requests.get(requestId);
+    if (!request || request.cardUp || request.allowed || request.outcome !== null) return false;
+    request.cardUp = true;
+    return true;
+  }
+
+  /** The card could not be shown, so the next call shows one. */
+  cardFailed(requestId: string) {
+    const request = this.requests.get(requestId);
+    if (request) request.cardUp = false;
   }
 
   /** The person pressed Allow on the card. */
@@ -186,7 +203,11 @@ export class SignInRequests {
   }
 
   /** How the request ended, or null within `timeoutMs` while it is still open. */
-  waitForEnd(requestId: string, timeoutMs: number): Promise<BrowserSignInOutcome | null> {
+  waitForEnd(
+    requestId: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<BrowserSignInOutcome | null> {
     const request = this.requests.get(requestId);
     if (!request) return Promise.reject(notFound());
     if (request.outcome !== null) return Promise.resolve(request.outcome);
@@ -195,11 +216,14 @@ export class SignInRequests {
         clearTimeout(timer);
         resolve(outcome);
       };
-      const timer = setTimeout(() => {
+      const giveUp = () => {
+        clearTimeout(timer);
         request.waiters.delete(waiter);
         resolve(null);
-      }, timeoutMs);
+      };
+      const timer = setTimeout(giveUp, timeoutMs);
       timer.unref?.();
+      signal?.addEventListener("abort", giveUp, { once: true });
       request.waiters.add(waiter);
     });
   }

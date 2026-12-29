@@ -1,4 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- drives the plain relay hub with a fake extension.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { newReceivingKey, seal, unseal } from "../fleet/fileTransfer/seal.ts";
@@ -630,6 +633,216 @@ describe("sign-in view (1488)", () => {
     await views.dispose();
     expect(views.open()).toEqual([]);
     await expect(views.frame(viewId)).rejects.toThrow(/ended/);
+  });
+});
+
+const URL_1 = "https://app.squareup.com/login";
+
+const tabAt = (id: number, url = URL_1) => ({ id, url, title: "Square", active: true });
+
+/** Sends one CDP event of a tab, as the extension forwards it. */
+const cdpEvent = (fake: Fake, tabId: number, method: string, params: object) =>
+  fake.session.receive(
+    JSON.stringify({ method: "chrome.debugger.onEvent", params: [{ tabId }, method, params] }),
+  );
+
+describe("a sign-in tab the service lost sight of (1488 AC-02, AC-06)", () => {
+  /** A view open in Chrome session `s1`, whose service then dies without a goodbye. */
+  async function crashed(session: string | undefined = "s1") {
+    const first = setup();
+    const fake = connectFake(
+      first.extension,
+      first.token,
+      "Personal",
+      undefined,
+      "install-1",
+      session,
+    );
+    const viewer = newReceivingKey();
+    await first.extension.signIn.views.start({ url: URL_1, viewerKey: viewer.publicKey });
+    const held = newestTab(fake);
+    const file = NodePath.join(first.stateDir, "browser-extension", "person-holds.json");
+    return { ...first, held, file };
+  }
+  /** The next service on the same folder, and the same Chrome with the tab still open. */
+  function restarted(stateDir: string, held: number, session?: string) {
+    const next = setup(stateDir);
+    const tools = new ChromeTools(next.extension.hub);
+    const fake = connectFake(
+      next.extension,
+      next.token,
+      "Personal",
+      undefined,
+      "install-1",
+      session,
+      [tabAt(held)],
+    );
+    return { ...next, tools, fake };
+  }
+
+  it("keeps the tab from threads after a crash, and closes it", async () => {
+    const { stateDir, held, file } = await crashed();
+    // What is kept says which tab, never where it is or who signs in.
+    const kept = NodeFS.readFileSync(file, "utf8");
+    expect(kept).not.toMatch(/squareup|https/);
+    expect(NodeFS.statSync(file).mode & 0o777).toBe(0o600);
+    const { extension, tools, fake } = restarted(stateDir, held, "s1");
+    const profile = extension.hub.profiles()[0]!;
+    expect(extension.hub.heldForPerson(profile, held)).toBe(true);
+    await expect(tools.screenshot("t1", { tabId: held })).rejects.toMatchObject({
+      code: "tab_in_use",
+    });
+    await vi.waitFor(() => expect(extension.hub.heldForPerson(profile, held)).toBe(false));
+    expect(fake.tabs.has(held)).toBe(false);
+    expect(NodeFS.readFileSync(file, "utf8")).not.toContain(`"tabId":${held}`);
+  });
+
+  it.each([
+    ["another Chrome session", "s1", "s2"],
+    ["a Chrome session it cannot compare", "s1", undefined],
+  ] as Array<[string, string, string | undefined]>)(
+    "in %s keeps the id from threads but never closes it",
+    async (_, before, after) => {
+      const { stateDir, held } = await crashed(before);
+      const { extension, tools, fake } = restarted(stateDir, held, after);
+      const profile = extension.hub.profiles()[0]!;
+      await vi.waitFor(() =>
+        expect(fake.calls.some((c) => c.method === "chrome.tabs.get" && c.params[0] === held)).toBe(
+          true,
+        ),
+      );
+      const listed = await tools.tabs("t1", undefined);
+      expect(listed.tabs.map((tab) => tab.tabId)).not.toContain(held);
+      await expect(tools.screenshot("t1", { tabId: held })).rejects.toMatchObject({
+        code: "tab_in_use",
+      });
+      expect(fake.tabs.has(held)).toBe(true);
+      expect(fake.calls.map((c) => c.method)).not.toContain("chrome.tabs.remove");
+      // Not even a view may drive an id that is no longer proven.
+      await expect(
+        extension.hub.call(
+          profile.id,
+          "chrome.debugger.attach",
+          [{ tabId: held }],
+          1_000,
+          profile.personTabs.get(held),
+        ),
+      ).rejects.toMatchObject({ code: "tab_in_use" });
+    },
+  );
+
+  it("opens no sign-in when the hold could not be kept", async () => {
+    const { extension, token, stateDir } = setup();
+    const fake = connectFake(extension, token);
+    // The holds file cannot be replaced: a folder is in its place.
+    NodeFS.mkdirSync(NodePath.join(stateDir, "browser-extension", "person-holds.json", "x"), {
+      recursive: true,
+    });
+    const viewer = newReceivingKey();
+    await expect(
+      extension.signIn.views.start({ url: URL_1, viewerKey: viewer.publicKey }),
+    ).rejects.toThrow(/could not save the hold/);
+    expect(cdpCalls(fake, "Page.navigate")).toEqual([]);
+    expect([...fake.tabs.keys()]).toEqual([1]);
+  });
+
+  it("ends as tab_closed when the tab was closed while the extension was away", async () => {
+    const { extension, token, fake, views, ends, viewer } = start();
+    const { viewId } = await views.start({ url: URL_1, viewerKey: viewer.publicKey });
+    fake.session.closed();
+    connectFake(extension, token);
+    await vi.waitFor(() => expect(ends).toEqual([[viewId, "tab_closed"]]));
+    expect(views.open()).toEqual([]);
+  });
+
+  it("watches the tab again after a reconnect, with no viewer pulling frames", async () => {
+    const { extension, token, fake, views, ends, viewer } = start();
+    const { viewId } = await views.start({ url: URL_1, viewerKey: viewer.publicKey });
+    const held = newestTab(fake);
+    fake.session.closed();
+    // The tab is still there when the extension comes back, so it is attached again.
+    const back = connectFake(extension, token, "Personal", undefined, undefined, undefined, [
+      tabAt(held),
+    ]);
+    await vi.waitFor(() =>
+      expect(back.calls.map((c) => c.method)).toContain("chrome.debugger.attach"),
+    );
+    expect(ends).toEqual([]);
+    back.session.receive(JSON.stringify({ method: "chrome.tabs.onRemoved", params: [held] }));
+    await vi.waitFor(() => expect(ends).toEqual([[viewId, "tab_closed"]]));
+  });
+
+  it("shows nothing more once Chrome started anew, whatever tab has the id now", async () => {
+    const { extension, token } = setup();
+    const connect = (session: string, open: Parameters<typeof connectFake>[6] = []) =>
+      connectFake(extension, token, "Personal", undefined, "install-1", session, open);
+    const fake = connect("s1");
+    const ends: string[] = [];
+    const views = new SignInViews(extension.hub, { onEnd: (_, end) => ends.push(end) });
+    const viewer = newReceivingKey();
+    const { viewId } = await views.start({ url: URL_1, viewerKey: viewer.publicKey });
+    const held = newestTab(fake);
+    fake.session.closed();
+    const anew = connect("s2", [tabAt(held, "https://bank.example/")]);
+    await expect(views.frame(viewId)).rejects.toThrow(/ended/);
+    await vi.waitFor(() => expect(ends).toEqual(["tab_closed"]));
+    expect(anew.tabs.has(held)).toBe(true);
+    expect(cdpCalls(anew, "Page.captureScreenshot")).toEqual([]);
+  });
+});
+
+describe("the passkey notice (1488 AC-10)", () => {
+  async function asked() {
+    let now = 1_000;
+    const { fake, views, viewer } = start({ now: () => now });
+    const { viewId } = await views.start({ url: URL_1, viewerKey: viewer.publicKey });
+    const main = newestTab(fake);
+    const ask = () =>
+      cdpEvent(fake, main, "Runtime.bindingCalled", {
+        name: "__swcSignInPasskey",
+        payload: JSON.stringify({ kind: "get", rpId: "" }),
+      });
+    const notice = async () => {
+      now += 1_000;
+      return openFrame((await views.frame(viewId)).sealed, viewer).passkey;
+    };
+    ask();
+    await vi.waitFor(async () => expect(await notice()).toBeDefined());
+    return { fake, main, ask, notice };
+  }
+
+  it("clears on reload and does not come back with Back", async () => {
+    const { fake, main, notice } = await asked();
+    // A reload keeps the history entry, so the entry id alone cannot tell.
+    cdpEvent(fake, main, "Page.frameNavigated", { frame: { id: "main" } });
+    expect(await notice()).toBeUndefined();
+  });
+
+  it("goes for good once the page moved to another entry in the same document", async () => {
+    const { fake, main, notice } = await asked();
+    const tab = fake.tabs.get(main)!;
+    const entry = tab.entry!;
+    tab.entry = entry + 1;
+    cdpEvent(fake, main, "Page.navigatedWithinDocument", { frameId: "main" });
+    await vi.waitFor(async () => expect(await notice()).toBeUndefined());
+    tab.entry = entry;
+    expect(await notice()).toBeUndefined();
+  });
+
+  it("stays while only a frame inside the page navigates", async () => {
+    const { fake, main, notice } = await asked();
+    cdpEvent(fake, main, "Page.frameNavigated", { frame: { id: "ad", parentId: "main" } });
+    expect(await notice()).toBeDefined();
+  });
+
+  it("never lands on the page that came after the one that asked", async () => {
+    const { fake, main, ask, notice } = await asked();
+    cdpEvent(fake, main, "Page.frameNavigated", { frame: { id: "main" } });
+    // Asked, then reloaded before Chrome told the view where the page was.
+    ask();
+    cdpEvent(fake, main, "Page.frameNavigated", { frame: { id: "main" } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await notice()).toBeUndefined();
   });
 });
 
