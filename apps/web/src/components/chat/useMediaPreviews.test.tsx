@@ -178,10 +178,10 @@ it.each([
       vi.stubGlobal(
         "URL",
         class extends URL {
-          static createObjectURL() {
+          static override createObjectURL() {
             return "blob:comparison";
           }
-          static revokeObjectURL = revoke;
+          static override revokeObjectURL = revoke;
         },
       );
       const input = document.querySelector<HTMLInputElement>('[aria-label="Add cuts"]')!;
