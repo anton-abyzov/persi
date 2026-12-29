@@ -326,7 +326,7 @@ it.layer(layerTest)("bounded snapshot reads", (it) => {
       yield* createThread;
       const captured = yield* captureWindowStatements;
       yield* seed;
-      const values = (rows: readonly Record<string, unknown>[]) =>
+      const values = (rows: readonly object[]) =>
         rows.map((row) => Object.values(row)[0] as string);
 
       for (const cohort of cohorts()) {
