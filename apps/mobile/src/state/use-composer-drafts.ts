@@ -1289,10 +1289,7 @@ function updateComposerDrafts(
 
 export function setStickyComposerModelSelection(modelSelection: ModelSelection): void {
   // A long-running effort stays with the thread that chose it.
-  appAtomRegistry.set(
-    stickyComposerModelSelectionAtom,
-    withoutLongRunningEffort(modelSelection),
-  );
+  appAtomRegistry.set(stickyComposerModelSelectionAtom, withoutLongRunningEffort(modelSelection));
   schedulePersistComposerState();
 }
 

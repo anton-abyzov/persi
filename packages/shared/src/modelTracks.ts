@@ -573,12 +573,7 @@ export function effectiveModelLanes(
     (lanes?.[lane] ?? []).map((entry) => ({
       entry: withTrackEffort(
         // A row saved with the long-running level runs at the track's start effort.
-        fitSavedTrackEntry(
-          TRACK_OF_LANE[lane],
-          withoutLongRunningEffort(entry),
-          providers,
-          order,
-        ),
+        fitSavedTrackEntry(TRACK_OF_LANE[lane], withoutLongRunningEffort(entry), providers, order),
         providers,
         trackStartEffort(TRACK_OF_LANE[lane], entry.model),
       ),

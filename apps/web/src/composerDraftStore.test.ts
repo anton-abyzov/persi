@@ -2210,9 +2210,9 @@ describe("composerDraftStore modelSelection", () => {
       .setStickyModelSelection(
         modelSelection(CODEX_DRIVER, "gpt-5.4", { reasoningEffort: "persistent", fastMode: true }),
       );
-    expect(
-      useComposerDraftStore.getState().stickyModelSelectionByProvider[CODEX_INSTANCE],
-    ).toEqual(modelSelection(CODEX_DRIVER, "gpt-5.4", { fastMode: true }));
+    expect(useComposerDraftStore.getState().stickyModelSelectionByProvider[CODEX_INSTANCE]).toEqual(
+      modelSelection(CODEX_DRIVER, "gpt-5.4", { fastMode: true }),
+    );
   });
 
   it("marks trait edits as explicit model intent", () => {
