@@ -105,6 +105,23 @@ describe("snapshotLiveDatabase", () => {
     });
   });
 
+  it("refuses a live sidecar name reached through a second real path of its folder", async () => {
+    await withHeldDatabase(async (dbPath, directory) => {
+      // macOS reaches every folder on the data volume under this path as well.
+      const alias = NodePath.join("/System/Volumes/Data", NodeFS.realpathSync(directory));
+      if (!NodeFS.existsSync(alias)) return;
+      const before = NodeFS.readdirSync(directory).toSorted();
+      for (const name of ["statev2.sqlite-journal", "statev2.sqlite"]) {
+        const message = await snapshotLiveDatabase(dbPath, NodePath.join(alias, name), ample).then(
+          () => "",
+          (error: Error) => error.message,
+        );
+        assert.match(message, /live database file/, name);
+      }
+      assert.deepEqual(NodeFS.readdirSync(directory).toSorted(), before);
+    });
+  });
+
   it("finishes while another connection keeps writing the database", async () => {
     await withHeldDatabase(async (dbPath, directory) => {
       const writer = new NodeSqlite.DatabaseSync(dbPath);

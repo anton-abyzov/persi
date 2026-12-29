@@ -499,6 +499,97 @@ describe("db compact-copy", () => {
     ),
   );
 
+  it.effect("refuses an output that becomes the live folder while the copy runs", () =>
+    withFixture(({ dir, input }) =>
+      Effect.gen(function* () {
+        const root = NodePath.dirname(dir);
+        // The live folder does not exist at the start; a symlink made later puts it on the output's folder.
+        const live = NodePath.join(root, "later-home", "userdata", "statev2.sqlite");
+        const outDir = NodePath.join(root, "work", "userdata");
+        const target = NodePath.join(outDir, "compacted.sqlite");
+        const becomeLive = () => {
+          if (!NodeFS.existsSync(NodePath.join(root, "later-home"))) {
+            NodeFS.mkdirSync(NodePath.join(root, "work"), { recursive: true });
+            NodeFS.symlinkSync(NodePath.join(root, "work"), NodePath.join(root, "later-home"));
+          }
+        };
+        // Before the output's folder is made: nothing is created in it.
+        const early = yield* refusal(
+          options(input, target, {
+            liveDatabasePath: live,
+            freeBytes: () => {
+              becomeLive();
+              return Number.MAX_SAFE_INTEGER;
+            },
+          }),
+        );
+        assert.include(early.message, "live data folder");
+        assert.isFalse(NodeFS.existsSync(outDir));
+        NodeFS.rmSync(NodePath.join(root, "later-home"));
+
+        // After the copy is written and before it is saved: the partial is removed.
+        const late = yield* refusal(
+          options(input, target, { liveDatabasePath: live, beforeVerify: becomeLive }),
+        );
+        assert.include(late.message, "live data folder");
+        assert.include(late.message, "Removed the partial output");
+        assert.deepEqual(NodeFS.readdirSync(outDir), []);
+      }),
+    ),
+  );
+
+  it.effect(
+    "refuses the same symlinked and second-path outputs in a dry run as in a real run",
+    () =>
+      withFixture(({ dir, input }) =>
+        Effect.gen(function* () {
+          const root = NodePath.dirname(dir);
+          const liveDir = NodePath.join(root, "home", "userdata");
+          const live = NodePath.join(liveDir, "statev2.sqlite");
+          NodeFS.mkdirSync(liveDir, { recursive: true });
+          // `door` is reached through a symlinked folder, and its relative target
+          // only leads into the live folder from the folder it really is in.
+          NodeFS.mkdirSync(NodePath.join(root, "a", "b"), { recursive: true });
+          NodeFS.symlinkSync(NodePath.join(root, "a", "b"), NodePath.join(root, "shortcut"));
+          NodeFS.symlinkSync(
+            NodePath.join("..", "..", "home", "userdata", "later"),
+            NodePath.join(root, "a", "b", "door"),
+          );
+          const throughDoor = NodePath.join(root, "shortcut", "door", "compacted.sqlite");
+          assert.include(
+            (yield* refusal(options(input, throughDoor, { liveDatabasePath: live, dryRun: true })))
+              .message,
+            "live data folder",
+          );
+          assert.include(
+            (yield* refusal(options(input, throughDoor, { liveDatabasePath: live }))).message,
+            "live data folder",
+          );
+          assert.deepEqual(NodeFS.readdirSync(liveDir), []);
+
+          // The input's own sidecar names, through the second real path macOS gives its folder.
+          const alias = NodePath.join("/System/Volumes/Data", NodeFS.realpathSync(dir));
+          if (NodeFS.existsSync(alias)) {
+            for (const suffix of ["-journal", "-wal", "-shm"]) {
+              for (const dryRun of [false, true]) {
+                assert.include(
+                  (yield* refusal(
+                    options(input, NodePath.join(alias, `snapshot.sqlite${suffix}`), {
+                      liveDatabasePath: live,
+                      dryRun,
+                    }),
+                  )).message,
+                  "the input or one of its sidecars",
+                  `${suffix} (dry run: ${dryRun})`,
+                );
+              }
+            }
+          }
+          assert.deepEqual(NodeFS.readdirSync(dir), ["snapshot.sqlite"]);
+        }),
+      ),
+  );
+
   it.effect("refuses virtual tables and generated columns", () =>
     Effect.gen(function* () {
       for (const extra of [

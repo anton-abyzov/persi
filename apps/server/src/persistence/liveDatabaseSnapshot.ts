@@ -82,19 +82,32 @@ const realPathOf = (path: string): string => {
  * Whether two paths name one file. File IDs are compared as bigints: NTFS IDs
  * are 64 bits, and as Numbers files made one after another in a folder lose
  * the low bits that tell them apart. An ID of 0 means the volume has none, so
- * the real paths are compared instead.
+ * the real paths are compared instead. A name that does not exist yet (a
+ * sidecar) is the same file when its folder is the same folder, by real path
+ * or by ID: one folder can have two real paths (a macOS firmlink such as
+ * /System/Volumes/Data/Users for /Users, a bind mount).
  */
 export const sameFile = (left: string, right: string): boolean => {
   const resolvedLeft = NodePath.resolve(left);
   const resolvedRight = NodePath.resolve(right);
   if (nameKey(resolvedLeft) === nameKey(resolvedRight)) return true;
   // A sidecar may not exist yet, so compare the resolved parents before stat.
-  if (
-    nameKey(NodePath.basename(resolvedLeft)) === nameKey(NodePath.basename(resolvedRight)) &&
-    nameKey(realPathOf(NodePath.dirname(resolvedLeft))) ===
-      nameKey(realPathOf(NodePath.dirname(resolvedRight)))
-  ) {
-    return true;
+  if (nameKey(NodePath.basename(resolvedLeft)) === nameKey(NodePath.basename(resolvedRight))) {
+    const leftDir = NodePath.dirname(resolvedLeft);
+    const rightDir = NodePath.dirname(resolvedRight);
+    if (nameKey(realPathOf(leftDir)) === nameKey(realPathOf(rightDir))) return true;
+    const leftStat = statOf(leftDir);
+    const rightStat = statOf(rightDir);
+    if (
+      leftStat !== undefined &&
+      rightStat !== undefined &&
+      leftStat.ino !== 0n &&
+      rightStat.ino !== 0n &&
+      leftStat.dev === rightStat.dev &&
+      leftStat.ino === rightStat.ino
+    ) {
+      return true;
+    }
   }
   const a = statOf(resolvedLeft);
   const b = statOf(resolvedRight);

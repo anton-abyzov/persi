@@ -230,12 +230,14 @@ const MAX_SYMLINK_HOPS = 40;
 /**
  * `path` with every folder that exists resolved through symlinks, and the
  * names that do not exist yet kept. A symlink whose target does not exist yet
- * is followed too, since creating the output's folder would create its target.
+ * is followed too, since creating the output's folder would create its target;
+ * a relative target is read from the folder the symlink really is in, as the
+ * system reads it.
  */
-function realPathThroughParents(path: string): string {
+function realPathThroughParents(path: string, hopsSoFar = { count: 0 }): string {
   const missing: Array<string> = [];
   let current = NodePath.resolve(path);
-  for (let hops = 0; ;) {
+  for (;;) {
     try {
       return NodePath.join(NodeFS.realpathSync.native(current), ...missing);
     } catch {
@@ -248,10 +250,13 @@ function realPathThroughParents(path: string): string {
       target = undefined;
     }
     if (target !== undefined) {
-      if (++hops > MAX_SYMLINK_HOPS) {
+      if (++hopsSoFar.count > MAX_SYMLINK_HOPS) {
         throw new CompactCopyRefused(`${path} goes through too many symbolic links.`);
       }
-      current = NodePath.resolve(NodePath.dirname(current), target);
+      current = NodePath.resolve(
+        realPathThroughParents(NodePath.dirname(current), hopsSoFar),
+        target,
+      );
       continue;
     }
     const parent = NodePath.dirname(current);
@@ -563,7 +568,12 @@ export async function compactCopy(options: CompactCopyOptions): Promise<CompactC
     throw new LiveDatabaseSpaceError({ databaseBytes: estimatedBytes, free, dir });
   }
 
+  // The scan above can take minutes, and a symlink made meanwhile can turn the
+  // output's folder into the live one. Checked again before the folder is
+  // made, once it exists, and before the copy is saved.
+  refuseLiveOutput(output, options.liveDatabasePath);
   NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  refuseLiveOutput(output, options.liveDatabasePath);
   // A partial left by an earlier run may be this run's input; it is only read.
   removeStalePartials(output, processIsRunning, (path) => sameFile(path, input));
   const partial = `${output}${PARTIAL_MARK}${process.pid}-${randomBytes(4).toString("hex")}`;
@@ -611,6 +621,7 @@ export async function compactCopy(options: CompactCopyOptions): Promise<CompactC
     if (sidecarsOf(output).length > 0) {
       throw new Error(`A sidecar of ${output} appeared while copying; choose a new file.`);
     }
+    refuseLiveOutput(output, options.liveDatabasePath);
     publishWithoutReplacing(partial, output, link);
     return {
       ...result,
