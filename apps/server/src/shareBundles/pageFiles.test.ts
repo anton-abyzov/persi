@@ -125,6 +125,16 @@ it("carries images and fonts that cannot be asked for with CORS", async () => {
   expect(await css("a{background:image-set('a.png' 1x, url(https://x.example/a.png) 2x)}")).toBe(
     `a{background:image-set(url(${png}) 1x, url(https://x.example/a.png) 2x)}`,
   );
+  // Addresses in and around a set, each once and in place.
+  expect(await css("a{b:image-set(url(a.png) 1x, 'a.png' 2x),url(a.png)}")).toBe(
+    `a{b:image-set(url(${png}) 1x, url(${png}) 2x),url(${png})}`,
+  );
+  expect(await css("a{b:image-set(image-set(url(a.png), 'x'), 'a.png')}")).toBe(
+    `a{b:image-set(image-set(url(${png}), 'x'), url(${png}))}`,
+  );
+  expect(await page("<svg><style>a{b:url(a.png)}</style></svg>")).toBe(
+    `<svg><style>a{b:url(${png})}</style></svg>`,
+  );
   reads.length = 0;
   // Nothing but an image or a font, and nothing from outside the bundle.
   expect(
@@ -188,6 +198,23 @@ it("applies the rules of a direct request to what it carries, and its limits", a
   expect(doubled.reads.length).toBeLessThan(150);
 });
 
+it("sends even chunks, whatever the pieces", async () => {
+  const { source } = bundle({ "a.png": Buffer.alloc(100_000, 65) });
+  const pieces = (await pageOf(
+    Buffer.from("<img src=a.png>".repeat(10_000) + "<image href=a.png>" + "x".repeat(200_000)),
+    "index.html",
+    source,
+    false,
+  ))!;
+  const sizes: number[] = [];
+  for await (const chunk of sendPieces(pieces, async function* () {
+    yield Buffer.alloc(100_000, 65);
+  }))
+    sizes.push(chunk.length);
+  expect(sizes.slice(0, -1).every((size) => size === 64 * 1024)).toBe(true);
+  expect(sizes.reduce((a, b) => a + b)).toBe(lengthOf(pieces));
+});
+
 it("adds the helper once, first, and only where scripts can use it", async () => {
   const { page } = bundle({ "a.png": "p" });
   expect(await page("<p>no script", true)).toBeNull();
@@ -222,18 +249,30 @@ it("keeps the page's structure, whatever an imported sheet or an address holds",
     "query.css": "a{b:url('a.html?\\\\\\')c{}');color:red}",
   });
   for (const [before, after] of [
-    ["<svg><style>", "</style></svg>"],
     ["<style>", "</style>"],
-    // Not a whole comment to a browser, which reads on to the arrow.
-    ["<svg><title><style>", "</style></title></svg>"],
+    ["<table><tr><td><title><svg></title><!-- <select> --><style>", "</style>"],
   ]) {
     const html = (await page(before + '@import "evil.css";' + after))!;
     const inner = html.slice(before!.length, -after!.length);
     expect(html.startsWith(before!) && html.endsWith(after!)).toBe(true);
-    expect(inner).not.toMatch(/<[a-z/!?]|-->/i);
+    expect(inner).not.toMatch(/<[a-z/!?]|--!?>|]]>/i);
     expect(inner).toContain('content:"\\3c /style\\3e \\3c p\\3e --\\3e \\3c b"');
     expect(inner).toContain("(1px< width)");
   }
+  // Where a browser may read the content as markup, or ignore the tag, nothing is imported.
+  for (const before of [
+    "<svg>",
+    "<math>",
+    "<select>",
+    "<frameset>",
+    "<svg a=1/>",
+    "<svg><desc></svg>",
+    "<svg></svg><p>",
+    "<svg><font color=red>",
+    "<math><annotation-xml>",
+  ])
+    for (const text of ["", "/* <? */", "/* <!-- */", "<![CDATA["])
+      expect(await page(`${before}<style>${text}@import "evil.css";</style>`), before).toBeNull();
   // A browser reads this comment on to the arrow, so nothing in it is a style element.
   expect(await page('<!--!><style>@import "evil.css";</style>-->')).toBeNull();
   expect(await page("<!--><img src=a.png>--><!---><img src=a.png>")).toBe(
@@ -246,6 +285,8 @@ it("keeps the page's structure, whatever an imported sheet or an address holds",
   );
   expect(await css(`p{b:url("a.png#');x(")}`)).toBe(`p{b:url(${png}#%27%29;x%28)}`);
   expect(await css('@import "query.css";')).toMatch(/url\([^\s"'()\\]*\);color:red/);
+  // Nor can it start a comment.
+  expect(await css(`p{b:url("a.png#/*")}`)).toBe(`p{b:url(${png}#/%2A)}`);
   // The same edit is harmless where the page has only text.
   expect(await page(`<p style='b:url("a.png#&apos;")'>`)).toBe(`<p style='b:url(${png}#%27)'>`);
   expect(await page("<img/src=a.png>")).toBe("<img crossorigin/src=a.png>");
@@ -317,6 +358,8 @@ it("charges every file, address and level, however small", async () => {
   // A style attribute counts as CSS, and takes no import.
   expect(await page(`<p style="${" ".repeat(PAGE_LIMITS.css)}b:url(z.png)">`)).toBeNull();
   expect(await page(`<p style='@import "c300.css"'>`)).toBeNull();
+  const media = await pageOf(Buffer.from("<audio>".repeat(200_000)), "i.html", source, true);
+  expect(media!.length).toBeLessThan(3 * PAGE_LIMITS.edits);
   // Without its limits, either of these holds the server for seconds.
   expect(await page(`<p ${"a=1 ".repeat(1001)}><img src=z.png>`)).toBeNull();
   expect(await page(`<img srcset="${"a, ".repeat(400_000)}z.png">`)).toBeNull();

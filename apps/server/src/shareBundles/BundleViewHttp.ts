@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import type { SqlError } from "effect/sql/SqlError";
 import { appAncestors } from "../artifactSnapshots/snapshotPolicy.ts";
 import { openMediaFile, type OpenMediaFile } from "../assets/MediaFile.ts";
 import * as ServerConfig from "../config.ts";
@@ -359,7 +360,7 @@ const adapted = (
 };
 
 /** Shared after the caller has checked its own capability and local provenance. */
-export const serveBundle = <E = never>(
+export const serveBundle = (
   request: HttpServerRequest.HttpServerRequest,
   { root, blobPath }: Awaited<ReturnType<typeof canonicalBlobStore>>,
   manifest: ShareBundleManifest,
@@ -368,7 +369,7 @@ export const serveBundle = <E = never>(
   allowZip?: (resume: boolean) => boolean,
   cache?: { layouts: VerifiedLayouts; current: () => boolean },
   /** Asked before a page is read and parsed. */
-  admit?: Effect.Effect<boolean, E>,
+  admit?: Effect.Effect<boolean, SqlError>,
 ) =>
   Effect.gen(function* () {
     const folder = NodePath.join(root, "bundles", manifest.id);

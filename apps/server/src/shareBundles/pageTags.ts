@@ -21,7 +21,8 @@ const unescape = (value: string) =>
 
 export interface Attribute {
   name: string;
-  value: string;
+  /** Decoded when read, and empty past 1 MiB: no address or style here is that long. */
+  readonly value: string;
   start: number;
   /** Where the value starts, its quote included. */
   from: number;
@@ -125,30 +126,34 @@ export function* tags(html: string, scripts: boolean): Generator<Tag> {
       const [, key, equals] = take(attribute, at);
       at = attribute.lastIndex;
       const from = at;
-      let value = "";
+      let value: [number, number] = [at, at];
       let quote = "";
       if (equals) {
         if (html[at] === '"' || html[at] === "'") {
           quote = html[at]!;
           const end = html.indexOf(quote, at + 1);
           if (end < 0) return;
-          value = text(at + 1, end);
+          value = [at + 1, end];
           at = end + 1;
         } else {
-          value = text(at, at + take(bare, at)[0].length);
+          take(bare, at);
+          value = [at, bare.lastIndex];
           at = bare.lastIndex;
         }
       }
       attributes.push({
         name: key!.toLowerCase(),
-        value: unescape(value),
+        get value() {
+          return value[1] - value[0] > 1024 ** 2 ? "" : unescape(text(...value));
+        },
         start: first,
         from,
         end: at,
         quote,
       });
     }
-    const empty = html[at - 1] === "/";
+    // The slash of `<svg a=1/>` belongs to the value.
+    const empty = html[at - 1] === "/" && (attributes.at(-1)?.end ?? after) < at;
     at++;
     const tag: Tag = { name, kind: closing ? "end" : "start", start, after, end: at, attributes };
     if (closing) {
@@ -159,23 +164,35 @@ export function* tags(html: string, scripts: boolean): Generator<Tag> {
       yield tag;
       continue;
     }
-    if (outside.has(name)) while (foreign()) open.pop();
+    const has = (names: string) => attributes.some((a) => names.split(" ").includes(a.name));
+    if (outside.has(name) || (name === "font" && has("color face size")))
+      while (foreign()) open.pop();
     const within = foreign();
     if (!within && name === "plaintext") return;
-    if (within ? !empty && (name === "style" || name === "script") : rawText.has(name)) {
-      if (name === "script" && !within) at = scriptEnd(html, at);
-      else if (name !== "noscript" || scripts) {
+    if (!within && rawText.has(name) && (name !== "noscript" || scripts)) {
+      if (name === "script") at = scriptEnd(html, at);
+      else {
         const close = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, "gi");
         close.lastIndex = at;
         at = close.exec(html)?.index ?? html.length;
       }
       tag.textEnd = at;
-    } else if (
-      open.length < 64 &&
-      (within ? !empty && (inside.has(name) || name === "svg") : name === "svg" || name === "math")
-    ) {
-      if (within || !empty) open.push(name);
+    } else if (within && !empty && name === "style") {
+      // Its content is markup like any other. Only what comes before that is plain text.
+      const next = html.indexOf("<", at);
+      tag.textEnd = next < 0 ? html.length : next;
     }
+    const holds =
+      name === "svg" ||
+      (within
+        ? name === "annotation-xml"
+          ? attributes.some(
+              (a) =>
+                a.name === "encoding" && /^(?:text\/html|application\/xhtml\+xml)$/i.test(a.value),
+            )
+          : inside.has(name)
+        : name === "math");
+    if (holds && !empty && open.length < 64) open.push(name);
     yield tag;
   }
 }

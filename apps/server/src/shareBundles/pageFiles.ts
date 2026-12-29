@@ -25,7 +25,9 @@ export const PAGE_LIMITS = {
   inlined: 32 * 1024 ** 2,
   /** Addresses looked up for one answer. */
   addresses: 20_000,
+  /** Tags and their attributes. */
   tags: 1_000_000,
+  edits: 50_000,
 };
 type Entry = Pick<ShareBundleEntry, "path" | "size" | "sha256">;
 /** Literal bytes, or a stored file to send as base64. */
@@ -44,7 +46,7 @@ export const encodePath = (path: string) => path.split("/").map(encodeURICompone
 /** Characters that end nothing: no attribute, string, `url()` or element. */
 const plain = (url: string) =>
   url.replace(
-    /[^\w.~!$*+,;:@/?%=&#-]/g,
+    /[^\w.~!$+,;:@/?%=&#-]/g,
     (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"),
   );
 
@@ -64,8 +66,8 @@ function makeContext(source: PageSource, embedded: boolean) {
   const used: Entry[] = [];
   const own = (ref: string, from: string) => {
     // `#id` names a part of the page itself, wherever the text stands.
-    if (!ref || ref[0] === "#" || ref.length > 8192 || /^data:/i.test(ref)) return null;
-    if (left.addresses-- <= 0) return null;
+    if (/^data:/i.test(ref) || left.addresses-- <= 0) return null;
+    if (!ref || ref[0] === "#" || ref.length > 8192) return null;
     let url: URL;
     let path: string;
     try {
@@ -89,9 +91,10 @@ function makeContext(source: PageSource, embedded: boolean) {
     left.inlined -= entry.size;
     return `data:${entry.contentType};base64,${mark}${(used.push(entry) - 1).toString(36)}.${plain(url.hash)}`;
   };
+  const marked = new RegExp(mark + "([0-9a-z]+)\\.");
   const pieces = (text: string): Piece[] =>
     text
-      .split(new RegExp(mark + "([0-9a-z]+)\\."))
+      .split(marked)
       .map((part, i) => (i % 2 ? used[Number.parseInt(part, 36)]! : Buffer.from(part)));
   return { source, embedded, left, own, inline, pieces };
 }
@@ -127,7 +130,9 @@ async function addresses(text: string, from: string, context: Context, moved: bo
   });
   let out = "";
   let done = 0;
-  for (const { start, end, ref } of refs) {
+  // A set is met before the addresses inside it.
+  for (const { start, end, ref } of refs.sort((a, b) => a.start - b.start)) {
+    if (start < done) continue;
     const next =
       (await context.inline(ref, from)) ?? (moved ? context.own(ref, from)?.url.href : undefined);
     if (next === undefined) continue;
@@ -139,15 +144,15 @@ async function addresses(text: string, from: string, context: Context, moved: bo
 }
 
 /**
- * CSS from another file, fit to stand in a page. Whatever the page around it is to the
- * browser, no `<` starts markup and no `-->` ends a comment.
+ * CSS from another file, fit to stand in a style element of a page: no `<` starts an end
+ * tag. It also ends no comment, though pageOf puts it only where there can be none.
  */
 const contained = (text: string) =>
   text.replace(
-    /\/\*[\s\S]*?(?:\*\/|$)|"[^"\\]*(?:\\[\s\S][^"\\]*)*"?|'[^'\\]*(?:\\[\s\S][^'\\]*)*'?|<(?=[a-z/!?])|-->/gi,
+    /\/\*[\s\S]*?(?:\*\/|$)|"[^"\\]*(?:\\[\s\S][^"\\]*)*"?|'[^'\\]*(?:\\[\s\S][^'\\]*)*'?|<(?=[a-z/!?])|(?:--!?|\]\])>/gi,
     (part) => {
       if (part === "<") return "< ";
-      if (part === "-->") return "-- >";
+      if (/^[-\]]/.test(part)) return part.slice(0, -1) + " >";
       if (part[0] === "/") return "/**/";
       return part.replace(/\\[\s\S]|[<>]/g, (c) =>
         c.endsWith("<") ? "\\3c " : c.endsWith(">") ? "\\3e " : c,
@@ -291,7 +296,7 @@ export async function pageOf(
   const edits: Edit[] = [];
   const own = (ref: string | undefined) => ref !== undefined && !!context.own(ref, path);
   const ownSet = (value: string | undefined) => {
-    if (value && value.length <= 1024 ** 2)
+    if (value && context.left.addresses > 0)
       for (const ref of candidates(value)) if (own(ref)) return true;
     return false;
   };
@@ -300,12 +305,21 @@ export async function pageOf(
   let leading = true;
   let scripts = false;
   let count = 0;
+  let rested = performance.now();
+  // Whether `<style>` surely starts a style element whose content is only text. Inside SVG
+  // or MathML it is markup, and a select or frameset drops the tag and reads on. Where
+  // those end depends on the whole tree, so from the first of them on, nothing is imported.
+  let sure = true;
   // Inside a picture, and inside a video or sound that names its files in <source>.
   let picture = { open: false, own: false };
   let player: number | null = null;
   for (const tag of tags(html, helper)) {
-    if (++count > PAGE_LIMITS.tags) break;
-    if (count % 2000 === 0) await NodeTimersPromises.setImmediate();
+    count += 1 + tag.attributes.length;
+    if (count > PAGE_LIMITS.tags || edits.length > PAGE_LIMITS.edits) break;
+    if (performance.now() - rested > 20) {
+      await NodeTimersPromises.setImmediate();
+      rested = performance.now();
+    }
     const { name, attributes } = tag;
     if (leading) {
       leading =
@@ -318,6 +332,7 @@ export async function pageOf(
       if (name === "video" || name === "audio") player = null;
       continue;
     }
+    sure &&= !/^(?:svg|math|select|frameset)$/.test(name);
     const attribute = (key: string) => attributes.find((a) => a.name === key);
     scripts ||= name === "script" || attributes.some((a) => a.name.startsWith("on"));
     const src = attribute("src")?.value;
@@ -368,7 +383,9 @@ export async function pageOf(
       const text = bytes.subarray(tag.end, tag.textEnd).toString();
       if (text.length <= context.left.css) {
         context.left.css -= text.length;
-        const next = await styles(text, path, context, []);
+        const next = sure
+          ? await styles(text, path, context, [])
+          : await addresses(text, path, context, false).catch(() => text);
         if (next !== text) edits.push({ start: tag.end, end: tag.textEnd, text: next });
       }
     }
@@ -408,10 +425,10 @@ export function playerOf(url: string, contentType: string): Piece[] {
 export const lengthOf = (pieces: readonly Piece[]) =>
   pieces.reduce((n, p) => n + ("sha256" in p ? 4 * Math.ceil(p.size / 3) : p.length), 0);
 
-export async function* sendPieces(pieces: readonly Piece[], read: BlobReader) {
+async function* bytesOf(pieces: readonly Piece[], read: BlobReader) {
   for (const piece of pieces) {
     if (!("sha256" in piece)) {
-      if (piece.length) yield piece;
+      yield piece;
       continue;
     }
     let rest: Uint8Array = new Uint8Array(0);
@@ -426,4 +443,23 @@ export async function* sendPieces(pieces: readonly Piece[], read: BlobReader) {
     if (size !== piece.size) throw new Error("Incomplete bundle file.");
     if (rest.length) yield Buffer.from(Buffer.from(rest).toString("base64"));
   }
+}
+
+/** In even chunks: a page can come in many small pieces or in one large one. */
+export async function* sendPieces(pieces: readonly Piece[], read: BlobReader) {
+  const size = 64 * 1024;
+  let held: Uint8Array[] = [];
+  let length = 0;
+  for await (let bytes of bytesOf(pieces, read))
+    while (bytes.length) {
+      const part = bytes.subarray(0, size - length);
+      held.push(part);
+      length += part.length;
+      bytes = bytes.subarray(part.length);
+      if (length < size) continue;
+      yield Buffer.concat(held);
+      held = [];
+      length = 0;
+    }
+  if (length) yield Buffer.concat(held);
 }
