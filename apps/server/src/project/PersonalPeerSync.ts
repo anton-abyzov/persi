@@ -195,6 +195,21 @@ export function computeLeftPeerPatch(
 const FORMER_LINKS_LIMIT = 8;
 
 /**
+ * What a seat remembers of the link it leaves: its id and members, when, and whether this
+ * seat ran the routines there, so a copied seat that comes back keeps its part (AC-09).
+ */
+export const formerLinkOf = (
+  identity: LogicalProject,
+  binding: ProjectCoordinatorBinding | undefined,
+  leftAt: string,
+): NonNullable<ProjectCoordinatorBinding["formerLinks"]>[number] => ({
+  logicalProjectId: identity.id,
+  members: identity.members.slice(0, 64),
+  leftAt,
+  routineOwner: binding?.routineOwner ?? true,
+});
+
+/**
  * The unlinked identity a personal seat takes when it leaves: a fresh id listing
  * only itself, and a binding that remembers the link it left (`formerLinks`,
  * newest last), so a seat still on that link is told this one left.
@@ -225,7 +240,7 @@ export const unlinkedPersonalIdentity = (
         ...(settings?.coordinatorBinding?.formerLinks ?? []).filter(
           (entry) => entry.logicalProjectId !== identity.id,
         ),
-        { logicalProjectId: identity.id, members: identity.members.slice(0, 64), leftAt },
+        formerLinkOf(identity, settings?.coordinatorBinding, leftAt),
       ].slice(-FORMER_LINKS_LIMIT),
     };
     return { logicalProject, coordinatorBinding };
@@ -264,11 +279,35 @@ const fieldSubsets = (
     fields.filter((_, bit) => ((index + 1) & (1 << bit)) !== 0),
   ).toSorted((left, right) => right.length - left.length);
 
+/** How long a refused settings write waits before it is sent as a new command. */
+const REFUSED_SETTING_RETRY_MS = 10 * 60_000;
+
+/**
+ * The part of a command id that changes every `REFUSED_SETTING_RETRY_MS`: a refused
+ * command answers the same refusal for its id for good, so a later try needs another id.
+ */
+export const settingsRetrySlot = (nowMs: number) => Math.floor(nowMs / REFUSED_SETTING_RETRY_MS);
+
+/**
+ * The shared-settings time a write leaves (1448 AC-05). All of the peer's changes take the
+ * peer's time. A part of them takes a time just before it, so the peer's stay newer and
+ * the refused field is tried again; when this seat's own time is already that one, it stays.
+ */
+const stampOf = (project: Project, patch: PersonalSettingsPatch, whole: boolean) => {
+  if (whole) return { sharedSettingsStamp: patch.stamp };
+  const before = Date.parse(patch.stamp) - 1;
+  const own = parseSettingsStamp(project.workspaceSettings?.sharedSettingsUpdatedAt);
+  return own === null || before > own
+    ? { sharedSettingsStamp: DateTime.formatIso(DateTime.makeUnsafe(before)) }
+    : { sharedStampMode: "suppress" as const };
+};
+
 /** The `projects.update` input that writes `fields` of `patch` onto `project`. */
 const settingsUpdate = (
   project: Project,
   patch: PersonalSettingsPatch,
   fields: ReadonlyArray<PatchField>,
+  options: { readonly whole: boolean; readonly slot: number },
 ) => {
   const settings = project.workspaceSettings ?? DEFAULT_PROJECT_WORKSPACE_SETTINGS;
   const title = fields.includes("title") ? patch.title : undefined;
@@ -279,9 +318,9 @@ const settingsUpdate = (
   return {
     projectId: project.id,
     commandId: CommandId.make(
-      `personal-settings-sync:${project.id}:${settings.revision}:${patch.stamp}:${fields.join(",")}`,
+      `personal-settings-sync:${project.id}:${settings.revision}:${patch.stamp}:${fields.join(",")}:${options.slot}`,
     ),
-    sharedSettingsStamp: patch.stamp,
+    ...stampOf(project, patch, options.whole),
     ...(title !== undefined ? { title } : {}),
     ...(projectIcon !== undefined ? { projectIcon } : {}),
     ...(touchesSettings
@@ -343,6 +382,19 @@ export const personalPeerSyncDeps = (
       return false;
     });
 
+  /** The fields each project last had refused, so a retry every pass logs once. */
+  const refusedNoted = new Map<string, string>();
+  const noteRefused = (projectId: string, fields: ReadonlyArray<PatchField>, cause: unknown) =>
+    Effect.suspend(() => {
+      const key = fields.join(",");
+      if (refusedNoted.get(projectId) === key) return Effect.void;
+      refusedNoted.set(projectId, key);
+      return Effect.logWarning(
+        "Personal assistant settings could not all be taken from a peer; the refused ones are tried again",
+        { projectId, refused: fields, cause },
+      );
+    });
+
   return {
     syncPersonalSettings: ({
       project,
@@ -352,39 +404,34 @@ export const personalPeerSyncDeps = (
       readonly peerSettings: LinkedPersonalSettings;
     }) =>
       Effect.gen(function* () {
-        const patch = computePersonalSettingsPatch(
-          project,
-          peerSettings,
-          yield* Clock.currentTimeMillis,
-        );
+        const nowMs = yield* Clock.currentTimeMillis;
+        const patch = computePersonalSettingsPatch(project, peerSettings, nowMs);
         if (patch === null) return;
         const fields = PATCH_FIELDS.filter((field) => patch[field] !== undefined);
         if (fields.length === 0) return;
         // One field this machine refuses (a name taken here, a missing folder) must not hold
-        // back the others: the largest set of fields it accepts is written, in one update,
-        // since a second write under the same stamp is refused as not newer. A refused
-        // write changes nothing, so every attempt starts from the same copy.
+        // back the others: the largest set of fields it accepts is written, in one update.
+        // A refused write changes nothing, so every attempt starts from the same copy. The
+        // refused field stays older than the peer's here, so a later pass tries it again.
         let lastFailure: unknown = undefined;
         for (const subset of fieldSubsets(fields)) {
           const applied = yield* projects
-            .update(settingsUpdate(project, patch, subset))
+            .update(
+              settingsUpdate(project, patch, subset, {
+                whole: subset.length === fields.length,
+                slot: settingsRetrySlot(nowMs),
+              }),
+            )
             .pipe(Effect.result);
           if (Result.isSuccess(applied)) {
             const skipped = fields.filter((field) => !subset.includes(field));
-            if (skipped.length > 0)
-              yield* Effect.logWarning("Personal assistant settings taken from a peer in part", {
-                projectId: project.id,
-                skipped,
-              });
+            if (skipped.length > 0) yield* noteRefused(project.id, skipped, lastFailure);
+            else refusedNoted.delete(project.id);
             return;
           }
           lastFailure = applied.failure;
         }
-        yield* Effect.logWarning("Personal assistant settings could not be taken from a peer", {
-          projectId: project.id,
-          fields,
-          cause: lastFailure,
-        });
+        yield* noteRefused(project.id, fields, lastFailure);
       }),
     syncPersonalRemovals: ({
       project,

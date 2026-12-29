@@ -152,6 +152,10 @@ export const layerPeers = Layer.effect(
   PersonalSharePeers,
   Effect.gen(function* () {
     const states = yield* PersonalShareStates;
-    return PersonalSharePeers.of({ states: states.states, changing: states.changing });
+    return PersonalSharePeers.of({
+      states: states.states,
+      changing: states.changing,
+      vouches: states.vouches,
+    });
   }),
 );

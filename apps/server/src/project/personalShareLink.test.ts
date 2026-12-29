@@ -176,6 +176,7 @@ it.effect(
           selfEnvironmentId: laptop,
           machineLabel: "Laptop",
           linkId: "logical:percy:test",
+          start: false,
           title: "Persi",
           peer: starter,
           nowIso: "2026-11-24T10:00:00.000Z",

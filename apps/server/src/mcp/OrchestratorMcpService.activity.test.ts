@@ -502,7 +502,8 @@ it("readThread and sendToThread reach threads in other projects", async () => {
       const routines = yield* service.listScheduledTasks(makeScope(), {
         projectId: foreignProjectId,
       });
-      expect(routines.tasks).toHaveLength(1);
+      // Persi's routines are as private as its chats (1448 AC-01); Persi itself still reads others.
+      expect(routines.tasks).toHaveLength(direction === "incoming" ? 0 : 1);
       expect(routines.tasks[0]?.webhookUrl).toBeUndefined();
       const actions: ReadonlyArray<Effect.Effect<void, OrchestratorMcpFailure>> = [
         service.stopAllThreads(makeScope(), { projectId: foreignProjectId }).pipe(Effect.asVoid),

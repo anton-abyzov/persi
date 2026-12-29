@@ -92,6 +92,8 @@ export interface SeatOptions {
   /** The assistant's creation time; the older one is the machine's assistant. */
   readonly createdAt?: string;
   readonly account?: ConnectAccount;
+  /** The seat whose `userdata` was copied here: this one has the same project id. */
+  readonly copiedFrom?: string;
 }
 
 /** What the in-process network needs of a machine to call it. */
@@ -119,7 +121,7 @@ export const makeShareSeat = (
 ) =>
   Effect.gen(function* () {
     const environmentId = EnvironmentId.make(`env-${name}`);
-    const projectId = ProjectId.make(`percy-${name}`);
+    const projectId = ProjectId.make(`percy-${options.copiedFrom ?? name}`);
     const createdAt = options.createdAt ?? "2026-11-01T00:00:00.000Z";
     let project: Project = {
       id: projectId,
@@ -349,7 +351,10 @@ export const makeShareSeat = (
         }),
     };
 
+    /** The machines the owner removed here whose removal is not finished. */
+    let removing: ReadonlySet<EnvironmentId> = new Set();
     const engine: PersonalShareEngine["Service"] = yield* makePersonalShareEngine({
+      removing: Effect.sync(() => removing),
       selfEnvironmentId: environmentId,
       selfLabel: Effect.succeed(label),
       account: Effect.sync(() => account),
@@ -482,6 +487,9 @@ export const makeShareSeat = (
       },
       failNextLinkWrites: (count: number) => {
         failLinkWrites = count;
+      },
+      setRemoving: (machines: ReadonlyArray<EnvironmentId>) => {
+        removing = new Set(machines);
       },
       isOnline: () => online,
       isOldVersion: () => oldVersion,

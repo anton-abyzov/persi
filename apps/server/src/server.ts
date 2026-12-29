@@ -2041,6 +2041,8 @@ const layerMakeServer = Layer.unwrap(
       layerTailscaleServe,
       layerPortOwnershipCheck,
       layerCloudDesiredLinkReconcile,
+      // Takes machines removed from this one out of its Persi (1448 AC-07).
+      PersonalShare.layerForgetRemoved,
       // Sends the phone removals the relay has not recorded yet.
       ConnectPhoneRevocation.layerStartupSync,
       // Ends sessions of Connect phones removed elsewhere, and forgets the link of a

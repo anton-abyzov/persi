@@ -284,6 +284,9 @@ keep running. If that machine is off, it is still removed here, and Persi says w
 there. Take that back later on the machine itself, in **Settings > Machines**: work under **Who can
 run work here**, and the key under **Advanced**, in **Authorized clients**.
 
+If both computers share your Persi, the removed one also leaves it. Each keeps its own copy of the
+memory. It joins again only after you turn on **Use my Persi** there again.
+
 On a phone, a machine that you connected with a QR code or link has **Remove machine** on its page.
 
 If a project copy sent secret files there, Persi lists them with the time each was sent, so you can

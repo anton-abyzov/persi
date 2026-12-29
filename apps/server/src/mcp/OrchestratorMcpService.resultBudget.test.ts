@@ -212,9 +212,12 @@ const routines = Array.from({ length: 40 }, (_, index) => ({
   lastRunStatus: "never",
 })) as unknown as ScheduledTaskListResult["tasks"];
 const otherProjectId = ProjectId.make("project-result-budget-other");
+/** The personal assistant on this machine: its routines are private to it (1448 AC-01). */
+const persiProjectId = ProjectId.make("project-result-budget-persi");
 const allRoutines = [
   ...routines,
   { ...routines[0]!, id: "routine-elsewhere", projectId: otherProjectId },
+  { ...routines[0]!, id: "routine-persi", projectId: persiProjectId },
 ] as unknown as ScheduledTaskListResult["tasks"];
 
 const layer = OrchestratorMcpService.layer.pipe(
@@ -240,7 +243,12 @@ const layer = OrchestratorMcpService.layer.pipe(
         }),
       ),
       Layer.mock(ProjectService.ProjectService)({
-        getById: () => Effect.succeed(Option.none()),
+        getById: (id) =>
+          Effect.succeed(
+            id === persiProjectId
+              ? Option.some({ id, workspaceSettings: { kind: "personal" } } as never)
+              : Option.none(),
+          ),
       } satisfies Partial<ProjectService.ProjectService["Service"]>),
       Layer.mock(SecretRequests.SecretRequests)({}),
       Layer.mock(ScheduledTaskService.ScheduledTaskService)({
@@ -463,13 +471,26 @@ describe("MCP result byte budget", () => {
       }),
     ));
 
+  it("never shows another project's thread the personal assistant's routines", () =>
+    run(
+      Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        for (const input of [
+          { scheduledTaskId: ScheduledTaskId.make("routine-persi") },
+          { projectId: persiProjectId },
+          { projectId: persiProjectId, fullPrompts: true },
+        ])
+          expect((yield* service.listScheduledTasks(scope, input)).tasks).toEqual([]);
+      }),
+    ));
+
   it("list_scheduled_tasks stays whole and unpaged for a caller that is not a thread", () =>
     run(
       Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const client = { ...scope, thread: undefined } as McpInvocationScope;
         const listed = yield* service.listScheduledTasks(client, {});
-        expect(listed.tasks).toHaveLength(41);
+        expect(listed.tasks).toHaveLength(42);
         expect(listed.tasks.every((task) => task.prompt.length === 6_000)).toBe(true);
         expect(listed.nextCursor).toBeUndefined();
         expect(listed.total).toBeUndefined();

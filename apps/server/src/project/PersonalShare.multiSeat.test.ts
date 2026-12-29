@@ -13,6 +13,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+import { unlinkedPersonalIdentity } from "./PersonalPeerSync.ts";
 import { personalLinkIdForAccount } from "./personalLinkId.ts";
 import {
   makeShareSeat,
@@ -211,6 +212,133 @@ describe("PersonalShare: the first join honours no deletion made before the link
       const expected = { "old-trip.md": "Lisbon, May.\n", "packing.md": "Passport, charger.\n" };
       assert.deepStrictEqual(yield* desktop.contents, expected);
       assert.deepStrictEqual(yield* laptop.contents, expected);
+    }),
+  );
+});
+
+describe("PersonalShare: a copied userdata folder on two machines", () => {
+  const runners = (seats: ReadonlyArray<ShareSeat>) =>
+    seats.filter((seat) => seat.binding()?.routineOwner !== false).map((seat) => seat.label);
+
+  const copies = Effect.gen(function* () {
+    const network: Network = new Map();
+    const desktop = yield* makeShareSeat(network, "desktop", "Desktop");
+    const clone = yield* makeShareSeat(network, "clone", "Clone", { copiedFrom: "desktop" });
+    const tower = yield* makeShareSeat(network, "tower", "Tower");
+    pairUp(desktop, clone);
+    pairUp(desktop, tower);
+    pairUp(clone, tower);
+    return { desktop, clone, tower };
+  });
+
+  it.effect("leaves one runner when the copy joins: the seat the link started from", () =>
+    Effect.gen(function* () {
+      const { desktop, clone } = yield* copies;
+      desktop.switchOn([clone.environmentId], { start: true });
+      clone.switchOn([desktop.environmentId]);
+      yield* serverRounds([desktop, clone], 4);
+      assert.deepStrictEqual(desktop.members(), ["env-clone", "env-desktop"]);
+      assert.deepStrictEqual(clone.members(), ["env-clone", "env-desktop"]);
+      assert.deepStrictEqual(runners([desktop, clone]), ["Desktop"]);
+    }),
+  );
+
+  it.effect("a seat with its own routines stays a runner beside others", () =>
+    Effect.gen(function* () {
+      const { desktop, tower } = yield* copies;
+      desktop.switchOn([tower.environmentId], { start: true });
+      tower.switchOn([desktop.environmentId]);
+      yield* serverRounds([desktop, tower], 4);
+      assert.deepStrictEqual(runners([desktop, tower]), ["Desktop", "Tower"]);
+    }),
+  );
+
+  it.effect("the runner that leaves and joins again runs again, so the pair never rests both", () =>
+    Effect.gen(function* () {
+      const { desktop, clone, tower } = yield* copies;
+      const all = [clone, desktop, tower];
+      const others = (seat: ShareSeat) =>
+        all.filter((other) => other !== seat).map((other) => other.environmentId);
+      for (const seat of all) seat.switchOn(others(seat), seat === desktop ? { start: true } : {});
+      yield* serverRounds(all, 6);
+      assert.deepStrictEqual(runners([desktop, clone]), ["Desktop"]);
+      desktop.switchOff();
+      yield* desktop.unlink;
+      yield* serverRounds(all, 3);
+      assert.notInclude(clone.members(), "env-desktop");
+      desktop.switchOn(others(desktop), { enabledAt: yield* laterThanNow });
+      yield* serverRounds(all, 6);
+      assert.include(desktop.members(), "env-clone");
+      assert.deepStrictEqual(runners([desktop, clone]), ["Desktop"]);
+    }),
+  );
+});
+
+describe("PersonalShare: a machine the owner removed (1448 AC-07)", () => {
+  const two = Effect.gen(function* () {
+    const network: Network = new Map();
+    const desktop = yield* makeShareSeat(network, "desktop", "Desktop");
+    const laptop = yield* makeShareSeat(network, "laptop", "Laptop");
+    desktop.switchOn([laptop.environmentId], { start: true });
+    laptop.switchOn([desktop.environmentId]);
+    pairUp(desktop, laptop);
+    yield* desktop.write("notes.md", "Desktop notes.\n");
+    return { desktop, laptop, all: [desktop, laptop] };
+  });
+
+  it.effect(
+    "gets nothing and joins nothing while its removal waits, whenever its switch went on",
+    () =>
+      Effect.gen(function* () {
+        const { desktop, laptop, all } = yield* two;
+        desktop.setRemoving([laptop.environmentId]);
+        laptop.switchOn([desktop.environmentId], { enabledAt: "2099-01-01T00:00:00.000Z" });
+        yield* serverRounds(all, 4);
+        assert.isTrue(desktop.sent.every((entry) => entry.request.content === undefined));
+        assert.isTrue(desktop.received.every((entry) => entry.response?.content === undefined));
+        assert.deepStrictEqual(yield* laptop.contents, {});
+        assert.notInclude(desktop.members(), "env-laptop");
+        desktop.setRemoving([]);
+        yield* serverRounds(all, 4);
+        assert.deepStrictEqual(desktop.members(), ["env-desktop", "env-laptop"]);
+      }),
+  );
+
+  it.effect("stays out of a two-machine link until its own switch is turned on again", () =>
+    Effect.gen(function* () {
+      const { desktop, laptop, all } = yield* two;
+      yield* serverRounds(all, 4);
+      assert.deepStrictEqual(desktop.members(), ["env-desktop", "env-laptop"]);
+      // What `PersonalLinkService.leave` writes when the other machine is removed.
+      const settings = desktop.current().workspaceSettings!;
+      const removedAt = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
+      const left = yield* unlinkedPersonalIdentity(
+        desktop.current(),
+        desktop.environmentId,
+        removedAt,
+      );
+      yield* desktop.projects.update({
+        projectId: desktop.projectId,
+        ownership: {
+          mode: "unlink",
+          expectedRevision: settings.revision,
+          logicalProject: left!.logicalProject,
+          coordinatorBinding: {
+            ...left!.coordinatorBinding,
+            removedMembers: [
+              { environmentId: laptop.environmentId, projectId: laptop.projectId, removedAt },
+            ],
+          },
+        },
+      } as never);
+      // Still confirmed on both sides, and still switched on.
+      yield* serverRounds(all, 6);
+      assert.deepStrictEqual(desktop.members(), ["env-desktop"]);
+      assert.deepStrictEqual(laptop.members(), ["env-laptop"]);
+      laptop.switchOn([desktop.environmentId], { enabledAt: yield* laterThanNow });
+      yield* serverRounds(all, 6);
+      assert.deepStrictEqual(desktop.members(), ["env-desktop", "env-laptop"]);
+      assert.deepStrictEqual(laptop.members(), ["env-desktop", "env-laptop"]);
     }),
   );
 });

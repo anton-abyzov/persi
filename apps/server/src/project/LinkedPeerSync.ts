@@ -113,6 +113,7 @@ import {
   personalPairRoles,
   personalPassHolds,
 } from "./personalPairDrivers.ts";
+import { personalRemovalNotes, reachUnlessRemoved } from "./personalRemovalNotes.ts";
 import { PersonalShareEngine } from "./PersonalShareEngine.ts";
 import { PersonalShareReconciler } from "./PersonalShareReconciler.ts";
 
@@ -1375,7 +1376,7 @@ export const make = Effect.gen(function* () {
     adoptMembers: link.adoptMembers,
     addPredecessorMembers: link.addPredecessorMembers,
     ...personalPeerSyncDeps(projects, environment, yield* WorkGrants.WorkGrants),
-    personalReach: share.reach,
+    personalReach: reachUnlessRemoved(yield* personalRemovalNotes, share.reach),
     personalSwitchOn: share.switchOn,
     memory,
     plans,

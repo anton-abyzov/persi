@@ -173,6 +173,8 @@ export const ProjectCoordinatorBinding = Schema.Struct({
         logicalProjectId: Schema.String.check(Schema.isMaxLength(512)),
         members: Schema.Array(LogicalProjectMember).check(Schema.isMaxLength(64)),
         leftAt: IsoDateTime,
+        /** Whether this copy ran the routines on that link; absent on entries from before (1448 AC-09). */
+        routineOwner: Schema.optional(Schema.Boolean),
       }),
     ).check(Schema.isMaxLength(8)),
   ),

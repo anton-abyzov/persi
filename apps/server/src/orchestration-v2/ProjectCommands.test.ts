@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
 import {
+  ownershipRejection,
   planProjectCommand,
   encodeProjectCommandRejection,
   decodeProjectCommandRejection,
@@ -748,6 +749,32 @@ describe("explicit link ownership modes", () => {
         coordinatorBinding: binding,
       }),
     );
+  });
+
+  it("lets a personal seat remove the copy of itself on another machine, never every copy", () => {
+    const binding = { epoch: 0, state: "active" as const };
+    // `userdata` copied to another machine: the same project id there (1448 AC-07, AC-09).
+    const copy = { ...self, environmentId: "copied" as never };
+    const removal = (kind: "personal" | "code", members: ReadonlyArray<typeof other>) =>
+      ownershipRejection(
+        self.projectId,
+        {
+          ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+          kind,
+          logicalProject: { ...standalone, members: [self, copy, other] },
+          coordinatorBinding: binding,
+        },
+        {
+          mode: "remove-member",
+          expectedRevision: 0,
+          logicalProject: { ...standalone, members: [...members] },
+          coordinatorBinding: binding,
+        },
+      );
+    assert.isUndefined(removal("personal", [self, other]));
+    assert.include(removal("personal", [other]) ?? "", "keeps this project");
+    // A code project's rule stays as it was.
+    assert.include(removal("code", [self, other]) ?? "", "keeps this project");
   });
 
   it("lets a removal remember only the members it removes", () => {

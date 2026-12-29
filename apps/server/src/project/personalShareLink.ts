@@ -23,6 +23,7 @@ import {
   type ProjectCoordinatorBinding,
   ThreadId,
 } from "@specweave-studio/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -39,7 +40,7 @@ import {
 } from "./personalAutoMerge.ts";
 import type { PersonalLinkSnapshotter } from "./personalLinkSnapshot.ts";
 import { bindingRelinking } from "./PersonalLinkService.ts";
-import { computePersonalSettingsPatch } from "./PersonalPeerSync.ts";
+import { computePersonalSettingsPatch, settingsRetrySlot } from "./PersonalPeerSync.ts";
 import type * as PersonalRestorePoint from "./personalRestorePoint.ts";
 import { seriesPointOf, seriesStartOf } from "./personalRestorePoint.ts";
 import type * as ProjectService from "./ProjectService.ts";
@@ -275,7 +276,10 @@ const takeLinkSettings = (
     yield* services.projects
       .update({
         projectId: project.id,
-        commandId: CommandId.make(`percy-take-settings:${project.id}:${settings.revision}`),
+        // A refused id stays refused: a later try, once the name is free, is a new command.
+        commandId: CommandId.make(
+          `percy-take-settings:${project.id}:${settings.revision}:${settingsRetrySlot(yield* Clock.currentTimeMillis)}`,
+        ),
         ...(patch.title !== undefined ? { title: patch.title } : {}),
         ...(patch.projectIcon !== undefined ? { projectIcon: patch.projectIcon } : {}),
         ...(touches
@@ -313,13 +317,43 @@ const membersWith = (
 ): Array<LogicalProjectMember> =>
   dedupe([...members.filter((member) => member.environmentId !== self.environmentId), self]);
 
+/**
+ * Whether a seat runs the routines once it is on `identity` (1448 AC-09). A copied
+ * `userdata` folder gives two members one project id and the same routines, so only one of
+ * them may run them: the seat the owner starts the link from. A copy that joins rests,
+ * unless it comes back to a link it left as the runner. Every other seat keeps its setting.
+ */
+const runsRoutines = (
+  binding: ProjectCoordinatorBinding | undefined,
+  identity: LogicalProject,
+  self: LogicalProjectMember,
+  part: {
+    /** The owner chose this seat to start the link. */
+    readonly start: boolean;
+    /** The link exists already, so this seat may have been on it, or be its starter come late. */
+    readonly existing: boolean;
+  },
+): boolean => {
+  const listsCopy = (members: ReadonlyArray<LogicalProjectMember>) =>
+    members.some(
+      (member) =>
+        member.projectId === self.projectId && member.environmentId !== self.environmentId,
+    );
+  if (!listsCopy(identity.members)) return binding?.routineOwner ?? true;
+  if (!part.existing) return part.start;
+  const left = (binding?.formerLinks ?? []).find(
+    (entry) => entry.logicalProjectId === identity.id && listsCopy(entry.members),
+  );
+  return left?.routineOwner ?? part.start;
+};
+
 /** Writes `identity` on a seat in no link with others (join-as-member), last of every step. */
 const writeJoin = (
   services: ShareLinkServices,
   project: Project,
   identity: LogicalProject,
   nowIso: string,
-  extras: { readonly title?: string; readonly force?: boolean },
+  extras: { readonly title?: string; readonly force?: boolean; readonly routineOwner: boolean },
 ) =>
   Effect.gen(function* () {
     const settings = project.workspaceSettings ?? DEFAULT_PROJECT_WORKSPACE_SETTINGS;
@@ -333,8 +367,12 @@ const writeJoin = (
         epoch: binding?.epoch ?? 0,
         state: "active",
         operationId: `percy-share:${identity.id}`,
-        routineOwner: binding?.routineOwner ?? true,
+        routineOwner: extras.routineOwner,
         ...(formerLinks.length > 0 ? { formerLinks } : {}),
+        // Machines removed here stay removed, but for the ones this link lists.
+        ...(binding?.removedMembers === undefined
+          ? {}
+          : { removedMembers: binding.removedMembers }),
       },
       identity.members,
       nowIso,
@@ -383,6 +421,8 @@ export const joinLink = (
     readonly machineLabel: string;
     readonly linkId: string;
     readonly title: string;
+    /** The owner's "start from this machine" on this seat's switch. */
+    readonly start: boolean;
     readonly peer: PersonalShareContent;
     readonly nowIso: string;
     /** When the owner last turned this seat's switch on: a series begins there. */
@@ -413,13 +453,21 @@ export const joinLink = (
     const self = selfMemberFor(project, input.selfEnvironmentId);
     const members = membersWith(input.peer.link?.members ?? [input.peer.self], self);
     yield* requireSwitchOn(input.switchOn);
-    yield* writeJoin(
-      services,
-      project,
-      { id: input.linkId, title: input.title, coordinatorId: self.coordinatorThreadId, members },
-      input.nowIso,
-      {},
-    );
+    const identity = {
+      id: input.linkId,
+      title: input.title,
+      coordinatorId: self.coordinatorThreadId,
+      members,
+    };
+    yield* writeJoin(services, project, identity, input.nowIso, {
+      routineOwner: runsRoutines(
+        project.workspaceSettings?.coordinatorBinding,
+        identity,
+        self,
+        // A lone starter that both seats' settings passed over joins as any other copy.
+        { start: input.start && input.peer.link !== null, existing: input.peer.link !== null },
+      ),
+    });
     return copies;
   });
 
@@ -451,18 +499,20 @@ export const startLink = (
     const project = yield* reload(services, input.project);
     const self = selfMemberFor(project, input.selfEnvironmentId);
     yield* requireSwitchOn(input.switchOn);
-    yield* writeJoin(
-      services,
-      project,
-      {
-        id: link.id,
-        title: link.title,
-        coordinatorId: self.coordinatorThreadId,
-        members: membersWith(link.members, self),
-      },
-      input.nowIso,
-      { title: link.title, force: true },
-    );
+    const identity = {
+      id: link.id,
+      title: link.title,
+      coordinatorId: self.coordinatorThreadId,
+      members: membersWith(link.members, self),
+    };
+    yield* writeJoin(services, project, identity, input.nowIso, {
+      title: link.title,
+      force: true,
+      routineOwner: runsRoutines(project.workspaceSettings?.coordinatorBinding, identity, self, {
+        start: true,
+        existing: false,
+      }),
+    });
     return copies;
   });
 
