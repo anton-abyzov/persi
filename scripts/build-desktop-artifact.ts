@@ -69,6 +69,16 @@ import {
   macVoicePrograms,
 } from "./lib/mac-live-control.ts";
 import { MAC_DMG_FORMAT, macVoiceHelperStripArgs } from "./lib/mac-artifact-trim.ts";
+import { moduleMarkersFromSourceMap } from "./lib/bundle-minify.ts";
+import {
+  LINUX_NATIVE_EXCLUSIONS,
+  MAC_STAGED_ADDON_EXCLUSIONS,
+  NODE_PTY_SOURCE_BUILD_MODULE,
+  RESOURCE_MONITOR_STAGING_EXCLUSIONS,
+  UNUSED_NODE_MODULES_FILE_EXCLUSIONS,
+  WINDOWS_FILE_EXCLUSIONS,
+  windowsServerUnusedGlobs,
+} from "./lib/desktop-package-exclusions.ts";
 import {
   stageMacLocalSpeech,
   type MacLocalSpeechRunner,
@@ -1190,17 +1200,24 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/icon.icon/**/*",
   "!apps/desktop/gnome-extension",
   "!apps/desktop/gnome-extension/**/*",
+  ...RESOURCE_MONITOR_STAGING_EXCLUSIONS,
+  ...UNUSED_NODE_MODULES_FILE_EXCLUSIONS,
 ] as const;
 // Windows terminal helpers cannot run on macOS and slow signing and notarization.
-export const MAC_FILE_EXCLUSIONS = [
+const NODE_PTY_WINDOWS_FILE_EXCLUSIONS = [
   "!**/node_modules/node-pty/prebuilds/win32-*/**/*",
   "!**/node_modules/node-pty/third_party/conpty/**/*",
+] as const;
+export const MAC_FILE_EXCLUSIONS = [
+  ...NODE_PTY_WINDOWS_FILE_EXCLUSIONS,
+  ...MAC_STAGED_ADDON_EXCLUSIONS,
 ] as const;
 // Linux builds node-pty from source, so every prebuild in the package is for
 // another platform (58 MB of it Windows debug symbols).
 export const LINUX_FILE_EXCLUSIONS = [
-  ...MAC_FILE_EXCLUSIONS,
+  ...NODE_PTY_WINDOWS_FILE_EXCLUSIONS,
   "!**/node_modules/node-pty/prebuilds/darwin-*/**/*",
+  ...LINUX_NATIVE_EXCLUSIONS,
 ] as const;
 
 // node-pty publishes both Darwin prebuilds in one package. Single-architecture
@@ -1242,13 +1259,17 @@ export const WINDOWS_SERVER_ASAR_IGNORE_GLOBS = [
   "**/*.map",
 ] as const;
 
-export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type) {
+export function resolveWindowsServerAsarIgnoreGlobs(
+  arch: typeof BuildArch.Type,
+  nodePtyBuiltFromSource = false,
+) {
   const unusedArch = arch === "arm64" ? "x64" : "arm64";
   const unusedPrebuild = `**/node_modules/node-pty/prebuilds/win32-${unusedArch}`;
   const unusedConpty = `**/node_modules/node-pty/third_party/conpty/*/win10-${unusedArch}`;
 
   return [
     ...WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
+    ...windowsServerUnusedGlobs({ nodePtyBuiltFromSource }),
     unusedPrebuild,
     `${unusedPrebuild}/**`,
     unusedConpty,
@@ -3491,7 +3512,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         ? resolveMacFileExclusions(arch)
         : platform === "linux"
           ? LINUX_FILE_EXCLUSIONS
-          : []),
+          : WINDOWS_FILE_EXCLUSIONS),
       ...(jarvisHelper ? WINDOWS_LIVE_CONTROL_FILE_EXCLUSIONS : []),
     ],
     directories: {
@@ -3864,6 +3885,10 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
   readonly arch: typeof BuildArch.Type;
 }) {
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const nodePtyBuiltFromSource = yield* fs.exists(
+    path.join(input.sourceDir, NODE_PTY_SOURCE_BUILD_MODULE),
+  );
   yield* Effect.tryPromise({
     try: () =>
       createPackageWithOptions(input.sourceDir, input.asarPath, {
@@ -3873,7 +3898,7 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
         // not against the absolute paths it crawls, so anchor it at the source.
         globOptions: {
           cwd: input.sourceDir,
-          ignore: resolveWindowsServerAsarIgnoreGlobs(input.arch),
+          ignore: resolveWindowsServerAsarIgnoreGlobs(input.arch, nodePtyBuiltFromSource),
         },
       }),
     catch: (cause) => new WindowsServerSidecarPackError({ asarPath: input.asarPath, cause }),
@@ -4541,8 +4566,20 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     const inlined = new Set<string>();
     const inlinedPackages = new Set<string>();
     for (const chunkName of chunkNames) {
-      const source = yield* fs.readFileString(path.join(distDirs.serverDist, chunkName));
-      const scan = findInlinedExternalPackages(source);
+      const chunkPath = path.join(distDirs.serverDist, chunkName);
+      const chunk = yield* fs.readFileString(chunkPath);
+      let scan = findInlinedExternalPackages(chunk);
+      // Minified chunks carry no module comments; their source maps list the same modules.
+      if (scan.regionCount === 0 && (yield* fs.exists(`${chunkPath}.map`))) {
+        scan = findInlinedExternalPackages(
+          moduleMarkersFromSourceMap(yield* fs.readFileString(`${chunkPath}.map`)),
+        );
+      } else if (scan.regionCount === 0 && chunk.length > 4096) {
+        // Only re-export stubs come without a map; a real chunk without one cannot be scanned.
+        return yield* new InlinedExternalPackageError({
+          packages: [`<${chunkName} has no source map; the bundle scan cannot read it>`],
+        });
+      }
       totalRegions += scan.regionCount;
       for (const name of scan.inlined) inlined.add(name);
       for (const name of scan.inlinedPackages) inlinedPackages.add(name);

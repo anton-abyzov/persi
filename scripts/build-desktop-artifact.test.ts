@@ -117,6 +117,7 @@ import {
 } from "./lib/mac-live-control.ts";
 import { MacLocalSpeechHashMismatchError, stageMacLocalSpeech } from "./lib/mac-local-speech.ts";
 import { MAC_SCREEN_CONTROL_EXTRA_RESOURCES } from "./lib/mac-screen-control-helper.ts";
+import { WINDOWS_FILE_EXCLUSIONS } from "./lib/desktop-package-exclusions.ts";
 import { HostProcessArchitecture, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { symlinksSupported } from "@specweave-studio/shared/testing/symlinks";
 
@@ -864,7 +865,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.notProperty(win, "afterPack");
       assert.deepStrictEqual(mac.files, [...DESKTOP_FILE_EXCLUSIONS, ...MAC_FILE_EXCLUSIONS]);
       assert.deepStrictEqual(linux.files, [...DESKTOP_FILE_EXCLUSIONS, ...LINUX_FILE_EXCLUSIONS]);
-      assert.deepStrictEqual(win.files, DESKTOP_FILE_EXCLUSIONS);
+      assert.deepStrictEqual(win.files, [...DESKTOP_FILE_EXCLUSIONS, ...WINDOWS_FILE_EXCLUSIONS]);
       assert.deepStrictEqual(winWithoutWslRuntime.files, win.files);
       assert.notProperty(mac.mac as Record<string, unknown>, "sign");
       // Unsigned builds are signed ad-hoc so macOS accepts their notifications.

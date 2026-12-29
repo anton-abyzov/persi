@@ -4,6 +4,7 @@ import { Rolldown } from "vite-plus/pack";
 
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { BUNDLE_MINIFY } from "../../scripts/lib/bundle-minify.ts";
 
 const repoEnv = loadRepoEnv();
 
@@ -15,6 +16,8 @@ const repoEnv = loadRepoEnv();
 const isMainProcessExternal = (id: string) =>
   id === "electron" || id.startsWith("electron/") || isDesktopRuntimeExternalDependency(id);
 const shouldLaunchElectronAfterPack = process.env.STUDIO_DESKTOP_DEV === "1";
+// Every entry is minified with names kept (scripts/lib/bundle-minify.ts); the dev loop is not.
+const minify = shouldLaunchElectronAfterPack ? "dce-only" : BUNDLE_MINIFY;
 const publicConfigDefine = {
   __STUDIO_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
     repoEnv.STUDIO_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
@@ -77,6 +80,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       outputOptions: { codeSplitting: false },
@@ -94,6 +98,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       entry: [
@@ -115,6 +120,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/screenShare/linux/screenShareWindowsProgram.ts"],
       clean: false,
@@ -130,6 +136,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       outputOptions: { codeSplitting: false },
       entry: { "screen-host": "src/screenShare/linux/screenHostMain.ts" },
@@ -142,6 +149,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/boot.ts", "src/compileCache.ts", "src/linuxCleanRestart.ts"],
       clean: false,
@@ -158,6 +166,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       entry: ["src/preload.ts"],
@@ -177,6 +186,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/preview-pick-preload.ts"],
       plugins: [pageWorldFunction()],
@@ -189,6 +199,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/preview-pip-preload.ts"],
     },
@@ -198,6 +209,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/mac-permission-preload.ts"],
     },
@@ -207,6 +219,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/screen-share-preload.ts"],
     },
@@ -216,6 +229,7 @@ export default defineConfig({
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
+      minify,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/live-agent-voice-preload.ts"],
     },
