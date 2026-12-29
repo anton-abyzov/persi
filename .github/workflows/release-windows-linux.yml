@@ -951,7 +951,7 @@ jobs:
     environment: release
     timeout-minutes: 90
     # id-token and attestations: actions/attest-build-provenance, real runs of a public repository only.
-    # actions: the last step starts release-train.yml.
+    # actions: the last step starts release-train.yml and update-timing.yml.
     permissions:
       contents: read
       id-token: write
@@ -1322,14 +1322,14 @@ jobs:
       # The Windows and Linux files and feeds are on the release now, so Release train marks them
       # available on a build that is Latest with them pending, or promotes the build if it was not
       # yet (docs/studio/release-train.md). Last, after the notes were edited above. Never a reason
-      # to fail the attach: the train also runs hourly.
-      - name: Ask for the promotion to Latest
+      # to fail the attach: the train also runs hourly. Then update-timing.yml times this version.
+      - name: Ask for the promotion to Latest and the update timing
         if: needs.plan.outputs.dry_run != 'true' && contains(fromJSON('["anton-abyzov/persi","anton-abyzov/specwithcode"]'), github.repository)
         continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run release-train.yml -R "$GITHUB_REPOSITORY" --ref main
+        run: gh workflow run release-train.yml -R "$GITHUB_REPOSITORY" --ref main; gh workflow run update-timing.yml -R "$GITHUB_REPOSITORY" --ref main -f version="$VERSION"
 
   # release.sh's SHA256SUMS (macOS app, CLI and service archives) gets a detached signature with
   # the key that signs SHA256SUMS-windows-linux. SHA256SUMS itself is never changed: each release's

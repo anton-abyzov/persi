@@ -7,14 +7,14 @@ name: Update timing
 # format as the .deb x64 proof in linux-update-proof.yml. A manual run with deb_compression also
 # times a .deb install with xz and with zstd (scripts/release/deb-compression-timing.mjs).
 #
-# Nothing waits for this workflow: it starts after a "Release Windows and Linux" run ends and only
-# reads that run's artifacts, and no release job needs it. A manual run times a published release.
+# Nothing waits for this workflow and no release job needs it. "Release Windows and Linux" starts
+# it for its version once the files are attached, in its last step; a person can start it for any
+# published release. It is dispatched, not chained with workflow_run: the real release run is
+# itself started with the Actions token, and GitHub starts no workflow_run for such a run (only
+# the skipped release-event run and the hourly catch-up got one, and they build nothing).
 # A release without a package's file, or without an older release that has it, skips that package
 # with a notice.
 on:
-  workflow_run:
-    workflows: ["Release Windows and Linux"]
-    types: [completed]
   workflow_dispatch:
     inputs:
       version:
@@ -29,10 +29,9 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
-  group: update-timing-${{ github.event.workflow_run.id || inputs.version }}
+  group: update-timing-${{ inputs.version }}
   cancel-in-progress: true
 
 env:
@@ -40,54 +39,29 @@ env:
 
 jobs:
   plan:
-    name: Find the candidate
-    # A catch-up run that found nothing to build leaves no artifacts: plan finds no builds and
-    # every timing job skips.
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    name: Check the version
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       version: ${{ steps.find.outputs.version }}
-      run_id: ${{ steps.find.outputs.run_id }}
-      builds: ${{ steps.find.outputs.builds }}
     steps:
-      - name: Read the release run's artifacts
+      - name: Check the version
         id: find
         env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          if [ -n "$INPUT_VERSION" ]; then
-            [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must look like 1.2.3"; exit 1; }
-            { echo "version=$INPUT_VERSION"; echo "run_id="; echo "builds=win-x64 linux-x64 linux-arm64"; } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" --paginate \
-            --jq '.artifacts[] | select(.expired | not) | .name')
-          version=$({ grep -E '^windows-linux-[0-9]+\.[0-9]+\.[0-9]+-(win|linux)-(x64|arm64)$' <<<"$names" || true; } \
-            | sed -E 's/^windows-linux-([0-9.]+)-.*$/\1/' | sort -u)
-          if [ -z "$version" ] || [ "$(wc -l <<<"$version")" -ne 1 ]; then
-            echo "Run $RUN_ID left no single version's builds; nothing to time."
-            { echo "version="; echo "run_id=$RUN_ID"; echo "builds="; } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          builds=$({ grep -E "^windows-linux-$version-(win-x64|linux-x64|linux-arm64)$" <<<"$names" || true; } \
-            | sed -E "s/^windows-linux-$version-//" | tr '\n' ' ')
-          echo "version $version, builds: $builds"
-          { echo "version=$version"; echo "run_id=$RUN_ID"; echo "builds=$builds"; } >> "$GITHUB_OUTPUT"
+          [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must look like 1.2.3"; exit 1; }
+          echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
 
   nsis:
     name: Windows installer update ${{ needs.plan.outputs.version }}
     needs: plan
-    if: contains(needs.plan.outputs.builds, 'win-x64')
     runs-on: windows-2025
     continue-on-error: true
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       VERSION: ${{ needs.plan.outputs.version }}
-      RUN_ID: ${{ needs.plan.outputs.run_id }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,14 +71,6 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.20.0
-      - name: Download the candidate
-        if: ${{ needs.plan.outputs.run_id != '' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-linux-${{ needs.plan.outputs.version }}-win-x64
-          path: ${{ runner.temp }}/candidate
-          run-id: ${{ needs.plan.outputs.run_id }}
-          github-token: ${{ github.token }}
       - name: Fetch the previous release
         id: fetch
         shell: bash
@@ -112,7 +78,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           node scripts/release/update-timing-proof.mjs fetch --kind nsis --version "$VERSION" \
-            --candidate-dir "$RUNNER_TEMP/candidate" --previous-dir "$RUNNER_TEMP/previous" --run-id "$RUN_ID"
+            --candidate-dir "$RUNNER_TEMP/candidate" --previous-dir "$RUNNER_TEMP/previous"
       - name: Time the update
         if: steps.fetch.outputs.ready == 'true'
         shell: bash
@@ -131,15 +97,13 @@ jobs:
   appimage:
     name: AppImage update ${{ needs.plan.outputs.version }}
     needs: plan
-    if: contains(needs.plan.outputs.builds, 'linux-x64')
     # The release builds Linux here; Ubuntu 24.04 restricts the user namespaces the AppImage's
     # sandbox needs.
     runs-on: ubuntu-22.04
     continue-on-error: true
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       VERSION: ${{ needs.plan.outputs.version }}
-      RUN_ID: ${{ needs.plan.outputs.run_id }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -158,21 +122,13 @@ jobs:
           if ! command -v fusermount3 >/dev/null && ! command -v fusermount >/dev/null; then
             sudo apt-get install -y -q fuse3
           fi
-      - name: Download the candidate
-        if: ${{ needs.plan.outputs.run_id != '' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-linux-${{ needs.plan.outputs.version }}-linux-x64
-          path: ${{ runner.temp }}/candidate
-          run-id: ${{ needs.plan.outputs.run_id }}
-          github-token: ${{ github.token }}
       - name: Fetch the previous release
         id: fetch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           node scripts/release/update-timing-proof.mjs fetch --kind appimage --version "$VERSION" \
-            --candidate-dir "$RUNNER_TEMP/candidate" --previous-dir "$RUNNER_TEMP/previous" --run-id "$RUN_ID"
+            --candidate-dir "$RUNNER_TEMP/candidate" --previous-dir "$RUNNER_TEMP/previous"
       - name: Time the update
         if: steps.fetch.outputs.ready == 'true'
         run: |
@@ -190,14 +146,12 @@ jobs:
   deb-arm64:
     name: .deb arm64 update ${{ needs.plan.outputs.version }}
     needs: plan
-    if: contains(needs.plan.outputs.builds, 'linux-arm64')
     # The runner the release builds arm64 Linux on.
     runs-on: ubuntu-22.04-arm
     continue-on-error: true
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       VERSION: ${{ needs.plan.outputs.version }}
-      RUN_ID: ${{ needs.plan.outputs.run_id }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -214,21 +168,13 @@ jobs:
           # The user service manager a desktop session has: the app restarts through it.
           sudo loginctl enable-linger "$USER"
           sudo systemctl start "user@$(id -u).service"
-      - name: Download the candidate
-        if: ${{ needs.plan.outputs.run_id != '' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-linux-${{ needs.plan.outputs.version }}-linux-arm64
-          path: ${{ runner.temp }}/candidate
-          run-id: ${{ needs.plan.outputs.run_id }}
-          github-token: ${{ github.token }}
       - name: Fetch the previous release
         id: fetch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           node scripts/release/update-timing-proof.mjs fetch --kind deb-arm64 --version "$VERSION" \
-            --candidate-dir "$RUNNER_TEMP/candidate" --previous-dir "$RUNNER_TEMP/previous" --run-id "$RUN_ID"
+            --candidate-dir "$RUNNER_TEMP/candidate" --previous-dir "$RUNNER_TEMP/previous"
       - name: Time the update
         if: steps.fetch.outputs.ready == 'true'
         # The versioned .deb by name: the artifact also carries the version-free copies.
@@ -255,13 +201,12 @@ jobs:
     name: .deb install time, xz and zstd ${{ needs.plan.outputs.version }}
     needs: plan
     # Manual only: it answers one question (zstd or xz for the .deb), not one per release.
-    if: inputs.deb_compression && contains(needs.plan.outputs.builds, 'linux-x64')
+    if: inputs.deb_compression
     runs-on: ubuntu-22.04
     continue-on-error: true
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       VERSION: ${{ needs.plan.outputs.version }}
-      RUN_ID: ${{ needs.plan.outputs.run_id }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
