@@ -66,15 +66,6 @@ export type PersonalLinkPreviewInput = typeof PersonalLinkPreviewInput.Type;
  * personal assistants. Never carries `workspaceRoot`, git fingerprints, or
  * chat snippets.
  */
-/** One syncable memory file in a preview: its name and a content hash, never its content. */
-export const PersonalLinkPreviewMemoryFile = Schema.Struct({
-  name: Schema.String,
-  sha256: Schema.String,
-  updatedAt: Schema.String,
-  byteLength: Schema.Int,
-});
-export type PersonalLinkPreviewMemoryFile = typeof PersonalLinkPreviewMemoryFile.Type;
-
 export const PersonalLinkPreview = Schema.Struct({
   protocolVersion: Schema.Int,
   projectId: ProjectId,
@@ -83,14 +74,12 @@ export const PersonalLinkPreview = Schema.Struct({
   memoryFileCount: Schema.Int,
   machineLabel: Schema.String,
   memoryFileNames: Schema.Array(Schema.String),
+  /** Null, none and true for every seat (AC-04): kept only so an earlier window can read a preview. */
   logicalProjectId: Schema.NullOr(TrimmedNonEmptyString),
   members: Schema.Array(LogicalProjectMember),
   routineOwner: Schema.Boolean,
   /** This seat as a link member; absent from previews made before migration support. */
   self: Schema.optional(LogicalProjectMember),
-  createdAt: Schema.optional(Schema.String),
-  /** Syncable files with content hashes, for the clash review. */
-  memoryFiles: Schema.optional(Schema.Array(PersonalLinkPreviewMemoryFile)),
   /** The seat's settings revision and memory digest the owner approved. */
   settingsRevision: Schema.optional(Schema.Int),
   memoryDigest: Schema.optional(Schema.String),

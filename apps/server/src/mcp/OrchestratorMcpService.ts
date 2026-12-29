@@ -2898,6 +2898,32 @@ const make = Effect.gen(function* () {
       );
     });
 
+  /** Who reads a routine: the calling thread's project, or an MCP client without a thread. */
+  interface RoutineReader {
+    readonly projectId: ProjectId | undefined;
+    readonly remoteCoordinator: boolean;
+  }
+  const routineReader = (
+    scope: McpInvocationScope,
+    parent: { readonly thread: { readonly projectId: ProjectId } } | undefined,
+  ): RoutineReader => ({
+    projectId: parent?.thread.projectId,
+    remoteCoordinator: scope.client?.principal?.kind === "coordinator",
+  });
+
+  /**
+   * The rule for a personal assistant's chats (`assertPersonalThreadReadable`), for its
+   * routines: their prompts are as private, so another project's thread and another
+   * machine's coordinator never see them (1448 AC-01). Unreadable projects stay hidden.
+   */
+  const mayReadRoutinesOf = (caller: RoutineReader, projectId: ProjectId) =>
+    !caller.remoteCoordinator && (caller.projectId === undefined || caller.projectId === projectId)
+      ? Effect.succeed(true)
+      : projects.getById(projectId, { includeDeleted: true }).pipe(
+          Effect.map((found) => Option.isNone(found) || !isPersonalAssistantProject(found.value)),
+          Effect.orElseSucceed(() => false),
+        );
+
   /**
    * A scheduled task the caller may change: one whose runs execute at modes no
    * broader than the caller's own, so editing its prompt cannot run work above
@@ -3456,6 +3482,11 @@ const make = Effect.gen(function* () {
           (task) =>
             projectReachable(work, task.projectId).pipe(
               Effect.provideService(ProjectService.ProjectService, projects),
+              Effect.flatMap((reachable) =>
+                reachable
+                  ? mayReadRoutinesOf(routineReader(scope, parent), task.projectId)
+                  : Effect.succeed(false),
+              ),
             ),
         );
         // A personal assistant lists no routines of a project switched off for it (1687).

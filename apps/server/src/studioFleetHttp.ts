@@ -122,6 +122,7 @@ import * as WorkGrants from "./fleet/WorkGrants.ts";
 import { coordinatorOfPrincipal, managingCoordinators } from "./fleet/workGrantPolicy.ts";
 import { coordinatorLabels, workGrantsSnapshot } from "./fleet/workGrantsSnapshot.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
+import * as PersonalShare from "./project/PersonalShare.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ServerSettings from "./serverSettings.ts";
@@ -256,6 +257,7 @@ export const layer = HttpApiBuilder.group(
       ),
     );
     const directEndpoints = yield* Effect.serviceOption(DirectEndpoints.DirectEndpoints);
+    const personalShare = yield* Effect.serviceOption(PersonalShare.PersonalShare);
     const managedFolders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
     const isScratch = Option.isSome(managedFolders) ? managedFolders.value.isScratch : undefined;
     const authFailure = () =>
@@ -400,6 +402,7 @@ export const layer = HttpApiBuilder.group(
                       machine: added.id,
                       fetcher: fleetLink,
                       revokeWorkerAccess,
+                      leavePersi: false,
                     }).catch(() => undefined),
                   );
                   const remote = yield* Effect.serviceOption(RemoteWorkers.RemoteWorkers);
@@ -1208,6 +1211,7 @@ export const layer = HttpApiBuilder.group(
                   machine: payload.id,
                   fetcher: fleetLink,
                   revokeWorkerAccess,
+                  leavePersi: true,
                   unlinkPhones: (target) =>
                     Effect.runPromise(serverEnvironment.getEnvironmentId).then((hubEnvironmentId) =>
                       PhoneLinks.unlinkPhonesFrom({
@@ -1220,6 +1224,9 @@ export const layer = HttpApiBuilder.group(
                 }),
               catch: joinFailure,
             });
+            // Out of Persi now (1448 AC-07); its note keeps it out and is tried again if this fails.
+            if (Option.isSome(personalShare))
+              yield* Effect.ignore(personalShare.value.forgetRemoved);
             const remote = yield* Effect.serviceOption(RemoteWorkers.RemoteWorkers);
             if (Option.isSome(remote)) {
               if (remote.value.forgetMachineProfile) {

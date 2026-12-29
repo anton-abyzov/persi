@@ -557,13 +557,17 @@ export function ownershipRejection(
         )
       )
         return "Only the active coordinator can remove members, and its binding stays as it is.";
+      const ownEntries = identity!.members.filter((member) => member.projectId === projectId);
+      // A personal seat's `userdata` can be copied to another machine, which then has the same
+      // project id: that copy can be removed too, as long as one entry stays (1448 AC-07).
+      const keepsThisProject =
+        previous.kind === "personal"
+          ? ownEntries.length === 0 || selfEntries.length > 0
+          : includesAll(incoming.members, ownEntries);
       if (
         !includesAll(identity!.members, incoming.members) ||
         incoming.members.length >= identity!.members.length ||
-        !includesAll(
-          incoming.members,
-          identity!.members.filter((member) => member.projectId === projectId),
-        )
+        !keepsThisProject
       )
         return "Unlinking removes other members and keeps this project.";
       return undefined;

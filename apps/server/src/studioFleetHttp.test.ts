@@ -10,6 +10,7 @@ import {
   AuthSessionId,
   EnvironmentHttpApi,
   EnvironmentId,
+  PersonalLinkError,
   AuthAccessWriteScope,
   AuthFleetSkillsScope,
   AuthFleetUpdateScope,
@@ -47,6 +48,8 @@ import {
 import { fakeMachine, ORIGIN } from "./fleet/fleetMachine.testkit.ts";
 import * as FleetTargets from "./fleet/FleetTargets.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
+import * as PersonalShare from "./project/PersonalShare.ts";
+import { pendingPersonalRemovals } from "./project/personalRemovalNotes.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as FleetWorkerGrants from "./fleet/FleetWorkerGrants.ts";
@@ -160,6 +163,8 @@ async function api(
     readonly subject?: string;
     /** The device the session's client says it is. */
     readonly deviceType?: string;
+    /** Persi on this machine; only what the removal of a machine calls. */
+    readonly personalShare?: Pick<PersonalShare.PersonalShare["Service"], "forgetRemoved">;
     /** Optional override for RemoteWorkers methods (dismissWorker / recheckAuth). */
     readonly remoteWorkers?: Partial<RemoteWorkers.RemoteWorkersShape>;
   } = {},
@@ -263,6 +268,11 @@ async function api(
           fleetSkillWorker === undefined
             ? Layer.empty
             : Layer.succeed(FleetSkills.FleetSkillWorker, fleetSkillWorker),
+        ),
+        Layer.provide(
+          options.personalShare === undefined
+            ? Layer.empty
+            : Layer.succeed(PersonalShare.PersonalShare, options.personalShare as never),
         ),
         Layer.provide(
           fleetDiskRoom === undefined
@@ -541,6 +551,20 @@ async function api(
         headers: { host: "localhost:8319", authorization: "Bearer synthetic-session" },
       }),
     );
+  const remove = (
+    id: string,
+    headers: Record<string, string> = {
+      authorization: "Bearer synthetic-session",
+      origin: "http://localhost:8319",
+    },
+  ) =>
+    handler(
+      new Request("http://localhost:8319/api/studio/fleet/machines/remove", {
+        method: "POST",
+        headers: { "content-type": "application/json", host: "localhost:8319", ...headers },
+        body: JSON.stringify({ id }),
+      }),
+    );
   /** Takes a machine out of the fleet file here, as an edit by hand would. */
   const forget = async (id: string) => {
     const file = join(baseDir, "studio-fleet.json");
@@ -559,6 +583,7 @@ async function api(
     diskRoom,
     workers,
     add,
+    remove,
     forget,
     invite,
     tailscaleStatus,
@@ -580,6 +605,78 @@ afterEach(() => {
   phoneAuth.pairingLinks.length = 0;
   phoneAuth.revoked.length = 0;
   phoneAuth.revokedPairingLinks.length = 0;
+});
+describe("removing a machine over HTTP takes it out of Persi (1448 AC-07)", () => {
+  const removing = (fails = false) => {
+    const seen: string[][] = [];
+    let baseDir = "";
+    const options = {
+      personalShare: {
+        forgetRemoved: Effect.promise(async () => {
+          seen.push([...(await pendingPersonalRemovals(join(baseDir, "userdata")))]);
+        }).pipe(
+          Effect.andThen(
+            fails
+              ? Effect.fail(new PersonalLinkError({ code: "storage_failed", message: "busy" }))
+              : Effect.void,
+          ),
+        ),
+      },
+    };
+    return { seen, options, at: (dir: string) => (baseDir = dir) };
+  };
+  it("asks Persi to forget it at once, and still removes it when Persi cannot yet", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () => Promise.reject(new TypeError("offline"))),
+    );
+    for (const fails of [false, true]) {
+      const persi = removing(fails);
+      const owner = await api(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        persi.options,
+      );
+      try {
+        await owner.request();
+        persi.at(owner.baseDir());
+        expect((await owner.remove("m1")).status).toBe(200);
+        expect(persi.seen).toEqual([["env-m1"]]);
+        // The note stays until Persi itself drops it, so a failure is tried again.
+        expect([...(await pendingPersonalRemovals(join(owner.baseDir(), "userdata")))]).toEqual([
+          "env-m1",
+        ]);
+      } finally {
+        await owner.dispose();
+      }
+    }
+  });
+  it("leaves Persi alone when the caller may not remove machines", async () => {
+    const persi = removing();
+    const operator = await api(
+      [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      persi.options,
+    );
+    try {
+      await operator.request();
+      expect((await operator.remove("m1")).status).toBe(403);
+      expect(persi.seen).toEqual([]);
+      expect((await pendingPersonalRemovals(join(operator.baseDir(), "userdata"))).size).toBe(0);
+    } finally {
+      await operator.dispose();
+    }
+  });
 });
 describe("adding a machine over HTTP", () => {
   const invitation = encodeFleetJoinCode({

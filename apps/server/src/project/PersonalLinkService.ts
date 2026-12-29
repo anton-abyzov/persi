@@ -41,6 +41,7 @@ import {
   personalMemoryDigest,
   memoryDigestBeforeRenames,
 } from "./personalLinkSnapshot.ts";
+import { formerLinkOf } from "./PersonalPeerSync.ts";
 import { localOnlyMemorySet } from "./memorySecretScan.ts";
 import { sha256 } from "../nodeCrypto.ts";
 
@@ -86,6 +87,12 @@ const dedupeMembers = (
 const FORMER_LINKS_LIMIT = 8;
 
 /**
+ * Fields an earlier window still needs to read a preview. They say the same for
+ * every seat, linked or not, so a preview never tells who else is on the link.
+ */
+const PREVIEW_UNTOLD = { logicalProjectId: null, members: [], routineOwner: true } as const;
+
+/**
  * The binding a seat keeps once it leaves `identity` (1448 C1): the old link id
  * and its members, so a seat still on it is told this one left. Newest last.
  */
@@ -96,7 +103,7 @@ const formerLinksAfterLeaving = (
 ): NonNullable<ProjectCoordinatorBinding["formerLinks"]> =>
   [
     ...(binding?.formerLinks ?? []).filter((entry) => entry.logicalProjectId !== identity.id),
-    { logicalProjectId: identity.id, members: identity.members.slice(0, 64), leftAt },
+    formerLinkOf(identity, binding, leftAt),
   ].slice(-FORMER_LINKS_LIMIT);
 
 /**
@@ -129,6 +136,20 @@ export const bindingRelinking = (
     relinkedMembers: relinked,
   };
 };
+
+/** What `binding` remembers as removed once the machine `input` names is, at `removedAt`. */
+const withRemoved = (
+  binding: ProjectCoordinatorBinding | undefined,
+  identity: LogicalProject,
+  input: PersonalLinkLeaveInput,
+  removedAt: string,
+): NonNullable<ProjectCoordinatorBinding["removedMembers"]> =>
+  [
+    ...(binding?.removedMembers ?? []),
+    ...identity.members
+      .filter((member) => member.environmentId === input.removeEnvironmentId)
+      .map(({ environmentId, projectId }) => ({ environmentId, projectId, removedAt })),
+  ].slice(-256);
 
 const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
@@ -261,9 +282,8 @@ const make = Effect.gen(function* () {
         .map((file) => file.name)
         .toSorted();
       const hashes = yield* memoryHashes(project.id);
-      const syncable = new Set(syncableNames);
-      const self = yield* selfMemberOf(project);
-
+      // The allow-list of 1448 AC-04, and nothing else: no other machine of the link, no link
+      // id, no runner, no creation or edit times, no sizes and no per-file hashes.
       return {
         protocolVersion: PERSONAL_LINK_PROTOCOL_VERSION,
         projectId: project.id,
@@ -272,19 +292,8 @@ const make = Effect.gen(function* () {
         memoryFileCount: syncableNames.length,
         machineLabel: descriptor.label,
         memoryFileNames: syncableNames,
-        logicalProjectId: settings.logicalProject?.id ?? null,
-        members: settings.logicalProject?.members ?? [],
-        routineOwner: settings.coordinatorBinding?.routineOwner ?? true,
-        self,
-        createdAt: project.createdAt,
-        memoryFiles: hashes
-          .filter((file) => syncable.has(file.name))
-          .map(({ name, sha256: hash, updatedAt, byteLength }) => ({
-            name,
-            sha256: hash,
-            updatedAt,
-            byteLength,
-          })),
+        ...PREVIEW_UNTOLD,
+        self: yield* selfMemberOf(project),
         settingsRevision: settings.revision,
         memoryDigest: personalMemoryDigest(hashes),
       };
@@ -674,7 +683,12 @@ const make = Effect.gen(function* () {
           coordinatorId: self.coordinatorThreadId,
           members: [self],
         };
-        const freshBinding = unlinkedBinding;
+        // Remembered as with three machines (AC-07), so the removed one stays out until its
+        // owner turns Persi on again there.
+        const freshBinding: ProjectCoordinatorBinding = {
+          ...unlinkedBinding,
+          removedMembers: withRemoved(settings.coordinatorBinding, currentIdentity, input, leftAt),
+        };
         yield* writeOwnership(project, "personal-unlink-last", operationId, {
           mode: "unlink",
           logicalProject: freshIdentity,
@@ -687,21 +701,10 @@ const make = Effect.gen(function* () {
         };
       }
 
-      const removed = currentIdentity.members.filter(
-        (member) => member.environmentId === input.removeEnvironmentId,
-      );
       const currentBinding = settings.coordinatorBinding ?? { epoch: 0, state: "active" as const };
-      const now = leftAt;
       const nextBinding: ProjectCoordinatorBinding = {
         ...currentBinding,
-        removedMembers: [
-          ...(currentBinding.removedMembers ?? []),
-          ...removed.map((member) => ({
-            environmentId: member.environmentId,
-            projectId: member.projectId,
-            removedAt: now,
-          })),
-        ],
+        removedMembers: withRemoved(currentBinding, currentIdentity, input, leftAt),
       };
       const nextIdentity: LogicalProject = {
         ...currentIdentity,

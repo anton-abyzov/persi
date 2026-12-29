@@ -34,6 +34,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 
 import { currentCliName } from "../cli/cliName.ts";
 import * as CloudLink from "../cloud/CloudLink.ts";
@@ -44,6 +46,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import { personalLinkIdForAccount } from "./personalLinkId.ts";
 import * as PersonalLinkService from "./PersonalLinkService.ts";
+import { type PersonalRemovalNote, personalRemovalNotes } from "./personalRemovalNotes.ts";
 import * as PersonalRestorePoint from "./personalRestorePoint.ts";
 import { PersonalContinuation, type OwnerCheck } from "./personalContinuationAccess.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -95,6 +98,12 @@ export class PersonalShare extends Context.Service<
     readonly setShared: (
       input: PersonalLinkSetSharedInput,
     ) => Effect.Effect<PersonalShareStatus, PersonalLinkError>;
+    /**
+     * Takes the machines the owner removed from this one out of its Persi (1448 AC-07):
+     * the confirmed list, then the link. Repeats what an earlier try left; does nothing
+     * when no removal waits.
+     */
+    readonly forgetRemoved: Effect.Effect<void, PersonalLinkError>;
     /** Puts this machine's Persi back to a restore point (D-16). */
     readonly undo: (
       input: PersonalLinkUndoInput,
@@ -174,6 +183,7 @@ const make = Effect.gen(function* () {
   // One change at a time, and the engine's lock: two windows turning the switch never
   // interleave, and the switch never goes off while a join writes the link (1448 D-12).
   const changes = peers.changing;
+  const removals = yield* personalRemovalNotes;
 
   const readSettings = settings.getSettings.pipe(
     Effect.mapError((cause) =>
@@ -320,9 +330,48 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const notesFailed = (cause: { readonly message: string }) =>
+    refuse("storage_failed", cause.message);
+
+  /** One removed machine out of the confirmed list and the link; then its note is done. */
+  const forgetOne = (note: PersonalRemovalNote) =>
+    Effect.gen(function* () {
+      const { environmentId } = note;
+      const shared = (yield* readSettings).personalAssistantShared;
+      yield* store(shared, {
+        ...shared,
+        machines: shared.machines.filter((id) => id !== environmentId),
+      });
+      const assistant = yield* readAssistant;
+      const members = assistant?.workspaceSettings?.logicalProject?.members ?? [];
+      if (
+        assistant !== undefined &&
+        members.length > 1 &&
+        members.some((member) => member.environmentId === environmentId)
+      )
+        yield* link.leave({ projectId: assistant.id, removeEnvironmentId: environmentId });
+      yield* removals.settle(note).pipe(Effect.mapError(notesFailed));
+    });
+
+  /** The waiting removals, each on its own: one that fails never holds back another. */
+  const forgetWaiting = Effect.gen(function* () {
+    const notes = yield* removals.all.pipe(Effect.mapError(notesFailed));
+    let failure: PersonalLinkError | undefined;
+    for (const note of notes) {
+      if (!note.waiting) continue;
+      const done = yield* forgetOne(note).pipe(Effect.result);
+      if (Result.isFailure(done)) failure ??= done.failure;
+    }
+    if (failure !== undefined) return yield* failure;
+  });
+  const forgetRemoved: PersonalShare["Service"]["forgetRemoved"] = changes(forgetWaiting);
+
   const setShared: PersonalShare["Service"]["setShared"] = (input) =>
     changes(
       Effect.gen(function* () {
+        // Older removals first, so none of them undoes a machine the owner confirms now.
+        yield* input.enabled ? forgetWaiting : Effect.ignore(forgetWaiting);
+        const removed = input.enabled ? yield* removals.all.pipe(Effect.mapError(notesFailed)) : [];
         const self = yield* environment.getEnvironmentId;
         const current = yield* readSettings;
         const stored = current.personalAssistantShared;
@@ -354,6 +403,12 @@ const make = Effect.gen(function* () {
             return yield* refuse("assistant_off", PERSONAL_SHARE_ASSISTANT_OFF_MESSAGE);
           yield* ensureAssistant;
           yield* store(stored, next);
+          // Confirming a removed machine again is the owner's newer word: its removal ends,
+          // but only once that word is stored, and never one made meanwhile. A done removal
+          // took the machine off the stored list, so one listed there was confirmed since.
+          for (const note of removed)
+            if (!note.waiting && machines.includes(note.environmentId))
+              yield* removals.drop(note).pipe(Effect.mapError(notesFailed));
         } else {
           // Off first, so nothing links this seat again while it leaves.
           yield* store(stored, next);
@@ -418,10 +473,32 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  return PersonalShare.of({ status, setShared, undo });
+  return PersonalShare.of({ status, setShared, undo, forgetRemoved });
 });
 
 export const layer = Layer.effect(PersonalShare, make);
+
+/** How often a removal that could not finish is tried again. */
+const FORGET_REMOVED_EVERY = "1 minute";
+
+/**
+ * Finishes the removals this server did not make itself (the command line without a
+ * server) or could not finish, at start and every minute.
+ */
+export const layerForgetRemoved = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const share = yield* PersonalShare;
+    yield* share.forgetRemoved.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("A removed machine is not out of Persi yet; it is tried again", {
+          cause,
+        }),
+      ),
+      Effect.repeat(Schedule.spaced(FORGET_REMOVED_EVERY)),
+      Effect.forkScoped,
+    );
+  }),
+);
 
 export const layerRpcHandlers = (owner: OwnerCheck) =>
   WsPersonalShareRpcGroup.middleware(RpcInstrumentation).toLayer(

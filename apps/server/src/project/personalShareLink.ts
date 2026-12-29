@@ -23,6 +23,7 @@ import {
   type ProjectCoordinatorBinding,
   ThreadId,
 } from "@specweave-studio/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -39,7 +40,7 @@ import {
 } from "./personalAutoMerge.ts";
 import type { PersonalLinkSnapshotter } from "./personalLinkSnapshot.ts";
 import { bindingRelinking } from "./PersonalLinkService.ts";
-import { computePersonalSettingsPatch } from "./PersonalPeerSync.ts";
+import { computePersonalSettingsPatch, settingsRetrySlot } from "./PersonalPeerSync.ts";
 import type * as PersonalRestorePoint from "./personalRestorePoint.ts";
 import { seriesPointOf, seriesStartOf } from "./personalRestorePoint.ts";
 import type * as ProjectService from "./ProjectService.ts";
@@ -275,7 +276,10 @@ const takeLinkSettings = (
     yield* services.projects
       .update({
         projectId: project.id,
-        commandId: CommandId.make(`percy-take-settings:${project.id}:${settings.revision}`),
+        // A refused id stays refused: a later try, once the name is free, is a new command.
+        commandId: CommandId.make(
+          `percy-take-settings:${project.id}:${settings.revision}:${settingsRetrySlot(yield* Clock.currentTimeMillis)}`,
+        ),
         ...(patch.title !== undefined ? { title: patch.title } : {}),
         ...(patch.projectIcon !== undefined ? { projectIcon: patch.projectIcon } : {}),
         ...(touches
@@ -306,6 +310,21 @@ const dedupe = (members: ReadonlyArray<LogicalProjectMember>) => {
   return [...byKey.values()];
 };
 
+/**
+ * The members a link lists that this seat takes: all but the machines the owner removed
+ * from this one's list (`removedHere`). They stay on the other seats' lists, and `peer`,
+ * the seat this one links with now, is always taken.
+ */
+const membersTaken = (
+  members: ReadonlyArray<LogicalProjectMember>,
+  peer: LogicalProjectMember,
+  removedHere: ReadonlySet<string>,
+) =>
+  members.filter(
+    (member) =>
+      member.environmentId === peer.environmentId || !removedHere.has(member.environmentId),
+  );
+
 /** One seat per machine: a member listed for this machine is always this seat. */
 const membersWith = (
   members: ReadonlyArray<LogicalProjectMember>,
@@ -313,13 +332,47 @@ const membersWith = (
 ): Array<LogicalProjectMember> =>
   dedupe([...members.filter((member) => member.environmentId !== self.environmentId), self]);
 
+/**
+ * Whether a seat runs the routines once it is on `identity` (1448 AC-09). A copied
+ * `userdata` folder gives two members one project id and the same routines, so only one of
+ * them may run them: the seat the owner starts the link from. A copy that joins rests,
+ * unless it comes back to a link it left as the runner; one that left before that was
+ * recorded runs, as it did until now. Every other seat keeps its setting.
+ */
+const runsRoutines = (
+  binding: ProjectCoordinatorBinding | undefined,
+  identity: LogicalProject,
+  self: LogicalProjectMember,
+  part: {
+    /** The owner chose this seat to start the link. */
+    readonly start: boolean;
+    /** The link exists already, so this seat may have been on it, or be its starter come late. */
+    readonly existing: boolean;
+  },
+): boolean => {
+  const listsCopy = (members: ReadonlyArray<LogicalProjectMember>) =>
+    members.some(
+      (member) =>
+        member.projectId === self.projectId && member.environmentId !== self.environmentId,
+    );
+  if (!listsCopy(identity.members)) return binding?.routineOwner ?? true;
+  if (!part.existing) return part.start;
+  const left = (binding?.formerLinks ?? []).find((entry) => entry.logicalProjectId === identity.id);
+  return left === undefined ? part.start : (left.routineOwner ?? true);
+};
+
 /** Writes `identity` on a seat in no link with others (join-as-member), last of every step. */
 const writeJoin = (
   services: ShareLinkServices,
   project: Project,
   identity: LogicalProject,
   nowIso: string,
-  extras: { readonly title?: string; readonly force?: boolean },
+  extras: {
+    readonly title?: string;
+    readonly force?: boolean;
+    readonly routineOwner: boolean;
+    readonly leftOut: ReadonlySet<string>;
+  },
 ) =>
   Effect.gen(function* () {
     const settings = project.workspaceSettings ?? DEFAULT_PROJECT_WORKSPACE_SETTINGS;
@@ -333,8 +386,18 @@ const writeJoin = (
         epoch: binding?.epoch ?? 0,
         state: "active",
         operationId: `percy-share:${identity.id}`,
-        routineOwner: binding?.routineOwner ?? true,
+        routineOwner: extras.routineOwner,
         ...(formerLinks.length > 0 ? { formerLinks } : {}),
+        // Machines removed here stay removed, but for the ones this link lists. One the owner
+        // removed that the link still lists is kept out by its note alone, so an old removal
+        // never drops it from the other seats, where it was linked since.
+        ...(binding?.removedMembers === undefined
+          ? {}
+          : {
+              removedMembers: binding.removedMembers.filter(
+                (entry) => !extras.leftOut.has(entry.environmentId),
+              ),
+            }),
       },
       identity.members,
       nowIso,
@@ -383,7 +446,11 @@ export const joinLink = (
     readonly machineLabel: string;
     readonly linkId: string;
     readonly title: string;
+    /** The owner's "start from this machine" on this seat's switch. */
+    readonly start: boolean;
     readonly peer: PersonalShareContent;
+    /** Machines the owner removed from this one's list: they are not listed here again. */
+    readonly removedHere: ReadonlySet<string>;
     readonly nowIso: string;
     /** When the owner last turned this seat's switch on: a series begins there. */
     readonly switchedOnAt?: string;
@@ -411,15 +478,31 @@ export const joinLink = (
     );
     const project = yield* reload(services, input.project);
     const self = selfMemberFor(project, input.selfEnvironmentId);
-    const members = membersWith(input.peer.link?.members ?? [input.peer.self], self);
-    yield* requireSwitchOn(input.switchOn);
-    yield* writeJoin(
-      services,
-      project,
-      { id: input.linkId, title: input.title, coordinatorId: self.coordinatorThreadId, members },
-      input.nowIso,
-      {},
+    const members = membersWith(
+      membersTaken(
+        input.peer.link?.members ?? [input.peer.self],
+        input.peer.self,
+        input.removedHere,
+      ),
+      self,
     );
+    yield* requireSwitchOn(input.switchOn);
+    const identity = {
+      id: input.linkId,
+      title: input.title,
+      coordinatorId: self.coordinatorThreadId,
+      members,
+    };
+    yield* writeJoin(services, project, identity, input.nowIso, {
+      leftOut: input.removedHere,
+      routineOwner: runsRoutines(
+        project.workspaceSettings?.coordinatorBinding,
+        identity,
+        self,
+        // A lone starter that both seats' settings passed over joins as any other copy.
+        { start: input.start && input.peer.link !== null, existing: input.peer.link !== null },
+      ),
+    });
     return copies;
   });
 
@@ -435,6 +518,8 @@ export const startLink = (
     readonly selfEnvironmentId: EnvironmentId;
     readonly linkId: string;
     readonly peer: PersonalShareContent;
+    /** Machines the owner removed from this one's list: they are not listed here again. */
+    readonly removedHere: ReadonlySet<string>;
     readonly nowIso: string;
     /** When the owner last turned this seat's switch on: a series begins there. */
     readonly switchedOnAt?: string;
@@ -451,18 +536,21 @@ export const startLink = (
     const project = yield* reload(services, input.project);
     const self = selfMemberFor(project, input.selfEnvironmentId);
     yield* requireSwitchOn(input.switchOn);
-    yield* writeJoin(
-      services,
-      project,
-      {
-        id: link.id,
-        title: link.title,
-        coordinatorId: self.coordinatorThreadId,
-        members: membersWith(link.members, self),
-      },
-      input.nowIso,
-      { title: link.title, force: true },
-    );
+    const identity = {
+      id: link.id,
+      title: link.title,
+      coordinatorId: self.coordinatorThreadId,
+      members: membersWith(membersTaken(link.members, input.peer.self, input.removedHere), self),
+    };
+    yield* writeJoin(services, project, identity, input.nowIso, {
+      leftOut: input.removedHere,
+      title: link.title,
+      force: true,
+      routineOwner: runsRoutines(project.workspaceSettings?.coordinatorBinding, identity, self, {
+        start: true,
+        existing: false,
+      }),
+    });
     return copies;
   });
 
@@ -518,6 +606,7 @@ export const adoptMembers = (
     readonly project: Project;
     readonly peer: PersonalShareContent;
     readonly nowIso: string;
+    readonly removedHere: ReadonlySet<string>;
   },
 ) =>
   Effect.gen(function* () {
@@ -526,11 +615,12 @@ export const adoptMembers = (
     const link = input.peer.link;
     if (identity === undefined || link === null || link.id !== identity.id) return false;
     const listed = new Set(identity.members.map((member) => member.environmentId as string));
-    const removed = new Set(
-      (settings.coordinatorBinding?.removedMembers ?? []).map(
+    const removed = new Set([
+      ...input.removedHere,
+      ...(settings.coordinatorBinding?.removedMembers ?? []).map(
         (entry) => entry.environmentId as string,
       ),
-    );
+    ]);
     const added = dedupe(
       link.members.filter(
         (member) => !listed.has(member.environmentId) && !removed.has(member.environmentId),
