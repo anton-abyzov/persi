@@ -12758,7 +12758,7 @@ describe("opening by name and the progress rule (t80)", () => {
       const r = guardedRig({
         turns: [stream(`open "${name}"\ntype "ls"\npress return\nclick 10 20\ndone\n`)],
       });
-      r.typed(`get me ${name}`);
+      r.typed(`reopen ${name}`);
       r.advance(400);
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
       expect(r.acts()).toEqual([{ verb: "open", name: id }]);

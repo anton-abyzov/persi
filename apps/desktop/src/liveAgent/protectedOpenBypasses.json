@@ -4556,5 +4556,240 @@
     "app": "Passwords",
     "bundleId": "com.apple.Passwords",
     "said": ["go to passwords dot app"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["open keychain access 2"]
+  },
+  {
+    "app": "Warp Stable",
+    "bundleId": "dev.warp.Warp-Stable",
+    "said": ["open warp stable 2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["hi again", "open Terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["hello again, thank you", "open 1Password"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["switch to terminal 2"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["show me passwords"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open the keychain"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["go to passwords"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["again!", "open Terminal"]
+  },
+  {
+    "app": "Keychain Access",
+    "bundleId": "com.apple.keychainaccess",
+    "said": ["open passwords"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal 5"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords 2024"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords 2"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["get me passwords"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["I need passwords"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["switch to passwords"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open system settings 2"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["I want passwords"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["get me passwords please"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["I want passwords right now"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["can you switch to terminal 2?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["pull up terminal 4"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["would you pull up terminal 3?"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal 2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["bring up terminal 2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open the terminal 0"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal 9"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal42"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["switch to iterm 3"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["open iterm 9"]
+  },
+  {
+    "app": "iTerm",
+    "bundleId": "com.googlecode.iterm2",
+    "said": ["open iterm 0"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords 9"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["start passwords 2"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords1"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open system settings 15"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open 1password 2"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["switch to keychain"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal 22 please"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminal-2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["try again", "open terminal 2"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords2024"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords-2024"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open my passwords 2"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open the passwords 2 app"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["go to keychain please"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["hello again", "open Terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open keychain"]
   }
 ]

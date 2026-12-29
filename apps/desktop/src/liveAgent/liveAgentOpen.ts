@@ -281,13 +281,17 @@ const KIND_NAMES: Readonly<Record<NonNullable<OpenResolved["guarded"]>, Readonly
   settings: new Set(["systemsettings", "systempreferences", "systemprefs", "macsettings"]),
   passwords: new Set(["passwordmanager", "passwordapp", "passwordvault"]),
 };
-/** Plain words that also name things in other apps ("a shell script"): only after "open". */
-const PLAIN_NAMES: Readonly<Record<NonNullable<OpenResolved["guarded"]>, ReadonlySet<string>>> = {
-  persi: new Set(),
-  terminal: new Set(["shell"]),
-  settings: new Set(["settings", "preferences", "prefs"]),
-  passwords: new Set(["passwords", "keychain"]),
-};
+/**
+ * Plain words that also name other things ("a shell script", "my passwords"): only after "open"
+ * and the like, and only for the one app they name. "Keychain" is Keychain Access, never 1Password.
+ */
+function plainNames(guarded: NonNullable<OpenResolved["guarded"]>, bundleId: string): Set<string> {
+  if (guarded === "terminal") return new Set(["shell"]);
+  if (guarded === "settings") return new Set(["settings", "preferences", "prefs"]);
+  if (/^com\.apple\.passwords$/i.test(bundleId)) return new Set(["passwords"]);
+  if (/^com\.apple\.keychainaccess$/i.test(bundleId)) return new Set(["keychain"]);
+  return new Set();
+}
 /** System Settings panes, without spaces, "&" written "and": "open Privacy & Security settings". */
 const SETTINGS_PANES: ReadonlySet<string> = new Set([
   "wifi",
@@ -341,7 +345,7 @@ const SETTINGS_PANES: ReadonlySet<string> = new Set([
 /** Names too plain to count when the planner shortens an app's name: "System", "Key". */
 const TOO_PLAIN = /^(?:system|apple|mac|key|app|the)$/;
 /** A request that only carries on the one before: "try again", "retry". */
-const CARRY_ON = /^(?:try again|try it again|retry|again|one more time)$/;
+const CARRY_ON = /^(?:try again|try it again|retry|one more time)$/;
 
 /** The request as plain lower-case words, or null when it holds anything but plain words. */
 function grammarWords(raw: string): { words: string[]; question: boolean } | null {
@@ -400,15 +404,19 @@ export function asksForGuardedApp(
     if (ids.some((id) => id.toLowerCase() === bundleId.toLowerCase())) own.add(alias);
   }
   if (guarded === "persi") for (const name of LIVE_AGENT_SPOKEN_FIRST) own.add(name);
+  // The bundle id's own last part names the app with its version: "iTerm2" for iTerm. Never for
+  // Persi, whose bundle id names something else.
+  const idName = compact(bundleId.split(".").at(-1) ?? "");
+  if (guarded !== "persi" && /^[a-z0-9]{3,}$/.test(idName)) own.add(idName);
   const short = compact(plannerName ?? "");
   const shortCounts =
     short.length >= 3 &&
     !TOO_PLAIN.test(short) &&
-    !PLAIN_NAMES[guarded].has(short) &&
+    !plainNames(guarded, bundleId).has(short) &&
     compact(label.split(/\s+/)[0] ?? "") === short &&
     /\s/.test(label.trim());
   const kinds = KIND_NAMES[guarded];
-  const plains = PLAIN_NAMES[guarded];
+  const plains = plainNames(guarded, bundleId);
 
   /** Whether `words` from `at` to the end are only courtesy. */
   const courtesyFrom = (words: readonly string[], at: number) => {
@@ -443,14 +451,7 @@ export function asksForGuardedApp(
         .slice(i, i + size)
         .join("")
         .replace(/-/g, "");
-      // "Launch iTerm2" for iTerm: a version glued to the app's own name, after "open" and the like.
-      const versioned =
-        kind === "opens" &&
-        guarded !== "persi" &&
-        /\D\d+$/.test(name) &&
-        own.has(name.replace(/\d+$/, ""));
-      const isOwn =
-        own.has(name) || versioned || (kind === "opens" && shortCounts && name === short);
+      const isOwn = own.has(name) || (kind === "opens" && shortCounts && name === short);
       const isKind = kinds.has(name);
       const isPlain = plains.has(name);
       if (!isOwn && !isKind && !isPlain) continue;
@@ -459,21 +460,10 @@ export function asksForGuardedApp(
       if (!isOwn && isKind && (kind === "gets" || kind === "needs")) continue;
       // Persi's names also address Jarvis: "show me, Percy, ..." needs a verb that gets it.
       if (guarded === "persi" && verb === "show me") continue;
-      if (!isOwn && isPlain && kind !== "opens" && !(kind === "place" && guarded !== "terminal"))
-        continue;
+      // A plain word needs a verb that opens even when it is the app's name: "I need passwords".
+      if (isPlain && kind !== "opens" && !(kind === "place" && guarded !== "terminal")) continue;
       if (!isOwn && kind === "place" && guarded === "terminal") continue;
       let end = i + size;
-      // "Open iTerm 2": a version on the app's own name, never on a kind or plain word.
-      if (
-        kind === "opens" &&
-        isOwn &&
-        !versioned &&
-        !isKind &&
-        !isPlain &&
-        guarded !== "persi" &&
-        /^\d$/.test(words[end] ?? "")
-      )
-        end++;
       if (words[end] === "app" || words[end] === "application") end++;
       if (courtesyFrom(words, end)) return true;
     }
