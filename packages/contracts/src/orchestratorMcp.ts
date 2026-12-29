@@ -907,8 +907,24 @@ export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   threadId: ThreadId,
   runId: Schema.optional(RunId),
   timeoutMs: Schema.optional(Schema.Finite),
+  knownAskIds: Schema.optional(
+    Schema.Array(Schema.String).annotate({
+      description: "Set by Persi: also return when the open requests differ from these.",
+    }),
+  ),
 });
 export type OrchestratorMcpThreadWaitInput = typeof OrchestratorMcpThreadWaitInput.Type;
+
+/** What a thread holds open for the person. Kinds are open: a newer machine may add one. */
+export const OrchestratorMcpThreadAsks = Schema.Struct({
+  projectId: Schema.String,
+  requests: Schema.Array(Schema.Struct({ id: Schema.String, kind: Schema.String })),
+  /** The decision its last report left open, and the run that report belongs to. */
+  decision: Schema.NullOr(
+    Schema.Struct({ text: Schema.String, runId: Schema.NullOr(Schema.String) }),
+  ),
+});
+export type OrchestratorMcpThreadAsks = typeof OrchestratorMcpThreadAsks.Type;
 
 export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   machine: Schema.optional(OrchestratorMcpMachineRef),
@@ -916,6 +932,8 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   runId: Schema.NullOr(RunId),
   status: OrchestratorMcpThreadStatus,
   timedOut: Schema.Boolean,
+  /** Present when the caller sent `knownAskIds`; an older machine sends none. */
+  asks: Schema.optional(OrchestratorMcpThreadAsks),
 });
 export type OrchestratorMcpThreadWaitResult = typeof OrchestratorMcpThreadWaitResult.Type;
 

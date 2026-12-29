@@ -1758,12 +1758,16 @@ const isPendingPersonCard = (item: OrchestrationV2TurnItem, liveRunIds: Readonly
   liveRunIds.has(item.runId);
 
 /** The cards above in a thread, which the shell stands in as its pending request. */
+export const pendingPersonCards = (
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+) => {
+  const liveRunIds = new Set(projection.runs.filter(isActivityRunForShell).map((run) => run.id));
+  return projection.turnItems.filter((item) => isPendingPersonCard(item, liveRunIds));
+};
+
 export const pendingPersonCardCount = (
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
-): number => {
-  const liveRunIds = new Set(projection.runs.filter(isActivityRunForShell).map((run) => run.id));
-  return projection.turnItems.filter((item) => isPendingPersonCard(item, liveRunIds)).length;
-};
+): number => pendingPersonCards(projection).length;
 
 /**
  * An agent waiting on a secret or on access is waiting on the user just like

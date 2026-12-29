@@ -611,6 +611,7 @@ const askWorld = Effect.gen(function* () {
     runtimeRequests: [] as Array<object>,
     turnItems: [] as Array<object>,
     reportedBlocker: null as string | null,
+    settled: false,
     streamFails: false,
   };
   const at = Effect.map(Clock.currentTimeMillis, DateTime.makeUnsafe);
@@ -669,6 +670,7 @@ const askWorld = Effect.gen(function* () {
                 activeRunId: null,
                 latestRunId: runId,
                 reportedBlocker: world.reportedBlocker,
+                settledOverride: world.settled ? "settled" : null,
                 lineage: { parentThreadId: null, relationshipToParent: null },
               }) as unknown as OrchestrationV2ThreadShell,
           ),
@@ -805,6 +807,10 @@ it.effect("waitForThread carries a finished run's open decision", () =>
       requests: [],
       decision: { text: "Which region should this run in?", runId },
     });
+    // Resolved there: a loaded thread would not count it either.
+    world.settled = true;
+    expect((yield* Fiber.join(yield* wait([]))).asks?.decision).toBeNull();
+    world.settled = false;
     world.reportedBlocker = null;
     expect((yield* Fiber.join(yield* wait([]))).asks?.decision).toBeNull();
     // A caller that does not ask for it gets the answer it always got.

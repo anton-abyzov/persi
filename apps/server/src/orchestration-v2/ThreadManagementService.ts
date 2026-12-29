@@ -28,11 +28,13 @@ import {
   ThreadId,
 } from "@specweave-studio/contracts";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -42,6 +44,13 @@ import {
 } from "@specweave-studio/shared/orchestrationV2ThreadError";
 
 import * as Orchestrator from "./Orchestrator.ts";
+import {
+  asksSince,
+  openAsks,
+  openDecision,
+  PERSON_CARD_TYPES,
+  type ThreadAsks,
+} from "./threadAsks.ts";
 import { limitResumeDisarm } from "./usageLimitRecovery.ts";
 import { projectTurnItemForDetail } from "./WireProjection.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
@@ -151,12 +160,18 @@ export interface ThreadManagementWaitInput {
   readonly threadId: ThreadId;
   readonly runId?: RunId;
   readonly timeoutMs: number;
+  /**
+   * The requests to the person the caller already knows are open. Given, the
+   * wait also ends when that set changes, and every answer carries `asks`.
+   */
+  readonly knownAskIds?: ReadonlyArray<string>;
 }
 
 export interface ThreadManagementWaitResult {
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run | null;
   readonly timedOut: boolean;
+  readonly asks?: ThreadAsks;
 }
 
 export interface ThreadManagementInterruptInput {
@@ -720,8 +735,126 @@ const make = Effect.gen(function* () {
       return { dispatch, projection, message, run, turnItem, delivery, releasedHeldRuns };
     });
 
+  /**
+   * `waitForThread` for a caller that follows the thread's requests to the
+   * person too. Each pass reads the run and what the thread asks; a pass runs
+   * when a run, a request or a card changes, or a new request has been open
+   * long enough to count.
+   */
+  const waitForThreadOrAsk = (
+    input: ThreadManagementWaitInput,
+    knownAskIds: ReadonlyArray<string>,
+  ) =>
+    Effect.gen(function* () {
+      const loadError = (cause: unknown) =>
+        new ThreadManagementProjectionLoadError({
+          projectId: input.projectId,
+          threadId: input.threadId,
+          cause,
+        });
+      const known = new Set(knownAskIds);
+      const deadline = (yield* Clock.currentTimeMillis) + Math.max(1, input.timeoutMs);
+      const afterSequence = yield* orchestrator
+        .getThreadEventSequence(input.threadId)
+        .pipe(Effect.mapError(loadError));
+      let runId = input.runId;
+      const look = Effect.gen(function* () {
+        const records = yield* getProjectThreadRecords(
+          input,
+          ["runs", "nodes", "runtimeRequests", "turnItems"],
+          { turnItemTypes: [...PERSON_CARD_TYPES], turnItemStatuses: ["waiting"] },
+        );
+        const run =
+          runId === undefined
+            ? latestRun(records)
+            : records.runs.find((candidate) => candidate.id === runId);
+        if (runId !== undefined && run === undefined)
+          return yield* new ThreadManagementRunNotFoundError({ threadId: input.threadId, runId });
+        // The run chosen at the first look is the one waited on.
+        runId = run?.id;
+        const asks = asksSince(openAsks(records), known, yield* Clock.currentTimeMillis);
+        return { run: run ?? null, asks };
+      });
+      const answer = (seen: Effect.Success<typeof look>) =>
+        Effect.gen(function* () {
+          const shell = yield* orchestrator
+            .getThreadShell(input.threadId)
+            .pipe(Effect.mapError(loadError));
+          return {
+            threadId: input.threadId,
+            run: seen.run,
+            timedOut:
+              !seen.asks.changed && seen.run !== null && !isTerminalRunStatus(seen.run.status),
+            asks: {
+              projectId: input.projectId,
+              requests: seen.asks.requests,
+              decision: openDecision(shell),
+            },
+          };
+        });
+      const settled = (seen: Effect.Success<typeof look>) =>
+        seen.run === null || isTerminalRunStatus(seen.run.status) || seen.asks.changed;
+
+      const first = yield* look;
+      if (settled(first)) return yield* answer(first);
+
+      // One waiting signal is enough: a pass reads everything that changed.
+      const signals = yield* Queue.sliding<void>(1);
+      let broken = false;
+      const events = (
+        eventType:
+          | "run.updated"
+          | "thread.deleted"
+          | "runtime-request.updated"
+          | "turn-item.updated",
+      ) =>
+        orchestrator
+          .streamStoredEventsFrom({ threadId: input.threadId, afterSequence, eventType })
+          .pipe(
+            // Dropped here, before anything slow: a working thread writes items all the time.
+            Stream.filter(
+              ({ event }) =>
+                (event.type !== "run.updated" || event.payload.id === runId) &&
+                (event.type !== "turn-item.updated" ||
+                  event.payload.type === "secret_request" ||
+                  event.payload.type === "access_request"),
+            ),
+          );
+      yield* Stream.mergeAll(
+        [
+          events("run.updated"),
+          events("thread.deleted"),
+          events("runtime-request.updated"),
+          events("turn-item.updated"),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(
+        Stream.runForEach(() => Queue.offer(signals, undefined)),
+        // A stream that broke misses changes: hand the wait back, and the caller asks again.
+        Effect.catch(() =>
+          Effect.sync(() => {
+            broken = true;
+          }).pipe(Effect.andThen(Queue.offer(signals, undefined))),
+        ),
+        Effect.forkScoped,
+      );
+
+      let seen = first;
+      while (true) {
+        const left = deadline - (yield* Clock.currentTimeMillis);
+        if (left <= 0 || broken) return yield* answer(seen);
+        yield* Queue.take(signals).pipe(
+          Effect.timeoutOption(Duration.millis(Math.min(left, seen.asks.settlesInMs ?? left))),
+        );
+        seen = yield* look;
+        if (settled(seen)) return yield* answer(seen);
+      }
+    }).pipe(Effect.scoped);
+
   const waitForThread: ThreadManagementServiceShape["waitForThread"] = (input) =>
     Effect.gen(function* () {
+      if (input.knownAskIds !== undefined)
+        return yield* waitForThreadOrAsk(input, input.knownAskIds);
       const loadError = (cause: unknown) =>
         new ThreadManagementProjectionLoadError({
           projectId: input.projectId,

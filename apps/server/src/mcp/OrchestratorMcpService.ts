@@ -5342,6 +5342,7 @@ const make = Effect.gen(function* () {
             projectId: target.thread.projectId,
             threadId: input.threadId,
             ...(input.runId === undefined ? {} : { runId: input.runId }),
+            ...(input.knownAskIds === undefined ? {} : { knownAskIds: input.knownAskIds }),
             timeoutMs: Math.min(
               MAX_WAIT_TIMEOUT_MS,
               Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
@@ -5353,6 +5354,7 @@ const make = Effect.gen(function* () {
           runId: result.run?.id ?? null,
           status: result.run?.status ?? "idle",
           timedOut: result.timedOut,
+          ...(result.asks === undefined ? {} : { asks: result.asks }),
         } satisfies OrchestratorMcpThreadWaitResult;
       }),
     interruptThread: (scope, input) =>

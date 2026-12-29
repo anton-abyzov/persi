@@ -49,6 +49,9 @@ export const make = (threads: Threads) => {
           threadId: shell.id,
           ...(typeof input.runId === "string" ? { runId: RunId.make(input.runId) } : {}),
           timeoutMs: typeof input.timeoutMs === "number" ? input.timeoutMs : 1,
+          ...(Array.isArray(input.knownAskIds)
+            ? { knownAskIds: input.knownAskIds.map(String) }
+            : {}),
         })
         .pipe(
           Effect.mapError((error) =>
@@ -64,6 +67,7 @@ export const make = (threads: Threads) => {
         runId: waited.run?.id ?? null,
         status: waited.run?.status ?? "idle",
         timedOut: waited.timedOut,
+        ...(waited.asks === undefined ? {} : { asks: waited.asks }),
       };
     });
 
