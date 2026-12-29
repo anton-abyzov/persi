@@ -120,6 +120,17 @@ import SWCWire
     #expect(!settings.worksWhenLocked, "The voice machine's explicit no turns it off")
   }
 
+  /// 1795 AC-02: Persi's own machine answers while the voice machine is offline.
+  @Test func anotherMachinesNoKeepsTalkWhileLockedOn() async {
+    let settings = VoiceSettings(defaults: defaults())
+    settings.apply(VoiceStatus(liveKeySaved: true, liveAvailable: true, lockedPhoneVoice: true))
+    settings.worksWhenLocked = true
+    let no = VoiceStatus(liveKeySaved: true, liveAvailable: true, lockedPhoneVoice: false)
+    await settings.refresh(from: FixedStatus(no), decides: false)
+    #expect(settings.worksWhenLocked)
+    #expect(settings.status == no, "The status itself is still shown")
+  }
+
   @Test func aMachineAnswerLookingLikeUnavailableStillCounts() async {
     let settings = VoiceSettings(defaults: defaults())
     settings.apply(VoiceStatus(liveKeySaved: true, liveAvailable: true, lockedPhoneVoice: true))

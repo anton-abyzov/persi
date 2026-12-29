@@ -47,7 +47,8 @@ final class WatchLink: NSObject {
       // The voice machine (1719), as the settings card reads it: Persi's own
       // may run an older app that answers no or fails (1795 AC-02).
       guard let model, let rpc = VoiceTalk.machineRoute(model) else { return }
-      await VoiceSettings.shared.refresh(from: RpcVoiceStatusSource(rpc: rpc))
+      await VoiceSettings.shared.refresh(from: RpcVoiceStatusSource(rpc: rpc),
+                                         decides: VoiceTalk.voiceMachineAnswers(model))
     }
     bridge.synthesizeReply = { [weak model] environment, words in
       guard let engine = model?.engine as? LiveEngine, !VoiceTalk.shared.isLocked() else { return nil }

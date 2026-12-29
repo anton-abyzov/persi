@@ -663,6 +663,15 @@ import SWCWire
     _ = said
   }
 
+  /// 1795 AC-02: only the voice machine itself may turn Talk while locked off.
+  @Test func persisOwnMachineDoesNotDecideForAnOfflineVoiceMachine() {
+    let members = ["own", "m4"]
+    #expect(VoiceTalk.answersForItself(picked: "m4", asked: "m4", members: members))
+    #expect(!VoiceTalk.answersForItself(picked: "m4", asked: "own", members: members))
+    #expect(VoiceTalk.answersForItself(picked: nil, asked: "own", members: members))
+    #expect(VoiceTalk.answersForItself(picked: "gone", asked: "own", members: members), "It left Persi")
+  }
+
   /// 1719: Persi's own machine wins when ready; a slow machine is waited for
   /// only while the pick is unclear, and passed over once time is up.
   @Test func theVoiceMachinePickPrefersPersisOwnAndPassesOverSilentOnes() {

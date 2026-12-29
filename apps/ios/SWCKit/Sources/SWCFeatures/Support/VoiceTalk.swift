@@ -560,6 +560,19 @@ public final class VoiceTalk {
     return engine.voiceRpc(environmentId)
   }
 
+  /// False while the picked voice machine is offline and Persi's own answers
+  /// in its place: that answer does not decide Talk while locked (1795 AC-02).
+  public static func voiceMachineAnswers(_ model: AppModel) -> Bool {
+    answersForItself(picked: shared.voiceMachineId, asked: voiceEnvironment(model),
+                     members: model.aide?.members.map(\.ref.environmentId) ?? [])
+  }
+
+  /// A picked machine that left Persi no longer counts; Persi's own does then.
+  static func answersForItself(picked: String?, asked: String?, members: [String]) -> Bool {
+    guard let picked, members.contains(picked) else { return true }
+    return picked == asked
+  }
+
   static func machineLockedRoute(_ model: AppModel) -> (any VoiceRpc)? {
     guard let engine = model.engine as? LiveEngine, let environmentId = voiceEnvironment(model, locked: true) else { return nil }
     return engine.lockedVoiceRpc(environmentId)
