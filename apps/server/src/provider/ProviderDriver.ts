@@ -108,6 +108,12 @@ export interface ProviderInstance {
    * Implementations throttle themselves and never fail.
    */
   readonly refreshUsage?: Effect.Effect<void>;
+  /**
+   * Start a usage read nobody asked for, when a view opens and the provider's
+   * reading is missing or old. Returns at once; the read runs in the
+   * background, throttles itself, costs no model call and never fails.
+   */
+  readonly readStaleUsage?: Effect.Effect<void>;
   /** Invalidate Studio-owned discovery caches before an explicit provider refresh. */
   readonly invalidateCaches?: Effect.Effect<void>;
   /**

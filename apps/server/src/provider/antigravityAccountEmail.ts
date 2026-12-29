@@ -9,7 +9,9 @@
  * sign-in is never asked about twice.
  *
  * Nothing here logs or returns a credential, and no failure carries its cause:
- * a request that failed could quote the token it was sent with.
+ * a request that failed could quote the token it was sent with. A failed
+ * lookup is logged as the step that failed and an HTTP status or error kind,
+ * never a message, a body or a header.
  */
 import * as NodeCrypto from "node:crypto";
 
@@ -88,6 +90,31 @@ export function antigravitySavedSignIn(contents: string): AntigravitySavedSignIn
   return { clientId, clientSecret, refreshToken, key };
 }
 
+/**
+ * Why a request failed, as an HTTP status or the error's kind. Messages,
+ * bodies and headers are never read: any of them could quote the sign-in.
+ */
+export function antigravityLookupFailureReason(error: unknown): string {
+  const record = (value: unknown): Record<string, unknown> | undefined =>
+    typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;
+  const top = record(error);
+  const reason = record(top?.reason);
+  for (const holder of [reason, top]) {
+    const status = record(holder?.response)?.status;
+    if (typeof status === "number" && Number.isInteger(status)) return `HTTP ${status}`;
+  }
+  for (const holder of [reason, top]) {
+    const tag = holder?._tag;
+    if (typeof tag === "string" && /^[A-Za-z]{1,40}$/.test(tag)) return tag;
+  }
+  return "unknown";
+}
+
+const logLookupFailure = (step: "token" | "userinfo" | "answer", reason: string) =>
+  Effect.logWarning("Antigravity account email lookup failed").pipe(
+    Effect.annotateLogs({ step, reason }),
+  );
+
 const TokenResponse = Schema.Struct({ access_token: Schema.String });
 const UserInfoResponse = Schema.Struct({
   email: Schema.optional(Schema.String),
@@ -119,6 +146,9 @@ export const lookUpAntigravityAccountEmail = (
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap(HttpClientResponse.schemaBodyJson(TokenResponse)),
         Effect.timeout(HTTP_TIMEOUT),
+        Effect.tapError((error) =>
+          logLookupFailure("token", antigravityLookupFailureReason(error)),
+        ),
       );
     const user = yield* client
       .execute(
@@ -131,8 +161,18 @@ export const lookUpAntigravityAccountEmail = (
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap(HttpClientResponse.schemaBodyJson(UserInfoResponse)),
         Effect.timeout(HTTP_TIMEOUT),
+        Effect.tapError((error) =>
+          logLookupFailure("userinfo", antigravityLookupFailureReason(error)),
+        ),
       );
-    return user.email_verified === false ? undefined : emailOf(user.email);
+    const email = user.email_verified === false ? undefined : emailOf(user.email);
+    if (!email) {
+      yield* logLookupFailure(
+        "answer",
+        user.email_verified === false ? "email not verified" : "no email",
+      );
+    }
+    return email;
   }).pipe(
     // Google answers these directly. A redirect would carry the sign-in elsewhere.
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
@@ -212,6 +252,10 @@ export const makeAntigravityAccountEmail = Effect.fn("makeAntigravityAccountEmai
       return email;
     });
 
-    return { read: gate.withPermits(1)(read) };
+    return {
+      read: gate.withPermits(1)(read),
+      /** The saved sign-in's hash, or undefined when there is none to name. */
+      signInKey: savedSignIn.pipe(Effect.map((signIn) => signIn?.key)),
+    };
   },
 );

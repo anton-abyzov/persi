@@ -27,7 +27,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { HttpClient } from "effect/http";
 import type { AvailableCommand, SessionConfigOption } from "@specweave-studio/effect-acp/compat";
-import type { ServerProviderUsageLimits } from "@specweave-studio/contracts";
+import type { ServerProvider, ServerProviderUsageLimits } from "@specweave-studio/contracts";
 import {
   ANTIGRAVITY_USAGE_MIN_VERSION,
   parseAntigravityUsageJson,
@@ -88,6 +88,7 @@ import { makeAntigravityAdapterV2 } from "../../orchestration-v2/Adapters/Antigr
 import { makeAcpNativeLoggerFactory } from "../acp/AcpNativeLogging.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeAntigravityProvider } from "../AntigravityProvider.ts";
+import { antigravitySavedUsageKey, makeAntigravitySavedUsage } from "../antigravitySavedUsage.ts";
 import * as ProviderEventLoggers from "../ProviderEventLoggers.ts";
 import * as ModelManifest from "../ModelManifest.ts";
 import {
@@ -102,6 +103,11 @@ import { withGitHubSpawnEnvironment } from "../../sourceControl/gitHubSpawnEnvir
 
 /** A quota reading younger than this answers a demand for fresh usage. */
 export const ANTIGRAVITY_USAGE_FRESH_MS = 5 * 60_000;
+/**
+ * How often quota is read with nobody asking: when a session finds none, and
+ * when a view opens on a reading older than this.
+ */
+export const ANTIGRAVITY_USAGE_UNASKED_MS = 30 * 60_000;
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
@@ -209,6 +215,26 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
                 ),
             }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
           : undefined;
+      const savedUsage = accountEmail
+        ? yield* makeAntigravitySavedUsage({
+            path: path.join(profileDirectory, "persi-usage.json"),
+            // A token left in the profile says nothing once the CLI runs. One
+            // sign-in reaches a personal plan and a project's, so both name it.
+            signInKey: Effect.suspend(() =>
+              runtimeLauncher === "bundle" ? accountEmail.signInKey : Effect.succeed(undefined),
+            ).pipe(
+              Effect.map((hash) =>
+                hash === undefined
+                  ? undefined
+                  : antigravitySavedUsageKey(hash, [
+                      auth.authMethod,
+                      auth.gcpProject ?? "",
+                      auth.gcpLocation ?? "",
+                    ]),
+              ),
+            ),
+          }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
+        : undefined;
       // No process of this instance exists yet, so every runtime temp
       // directory it owns is an orphan from a killed server. Older builds
       // unpacked inside the profile.
@@ -269,6 +295,8 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
             ),
           );
         runtimeLauncher = executable.launcher;
+        // A reading restored for the profile's sign-in is not the CLI's.
+        if (executable.launcher !== "bundle") yield* provider.dropRestoredUsage;
         const profile = yield* prepareAntigravityProfile({
           profileDirectory,
           launcher: executable.launcher,
@@ -454,6 +482,8 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
       const publishCatalog = (
         started: AcpSessionRuntimeStartResult,
         runtime: Pick<AcpSessionRuntime["Service"], "getEvents" | "drainEvents" | "prompt">,
+        /** The sign-in named before the agent started. */
+        startedUnder?: { readonly signInKey: string | undefined },
       ): Effect.Effect<void> =>
         Effect.gen(function* () {
           let commands: ReadonlyArray<AvailableCommand> | undefined;
@@ -523,6 +553,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
                 ...(configOptions ? { configOptions } : {}),
               })),
             ),
+            startedUnder,
           );
         }).pipe(Effect.scoped);
 
@@ -633,6 +664,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
               ),
             }
           : {}),
+        ...(savedUsage ? { savedUsage } : {}),
         installProbe: {
           command:
             launcher === "cli"
@@ -661,10 +693,12 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         Effect.map((manifest) => ModelManifest.manifestDefaultModel(manifest, DRIVER)),
       );
       // Naming the account asks Google once per sign-in; a session never waits for it.
+      // A session that leaves no quota showing has it read in the background.
       const onSessionStarted: typeof provider.onSessionStarted = (...args) =>
-        provider
-          .onSessionStarted(...args)
-          .pipe(Effect.tap(() => Effect.forkIn(provider.refreshAccountEmail, scope)));
+        provider.onSessionStarted(...args).pipe(
+          Effect.tap(() => Effect.forkIn(provider.refreshAccountEmail, scope)),
+          Effect.tap(() => Effect.forkIn(readUnaskedUsage(undefined), scope)),
+        );
       const orchestrationAdapter = makeAntigravityAdapterV2({
         ...(settings.loadUserMcpServers ? { userMcpHome: userHome } : {}),
         instanceId,
@@ -715,9 +749,14 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
             .withProcess(
               Scope.close(processScope, Exit.void),
               Effect.gen(function* () {
+                // Named before the agent starts: it runs as this sign-in even
+                // if the saved one is replaced while it does.
+                const startedUnder = savedUsage
+                  ? { signInKey: yield* savedUsage.signInKey }
+                  : undefined;
                 const runtime = yield* makeDisposableRuntime({});
                 const started = yield* runtime.start();
-                yield* publishCatalog(started, runtime);
+                yield* publishCatalog(started, runtime, startedUnder);
               }),
             )
             .pipe(Effect.provideService(Scope.Scope, processScope));
@@ -768,19 +807,77 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
       );
       const refreshModels = () =>
         catalogLock.withPermits(1)(markCatalogRead.pipe(Effect.andThen(readCatalogNow())));
-      const refreshUsage = Effect.suspend(() => {
-        if (!enabled || !antigravityAuthUsesBrowser(auth.authMethod)) return Effect.void;
-        return catalogLock.withPermits(1)(
+      // After a restart no session has authenticated yet. A saved sign-in
+      // that can be named is enough to ask: a refused one reports sign-in required.
+      const mayReadUsage = (snapshot: ServerProvider) =>
+        snapshot.auth.status === "authenticated"
+          ? Effect.succeed(true)
+          : snapshot.auth.status === "unknown" && savedUsage
+            ? savedUsage.signInKey.pipe(Effect.map((key) => key !== undefined))
+            : Effect.succeed(false);
+      // The lock is held only while an agent runs: a check that ends in no
+      // read never makes another demand give up.
+      const readIfDue = (due: (nowMs: number) => boolean) =>
+        catalogLock.withPermitsIfAvailable(1)(
           Effect.gen(function* () {
-            const snapshot = yield* provider.snapshot.getSnapshot;
-            if (snapshot.auth.status !== "authenticated") return;
             const nowMs = yield* Clock.currentTimeMillis;
-            if (nowMs - lastCatalogReadAt < ANTIGRAVITY_USAGE_FRESH_MS) return;
-            yield* markCatalogRead;
+            if (!due(nowMs)) return;
+            lastCatalogReadAt = nowMs;
             yield* readCatalogNow().pipe(Effect.ignore);
           }),
         );
+      const refreshUsage = Effect.gen(function* () {
+        if (!enabled || !antigravityAuthUsesBrowser(auth.authMethod)) return;
+        // Asked first: a throttled demand still never leaves another sign-in's quota up.
+        yield* provider.dropForeignRestoredUsage;
+        // A read that just ran, or is running, answers this demand: do not wait for it.
+        if ((yield* Clock.currentTimeMillis) - lastCatalogReadAt < ANTIGRAVITY_USAGE_FRESH_MS) {
+          return;
+        }
+        const snapshot = yield* provider.snapshot.getSnapshot;
+        if (!(yield* mayReadUsage(snapshot))) return;
+        // A sign-in no session has confirmed is asked as rarely as an unasked read.
+        const wait =
+          snapshot.auth.status === "authenticated"
+            ? ANTIGRAVITY_USAGE_FRESH_MS
+            : ANTIGRAVITY_USAGE_UNASKED_MS;
+        // A read under way answers it too: never wait behind one.
+        yield* readIfDue((nowMs) => nowMs - lastCatalogReadAt >= wait);
       });
+      // Nobody asked for this read, so it is rarer than an asked one: at most
+      // one per half hour, and only when no quota shows or, for a view that
+      // opened, the reading has aged. An agent too old to report is not asked again.
+      let lastUnaskedReadAt = Number.NEGATIVE_INFINITY;
+      const readUnaskedUsage = (agedAfterMs: number | undefined) =>
+        Effect.gen(function* () {
+          if (!enabled || !antigravityAuthUsesBrowser(auth.authMethod)) return;
+          yield* provider.dropForeignRestoredUsage;
+          const snapshot = yield* provider.snapshot.getSnapshot;
+          if (!(yield* mayReadUsage(snapshot))) return;
+          const limits = snapshot.usageLimits;
+          if (limits?.unavailable?.reason === "unsupported") return;
+          if (limits && limits.windows.length > 0) {
+            const readAt = Date.parse(limits.checkedAt);
+            if (
+              agedAfterMs === undefined ||
+              (yield* Clock.currentTimeMillis) - readAt < agedAfterMs
+            )
+              return;
+          }
+          yield* readIfDue((nowMs) => {
+            if (
+              nowMs - lastCatalogReadAt < ANTIGRAVITY_USAGE_FRESH_MS ||
+              nowMs - lastUnaskedReadAt < ANTIGRAVITY_USAGE_UNASKED_MS
+            ) {
+              return false;
+            }
+            lastUnaskedReadAt = nowMs;
+            return true;
+          });
+        });
+      // The reading saved for this sign-in shows until something newer is read.
+      // Two small files are read; nothing is launched and nothing is asked.
+      yield* provider.restoreSavedUsage;
 
       return {
         instanceId,
@@ -812,6 +909,9 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         auth: authFlow.controller,
         refreshModels,
         refreshUsage,
+        readStaleUsage: Effect.forkIn(readUnaskedUsage(ANTIGRAVITY_USAGE_UNASKED_MS), scope).pipe(
+          Effect.asVoid,
+        ),
       } satisfies ProviderInstance;
     }),
 };

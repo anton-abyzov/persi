@@ -4,7 +4,9 @@
 // Set STUDIO_TEST_CHROMIUM (or STUDIO_CHROME) to a headless Chromium. Checks, at four widths,
 // three text sizes and both themes: every account card keeps its content inside its border,
 // nothing in a card header overlaps, the plan and the masked address are shown whole, and
-// the DeepSeek row on the Claude Code driver draws DeepSeek's mark. Exits non-zero on a miss.
+// the DeepSeek row on the Claude Code driver draws DeepSeek's mark. The narrow scene checks
+// that the Subscriptions row and the composer's compact limits keep each window's own name
+// whole. Exits non-zero on a miss.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeModule from "node:module";
@@ -209,6 +211,81 @@ for (const theme of ["light", "dark"]) {
         fullPage: true,
       });
       await page.close();
+    }
+    // The Subscriptions row and the composer's compact limits: a narrow label
+    // shortens the group and keeps the window's own name whole and inside its cell.
+    for (const size of [100, 200]) {
+      const narrow = await browser.newPage({
+        viewport: { width, height: 900 },
+        deviceScaleFactor: 2,
+        reducedMotion: "reduce",
+      });
+      const narrowErrors = [];
+      narrow.on("pageerror", (error) => narrowErrors.push(String(error)));
+      await narrow.goto(`${origin}/?scene=narrow&theme=${theme}`);
+      await narrow.locator("[data-window-label]").first().waitFor({ timeout: 15_000 });
+      await narrow.evaluate((pct) => (document.documentElement.style.fontSize = `${pct}%`), size);
+      await narrow.waitForTimeout(300);
+      const tag = `narrow ${theme} ${width}px ${size}%`;
+      const cases = await narrow.evaluate(() =>
+        [...document.querySelectorAll("[data-narrow-case]")].map((box) => ({
+          name: box.getAttribute("data-narrow-case"),
+          // Text drawn past the panel's own edge.
+          spills: [...box.querySelectorAll("span, div")]
+            .filter((el) => !el.closest(".sr-only") && el.children.length === 0 && el.textContent)
+            .filter((el) => {
+              const r = el.getBoundingClientRect();
+              const b = box.getBoundingClientRect();
+              return r.width > 1 && (r.left < b.left - 1 || r.right > b.right + 1);
+            })
+            .map((el) => el.textContent.trim().slice(0, 30)),
+          labels: [...box.querySelectorAll("[data-window-label]")].map((label) => {
+            const group = label.children[0];
+            const name = label.children[label.children.length - 1];
+            const outer = label.getBoundingClientRect();
+            const inner = name.getBoundingClientRect();
+            const cell = label.parentElement.getBoundingClientRect();
+            return {
+              title: label.getAttribute("data-window-label"),
+              name: name.textContent.trim(),
+              spoken: label.textContent,
+              // What a person can read of the group before the ellipsis starts.
+              groupShown: group.clientWidth,
+              nameCut: name.scrollWidth > name.clientWidth + 1,
+              nameOutside: inner.left < outer.left - 1 || inner.right > outer.right + 1,
+              labelOutside: outer.left < cell.left - 1 || outer.right > cell.right + 1,
+              nameWidth: inner.width,
+            };
+          }),
+        })),
+      );
+      if (cases.length !== 4) problems.push(`${tag}: ${cases.length} narrow cases, expected 4`);
+      for (const box of cases) {
+        for (const text of box.spills)
+          problems.push(`${tag}: ${box.name} "${text}" leaves the panel`);
+        if (box.labels.length !== 4)
+          problems.push(`${tag}: ${box.name} shows ${box.labels.length} labels, expected 4`);
+        for (const label of box.labels) {
+          const what = `${tag}: ${box.name} "${label.title}"`;
+          if (!["5-hour", "weekly"].includes(label.name))
+            problems.push(`${what} shows the name "${label.name}"`);
+          if (label.nameCut || label.nameWidth < 8) problems.push(`${what} cuts its name off`);
+          if (label.nameOutside) problems.push(`${what} draws its name outside the label`);
+          if (label.labelOutside) problems.push(`${what} leaves its cell`);
+          if (!label.spoken.includes(": ")) problems.push(`${what} reads without a separator`);
+        }
+        for (const scope of ["Claude and GPT models", "Gemini Models"]) {
+          const names = box.labels.filter((l) => l.title.startsWith(scope)).map((l) => l.name);
+          if (names.length !== 2 || new Set(names).size !== 2)
+            problems.push(`${tag}: ${box.name} "${scope}" shows ${names.join(" | ") || "nothing"}`);
+        }
+      }
+      if (narrowErrors.length) problems.push(`${tag}: ${narrowErrors.join("; ")}`);
+      await narrow.screenshot({
+        path: NodePath.join(output, `narrow-${theme}-${width}-${size}.png`),
+        fullPage: true,
+      });
+      await narrow.close();
     }
     const page = await browser.newPage({
       viewport: { width, height: 700 },
