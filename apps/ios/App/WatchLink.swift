@@ -28,9 +28,6 @@ final class WatchLink: NSObject {
   private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
   private let windDown = WatchDeadline()
   private var lockWatch: [any NSObjectProtocol] = []
-  /// How long the engine stays up for the watch after its last command
-  /// while the app is in the background.
-  private static let backgroundWindow: Duration = .seconds(25)
 
   func start(model: AppModel) {
     guard WCSession.isSupported(), bridge == nil else { return }
@@ -137,19 +134,15 @@ final class WatchLink: NSObject {
   private func storeContext(_ value: WatchSnapshot, immediate: Bool = false) {
     let session = WCSession.default
     guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
-    if lastContext == value {
+    guard let wait = WatchContextPace.wait(from: lastContext, to: value, elapsed: contextTime.map { .now - $0 }) else {
       queuedContext?.cancel()
       queuedContext = nil
       return
     }
-    if !immediate, let old = lastContext, let time = contextTime,
-       old.needsYou.map(\.target) == value.needsYou.map(\.target),
-       old.machinesOnline == value.machinesOnline, old.machinesTotal == value.machinesTotal,
-       old.signedOut == value.signedOut, old.isLoading == value.isLoading,
-       ContinuousClock.now < time + .seconds(30) {
+    if !immediate, wait > .zero {
       guard queuedContext == nil else { return }
       queuedContext = Task { [weak self] in
-        do { try await Task.sleep(until: time + .seconds(30), clock: .continuous) } catch { return }
+        do { try await Task.sleep(for: wait, clock: .continuous) } catch { return }
         guard !Task.isCancelled, let self, let bridge = self.bridge else { return }
         self.queuedContext = nil
         self.push(.snapshot(bridge.snapshot()))
@@ -215,7 +208,8 @@ final class WatchLink: NSObject {
       // machines stay parked; locked requests open only the voice-only connection.
       EngineHolds.shared.holdUnlocked("watch", locked: VoiceTalk.shared.isLocked())
     }
-    windDown.arm(after: Self.backgroundWindow) { [weak self] in
+    // The Watch spaces its later checks wider than this window.
+    windDown.arm(after: WatchReplyFallback.phoneWindow) { [weak self] in
       self?.endBackgroundWindow()
     }
   }

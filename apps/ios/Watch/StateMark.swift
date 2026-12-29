@@ -23,9 +23,7 @@ struct StateMark: View {
   @Environment(\.isLuminanceReduced) private var dimmed
 
   private var paused: Bool {
-    guard scene == .active, !dimmed, !reduceMotion, frozenAt == nil else { return true }
-    // Home has no visible halo. Only speech and the thinking cursor move.
-    return phase == .ready || phase == .heard || phase == .needsYou
+    WatchMotion.isStill(phase, inFront: scene == .active && !dimmed, reduceMotion: reduceMotion, frozen: frozenAt != nil)
   }
 
   var body: some View {
