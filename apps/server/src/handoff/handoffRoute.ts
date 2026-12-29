@@ -253,6 +253,18 @@ export const layer = HttpRouter.add(
       callerFingerprint(request.headers),
     );
     if (ruled !== null) {
+      // A message's refusal names both machines (1427 AC-12).
+      if (
+        (path === "coordinator-message" ||
+          path === "coordinator-message-read" ||
+          path === "coordinator-message-receipt") &&
+        Option.isSome(messages)
+      )
+        return yield* unread(
+          fromRefusal(
+            yield* messages.value.ruled(grant.value.coordinatorEnvironmentId, ruled.message),
+          ),
+        );
       return yield* unread(refusal(403, ruled.message, { code: "needs_grant", check: "grant" }));
     }
     // Self-asserted by an authenticated peer: personalSyncAccess also needs the own grant.
