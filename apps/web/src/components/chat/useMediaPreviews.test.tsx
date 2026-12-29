@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
-import { useViewerOverlayStore } from "~/viewerOverlayStore";
+import { useViewerOverlay, useViewerOverlayStore } from "~/viewerOverlayStore";
 import { ViewerOverlayHost } from "../ViewerOverlayHost";
 import { ToastProvider } from "../ui/toast";
 import { stepOutOfViewerOverlay } from "../../lib/openInFront";
@@ -49,9 +49,12 @@ vi.mock("../../assets/assetUrls", () => ({
 const threadRef = { environmentId: "env" as EnvironmentId, threadId: "thread" as ThreadId };
 const openFile = vi.fn();
 function Conversation({ names }: { names: string[] }) {
+  const [report, setReport] = useState(false);
+  useViewerOverlay({ open: report, kind: "Report", title: "Review", threadRef, onClose: () => setReport(false) });
   const { dialogs, setExpandedImage } = useMediaPreviews(threadRef);
   return (
     <>
+      {names.length > 1 && <button onClick={() => setReport(true)}>Review report</button>}
       {names.map((name) => (
         <button
           key={name}
@@ -75,7 +78,7 @@ function Conversation({ names }: { names: string[] }) {
   );
 }
 
-it.each(["reply", "hide thread", "open file"])("protects a side editor during %s", async (action) => {
+it.each(["reply", "hide thread", "open file", "report", "Close", "Close editor", "Escape"])("protects a side editor during %s", async (action) => {
   discard.mockReset();
   openFile.mockReset();
   useViewerOverlayStore.getState().setThreadCollapsed(false);
@@ -119,6 +122,26 @@ it.each(["reply", "hide thread", "open file"])("protects a side editor during %s
       );
       draft.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    if (["report", "Close", "Close editor", "Escape"].includes(action)) {
+      const leave = async () => {
+        if (action === "report") return click("Review report");
+        if (action === "Close editor") return click(action);
+        await act(async () => {
+          if (action === "Close") document.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+          else document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        });
+      };
+      discard.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      await leave();
+      expect(discard).toHaveBeenCalledTimes(1);
+      expect(note()).toBe(draft);
+      expect(draft.value).toBe("Keep this shot");
+      await leave();
+      expect(discard).toHaveBeenCalledTimes(2);
+      expect(draft.isConnected).toBe(false);
+      if (action === "report") expect(useViewerOverlayStore.getState().active?.title).toBe("Review");
+      return;
+    }
     if (action === "hide thread") {
       const toggle = async (label: string) => {
         const button = document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
