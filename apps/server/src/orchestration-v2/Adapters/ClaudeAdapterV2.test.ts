@@ -3721,6 +3721,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             event.type === "turn.terminal",
         );
       return {
+        adapter,
         runtime,
         providerThread,
         threadId,
@@ -4709,8 +4710,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       Effect.gen(function* () {
         const harness = yield* makeWakeHarness;
         const now = yield* DateTime.now;
-        const start = (ordinal: number, responseStyle: "concise" | "detailed") =>
-          harness.runtime.startTurn(
+        const start = (
+          ordinal: number,
+          responseStyle: "concise" | "detailed",
+          runtime = harness.runtime,
+        ) =>
+          runtime.startTurn(
             makeClaudeTestTurnInput({
               threadId: harness.threadId,
               providerThread: harness.providerThread,
@@ -4780,6 +4785,20 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.notStrictEqual(reopened, original);
         assert.include(JSON.stringify(reopened?.systemPrompt), 'mode=\\"detailed\\"');
         assert.include(yield* promptContext(reopened), '<response_style mode="detailed">');
+
+        // An idle thread's session is released; the next one resumes the same conversation.
+        const resumed = yield* harness.adapter.openSession({
+          threadId: harness.threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-claude-resumed"),
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        yield* start(6, "concise", resumed);
+        assert.notStrictEqual(harness.getOpenedOptions(), reopened);
+        assert.include(
+          yield* promptContext(harness.getOpenedOptions()),
+          '<response_style mode="concise">',
+        );
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
     ),
   );

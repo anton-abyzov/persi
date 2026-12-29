@@ -4239,6 +4239,8 @@ export function makeClaudeAdapterV2(
     { readonly atMs: number; readonly apiModelId: string }
   >();
   const latestContextTokens = new Map<string, number>();
+  // Outlives a session released while idle: its conversation keeps earlier style notes.
+  const replyStyleHooks = makeClaudeReplyStyleHooks();
 
   // Re-scan on every send: skills are added and switched off mid-session, and
   // the scan is a few directory reads. A skill switched off via skillOverrides,
@@ -8926,7 +8928,6 @@ export function makeClaudeAdapterV2(
         });
 
         const projectContextHooks = makeProjectContextHooks();
-        const replyStyleHooks = makeClaudeReplyStyleHooks();
         const openQuery = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           nativeThreadId: string,
