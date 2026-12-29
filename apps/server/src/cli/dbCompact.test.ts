@@ -680,12 +680,13 @@ describe("db compact-copy", () => {
                 "82:ShareGrantsAndEvents",
                 "83:ContextHandoffPayloadParts",
               ]);
-              // This build runs no migration on the output and reads the events the input holds.
+              // This build runs no parts migration on the output and reads the events the
+              // input holds. Later migrations run on both, as on any database.
               const fromOutput = yield* migratedAppEvents(output);
               const fromInput = yield* migratedAppEvents(input);
-              assert.deepEqual(fromOutput.ran, []);
+              assert.isFalse(fromOutput.ran.some(([id]) => id <= 83));
               assert.deepEqual(
-                fromInput.ran.map(([id]) => id),
+                fromInput.ran.map(([id]) => id).filter((id) => id <= 83),
                 [83],
               );
               assert.equal(fromOutput.events.length, 8);

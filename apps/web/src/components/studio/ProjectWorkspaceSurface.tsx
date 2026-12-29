@@ -468,6 +468,7 @@ export function ProjectWorkspaceSurface({
       mainCoordinatorId,
       !pageHidden,
       loadedProjects,
+      selected !== null || restoringThread,
     );
   // "Open coordinator on X" only where X kept a conversation of its own.
   const checkouts = useMemo(

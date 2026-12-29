@@ -16,7 +16,7 @@
 import { type ComponentProps, type ReactNode, useState } from "react";
 
 import { WorkspacePageHeader } from "../../WorkspacePageHeader";
-import { foldedHeaderPopovers, useHeaderFold } from "./headerFold";
+import { fitFoldLevel, foldedHeaderPopovers, shownFoldLevel, useHeaderFold } from "./headerFold";
 
 export const TOP_BAR_FOLD_LEVELS = 8;
 /** The least a cut project name shows before one more level folds. */
@@ -57,15 +57,23 @@ export function topBarFits(bar: HTMLElement): boolean {
   return whole || name.getBoundingClientRect().width - taken >= TOP_BAR_NAME_MIN_PX;
 }
 
+/** The `data-fold` value for a level: every level up to it, or "0". */
+export function topBarFoldValue(level: number): string {
+  if (level === 0) return "0";
+  return Array.from({ length: level }, (_, index) => String(index + 1)).join(" ");
+}
+
 /** Sets the least fold level at which the bar fits, and returns it. */
 export function fitTopBar(bar: HTMLElement): number {
-  let level = 0;
-  bar.dataset.fold = "0";
-  while (level < TOP_BAR_FOLD_LEVELS && !topBarFits(bar)) {
-    level += 1;
-    bar.dataset.fold = level === 1 ? "1" : `${bar.dataset.fold} ${level}`;
-  }
-  return level;
+  return fitFoldLevel(
+    shownFoldLevel(bar.dataset.fold),
+    TOP_BAR_FOLD_LEVELS,
+    (level) => {
+      const value = topBarFoldValue(level);
+      if (bar.dataset.fold !== value) bar.dataset.fold = value;
+    },
+    () => topBarFits(bar),
+  );
 }
 
 export type TopBarFoldIcon = "artifacts" | "replies" | "settings" | "thread-artifacts";
