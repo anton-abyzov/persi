@@ -164,19 +164,19 @@ function useViewClaim(
     void bridge
       .beginView({ token, environmentId, picture: readPicture(), name: machineRef.current })
       .then(
-      (answer) => {
-        // Only "elsewhere" means another window has it; anything else is a failed open.
-        if (live)
-          setClaim(
-            answer === "ok" || answer === "elsewhere" || answer === "not_confirmed"
-              ? answer
-              : "failed",
-          );
-      },
-      () => {
-        if (live) setClaim("failed");
-      },
-    );
+        (answer) => {
+          // Only "elsewhere" means another window has it; anything else is a failed open.
+          if (live)
+            setClaim(
+              answer === "ok" || answer === "elsewhere" || answer === "not_confirmed"
+                ? answer
+                : "failed",
+            );
+        },
+        () => {
+          if (live) setClaim("failed");
+        },
+      );
     // A closing window runs no effect cleanup: the receipt goes out on the way.
     window.addEventListener("pagehide", finish);
     return () => {

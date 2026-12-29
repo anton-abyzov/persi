@@ -173,7 +173,11 @@ export function MachineScreenReadiness({
       ) : null}
       {/* 2101: also while that machine's app is closed: its server refuses the device then. */}
       {connected && answer !== undefined && typeof answer !== "string" ? (
-        <MachineScreenAccess key={`access:${environmentId}`} environmentId={environmentId} machine={name} />
+        <MachineScreenAccess
+          key={`access:${environmentId}`}
+          environmentId={environmentId}
+          machine={name}
+        />
       ) : null}
       {answer !== "refused" && (
         <LastExpiry key={environmentId} environmentId={environmentId} machine={name} />

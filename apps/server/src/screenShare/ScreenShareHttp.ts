@@ -725,7 +725,9 @@ const makeHandler = ({
 
 const NO_STORE = { "cache-control": "no-store" } as const;
 
-const decodeTakeBack = Schema.decodeUnknownOption(ScreenShareTakeBackRequest);
+const decodeTakeBack = Schema.decodeUnknownOption(
+  Schema.fromJsonString(ScreenShareTakeBackRequest),
+);
 /** A take-back names one device and nothing else. */
 const MAX_TAKE_BACK_BYTES = 1024;
 
@@ -733,18 +735,11 @@ const MAX_TAKE_BACK_BYTES = 1024;
 const readTakeBack = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const text = yield* request.text.pipe(
-    Effect.provideService(
-      HttpIncomingMessage.MaxBodySize,
-      ByteSize.bytes(MAX_TAKE_BACK_BYTES),
-    ),
+    Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_TAKE_BACK_BYTES)),
     Effect.option,
   );
   if (Option.isNone(text) || text.value.length > MAX_TAKE_BACK_BYTES) return null;
-  try {
-    return Option.getOrNull(decodeTakeBack(JSON.parse(text.value)));
-  } catch {
-    return null;
-  }
+  return Option.getOrNull(decodeTakeBack(text.value));
 });
 
 /** 2101: the approved devices that could hold a permission here, when the host does not say which do. */

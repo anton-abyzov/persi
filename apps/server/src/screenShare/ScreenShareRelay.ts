@@ -213,7 +213,10 @@ const accessListOf = (value: unknown): ReadonlyArray<ScreenShareAccessDevice> | 
 };
 
 /** How a question to the host ended: its answer, or why there is none. */
-type AccessEnd = { readonly devices: unknown } | { readonly saved: boolean } | ScreenShareHostSilence;
+type AccessEnd =
+  | { readonly devices: unknown }
+  | { readonly saved: boolean }
+  | ScreenShareHostSilence;
 
 export interface ScreenShareRelayOptions {
   /** 2101: the devices refused here until the host confirmed that their grants are gone. */
@@ -450,7 +453,7 @@ export class ScreenShareRelay<Standing = unknown> {
   private hostGone(): void {
     // The next link is told again of every take-back that was not confirmed on this one.
     this.told.clear();
-    for (const settle of [...this.accessWaits.values()]) settle("not_running");
+    for (const settle of this.accessWaits.values()) settle("not_running");
     for (const [thumbprint, ask] of this.sent) {
       if (ask.state === "sent" && ask.settle === null) this.sent.delete(thumbprint);
       ask.settle?.("gone");
@@ -496,7 +499,7 @@ export class ScreenShareRelay<Standing = unknown> {
     if (!this.takeBacks.has(entry.thumbprint)) return { state: "failed", reason: "not_saved" };
     // The host hears first, so its own list says why the session ended.
     const answer = this.tellTakeBack(entry);
-    for (const session of [...this.sessions.values()])
+    for (const session of this.sessions.values())
       if (session.thumbprint === entry.thumbprint) this.end(session.sid, "grant_removed", true);
     const end = await answer;
     if (typeof end === "object" && "saved" in end && end.saved) return { state: "taken_back" };

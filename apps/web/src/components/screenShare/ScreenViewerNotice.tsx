@@ -190,7 +190,7 @@ export function ScreenViewerClaimView({
                 ? { label: "Not shown", variant: "error" }
                 : claim === "not_confirmed"
                   ? { label: "Not shown", variant: "outline" }
-                : { label: "Open elsewhere", variant: "outline" }
+                  : { label: "Open elsewhere", variant: "outline" }
           }
         />
       </header>

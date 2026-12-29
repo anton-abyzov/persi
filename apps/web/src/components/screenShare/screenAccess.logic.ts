@@ -24,8 +24,7 @@ export const accessKinds = ({ grants }: ScreenShareAccessDevice): ReadonlyArray<
 
 /** The line above the list, or null when the list speaks for itself. */
 export const accessNote = (answer: ScreenAccessAnswer): string | null => {
-  if (answer === "old")
-    return "Persi on {machine} is too old to show this. Update it there first.";
+  if (answer === "old") return "Persi on {machine} is too old to show this. Update it there first.";
   if (answer === "refused") return "{machine} did not accept this device.";
   if (answer === "unreachable") return "{machine} could not be reached, so nothing is shown.";
   if (answer.state === "listed")

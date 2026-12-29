@@ -353,10 +353,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
           const owner = contents.id;
           const held = screenViewing.holds(owner, input.token);
           // 1884: Ask Persi captures this screen; another machine's picture stays off it.
-          if (
-            (liveControlGate.voiceAgentRunning || screenViewing.closing) &&
-            !held
-          )
+          if ((liveControlGate.voiceAgentRunning || screenViewing.closing) && !held)
             return "busy" as const;
           watch(contents);
           // The receipt kept from the start: replaced by what the page notes as the view goes on.

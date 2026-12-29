@@ -21,7 +21,12 @@ import {
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { accessKinds, accessNote, takeBackWords, type ScreenAccessAnswer } from "./screenAccess.logic";
+import {
+  accessKinds,
+  accessNote,
+  takeBackWords,
+  type ScreenAccessAnswer,
+} from "./screenAccess.logic";
 import { readScreenAccess, takeScreenAccessBack } from "./screenShareBrowser";
 
 const isOwn = (device: ScreenShareAccessDevice, own: string | null) =>
@@ -168,7 +173,10 @@ export function MachineScreenAccess({
           />
         ) : null}
       </div>
-      <AlertDialog open={asked !== null} onOpenChange={(next) => (next ? undefined : setAsked(null))}>
+      <AlertDialog
+        open={asked !== null}
+        onOpenChange={(next) => (next ? undefined : setAsked(null))}
+      >
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -187,7 +195,9 @@ export function MachineScreenAccess({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>{tx("Cancel")}</AlertDialogClose>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              {tx("Cancel")}
+            </AlertDialogClose>
             <Button
               variant="destructive"
               onClick={() => (asked === null ? undefined : takeBack(asked))}
