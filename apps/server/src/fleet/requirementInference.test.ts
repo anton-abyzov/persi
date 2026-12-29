@@ -144,6 +144,11 @@ it.effect.each([
   "Requires iOS Simulator 18",
   "Use FFmpeg (minimum version 6)",
   "Use macOS Sonoma",
+  "Use Node 22/npm 10",
+  "Use Node 22/Python 3.12",
+  "Use Python 3/pip",
+  "Use Node 22/lts",
+  "Use Node 22/24/26",
 ])("does not silently drop a version in %s", (message) =>
   Effect.gen(function* () {
     const refused = yield* requiredNeeds(["macos"], "Check", message).pipe(Effect.flip);
@@ -261,6 +266,8 @@ it.each([
   "run bash 2026-12-29/run.sh",
   "run bash 10-setup/install.sh",
   "run git 2026-12-29",
+  "run python3 7-zip/extract.py",
+  "run node 10-setup/bin/start",
 ])("leaves ordinary work unconstrained in %s", (message) => {
   expect(resolve(message)).toEqual({ needs: [], unknown: undefined });
 });
@@ -319,4 +326,15 @@ it("combines typed and inferred constraints without relaxing explicit ones", () 
   expect(resolve("Do not use FFmpeg. Open the file in Blender").needs).toEqual(["blender"]);
   expect(resolve("Use Skydive without changing any settings").needs).toEqual(["skydive"]);
   expect(resolve("This must run on macOS with Skydive").needs.sort()).toEqual(["macos", "skydive"]);
+});
+
+it("stays linear on long hyphenated or slash-separated CLI arguments", () => {
+  expect(resolve(`Run node 1${"-".repeat(120)}`).uncertain).toMatch(/cannot verify.*version/i);
+  expect(resolve(`run python3 1${"-a".repeat(50)}`).uncertain).toMatch(/cannot verify.*version/i);
+  expect(resolve(`run node 1${"/1".repeat(50)}`).uncertain).toMatch(/cannot verify.*version/i);
+  expect(
+    resolve(
+      "run persi 2104-fix-the-wording-of-every-launch-check-so-that-a-plain-daily-brief-can-start-again-on-each-machine-at-any-hour-of-a-day",
+    ),
+  ).toEqual({ needs: [], unknown: undefined });
 });
