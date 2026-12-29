@@ -1,5 +1,9 @@
 import type { ProviderOptionSelection } from "@specweave-studio/contracts";
-import { withoutLongRunningEffortOptions } from "@specweave-studio/shared/effortLevel";
+import {
+  isEffortSelection,
+  isLongRunningEffortSelection,
+  withoutLongRunningEffortOptions,
+} from "@specweave-studio/shared/effortLevel";
 import { appAtomRegistry } from "./atom-registry";
 import {
   modelOptionMemoryAtom,
@@ -15,9 +19,20 @@ function recordModelOptionsInState(
   picked: ReadonlyArray<ProviderOptionSelection>,
 ): ModelOptionMemoryState {
   // A long-running effort stays with the thread that chose it.
-  const options = withoutLongRunningEffortOptions(picked);
+  const kept = withoutLongRunningEffortOptions(picked);
+  // What is remembered keeps the effort it had before the long-running one, as on the web;
+  // every other option is remembered as picked, so one turned off (Fast) is forgotten.
+  const before =
+    kept.length === picked.length
+      ? []
+      : withoutLongRunningEffortOptions(state[instanceId]?.[model] ?? []).filter(
+          (option) => isEffortSelection(option) && !kept.some((other) => other.id === option.id),
+        );
+  const options = [...kept, ...before];
   if (options.length === 0) {
-    return state;
+    if (picked.length === 0 || state[instanceId]?.[model] === undefined) return state;
+    const { [model]: _forgotten, ...rest } = state[instanceId] ?? {};
+    return { ...state, [instanceId]: rest };
   }
   return {
     ...state,
@@ -34,8 +49,9 @@ function lookupModelOptionsInState(
   instanceId: string,
   model: string,
 ): ReadonlyArray<ProviderOptionSelection> | undefined {
-  const options = state[instanceId]?.[model];
-  return options && withoutLongRunningEffortOptions(options);
+  // Memory saved before the long-running level stayed per thread may hold only that level.
+  const options = withoutLongRunningEffortOptions(state[instanceId]?.[model] ?? []);
+  return options.length > 0 ? options : undefined;
 }
 
 /** Records an explicitly chosen option set for one instance and model. */
@@ -80,6 +96,8 @@ export function withRememberedModelOptions<
   const remembered = rememberedModelOptions(selection.instanceId, selection.model);
   if (
     remembered === undefined ||
+    // A long-running effort picked for this thread is its own choice, not memory to restore over.
+    selection.options?.some(isLongRunningEffortSelection) === true ||
     JSON.stringify(remembered) === JSON.stringify(selection.options ?? [])
   ) {
     return selection;

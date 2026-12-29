@@ -16,7 +16,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
 } from "@specweave-studio/contracts";
-import { modelSelectionEffortValue } from "./effortLevel.ts";
+import { modelSelectionEffortValue, withoutLongRunningEffort } from "./effortLevel.ts";
 import { describeModel, isSameModel } from "./modelIdentity.ts";
 import { newerOfFamily } from "./modelTiers.ts";
 import {
@@ -342,7 +342,9 @@ export function describeTrack(input: {
   };
   if (input.saved.length === 0 && input.empty === true && input.track === "complex") return [];
   if (input.saved.length > 0) {
-    return input.saved.map((selection) => {
+    return input.saved.map((saved) => {
+      // A row saved with the long-running level reads as it runs: at the track's start effort.
+      const selection = withoutLongRunningEffort(saved);
       const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
       const names = describeModel(provider, selection.model);
       const freeModel = isFreeTrackModel(names);

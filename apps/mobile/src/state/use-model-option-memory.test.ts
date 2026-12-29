@@ -34,14 +34,38 @@ describe("model option memory state", () => {
 
 describe("a long-running effort", () => {
   it("is not remembered for later threads", () => {
-    rememberModelOptions("codex", "gpt-5.4", [...HIGH]);
+    const high = { id: "reasoningEffort", value: "high" };
+    rememberModelOptions("codex", "gpt-5.4", [high]);
     rememberModelOptions("codex", "gpt-5.4", [{ id: "reasoningEffort", value: "persistent" }]);
-    expect(rememberedModelOptions("codex", "gpt-5.4")).toEqual(HIGH);
+    expect(rememberedModelOptions("codex", "gpt-5.4")).toEqual([high]);
     rememberModelOptions("codex", "gpt-5.4", [
       { id: "reasoningEffort", value: "persistent" },
       { id: "fastMode", value: true },
     ]);
-    expect(rememberedModelOptions("codex", "gpt-5.4")).toEqual([{ id: "fastMode", value: true }]);
+    expect(rememberedModelOptions("codex", "gpt-5.4")).toEqual([
+      { id: "fastMode", value: true },
+      high,
+    ]);
+  });
+});
+
+describe("a long-running effort on the thread that chose it", () => {
+  const PERSISTENT = { id: "reasoningEffort", value: "persistent" };
+  it("is kept on the staged selection instead of being replaced by memory", () => {
+    rememberModelOptions("codex", "gpt-5.4", [...HIGH]);
+    const staged = { instanceId: "codex", model: "gpt-5.4", options: [PERSISTENT] };
+    expect(withRememberedModelOptions(staged)).toBe(staged);
+  });
+  it("is not turned into an empty option set by memory that held only it", () => {
+    appAtomRegistry.set(modelOptionMemoryAtom, { codex: { "gpt-5.4": [PERSISTENT] } });
+    expect(rememberedModelOptions("codex", "gpt-5.4")).toBeUndefined();
+    const staged = { instanceId: "codex", model: "gpt-5.4", options: [...HIGH] };
+    expect(withRememberedModelOptions(staged)).toBe(staged);
+  });
+  it("forgets an option turned off while on it", () => {
+    rememberModelOptions("codex", "gpt-5.4", [{ id: "fastMode", value: true }]);
+    rememberModelOptions("codex", "gpt-5.4", [PERSISTENT]);
+    expect(rememberedModelOptions("codex", "gpt-5.4")).toBeUndefined();
   });
 });
 
