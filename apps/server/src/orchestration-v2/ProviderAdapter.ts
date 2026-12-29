@@ -44,6 +44,7 @@ import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
+import type { CodexNativeRouteCheckError } from "../provider/CodexProvider.ts";
 
 import type {
   ProviderSelectionTransitionInput,
@@ -625,6 +626,12 @@ export interface ProviderAdapterV2HistoricalContext {
 }
 
 export interface ProviderAdapterV2SessionRuntime {
+  /**
+   * Whether this open native process routes `cwd` to its subscription rather
+   * than a custom endpoint, read from the process itself. A turn start asks it
+   * instead of starting a second process for the same answer.
+   */
+  readonly readNativeRoute?: (cwd: string) => Effect.Effect<boolean, CodexNativeRouteCheckError>;
   /** Read metadata from an already-open native thread. Never starts a process or turn. */
   readonly inspectWorkflowTools?: (input: {
     scope: WorkflowCapabilityScope;

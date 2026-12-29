@@ -47,7 +47,7 @@ import {
 } from "../../provider/CodexTurnTokenUsage.ts";
 import type { ServerProviderShape } from "../../provider/ServerProvider.ts";
 import type { CodexEffectiveRuntime } from "../../provider/CodexManagedRuntime.ts";
-import { buildCodexInitializeParams } from "../../provider/CodexProvider.ts";
+import { buildCodexInitializeParams, readCodexNativeRoute } from "../../provider/CodexProvider.ts";
 import {
   codexRateLimitsToUpdate,
   mergeCodexRateLimits,
@@ -7657,6 +7657,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           workflowExecutionPath:
             readEnvPath(resolvedRuntime?.environment ?? {}) ??
             workflowExecutionPathOf(adapterOptions.environment),
+          readNativeRoute: (cwd) => readCodexNativeRoute(client, cwd),
           inspectWorkflowTools: (inspection) =>
             Effect.gen(function* () {
               const threadId = yield* getNativeThreadId(inspection.providerThread);

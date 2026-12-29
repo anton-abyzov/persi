@@ -1653,3 +1653,47 @@ describe("native session admission", () => {
     expect(automatic.available).toBe(true);
   });
 });
+
+describe("a turn on an open Codex session", () => {
+  const turn = (liveRoute: Capacity.NativeRouteRead) =>
+    Effect.flatMap(Capacity.Capacity, (capacity) =>
+      capacity.assertNativeStart(
+        ProviderInstanceId.make("codex"),
+        "/workspace",
+        undefined,
+        undefined,
+        undefined,
+        liveRoute,
+      ),
+    );
+  const admit = (liveRoute: Capacity.NativeRouteRead, fresh: boolean | CodexNativeRouteCheckError) =>
+    run(turn(liveRoute), null, [provider()], settings, true, fresh);
+  const cannotAnswer = () => Effect.fail(new CodexNativeRouteCheckError({ reason: "unavailable" }));
+
+  it("asks the open process for its route instead of starting another", async () => {
+    const asked: string[] = [];
+    // A fresh process would refuse here, so an admission proves none was asked.
+    await expect(
+      admit((cwd) => Effect.sync(() => asked.push(cwd)).pipe(Effect.as(true)), false),
+    ).resolves.toBeUndefined();
+    expect(asked).toEqual(["/workspace"]);
+  });
+
+  it("refuses a custom route the open process reports", async () => {
+    await expect(admit(() => Effect.succeed(false), true)).rejects.toThrow(/effective Codex route/);
+  });
+
+  it("asks a fresh process when the open one cannot answer, and never admits on a failure", async () => {
+    await expect(admit(cannotAnswer, true)).resolves.toBeUndefined();
+    await expect(admit(cannotAnswer, false)).rejects.toThrow(/effective Codex route/);
+    await expect(
+      admit(cannotAnswer, new CodexNativeRouteCheckError({ reason: "unavailable" })),
+    ).rejects.toThrow(/route check failed/);
+    await expect(
+      admit(
+        () => Effect.fail(new CodexNativeRouteCheckError({ reason: "timeout" })),
+        new CodexNativeRouteCheckError({ reason: "timeout" }),
+      ),
+    ).rejects.toThrow(/route check timed out/);
+  });
+});
