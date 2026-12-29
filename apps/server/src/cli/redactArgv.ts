@@ -145,53 +145,99 @@ function innerQuoteCloses(text: string, from = 0, to = text.length, depth = 0) {
   };
 }
 
+/**
+ * The end of the quoted part at `at`, as `quotedPartEnd` says, backquotes too.
+ * In `"$(echo "a b")"` the quotes inside `$(...)` do not close the one around it.
+ */
+function partEnds(text: string, parenEnd: (open: number) => number) {
+  /** Where the outer quote closes after a `$(...)` that ends at the key. */
+  const closes = new Map<number, number>();
+  const doubleQuoteEnd = (open: number): number => {
+    const passed: Array<number> = [];
+    let end: number | undefined;
+    for (let at = open + 1; end === undefined; at += 1) {
+      if (at >= text.length) end = text.length;
+      else if (text[at] === "\\") at += 1;
+      else if (text[at] === '"') end = at + 1;
+      else if (text[at] === "$" && text[at + 1] === "(") {
+        const after = parenEnd(at + 1);
+        end = closes.get(after);
+        passed.push(after);
+        at = after - 1;
+      }
+    }
+    for (const after of passed) closes.set(after, end);
+    return end;
+  };
+  return (at: number, last: number): number | null | undefined => {
+    const end = text[at] === "`" ? quoteEnd(text, at, last) : quotedPartEnd(text, at, last);
+    return end && text[at] === '"' && text.slice(at, end).includes("$(") ? doubleQuoteEnd(at) : end;
+  };
+}
+
 /** After the quote that closes an argument comes a space, an operator or another close. */
 const AFTER_CLOSE = /^\\?["'](?:$|[\s;&|)\]},:"'\\])/;
+
+/** `"API_KEY="`: the quote at `at` closes the one before the name, so the value is empty. */
+function closesEmptyValue(text: string, name: number, at: number): boolean {
+  if (!AFTER_CLOSE.test(text.slice(at, at + 3))) return false;
+  const quote = text[at] === "\\" ? text[at + 1] : text[at];
+  for (let before = name - 1; before >= Math.max(0, name - 200); before -= 1) {
+    if (text[before] === quote) return true;
+    if (/\s/.test(text[before]!)) return false;
+  }
+  return false;
+}
 
 /**
  * Where the shell word that starts at each place ends, asked in rising order:
  * the close of the quoted part it stands in at the latest. A quote that does
  * not close in time is a letter. A word met again keeps the end it had.
+ *
+ * An odd apostrophe earlier (a comment, `'\''`) can put that close in the wrong
+ * place. So a value that opens a quote runs at least to where that one closes,
+ * and text glued to the close still belongs to the value.
  */
-function wordEnds(text: string): (start: number) => number {
+function wordEnds(text: string): (start: number, name: number) => number {
   const quoteClose = innerQuoteCloses(text);
   const parenEnd = parenEnds(text);
-  /** `"$(echo "a b")"`: the quotes inside `$(...)` do not close the one around it. */
-  const partEnd = (at: number, last: number): number | null | undefined => {
-    const end = text[at] === "`" ? quoteEnd(text, at, last) : quotedPartEnd(text, at, last);
-    if (!end || text[at] !== '"') return end;
-    const nested = text.slice(at, end).indexOf("$(");
-    const after = nested === -1 ? 0 : parenEnd(at + nested + 1);
-    return after > end ? (quoteEnd(text, at, text.length, after) ?? text.length) : end;
-  };
-  const known = new Map<number, { last: number; end: number }>();
-  return (start) => {
+  const partEnd = partEnds(text, parenEnd);
+  const knownToEnd = new Map<number, { last: number; end: number }>();
+  const knownInQuotes = new Map<number, { last: number; end: number }>();
+  return (start, name) => {
     let last = quoteClose(start);
     if (last === start && start < text.length) {
-      // `"API_KEY="` is empty. Else a stray quote came before: this one opens.
-      if (AFTER_CLOSE.test(text.slice(start, start + 3))) return start;
+      if (closesEmptyValue(text, name, start)) return start;
       last = text.length;
-    }
-    const passed: Array<number> = [];
+    } else if (last < text.length && (quotedPartEnd(text, start, text.length) ?? 0) > last)
+      last = text.length;
+    const passed: Array<{ at: number; last: number }> = [];
     let end: number | null = null;
     for (let at = start; end === null;) {
-      // Quotes inside `$(...)` start anew, so it may have run past `last`.
-      const before = known.get(at);
+      const before = (last === text.length ? knownToEnd : knownInQuotes).get(at);
       const char = text[at]!;
       if (before?.last === last) end = before.end;
+      else if (at === last && last < text.length && !AFTER_CLOSE.test(text.slice(at, at + 3))) {
+        last = text.length;
+        at += char === "\\" ? 2 : 1;
+      }
+      // Quotes inside `$(...)` start anew, so it may have run past `last`.
       else if (at >= last || /[\s;&|]/.test(char)) end = at;
       else {
-        passed.push(at);
+        passed.push({ at, last });
         const quoted = partEnd(at, last);
         if (quoted) at = quoted;
         else if (quoted === null && char !== "\\" && at === start && last === text.length)
           end = last;
-        else if (char === "$" && text[at + 1] === "(") {
-          at = parenEnd(at + 1);
-        } else at += char === "\\" ? 2 : 1;
+        else if (char === "$" && text[at + 1] === "(") at = parenEnd(at + 1);
+        else at += char === "\\" ? 2 : 1;
       }
     }
-    for (const at of passed) known.set(at, { last, end });
+    for (const step of passed)
+      (step.last === text.length ? knownToEnd : knownInQuotes).set(step.at, {
+        last: step.last,
+        end,
+      });
     return end;
   };
 }
@@ -264,6 +310,15 @@ function outermost(end: (match: RegExpExecArray, valueStart: number) => number |
   };
 }
 
+/** For places asked in rising order: whether one of the parts, in order too, holds it. */
+function hiddenPlaces(parts: ReadonlyArray<Hidden>): (place: number) => boolean {
+  let next = 0;
+  return (place) => {
+    while (next < parts.length && parts[next]!.stop <= place) next += 1;
+    return next < parts.length && parts[next]!.start <= place;
+  };
+}
+
 /** Writes `[redacted]` over the hidden parts; parts that overlap become one. */
 function hide(text: string, hidden: ReadonlyArray<Hidden>): string {
   let shown = "";
@@ -308,14 +363,18 @@ const USER_FLAG =
 const SCRIPT_BEFORE = /(?:^|\s)-[A-Za-z]{0,8}c\s+$/;
 
 /** Where the quote closes that opens right before the match, as in `-e "NAME=a b"`; else 0. */
-function quotedArgumentEnds(text: string): (match: RegExpExecArray, start: number) => number {
-  const quoteClose = innerQuoteCloses(text);
-  return ({ index }, start) => {
-    if (!/["']/.test(text[index - 1] ?? "")) return 0;
-    const open = index - (text[index - 2] === "\\" ? 2 : 1);
+function quotedArgumentEnds(text: string): (name: number) => number {
+  const partEnd = partEnds(text, parenEnds(text));
+  return (name) => {
+    if (!/["']/.test(text[name - 1] ?? "")) return 0;
+    // Two backslashes are a letter; an odd one belongs to the quote.
+    let slashes = 0;
+    while (text[name - 2 - slashes] === "\\") slashes += 1;
+    const width = slashes % 2 === 0 ? 1 : 2;
+    const open = name - width;
     if (SCRIPT_BEFORE.test(text.slice(Math.max(0, open - 16), open))) return 0;
-    const close = quoteClose(start);
-    return close < text.length ? close : 0;
+    const end = partEnd(open, text.length);
+    return end ? end - width : 0;
   };
 }
 
@@ -326,10 +385,26 @@ export function redactCommandText(text: string): string {
     const wordEnd = wordEnds(shown);
     const argumentEnd = quotedArgumentEnds(shown);
     return valuesAfter(shown, head, (match, start) =>
-      isSecret(match[1]!) ? Math.max(wordEnd(start), argumentEnd(match, start)) : null,
+      isSecret(match[1]!) ? Math.max(wordEnd(start, match.index), argumentEnd(match.index)) : null,
     );
   };
   const headerWordEnd = wordEnds(shown);
+  const headerPartEnd = partEnds(shown, parenEnds(shown));
+  const headers = valuesAfter(
+    shown,
+    HEADER,
+    outermost((match, start) => {
+      if (!isSecretHeader(match[2]!)) return null;
+      const quote = match[1]!;
+      if (quote === "") return headerWordEnd(start, match.index);
+      // The quote is already open: the value runs to its close, which stays.
+      const open = match.index + match[0].indexOf(quote);
+      const end = headerPartEnd(open, shown.length) ?? null;
+      return end === null ? shown.length : end - quote.length;
+    }),
+  );
+  // The header's own quotes say best where it ends, so a name in it adds nothing.
+  const inHeader = hiddenPlaces(headers);
   const hidden = [
     ...valuesAfter(
       shown,
@@ -338,20 +413,8 @@ export function redactCommandText(text: string): string {
         SECRET_NAME.test(match[1]!) ? jsonValueEnd(shown, start) : null,
       ),
     ),
-    ...valuesAfter(
-      shown,
-      HEADER,
-      outermost((match, start) => {
-        if (!isSecretHeader(match[2]!)) return null;
-        const quote = match[1]!;
-        if (quote === "") return headerWordEnd(start);
-        // The quote is already open: the value runs to its close, which stays.
-        const open = match.index + match[0].indexOf(quote);
-        const end = quotedPartEnd(shown, open, shown.length) ?? null;
-        return end === null ? shown.length : end - quote.length;
-      }),
-    ),
-    ...wordsAfter(BARE_FIELD, isSecretLabel),
+    ...headers,
+    ...wordsAfter(BARE_FIELD, isSecretLabel).filter(({ start }) => !inHeader(start)),
     ...wordsAfter(ASSIGNMENT, (name) => SECRET_NAME.test(name)),
     ...wordsAfter(FLAG, isSecretFlag),
     ...wordsAfter(USER_FLAG, () => true),

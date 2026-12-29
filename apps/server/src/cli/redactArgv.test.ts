@@ -297,6 +297,29 @@ describe("redactArgv", () => {
     [["-c", 'docker run -e "API_KEY=my plain" img'], `docker run -e "API_KEY=${REDACTED}" img`],
     [["-c", "env 'TOKEN=my plain' pnpm"], `env 'TOKEN=${REDACTED}' pnpm`],
     [["-c", 'bash -lc "TOKEN=plain pnpm test"'], `bash -lc "TOKEN=${REDACTED} pnpm test"`],
+    // An odd apostrophe earlier does not show a later value.
+    [
+      ["-c", `sh -c 'echo "a'\\''b"; PASSWORD=":plain" pnpm'`],
+      `sh -c 'echo "a'\\''b"; PASSWORD=${REDACTED} pnpm'`,
+    ],
+    [["-c", `rock 'n roll; TOKEN='"plain"' pnpm`], `rock 'n roll; TOKEN=${REDACTED} pnpm`],
+    [
+      ["-c", `# users' list\nPASSWORD="abc'plain" pnpm`],
+      `# users' list\nPASSWORD=${REDACTED} pnpm`,
+    ],
+    [["-c", `# users' list\nPASSWORD=abc'plain pnpm`], `# users' list\nPASSWORD=${REDACTED} pnpm`],
+    [
+      ["-c", `echo $'it\\'s' && TOKEN="abc'plain" pnpm`],
+      `echo $'it\\'s' && TOKEN=${REDACTED} pnpm`,
+    ],
+    [
+      ["-c", "echo rock 'n roll; curl -H 'Authorization: Bearer plain' x"],
+      `echo rock 'n roll; curl -H 'Authorization: Bearer ${REDACTED}' x`,
+    ],
+    // More than one `$(...)` in quotes, and one in a header.
+    [["-c", 'TOKEN="$(echo a) $(echo "my plain")" pnpm'], `TOKEN=${REDACTED} pnpm`],
+    [["-c", 'curl -H "Cookie: a=$(echo "my plain")" x'], `curl -H "Cookie: ${REDACTED}" x`],
+    [["-c", 'curl -H "X-Api-Key:$(echo "my plain")" x'], `curl -H "X-Api-Key:${REDACTED}" x`],
     // The password of `-u name:password`.
     [["curl", "-u", "me:my plain"], `me:${REDACTED}`],
     [["-c", 'curl -u "me:my plain" x'], `curl -u "me:${REDACTED}" x`],
@@ -352,6 +375,8 @@ describe("redactArgv", () => {
       `don't ${"TOKEN=a ".repeat(20_000)}`,
       '"TOKEN=$(" '.repeat(20_000),
       '"TOKEN=a '.repeat(20_000),
+      String.raw`\\"X-Api-Key: `.repeat(20_000),
+      `${'TOKEN="$(a" '.repeat(8_000)}${")".repeat(8_000)}${"x".repeat(80_000)}`,
       '-u "a:b '.repeat(20_000),
       `--token ${"\\\n".repeat(50_000)}`,
       `--token --${"a-".repeat(50_000)}`,
