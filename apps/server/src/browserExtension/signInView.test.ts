@@ -888,6 +888,85 @@ describe("a sign-in tab the service lost sight of (1488 AC-02, AC-06)", () => {
     expect((await later.tools.tabs("t1", undefined)).tabs.map((tab) => tab.tabId)).toEqual([60]);
   });
 
+  /** Connects and drops again before Chrome could say which tabs are open. */
+  const cutShort = (
+    { extension, token }: Pick<ReturnType<typeof setup>, "extension" | "token">,
+    session: string,
+    open: ReadonlyArray<FakeTab>,
+  ) =>
+    connectFake(extension, token, "Personal", undefined, "install-1", session, open, [
+      ["chrome.tabs.query", "Tabs cannot be queried right now."],
+    ]).session.closed();
+
+  it.each([
+    ["by the extension", false],
+    ["by a restart of the service", true],
+  ])(
+    "still sets every tab aside after Chrome started anew, when cut short %s",
+    async (_, again) => {
+      const { stateDir, held } = await crashed();
+      let next = setup(stateDir);
+      cutShort(next, "s2", [tabAt(50)]);
+      if (again) next = setup(stateDir);
+      const tools = new ChromeTools(next.extension.hub);
+      connectFake(next.extension, next.token, "Personal", undefined, "install-1", "s2", [
+        tabAt(50),
+      ]);
+      expect((await tools.tabs("t1", undefined)).tabs).toEqual([]);
+      expect(held).not.toBe(50);
+    },
+  );
+
+  it("still sets a popup aside whose opener closed, when the sign-in tab was let go first", async () => {
+    const { stateDir, held, file } = await crashed();
+    const popup = tabAt(held + 5, "https://accounts.example/");
+    const next = setup(stateDir);
+    // Threads' look at the tabs never ends on this connection; the view's own clean-up does.
+    vi.spyOn(
+      next.extension.hub as unknown as { sweep: () => Promise<void> },
+      "sweep",
+    ).mockReturnValue(new Promise(() => {}));
+    const cut = connectFake(next.extension, next.token, "Personal", undefined, "install-1", "s1", [
+      popup,
+    ]);
+    await vi.waitFor(() =>
+      expect(NodeFS.readFileSync(file, "utf8")).not.toContain(`"tabId":${held},`),
+    );
+    cut.session.closed();
+    const { tools } = restarted(stateDir, held, "s1", [popup]);
+    expect((await tools.tabs("t1", undefined)).tabs.map((tab) => tab.tabId)).toEqual([1]);
+  });
+
+  it.each([
+    ["the same Chrome session", "s1"],
+    ["another Chrome session", "s2"],
+    ["a Chrome session nobody named", undefined],
+  ] as Array<[string, string | undefined]>)(
+    "after Done while away, threads have every tab again in %s",
+    async (_, session) => {
+      const { extension, token } = setup();
+      const connect = (named: string | undefined, open: ReadonlyArray<FakeTab> = []) =>
+        connectFake(extension, token, "Personal", undefined, "install-1", named, open);
+      const fake = connect("s1");
+      const viewer = newReceivingKey();
+      const { views } = extension.signIn;
+      const { viewId } = await views.start({ url: URL_1, viewerKey: viewer.publicKey });
+      const held = newestTab(fake);
+      fake.session.closed();
+      await views.done(viewId);
+      const back = connect(session, [tabAt(held), tabAt(held + 5)]);
+      const tools = new ChromeTools(extension.hub);
+      await vi.waitFor(async () =>
+        expect((await tools.tabs("t1", undefined)).tabs.map((tab) => tab.tabId)).toEqual([
+          1,
+          held,
+          held + 5,
+        ]),
+      );
+      expect(back.tabs.size).toBe(3);
+    },
+  );
+
   // Listed before the popup that opened it, so one pass over the list does not find it.
   const chain = (held: number) => [
     { ...tabAt(702, "https://accounts.example/"), openerTabId: 701 },

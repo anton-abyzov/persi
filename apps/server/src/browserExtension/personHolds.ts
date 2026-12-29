@@ -20,6 +20,13 @@ export interface PersonHoldRecord {
   readonly done?: true;
 }
 
+/** In this Chrome session, open tabs with an id above `above` may belong to a sign-in. */
+export interface PersonAsideRecord {
+  readonly install: string;
+  readonly session: string | null;
+  readonly above: number;
+}
+
 export interface SavedPersonHolds {
   readonly holds: ReadonlyArray<PersonHoldRecord>;
   /**
@@ -27,6 +34,8 @@ export interface SavedPersonHolds {
    * installs whose open tabs were set aside since. Any other install still has to be.
    */
   readonly lost?: ReadonlyArray<string>;
+  /** Tabs that still have to be set aside, kept until it is done, whatever interrupts it. */
+  readonly aside?: ReadonlyArray<PersonAsideRecord>;
 }
 
 export interface PersonHoldStore {
@@ -60,6 +69,13 @@ function parseHold(entry: unknown): PersonHoldRecord {
   };
 }
 
+function parseAside(entry: unknown): PersonAsideRecord {
+  const { install, session, above } = (entry ?? {}) as Record<string, unknown>;
+  if (typeof install !== "string" || typeof above !== "number")
+    throw new Error("A saved sign-in hold is damaged.");
+  return { install, session: typeof session === "string" ? session : null, above };
+}
+
 export function filePersonHoldStore(dir: string): PersonHoldStore {
   const file = NodePath.join(dir, PERSON_HOLDS_FILE);
   return {
@@ -72,12 +88,22 @@ export function filePersonHoldStore(dir: string): PersonHoldStore {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return { holds: [] };
         throw error;
       }
-      const saved = JSON.parse(text) as { holds?: unknown; lost?: unknown } | null;
-      if (!Array.isArray(saved?.holds) || (saved.lost !== undefined && !Array.isArray(saved.lost)))
+      const saved = JSON.parse(text) as {
+        holds?: unknown;
+        lost?: unknown;
+        aside?: unknown;
+      } | null;
+      const aside = saved?.aside ?? [];
+      if (
+        !Array.isArray(saved?.holds) ||
+        (saved.lost !== undefined && !Array.isArray(saved.lost)) ||
+        !Array.isArray(aside)
+      )
         throw new Error("The saved sign-in holds are damaged.");
       return {
         holds: saved.holds.map(parseHold),
         ...(saved.lost === undefined ? {} : { lost: saved.lost.map(String) }),
+        aside: aside.map(parseAside),
       };
     },
     save: (saved) => {

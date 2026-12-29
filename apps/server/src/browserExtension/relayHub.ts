@@ -249,11 +249,8 @@ interface Connection {
   profile: RelayProfile | null;
   helloTimer: ReturnType<typeof setTimeout> | null;
   closed: boolean;
-  /**
-   * Tabs of a sign-in may have gone unreported: threads wait until they were looked for, and
-   * open tabs with an id above this are set aside. Null once that is done.
-   */
-  unswept: number | null;
+  /** Tabs of a sign-in may have gone unreported: threads wait until they were looked for. */
+  unswept: boolean;
   sweeping: Promise<void> | null;
   /** The extension id from the socket's `Origin`, which Chrome sets; preferred over the hello's. */
   readonly originExtensionId: string | null;
@@ -335,6 +332,8 @@ export class BrowserRelayHub {
   private readonly personUnsure = new Map<string, Set<number>>();
   /** Installs whose open tabs were set aside since saved holds could not be read; null when they could. */
   private personLost: Set<string> | null = null;
+  /** Tabs above this id still have to be set aside per install; see `SavedPersonHolds.aside`. */
+  private readonly personAside = new Map<string, number>();
   /** Views the person ended with Done whose tabs are not let go of yet. */
   private readonly personDone = new Set<string>();
   /** Installs whose holds came from disk and that have not connected since. */
@@ -358,6 +357,10 @@ export class BrowserRelayHub {
       saved = { holds: [], lost: [] };
     }
     if (saved.lost) this.personLost = new Set(saved.lost);
+    for (const { install, session, above } of saved.aside ?? []) {
+      this.personAside.set(install, above);
+      if (session !== null) this.personSessions.set(install, session);
+    }
     for (const record of saved.holds) {
       const { install, session, tabId, viewId } = record;
       mapEntry(this.personHolds, install, () => new Map<number, string>()).set(tabId, viewId);
@@ -385,6 +388,11 @@ export class BrowserRelayHub {
           })),
         ),
         ...(this.personLost ? { lost: [...this.personLost] } : {}),
+        aside: [...this.personAside].map(([install, above]) => ({
+          install,
+          session: this.personSessions.get(install) ?? null,
+          above,
+        })),
       });
       return true;
     } catch {
@@ -395,13 +403,17 @@ export class BrowserRelayHub {
   /** An install goes by another key now: its holds and what is known about them go along. */
   private movePersonState(from: string, to: string) {
     if (this.personLost?.has(from)) this.personLost.add(to);
+    const above = this.personAside.get(from);
+    if (above !== undefined) this.personAside.set(to, above);
+    this.personAside.delete(from);
     const holds = this.personHolds.get(from);
-    if (!holds || this.personHolds.has(to)) return false;
-    this.personHolds.delete(from);
-    this.personHolds.set(to, holds);
+    if ((!holds && above === undefined) || this.personHolds.has(to)) return false;
     const session = this.personSessions.get(from);
     this.personSessions.delete(from);
     if (session !== undefined) this.personSessions.set(to, session);
+    if (!holds) return false;
+    this.personHolds.delete(from);
+    this.personHolds.set(to, holds);
     const unsure = this.personUnsure.get(from);
     this.personUnsure.delete(from);
     if (unsure) this.personUnsure.set(to, unsure);
@@ -423,7 +435,7 @@ export class BrowserRelayHub {
       profile: null,
       helloTimer: null,
       closed: false,
-      unswept: null,
+      unswept: false,
       sweeping: null,
       originExtensionId: options.extensionId || null,
     };
@@ -565,12 +577,32 @@ export class BrowserRelayHub {
       const heldIn = this.personSessions.get(personKey) ?? null;
       const chromeSession = hello.sessionId || null;
       const restored = this.personRestored.delete(personKey);
-      const proven = [...personTabs.keys()].filter((tabId) => !personUnsure.has(tabId));
+      const hadHolds = personTabs.size > 0;
       const same = chromeSession !== null && heldIn === chromeSession;
+      // Signed in and done: only the debugger was still to let go, and it went with the socket.
+      if (!same)
+        for (const [tabId, viewId] of personTabs)
+          if (this.personDone.has(viewId)) {
+            personTabs.delete(tabId);
+            personUnsure.delete(tabId);
+          }
+      const proven = [...personTabs].flatMap(([tabId, viewId]) =>
+        personUnsure.has(tabId) || this.personDone.has(viewId) ? [] : [tabId],
+      );
       if (!same) for (const tabId of proven) personUnsure.add(tabId);
+      // A popup whose opener closed while nothing was reported names none, so tabs newer than the
+      // sign-in tab are set aside (Chrome counts tab ids up within a session). In another session
+      // the sign-in tab may be back under a new id, and after lost holds it may be any tab: then
+      // every open tab is. Saved before anything acts, so an interrupted one is finished later.
+      const lost = this.personLost !== null && !this.personLost.has(personKey);
+      const owed = this.personAside.get(personKey);
+      if (lost || (!same && (proven.length > 0 || owed !== undefined)))
+        this.personAside.set(personKey, 0);
+      else if (proven.length > 0)
+        this.personAside.set(personKey, Math.min(...proven, owed ?? Number.POSITIVE_INFINITY));
       if (chromeSession !== null) this.personSessions.set(personKey, chromeSession);
       else this.personSessions.delete(personKey);
-      if (personTabs.size > 0) this.saveHolds();
+      if (hadHolds || this.personAside.has(personKey)) this.saveHolds();
       // Restore agent tab state only within the same Chrome session (matching sessionId)
       // and only for the intersection of tabs both the server and extension still track.
       // Live state lives on the connected profile; savedTabStates only holds disconnected snapshots.
@@ -635,15 +667,9 @@ export class BrowserRelayHub {
           sure: !personUnsure.has(tabId),
           done: this.personDone.has(viewId),
         });
-      // Before any thread acts here, popups opened while nothing was reported are found. One whose
-      // opener has closed names none, so tabs newer than the sign-in tab are set aside (Chrome
-      // counts tab ids up within a session). In another session the sign-in tab may be back
-      // under a new id, and after lost holds it may be any tab: then every open tab is.
-      const lost = this.personLost !== null && !this.personLost.has(personKey);
-      if (lost || (proven.length > 0 && !same)) connection.unswept = Number.NEGATIVE_INFINITY;
-      else if (proven.length > 0) connection.unswept = Math.min(...proven);
-      else if (personTabs.size > 0) connection.unswept = Number.POSITIVE_INFINITY;
-      if (connection.unswept !== null) void this.sweep(connection, reconnected).catch(() => {});
+      // Before any thread acts here, popups opened while nothing was reported are found.
+      connection.unswept = personTabs.size > 0 || this.personAside.has(personKey);
+      if (connection.unswept) void this.sweep(connection, reconnected).catch(() => {});
       this.options.onLifecycleEvent?.({
         kind: prevConnects > 0 ? "reconnected" : "connected",
         profileId: reconnected.id,
@@ -1020,7 +1046,7 @@ export class BrowserRelayHub {
       return Promise.reject(error);
     }
     const { profile } = connection;
-    if (person === undefined && connection.unswept !== null && profile)
+    if (person === undefined && connection.unswept && profile)
       return this.sweep(connection, profile).then(() =>
         this.call(profileId, method, params, timeoutMs),
       );
@@ -1168,13 +1194,14 @@ export class BrowserRelayHub {
   private sweep(connection: Connection, profile: RelayProfile): Promise<void> {
     connection.sweeping ??= this.adoptPopups(profile)
       .then((open) => {
-        const since = connection.unswept ?? Number.POSITIVE_INFINITY;
+        const above = this.personAside.get(profile.personKey) ?? Number.POSITIVE_INFINITY;
         this.personLost?.add(profile.personKey);
+        this.personAside.delete(profile.personKey);
         this.setAside(
           profile,
-          [...open].filter((tabId) => tabId > since && !profile.agentTabs.has(tabId)),
+          [...open].filter((tabId) => tabId > above && !profile.agentTabs.has(tabId)),
         );
-        connection.unswept = null;
+        connection.unswept = false;
       })
       .finally(() => {
         connection.sweeping = null;
