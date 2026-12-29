@@ -14,6 +14,7 @@ import {
   type ScreenShareAuditLockEvent,
   type ScreenShareGrant,
   type ScreenShareTakenBackBy,
+  type ScreenShareViewerDevice,
 } from "@specweave-studio/contracts";
 import { deviceShortIdOfThumbprint } from "@specweave-studio/shared/deviceShortId";
 import {
@@ -185,15 +186,18 @@ export class ScreenShareConsent {
     const grant = this.unlockOwner(thumbprint);
     const had = store.hasUnlockGrant(thumbprint);
     const hadLogin = store.hasLoginGrant(thumbprint);
-    const allowed = grant ?? store.grants.find((held) => held.thumbprint === thumbprint);
+    const current = this.owner.current();
+    const viewing = current?.device.thumbprint === thumbprint ? current : null;
+    // Let in once, a device has no grant, but its view ends all the same.
+    const allowed =
+      grant ?? store.grants.find((held) => held.thumbprint === thumbprint) ?? viewing?.device;
     const saved = store.removeGrant(thumbprint);
     if (saved && by !== undefined && allowed !== undefined) this.auditTakenBack(allowed, by);
     if (saved && grant && had) {
       this.auditGrant(grant, false);
       if (hadLogin) this.auditGrant(grant, false, true);
     }
-    const current = this.owner.current();
-    if (current?.device.thumbprint === thumbprint) this.owner.end(current, "grant_removed");
+    if (viewing !== null) this.owner.end(viewing, "grant_removed");
     this.deps.changed();
     return saved;
   }
@@ -395,12 +399,15 @@ export class ScreenShareConsent {
   }
 
   /** 2101: the list says which device took this one's access back; nobody here pressed Remove. */
-  private auditTakenBack(grant: ScreenShareGrant, by: ScreenShareTakenBackBy) {
+  private auditTakenBack(
+    device: ScreenShareGrant | ScreenShareViewerDevice,
+    by: ScreenShareTakenBackBy,
+  ) {
     const at = new Date(this.deps.now()).toISOString();
     this.deps.store.recordAudit({
-      id: `taken-back-${at}-${grant.shortId}`,
+      id: `taken-back-${at}-${device.shortId}`,
       at,
-      ...who(grant),
+      ...who(device),
       mode: "view",
       outcome: "refused",
       reason: "grant_removed",

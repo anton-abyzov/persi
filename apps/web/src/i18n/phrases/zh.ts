@@ -29,6 +29,7 @@ import { guidedAddZh } from "./guidedAdd/zh";
 import { newYearZh } from "./newYear/zh";
 import { starNoticeZh } from "./starNotice/zh";
 import { allowedDevicesZh } from "./allowedDevices/zh";
+import { screenAccessZh } from "./screenAccess/zh";
 import { phoneInstallsZh } from "./phoneInstalls/zh";
 import { featureLoadZh } from "./featureLoad/zh";
 import { connectAdminFiltersZh } from "./connectAdminFilters/zh";
@@ -58,6 +59,7 @@ export const zh: PhraseCatalog = {
   ...newYearZh,
   ...starNoticeZh,
   ...allowedDevicesZh,
+  ...screenAccessZh,
   ...phoneInstallsZh,
   ...featureLoadZh,
   ...connectAdminFiltersZh,

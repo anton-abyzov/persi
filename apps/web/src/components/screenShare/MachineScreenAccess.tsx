@@ -115,7 +115,9 @@ export function MachineScreenAccess({
   const own = useOwnDeviceLongId();
   const [open, setOpen] = useState(false);
   const [answer, setAnswer] = useState<ScreenAccessAnswer>();
+  // Kept while the dialog closes, so its words do not change on the way out.
   const [asked, setAsked] = useState<ScreenShareAccessDevice | null>(null);
+  const [asking, setAsking] = useState(false);
   const [taking, setTaking] = useState<string | null>(null);
   // Only the newest read counts: an older one may be from before a take-back.
   const reads = useRef(0);
@@ -136,7 +138,7 @@ export function MachineScreenAccess({
   }, [open, read]);
 
   const takeBack = (device: ScreenShareAccessDevice) => {
-    setAsked(null);
+    setAsking(false);
     setTaking(device.thumbprint);
     void takeScreenAccessBack(environmentId, device.thumbprint)
       .catch(() => "unreachable" as const)
@@ -169,14 +171,14 @@ export function MachineScreenAccess({
             machine={machine}
             own={own}
             taking={taking}
-            onTakeBack={setAsked}
+            onTakeBack={(device) => {
+              setAsked(device);
+              setAsking(true);
+            }}
           />
         ) : null}
       </div>
-      <AlertDialog
-        open={asked !== null}
-        onOpenChange={(next) => (next ? undefined : setAsked(null))}
-      >
+      <AlertDialog open={asking} onOpenChange={setAsking}>
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>

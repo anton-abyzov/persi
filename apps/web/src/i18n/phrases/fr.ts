@@ -29,6 +29,7 @@ import { guidedAddFr } from "./guidedAdd/fr";
 import { newYearFr } from "./newYear/fr";
 import { starNoticeFr } from "./starNotice/fr";
 import { allowedDevicesFr } from "./allowedDevices/fr";
+import { screenAccessFr } from "./screenAccess/fr";
 import { phoneInstallsFr } from "./phoneInstalls/fr";
 import { featureLoadFr } from "./featureLoad/fr";
 import { connectAdminFiltersFr } from "./connectAdminFilters/fr";
@@ -58,6 +59,7 @@ export const fr: PhraseCatalog = {
   ...newYearFr,
   ...starNoticeFr,
   ...allowedDevicesFr,
+  ...screenAccessFr,
   ...phoneInstallsFr,
   ...featureLoadFr,
   ...connectAdminFiltersFr,

@@ -1,5 +1,7 @@
 import {
   encodeScreenShareHostFrame,
+  SCREEN_SHARE_ACCESS_MAX,
+  SCREEN_SHARE_ACCESS_WAIT_MS,
   SCREEN_SHARE_CLOSE_ENDED,
   SCREEN_SHARE_CLOSE_REFUSED,
   SCREEN_SHARE_COOLDOWN_WINDOW_MS,
@@ -7,6 +9,7 @@ import {
   SCREEN_SHARE_MAX_VIEWER_RECORD_BYTES,
   SCREEN_SHARE_RELAY_MAX_CONCURRENT,
   SCREEN_SHARE_RELAY_OPENS,
+  SCREEN_SHARE_TAKE_BACKS_MAX,
   SCREEN_SHARE_WIRE,
   type ScreenShareViewerDevice,
 } from "@specweave-studio/contracts";
@@ -21,8 +24,10 @@ import {
   RELAY_HANDSHAKE_MS,
   RELAY_SESSION_MS,
   ScreenShareRelay,
+  TAKE_BACK_RETRY_MS,
   type ScreenSharePeer,
 } from "./ScreenShareRelay.ts";
+import { ScreenShareTakeBacks, type ScreenShareTakeBack } from "./ScreenShareTakeBacks.ts";
 
 const SID = "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9";
 const SID2 = "1f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9";
@@ -554,5 +559,252 @@ describe("ScreenShareRelay", () => {
     hostIn.drop("proof_stale");
     expect(relay.status().host).toBe(true);
     expect(next.closes).toEqual([]);
+  });
+});
+
+/** The device taken back in these tests, and who took it back. */
+const LOST: ScreenShareViewerDevice = {
+  ...DEVICE,
+  thumbprint: "lost-device-thumbprint",
+  label: "Lost laptop",
+};
+const ENTRY: ScreenShareTakeBack = {
+  thumbprint: LOST.thumbprint,
+  label: LOST.label,
+  shortId: LOST.shortId,
+  by: { label: "Phone", shortId: "8B4C" },
+};
+
+/** What a device's knock gets: a session, which it leaves at once, or the reason for none. */
+const knock = (relay: ScreenShareRelay, device = LOST) => {
+  const opened = relay.openViewer(peer().end, device, "env");
+  if ("refused" in opened) return opened.refused;
+  opened.closed();
+  return "open";
+};
+
+/** The take-backs a host was told of, in order. */
+const toldOf = (host: ReturnType<typeof peer>) =>
+  host.json().filter((message) => message.t === "take_back");
+
+const takenBack = (id: unknown, saved: boolean) => JSON.stringify({ t: "taken_back", id, saved });
+
+/** A list kept in memory, as its file would keep it. */
+function storedList() {
+  const file = { text: null as string | null, broken: false };
+  const open = () =>
+    new ScreenShareTakeBacks({
+      read: () => file.text,
+      write: (text) => {
+        if (file.broken) throw new Error("no space left");
+        file.text = text;
+      },
+    });
+  return { file, open };
+}
+
+/** A host that takes access back, on a clock the test moves. */
+function answering(options?: ConstructorParameters<typeof ScreenShareRelay>[0]) {
+  const time = clock();
+  let made = 0;
+  const attached = ready({
+    after: time.after,
+    now: time.now,
+    newSessionId: () => `${String((made += 1)).padStart(8, "0")}-4b5a-4978-8695-a4b3c2d1e0f9`,
+    ...options,
+  });
+  attached.hostIn.text(status({ ...on, arbitrates: true, takesBack: true }));
+  return { ...attached, time };
+}
+
+describe("ScreenShareRelay time left (2101)", () => {
+  it("tells the host how long the device's session lasts, and nothing when it is not known", () => {
+    const { relay, host } = answering();
+    relay.openViewer(peer().end, DEVICE, "env", 90_000);
+    expect(host.json().at(-1)).toMatchObject({ t: "open", device: DEVICE, sessionLeftMs: 90_000 });
+    relay.openViewer(peer().end, LOST, "env");
+    expect(host.json().at(-1)).toMatchObject({ t: "open", device: LOST });
+    expect(host.json().at(-1)).not.toHaveProperty("sessionLeftMs");
+  });
+});
+
+describe("ScreenShareRelay take-back (2101)", () => {
+  it("refuses the device and ends its session before the host answers, and lets it knock after", async () => {
+    const { relay, host, hostIn } = answering();
+    const lost = peer();
+    const other = peer();
+    const opened = relay.openViewer(lost.end, LOST, "env");
+    if ("refused" in opened) throw new Error("refused");
+    relay.openViewer(other.end, DEVICE, "env");
+
+    const answer = relay.takeBack(ENTRY);
+    expect(lost.closes).toEqual([{ code: SCREEN_SHARE_CLOSE_ENDED, reason: "grant_removed" }]);
+    expect(knock(relay)).toBe("grant_removed");
+    // Another device's session goes on.
+    expect(other.closes).toEqual([]);
+    // The host hears of the take-back first, so it knows why the session ended.
+    const [asked] = toldOf(host);
+    expect(host.json().slice(-2)).toEqual([
+      { t: "take_back", id: asked?.id, thumbprint: LOST.thumbprint, by: ENTRY.by },
+      { t: "closed", sid: opened.sid, reason: "grant_removed" },
+    ]);
+
+    hostIn.text(takenBack(asked?.id, true));
+    expect(await answer).toEqual({ state: "taken_back" });
+    expect(relay.waitingTakeBacks()).toEqual([]);
+    expect(knock(relay)).toBe("open");
+  });
+
+  it("refuses the device while no host is attached, or one that has not said where it stands", async () => {
+    const relay = new ScreenShareRelay();
+    expect(await relay.takeBack(ENTRY)).toEqual({ state: "waiting", reason: "not_running" });
+    expect(knock(relay)).toBe("grant_removed");
+    expect(knock(relay, DEVICE)).toBe("no_host");
+    const host = peer();
+    relay.attachHost(host.end, "proof-1");
+    expect(await relay.takeBack(ENTRY)).toEqual({ state: "waiting", reason: "not_running" });
+    expect(host.json()).toEqual([{ t: "attached" }]);
+  });
+
+  it("ends the session under an older host too, and sends that host no take-back", async () => {
+    const { relay, host } = ready();
+    const viewer = peer();
+    relay.openViewer(viewer.end, LOST, "env");
+    expect(await relay.takeBack(ENTRY)).toEqual({ state: "waiting", reason: "old_app" });
+    expect(viewer.closes).toEqual([{ code: SCREEN_SHARE_CLOSE_ENDED, reason: "grant_removed" }]);
+    expect(knock(relay)).toBe("grant_removed");
+    expect(host.json().map((message) => message.t)).toEqual(["attached", "open", "closed"]);
+  });
+
+  it("keeps refusing when the host could not save, and asks it again after a while", async () => {
+    const { relay, host, hostIn, time } = answering();
+    const answer = relay.takeBack(ENTRY);
+    hostIn.text(takenBack(toldOf(host)[0]?.id, false));
+    expect(await answer).toEqual({ state: "waiting", reason: "not_saved" });
+    expect(knock(relay)).toBe("grant_removed");
+    // Its next status is no reason to ask sooner.
+    hostIn.text(status({ ...on, takesBack: true }));
+    time.advance(TAKE_BACK_RETRY_MS - 1);
+    expect(toldOf(host)).toHaveLength(1);
+    time.advance(1);
+    expect(toldOf(host)).toHaveLength(2);
+    expect(toldOf(host)[1]).toMatchObject({ thumbprint: LOST.thumbprint, by: ENTRY.by });
+    hostIn.text(takenBack(toldOf(host)[1]?.id, true));
+    expect(knock(relay)).toBe("open");
+  });
+
+  it("stops waiting for a silent host, and a late answer still lifts the refusal", async () => {
+    const { relay, host, hostIn, time } = answering();
+    const answer = relay.takeBack(ENTRY);
+    time.advance(SCREEN_SHARE_ACCESS_WAIT_MS);
+    expect(await answer).toEqual({ state: "waiting", reason: "no_answer" });
+    expect(knock(relay)).toBe("grant_removed");
+    hostIn.text(takenBack(toldOf(host)[0]?.id, true));
+    expect(knock(relay)).toBe("open");
+  });
+
+  it("still refuses after a restart, and tells the next host that attaches, once", async () => {
+    const { open } = storedList();
+    await new ScreenShareRelay({ takeBacks: open() }).takeBack(ENTRY);
+
+    const relay = new ScreenShareRelay({ takeBacks: open() });
+    expect(knock(relay)).toBe("grant_removed");
+    const host = peer();
+    const hostIn = relay.attachHost(host.end, "proof-1");
+    expect(toldOf(host)).toEqual([]);
+    hostIn.text(status({ ...on, takesBack: true }));
+    hostIn.text(status({ ...on, takesBack: true }));
+    expect(toldOf(host)).toHaveLength(1);
+    expect(toldOf(host)[0]).toMatchObject({ thumbprint: LOST.thumbprint, by: ENTRY.by });
+    expect(knock(relay)).toBe("grant_removed");
+    hostIn.text(takenBack(toldOf(host)[0]?.id, true));
+    expect(knock(relay)).toBe("open");
+    // Confirmed: the next restart does not bring it back.
+    expect(open().list()).toEqual([]);
+  });
+
+  it("takes no answer from a replaced host, nor one to a question it did not ask", async () => {
+    const { relay, host, hostIn } = answering();
+    const answer = relay.takeBack(ENTRY);
+    const first = toldOf(host)[0]?.id;
+    const next = peer();
+    const nextIn = relay.attachHost(next.end, "proof-2");
+    expect(await answer).toEqual({ state: "waiting", reason: "not_running" });
+    nextIn.text(status({ ...on, takesBack: true }));
+    const second = toldOf(next)[0]?.id;
+    expect(second).not.toBe(first);
+
+    hostIn.text(takenBack(first, true));
+    hostIn.text(takenBack(second, true));
+    nextIn.text(takenBack(first, true));
+    nextIn.text(takenBack("made-up", true));
+    expect(knock(relay)).toBe("grant_removed");
+    nextIn.text(takenBack(second, true));
+    expect(knock(relay)).toBe("open");
+  });
+
+  it("says failed when the list could not be written, and writes it when a host comes", async () => {
+    const { file, open } = storedList();
+    file.broken = true;
+    const relay = new ScreenShareRelay({ takeBacks: open() });
+    expect(await relay.takeBack(ENTRY)).toEqual({ state: "failed", reason: "not_running" });
+    // Until a restart it is refused all the same.
+    expect(knock(relay)).toBe("grant_removed");
+    file.broken = false;
+    relay.attachHost(peer().end, "proof-1").text(status({ ...on, takesBack: true }));
+    expect(open().list()).toEqual([ENTRY]);
+  });
+
+  it("says failed and does nothing when the list is full", async () => {
+    const takeBacks = storedList().open();
+    for (let index = 0; index < SCREEN_SHARE_TAKE_BACKS_MAX; index += 1)
+      takeBacks.add({ ...ENTRY, thumbprint: `another-device-${String(index).padStart(4, "0")}` });
+    const { relay, host } = answering({ takeBacks });
+    const before = host.json().length;
+    expect(await relay.takeBack(ENTRY)).toEqual({ state: "failed", reason: "not_saved" });
+    expect(host.json()).toHaveLength(before);
+    expect(knock(relay)).toBe("open");
+  });
+});
+
+describe("ScreenShareRelay access list (2101)", () => {
+  const listed = {
+    thumbprint: LOST.thumbprint,
+    label: LOST.label,
+    shortId: LOST.shortId,
+    grants: { view: true, control: true, unlock: false, login: false },
+  };
+
+  it("passes on the host's list, and none that does not read as a whole", async () => {
+    const { relay, host, hostIn } = answering();
+    const asked = (devices: unknown) => {
+      const answer = relay.access();
+      const question = host.json().at(-1);
+      expect(question).toEqual({ t: "access_request", id: question?.id });
+      hostIn.text(JSON.stringify({ t: "access", id: question?.id, devices }));
+      return answer;
+    };
+    expect(await asked([listed])).toEqual([listed]);
+    expect(await asked([])).toEqual([]);
+    for (const unreadable of [
+      [listed, { ...listed, thumbprint: "short" }],
+      [listed, { ...listed, grants: { view: true } }],
+      Array.from({ length: SCREEN_SHARE_ACCESS_MAX + 1 }, () => listed),
+      "all of them",
+      undefined,
+    ])
+      expect(await asked(unreadable)).toBe("no_answer");
+  });
+
+  it("says why there is no list", async () => {
+    expect(await new ScreenShareRelay().access()).toBe("not_running");
+    expect(await ready().relay.access()).toBe("old_app");
+    const { relay, hostIn, time } = answering();
+    const silent = relay.access();
+    time.advance(SCREEN_SHARE_ACCESS_WAIT_MS);
+    expect(await silent).toBe("no_answer");
+    const left = relay.access();
+    hostIn.closed();
+    expect(await left).toBe("not_running");
   });
 });

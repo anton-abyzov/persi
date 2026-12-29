@@ -826,7 +826,7 @@ export function ScreenShareSettingsView({
                           </span>
                           {entry.takenBackBy !== undefined ? (
                             <span className="text-xs text-muted-foreground">
-                              {tx("Access taken back from {device}", {
+                              {tx("Access taken back by {device}", {
                                 device: `${entry.takenBackBy.label} (${entry.takenBackBy.shortId})`,
                               })}
                             </span>

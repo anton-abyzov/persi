@@ -154,6 +154,25 @@ it("gives each claim state its exit", () => {
   );
 });
 
+it("says nothing was opened when Touch ID was not confirmed, and offers View again (2101)", () => {
+  const retry = vi.fn();
+  act(() =>
+    root.render(
+      createElement(ScreenViewerClaimView, {
+        claim: "not_confirmed",
+        machine: "studio-host",
+        onRetry: retry,
+        onClose: noop,
+      }),
+    ),
+  );
+  const notice = host.querySelector("[data-screen-elsewhere]")!;
+  expect(notice.textContent).toContain("open the screen of studio-host. Nothing was opened.");
+  expect(buttons(host)).toEqual(["View again", "Close"]);
+  act(() => host.querySelector<HTMLButtonElement>("[data-screen-elsewhere] button")!.click());
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+
 it("offers Take over instead of View again when the host grants a take-over token (2090)", () => {
   const token = "takeover_token_0123456789";
   const takeOver = vi.fn();

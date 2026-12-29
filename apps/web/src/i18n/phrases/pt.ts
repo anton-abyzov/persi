@@ -29,6 +29,7 @@ import { guidedAddPt } from "./guidedAdd/pt";
 import { newYearPt } from "./newYear/pt";
 import { starNoticePt } from "./starNotice/pt";
 import { allowedDevicesPt } from "./allowedDevices/pt";
+import { screenAccessPt } from "./screenAccess/pt";
 import { phoneInstallsPt } from "./phoneInstalls/pt";
 import { featureLoadPt } from "./featureLoad/pt";
 import { connectAdminFiltersPt } from "./connectAdminFilters/pt";
@@ -58,6 +59,7 @@ export const pt: PhraseCatalog = {
   ...newYearPt,
   ...starNoticePt,
   ...allowedDevicesPt,
+  ...screenAccessPt,
   ...phoneInstallsPt,
   ...featureLoadPt,
   ...connectAdminFiltersPt,

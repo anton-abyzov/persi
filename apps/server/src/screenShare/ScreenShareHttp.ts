@@ -730,12 +730,14 @@ const decodeTakeBack = Schema.decodeUnknownOption(
 );
 /** A take-back names one device and nothing else. */
 const MAX_TAKE_BACK_BYTES = 1024;
+/** Past this the reader drops the connection; up to it, a body that is too large gets its answer. */
+const MAX_READ_BYTES = 64 * 1024;
 
 /** What a request asks for, or null when its body is too large or is anything else. */
 const readTakeBack = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const text = yield* request.text.pipe(
-    Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_TAKE_BACK_BYTES)),
+    Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_READ_BYTES)),
     Effect.option,
   );
   if (Option.isNone(text) || text.value.length > MAX_TAKE_BACK_BYTES) return null;
