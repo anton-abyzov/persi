@@ -1,7 +1,11 @@
 import { expect, it } from "vite-plus/test";
 
 import { expandBraceShorthand, fileLinkMetaAtPath } from "./markdown-links";
-import { collectThreadArtifacts, findArtifactIndex, settleThreadArtifacts } from "./threadArtifacts";
+import {
+  collectThreadArtifacts,
+  findArtifactIndex,
+  settleThreadArtifacts,
+} from "./threadArtifacts";
 
 const CWD = "/Users/me/Projects/github/specweave-studio";
 
@@ -172,7 +176,9 @@ it("finds a file opened under its newer name once the older name settles", () =>
   expect(before.map((artifact) => artifact.key)).toEqual([newer!.key, older!.key]);
   const opened = newer!.key;
 
-  const settled = new Map([[older!.key, fileLinkMetaAtPath({}, "/work/apps/web/src/x.png", "/work")]]);
+  const settled = new Map([
+    [older!.key, fileLinkMetaAtPath({}, "/work/apps/web/src/x.png", "/work")],
+  ]);
   const after = settleThreadArtifacts(authored, settled);
   expect(after).toHaveLength(1);
   expect(after[0]?.key).toBe(older!.key);
