@@ -52,6 +52,35 @@ Use Node 22.20.0 explicitly and the isolated pnpm 11.10.0 toolchain. Paths below
 
 Live workflow/browser runners live in scripts/studio-verify/. Run them only in assigned private test homes with exact ownership and cleanup. Saved browser/native receipts are not permission to issue another paid turn or alter a live account.
 
+## Headless web fixtures without their own row
+
+These folders under `apps/web/tests/` share one pair of commands. All passed on December 29, 2026 (increment 1744), except `hands-welcome`, as noted below. Run them from the repository root with Node 22, and set `STUDIO_TEST_CHROMIUM` and `STUDIO_CHROME` to a headless Chromium. The header of each `verify.mjs` says what it checks.
+
+```bash
+node node_modules/vite-plus/bin/vp build --config apps/web/tests/<folder>/vite.config.ts
+node apps/web/tests/<folder>/verify.mjs /absolute/owned/report-dir
+```
+
+`account-badge`, `account-switcher`, `artifact-report-install`, `claude-fast-note`, `machine-resources`, `model-picker-names`, `model-tracks`, `model-usage-cards`, `open-model-dialog`, `project-copies`, `report-card-layout`, `server-list-view`, `tool-readiness`, `usage-identity-layout`, `usage-machines-layout` (about two minutes).
+
+`hands-welcome` and `jarvis-settings` keep the built page outside the repository:
+
+```bash
+node node_modules/vite-plus/bin/vp build --config apps/web/tests/<folder>/vite.config.ts --outDir /absolute/owned/site-dir
+node apps/web/tests/<folder>/verify.mjs /absolute/owned/site-dir /absolute/owned/report-dir
+```
+
+`hands-welcome` takes about 30 minutes for all themes and widths. `HANDS_ONLY=light,960` runs one theme and width in about five. On December 29, 2026 it failed: some setup pages scroll at 960 by 700, and two model pages scroll the window at 390.
+
+Two folders have no command of their own. `agent-messages` holds data for the relayed message tests in `apps/web/src`, and `releases-view` holds the data `ReleasesView.test.tsx` reads.
+
+Other verifiers:
+
+- `node apps/web/tests/shareBundles/run.mjs /absolute/evidence-dir` and `node apps/web/tests/shareBundles/runLinks.mjs /absolute/evidence-dir`: shared files and share links. They need Chrome with its PDF viewer (`STUDIO_CHROME`), ffmpeg, git and zip.
+- `node scripts/studio-verify/outside-agent-mcp.mjs --out /absolute/result.json`: an outside MCP client against a private server from this checkout.
+- `node scripts/studio-verify/html-file-sandbox.mjs /absolute/output-dir`: a framed HTML file stays on local content. It uses the installed Google Chrome, headless.
+- `node scripts/studio-verify/durable-drafts.mjs /absolute/evidence-dir`: unsent drafts survive `kill -9`. Build the web app and the server first.
+
 ## Provider updates
 
 Staged installer tests live in `apps/server/src/provider/stagedProviderUpdate.test.ts`; never run a live installer test as part of the ordinary suite.

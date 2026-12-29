@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import { ProviderDriverKind } from "@specweave-studio/contracts";
 import type { ProviderInstanceEntry } from "../../providerInstances";
-import { describeHarness, describeProviderRow } from "./HarnessDescription";
+import {
+  describeHarness,
+  describeModelFacts,
+  describeProviderRow,
+  modelBillingNote,
+} from "./HarnessDescription";
 
 function entry(overrides: Partial<ProviderInstanceEntry> = {}): ProviderInstanceEntry {
   return {
@@ -20,6 +25,26 @@ function entry(overrides: Partial<ProviderInstanceEntry> = {}): ProviderInstance
 }
 
 describe("HarnessDescription", () => {
+  it("shows model facts and per-token billing without inferring missing capabilities", () => {
+    expect(
+      describeModelFacts({
+        slug: "router/model",
+        name: "Model",
+        isCustom: false,
+        capabilities: null,
+        billing: "paid-router",
+        toolCalls: true,
+        imageInput: false,
+        contextWindow: 128000,
+      }),
+    ).toBe("Billed per token · Tools · Text only · 128,000 context");
+    // Unreported billing is not a fact about the model: the row says nothing, the tooltip does.
+    const unreported = { slug: "default", name: "Default", isCustom: false, capabilities: null };
+    expect(describeModelFacts(unreported)).toBe("");
+    expect(modelBillingNote(unreported)).toBe("Billing not reported");
+    expect(modelBillingNote({ ...unreported, billing: "subscription" })).toBeNull();
+  });
+
   it("puts the provider's full name, account and harness in the row's tooltip", () => {
     const text = describeProviderRow(
       entry({

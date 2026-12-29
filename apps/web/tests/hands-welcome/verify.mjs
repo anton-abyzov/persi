@@ -121,6 +121,10 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     });
     page.on("pageerror", (error) => failures.push(`${pass} ${width}: ${error.message}`));
     const dialog = page.locator("[data-slot=dialog-popup]");
+    const speechModels = () =>
+      dialog
+        .locator("[data-speech-model]")
+        .evaluateAll((rows) => rows.map((row) => row.dataset.speechModel).join(" "));
     const shot = async (name, expect = [], refuse = []) => {
       await page.waitForTimeout(350);
       const where = `${name} ${pass} ${width}`;
@@ -851,8 +855,10 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
       ["Download", "Cloud", "cloud", "Skip"],
     );
     await starLink("the voice step");
-    if ((await dialog.locator("[data-speech-model]").count()) !== 2)
-      failures.push(`voice ${pass} ${width}: a model that cannot be used is listed`);
+    // GPT-Live voice (1953) is offered while its build switch is on.
+    const offered = await speechModels();
+    if (offered !== "apple-on-device openai-realtime openai-live")
+      failures.push(`voice ${pass} ${width}: other models are listed: ${offered}`);
     if (
       (await dialog
         .getByRole("switch", { name: "Also speak replies" })
@@ -1401,8 +1407,9 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
       const row = dialog.locator('[data-speech-model="parakeet-v3"]');
       await row.scrollIntoViewIfNeeded();
       await shot(`60-voice-local-${model}`, expected, ["Cloud", "cloud", "Skip", ...refuse]);
-      if ((await dialog.locator("[data-speech-model]").count()) !== 3)
-        failures.push(`voice local ${model} ${pass} ${width}: not three models listed`);
+      const listed = await speechModels();
+      if (listed !== "parakeet-v3 apple-on-device openai-realtime openai-live")
+        failures.push(`voice local ${model} ${pass} ${width}: other models are listed: ${listed}`);
       const first = dialog.locator("[data-speech-model]").first();
       if (
         (await first.getAttribute("data-speech-model")) !== "parakeet-v3" ||

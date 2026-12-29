@@ -202,6 +202,27 @@ describe("ChromeAccessRowView", () => {
     expect(bodyHidden()).toBe(true);
   });
 
+  it("paired names its profiles and offers another", async () => {
+    await view(
+      input({
+        status: {
+          bundledVersion: "0.1.0",
+          profiles: [
+            { id: "p1", label: "Work", extensionVersion: "0.1.0" },
+            { id: "p2", label: "Chrome", extensionVersion: "0.0.9", fromStore: false },
+          ],
+        },
+      }),
+    );
+    expect(kind()).toBe("paired");
+    expect(text()).toContain("Paired: {names}".replace("{names}", "Work, Chrome"));
+    expect(text()).toContain("Agents use the profile you name.");
+    expect(text()).toContain("an older extension.");
+    expect(text()).toContain("not from the Chrome Web Store.");
+    expect(text()).toContain("give it a name agents can tell apart.");
+    expect(button("Pair another profile")).toBeDefined();
+  });
+
   it("paired but not answering offers Reconnect", async () => {
     const { onReconnect } = await view(
       input({ status: { bundledVersion: "0.1.0", profiles: [], paired: true } }),
@@ -384,6 +405,13 @@ describe("ChromeAccessRow", () => {
     await render(<Harness initiallyOpen />);
     expect(state.profiles).toHaveBeenCalledTimes(1);
     expect(text()).toContain("Opens the store page in Chrome.");
+  });
+
+  it("where no profile can be read, the store link opens in the profile Chrome used last", async () => {
+    vi.stubGlobal("window", { desktopBridge: { getClientPlatform: () => "darwin" } });
+    state.profiles.mockResolvedValue(null);
+    await render(<Harness initiallyOpen />);
+    expect(text()).toContain("It opens in the Chrome profile you used last.");
   });
 
   it("while Chrome's profiles are still being read, Add to Chrome waits with no store link", async () => {
