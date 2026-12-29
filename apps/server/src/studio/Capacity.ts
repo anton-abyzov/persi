@@ -357,9 +357,7 @@ const companionRequest = (
  * that is already open. It reads the same config a fresh process would, without
  * starting one.
  */
-export type NativeRouteRead = (
-  cwd: string,
-) => Effect.Effect<boolean, CodexNativeRouteCheckError>;
+export type NativeRouteRead = (cwd: string) => Effect.Effect<boolean, CodexNativeRouteCheckError>;
 
 const LIVE_ROUTE_READ_TIMEOUT = "10 seconds";
 

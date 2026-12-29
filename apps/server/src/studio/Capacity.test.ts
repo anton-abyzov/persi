@@ -1666,8 +1666,10 @@ describe("a turn on an open Codex session", () => {
         liveRoute,
       ),
     );
-  const admit = (liveRoute: Capacity.NativeRouteRead, fresh: boolean | CodexNativeRouteCheckError) =>
-    run(turn(liveRoute), null, [provider()], settings, true, fresh);
+  const admit = (
+    liveRoute: Capacity.NativeRouteRead,
+    fresh: boolean | CodexNativeRouteCheckError,
+  ) => run(turn(liveRoute), null, [provider()], settings, true, fresh);
   const cannotAnswer = () => Effect.fail(new CodexNativeRouteCheckError({ reason: "unavailable" }));
 
   it("asks the open process for its route instead of starting another", async () => {
