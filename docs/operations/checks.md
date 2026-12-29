@@ -70,7 +70,7 @@ node node_modules/vite-plus/bin/vp build --config apps/web/tests/<folder>/vite.c
 node apps/web/tests/<folder>/verify.mjs /absolute/owned/site-dir /absolute/owned/report-dir
 ```
 
-`hands-welcome` takes about 25 minutes for all themes and widths. `HANDS_ONLY=light,960` runs one theme and width in about five. On December 29, 2026 it failed: some setup pages scroll at 960 by 700, and two model pages scroll the window at 390.
+`hands-welcome` takes about 30 minutes for all themes and widths. `HANDS_ONLY=light,960` runs one theme and width in about five. On December 29, 2026 it failed: some setup pages scroll at 960 by 700, and two model pages scroll the window at 390.
 
 Two folders have no command of their own. `agent-messages` holds data for the relayed message tests in `apps/web/src`, and `releases-view` holds the data `ReleasesView.test.tsx` reads.
 
