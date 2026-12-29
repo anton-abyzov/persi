@@ -180,13 +180,17 @@ async function removePartials(
 
   const key = scope.owner + ":" + id;
   const job = hashText(key);
-  // It may also name an entry the copy skipped, which never had a partial.
-  const last = !folder
-    ? base
-    : current && !current.split("/").some(protectedName)
-      ? Path.join(base, ...current.split("/"))
-      : undefined;
-  const known = last ? partialPath(key, last) : undefined;
+  const known = new Set<string>();
+  if (!folder) known.add(partialPath(key, base));
+  // `current` may also name an entry the copy skipped, which never had a partial.
+  else if (current && !current.split("/").some(protectedName)) {
+    const homes = [base];
+    // In the inbox a folder copy lands one level down, under the source folder's own name.
+    if (path === undefined)
+      for (const child of await Fs.readdir(base, { withFileTypes: true }))
+        if (child.isDirectory()) homes.push(Path.join(base, child.name));
+    for (const home of homes) known.add(partialPath(key, Path.join(home, ...current.split("/"))));
+  }
   let removed = 0;
   const visit = async (dir: string) => {
     const names = await Fs.readdir(dir, { withFileTypes: true }).catch(
@@ -210,9 +214,9 @@ async function removePartials(
               .then((text) => JSON.parse(text) as { key?: unknown; job?: unknown; ino?: unknown })
               .catch(() => null)
           : null;
-      const mine = partial === known || (record?.key === hash && record.job === job);
-      // Something else took the partial's name since: leave both.
-      if (!mine || (data && record && record.ino !== data.ino)) continue;
+      const mine = known.has(partial) || (record?.key === hash && record.job === job);
+      // A progress file that does not vouch for this very partial: leave both.
+      if (!mine || (data && meta && record?.ino !== data.ino)) continue;
       if (data?.isFile()) {
         await Fs.unlink(partial);
         removed += 1;
@@ -411,6 +415,17 @@ export class ResumableIncoming {
     this.serial = task.catch(() => {});
     return task;
   }
+  /** Lets go of the open file and touches nothing on disk: its folder may be off limits by now. */
+  async release() {
+    if (this.closed) return;
+    this.closed = true;
+    try {
+      await this.serial;
+    } finally {
+      await this.handle.close();
+      active.delete(this.final);
+    }
+  }
   async close(abandon = false) {
     if (this.closed) return;
     this.closed = true;
@@ -522,7 +537,7 @@ export type BulkAnswer = {
 type Session = {
   owner: string;
   touched: number;
-  /** The copy an abandon ends: its open file goes before the folder is searched. */
+  /** The copy an abandon ends: its open file is let go before the folder is searched. */
   ending?: Session | undefined;
   roots: string;
   source?: Awaited<ReturnType<typeof walkFolder>>;
@@ -601,6 +616,7 @@ export class BulkOffers {
       this.sessions.set(key, session);
     }
     if (action === "abandon") {
+      if (!session && this.sessions.size >= 64) fail("Too many transfers.");
       session = { owner: scope.owner, roots, touched: performance.now(), ending: session };
       this.sessions.set(key, session);
     }
@@ -851,8 +867,8 @@ export class BulkOffers {
         const ending = job.ending;
         job.ending = undefined;
         await ending?.pending?.settled;
-        // A partial whose folder changed stays closed here; the search below decides about it.
-        await ending?.incoming?.close(true).catch(() => {});
+        // Only the search below removes files, after it checked the grant as it is now.
+        await ending?.incoming?.release();
         return { count: await removePartials(scope, r.id, r.path, r.name) };
       }
       default:

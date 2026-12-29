@@ -127,9 +127,7 @@ export const finished = (args: TransferArgs, p: Progress, target: string) => ({
   secret: false,
   message:
     `Copied ${p.copied}, already there ${p.alreadyThere}, skipped ${p.skipped}, failed ${p.failed}.` +
-    (p.failed
-      ? " Repeat the call with machine, direction, path and destinationPath to try the failed files again."
-      : ""),
+    (p.failed ? " Repeat the original call to try the failed files again." : ""),
 });
 
 /** One request to a machine, asked again while the link is down, until its work there ends. */

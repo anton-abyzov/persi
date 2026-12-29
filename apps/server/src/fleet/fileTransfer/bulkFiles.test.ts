@@ -4,7 +4,7 @@ import * as Path from "node:path";
 import * as OS from "node:os";
 import * as Crypto from "node:crypto";
 import { beforeEach, afterEach, it, expect } from "vite-plus/test";
-import { CHUNK_BYTES } from "./files.ts";
+import { CHUNK_BYTES, inboxFolder } from "./files.ts";
 import {
   ResumableIncoming,
   walkFolder,
@@ -154,38 +154,79 @@ it("releases an in-flight receive so its staging file can be reopened", async ()
   await resumed.close(true);
   expect(await Fs.readdir(destination.path)).toEqual([]);
 });
-it("abandons a partial an older version left, and only inside the granted destination", async () => {
-  const id = hashText("abandoning");
+const abandoning = hashText("abandoning");
+async function abandon(offers: BulkOffers, granted: ReturnType<typeof scope>, path?: string) {
+  const { ticket } = await offers.call(granted, {
+    id: abandoning,
+    action: "abandon",
+    name: "asset",
+    ...(path === undefined ? {} : { path }),
+  });
+  const answer = async () =>
+    offers.call(granted, { id: abandoning, action: "status", ticket: ticket! });
+  await expect
+    .poll(async () => (await answer().catch((): BulkAnswer => ({}))).ticket)
+    .toBeUndefined();
+  return answer();
+}
+/** An open partial of `asset` in `dir`, with the progress file's name. */
+async function leave(dir: string) {
+  await Fs.mkdir(dir, { recursive: true });
+  const partial = await ResumableIncoming.open(
+    Path.join(dir, "asset"),
+    scope().owner + ":" + abandoning,
+    3,
+    1,
+    hashText("abc"),
+  );
+  const name = (await Fs.readdir(dir)).find((file) => file.endsWith(".json"))!;
+  return { partial, sidecar: Path.join(dir, name) };
+}
+it("abandons a partial an older version left, in a chosen folder and in the inbox", async () => {
   const out = Path.join(root, "granted", "out");
-  const granted = { ...scope(), roots: [Path.join(root, "granted")] };
-  await Fs.mkdir(out, { recursive: true });
-  const leave = async (name: string) => {
-    const partial = await ResumableIncoming.open(
-      Path.join(out, name),
-      granted.owner + ":" + id,
-      3,
-      1,
-      hashText("abc"),
-    );
+  const inbox = Path.join(inboxFolder(scope().stateDir), abandoning, "source");
+  for (const [dir, path] of [[out, out], [inbox]] as const) {
+    const { partial, sidecar } = await leave(dir!);
     await partial.close();
-  };
-  const abandon = async (path: string, name: string) => {
-    const offers = new BulkOffers();
-    const { ticket } = await offers.call(granted, { id, action: "abandon", path, name });
-    const answer = async () => offers.call(granted, { id, action: "status", ticket: ticket! });
-    await expect
-      .poll(async () => (await answer().catch((): BulkAnswer => ({}))).ticket)
-      .toBeUndefined();
-    return answer();
-  };
-  await leave("asset");
-  const sidecar = (await Fs.readdir(out)).find((name) => name.endsWith(".json"))!;
-  const { job: _, ...older } = JSON.parse(await Fs.readFile(Path.join(out, sidecar), "utf8"));
-  await Fs.writeFile(Path.join(out, sidecar), JSON.stringify(older));
-  await expect(abandon(root, "asset")).rejects.toThrow(/outside the granted folders/);
-  // The copy stopped on an entry it skips by name: nothing to go by, so nothing goes.
-  expect(await abandon(out, ".git")).toEqual({ count: 0 });
+    const { job: _, ...older } = JSON.parse(await Fs.readFile(sidecar, "utf8"));
+    // A progress file that does not vouch for the partial keeps both.
+    for (const unsure of ["{", JSON.stringify({ ...older, ino: older.ino + 1 })]) {
+      await Fs.writeFile(sidecar, unsure);
+      expect(await abandon(new BulkOffers(), scope(), path)).toEqual({ count: 0 });
+      expect(await Fs.readdir(dir!)).toHaveLength(2);
+    }
+    await Fs.writeFile(sidecar, JSON.stringify(older));
+    expect(await abandon(new BulkOffers(), scope(), path)).toEqual({ count: 1 });
+    expect(await Fs.readdir(dir!)).toEqual([]);
+  }
+});
+it("abandons a file still open there only while its folder is granted", async () => {
+  const out = Path.join(root, "granted", "out");
+  await Fs.mkdir(out, { recursive: true });
+  const offers = new BulkOffers();
+  const id = abandoning;
+  await offers.call(scope(), { id, action: "destination", path: out, name: "out", folder: true });
+  await offers.call(scope(), {
+    id,
+    action: "receive",
+    entry: { kind: "file", relative: "asset", size: 3, mtime: 1 },
+    digest: hashText("abc"),
+  });
+  await expect.poll(async () => (await Fs.readdir(out)).length).toBe(2);
+  const elsewhere = { ...scope(), roots: [Path.join(root, "other")] };
+  await expect(abandon(offers, elsewhere, out)).rejects.toThrow(/outside the granted folders/);
+  await expect(abandon(offers, { ...scope(), canChoose: false }, out)).rejects.toThrow(
+    /requires full access/,
+  );
   expect(await Fs.readdir(out)).toHaveLength(2);
-  expect(await abandon(out, "asset")).toEqual({ count: 1 });
+  // Reopened by a resumed copy, then given up under the full grant.
+  await offers.call(scope(), { id, action: "destination", path: out, name: "out", folder: true });
+  await offers.call(scope(), {
+    id,
+    action: "receive",
+    entry: { kind: "file", relative: "asset", size: 3, mtime: 1 },
+    digest: hashText("abc"),
+  });
+  expect(await abandon(offers, scope(), out)).toEqual({ count: 1 });
   expect(await Fs.readdir(out)).toEqual([]);
 });
