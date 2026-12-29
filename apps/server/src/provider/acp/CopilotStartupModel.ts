@@ -65,7 +65,7 @@ const copilotStartupProbeKey = Effect.fn("copilotStartupProbeKey")(
       instanceEnvironment: {},
       processEnvironment: { ...environment, COPILOT_HOME: home },
     };
-    const login = (yield* readCopilotConfigUser(usageInput))?.login;
+    const configUser = yield* readCopilotConfigUser(usageInput);
     // Hashed, so an account token never sits in the cache.
     const parts: ReadonlyArray<unknown> = [
       spawn.command,
@@ -74,15 +74,20 @@ const copilotStartupProbeKey = Effect.fn("copilotStartupProbeKey")(
       modifiedAt,
       // On Windows the command is a script that stays the same across versions.
       resolved.agent?.distribution.npx?.package,
+      args.length,
       ...args,
       reuse.instanceId,
       home,
-      login,
+      configUser?.login,
+      configUser?.host,
       environmentTokenOf(usageInput),
     ];
     const hash = createHash("sha256");
-    // A separator no path or argument holds keeps two part lists from hashing alike.
-    for (const part of parts) hash.update(`${String(part)}\u0000`);
+    // Each part carries its type and length, so two part lists never hash alike.
+    for (const part of parts) {
+      const text = String(part);
+      hash.update(`${typeof part}:${text.length}:${text}`);
+    }
     return hash.digest("hex");
   },
   (effect, reuse) =>
@@ -93,17 +98,33 @@ const copilotStartupProbeKey = Effect.fn("copilotStartupProbeKey")(
     ),
 );
 
+/** Readings kept at once; the oldest one goes first. */
+const COPILOT_STARTUP_PROBE_LIMIT = 64;
+
 const readStartupProbe = (key: string, now: number) => {
   const probe = startupProbes.get(key);
-  const age = probe === undefined ? -1 : now - probe.readAt;
-  return age >= 0 && age < COPILOT_STARTUP_PROBE_TTL_MS ? probe : undefined;
+  if (probe === undefined) return undefined;
+  const age = now - probe.readAt;
+  if (age >= 0 && age < COPILOT_STARTUP_PROBE_TTL_MS) return probe;
+  startupProbes.delete(key);
+  return undefined;
 };
 
 const rememberStartupProbe = (key: string, supported: boolean, now: number) => {
-  for (const known of startupProbes.keys())
-    if (readStartupProbe(known, now) === undefined) startupProbes.delete(known);
+  for (const known of [...startupProbes.keys()]) readStartupProbe(known, now);
+  startupProbes.delete(key);
   startupProbes.set(key, { supported, readAt: now });
+  for (const oldest of startupProbes.keys()) {
+    if (startupProbes.size <= COPILOT_STARTUP_PROBE_LIMIT) break;
+    startupProbes.delete(oldest);
+  }
 };
+
+/** The first line is a version and nothing else, so a warning is never kept as an answer. */
+const isCopilotVersionLine = (output: string) =>
+  /^(?:GitHub Copilot CLI\s+)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\.?$/u.test(
+    output.trim().split(/\r?\n/u)[0] ?? "",
+  );
 
 /** Explicit user default selection, never an error fallback. */
 export const resetCopilotStartupModel = Effect.fn("resetCopilotStartupModel")(function* (
@@ -394,7 +415,7 @@ export const prepareCopilotStartupModel = Effect.fn("prepareCopilotStartupModel"
         );
       }
       // Output without a version is not an answer, so it is not kept.
-      if (key !== undefined && /\d+\.\d+\.\d+/u.test(version))
+      if (key !== undefined && isCopilotVersionLine(version))
         rememberStartupProbe(key, supported, yield* Clock.currentTimeMillis);
     }
     // Unverified versions retain their existing native selection path.
