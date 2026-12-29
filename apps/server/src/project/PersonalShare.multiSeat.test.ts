@@ -532,6 +532,11 @@ describe("PersonalShare: a machine that returns to a link of three (1448 AC-07)"
   it.effect("still unlinks itself for good when the third machine really removed it", () =>
     Effect.gen(function* () {
       const { desktop, laptop, tower, all } = yield* linkedTrio;
+      // Tower's owner turned Persi on before the removal, as every real switch says when.
+      tower.switchOn([desktop.environmentId, laptop.environmentId], {
+        enabledAt: DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis)),
+      });
+      yield* TestClock.adjust("1 minute");
       // What `PersonalLinkService.leave` writes on Laptop when its owner removes Tower.
       const settings = laptop.current().workspaceSettings!;
       const removedAt = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));

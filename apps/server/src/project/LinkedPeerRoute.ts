@@ -58,7 +58,7 @@ import { LinkedPeerSyncState } from "./LinkedPeerSyncState.ts";
 import { coordinatorContentDigest, ProjectLink } from "./ProjectLink.ts";
 import { CoordinatorReleaseGuard } from "./ProjectLinkStandby.ts";
 import { ProjectPlanService } from "./ProjectPlanService.ts";
-import { removalStands, removalTime } from "./linkMembership.ts";
+import { type RemovedMember, removalStands, removalTime } from "./linkMembership.ts";
 import { personalLinkIdForAccount } from "./personalLinkId.ts";
 import {
   noPersonalRemovalNotes,
@@ -324,8 +324,10 @@ const withIdentity = (
 };
 
 /**
- * The removal of the caller's seat this copy remembers, the newest one; undefined when
- * there is none, or when this copy linked the seat again after it (1448 D-08).
+ * The removal of the caller's seat this copy remembers that keeps it out longest: one
+ * without a readable time, which no later switch ends (`removalStands` of the share
+ * rule), else the newest. Undefined when there is none, or when this copy linked the
+ * seat again after it (1448 D-08).
  */
 const personalSeatRemoval = (
   project: Project,
@@ -333,6 +335,7 @@ const personalSeatRemoval = (
   forProjectId: ProjectId | undefined,
 ) => {
   const binding = project.workspaceSettings?.coordinatorBinding;
+  const until = (entry: Parameters<typeof removalTime>[0]) => removalTime(entry) || Infinity;
   return (binding?.removedMembers ?? [])
     .filter(
       (entry) =>
@@ -340,7 +343,11 @@ const personalSeatRemoval = (
         (forProjectId === undefined || entry.projectId === forProjectId) &&
         removalStands(entry, binding?.relinkedMembers ?? []),
     )
-    .toSorted((left, right) => removalTime(right) - removalTime(left))[0];
+    .reduce<RemovedMember | undefined>(
+      (longest, entry) =>
+        longest === undefined || until(entry) > until(longest) ? entry : longest,
+      undefined,
+    );
 };
 
 /** `project` as if it still listed `environmentId`, to check the rest of the access rule. */
