@@ -21,7 +21,11 @@ export function pickerBackgroundWorkLabel(input: {
   if (work === null) return null;
   // The title of one piece of work names it; that of several only counts them.
   if (work.countSummary === null) return work.title;
-  const names = work.items.slice(0, MAX_NAMED_WORK).map((item) => item.label);
+  const names = work.items
+    .filter((item) => item.named)
+    .slice(0, MAX_NAMED_WORK)
+    .map((item) => item.label);
+  if (names.length === 0) return work.title;
   const more = work.items.length - names.length;
   return `${work.title}: ${names.join(", ")}${more > 0 ? `, +${more}` : ""}`;
 }
