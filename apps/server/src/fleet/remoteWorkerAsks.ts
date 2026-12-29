@@ -245,10 +245,15 @@ export const makeRemoteWorkerAsks = (deps: {
         yield* Effect.sleep(Duration.millis(timings.askFloorMs - elapsed));
     });
 
-  /** Keeps what the run left open as it ended, before the row goes idle. */
+  /**
+   * Keeps the requests the run left open as it ended, before the row goes
+   * idle. Its decision waits for the watch's first look: read right now, it may
+   * still be the one an earlier report left open.
+   */
   const noteEndedRun = (row: RemoteWorkerRecord, answer: Record<string, unknown>) =>
     Effect.gen(function* () {
-      const asks = asksOf(answer) ?? null;
+      const said = asksOf(answer);
+      const asks = said ? { ...said, decision: null } : null;
       if (asks === null) reported.delete(row.id);
       else remember(row.id, asks, yield* Clock.currentTimeMillis);
       if (!same(row.asks, asks)) yield* update(row.id, () => ({ asks }));
@@ -259,27 +264,29 @@ export const makeRemoteWorkerAsks = (deps: {
    * is settled over there. Its report may be read a moment after its run ends,
    * so nothing open is believed only on the second look in a row.
    */
+  const ended = (row: RemoteWorkerRecord | undefined) =>
+    row !== undefined && (row.state === "idle" || row.state === "wake_pending");
+
   const watchLoop = (rowId: string) =>
     Effect.gen(function* () {
+      /** Never over what a run followed again meanwhile has reported. */
+      const keep = (asks: Asks | null) =>
+        update(rowId, (current) => (ended(current) ? { asks } : {}));
       let quiet = 0;
       let pause = timings.askFirstLookMs;
       let failure = timings.askRecheckMs;
       while (true) {
         yield* Effect.sleep(Duration.millis(pause));
         const row = yield* deps.findRow(rowId);
-        if (
-          !row ||
-          (row.state !== "idle" && row.state !== "wake_pending") ||
-          row.remoteThreadId === null
-        )
-          return;
+        if (!row || !ended(row) || row.remoteThreadId === null) return;
         const result = yield* deps
           .ask(row, {
             tool: "studio_thread_wait",
             arguments: { threadId: row.remoteThreadId, timeoutMs: 1, knownAskIds: knownIds(row) },
           })
           .pipe(Effect.result);
-        const close = row.asks ? update(rowId, () => ({ asks: null })) : Effect.void;
+        if (!ended(yield* deps.findRow(rowId))) return;
+        const close = row.asks ? keep(null) : Effect.void;
         if (result._tag === "Failure") {
           const { reason, remoteCode } = result.failure;
           if (
@@ -312,7 +319,7 @@ export const makeRemoteWorkerAsks = (deps: {
           yield* close;
           return;
         }
-        if (!same(row.asks, asks)) yield* update(rowId, () => ({ asks }));
+        if (!same(row.asks, asks)) yield* keep(asks);
       }
     });
 

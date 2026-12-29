@@ -124,6 +124,8 @@ export function openDecision(
     shell.deletedAt != null
   )
     return null;
-  const text = openDecisionOf(shell);
-  return text === null ? null : { text, runId: shell.latestRunId };
+  // The report's own words, untrimmed: a loaded thread's alert is keyed on them.
+  return openDecisionOf(shell) === null
+    ? null
+    : { text: shell.reportedBlocker!, runId: shell.latestRunId };
 }

@@ -261,7 +261,20 @@ function RemoteAskNotification({
           setTimeout(
             () => {
               held.current.delete(eventKey);
-              void deliverNotificationOnce(eventKey, () => deliver("recheck"));
+              let done = true;
+              void deliverNotificationOnce(eventKey, async () => {
+                done = await deliver("recheck");
+                return done;
+              }).finally(() => {
+                if (!done && mounted.current)
+                  held.current.set(
+                    eventKey,
+                    setTimeout(() => {
+                      held.current.delete(eventKey);
+                      setAttempt((count) => count + 1);
+                    }, RETRY_MS),
+                  );
+              });
             },
             Math.max(0, recheckAt - Date.now()),
           ),

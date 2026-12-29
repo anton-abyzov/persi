@@ -880,8 +880,7 @@ describe("a worker whose machine reports what it asks", () => {
     return Effect.gen(function* () {
       yield* launch;
       change({ status: "completed", decision: DECISION });
-      const [row] = yield* eventually(rows, (all) => all[0]?.state === "idle");
-      expect(row?.asks?.decision).toEqual(DECISION);
+      yield* eventually(rows, (all) => all[0]?.asks?.decision?.text === DECISION.text);
       expect(yield* listed).toMatchObject({
         state: "idle",
         asks: { pending: [], openDecision: DECISION },
@@ -899,6 +898,21 @@ describe("a worker whose machine reports what it asks", () => {
       expect(world.wakes.map((wake) => wake.commandId)).toEqual([
         "remote-worker-wake:rwt:command-1:b-run-1",
       ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.live("does not take an earlier report's decision for the ended run's", () => {
+    const { change, tools } = askPeer();
+    const { layer } = setup(tools, { waitMs: 60_000, askFirstLookMs: 60 });
+    return Effect.gen(function* () {
+      yield* launch;
+      // Its machine has not read the new report yet when the run ends.
+      change({ status: "completed", decision: DECISION });
+      yield* eventually(rows, (all) => all[0]?.state === "idle");
+      expect((yield* listed)?.asks?.openDecision ?? null).toBeNull();
+      change({ decision: null });
+      yield* Effect.sleep("100 millis");
+      expect((yield* listed)?.asks?.openDecision ?? null).toBeNull();
     }).pipe(Effect.provide(layer));
   });
 
@@ -922,7 +936,7 @@ describe("a worker whose machine reports what it asks", () => {
       return Effect.gen(function* () {
         yield* launch;
         change({ status: "completed", decision: DECISION });
-        yield* eventually(rows, (all) => all[0]?.state === "idle");
+        yield* eventually(rows, (all) => all[0]?.asks?.decision?.text === DECISION.text);
         change({ down: true });
         yield* eventually(listed, (worker) => worker?.reachable === false);
         expect((yield* listed)?.asks?.openDecision).toEqual(DECISION);
