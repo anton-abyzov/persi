@@ -33,6 +33,8 @@ The secrets belong to the `android-release` environment, not the repository, so 
 
 Everything to paste is in `apps/android/play/`:
 
+The committed phone and tablet screenshots show third-party product and model names and logos from older sample data. Retake them with neutral sample data and view each one before the next upload. A store listing shows no third-party name or logo.
+
 | Play Console field | File |
 | --- | --- |
 | App name | `listing/en-US/title.txt` |
