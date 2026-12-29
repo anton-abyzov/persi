@@ -169,7 +169,7 @@ it("leaves out placeholder paths and keeps real names with other punctuation", (
   }
   expect(names("Saved `/tmp/<id>/{a,b}.png`.")).toEqual([]);
   expect(names("Saved [the shot](</tmp/a (1)/x.png>).")).toEqual(["x.png"]);
-  for (const path of ["/tmp/$" + "{run}/x.png", "/tmp/$RUN_DIR/x.png"]) {
+  for (const path of [["/tmp/", "{run}/x.png"].join("$"), "/tmp/$RUN_DIR/x.png"]) {
     expect(names(`Saved [the shot](${path}).`)).toEqual([]);
   }
   for (const path of ["/tmp/a(1)/x.png", "/tmp/a$b/x.png", "/tmp/a...b/x.png", "/tmp/$id/x.png"]) {
