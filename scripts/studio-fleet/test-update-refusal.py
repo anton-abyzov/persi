@@ -162,6 +162,21 @@ class RefusalLine(unittest.TestCase):
         self.assertEqual(update_agent_pause.refusal_reason(line, 'refused'),
                          ('waiting-for-quiet', 'Waiting for open SpecWithCode terminals and agent processes to close (git, ps)'))
 
+    def test_a_receipt_names_the_processes_that_refused(self):
+        """1940: M1, M3 and M4 receipts said only "Owned service has unexpected descendants"."""
+        import quiescence
+        import update_agent
+        error = quiescence.UnexpectedDescendants([process(4123, 100, '/Users/me/bin/studio-resource-monitor')])
+        path = pathlib.Path(self.state) / 'preflight.json'
+        update.write_preflight_failure(path, 'm4', error)
+        receipt = json.loads(path.read_text())
+        self.assertEqual(receipt['error'], 'UnexpectedDescendants: Owned service has unexpected descendants '
+                                           '[pid 4123 studio-resource-monitor (parent 100)]')
+        self.assertEqual(set(receipt), {'identity', 'phase', 'result', 'error', 'pointers'})
+        self.assertTrue(any(phrase in receipt['error'] for phrase in update_agent.PROCESS_REFUSALS))
+        self.assertEqual(update.describe_error(quiescence.UnexpectedDescendants()),
+                         'UnexpectedDescendants: Owned service has unexpected descendants')
+
     def test_the_service_s_own_server_browser_is_not_named_while_something_else_is(self):
         """It is stopped by the update itself (M4, 1.0.86: "chrome-headless-shell x8, node"
         named eight browsers that never kept the update waiting)."""

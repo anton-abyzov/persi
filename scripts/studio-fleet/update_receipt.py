@@ -7,11 +7,13 @@ import os
 
 
 def describe_error(error):
-    """Type and message of a failed proof, bounded; messages here never carry row content."""
+    """Type and message of a failed proof, bounded; messages here never carry row content. A
+    quiescence.UnexpectedDescendants also names its processes: pid, parent and basename, never argv."""
     message = str(error)
     if len(message) > 2000:
         message = message[:2000] + '...'
-    return type(error).__name__ + (': ' + message if message else '')
+    named = ' [%s]' % error.detail() if getattr(error, 'offenders', None) else ''
+    return type(error).__name__ + (': ' + message if message else '') + named
 
 def write_preflight_failure(output, identity, error):
     """apply() writes its own receipt from phase 'prepared' on. A failure before that point
