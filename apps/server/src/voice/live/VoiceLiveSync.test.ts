@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  type AuthPrincipal,
   AuthSessionId,
   AuthStandardClientScopes,
   EnvironmentId,
@@ -14,6 +15,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as Auth from "../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../config.ts";
 import { newReceivingKey } from "../../fleet/fileTransfer/seal.ts";
+import * as WorkGrants from "../../fleet/WorkGrants.ts";
 import { DEFAULT_VOICE_LIVE_PREFERENCES, type VoiceLivePreferences } from "./liveBudget.ts";
 import { VoiceKeyStore } from "./VoiceKeyStore.ts";
 import {
@@ -274,11 +276,24 @@ describe("live voice sync between paired machines (1719)", () => {
 });
 
 describe("the voice live sync route", () => {
-  const TOKENS: Record<string, { subject: string; scopes: typeof AuthStandardClientScopes }> = {
-    "Bearer fleet": { subject: Auth.FLEET_INVITATION_SUBJECT, scopes: AuthStandardClientScopes },
+  const TOKENS: Record<
+    string,
+    { subject: string; scopes: typeof AuthStandardClientScopes; principal?: AuthPrincipal }
+  > = {
+    "Bearer fleet": {
+      subject: Auth.FLEET_INVITATION_SUBJECT,
+      scopes: AuthStandardClientScopes,
+      principal: { kind: "coordinator", environmentId: EnvironmentId.make("env-own") },
+    },
+    // Names no machine, so whose it is cannot be told.
+    "Bearer unnamed": {
+      subject: Auth.FLEET_INVITATION_SUBJECT,
+      scopes: AuthStandardClientScopes,
+    },
     "Bearer window": { subject: "browser", scopes: AuthStandardClientScopes },
   };
   const routes = routeLayer.pipe(
+    Layer.provideMerge(WorkGrants.layer),
     Layer.provideMerge(
       Layer.succeed(VoiceKeyStore, {
         get: Effect.succeed(Redacted.make(KEY_A)),
@@ -302,9 +317,11 @@ describe("the voice live sync route", () => {
                 subject: token.subject,
                 method: "bearer-access-token" as const,
                 scopes: token.scopes,
+                ...(token.principal === undefined ? {} : { principal: token.principal }),
               })
             : Effect.fail(new Auth.ServerAuthMissingCredentialError({}));
         },
+        listSessions: () => Effect.succeed([]),
       }),
     ),
   );
@@ -333,6 +350,7 @@ describe("the voice live sync route", () => {
           expect(body).toContain("sealedKey");
           expect(body).not.toContain(KEY_A);
           expect((yield* ask(handler, "window")).status).toBe(403);
+          expect((yield* ask(handler, "unnamed")).status).toBe(403);
           expect((yield* ask(handler, "nobody")).status).toBe(401);
         }),
       ({ dispose }) => Effect.promise(() => dispose()),

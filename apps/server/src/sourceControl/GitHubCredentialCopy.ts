@@ -73,6 +73,8 @@ export async function inspectGitHubToken(
 export interface CopySourceDeps {
   /** github.com is on in this machine's Settings; when off, nothing is read or sent. */
   readonly hostEnabled: boolean;
+  /** False when the destination is marked as someone else's here, or that cannot be told (1296). */
+  readonly targetMayReceive: boolean;
   readonly savedToken: () => Promise<string | null>;
   /** `gh auth token --hostname github.com`, or null when gh has none. */
   readonly ghToken: () => Promise<string | null>;
@@ -179,6 +181,10 @@ export async function copyCredential(
 ): Promise<GitHubCredentialCopyResult> {
   if (!deps.hostEnabled)
     throw new GitHubCredentialCopyFailure(UNAVAILABLE["host-off"](deps.sourceLabel));
+  if (!deps.targetMayReceive)
+    throw new GitHubCredentialCopyFailure(
+      `That machine is not known to be yours, so ${deps.sourceLabel}'s sign-in is not copied to it. Check it on ${deps.sourceLabel} under Settings > Machines > Who can run work here.`,
+    );
   const target = await findTarget(deps, targetEnvironmentId);
   if (typeof target === "string")
     throw new GitHubCredentialCopyFailure(UNAVAILABLE[target](deps.sourceLabel));

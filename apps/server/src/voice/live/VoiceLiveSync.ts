@@ -38,6 +38,8 @@ import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as FleetTargets from "../../fleet/FleetTargets.ts";
+import { machineMayReceiveSecrets } from "../../fleet/guestAccess.ts";
+import * as WorkGrants from "../../fleet/WorkGrants.ts";
 import { newReceivingKey, seal, unseal } from "../../fleet/fileTransfer/seal.ts";
 import { type FleetLink, fleetRequest, toFleetLink } from "../../fleet/fleetTransport.ts";
 import { type FleetFetch, type FleetTarget, readBoundedJson } from "../../studioFleet.ts";
@@ -421,6 +423,8 @@ const refusal = (status: number, error: string) =>
 /**
  * The answering half. Only a paired machine's management session with settings
  * write may ask: a window's or a phone's token never reads the key, even sealed.
+ * Nor does a machine the owner marked as someone else's, which holds such a
+ * session too once it joined with a join line (1296).
  * Read-only here; the asking machine applies what it takes on its own side.
  */
 export const routeLayer = Layer.unwrap(
@@ -444,6 +448,8 @@ export const routeLayer = Layer.unwrap(
           session.value.subject !== EnvironmentAuth.FLEET_INVITATION_SUBJECT ||
           !session.value.scopes.includes(AuthSettingsWriteScope)
         )
+          return refusal(403, "forbidden");
+        if (!(yield* machineMayReceiveSecrets(yield* WorkGrants.WorkGrants, session.value)))
           return refusal(403, "forbidden");
         const body = yield* request.json.pipe(
           Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_BODY_BYTES)),

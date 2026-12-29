@@ -11,6 +11,7 @@
 import * as NodeChildProcess from "node:child_process";
 
 import {
+  EnvironmentId,
   GITHUB_CREDENTIAL_RPC_METHODS,
   GITHUB_SIGN_IN_RPC_METHODS,
   REDACTED_SECRET_MARKER,
@@ -29,7 +30,9 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as FleetTargets from "../fleet/FleetTargets.ts";
 import { fleetRequest } from "../fleet/fleetTransport.ts";
+import { machineMayReceiveSecrets } from "../fleet/guestAccess.ts";
 import { gitHubReadiness, runGhAuthStatus } from "../fleet/MachineReadiness.ts";
+import * as WorkGrants from "../fleet/WorkGrants.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { readBoundedJson } from "../studioFleet.ts";
 import {
@@ -97,6 +100,7 @@ const layerHandlers = WsGitHubSignInRpcGroup.middleware(RpcInstrumentation).toLa
     const fetcher = yield* FetchHttpClient.Fetch;
     const environment = yield* ServerEnvironment.ServerEnvironment;
     const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const grants = yield* WorkGrants.WorkGrants;
     const github = settings.getSettings.pipe(
       Effect.map((current) => current.github),
       Effect.mapError(() => credentialError("This machine's settings could not be read.")),
@@ -118,7 +122,7 @@ const layerHandlers = WsGitHubSignInRpcGroup.middleware(RpcInstrumentation).toLa
         }),
       ),
     );
-    const sourceDeps = Effect.gen(function* () {
+    const sourceDeps = Effect.fn(function* (targetEnvironmentId: string) {
       const descriptor = yield* environment.getDescriptor;
       const current = yield* github;
       const link = FleetTargets.linkOf(targets);
@@ -126,6 +130,13 @@ const layerHandlers = WsGitHubSignInRpcGroup.middleware(RpcInstrumentation).toLa
       const saved = current.tokens[GITHUB_HOST]?.trim() || null;
       return {
         hostEnabled,
+        // Asked for the owner's own window too: the token never goes to someone else's machine.
+        targetMayReceive: yield* machineMayReceiveSecrets(grants, {
+          principal: {
+            kind: "coordinator",
+            environmentId: EnvironmentId.make(targetEnvironmentId),
+          },
+        }),
         // An unreadable secret leaves only the redaction marker, which is never sent.
         savedToken: async () => (hostEnabled && saved !== REDACTED_SECRET_MARKER ? saved : null),
         ghToken: () => (hostEnabled ? ghToken(env) : Promise.resolve(null)),
@@ -153,8 +164,8 @@ const layerHandlers = WsGitHubSignInRpcGroup.middleware(RpcInstrumentation).toLa
       } satisfies CopySourceDeps;
     });
     // A failure's text is written for people; any other cause is dropped, so no token leaks.
-    const runCopy = <A>(run: (deps: CopySourceDeps) => Promise<A>) =>
-      sourceDeps.pipe(
+    const runCopy = <A>(run: (deps: CopySourceDeps) => Promise<A>, targetEnvironmentId: string) =>
+      sourceDeps(targetEnvironmentId).pipe(
         Effect.flatMap((deps) =>
           Effect.tryPromise({
             try: () => run(deps),
@@ -194,12 +205,15 @@ const layerHandlers = WsGitHubSignInRpcGroup.middleware(RpcInstrumentation).toLa
         ),
       [GITHUB_CREDENTIAL_RPC_METHODS.gitHubCredentialCopyPreview]: (
         input: GitHubCredentialCopyInput,
-      ) => runCopy((deps) => previewCopy(deps, input.targetEnvironmentId)),
+      ) =>
+        runCopy((deps) => previewCopy(deps, input.targetEnvironmentId), input.targetEnvironmentId),
       [GITHUB_CREDENTIAL_RPC_METHODS.gitHubCredentialCopy]: (input: GitHubCredentialCopyInput) =>
-        runCopy((deps) =>
-          copyCredential(deps, input.targetEnvironmentId, {
-            replaceSaved: input.replaceSaved === true,
-          }),
+        runCopy(
+          (deps) =>
+            copyCredential(deps, input.targetEnvironmentId, {
+              replaceSaved: input.replaceSaved === true,
+            }),
+          input.targetEnvironmentId,
         ),
       [GITHUB_SIGN_IN_RPC_METHODS.gitHubSignInStart]: () =>
         Effect.tryPromise({

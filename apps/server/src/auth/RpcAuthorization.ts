@@ -1,4 +1,5 @@
 import * as ConnectDeviceTrust from "../fleet/ConnectDeviceTrust.ts";
+import { GUEST_SECRET_REFUSAL } from "../fleet/guestAccess.ts";
 import * as Context from "effect/Context";
 import { VoiceOnlyCaller } from "./voiceOnlyCaller.ts";
 import {
@@ -33,6 +34,8 @@ import {
   AuthVoiceConverseScope,
   type AuthEnvironmentScope,
   EnvironmentAuthorizationError,
+  GITHUB_CREDENTIAL_RPC_METHODS,
+  CLOUD_ENVIRONMENT_RPC_METHODS,
   LOOSE_FILE_REFUSAL,
   rpcAllowedByVoiceScope,
   RpcScopeAuthorization,
@@ -635,6 +638,37 @@ export const CanRetryCopilot = Context.Reference<boolean>(
 export const refusesOwnerOnlyRpc = (method: string, principal: AuthPrincipal | undefined) =>
   principal?.kind === "coordinator" && OWNER_ONLY_RPC_METHODS.has(method);
 
+/**
+ * Calls that hand one of the owner's secrets to the caller, or send it where the
+ * caller says. The owner's own machines may make them; a machine marked as someone
+ * else's may not, although a join line gave it the scopes (1296 AC-11, first slice).
+ */
+const OWNER_SECRET_RPC_METHODS: ReadonlySet<string> = new Set([
+  // Sends the saved GitHub token to a machine the caller names.
+  GITHUB_CREDENTIAL_RPC_METHODS.gitHubCredentialCopy,
+  // Opens a page that holds the owner's Google access token.
+  WS_METHODS.googleAccountDrivePicker,
+  // An offer returns the token that pulls the copy's approved secret files.
+  WS_METHODS.machineHandoffCopyOffer,
+  WS_METHODS.machineHandoffCopySecrets,
+  // A saved provider key stays beside the address, command or folder a patch changes.
+  WS_METHODS.serverUpdateSettings,
+  // Return a token: the Chrome relay's, and a routine's webhook address.
+  WS_METHODS.browserExtensionPairing,
+  WS_METHODS.scheduledTasksRotateWebhookToken,
+  // Enrols a host the caller names in the owner's Persi account.
+  CLOUD_ENVIRONMENT_RPC_METHODS.sshRun,
+]);
+
+/** Whether `method` gives away one of the owner's secrets with this input. */
+export const givesOwnerSecret = (method: string, input: unknown): boolean => {
+  if (!OWNER_SECRET_RPC_METHODS.has(method)) return false;
+  if (method !== WS_METHODS.machineHandoffCopySecrets) return true;
+  // An empty list only takes the secret files back.
+  const paths = (input as { readonly paths?: unknown } | undefined)?.paths;
+  return !(Array.isArray(paths) && paths.length === 0);
+};
+
 const DOCUMENT_SESSION_METHODS: ReadonlySet<string> = new Set(
   Object.values(DOCUMENT_SESSION_RPC_METHODS),
 );
@@ -772,6 +806,12 @@ export const layer = (
    */
   ownAppHere?: boolean,
   transferSession?: { readonly sessionId: string; readonly kind: "owner" | "worker" } | undefined,
+  /**
+   * Whether the machine behind this connection may be given the owner's secrets
+   * (`guestAccess.ts`), asked on each call so a new mark counts at once. Absent
+   * means no for another machine's key; other sessions are never asked.
+   */
+  mayReceiveSecrets: Effect.Effect<boolean> = Effect.succeed(false),
 ) =>
   Layer.succeed(RpcScopeAuthorization)((call, { rpc, payload }) => {
     const scoped =
@@ -827,6 +867,18 @@ export const layer = (
     const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
     const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
     if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
+    if (principal?.kind === "coordinator" && givesOwnerSecret(rpc._tag, payload)) {
+      return Effect.flatMap(mayReceiveSecrets, (allowed) =>
+        allowed
+          ? effect
+          : Effect.fail(
+              new EnvironmentAuthorizationError({
+                message: GUEST_SECRET_REFUSAL,
+                requiredScope: AuthAccessWriteScope,
+              }),
+            ),
+      );
+    }
     return rpc._tag === WS_METHODS.mcpSignInStatus
       ? effect.pipe(Effect.provideService(CanRetryCopilot, canRetry))
       : effect;

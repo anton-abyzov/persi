@@ -77,6 +77,7 @@ describe("the group /ws serves (1550 AC-05)", () => {
         const handlers = ScheduledTaskRpc.layerRpcHandlers(
           AuthAdministrativeScopes,
           Effect.succeed(by),
+          Effect.succeed(true),
         ).pipe(
           Layer.provide(
             Layer.mock(ScheduledTaskService)({

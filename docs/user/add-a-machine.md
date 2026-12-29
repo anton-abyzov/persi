@@ -123,7 +123,8 @@ machine, choose **Set up…** on the other one's card, then **Allow**.
 
 ### The OpenAI key for live voice
 
-Paired computers share this key, and no setting turns that off. About once a minute, a computer that
+Your own paired computers share this key, and no setting turns that off. A computer marked
+[Someone else's machine](#who-can-run-work-here) does not get it. About once a minute, a computer that
 can manage another one asks it for its key. The newest change wins: a newer key replaces the older
 one, and a newer removal deletes it. Persi never shows a saved key again, so keep your own copy of
 each key before you pair.
@@ -237,9 +238,13 @@ The computer that does the work keeps the list and enforces it. Open **Settings 
 run work here** there. Each machine has a row with a summary, a time limit, **Stop** and **Limits**.
 
 - **Time:** 1 hour, 1 day, 1 week or **Until I stop it**.
-- **Who is it for:** **My machine** or **Someone else's machine**. Persi asks this only when it does
-  not already know that the machine is yours. Someone else's machine gets no sign-ins until you
-  choose them, and its work cannot pass on to a further machine.
+- **Who is it for:** **My machine** or **Someone else's machine**. A machine that joined with a join
+  line starts as **My machine**, so change it here when it is not yours. Someone else's machine gets
+  linked projects only, no routines and no sign-ins until you choose them, and its work cannot pass
+  on to a further machine. It also does not get your live voice key, your GitHub sign-in, secret files
+  in a folder copy or codes for your other machines, and it cannot change settings here. A machine
+  that joined with a join line can still open a terminal and read files here, so send a join line
+  only to someone you trust.
 - **Projects:** **All projects**, **Chosen projects** or **Linked to it**, which means projects in a
   [shared project](./shared-projects.md) with that machine. Other projects are refused and hidden.
   Your own machine starts with all projects, any other machine with the linked ones. Your personal
