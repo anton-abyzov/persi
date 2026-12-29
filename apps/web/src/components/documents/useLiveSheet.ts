@@ -93,14 +93,16 @@ export function useLiveSheet(input: {
   const sendUpdate = useAtomCommand(documentSession.update, { reportFailure: false });
   const sendPresence = useAtomCommand(documentSession.presence, { reportFailure: false });
   // A new key starts a new subscription: how a window starts over after a refusal.
-  const [{ sessionKey, continues }, setSession] = useState<{
+  const [restarted, setRestarted] = useState<{
+    /** The first key of the file it was for: another file shown here since starts with its own. */
+    readonly first: string;
     readonly sessionKey: string;
     readonly continues?: string;
-  }>(() => ({ sessionKey: newSessionKey() }));
-  /** The last key the sheet opened under: the home machine knows by it which session this window was in. */
-  const joined = useRef<string | null>(null);
-  const latest = useRef({ sendUpdate, sendPresence, sessionKey, environmentId, cwd, relativePath });
-  latest.current = { sendUpdate, sendPresence, sessionKey, environmentId, cwd, relativePath };
+  } | null>(null);
+  const latest = useRef({
+    ...{ sendUpdate, sendPresence, environmentId, cwd, relativePath },
+    sessionKey: "",
+  });
 
   const messages = {
     viewOnly: tx("This window can only view the sheet."),
@@ -117,11 +119,14 @@ export function useLiveSheet(input: {
   messagesRef.current = messages;
 
   // One store per file: it outlives a restart of the subscription.
-  const store = useMemo(() => {
+  const { store, first, joined } = useMemo(() => {
     void environmentId;
     void cwd;
     void relativePath;
-    return new LiveSheetStore(
+    const first = newSessionKey();
+    /** The last key the sheet opened under: the home machine knows by it which session this window was in. */
+    const joined: { current: string | null } = { current: null };
+    const store = new LiveSheetStore(
       {
         update: async (update, epoch) => {
           const now = latest.current;
@@ -156,7 +161,8 @@ export function useLiveSheet(input: {
         restart: (anew = false) => {
           if (anew) joined.current = null;
           const before = joined.current;
-          setSession({
+          setRestarted({
+            first,
             sessionKey: newSessionKey(),
             ...(before === null ? {} : { continues: before }),
           });
@@ -180,7 +186,11 @@ export function useLiveSheet(input: {
         },
       },
     );
+    return { store, first, joined };
   }, [environmentId, cwd, relativePath]);
+  const { sessionKey, continues } =
+    restarted?.first === first ? restarted : { sessionKey: first, continues: undefined };
+  latest.current = { sendUpdate, sendPresence, sessionKey, environmentId, cwd, relativePath };
   useEffect(() => () => store.dispose(), [store]);
 
   // The receiver is in place before the subscription starts, so no event is missed.
@@ -196,7 +206,7 @@ export function useLiveSheet(input: {
       stop();
       setListening(null);
     };
-  }, [sessionKey, store, supported]);
+  }, [joined, sessionKey, store, supported]);
 
   const subscription = useEnvironmentQuery(
     supported && relativePath !== null && listening === sessionKey

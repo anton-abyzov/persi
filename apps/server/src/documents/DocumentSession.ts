@@ -824,7 +824,10 @@ const make = Effect.gen(function* () {
       ? find(NodePath.resolve(target.cwd, target.relativePath))
       : Effect.succeed<Session | undefined>(undefined);
 
-  const start = Effect.fn("DocumentSession.start")(function* (target: Target, mayWrite: boolean) {
+  const start = Effect.fn("DocumentSession.start")(function* (
+    target: DocumentSessionOpenInput,
+    mayWrite: boolean,
+  ) {
     if (!isSheetPath(target.relativePath)) {
       return yield* refuse(
         "not_found",
@@ -853,6 +856,8 @@ const make = Effect.gen(function* () {
     // A sheet that is already open is joined as it stands, even while its file cannot be parsed.
     const existing = sessions.get(key);
     if (existing !== undefined && !existing.closed) return existing;
+    // This window's own session ended while the file was read.
+    if (outlived.reason(target) !== undefined) return null;
     if (!read.ok) return yield* refuse("not_found", `The file is not a valid sheet: ${read.error}`);
     const sidecarPath = sheetSidecarPath(absolutePath);
     // Merge state of sheets that were deleted while closed goes before this one's is read.
@@ -1062,7 +1067,8 @@ const make = Effect.gen(function* () {
                   Queue.endUnsafe(queue);
                   return null;
                 }
-                const entered = yield* join(yield* start(input, access === "edit"));
+                const session = yield* start(input, access === "edit");
+                const entered = session === null ? null : yield* join(session);
                 if (entered !== null) return entered;
               }
               return yield* refuse("failed", "The sheet could not be opened. Try again.");
@@ -1259,6 +1265,8 @@ const make = Effect.gen(function* () {
               detail: refusal,
             });
           }
+          // The last window left while this write waited: the sheet is only a file again.
+          if (session.closed) return Option.none<SavedSheet>();
           // The file first: a write from outside the session is part of what the agent builds on.
           yield* takeFile(session);
           if (session.closed) {
