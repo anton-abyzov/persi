@@ -44,8 +44,19 @@ export function effortRank(value: string): number | undefined {
   return LADDER.find(([, , aliases]) => aliases.includes(key))?.[0];
 }
 
+/**
+ * A level that keeps the model working on a long task ("persistent"). It is a
+ * way of working, not a depth, so it has no ladder rank: it is never the
+ * nearest match for another level, and it stays with the thread that chose it
+ * because it uses limits faster.
+ */
+export function isLongRunningEffort(value: string): boolean {
+  return normalize(value) === "persistent";
+}
+
 /** A person-facing name for an effort value ("xhigh" is "Extra High"); the value itself off the ladder. */
 export function effortLabel(value: string): string {
+  if (isLongRunningEffort(value)) return "Persistent";
   const rank = effortRank(value);
   return LADDER.find(([at]) => at === rank)?.[1] ?? value;
 }
@@ -119,6 +130,23 @@ export function resolveEffort(
       exact: true,
     };
   }
+  if (isLongRunningEffort(requested)) {
+    // "Work longer" has no nearest depth: a model without it runs at its own default level.
+    const fallback =
+      descriptor.options.find((choice) => choice.isDefault === true) ??
+      descriptor.options.find((choice) => choiceRank(choice) === 3);
+    if (fallback !== undefined) {
+      return {
+        ok: true,
+        optionId: descriptor.id,
+        value: fallback.id,
+        label: fallback.label,
+        exact: false,
+      };
+    }
+    const medium = resolveEffort("medium", descriptors);
+    return medium.ok ? { ...medium, exact: false } : medium;
+  }
   const wanted = effortRank(requested);
   if (wanted === undefined) {
     return {
@@ -170,6 +198,59 @@ export function modelSelectionEffortValue(
   selection: Pick<ModelSelection, "options"> | null | undefined,
 ): string | undefined {
   return selection?.options?.find(isEffortSelection)?.value;
+}
+
+/**
+ * `selection` without a long-running effort, for a selection that is being
+ * remembered or handed to another thread. The thread that chose the level keeps
+ * its own selection; a copy for a new thread, a default, a child or a routine
+ * starts from the model's default level instead.
+ */
+export function withoutLongRunningEffort<S extends Pick<ModelSelection, "options">>(
+  selection: S,
+): S {
+  const options = selection.options;
+  if (options === undefined) return selection;
+  const kept = withoutLongRunningEffortOptions(options);
+  if (kept.length === options.length) return selection;
+  const { options: _options, ...rest } = selection;
+  return (kept.length > 0 ? { ...rest, options: kept } : rest) as S;
+}
+
+/** Option selections without a long-running effort; the same array when there is none. */
+export function withoutLongRunningEffortOptions(
+  options: ReadonlyArray<ProviderOptionSelection>,
+): ReadonlyArray<ProviderOptionSelection> {
+  return options.some(isLongRunningEffortSelection)
+    ? options.filter((option) => !isLongRunningEffortSelection(option))
+    : options;
+}
+
+/**
+ * Option descriptors without the long-running choice, for a picker that sets a
+ * default (project defaults, model tracks): a default would start every new
+ * thread on it. The same array when no descriptor offers it.
+ */
+export function withoutLongRunningEffortChoice(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+): ReadonlyArray<ProviderOptionDescriptor> {
+  const offers = (descriptor: ProviderOptionDescriptor) =>
+    descriptor.type === "select" &&
+    isEffortId(descriptor.id) &&
+    descriptor.options.some((choice) => isLongRunningEffort(choice.id));
+  if (!descriptors.some(offers)) return descriptors;
+  return descriptors.map((descriptor) =>
+    descriptor.type === "select" && offers(descriptor)
+      ? {
+          ...descriptor,
+          options: descriptor.options.filter((choice) => !isLongRunningEffort(choice.id)),
+        }
+      : descriptor,
+  );
+}
+
+export function isLongRunningEffortSelection(option: ProviderOptionSelection): boolean {
+  return isEffortSelection(option) && isLongRunningEffort(option.value);
 }
 
 /** An effort level is a string even when its option id also names a boolean toggle. */

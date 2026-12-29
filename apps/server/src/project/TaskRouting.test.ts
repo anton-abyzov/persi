@@ -400,6 +400,20 @@ it.effect("starts a Tracks worker at Medium when its Daily entry names no effort
     assert.strictEqual(routedTarget(decision!, undefined)?.effort, "medium");
     // An effort the coordinator named still wins.
     assert.strictEqual(routedTarget(decision!, { effort: "low" } as never)?.effort, "low");
+    // A long-running baseline level is not carried to the routed model; a named one is.
+    const bare = {
+      ...decision!,
+      selection: { ...decision!.selection, options: [] },
+      baseline: {
+        ...decision!.baseline,
+        options: [{ id: "reasoningEffort", value: "persistent" }],
+      },
+    };
+    assert.isUndefined(routedTarget(bare, undefined)?.effort);
+    assert.strictEqual(
+      routedTarget(bare, { effort: "persistent" } as never)?.effort,
+      "persistent",
+    );
   }),
 );
 

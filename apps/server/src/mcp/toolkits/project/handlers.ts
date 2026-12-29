@@ -30,6 +30,7 @@ import {
   modelSelectionEffortValue,
   resolveEffort,
   withEffortSelection,
+  withoutLongRunningEffort,
 } from "@specweave-studio/shared/effortLevel";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -1157,12 +1158,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           workerLaunch === null
             ? (preferredWorker ?? (tracks ? undefined : project?.defaultModelSelection))
             : workerLaunch.selection;
+        // A long-running effort stays with the thread that chose it; input.effort can name it.
+        const inheritedSelection =
+          caller?.modelSelection ?? (tracks ? undefined : project?.defaultModelSelection);
+        const inheritedLaunchSelection =
+          inheritedSelection == null ? undefined : withoutLongRunningEffort(inheritedSelection);
         const modelSelection =
           namedSelection ??
           (appPicks
             ? workerSelection
-            : (caller?.modelSelection ?? (tracks ? undefined : project?.defaultModelSelection))) ??
-          undefined;
+            : inheritedLaunchSelection) ?? undefined;
         // The model the thread stands in for: the worker model the room check
         // moved it off, else, on the caller's own model, what the caller stands in for.
         const standsInFor =

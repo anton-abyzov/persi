@@ -36,7 +36,8 @@ export function effortWord(option: { readonly id: string; readonly label: string
   return effortLevelLabel(option.id, option.label);
 }
 
-const isStrong = (id: string) => /^(max|ultracode|ultrathink)$/i.test(id.replace(/[^a-z]/gi, ""));
+const isStrong = (id: string) =>
+  /^(max|ultra|persistent|ultracode|ultrathink)$/i.test(id.replace(/[^a-z]/gi, ""));
 
 /**
  * A segmented row of effort words with the Fast toggle, at the foot of the picker.

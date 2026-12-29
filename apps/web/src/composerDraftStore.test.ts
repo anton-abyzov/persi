@@ -2151,6 +2151,35 @@ describe("composerDraftStore modelSelection", () => {
     );
   });
 
+  it("keeps a long-running effort on its thread and out of what is remembered", () => {
+    const store = useComposerDraftStore.getState();
+    store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.4"));
+    store.setProviderModelOptions(
+      threadRef,
+      CODEX_DRIVER,
+      toSelections({ reasoningEffort: "high", fastMode: true }),
+      { persistSticky: true },
+    );
+    store.setProviderModelOptions(
+      threadRef,
+      CODEX_DRIVER,
+      toSelections({ reasoningEffort: "persistent", fastMode: true }),
+      { persistSticky: true },
+    );
+
+    // The thread that chose it keeps it.
+    expect(
+      draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[CODEX_INSTANCE]?.options,
+    ).toContainEqual({ id: "reasoningEffort", value: "persistent" });
+    // What later threads start from keeps the level remembered before it.
+    const sticky = useComposerDraftStore.getState().stickyModelSelectionByProvider[CODEX_INSTANCE];
+    expect(sticky?.options).toContainEqual({ id: "reasoningEffort", value: "high" });
+    expect(sticky?.options).toContainEqual({ id: "fastMode", value: true });
+    expect(JSON.stringify(useComposerDraftStore.getState().stickyOptionsByModelByProvider)).not.toContain(
+      "persistent",
+    );
+  });
+
   it("marks trait edits as explicit model intent", () => {
     const store = useComposerDraftStore.getState();
     store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.4"));

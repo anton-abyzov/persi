@@ -99,6 +99,15 @@ const REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {
   xhigh: "Extra High",
   max: "Max",
   ultra: "Ultra",
+  persistent: "Persistent",
+};
+
+/**
+ * Our own line for a level whose cost is not obvious from its name. The other
+ * levels keep each client's wording, so only these are sent as descriptions.
+ */
+const REASONING_EFFORT_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  persistent: "Keeps working on long tasks. Uses limits faster.",
 };
 
 const DEFAULT_SERVICE_TIER_ID = "default";
@@ -110,6 +119,11 @@ const SERVICE_TIER_LABELS: Readonly<Record<string, string>> = {
 
 function reasoningEffortLabel(reasoningEffort: string): string {
   return REASONING_EFFORT_LABELS[reasoningEffort] ?? reasoningEffort;
+}
+
+function reasoningEffortDescription(reasoningEffort: string): { description?: string } {
+  const description = REASONING_EFFORT_DESCRIPTIONS[reasoningEffort];
+  return description === undefined ? {} : { description };
 }
 
 function codexAccountAuthLabel(account: CodexSchema.V2GetAccountResponse["account"]) {
@@ -200,11 +214,13 @@ export function mapCodexModelCapabilities(
       ? {
           id: reasoningEffort,
           label: reasoningEffortLabel(reasoningEffort),
+          ...reasoningEffortDescription(reasoningEffort),
           isDefault: true,
         }
       : {
           id: reasoningEffort,
           label: reasoningEffortLabel(reasoningEffort),
+          ...reasoningEffortDescription(reasoningEffort),
         },
   );
   const defaultReasoning = reasoningOptions.find((option) => option.isDefault)?.id;

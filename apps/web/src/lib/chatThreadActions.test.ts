@@ -87,6 +87,27 @@ describe("chatThreadActions", () => {
     ).toEqual(PROJECT_DEFAULT_SELECTION);
   });
 
+  it("starts a new thread without a carried or default long-running effort", () => {
+    const fast = { id: "fastMode", value: true };
+    const persistent = { id: "reasoningEffort", value: "persistent" };
+    expect(
+      resolveNewThreadModelSelectionOverride({
+        projectDefaultSelection: null,
+        carrySelection: { ...CARRIED_SELECTION, options: [persistent, fast] },
+        carrySourceDraftId: "draft-a",
+        destinationDraftId: "draft-b",
+      }),
+    ).toEqual({ ...CARRIED_SELECTION, options: [fast] });
+    expect(
+      resolveNewThreadModelSelectionOverride({
+        projectDefaultSelection: { ...PROJECT_DEFAULT_SELECTION, options: [persistent] },
+        carrySelection: null,
+        carrySourceDraftId: null,
+        destinationDraftId: "draft-b",
+      }),
+    ).toEqual(PROJECT_DEFAULT_SELECTION);
+  });
+
   it("only applies the start-from-origin default to new worktree drafts", () => {
     expect(
       resolveNewDraftStartFromOrigin({

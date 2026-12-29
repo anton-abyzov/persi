@@ -39,6 +39,11 @@ import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
 import { DeepMutable } from "effect/Types";
 import { createModelSelection, normalizeModelSlug } from "@specweave-studio/shared/model";
+import {
+  isEffortSelection,
+  withoutLongRunningEffort,
+  withoutLongRunningEffortOptions,
+} from "@specweave-studio/shared/effortLevel";
 import { useMemo } from "react";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { resolveAppModelSelection, resolveAppModelSelectionForInstance } from "./modelSelection";
@@ -806,6 +811,23 @@ function cloneModelSelection(selection: ModelSelection): DeepMutable<ModelSelect
     ...selection,
     ...(selection.options ? { options: selection.options.map((option) => ({ ...option })) } : {}),
   } as DeepMutable<ModelSelection>;
+}
+
+/**
+ * The options to remember from a trait edit. A long-running effort is replaced
+ * by the effort remembered before it (or dropped), so it never becomes the
+ * level later threads start on; every other option is remembered as picked.
+ */
+function stickyProviderOptions(
+  picked: ReadonlyArray<ProviderOptionSelection>,
+  remembered: ReadonlyArray<ProviderOptionSelection> | undefined,
+): ReadonlyArray<ProviderOptionSelection> {
+  const kept = withoutLongRunningEffortOptions(picked);
+  if (kept.length === picked.length) return picked;
+  const previous = withoutLongRunningEffortOptions(remembered ?? []).filter(
+    (option) => isEffortSelection(option) && !kept.some((other) => other.id === option.id),
+  );
+  return [...kept, ...previous];
 }
 
 function compactModelSelectionByProvider(
@@ -3139,7 +3161,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const stickyActiveProvider = state.stickyActiveProvider;
             const existing = state.draftsByThreadKey[threadKey];
             const base = existing ?? createEmptyThreadDraft();
-            const nextMap = compactModelSelectionByProvider(stickyMap);
+            // Selections remembered before long-running levels were kept per thread may hold one.
+            const nextMap = Object.fromEntries(
+              Object.entries(compactModelSelectionByProvider(stickyMap)).map(([key, selection]) => [
+                key,
+                selection ? withoutLongRunningEffort(selection) : selection,
+              ]),
+            ) as typeof stickyMap;
             if (
               Equal.equals(base.modelSelectionByProvider, nextMap) &&
               base.activeProvider === stickyActiveProvider &&
@@ -3368,11 +3396,20 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               // itself keeps preserving its current model on trait changes.
               const rememberedModel =
                 normalizeModelSlug(options?.model, normalizedProvider) ?? stickyBase.model;
-              if (providerOpts) {
+              // A long-running level stays with this thread: what is remembered
+              // keeps the effort it had before, so later threads do not start on it.
+              const stickyOpts = providerOpts
+                ? stickyProviderOptions(
+                    providerOpts,
+                    state.stickyOptionsByModelByProvider[instanceKey]?.[rememberedModel] ??
+                      stickyBase.options,
+                  )
+                : undefined;
+              if (stickyOpts && stickyOpts.length > 0) {
                 nextStickyMap[instanceKey] = createModelSelection(
                   instanceKey,
                   stickyBase.model,
-                  providerOpts,
+                  stickyOpts,
                 );
                 // Remember the pick for this model so switching models and
                 // coming back restores it instead of another model's effort.
@@ -3380,10 +3417,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   ...state.stickyOptionsByModelByProvider,
                   [instanceKey]: {
                     ...state.stickyOptionsByModelByProvider[instanceKey],
-                    [rememberedModel]: providerOpts,
+                    [rememberedModel]: stickyOpts,
                   },
                 };
-              } else if ((stickyBase.options?.length ?? 0) > 0) {
+              } else if (!providerOpts && (stickyBase.options?.length ?? 0) > 0) {
                 const { options: _, ...rest } = stickyBase;
                 nextStickyMap[instanceKey] = rest as ModelSelection;
                 const rememberedByModel = {
