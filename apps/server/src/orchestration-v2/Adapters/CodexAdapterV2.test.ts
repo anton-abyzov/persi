@@ -9,7 +9,11 @@ import { PROVIDER_SIGN_IN_EXPIRED_FAILURE_CODE } from "@specweave-studio/shared/
 import { seedReplayProject } from "../../project/ProjectContextTestkit.ts";
 import * as NodeOS from "node:os";
 
-import { historyResponseItems } from "../ContextHandoffBudget.ts";
+import {
+  contextUsageForHandoff,
+  handoffBudget,
+  historyResponseItems,
+} from "../ContextHandoffBudget.ts";
 import type { ProviderAdapterV2HistoricalContext } from "../ProviderAdapter.ts";
 import {
   makeProviderTextDeltaCoalescer,
@@ -3512,6 +3516,267 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         );
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
     ),
+  );
+
+  it.each([
+    { userAgent: "SpecWeave Studio/0.171.0 (Mac OS 27.2.1; arm64) unknown", keeps: true },
+    { userAgent: "codex/0.180.0", keeps: true },
+    { userAgent: "codex/0.180.0-alpha.2 (Debian 13.0.0; x86_64)", keeps: true },
+    { userAgent: "SpecWeave Studio/0.170.9 (Mac OS 27.2.1; arm64) unknown", keeps: false },
+    { userAgent: "codex/0.171.0-alpha.1", keeps: false },
+    { userAgent: "codex/next (Mac OS 27.2.1; arm64) terminal/3.5.0", keeps: false },
+    { userAgent: "codex/0.177", keeps: false },
+    { userAgent: "codex", keeps: false },
+    { userAgent: "", keeps: false },
+  ])('reads whether a compaction keeps context from "$userAgent"', ({ userAgent, keeps }) => {
+    assert.equal(CodexAdapterV2.codexCompactionKeepsContext(userAgent), keeps);
+  });
+
+  it.effect.each([
+    { name: "keeping", userAgent: "SpecWeave Studio/0.177.3 (Mac OS 27.2.1; arm64)", keeps: true },
+    { name: "older", userAgent: "SpecWeave Studio/0.170.9 (Mac OS 27.2.1; arm64)", keeps: false },
+    { name: "unknown", userAgent: "SpecWeave Studio", keeps: false },
+  ])(
+    "sends the project snapshot again after a compaction only when Codex dropped it ($name)",
+    ({ name, userAgent, keeps }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const nativeThreadId = `compaction-context-${name}`;
+          const nativeTurnId = "compacting-turn";
+          const first = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" });
+          const next = codexReplayPreamble({
+            nativeThreadId,
+            nativeTurnId: "next-turn",
+            prompt: "next",
+          });
+          const nextRequestId = keeps ? 4 : 5;
+          const transcript = makeCodexReplayTranscript({
+            scenario: `compaction-context-${name}`,
+            entries: [
+              first[0]!,
+              {
+                type: "emit_inbound",
+                label: "initialize",
+                frame: {
+                  id: 1,
+                  result: {
+                    userAgent,
+                    codexHome: "/tmp/codex-home",
+                    platformFamily: "unix",
+                    platformOs: "macos",
+                  },
+                },
+              },
+              ...first.slice(2),
+              {
+                type: "emit_inbound",
+                label: "compacted",
+                frame: {
+                  method: "item/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    item: { type: "contextCompaction", id: "compaction" },
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "done",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                  },
+                },
+              },
+              ...(keeps
+                ? []
+                : [
+                    {
+                      type: "expect_outbound" as const,
+                      label: "restore",
+                      frame: {
+                        id: 4,
+                        method: "thread/inject_items",
+                        params: {
+                          threadId: nativeThreadId,
+                          items: [
+                            {
+                              type: "message",
+                              role: "user",
+                              content: [{ type: "input_text", text: "project snapshot" }],
+                            },
+                          ],
+                        },
+                      },
+                    },
+                    {
+                      type: "emit_inbound" as const,
+                      label: "restored",
+                      frame: { id: 4, result: {} },
+                    },
+                  ]),
+              withReplayRequestId(next[5]!, nextRequestId),
+              withReplayRequestId(next[6]!, nextRequestId),
+              next[7]!,
+            ],
+          });
+          const requests: Array<string> = [];
+          const harness = yield* makeCodexReplayHarness(transcript, undefined, (method) =>
+            Effect.sync(() => {
+              requests.push(method);
+            }),
+          );
+          let restores = 0;
+          const now = yield* DateTime.now;
+          const turn = (attempt: string, text: string): ProviderAdapterV2TurnInput => ({
+            ...makeCodexTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now,
+              attemptId: RunAttemptId.make(attempt),
+              text,
+            }),
+            projectContext: {
+              accepted: Effect.void,
+              restore: Effect.sync(() => {
+                restores++;
+                return "project snapshot";
+              }),
+            },
+          });
+          yield* harness.runtime.startTurn(turn(`${name}-1`, "work"));
+          yield* harness.firstTerminal;
+          yield* harness.runtime.startTurn(turn(`${name}-2`, "next"));
+          assert.deepEqual(requests, [
+            "initialize",
+            "thread/start",
+            "turn/start",
+            ...(keeps ? [] : ["thread/inject_items"]),
+            "turn/start",
+          ]);
+          // Reading the snapshot also retires its delivery receipt.
+          assert.equal(restores, keeps ? 0 : 1);
+          // The compaction itself is still reported.
+          assert.isTrue(
+            harness.events.some(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "compaction" &&
+                event.turnItem.status === "completed",
+            ),
+          );
+        }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+      ),
+  );
+
+  it.effect.each(["selected", "rerouted"] as const)(
+    "budgets a handoff to a model against the window its own turn reported (%s)",
+    (served) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const nativeThreadId = `model-window-${served}`;
+          const nativeTurnId = "model-window-turn";
+          const usage = {
+            totalTokens: 15,
+            inputTokens: 10,
+            cachedInputTokens: 2,
+            outputTokens: 5,
+            reasoningOutputTokens: 1,
+          };
+          const transcript = makeCodexReplayTranscript({
+            scenario: `model-window-${served}`,
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" }),
+              ...(served === "selected"
+                ? []
+                : [
+                    {
+                      type: "emit_inbound" as const,
+                      label: "rerouted",
+                      frame: {
+                        method: "model/rerouted",
+                        params: {
+                          threadId: nativeThreadId,
+                          turnId: nativeTurnId,
+                          fromModel: CODEX_TEST_MODEL_SELECTION.model,
+                          toModel: "another-model",
+                          reason: "highRiskCyberActivity",
+                        },
+                      },
+                    },
+                  ]),
+              {
+                type: "emit_inbound",
+                label: "usage",
+                frame: {
+                  method: "thread/tokenUsage/updated",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    tokenUsage: { total: usage, last: usage, modelContextWindow: 200_000 },
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "done",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                  },
+                },
+              },
+            ],
+          });
+          const harness = yield* makeCodexReplayHarness(transcript);
+          const windowOf = (selection: ModelSelection) =>
+            harness.runtime.getModelContextWindow?.(selection);
+          assert.isUndefined(windowOf(CODEX_TEST_MODEL_SELECTION));
+          yield* harness.runtime.startTurn(
+            makeCodexTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`model-window-${served}`),
+              text: "work",
+            }),
+          );
+          yield* harness.firstTerminal;
+          if (served === "rerouted") {
+            assert.isUndefined(windowOf(CODEX_TEST_MODEL_SELECTION));
+            return;
+          }
+          assert.equal(windowOf(CODEX_TEST_MODEL_SELECTION), 200_000);
+          assert.isUndefined(windowOf({ ...CODEX_TEST_MODEL_SELECTION, model: "another-model" }));
+
+          // The thread filled 180K of a larger model, then switched to this one.
+          const knownModelWindow = windowOf(CODEX_TEST_MODEL_SELECTION);
+          const contextUsage = contextUsageForHandoff({
+            sameNativeThread: true,
+            sameSelection: false,
+            reuseTelemetry: false,
+            previousUsage: { usedTokens: 180_000, maxTokens: 1_000_000 },
+            knownModelWindow,
+          });
+          assert.deepEqual(contextUsage, { usedTokens: 180_000, maxTokens: 200_000 });
+          assert.equal(
+            handoffBudget({
+              tokenCap: 16_000,
+              userText: "Continue",
+              attachments: [],
+              providerThread: { ...harness.providerThread, contextUsage },
+              nativeContextEstimate: 0,
+              modelContextWindow: knownModelWindow,
+            }),
+            0,
+          );
+        }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+      ),
   );
 
   it.effect("compacts Codex with the native RPC and completes the compaction turn", () =>

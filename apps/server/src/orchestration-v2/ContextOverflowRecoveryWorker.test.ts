@@ -180,7 +180,20 @@ const settle = (state: { threads: ReturnType<typeof shell>[]; runs: Run[] }, lat
   state.threads = [shell(latest)];
 };
 
+// What Codex reports: neither the code nor the wording is Claude's.
+const codexOverflow = {
+  ...overflow,
+  code: "contextWindowExceeded",
+  message:
+    "Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.",
+};
+
 describe("isContextOverflowFailure", () => {
+  it("recognises the Codex overflow code, but not a usage limit that carries it", () => {
+    expect(isContextOverflowFailure(codexOverflow)).toBe(true);
+    expect(isContextOverflowFailure({ ...codexOverflow, class: "usage_limit" })).toBe(false);
+  });
+
   it("recognises overflow codes and messages, and nothing else", () => {
     expect(isContextOverflowFailure(overflow)).toBe(true);
     expect(
@@ -494,6 +507,22 @@ describe("ContextOverflowRecoveryWorker sweep", () => {
       expect(state.dispatched.map((command) => command.commandId)).toEqual([
         "context-compact:t1:r1",
       ]);
+    }),
+  );
+
+  it.effect("compacts a Codex thread whose turn overflowed the context window", () =>
+    Effect.gen(function* () {
+      const { state, sweep } = yield* harness();
+      state.messages = [message("m1", "Refactor the parser")];
+      state.turnItems = [errorItem(r1, codexOverflow)];
+      settle(state, r1);
+      state.runs = [r1];
+      yield* sweep();
+      expect(state.dispatched).toHaveLength(1);
+      expect(state.dispatched[0]).toMatchObject({
+        commandId: "context-compact:t1:r1",
+        text: "/compact",
+      });
     }),
   );
 
