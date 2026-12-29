@@ -986,6 +986,7 @@ code {
 }
 
 .viewer-overlay-body {
+  position: relative;
   display: flex;
   min-height: 0;
   flex: 1;
@@ -1026,6 +1027,13 @@ code {
   flex-direction: column;
   border-left: 1px solid var(--border);
   overflow: hidden;
+}
+
+.viewer-overlay-thread[data-folded="true"] {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  visibility: hidden;
 }
 
 .viewer-overlay-thread-main,

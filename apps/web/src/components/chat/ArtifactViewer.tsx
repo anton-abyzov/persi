@@ -251,9 +251,11 @@ export function ArtifactViewer(props: {
           <>
             {props.onOpenInPanel && "meta" in artifact && !unavailable ? (
               <MenuItem
-                onClick={() => {
+                onClick={async () => {
                   // Out of the overlay first, or the file opens in it as it closes.
-                  stepOutOfViewerOverlay();
+                  const left = stepOutOfViewerOverlay();
+                  // Wait only for a save: a keyboard pick counts as one while it is handled.
+                  if (left !== true && !(await left)) return;
                   props.onOpenInPanel?.(artifact);
                   props.onClose();
                 }}

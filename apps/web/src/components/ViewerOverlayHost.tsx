@@ -1,3 +1,4 @@
+import { protectVideoSession } from "./media/protectVideoSession";
 import type { ScopedThreadRef } from "@specweave-studio/contracts";
 import {
   ArrowLeftIcon,
@@ -18,6 +19,7 @@ import {
   lazy,
   type ReactNode,
   Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -517,7 +519,7 @@ function ViewerOverlayDialog(props: {
   readonly renderThread?: (threadRef: ScopedThreadRef, options: OverlayThreadOptions) => ReactNode;
 }) {
   const active = useViewerOverlayStore((state) => state.active);
-  const close = useViewerOverlayStore((state) => state.close);
+  const closeOverlay = useViewerOverlayStore((state) => state.close);
   const setSlot = useViewerOverlayStore((state) => state.setSlot);
   const setActionsSlot = useViewerOverlayStore((state) => state.setActionsSlot);
   const collapsed = useViewerOverlayStore((state) => state.threadCollapsed);
@@ -546,6 +548,12 @@ function ViewerOverlayDialog(props: {
     pickedIndex >= 0
       ? picked
       : (artifacts.find((entry) => entry.name === active?.title)?.key ?? null);
+  const close = useCallback(
+    (key: string) => {
+      protectVideoSession(key, () => closeOverlay(key));
+    },
+    [closeOverlay],
+  );
   useEscapeCloses(active, close);
   const renderThread =
     props.renderThread ??
@@ -602,8 +610,16 @@ function ViewerOverlayDialog(props: {
             hidden={linked !== null}
           />
           {linked ? <ViewerLinkedPane target={linked} actionsSlot={linkedActions} /> : null}
-          {hasThread && !collapsed ? (
-            <aside className="viewer-overlay-thread" aria-label="Thread">
+          {/* Folded, the conversation stays only when it owns what is open: its
+              dialog portals into the main slot and would go with it. It keeps its
+              size out of sight, so its list keeps its place and its few rows. */}
+          {hasThread && (!collapsed || active?.beside) ? (
+            <aside
+              className="viewer-overlay-thread"
+              aria-label="Thread"
+              data-folded={collapsed}
+              inert={collapsed}
+            >
               <InViewerOverlay value>
                 <ThreadArtifactStrip
                   threadRef={threadRef}
@@ -628,6 +644,7 @@ function ViewerOverlayDialog(props: {
                       return;
                     }
                     // The picked artifact replaces whatever a link opened in front.
+                    if (!active || !artifact) return;
                     clearLinked();
                     setPicked(key);
                   }}
@@ -635,7 +652,7 @@ function ViewerOverlayDialog(props: {
                 <div className="viewer-overlay-thread-main">
                   {renderThread(threadRef, { transcriptOnly: coordinator })}
                 </div>
-                {coordinator ? (
+                {coordinator && !collapsed ? (
                   <div
                     ref={setThreadComposerSlot}
                     className="viewer-overlay-thread-composer"

@@ -21,6 +21,7 @@ import {
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import type { MediaActionSource } from "../media/MediaActions";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
+import { attachmentEditKey } from "../media/videoEdits";
 
 export interface ExpandedImageItem {
   /** A loadable URL, or null when the dialog must mint one from `asset` first. */
@@ -33,6 +34,8 @@ export interface ExpandedImageItem {
   originalUrl?: string;
   srcFragment?: string;
   actionsSource?: MediaActionSource;
+  /** Names a video whose address does not, so its saved edit is found again. */
+  editKeys?: ReadonlyArray<string>;
 }
 
 export interface ExpandedImagePreview {
@@ -186,8 +189,21 @@ export function buildExpandedImagePreview(
 ): ExpandedImagePreview | null {
   const selected = images.find((image) => image.id === selectedImageId);
   if (selected?.type === "file" && selected.file && isVideoAttachment(selected)) {
+    const { uploadedAttachmentId, uploadEnvironmentId } = selected;
     return {
-      images: [{ src: URL.createObjectURL(selected.file), name: selected.name, type: "video" }],
+      images: [
+        {
+          src: URL.createObjectURL(selected.file),
+          name: selected.name,
+          type: "video",
+          editKeys: [
+            "draft:" + selected.id,
+            ...(uploadedAttachmentId && uploadEnvironmentId
+              ? [attachmentEditKey(uploadEnvironmentId, uploadedAttachmentId)]
+              : []),
+          ],
+        },
+      ],
       index: 0,
     };
   }

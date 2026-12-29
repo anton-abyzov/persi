@@ -382,6 +382,30 @@ describe("MessagesTimeline", () => {
     }
   });
 
+  it("opens user message media in the conversation outside the virtualized row", async () => {
+    const onImageExpand = vi.fn();
+    const text = "Review the second take";
+    let renderer: ReactTestRenderer | undefined;
+    try {
+      await act(async () => {
+        renderer = create(
+          <MessagesTimeline
+            {...buildProps()}
+            onImageExpand={onImageExpand}
+            timelineEntries={[buildUserTimelineEntry(text)]}
+          />,
+        );
+      });
+      const markdown = renderer!.root.findAll(
+        (node) => node.props.text === text && node.props.parseRawHtml === false,
+      );
+      expect(markdown.length).toBeGreaterThan(0);
+      expect(markdown[0]!.props.onImageExpand).toBe(onImageExpand);
+    } finally {
+      await act(() => renderer?.unmount());
+    }
+  });
+
   it("preserves arbitrary XML-like tags and comparisons in rendered user messages", async () => {
     const { MessagesTimeline } = await import("./MessagesTimeline");
     const markup = renderToStaticMarkup(
