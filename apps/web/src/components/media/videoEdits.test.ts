@@ -176,6 +176,49 @@ it("prefers a video that is on disk to a newer one that was lost", async () => {
   expect(joined.state()).toBe("saved");
 });
 
+it("does not bring a lost export or insert back as a cut that cannot play", async () => {
+  const app = await startApp();
+  const insert = (id: string) => ({ cut: cut(id, [], id), at: 1, owner: "source" });
+  const good = await app.openVideoEdit(["intro"]);
+  good.save(
+    content({ output: "export", insert: insert("title") }),
+    new Map([...video("export"), ...video("title")]),
+  );
+  await good.close();
+  const newer = await app.openVideoEdit(["other"]);
+  newer.save(content({ output: "lost export", insert: insert("lost title") }), new Map());
+  await newer.close();
+  const joined = await app.openVideoEdit(["intro", "other"]);
+  expect(joined.restored).toMatchObject({ output: "export", insert: { cut: { file: "title" } } });
+  expect(joined.restored!.cuts.map((one) => one.id)).toEqual(["source"]);
+  expect(joined.state()).toBe("saved");
+});
+
+it("does not delete past the changes another window keeps in an edit of its own", async () => {
+  const app = await startApp();
+  const first = await app.openVideoEdit(["intro"]);
+  first.save(content({ brief: "first" }), new Map());
+  await first.settled();
+  const second = await app.openVideoEdit(["intro"]);
+  first.save(content({ brief: "first, more" }), new Map());
+  await first.settled();
+  expect(disk.edits()).toHaveLength(2);
+  expect(await first.remove()).toBe("changed");
+  expect(disk.edits()).toHaveLength(2);
+  await Promise.all([first.close(), second.close()]);
+});
+
+it("does not call an edit saved after another window deleted it", async () => {
+  const app = await startApp();
+  const first = await app.openVideoEdit(["intro"]);
+  first.save(content({ brief: "gone" }), new Map());
+  await first.settled();
+  const second = await app.openVideoEdit(["intro"]);
+  expect(await second.remove()).toBe("deleted");
+  expect(await first.close()).toBeNull();
+  expect(disk.edits()).toEqual([]);
+});
+
 it("leaves a newer copy alone when an older window closes", async () => {
   const app = await startApp();
   const first = await app.openVideoEdit(["intro"]);

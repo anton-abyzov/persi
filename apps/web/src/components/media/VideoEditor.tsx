@@ -36,8 +36,6 @@ import "./videoEditor.css";
 
 /** The cut every edit starts from. One name for it lets two edits of a video join. */
 const SOURCE = "source";
-/** A copy of the source up to this size keeps an edit whole when its thread's folder goes. */
-const SOURCE_COPY_LIMIT = 512 * 1024 * 1024;
 
 type Clip = {
   id: string;
@@ -153,10 +151,22 @@ export default function VideoEditor(props: {
       urls.forEach((url) => URL.revokeObjectURL(url));
       const { left = false, abandoned = false } = editor.current ?? {};
       const wasQuiet = quiet.current;
+      // A large video can take a while to copy, and the edit is not whole before that.
+      let copying: ReturnType<typeof toastManager.add> | undefined;
+      const slow = setTimeout(() => {
+        copying = toastManager.add({
+          type: "loading",
+          title: "Saving the video edit…",
+          description: name,
+          timeout: 0,
+        });
+      }, 1000);
       void handle.close(left || wasQuiet).then((kept) => {
+        clearTimeout(slow);
+        if (copying) toastManager.close(copying);
         if (wasQuiet || (kept && isVideoEditOpen(kept))) return;
         if (kept) {
-          const whole = handle.state() !== "partial";
+          const whole = handle.state() === "saved" && kept.cuts.every((cut) => cut.file);
           const notice = toastManager.add({
             type: whole ? "success" : "warning",
             title: whole ? "Video edit saved" : "Video edit saved without one of its videos",
@@ -307,7 +317,7 @@ function VideoEditorSession({
   const changed =
     cuts.length > 1 ||
     insert !== null ||
-    output.src !== "" ||
+    output.file !== null ||
     cuts.some((item) => item.notes.length > 0 || item.prompt !== "") ||
     Object.values(drafts).some((text) => text !== "") ||
     brief !== initialBrief;
@@ -335,27 +345,22 @@ function VideoEditorSession({
   }, [handle, changed, brief, cuts, drafts, insert, output, selected]);
   // Keep a copy of the source with the edit, so both survive its thread.
   const needsCopy = changed && Boolean(linked) && !cuts[0]!.file;
-  const [copyFailed, setCopyFailed] = useState(false);
+  const [failedCopy, setFailedCopy] = useState<string | null>(null);
+  const copyFailed = failedCopy === linked;
   useEffect(() => {
-    if (!needsCopy || !linked || !canKeepVideoEdits()) return;
-    const stop = new AbortController();
-    setCopyFailed(false);
-    void (async () => {
-      const response = await fetch(linked, { signal: stop.signal });
-      const size = Number(response.headers.get("content-length") ?? 0);
-      const copy = response.ok && size <= SOURCE_COPY_LIMIT ? await response.blob() : null;
-      if (stop.signal.aborted) return;
-      if (!copy?.size || copy.size > SOURCE_COPY_LIMIT) throw new Error("No copy kept");
-      const file = randomUUID();
-      files.current.set(file, copy);
-      setCuts((list) => list.map((item, i) => (i ? item : { ...item, file })));
-    })().catch(() => {
-      if (stop.signal.aborted) return;
-      stop.abort();
-      setCopyFailed(true);
+    if (!needsCopy || !linked || copyFailed || !canKeepVideoEdits()) return;
+    let gone = false;
+    void handle.copySource(linked).then(({ url, copy }) => {
+      if (gone) return;
+      // The address can have been signed again since; the new one gets its own try.
+      if (!copy) return setFailedCopy(url);
+      files.current.set(copy.file, copy.blob);
+      setCuts((list) => list.map((item, i) => (i ? item : { ...item, file: copy.file })));
     });
-    return () => stop.abort();
-  }, [needsCopy, linked]);
+    return () => {
+      gone = true;
+    };
+  }, [handle, needsCopy, linked, copyFailed]);
   const [others, setOthers] = useState<ReadonlyArray<VideoEdit>>([]);
   const listOthers = useCallback(
     () =>
