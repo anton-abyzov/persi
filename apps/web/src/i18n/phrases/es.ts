@@ -3516,6 +3516,8 @@ export const es: PhraseCatalog = {
   "Open in panel": "Abrir en el panel",
   "Open in browser": "Abrir en el navegador",
   "{name} could not be loaded from the host.": "No se pudo cargar {name} desde el host.",
+  "{name} could not be loaded yet. The machine is busy checking files.":
+    "{name} aún no se pudo cargar. La máquina está ocupada comprobando archivos.",
   Attachments: "Adjuntos",
   "Artifacts in this thread": "Artefactos de este hilo",
   "Artifacts {span}": "Artefactos {span}",

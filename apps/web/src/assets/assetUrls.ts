@@ -13,14 +13,23 @@ import {
   type EnvironmentId,
 } from "@specweave-studio/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
-export { resolveAssetUrl, type AssetUrlState } from "@specweave-studio/client-runtime/state/assets";
+export {
+  isTransientAssetFailure,
+  resolveAssetUrl,
+  type AssetUrlState,
+} from "@specweave-studio/client-runtime/state/assets";
+
+const assetUrlInput = (resource: AssetResource, variant: AssetVariant | undefined) =>
+  variant === undefined ? { resource } : { resource, variant };
+
+const REFRESH_QUERY = { reportFailure: false, refresh: true } as const;
 
 export function useAssetUrlState(
   environmentId: EnvironmentId | null,
@@ -37,32 +46,48 @@ export function useAssetUrlState(
       ? EMPTY_ASSET_URL_ATOM
       : assetEnvironment.createUrl({
           environmentId,
-          input: variant === undefined ? { resource } : { resource, variant },
+          input: assetUrlInput(resource, variant),
         }),
   );
+  const refresh = useAtomQueryRunner(assetEnvironment.createUrl, REFRESH_QUERY);
+  const requestKey =
+    !canReadResource || environmentId === null || resource === null
+      ? null
+      : JSON.stringify([environmentId, resource, variant ?? null]);
+  const hasSettledFailure = requestKey !== null && result._tag === "Failure" && !result.waiting;
+  const checkedKeyRef = useRef<string | null>(null);
+  // The cache keeps a failure long after the machine recovers, so a view that opens on one asks
+  // again. Only the first result per request counts: a failure that arrives later is fresh.
+  useEffect(() => {
+    if (requestKey === null || checkedKeyRef.current === requestKey) return;
+    checkedKeyRef.current = requestKey;
+    if (!hasSettledFailure || environmentId === null || resource === null) return;
+    void refresh({ environmentId, input: assetUrlInput(resource, variant) });
+  }, [environmentId, hasSettledFailure, refresh, requestKey, resource, variant]);
   if (!canReadResource) return { _tag: fileAccess.isPending ? "Loading" : "Failure" };
-  return assetUrlStateFromResult(
+  const state = assetUrlStateFromResult(
     result,
     preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
   );
+  // An old failure is not a verdict on the file while it is being asked for again.
+  return state._tag === "Failure" && result.waiting ? { _tag: "Loading" } : state;
 }
 
 export function useAssetUrlRefresh(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
+  /** The variant the view shows, so the refresh reaches the URL it is reading. */
+  variant?: AssetVariant,
 ): () => Promise<string | null> {
   const connection = usePreparedConnection(environmentId);
   const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
-  const refresh = useAtomQueryRunner(assetEnvironment.createUrl, {
-    reportFailure: false,
-    refresh: true,
-  });
+  const refresh = useAtomQueryRunner(assetEnvironment.createUrl, REFRESH_QUERY);
   return useCallback(async () => {
     if (environmentId === null || resource === null || httpBaseUrl === null) return null;
-    const result = await refresh({ environmentId, input: { resource } });
+    const result = await refresh({ environmentId, input: assetUrlInput(resource, variant) });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
-  }, [environmentId, resource, refresh, httpBaseUrl]);
+  }, [environmentId, resource, variant, refresh, httpBaseUrl]);
 }
 
 export function useAssetUrls(

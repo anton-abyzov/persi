@@ -16,6 +16,7 @@ import {
   STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS,
   STUDIO_HEAVY_CHECKS_INSTRUCTIONS,
   STUDIO_MEDIA_GENERATION_INSTRUCTIONS,
+  STUDIO_MEDIA_INSTRUCTIONS,
   STUDIO_PRESENTATION_INSTRUCTIONS,
   STUDIO_REPORTS_INSTRUCTIONS,
   STUDIO_WRITING_INSTRUCTIONS,
@@ -322,8 +323,27 @@ describe("buildRuntimeInstructions", () => {
     expect(reports).toContain("claude.ai artifacts or docs");
     expect(reports).toContain("import a document another tool made first");
     expect(reports).toContain("its source and original link");
-    // About 105 tokens on every turn (blockers-below-link sentence added December 26, 2026).
-    expect(reports.length).toBeLessThanOrEqual(490);
+    // A saved report outlives a temp folder, and its images are read from where they were.
+    expect(reports).toContain(
+      "Keep linked and embedded files where they are; copy temp files somewhere lasting first.",
+    );
+    expect(ReportToolkit.tools.studio_report_save.description).toContain(
+      "Embed images by absolute path and keep those files in place.",
+    );
+    // About 140 tokens on every turn (blockers-below-link sentence added December 26, 2026;
+    // the keep-linked-files sentence added about 22 on December 29, 2026).
+    expect(reports.length).toBeLessThanOrEqual(560);
+  });
+
+  it("names a link form the app opens for every file, spaces included", () => {
+    expect(STUDIO_MEDIA_INSTRUCTIONS).toContain("![caption](/absolute/path)");
+    // A bare path in prose is not a link, so the other files need the link form.
+    expect(STUDIO_MEDIA_INSTRUCTIONS).toContain("link the other files as [name](/absolute/path)");
+    // Markdown ends an unwrapped path at its first space, so the image stays plain text.
+    expect(STUDIO_MEDIA_INSTRUCTIONS).toContain(
+      "Wrap a path with spaces: ![caption](</my path.png>).",
+    );
+    expect(buildRuntimeInstructions({ harness: "Codex" })).toContain(STUDIO_MEDIA_INSTRUCTIONS);
   });
 
   it("keeps everything every turn carries within its budget", () => {
@@ -341,13 +361,14 @@ describe("buildRuntimeInstructions", () => {
     // The media generation rule added about 100 (December 25, 2026): 6,588.
     // The render lane of the heavy-check gate added about 18 (2043, December 25, 2026): 6,668.
     // The blockers-below-linked-report sentence added about 15 (December 26, 2026): 6,738.
+    // The link forms and the keep-linked-files sentence added about 40 (2110, December 29, 2026): 6,880.
     for (const responseStyle of ["concise", "detailed"] as const) {
       const instructions = buildRuntimeInstructions({
         harness: "Claude Code",
         model: "claude-opus-5-5",
         responseStyle,
       });
-      expect(instructions.length).toBeLessThanOrEqual(6_765);
+      expect(instructions.length).toBeLessThanOrEqual(6_880);
     }
   });
 

@@ -3383,6 +3383,8 @@ export const zh: PhraseCatalog = {
   "Open in panel": "在面板中打开",
   "Open in browser": "在浏览器中打开",
   "{name} could not be loaded from the host.": "无法从主机加载 {name}。",
+  "{name} could not be loaded yet. The machine is busy checking files.":
+    "暂时无法加载 {name}。这台机器正忙于检查文件。",
   Attachments: "附件",
   "Artifacts in this thread": "此会话中的产物",
   "Artifacts {span}": "产物 {span}",

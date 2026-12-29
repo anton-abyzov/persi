@@ -10,6 +10,7 @@ export const useAssetUrlState = (environmentId: string | null) =>
     ? { _tag: "Initial" }
     : { _tag: "Success", url: PAGE, expiresAt: Date.now() + 3_600_000 };
 export const useAssetUrlRefresh = () => async () => PAGE;
+export const isTransientAssetFailure = () => false;
 export const useFilesystemReadAccess = () => ({ canReadFiles: false });
 export const useViewerOverlay = () => null;
 export const useViewerOverlayStore = { getState: () => ({ setThreadCollapsed: () => undefined }) };

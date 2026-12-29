@@ -69,7 +69,10 @@ export function classifyMarkdownImageSource(
   if (path.startsWith("/") || isWindowsAbsolutePath(path)) {
     return { _tag: "WorkspaceFile", path };
   }
-  if (URI_SCHEME_PATTERN.test(path) || path.startsWith("~/") || path.startsWith("~\\")) {
+  // The thread's machine expands its own home folder. The path stays as
+  // written, so another machine never answers with a file from its home.
+  if (path.startsWith("~/")) return { _tag: "WorkspaceFile", path };
+  if (URI_SCHEME_PATTERN.test(path) || path.startsWith("~\\")) {
     return { _tag: "Blocked" };
   }
   if (!workspaceRoot) return { _tag: "Blocked" };
@@ -78,7 +81,7 @@ export function classifyMarkdownImageSource(
 }
 
 export interface UnembeddedMedia {
-  /** Absolute path on the thread's host, as the message wrote it. */
+  /** Absolute or `~/` path on the thread's host, as the message wrote it. */
   readonly path: string;
   readonly kind: "image" | "video";
 }
@@ -98,10 +101,10 @@ function absoluteMediaPath(value: string): UnembeddedMedia | null {
 }
 
 /**
- * The first image or video a message names by absolute path, in a code span or
- * a link, when the message embeds no media of its own. Agents usually report
- * media as a path in backticks, which shows no picture on a device that is not
- * the thread's host; clients show this one file as a thumbnail under the
+ * The first image or video a message names by absolute or `~/` path, in a code
+ * span or a link, when the message embeds no media of its own. Agents usually
+ * report media as a path in backticks, which shows no picture on a device that
+ * is not the thread's host; clients show this one file as a thumbnail under the
  * message. Null when the message already carries a Markdown or HTML image or
  * video, since what the author embedded always wins, and null when it names
  * none. Fenced code is skipped: a path in a log or a script is not a result.

@@ -3495,6 +3495,8 @@ export const ru: PhraseCatalog = {
   "Open in panel": "Открыть в панели",
   "Open in browser": "Открыть в браузере",
   "{name} could not be loaded from the host.": "Не удалось загрузить {name} с хоста.",
+  "{name} could not be loaded yet. The machine is busy checking files.":
+    "Пока не удалось загрузить {name}. Машина занята проверкой файлов.",
   Attachments: "Вложения",
   "Artifacts in this thread": "Артефакты в этом треде",
   "Artifacts {span}": "Артефакты {span}",

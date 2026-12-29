@@ -45,6 +45,7 @@ const guard = (change: Partial<SensitivePathGuard> = {}): SensitivePathGuard => 
   setProviderHomes: () => undefined,
   setWorktreesDirectories: () => undefined,
   matchesProtectedIdentity: async () => false,
+  protectedIdentityStatus: async () => ({ status: "clear" as const }),
   isProtectedFileIdentity: async () => false,
   isInsideDeniedFolder: () => false,
   ...change,
