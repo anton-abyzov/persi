@@ -162,6 +162,7 @@ const run = <E>(
           ),
       }),
       Layer.mock(Cleanup.ServiceUpdateCleanup)({
+        markStoppedForUpdate: () => Effect.succeed(0),
         finalizeStuckRuns: () =>
           Effect.gen(function* () {
             fixture.cleanupCalls.push("finalize");

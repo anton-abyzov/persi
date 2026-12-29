@@ -131,6 +131,7 @@ import {
   INTERACTIVE_TIMINGS,
   type ServiceUpdatePreparationTimings,
 } from "./ServiceUpdatePreparationTimings.ts";
+import { stopRunsInParallel } from "./ServiceUpdateParallelStop.ts";
 import { captureOpenRequests } from "./ServiceUpdateReopenQuestions.ts";
 
 /** The questions and approvals a drain is about to close could not be recorded. */
@@ -724,47 +725,47 @@ export const makePartsWithTimings = (
         yield* record;
         const rows = yield* readBlockerRows;
         yield* cancelQueued(nonce, rows, touched);
-        const interrupted = new Set<string>();
-        const stopThreads = new Set<string>();
-        for (const row of rows) {
-          if (row.kind !== "run" || row.threadId === null || !row.runId) continue;
-          if (interrupted.has(row.runId)) continue;
-          interrupted.add(row.runId);
-          touched.add(row.threadId);
-          const accepted = yield* threads
-            .dispatch({
-              type: "run.interrupt",
-              commandId: CommandId.make(`service-update:${nonce}:interrupt:${row.runId}`),
-              threadId: ThreadId.make(row.threadId),
-              runId: RunId.make(row.runId),
-              reason: STOP_REASON,
-              cause: "service_update",
-            })
-            .pipe(dispatched("interrupt-failed", { threadId: row.threadId, runId: row.runId }));
-          if (!accepted) stopThreads.add(row.threadId);
-        }
-        // A request whose run already ended is closed by the cleanup below. A full
-        // Stop here would also end that thread's pull request watches and wakes.
-        for (const threadId of stopThreads) {
-          touched.add(threadId);
-          yield* threads
-            .dispatch({
-              type: "thread.stop",
-              commandId: CommandId.make(`service-update:${nonce}:stop:${threadId}`),
-              threadId: ThreadId.make(threadId),
-              reason: STOP_REASON,
-              cause: "service_update",
-            })
-            .pipe(logged("stop-failed", { threadId }));
-        }
-        if (
-          !(yield* awaitRunsSettled(
-            yield* within(deadline, budget.interruptGraceMs),
-            undefined,
-            record,
-          ))
-        )
-          yield* forceEndRuns(nonce, deadline, undefined, record, budget);
+        const runs = rows.flatMap((row) =>
+          row.kind === "run" && row.threadId !== null && row.runId
+            ? [{ threadId: row.threadId, runId: row.runId }]
+            : [],
+        );
+        for (const run of runs) touched.add(run.threadId);
+        const graceUntil =
+          (yield* Clock.currentTimeMillis) + (yield* within(deadline, budget.interruptGraceMs));
+        yield* stopRunsInParallel({
+          runs,
+          until: graceUntil,
+          minWaitMs: timings.pollMs,
+          interrupt: (run) =>
+            threads
+              .dispatch({
+                type: "run.interrupt",
+                commandId: CommandId.make(`service-update:${nonce}:interrupt:${run.runId}`),
+                threadId: ThreadId.make(run.threadId),
+                runId: RunId.make(run.runId),
+                reason: STOP_REASON,
+                cause: "service_update",
+              })
+              .pipe(dispatched("interrupt-failed", { ...run })),
+          // A request whose run already ended is closed by the cleanup below. A full
+          // Stop here would also end that thread's pull request watches and wakes.
+          stop: (threadId) =>
+            threads
+              .dispatch({
+                type: "thread.stop",
+                commandId: CommandId.make(`service-update:${nonce}:stop:${threadId}`),
+                threadId: ThreadId.make(threadId),
+                reason: STOP_REASON,
+                cause: "service_update",
+              })
+              .pipe(logged("stop-failed", { threadId })),
+        });
+        const graceLeft = Math.max(0, graceUntil - (yield* Clock.currentTimeMillis));
+        if (yield* awaitRunsSettled(graceLeft, undefined, record)) return;
+        yield* forceEndRuns(nonce, deadline, undefined, record, budget);
+        const mark = cleanup.markStoppedForUpdate({ nonce, reason: STOP_REASON, runs });
+        yield* mark.pipe(logged("mark-stopped-failed", {}));
       });
 
     /** Closes agent processes, busy ones too, no longer than the drain's budget. */
@@ -1158,8 +1159,8 @@ export const makePartsWithTimings = (
           yield* Effect.logWarning("service-update.hold.refused", {
             reason: "no service update is on its way",
           });
-        // A person waits on an install they pressed for: a tighter drain.
-        const interactive = input.interactive === true && reason === "install";
+        // A person waits on the install or app restart they confirmed: a tighter drain.
+        const interactive = input.interactive === true;
         const { rows, drained } = yield* whileDraining(
           drain({ holding, reason, interactive }),
         ).pipe(

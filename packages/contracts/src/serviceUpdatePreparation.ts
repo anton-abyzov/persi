@@ -117,10 +117,11 @@ export const ServerPrepareServiceUpdateInput = Schema.Struct({
    */
   reason: Schema.optional(ServiceUpdatePrepareReason),
   /**
-   * With `stopWork` and an `install` reason: a person pressed Update now or
-   * Restart to update and waits for it. The drain is bounded tighter (a turn
-   * gets 8 s to stop before it is ended, 15 s in all) and an idle service is
-   * held without the full stop pass. Older services ignore it.
+   * With `stopWork`: a person pressed Update now, or confirmed Restart to
+   * update, and waits for it. The drain is bounded tighter (a turn gets 8 s to
+   * stop before it is ended, 15 s in all) and an idle service is held without
+   * the full stop pass. Older services ignore it, some only for an
+   * `app-restart` reason, and drain under the default budget.
    */
   interactive: Schema.optional(Schema.Boolean),
 });

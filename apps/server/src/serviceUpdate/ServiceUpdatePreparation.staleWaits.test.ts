@@ -119,6 +119,7 @@ const run = <E>(
           }).pipe(Effect.orDie) as never,
       }),
       Layer.mock(Cleanup.ServiceUpdateCleanup)({
+        markStoppedForUpdate: () => Effect.succeed(0),
         finalizeStuckRuns: (input) =>
           Effect.gen(function* () {
             fixture.cleanupCalls.push({

@@ -86,6 +86,15 @@ export interface ServiceUpdateCleanupShape {
     { readonly interrupted: number; readonly completed: number },
     ServiceUpdateCleanupError
   >;
+  /**
+   * Records the update as the cause on `runs` that ended interrupted with no stop request, so
+   * the restart continues them: a forced end can beat the drain's own interrupt command.
+   */
+  readonly markStoppedForUpdate: (input: {
+    readonly nonce: string;
+    readonly reason: string;
+    readonly runs: ReadonlyArray<{ readonly threadId: string; readonly runId: string }>;
+  }) => Effect.Effect<number, ServiceUpdateCleanupError>;
   /** Cancels every runtime request still pending (only in `threadIds`, when given). Returns how many. */
   readonly cancelPendingRequests: (input: {
     readonly nonce: string;
@@ -153,6 +162,98 @@ export const make = Effect.gen(function* () {
       : Effect.flatMap(DateTime.now, (acceptedAt) =>
           eventSink.commitCommand({ ...input, acceptedAt, effects: [] }),
         ).pipe(Effect.asVoid);
+
+  /** The stop request that marks a run as stopped for the update. */
+  const updateStopRequest = (
+    run: OrchestrationV2Run & {
+      readonly rootNodeId: NonNullable<OrchestrationV2Run["rootNodeId"]>;
+      readonly providerThreadId: NonNullable<OrchestrationV2Run["providerThreadId"]>;
+    },
+    providerTurnId: Extract<
+      OrchestrationV2DomainEvent,
+      { type: "node.updated" }
+    >["payload"]["providerTurnId"],
+    now: DateTime.Utc,
+    reason: string,
+  ) =>
+    ({
+      id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "interrupt-request" }),
+      threadId: run.threadId,
+      runId: run.id,
+      nodeId: run.rootNodeId,
+      providerThreadId: run.providerThreadId,
+      providerTurnId,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: run.ordinal * 100 + 98,
+      status: "completed",
+      title: "Interrupt requested",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "run_interrupt_request",
+      message: reason,
+      cause: "service_update",
+    }) as const;
+
+  const markStoppedForUpdate: ServiceUpdateCleanupShape["markStoppedForUpdate"] = ({
+    nonce,
+    reason,
+    runs,
+  }) =>
+    Effect.gen(function* () {
+      const byThread = new Map<string, Set<string>>();
+      for (const run of runs)
+        byThread.set(run.threadId, (byThread.get(run.threadId) ?? new Set()).add(run.runId));
+      let marked = 0;
+      for (const [rawThreadId, runIds] of byThread) {
+        const threadId = ThreadId.make(rawThreadId);
+        const commandId = CommandId.make(`service-update:${nonce}:mark-stopped:${threadId}`);
+        const records = yield* projections.getThreadRecords(
+          threadId,
+          ["runs", "nodes", "turnItems"],
+          { turnItemTypes: ["run_interrupt_request"] },
+        );
+        const now = yield* DateTime.now;
+        const events: Array<OrchestrationV2DomainEvent> = [];
+        for (const run of records.runs) {
+          if (
+            !runIds.has(run.id) ||
+            run.status !== "interrupted" ||
+            run.rootNodeId === null ||
+            run.providerThreadId === null ||
+            records.turnItems.some(
+              (item) => item.runId === run.id && item.type === "run_interrupt_request",
+            )
+          )
+            continue;
+          const rootNode = records.nodes.find((candidate) => candidate.id === run.rootNodeId);
+          events.push({
+            threadId,
+            runId: run.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            id: yield* ids.allocate.event({ threadId, commandId }),
+            type: "turn-item.updated",
+            nodeId: run.rootNodeId,
+            payload: updateStopRequest(
+              { ...run, rootNodeId: run.rootNodeId, providerThreadId: run.providerThreadId },
+              rootNode?.providerTurnId ?? null,
+              now,
+              reason,
+            ),
+          });
+          marked += 1;
+        }
+        yield* commit({
+          commandId,
+          threadId,
+          commandType: "service-update.mark-stopped",
+          events,
+        });
+      }
+      return marked;
+    });
 
   const finalizeStuckRuns: ServiceUpdateCleanupShape["finalizeStuckRuns"] = ({
     nonce,
@@ -251,25 +352,12 @@ export const make = Effect.gen(function* () {
               id: yield* ids.allocate.event({ threadId, commandId }),
               type: "turn-item.updated",
               nodeId: run.rootNodeId,
-              payload: {
-                id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "interrupt-request" }),
-                threadId,
-                runId: run.id,
-                nodeId: run.rootNodeId,
-                providerThreadId: run.providerThreadId,
-                providerTurnId: rootNode?.providerTurnId ?? null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: run.ordinal * 100 + 98,
-                status: "completed",
-                title: "Interrupt requested",
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-                type: "run_interrupt_request",
-                message: reason,
-                cause: "service_update",
-              },
+              payload: updateStopRequest(
+                { ...run, rootNodeId: run.rootNodeId, providerThreadId: run.providerThreadId },
+                rootNode?.providerTurnId ?? null,
+                now,
+                reason,
+              ),
             });
           }
           // Where the checkpoint would have been, so the turn shows it has none.
@@ -466,6 +554,7 @@ export const make = Effect.gen(function* () {
 
   return ServiceUpdateCleanup.of({
     finalizeStuckRuns,
+    markStoppedForUpdate,
     cancelPendingRequests,
     listMessageModeRequests,
     reconcileOrphanedSessions,
