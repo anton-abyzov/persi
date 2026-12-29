@@ -1770,8 +1770,9 @@ export function makeCodexAppServerProtocolLogger(input: {
   // environments, headers); its reply to a route read stays out of the log.
   const configReadIds = new Set<string>();
   return (logged) => {
+    // Filtered frames (raw copies, token deltas) are never read, as before.
+    if (!shouldPersistProviderEvent("native", logged)) return Effect.void;
     const event = omitConfigReadResult(logged, configReadIds);
-    if (!shouldPersistProviderEvent("native", event)) return Effect.void;
     return nativeEventLogger
       .write(
         {
@@ -1792,10 +1793,10 @@ export function makeCodexAppServerProtocolLogger(input: {
 const CONFIG_READ_IDS_KEPT = 64;
 
 /** A `config/read` reply with its result left out; every other event as it is. */
-function omitConfigReadResult<E extends { readonly direction: string; readonly payload?: unknown }>(
-  event: E,
-  configReadIds: Set<string>,
-): E {
+function omitConfigReadResult<
+  E extends { readonly direction: string; readonly stage: string; readonly payload?: unknown },
+>(event: E, configReadIds: Set<string>): E {
+  if (event.stage !== "decoded") return event;
   const payload: unknown = event.payload;
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return event;
   const message = payload as Record<string, unknown>;
