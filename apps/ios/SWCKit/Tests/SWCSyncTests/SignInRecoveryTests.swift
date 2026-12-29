@@ -132,6 +132,8 @@ import SWCTransport
     let h = try await stopped()
     defer { h.engine.setActive(false) }
     h.rules.isOnline = false
+    // The refusal's handling is still queued when the person signs in.
+    h.engine.statusChanged(env, MachineConnection.Status(state: .needsRepair, lastError: .connect(.signedOut)))
     try await h.engine.connectSignIn(with: .apple)
     #expect(await until { h.model.machine(env)?.status == .connected })
     #expect(h.model.connect?.isSignedIn == true)
@@ -144,6 +146,8 @@ import SWCTransport
     let h = try await stopped()
     defer { h.engine.setActive(false) }
     h.rules.isOnline = false
+    // The refusal's handling is still queued when the session appears.
+    h.engine.statusChanged(env, MachineConnection.Status(state: .needsRepair, lastError: .connect(.signedOut)))
     // The provider finished loading after the app had stopped waiting for it.
     h.account.currentUser = user
     await h.engine.connectRefresh()
@@ -322,7 +326,7 @@ import SWCTransport
     await h.engine.connectRefresh()
     #expect(await until { outcome.isFinished })
     #expect(outcome.error == nil)
-    #expect(h.model.machine(env)?.status == .connected)
+    #expect(await until { h.model.machine(env)?.status == .connected })
   }
 
   @Test func aWaitingSendEndsWhenTheSessionIsOver() async throws {

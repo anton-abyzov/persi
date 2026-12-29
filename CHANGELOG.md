@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: signing in on iPhone no longer ends at once.** When a computer's connection was refused because nobody was signed in, and you signed in at the same moment, the late refusal could mark your new sign-in as ended. A refusal from before a sign-in is now ignored.
+
 - **Ultrathink keeps your effort behind a queue too.** Picking **Ultrathink** in the iPhone or Android app while a message for another model was queued set the thread's effort back to the model's default. It now keeps the effort you had. The model picker's note about background work also names the work when there is more than one piece of it, instead of only counting it.
 
 - **Ultrathink is for one message, on every device.** Picking **Ultrathink** in the iPhone or Android app used to save it as the thread's effort, so every later message carried it. It now goes with the message you picked it for, right away even while background work runs, and the thread keeps the effort you had. The desktop app and the web already worked this way.
