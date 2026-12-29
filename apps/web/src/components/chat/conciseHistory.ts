@@ -235,7 +235,8 @@ export interface MessagesTimelineHistoryControls {
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
   readonly error: string | null;
-  readonly onLoadEarlier: () => void;
+  /** Settles once the requested page is merged or has failed. */
+  readonly onLoadEarlier: () => void | Promise<unknown>;
   readonly windowTurnStartKey?: string | null;
   readonly historyCursor?: string | null;
   readonly expanded?: boolean;

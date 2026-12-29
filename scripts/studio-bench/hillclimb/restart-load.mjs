@@ -144,6 +144,14 @@ function parseArgs(argv) {
 const newContext = (browser, origin, session) =>
   openContext(browser, origin, session, [switchInstrumentation]);
 
+// The English overview groups thousands. Matching just the last run of
+// digits turns "3,209 chats" into 209 and invalidates the large fixture.
+function readHomeCount(text) {
+  const match = document.body.innerText.match(new RegExp(`([\\d,]+)${text}`));
+  if (!match || !/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(match[1])) return null;
+  return Number(match[1].replaceAll(",", ""));
+}
+
 const TIMELINE = ".messages-timeline-scroll";
 
 /** The timeline row nearest the top of its viewport (by row id), and its offset. */
@@ -191,25 +199,40 @@ async function measureRestore(page, timeoutMs) {
       const before = scroller.scrollTop;
       const max = scroller.scrollHeight - scroller.clientHeight;
       const screens = 2 * scroller.clientHeight;
-      // Toward whichever end of the loaded window has more room, up to two screens.
-      scroller.scrollTop =
-        before >= max - before ? Math.max(0, before - screens) : Math.min(max, before + screens);
+      // Only move up. Scrolling down to the live edge saves a follow-end
+      // position, which is not a mid-history reading position on reload.
+      scroller.scrollTop = Math.max(0, before - screens);
       return { moved: Math.abs(before - scroller.scrollTop), height: scroller.scrollHeight, max };
     }, TIMELINE);
   let { moved, height } = await scrollAway();
   result.restore_mode = "window";
-  if (moved < 300) {
+  result.anchor_pages_requested = 0;
+  while (moved < 300 && result.anchor_pages_requested < 2) {
     // The opening window fits on screen (one long folded turn): read earlier
     // steps, as a reader going back through a long thread does.
     const earlier = page.getByRole("button", { name: /Load earlier/ }).first();
-    if ((await earlier.count()) > 0) {
-      await earlier.click();
-      await sleep(1500);
-      result.restore_mode = "earlier-page";
-      ({ moved, height } = await scrollAway());
-    }
+    if (!(await earlier.count()) || !(await earlier.isEnabled())) break;
+    result.anchor_pages_requested++;
+    await earlier.click();
+    await sleep(1500);
+    // Prepending can leave the viewport at either edge. Establish a
+    // measured tail first so the following upward movement is real.
+    await page.evaluate(async (selector) => {
+      const scroller = document.querySelector(selector);
+      scroller.scrollTop = scroller.scrollHeight;
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    }, TIMELINE);
+    result.restore_mode = "earlier-page";
+    ({ moved, height } = await scrollAway());
   }
   await sleep(800);
+  const away = await page.evaluate((selector) => {
+    const scroller = document.querySelector(selector);
+    return scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+  }, TIMELINE);
+  result.anchor_from_end_px = away;
+  if (away < 300) return { ...result, restore_error: "reading position too close to live edge" };
   const anchor = await page.evaluate(readAnchor, TIMELINE);
   if (!anchor) return { ...result, restore_error: "no anchor row" };
   if (anchor.id === landing?.id || moved < 300)
@@ -398,10 +421,7 @@ async function sample({ browser, build, seedDir, scratch, fixture, index }) {
       await page.goto(origin + "/", { waitUntil: "commit", timeout: timeoutMs });
       row.home_fmc_ms = await waitMark(page, "home", timeoutMs);
       row.home_tti_ms = await waitInteractive(page, row.home_fmc_ms);
-      row.home_chats = await page.evaluate((text) => {
-        const match = document.body.innerText.match(new RegExp(`(\\d+)${text}`));
-        return match ? Number(match[1]) : null;
-      }, homeText);
+      row.home_chats = await page.evaluate(readHomeCount, homeText);
       if (options.navigation) await measureNavigation(page, fixture, row, timeoutMs);
       if (legacy) {
         // Warm deep link: the same window, its cache now filled.

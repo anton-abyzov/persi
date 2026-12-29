@@ -2267,7 +2267,7 @@ function useChatViewState(props: ChatViewProps) {
     return {
       ...serverThreadHistory,
       onLoadEarlier: () => {
-        void loadEarlierThreadHistory({
+        return loadEarlierThreadHistory({
           environmentId: routeThreadDetailTarget.environmentId,
           input: { threadId: routeThreadDetailTarget.threadId },
         });
