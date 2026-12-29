@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@specweave-studio/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -54,9 +55,21 @@ const interactive: Preparation.ServiceUpdatePreparationTimings = {
 };
 
 interface Fixture {
-  readonly dispatched: Array<{ type: string; runId?: string }>;
+  readonly dispatched: Array<{
+    type: string;
+    threadId?: string;
+    runId?: string;
+    cause?: string;
+    reason?: string;
+  }>;
+  /** Runs before each command is recorded: a slow, blocked or failing orchestrator. */
+  readonly beforeDispatch?: (command: { type: string; runId?: string }) => Effect.Effect<void>;
+  /** A provider that answers its interrupt: the interrupt ends the run. */
+  readonly stopEndsRun?: boolean;
   releasedIdle: number;
   readonly cleanupCalls: Array<string>;
+  /** Runs handed to markStoppedForUpdate after a forced end. */
+  readonly markedRuns: Array<string>;
   readonly hold?: Hold.ServiceUpdateHoldShape;
   readonly terminals?: { open: number };
   readonly folderWork?: FolderWork.FolderWorkActivity["Service"];
@@ -71,6 +84,7 @@ const newFixture = (extra: Partial<Fixture> = {}): Fixture => ({
   dispatched: [],
   releasedIdle: 0,
   cleanupCalls: [],
+  markedRuns: [],
   looks: 0,
   ...extra,
 });
@@ -89,10 +103,24 @@ const run = <E>(
         // A provider that never answers its interrupt: only the forced end settles the turn.
         dispatch: (command) =>
           Effect.gen(function* () {
+            const runId = "runId" in command ? { runId: command.runId as string } : {};
+            if (fixture.beforeDispatch !== undefined)
+              yield* fixture.beforeDispatch({ type: command.type, ...runId });
+            const fields = command as {
+              readonly threadId?: string;
+              readonly cause?: string;
+              readonly reason?: string;
+            };
             fixture.dispatched.push({
               type: command.type,
-              ...("runId" in command ? { runId: command.runId } : {}),
+              ...runId,
+              ...(fields.threadId === undefined ? {} : { threadId: fields.threadId }),
+              ...(fields.cause === undefined ? {} : { cause: fields.cause }),
+              ...(fields.reason === undefined ? {} : { reason: fields.reason }),
             });
+            if (command.type === "run.interrupt" && fixture.stopEndsRun === true)
+              yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'interrupted'
+                WHERE run_id = ${command.runId}`;
             if (command.type === "thread.background-work.settle")
               yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'interrupted'
                 WHERE thread_id = ${command.threadId} AND status = 'running'`;
@@ -108,6 +136,11 @@ const run = <E>(
           ),
       }),
       Layer.mock(Cleanup.ServiceUpdateCleanup)({
+        markStoppedForUpdate: (input) =>
+          Effect.sync(() => {
+            fixture.markedRuns.push(...input.runs.map((run) => run.runId));
+            return 0;
+          }),
         finalizeStuckRuns: () =>
           Effect.gen(function* () {
             fixture.cleanupCalls.push("finalize");
@@ -195,6 +228,52 @@ const holdFor = () =>
 
 const elapsedSince = (started: number) =>
   Effect.map(Clock.currentTimeMillis, (now) => now - started);
+
+/**
+ * `count` running turns, one per thread (t1, t2, ...), each with its provider
+ * thread, session and turn, so the forced end can settle them.
+ */
+const insertTurns = (count: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    for (let index = 1; index <= count; index += 1) {
+      if (index > 1)
+        yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES (${`t${index}`}, ${`Task ${index}`}, 'p1')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, status, provider_thread_id)
+        VALUES (${`r${index}`}, ${`t${index}`}, 'running', ${`pt${index}`})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_threads VALUES (${`pt${index}`}, ${`session-${index}`})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns VALUES (${`pt${index}`}, ${`turn-${index}`}, 1, NULL)`;
+    }
+  });
+
+/**
+ * Runs `effect` on the test clock, moving it on by one poll each time the drain
+ * sleeps for one. Asynchronous I/O consumes no virtual time.
+ */
+const onPollClock = <A, E, R>(pollMs: number, effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const ticks = yield* Queue.unbounded<void>();
+    const clock = yield* Clock.Clock;
+    const pollingClock: Clock.Clock = {
+      ...clock,
+      sleep: (duration) =>
+        Effect.gen(function* () {
+          const sleeper = yield* Effect.forkChild(clock.sleep(duration));
+          if (Duration.toMillis(duration) === pollMs) yield* Queue.offer(ticks, undefined);
+          yield* Fiber.join(sleeper);
+        }),
+    };
+    const driver = yield* Effect.forkChild(
+      Effect.forever(Queue.take(ticks).pipe(Effect.andThen(TestClock.adjust(pollMs)))),
+    );
+    const result = yield* effect.pipe(
+      Effect.provideService(Clock.Clock, pollingClock),
+      Effect.forkChild,
+      Effect.flatMap(Fiber.join),
+    );
+    yield* Fiber.interrupt(driver);
+    return result;
+  });
 
 describe("leftoverDescendants", () => {
   const table = Descendants.parseDescendantTable(
@@ -294,7 +373,7 @@ it.live("a pressed install ends a turn that ignores Stop within its short grace"
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.live("a fleet drain keeps the full grace, and so does an interactive app restart", () =>
+it.live("a fleet drain and an app restart nobody confirmed keep the full grace", () =>
   Effect.gen(function* () {
     const hold = yield* holdFor();
     const fixture = newFixture({ hold, timings: { ...slow, interruptGraceMs: 400 } });
@@ -305,7 +384,7 @@ it.live("a fleet drain keeps the full grace, and so does an interactive app rest
         const preparation = yield* Preparation.ServiceUpdatePreparation;
         for (const input of [
           { stopWork: true, hold: true, reason: "install" as const },
-          { stopWork: true, hold: true, reason: "app-restart" as const, interactive: true },
+          { stopWork: true, hold: true, reason: "app-restart" as const },
         ]) {
           yield* sql`DELETE FROM orchestration_v2_projection_runs`;
           yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, status, provider_thread_id) VALUES ('r1', 't1', 'running', 'pt1')`;
@@ -315,6 +394,35 @@ it.live("a fleet drain keeps the full grace, and so does an interactive app rest
           assert.isTrue(result.idle);
           yield* preparation.prepare({ stopWork: false, releaseHold: true });
         }
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("a confirmed app restart ends a turn that ignores Stop within its short grace", () =>
+  Effect.gen(function* () {
+    const hold = yield* holdFor();
+    const fixture = newFixture({ hold, timings: { ...slow, interruptGraceMs: 400 } });
+    yield* run(
+      fixture,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* insertTurns(1);
+        const preparation = yield* Preparation.ServiceUpdatePreparation;
+        const started = yield* Clock.currentTimeMillis;
+        const result = yield* preparation.prepare({
+          stopWork: true,
+          hold: true,
+          reason: "app-restart",
+          interactive: true,
+        });
+        assert.isBelow(yield* elapsedSince(started), 400);
+        assert.isTrue(result.idle);
+        assert.equal(result.holdReason, "app-restart");
+        assert.equal(result.interruptedRuns, 1);
+        const left = yield* sql<{ status: string }>`
+          SELECT status FROM orchestration_v2_projection_runs WHERE run_id = 'r1'`;
+        assert.equal(left[0]?.status, "interrupted");
       }),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -537,3 +645,220 @@ it.live("reports processes still left, so the press does not look idle", () =>
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+describe("AC-07: a confirmed app restart with 5 running turns and 3 terminals", () => {
+  it.effect("stops within the interactive budget, against the default one before", () =>
+    Effect.gen(function* () {
+      const hold = yield* holdFor();
+      // Real budgets on the test clock; providers that never answer the interrupt.
+      const fixture = newFixture({
+        hold,
+        terminals: { open: 3 },
+        timings: Preparation.DEFAULT_TIMINGS,
+        interactiveTimings: Preparation.INTERACTIVE_TIMINGS,
+      });
+      yield* run(
+        fixture,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const preparation = yield* Preparation.ServiceUpdatePreparation;
+          yield* insertTurns(5);
+          const elapsed: Record<string, number> = {};
+          for (const interactive of [false, true]) {
+            yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'running'`;
+            fixture.terminals!.open = 3;
+            fixture.dispatched.length = 0;
+            const started = yield* Clock.currentTimeMillis;
+            const result = yield* onPollClock(
+              Preparation.DEFAULT_TIMINGS.pollMs,
+              preparation.prepare({
+                stopWork: true,
+                hold: true,
+                reason: "app-restart",
+                ...(interactive ? { interactive: true } : {}),
+              }),
+            );
+            elapsed[interactive ? "confirmed" : "default"] = yield* elapsedSince(started);
+            assert.isTrue(result.idle);
+            assert.equal(result.stoppedThreads, 5);
+            assert.equal(result.interruptedRuns, 5);
+            assert.equal(result.openTerminals, 3);
+            assert.equal(fixture.terminals!.open, 0);
+            // Each run got one interrupt naming the update, so the restart continues it
+            // (RestartContinuation continues an interrupted run only for that cause).
+            const interrupts = fixture.dispatched.filter(
+              (command) => command.type === "run.interrupt",
+            );
+            assert.deepEqual(interrupts.map((command) => command.runId).sort(), [
+              "r1",
+              "r2",
+              "r3",
+              "r4",
+              "r5",
+            ]);
+            for (const command of interrupts) {
+              assert.equal(command.cause, "service_update");
+              assert.equal(command.reason, Preparation.STOP_REASON);
+            }
+            const statuses = yield* sql<{ status: string }>`
+              SELECT DISTINCT status FROM orchestration_v2_projection_runs`;
+            assert.deepEqual(
+              statuses.map((row) => row.status),
+              ["interrupted"],
+            );
+            yield* preparation.prepare({ stopWork: false, releaseHold: true });
+          }
+          // Today's path waits out the 21 s grace; a confirmed restart ends hung turns
+          // after 8 s and stays inside its 15 s deadline.
+          assert.isAtLeast(elapsed.default!, Preparation.DEFAULT_TIMINGS.interruptGraceMs);
+          assert.isAtMost(elapsed.confirmed!, Preparation.INTERACTIVE_TIMINGS.deadlineMs);
+          assert.isAtLeast(elapsed.confirmed!, Preparation.INTERACTIVE_TIMINGS.interruptGraceMs);
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("sends the interrupts to every thread at once", () =>
+    Effect.gen(function* () {
+      const hold = yield* holdFor();
+      const allStarted = yield* Deferred.make<void>();
+      let started = 0;
+      let inFlight = 0;
+      let mostInFlight = 0;
+      let barrierOpened = true;
+      const fixture = newFixture({
+        hold,
+        terminals: { open: 3 },
+        stopEndsRun: true,
+        beforeDispatch: (command) =>
+          command.type !== "run.interrupt"
+            ? Effect.void
+            : Effect.gen(function* () {
+                started += 1;
+                inFlight += 1;
+                mostInFlight = Math.max(mostInFlight, inFlight);
+                if (started === 5) yield* Deferred.succeed(allStarted, undefined);
+                // One after another, the first would wait here for good: give up instead.
+                const opened = yield* Deferred.await(allStarted).pipe(
+                  Effect.timeoutOption(Duration.millis(1_000)),
+                );
+                if (Option.isNone(opened)) barrierOpened = false;
+                inFlight -= 1;
+              }),
+      });
+      yield* run(
+        fixture,
+        Effect.gen(function* () {
+          yield* insertTurns(5);
+          const preparation = yield* Preparation.ServiceUpdatePreparation;
+          const result = yield* preparation.prepare({
+            stopWork: true,
+            hold: true,
+            reason: "app-restart",
+            interactive: true,
+          });
+          assert.isTrue(result.idle);
+          assert.isTrue(barrierOpened);
+          assert.equal(mostInFlight, 5);
+          assert.equal(result.interruptedRuns, 5);
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("one failing and one hung interrupt hold back neither the others nor the deadline", () =>
+    Effect.gen(function* () {
+      const hold = yield* holdFor();
+      const unblock = yield* Deferred.make<void>();
+      const fixture = newFixture({
+        hold,
+        terminals: { open: 3 },
+        stopEndsRun: true,
+        interactiveTimings: { ...interactive, interruptGraceMs: 200, deadlineMs: 1_000 },
+        beforeDispatch: (command) =>
+          command.type !== "run.interrupt"
+            ? Effect.void
+            : command.runId === "r2"
+              ? Effect.die(new Error("Run r2 is not interruptible."))
+              : command.runId === "r4"
+                ? Deferred.await(unblock)
+                : Effect.void,
+      });
+      yield* run(
+        fixture,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* insertTurns(5);
+          const preparation = yield* Preparation.ServiceUpdatePreparation;
+          const started = yield* Clock.currentTimeMillis;
+          const result = yield* preparation.prepare({
+            stopWork: true,
+            hold: true,
+            reason: "app-restart",
+            interactive: true,
+          });
+          assert.isBelow(yield* elapsedSince(started), 1_000);
+          assert.isTrue(result.idle);
+          assert.equal(result.openTerminals, 3);
+          // The others were interrupted; the refused one got a Stop for the update.
+          const interrupted = fixture.dispatched
+            .filter((command) => command.type === "run.interrupt")
+            .map((command) => command.runId)
+            .sort();
+          assert.deepEqual(interrupted, ["r1", "r3", "r5"]);
+          assert.deepEqual(
+            fixture.dispatched
+              .filter((command) => command.type === "thread.stop")
+              .map((command) => [command.threadId, command.cause]),
+            [["t2", "service_update"]],
+          );
+          // The forced end beat r4's interrupt, so the drain hands every run it tried to stop
+          // to the cleanup, which records the update as the cause where none was written.
+          assert.deepEqual(fixture.markedRuns.toSorted(), ["r1", "r2", "r3", "r4", "r5"]);
+          // The hung one is ended by the forced end, still `interrupted`.
+          const statuses = yield* sql<{ status: string }>`
+            SELECT DISTINCT status FROM orchestration_v2_projection_runs`;
+          assert.deepEqual(
+            statuses.map((row) => row.status),
+            ["interrupted"],
+          );
+          yield* Deferred.succeed(unblock, undefined);
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("stops nothing at the look before the person confirms", () =>
+    Effect.gen(function* () {
+      const hold = yield* holdFor();
+      const fixture = newFixture({ hold, terminals: { open: 3 } });
+      yield* run(
+        fixture,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* insertTurns(5);
+          const preparation = yield* Preparation.ServiceUpdatePreparation;
+          // What the restart dialog's look sends; `interactive` alone stops nothing.
+          for (const input of [
+            { stopWork: false },
+            { stopWork: false, reason: "app-restart" as const, interactive: true },
+          ]) {
+            const looked = yield* preparation.prepare(input);
+            assert.isFalse(looked.idle);
+            assert.isFalse(looked.held);
+            assert.equal(looked.openTerminals, 3);
+          }
+          assert.deepEqual(fixture.dispatched, []);
+          assert.equal(fixture.terminals!.open, 3);
+          assert.isFalse(yield* hold.isHeld);
+          const statuses = yield* sql<{ status: string }>`
+            SELECT DISTINCT status FROM orchestration_v2_projection_runs`;
+          assert.deepEqual(
+            statuses.map((row) => row.status),
+            ["running"],
+          );
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});

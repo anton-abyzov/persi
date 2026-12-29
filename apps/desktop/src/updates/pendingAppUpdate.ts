@@ -22,7 +22,7 @@ const { logInfo, logWarning } = DesktopObservability.makeComponentLogger("deskto
 /** The pending folder's own file, beside the download it describes. */
 const PENDING_UPDATE_INFO_FILE = "update-info.json";
 /** MacUpdater's copy of each download, the base of its differential downloads. */
-const MAC_DIFFERENTIAL_BASE_FILE = "update.zip";
+export const MAC_DIFFERENTIAL_BASE_FILE = "update.zip";
 
 // update-info.json holds {fileName, sha512, isAdminRightsRequired} and no
 // version: it is read from the download's name, which the build gives as
@@ -151,7 +151,9 @@ export const readPendingAppDownload = (
 
 /**
  * Removes the download in `cacheDir` once the app runs its release or a newer
- * one: pending/ (150 MB on macOS) and MacUpdater's update.zip copy beside it.
+ * one: pending/ (150 MB on macOS) and, unless `keepDifferentialBase`,
+ * MacUpdater's update.zip beside it. With differential downloads on, update.zip
+ * is the base of the next download and stays (macDifferentialBase.ts).
  * A newer release's download stays, and so does one whose release cannot be
  * told. The removed download's version, else null; a removal that fails is
  * logged, never raised.
@@ -161,6 +163,7 @@ export const removeInstalledAppDownload = (
   join: (...parts: ReadonlyArray<string>) => string,
   cacheDir: string | null,
   runningVersion: string,
+  keepDifferentialBase = false,
 ): Effect.Effect<string | null> =>
   Effect.gen(function* () {
     if (cacheDir === null || parseSemver(runningVersion) === null) return null;
@@ -169,7 +172,9 @@ export const removeInstalledAppDownload = (
     if (download === null || compareSemverVersions(download.version, runningVersion) > 0) {
       return null;
     }
-    yield* fileSystem.remove(join(cacheDir, MAC_DIFFERENTIAL_BASE_FILE), { force: true });
+    if (!keepDifferentialBase) {
+      yield* fileSystem.remove(join(cacheDir, MAC_DIFFERENTIAL_BASE_FILE), { force: true });
+    }
     yield* fileSystem.remove(pendingDir, { recursive: true, force: true });
     yield* logInfo("removed the installed release's download", { version: download.version });
     return download.version;
@@ -184,21 +189,25 @@ export const removeInstalledAppDownload = (
 
 /**
  * Removes the download in `cacheDir` when its release is one of `versions`: a pre-release this
- * machine no longer takes ("Include pre-releases" turned off). The removed download's version,
- * else null; a removal that fails is logged, never raised.
+ * machine no longer takes ("Include pre-releases" turned off). update.zip goes too unless
+ * `keepDifferentialBase`: as a base it is never installed, only read for the next download.
+ * The removed download's version, else null; a removal that fails is logged, never raised.
  */
 export const removeAppDownloadOf = (
   fileSystem: FileSystem.FileSystem,
   join: (...parts: ReadonlyArray<string>) => string,
   cacheDir: string | null,
   versions: ReadonlyArray<string>,
+  keepDifferentialBase = false,
 ): Effect.Effect<string | null> =>
   Effect.gen(function* () {
     if (cacheDir === null || versions.length === 0) return null;
     const pendingDir = join(cacheDir, "pending");
     const download = yield* readPendingUpdateInfo(fileSystem, join, pendingDir);
     if (download === null || !versions.includes(download.version)) return null;
-    yield* fileSystem.remove(join(cacheDir, MAC_DIFFERENTIAL_BASE_FILE), { force: true });
+    if (!keepDifferentialBase) {
+      yield* fileSystem.remove(join(cacheDir, MAC_DIFFERENTIAL_BASE_FILE), { force: true });
+    }
     yield* fileSystem.remove(pendingDir, { recursive: true, force: true });
     yield* logInfo("removed a pre-release download", { version: download.version });
     return download.version;

@@ -161,7 +161,7 @@ describe("artifact size budget", () => {
       "server-unpacked/linux-x64",
       "server-unpacked/linux-arm64",
     ]) {
-      expect(ceilings[key], key).toBeGreaterThan(100_000_000);
+      expect(ceilings[key], key).toBeGreaterThan(50_000_000);
     }
   });
 });

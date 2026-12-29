@@ -197,6 +197,12 @@
     "verdict": "remove",
     "reason": "Its only source, ci.yml, is manual now, so it can never post. Delete it with its script, or feed it from checks.yml."
   },
+  "update-timing.yml": {
+    "purpose": "Times a real update for the Windows installer, the x64 AppImage and the arm64 .deb; a manual run can also time a .deb install with xz and zstd",
+    "runs": "after each Release Windows and Linux run, manual",
+    "verdict": "keep",
+    "reason": "The only update timing for these packages (increment 2102); nothing waits for it and it reads the release run's artifacts instead of building."
+  },
   "usage-rules-age.yml": {
     "purpose": "Opens an issue when a usage-window note is over 90 days old",
     "runs": "weekly, manual",
