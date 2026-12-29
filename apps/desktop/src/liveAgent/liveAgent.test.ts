@@ -13108,7 +13108,7 @@ describe("opening by name and the progress rule (t80)", () => {
 
   it("opens the protected app a slip of speech names, through the planner", async () => {
     const r = guardedRig({ turns: [stream('open "Persi"\ndone\n')] });
-    r.typed("it is there, get me the Persy one with Spotlight search");
+    r.typed("it is there, get me Persy with Spotlight search");
     r.advance(400);
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
     expect(r.acts()).toEqual([{ verb: "open", name: "com.specweave.studio" }]);

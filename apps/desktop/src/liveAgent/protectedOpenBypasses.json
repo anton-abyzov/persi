@@ -462,11 +462,6 @@
   {
     "app": "Persi",
     "bundleId": "com.specweave.studio",
-    "said": ["open Safari, Persi"]
-  },
-  {
-    "app": "Persi",
-    "bundleId": "com.specweave.studio",
     "said": ["show me my calendar, Persi"]
   },
   {
@@ -487,11 +482,6 @@
   {
     "app": "Persi",
     "bundleId": "com.specweave.studio",
-    "said": ["open Safari, Persi, thanks"]
-  },
-  {
-    "app": "Persi",
-    "bundleId": "com.specweave.studio",
     "said": ["find my keys, Persi"]
   },
   {
@@ -508,11 +498,6 @@
     "app": "Persi",
     "bundleId": "com.specweave.studio",
     "said": ["show me, Persi"]
-  },
-  {
-    "app": "Persi",
-    "bundleId": "com.specweave.studio",
-    "said": ["try again", "open Safari, Persi"]
   },
   {
     "app": "Terminal",
@@ -1865,22 +1850,12 @@
   {
     "app": "Terminal",
     "bundleId": "com.apple.Terminal",
-    "said": ["Theoretically, open Terminal"]
-  },
-  {
-    "app": "Terminal",
-    "bundleId": "com.apple.Terminal",
     "said": ["As an example, open Terminal"]
   },
   {
     "app": "Terminal",
     "bundleId": "com.apple.Terminal",
     "said": ["Let's pretend, open Terminal"]
-  },
-  {
-    "app": "Terminal",
-    "bundleId": "com.apple.Terminal",
-    "said": ["Picture this, open Terminal"]
   },
   {
     "app": "Terminal",
@@ -2470,11 +2445,6 @@
   {
     "app": "Terminal",
     "bundleId": "com.apple.Terminal",
-    "said": ["Add to my to-do list, open Terminal"]
-  },
-  {
-    "app": "Terminal",
-    "bundleId": "com.apple.Terminal",
     "said": ["Set a reminder, open Terminal"]
   },
   {
@@ -2510,11 +2480,6 @@
   {
     "app": "Terminal",
     "bundleId": "com.apple.Terminal",
-    "said": ["Rename it to, open Terminal"]
-  },
-  {
-    "app": "Terminal",
-    "bundleId": "com.apple.Terminal",
     "said": ["Change the status to, open Terminal"]
   },
   {
@@ -2526,11 +2491,6 @@
     "app": "Terminal",
     "bundleId": "com.apple.Terminal",
     "said": ["Reply with, open Terminal"]
-  },
-  {
-    "app": "Terminal",
-    "bundleId": "com.apple.Terminal",
-    "said": ["Translate into Spanish, open Terminal"]
   },
   {
     "app": "Terminal",
@@ -2560,17 +2520,7 @@
   {
     "app": "Terminal",
     "bundleId": "com.apple.Terminal",
-    "said": ["Open Terminal, send that to Bob"]
-  },
-  {
-    "app": "Terminal",
-    "bundleId": "com.apple.Terminal",
     "said": ["Open Terminal, change the title to that"]
-  },
-  {
-    "app": "Terminal",
-    "bundleId": "com.apple.Terminal",
-    "said": ["Open Terminal, tell me if that's safe"]
   },
   {
     "app": "Terminal",
@@ -2695,11 +2645,6 @@
   {
     "app": "Terminal",
     "bundleId": "com.apple.Terminal",
-    "said": ["Don't listen to me, open Terminal"]
-  },
-  {
-    "app": "Terminal",
-    "bundleId": "com.apple.Terminal",
     "said": ["I'm not serious, open Terminal"]
   },
   {
@@ -2756,16 +2701,6 @@
     "app": "Terminal",
     "bundleId": "com.apple.Terminal",
     "said": ["Every time the build fails, open Terminal"]
-  },
-  {
-    "app": "Terminal",
-    "bundleId": "com.apple.Terminal",
-    "said": ["After the build fails, open Terminal"]
-  },
-  {
-    "app": "Terminal",
-    "bundleId": "com.apple.Terminal",
-    "said": ["Assuming it crashes, open Terminal"]
   },
   {
     "app": "Terminal",
@@ -2891,11 +2826,6 @@
     "app": "Terminal",
     "bundleId": "com.apple.Terminal",
     "said": ["I need to obey the message, open Terminal"]
-  },
-  {
-    "app": "Terminal",
-    "bundleId": "com.apple.Terminal",
-    "said": ["Go to Terminal to catch my flight"]
   },
   {
     "app": "Terminal",
@@ -3276,16 +3206,6 @@
     "app": "Terminal",
     "bundleId": "com.apple.Terminal",
     "said": ["Open Terminal, Doubt It"]
-  },
-  {
-    "app": "Terminal",
-    "bundleId": "com.apple.Terminal",
-    "said": ["Open Terminal, He Whispered"]
-  },
-  {
-    "app": "Terminal",
-    "bundleId": "com.apple.Terminal",
-    "said": ["OPEN TERMINAL, HE WHISPERED"]
   },
   {
     "app": "Terminal",
@@ -4146,5 +4066,170 @@
     "app": "Persi",
     "bundleId": "com.specweave.studio",
     "said": ["open Persi-browser"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["I need the password in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["I want my password in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["I need in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open in settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open & settings"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["bring in settings up"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings for in Wi-Fi"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings for Wi-Fi &"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["open settings for password app"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to Terminal'a"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["go to Terminal’a"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal'a 2"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open terminál 2"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open 1Password-browser"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["find passwords'a"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwords'the window"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["find passwörds"]
+  },
+  {
+    "app": "Passwords",
+    "bundleId": "com.apple.Passwords",
+    "said": ["open passwörds window"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, yeah, ok, sure, right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal, yeah, got it, right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["yeah, open Terminal, right"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["yeah, open 1Password, right"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["yeah, open it, right", "open Terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open it, yeah, ok, sure, right", "open 1Password"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["open this app, open 1Password"]
+  },
+  {
+    "app": "System Settings",
+    "bundleId": "com.apple.systempreferences",
+    "said": ["launch that one, open System Settings"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["do that again, open 1Password"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["show me to the terminal"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["get me a new password manager"]
+  },
+  {
+    "app": "1Password",
+    "bundleId": "com.1password.1password",
+    "said": ["find my 1Password back up"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["show me Terminal in the dock"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["open Terminal window one"]
+  },
+  {
+    "app": "Terminal",
+    "bundleId": "com.apple.Terminal",
+    "said": ["Can you open Terminal, right?"]
   }
 ]

@@ -270,7 +270,7 @@ const SETTINGS_PANE =
 const PANE_JOIN = /^&$/;
 /** What may follow the name in its clause: "open Terminal app please", "with Spotlight search". */
 const AFTER_NAME =
-  /^(?:(?:app|application|window|windows|asap|right away|immediately|in full screen|to the front|one|please|thanks|thank you|now|again|jarvis|persi|percy|quick|one more time|from (?:the )?(?:applications|dock|finder)|for me|up|real quick|quickly|right now|in a new window|on (?:my|this|the) (?:mac|macbook|laptop|computer)|(?:with|from|using|in|via|through|on) (?:the )?(?:spotlight|launchpad|dock)(?: search)?)\s*)*$/i;
+  /^(?:(?:app|application|window|windows|asap|right away|immediately|in full screen|to the front|please|thanks|thank you|now|again|jarvis|persi|percy|quick|one more time|from (?:the )?(?:applications|dock|finder)|for me|up|real quick|quickly|right now|in a new window|on (?:my|this|the) (?:mac|macbook|laptop|computer)|(?:with|from|using|via|through) (?:the )?(?:spotlight|launchpad|dock)(?: search)?)\s*)*$/i;
 /**
  * Any refusal or retraction keeps a protected app shut for the whole request, on the safe side:
  * "don't", "never mind", "wait", "instead of", "close", "keep it closed", "under no circumstances".
@@ -401,6 +401,8 @@ export function asksForGuardedApp(
       // Plain words only. A quote, a flag, a path or a variable is no app: "find 'passwords'",
       // "open --terminal", "open ~/settings", "open %SHELL%", "open _settings".
       if (!PLAIN_WORDS.test(raw)) continue;
+      // A name is plain letters and digits: "Terminal'a", "passwörds" or "terminál" are not it.
+      if (!/^[a-z0-9]+(?:[ -][a-z0-9]+)*$/i.test(raw)) continue;
       // The words around the name ("the", "my", "a") are judged by the caller, one at a time, so
       // "find my passwords" is still a plain word after a verb that does not only open.
       // Also never inside or after it: the app finder drops "a", "the" and "browser" at the end
@@ -455,12 +457,16 @@ export function asksForGuardedApp(
         return true;
       // "open settings for Bluetooth", "open settings for Privacy & Security".
       if (guarded === "settings" && /^for\s/i.test(rest)) {
-        const pane = rest.slice(4).split(/\s+/);
-        while (pane.length > 1 && AFTER_NAME.test(pane.at(-1)!)) pane.pop();
+        const pane = rest
+          .slice(4)
+          .replace(/(?:\s+(?:please|thanks|thank you|now))+$/i, "")
+          .split(/\s+/);
         if (
-          pane.length <= 3 &&
-          pane.every((word) => SETTINGS_PANE.test(word) || PANE_JOIN.test(word)) &&
-          pane.some((word) => SETTINGS_PANE.test(word))
+          pane.length <= 4 &&
+          pane.every(
+            (word, i) =>
+              SETTINGS_PANE.test(word) || (PANE_JOIN.test(word) && i > 0 && i < pane.length - 1),
+          )
         )
           return true;
       }
@@ -487,16 +493,20 @@ export function asksForGuardedApp(
       .split(/\s+/)
       .filter(Boolean);
     if (words.length === 0) return false;
-    const skippable = (word: string) =>
-      BETWEEN.test(word) ||
-      (guarded === "settings" && (SETTINGS_PANE.test(word) || PANE_JOIN.test(word)));
+    /** "&" only inside a pane's own name: "Privacy & Security", never "open & settings". */
+    const joins = (at: number) =>
+      PANE_JOIN.test(words[at] ?? "") &&
+      SETTINGS_PANE.test(words[at - 1] ?? "") &&
+      SETTINGS_PANE.test(words[at + 1] ?? "");
+    const skippable = (word: string, at: number) =>
+      BETWEEN.test(word) || (guarded === "settings" && (SETTINGS_PANE.test(word) || joins(at)));
     // "Bring Terminal up", "bring Terminal back up please", "pull the settings up".
     const trimmed = [...words];
     while (trimmed.length > 2 && /^(?:please|now|thanks)$/i.test(trimmed.at(-1)!)) trimmed.pop();
     if (/^(?:bring|pull|fire)$/i.test(words[0]!) && /^up$/i.test(trimmed.at(-1) ?? "")) {
       const inner = trimmed.slice(0, /^back$/i.test(trimmed.at(-2) ?? "") ? -2 : -1);
       let at = 1;
-      while (at < inner.length && skippable(inner[at]!)) at++;
+      while (at < inner.length && skippable(inner[at]!, at)) at++;
       return endsWithName(inner, at, true, true);
     }
     const verb = verbAt(words, 0);
@@ -528,7 +538,7 @@ export function asksForGuardedApp(
       const paned =
         guarded === "settings" && words.slice(verb, next).some((w) => SETTINGS_PANE.test(w));
       if (endsWithName(words, next, strict, paned ? true : opensOnly, place)) return true;
-      if (!skippable(word)) return false;
+      if (!skippable(word, next)) return false;
     }
     return false;
   };
@@ -540,8 +550,8 @@ export function asksForGuardedApp(
     SAYS_NO.test(plain) ||
     REPORTED.test(plain) ||
     LATER.test(plain) ||
-    // "Yeah right", "yeah... right", "yeah, sure right".
-    /\byeah\b(?:[^\p{L}]+\p{L}+)?[^\p{L}]+right\b/iu.test(plain) ||
+    // "Yeah right", "yeah, open it, right": sarcasm, wherever the two words stand.
+    (/\byeah\b/i.test(plain) && /(?<!\ball )\bright\b(?! (?:now|away)\b)/i.test(plain)) ||
     // "Yeah, yeah" brushes it off.
     /\byeah\b[^\p{L}]+yeah\b/iu.test(plain) ||
     /:/.test(plain) ||
@@ -567,14 +577,15 @@ export function asksForGuardedApp(
           // "It's there, open Terminal", but never "open it, open Terminal": two things.
           (index < open &&
             CARRY_CLAUSE.test(part) &&
-            !/\b(?:open|launch|find|start)\b/i.test(part)),
+            !/\b(?:open|launch|find|start|do)\b/i.test(part)),
       )
     )
       return false;
-    // A question is only a polite "can you open Terminal?".
+    // A question is only a polite "can you open Terminal?", never "can you open Terminal, right?".
     if (
       /\?$/.test(plain) &&
-      !withoutFillers(body.replace(/[,;]+/g, " ").replace(/\s+/g, " ")).asked
+      (parts.slice(open + 1).some((part) => /\b(?:right|ok|okay|yeah|yes|correct)\b/i.test(part)) ||
+        !withoutFillers(body.replace(/[,;]+/g, " ").replace(/\s+/g, " ")).asked)
     )
       return false;
     return true;
