@@ -744,38 +744,7 @@ async function mountCoordinator(
   });
   const markSnapShotOffered = vi.fn(async (_id: string) => undefined);
   let renderer: ReactTestRenderer | undefined;
-  const page = Object.assign(new EventTarget(), {
-    visibilityState: "visible",
-    focused: true,
-    hasFocus(): boolean {
-      return this.focused;
-    },
-    /** Whether something else is drawn over the toasts. */
-    covered: false,
-    // Only a card that the toast list has mounted is found.
-    getElementById: (id: string) =>
-      renderer?.root.findAll((node) => node.type === "button" && node.props.id === id)[0]
-        ? cardPart(id)
-        : null,
-    elementFromPoint(): unknown {
-      return this.covered ? {} : part;
-    },
-  });
-  // Stands for every part of a card: its button, title and description.
-  let part: unknown = null;
-  const cardPart = (id: string) => {
-    const element = {
-      checkVisibility: () =>
-        renderer?.root.findAll((node) => node.type === "button" && node.props.id === id)[0]?.props[
-          "data-limited"
-        ] !== true,
-      getBoundingClientRect: () => ({ left: 0, top: 0, width: 40, height: 20 }),
-      contains: (other: unknown) => other === element,
-      closest: () => ({ querySelector: () => element }),
-    };
-    part = element;
-    return element;
-  };
+  const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
   const win = Object.assign(new EventTarget(), {
     localStorage: storage,
     setTimeout,
@@ -816,7 +785,6 @@ async function mountCoordinator(
   });
   return {
     bridge: win.desktopBridge,
-    page,
     markSnapShotOffered,
     readSnapShot,
     acknowledgeSnapShot,
@@ -831,39 +799,9 @@ async function mountCoordinator(
         await settle();
       }),
     render: () => act(() => renderer?.update(tree())),
-    marked: (...ids: string[]) =>
-      vi.waitFor(
-        async () => {
-          await act(settle);
-          expect(markSnapShotOffered.mock.calls).toEqual(ids.map((id) => [id]));
-        },
-        { timeout: 1_500 },
-      ),
-    /** Longer than the coordinator needs to see a card and mark it. */
-    lookLonger: () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 1_200))),
     unmount: () => act(() => renderer?.unmount()),
   };
 }
-
-/**
- * Base UI's toast list with its limit of three, and a bare button for each card's Attach. The
- * app's own card is tested in SnapShotCoordinator.card.test.tsx.
- */
-function OfferCards() {
-  const { toasts } = Toast.useToastManager();
-  return createElement(
-    Fragment,
-    null,
-    toasts.map((toast) =>
-      createElement(
-        Toast.Root,
-        { key: toast.id, toast },
-        createElement("button", { id: toast.actionProps?.id, "data-limited": toast.limited }),
-      ),
-    ),
-  );
-}
-const offerCards = () => createElement(Toast.Provider, { toastManager }, createElement(OfferCards));
 
 const press = (props: unknown) => (props as { onClick: () => void }).onClick();
 
@@ -949,93 +887,27 @@ describe("captures recovered from a closed window", () => {
     }
   });
 
-  it("marks a capture once, and only while its own offer is showing", async () => {
-    const app = await mountCoordinator(
-      [
-        { ...routedCapture, recovered: true },
-        { ...second, recovered: true },
-      ],
-      offerCards(),
-    );
-    try {
-      await app.marked(routedCapture.id);
-      await app.run(() => window.dispatchEvent(new Event("focus")));
-      await app.lookLonger();
-      expect(app.markSnapShotOffered).toHaveBeenCalledTimes(1);
-      await app.run(() => app.offers()[0]?.onClose?.());
-      await app.marked(routedCapture.id, second.id);
-    } finally {
-      await app.unmount();
-    }
-  });
-
-  it("does not mark an offer whose card is not mounted", async () => {
-    const app = await mountCoordinator([{ ...routedCapture, recovered: true }]);
-    try {
-      expect(app.offers()).toHaveLength(1);
-      await app.lookLonger();
-      expect(app.markSnapShotOffered).not.toHaveBeenCalled();
-    } finally {
-      await app.unmount();
-    }
-  });
-
-  it.each(["is covered", "is past the toast limit", "is in the background"])(
-    "marks an offer whose card %s once it can be seen",
-    async (hidden) => {
-      const waiting: Parameters<typeof mountCoordinator>[0] = [];
-      const app = await mountCoordinator(waiting, offerCards());
-      const newer: string[] = [];
-      try {
-        if (hidden === "is covered") app.page.covered = true;
-        if (hidden === "is in the background") app.page.focused = false;
-        waiting.push({ ...routedCapture, recovered: true });
-        await app.run(() => {
-          window.dispatchEvent(new Event("focus"));
-          // Added right after the offer: three newer cards are all the pile shows.
-          if (hidden !== "is past the toast limit") return;
-          setTimeout(() => {
-            for (const title of ["One", "Two", "Three"])
-              newer.push(toastManager.add({ title, timeout: 0 }));
-          }, 0);
-        });
-        expect(app.offers()).toHaveLength(1);
-        await app.lookLonger();
-        expect(app.markSnapShotOffered).not.toHaveBeenCalled();
-
-        await app.run(() => {
-          app.page.covered = false;
-          app.page.focused = true;
-          if (newer[0]) toastManager.close(newer[0]);
-          if (hidden === "is in the background") window.dispatchEvent(new Event("focus"));
-        });
-        await app.marked(routedCapture.id);
-        await app.lookLonger();
-        expect(app.markSnapShotOffered).toHaveBeenCalledTimes(1);
-        expect(app.offers()).toHaveLength(1);
-      } finally {
-        for (const id of newer) toastManager.close(id);
-        await app.unmount();
-      }
-    },
-  );
-
-  it("still offers when marking fails or the desktop app cannot mark", async () => {
-    const waiting: Parameters<typeof mountCoordinator>[0] = [];
-    const app = await mountCoordinator(waiting, offerCards());
+  it("still offers the next one when marking fails or the desktop app cannot mark", async () => {
+    const third = { ...routedCapture, id: "32345678-1234-1234-1234-123456789abc" };
+    const app = await mountCoordinator([
+      { ...routedCapture, recovered: true },
+      { ...second, recovered: true },
+      { ...third, recovered: true },
+    ]);
+    // What the card's close button does.
+    const dismiss = (offer: ReturnType<typeof app.offers>[number] | undefined) => {
+      offer?.data?.onClose?.();
+      offer?.onClose?.();
+    };
     try {
       app.markSnapShotOffered.mockRejectedValueOnce(new Error("The disk is full."));
-      waiting.push({ ...routedCapture, recovered: true }, { ...second, recovered: true });
-      await app.run(() => window.dispatchEvent(new Event("focus")));
-      await app.marked(routedCapture.id);
-      // Tried again the next time the person comes back to the window.
-      await app.run(() => window.dispatchEvent(new Event("focus")));
-      await app.marked(routedCapture.id, routedCapture.id);
+      await app.run(() => dismiss(app.offers()[0]));
+      expect(app.markSnapShotOffered.mock.calls).toEqual([[routedCapture.id]]);
+      expect(app.offers()[1]?.id).toContain(second.id);
 
       app.bridge.markSnapShotOffered = undefined;
-      await app.run(() => press(app.offers()[0]?.actionProps));
-      expect(attached()).toEqual([routedCapture.id]);
-      expect(app.offers()[1]?.id).toContain(second.id);
+      await app.run(() => dismiss(app.offers()[1]));
+      expect(app.offers()[2]?.id).toContain(third.id);
       expect(app.errors()).toEqual([]);
     } finally {
       await app.unmount();

@@ -8,7 +8,7 @@ import { ToastProvider, toastManager } from "../ui/toast";
 import { SnapShotCoordinator } from "./SnapShotCoordinator";
 
 // The app's own toast card in a real document. jsdom has no layout, so the test supplies it:
-// where each element is drawn, what covers it, and that a card past the limit is transparent.
+// every element is drawn, in front and uncovered. So any check that the card can be seen passes.
 
 const location = { href: "/", pathname: "/" };
 vi.mock("@tanstack/react-router", () => ({
@@ -58,14 +58,11 @@ const capture: DesktopPendingSnapShot & { recovered: boolean } = {
   recovered: true,
 };
 
-/** Whether something else is drawn over this element. */
-let covered: (element: Element) => boolean = () => false;
 let root: Root | undefined;
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  covered = () => false;
   const all = () => [...document.querySelectorAll("*")];
   // Every element has a row of its own.
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
@@ -74,8 +71,7 @@ beforeEach(() => {
   Object.assign(document, {
     hasFocus: () => true,
     elementFromPoint: (_x: number, y: number) => {
-      const element = all()[Math.floor(y / 20)];
-      return !element || covered(element) ? document.body : element;
+      return all()[Math.floor(y / 20)] ?? document.body;
     },
   });
   Object.assign(Element.prototype, {
@@ -105,16 +101,22 @@ const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 /** Mounts the coordinator beside the app's toasts, with one capture waiting for an offer. */
 async function mount() {
   const markSnapShotOffered = vi.fn(async (_id: string) => undefined);
+  const add = vi.spyOn(toastManager, "add");
+  const waiting = [capture];
   Object.assign(window, {
     desktopBridge: {
       requestSnapShotPermissions: vi.fn(),
       getSnapShotState: vi.fn(),
       checkSnapShotShortcut: vi.fn(),
       setSnapShotShortcutSuppressed: vi.fn(),
-      listPendingSnapShots: async () => [capture],
+      listPendingSnapShots: async () => [...waiting],
       markSnapShotOffered,
-      readSnapShot: vi.fn(),
-      acknowledgeSnapShot: vi.fn(),
+      readSnapShot: vi.fn(async () => {
+        throw new Error("Could not read the snapshot.");
+      }),
+      acknowledgeSnapShot: vi.fn(async () => {
+        waiting.length = 0;
+      }),
       onSnapShotEvent: () => () => undefined,
     },
   });
@@ -126,48 +128,68 @@ async function mount() {
       </ToastProvider>,
     ),
   );
-  // Less than the two checks take.
-  await wait(100);
-  return { markSnapShotOffered };
+  // On screen for a while, in front and uncovered.
+  await wait(3_000);
+  return { markSnapShotOffered, waiting, offerId: add.mock.calls[0]?.[0].id };
 }
 
-const slot = (name: string) => document.querySelector(`[data-slot="toast-${name}"]`);
+const slot = (name: string) => document.querySelector<HTMLElement>(`[data-slot="toast-${name}"]`);
+const click = (element: HTMLElement | null | undefined) => act(async () => element?.click());
 
-it("marks an offer on the app's own toast card once", async () => {
+it("never marks an offer that is on screen but was not touched", async () => {
   const { markSnapShotOffered } = await mount();
   expect(slot("title")?.textContent).toBe("A snapshot was never attached");
   expect(slot("description")?.textContent).toContain("Release notes");
   expect(slot("action")?.textContent).toBe("Attach");
+  await wait(60 * 60 * 1_000);
+  expect(slot("title")).not.toBeNull();
   expect(markSnapShotOffered).not.toHaveBeenCalled();
+});
+
+it("marks an offer once when the person closes its card", async () => {
+  const { markSnapShotOffered } = await mount();
+  const close = slot("close");
+  await click(close);
+  // A second click while the card is still leaving.
+  await click(close);
   await wait(3_000);
+  expect(slot("title")).toBeNull();
   expect(markSnapShotOffered).toHaveBeenCalledExactlyOnceWith(capture.id);
 });
 
-it.each(["title", "description", "action"])(
-  "does not mark an offer while the %s of the app's toast card is covered",
-  async (part) => {
-    covered = (element) => element === slot(part);
-    const { markSnapShotOffered } = await mount();
-    await wait(3_000);
-    expect(slot(part)).not.toBeNull();
-    expect(markSnapShotOffered).not.toHaveBeenCalled();
-    covered = () => false;
-    await wait(3_000);
-    expect(markSnapShotOffered).toHaveBeenCalledExactlyOnceWith(capture.id);
-  },
-);
-
-it("does not mark an offer while newer cards push it past the toast limit", async () => {
-  const { markSnapShotOffered } = await mount();
-  const newer: string[] = [];
-  await act(async () => {
-    for (const title of ["One", "Two", "Three"])
-      newer.push(toastManager.add({ title, timeout: 0 }));
-  });
-  expect(document.querySelectorAll("[data-limited]")).toHaveLength(1);
+it.each([
+  "code closes the card",
+  "code closes every card",
+  "its capture is gone",
+  "the window goes away",
+  "the person presses Escape on it",
+  "the person chooses Attach",
+  "the person chooses Delete",
+])("does not mark an offer when %s", async (reason) => {
+  const { markSnapShotOffered, waiting, offerId } = await mount();
+  const card = slot("title")?.closest<HTMLElement>('[role="dialog"]');
+  expect(card).toBeTruthy();
+  expect(offerId).toContain(capture.id);
+  if (reason === "code closes the card") {
+    await act(async () => toastManager.close(offerId ?? ""));
+  } else if (reason === "code closes every card") {
+    await act(async () => (toastManager.close as () => void)());
+  } else if (reason === "its capture is gone") {
+    waiting.length = 0;
+    await act(async () => window.dispatchEvent(new Event("focus")));
+  } else if (reason === "the window goes away") {
+    await act(async () => root?.unmount());
+  } else if (reason === "the person presses Escape on it") {
+    await act(async () => {
+      card?.focus();
+      card?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+  } else if (reason === "the person chooses Attach") {
+    await click(slot("action"));
+  } else {
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent === "Delete"));
+  }
   await wait(3_000);
+  expect(slot("title")?.closest('[role="dialog"]') ?? null).not.toBe(card);
   expect(markSnapShotOffered).not.toHaveBeenCalled();
-  await act(async () => newer.forEach((id) => toastManager.close(id)));
-  await wait(3_000);
-  expect(markSnapShotOffered).toHaveBeenCalledExactlyOnceWith(capture.id);
 });
