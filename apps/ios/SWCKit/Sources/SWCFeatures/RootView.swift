@@ -31,11 +31,14 @@ public struct RootView: View {
   static func hidesEmptyColumn(machines: Int, isLoading: Bool) -> Bool { machines == 0 && !isLoading }
 
   private func exploreSample() {
-    withAnimation(.easeInOut(duration: 0.25)) { sample = AppBootstrap.makeSampleModel(beside: model) }
+    let opened = AppBootstrap.makeSampleModel(beside: model)
+    AppBootstrap.showSample(opened)
+    withAnimation(.easeInOut(duration: 0.25)) { sample = opened }
   }
 
   private func leaveSample() {
     guard let current = sample else { return }
+    AppBootstrap.leaveSample(for: model)
     withAnimation(.easeInOut(duration: 0.25)) {
       sample = nil
     } completion: {

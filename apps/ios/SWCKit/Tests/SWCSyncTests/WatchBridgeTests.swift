@@ -20,6 +20,13 @@ import SWCWire
     for _ in 0..<400 where !check() { try? await Task.sleep(for: .milliseconds(5)) }
   }
 
+  @Test func listsFromSampleDataAreMarkedForTheWatch() async {
+    let (_, bridge, _) = await make()
+    #expect(bridge.snapshot().sample == true)
+    #expect(bridge.snapshotForDelivery().sample == true)
+    #expect(!bridge.snapshot().needsYou.isEmpty, "The watch has a sample thread that needs the user")
+  }
+
   @Test func repeatedOpensAndBurstUseOneProjection() async throws {
     let (model, bridge, _) = await make()
     let target = try #require(bridge.snapshot().coordinators.first?.target)

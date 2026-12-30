@@ -25,12 +25,40 @@ final class WatchLink: NSObject {
   private var locked: LockedWatchPersi?
   private var bridge: WatchBridge?
   private var engine: (any AppEngine)?
+  private weak var model: AppModel?
   private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
   private let windDown = WatchDeadline()
   private var lockWatch: [any NSObjectProtocol] = []
 
   func start(model: AppModel) {
     guard WCSession.isSupported(), bridge == nil else { return }
+    attach(model)
+    observeLocking()
+    WCSession.default.delegate = self
+    WCSession.default.activate()
+  }
+
+  /// Sample data opened or closed on the iPhone: the watch follows the model
+  /// on screen. A live conversation with the old one ends first.
+  func use(model: AppModel) {
+    guard let old = bridge, self.model !== model else { return }
+    live?.end()
+    old.stopFollowing()
+    old.onPush = nil
+    locked?.onPush = nil
+    queuedContext?.cancel()
+    queuedContext = nil
+    deferredRefresh = false
+    // The other model's lists go out at once, never held back by the pace.
+    lastContext = nil
+    contextTime = nil
+    attach(model)
+    sendEverything()
+  }
+
+  /// The bridge, live voice and locked Persi for `model`.
+  private func attach(_ model: AppModel) {
+    self.model = model
     let bridge = WatchBridge(model: model)
     bridge.onPush = { [weak self] in self?.push($0) }
     bridge.transcriber = { audio, language, hints in await WatchTranscriber.transcribe(audio, language: language, hints: hints) }
@@ -57,6 +85,20 @@ final class WatchLink: NSObject {
       self.deferredRefresh = false
       self.sendEverything()
     }
+    let talk = VoiceTalk.shared
+    let locked = LockedWatchPersi(
+      isLocked: { talk.isLocked() },
+      enabled: { talk.settings.worksWhenLocked },
+      route: { await talk.lockedRouteWhenReady(model) },
+      released: { talk.lockedEnded(model, $0) }
+    )
+    locked.onPush = { [weak self] in self?.push($0) }
+    self.locked = locked
+    self.bridge = bridge
+    engine = model.engine
+  }
+
+  private func observeLocking() {
     // Locking: the watch's engine holds go before the full session's
     // logins become unreadable, and are not taken again until unlocked (1795 AC-04).
     lockWatch = [
@@ -78,19 +120,6 @@ final class WatchLink: NSObject {
         MainActor.assumeIsolated { EngineHolds.shared.protectedData(going: false) }
       },
     ]
-    let talk = VoiceTalk.shared
-    let locked = LockedWatchPersi(
-      isLocked: { talk.isLocked() },
-      enabled: { talk.settings.worksWhenLocked },
-      route: { await talk.lockedRouteWhenReady(model) },
-      released: { talk.lockedEnded(model, $0) }
-    )
-    locked.onPush = { [weak self] in self?.push($0) }
-    self.locked = locked
-    self.bridge = bridge
-    engine = model.engine
-    WCSession.default.delegate = self
-    WCSession.default.activate()
   }
 
   private func push(_ push: WatchPush) {

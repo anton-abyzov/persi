@@ -413,7 +413,8 @@ public final class WatchBridge {
       recent: recent.prefix(WatchLimits.listRows).map(Self.row),
       signedOut: model.connect.map { !$0.isSignedIn },
       voices: voice.map { Array($0.choices.prefix(WatchLimits.voices)) },
-      voiceId: voice?.chosen
+      voiceId: voice?.chosen,
+      sample: model.engine is FixtureEngine ? true : nil
     )
   }
 

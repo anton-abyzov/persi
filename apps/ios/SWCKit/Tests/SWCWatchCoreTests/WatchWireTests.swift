@@ -55,6 +55,20 @@ import Testing
     #expect(WatchCoding.decode(WatchCommand.self, from: Data("nope".utf8)) == nil)
   }
 
+  @Test func theSampleMarkTravelsAndAnOlderPhoneSendsNone() throws {
+    let marked = WatchSnapshot(machinesOnline: 1, machinesTotal: 1, sample: true)
+    let back = try JSONDecoder().decode(WatchSnapshot.self, from: JSONEncoder().encode(marked))
+    #expect(back.sample == true)
+    #expect(back == marked)
+    // What an iPhone app from before the mark sends: no such key.
+    var fields = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(WatchSnapshot(machinesTotal: 2))) as? [String: Any])
+    #expect(fields["sample"] == nil, "Real data carries no mark")
+    fields["sample"] = nil
+    let old = try JSONDecoder().decode(WatchSnapshot.self, from: JSONSerialization.data(withJSONObject: fields))
+    #expect(old.sample == nil)
+    #expect(old.machinesTotal == 2)
+  }
+
   @Test func emptyReasonSaysWhy() {
     #expect(WatchSnapshot().emptyReason == "Add a computer in Persi on your iPhone.")
     #expect(WatchSnapshot(signedOut: true).emptyReason == "Sign in to Persi on your iPhone.")

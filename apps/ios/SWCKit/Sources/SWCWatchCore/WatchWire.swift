@@ -76,8 +76,12 @@ public struct WatchSnapshot: Codable, Hashable, Sendable {
   /// older iPhone or before its computer listed them.
   public var voices: [WatchVoice]?
   public var voiceId: String?
+  /// The iPhone is showing sample data, and these lists come from it. Nil
+  /// from an older iPhone and for real data, so the watch says so only when true.
+  public var sample: Bool?
 
-  public init(machinesOnline: Int = 0, machinesTotal: Int = 0, isLoading: Bool = false, coordinators: [WatchCoordinator] = [], needsYou: [WatchThread] = [], recent: [WatchThread] = [], signedOut: Bool? = nil, voices: [WatchVoice]? = nil, voiceId: String? = nil) {
+  public init(machinesOnline: Int = 0, machinesTotal: Int = 0, isLoading: Bool = false, coordinators: [WatchCoordinator] = [], needsYou: [WatchThread] = [], recent: [WatchThread] = [], signedOut: Bool? = nil, voices: [WatchVoice]? = nil, voiceId: String? = nil, sample: Bool? = nil) {
+    self.sample = sample
     self.signedOut = signedOut
     self.voices = voices
     self.voiceId = voiceId
