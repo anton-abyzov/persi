@@ -535,7 +535,8 @@ describe("a draft that must reach the disk before its capture is deleted", () =>
       readSnapShot: async () => routedCapture,
       acknowledgeSnapShot,
     } as unknown as DesktopSnapShotBridge;
-    return { acknowledgeSnapShot, deliver: () => deliverSnapShot(bridge, routedCapture, target) };
+    const deliver = (again = false) => deliverSnapShot(bridge, routedCapture, target, false, again);
+    return { acknowledgeSnapShot, deliver };
   };
   /** Holds journal writes back until `finish` says how they end. */
   const holdWrites = () => {
@@ -591,15 +592,15 @@ describe("a draft that must reach the disk before its capture is deleted", () =>
     expect(acknowledgeSnapShot).not.toHaveBeenCalled();
   });
 
-  it("waits for a message that is still being sent, which holds the journal back", async () => {
+  it("reports no error while an earlier message is still being sent", async () => {
     const { acknowledgeSnapShot, deliver } = start();
     const sent = routing.drafts.hold(key);
-    const delivery = deliver();
-    await soon();
+    expect(await deliver()).toBe("waiting");
     expect(images()).toHaveLength(1);
     expect(acknowledgeSnapShot).not.toHaveBeenCalled();
     sent();
-    expect(await delivery).toBe("delivered");
+    expect(await deliver()).toBe("delivered");
+    expect(images()).toHaveLength(1);
     expect(acknowledgeSnapShot).toHaveBeenCalledTimes(1);
   });
 
@@ -627,6 +628,13 @@ describe("a draft that must reach the disk before its capture is deleted", () =>
       expect(acknowledgeSnapShot).toHaveBeenCalledTimes(result === "delivered" ? 1 : 0);
     },
   );
+
+  it("does not put an image back that was sent while its file was read again", async () => {
+    const { acknowledgeSnapShot, deliver } = start();
+    expect(await deliver(true)).toBe("kept");
+    expect(images()).toEqual([]);
+    expect(acknowledgeSnapShot).not.toHaveBeenCalled();
+  });
 
   it("journals an edit made while the write is pending together with the image", async () => {
     const { deliver } = start();
@@ -913,6 +921,7 @@ async function mountCoordinator(
   const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
   const win = Object.assign(new EventTarget(), {
     localStorage: storage,
+    sessionStorage: storage,
     setTimeout,
     clearTimeout,
     matchMedia: () => ({ matches: false }),
@@ -1133,7 +1142,12 @@ describe("captures recovered from a closed window", () => {
       routing.location = { href: "/env/worker", pathname: "/env/worker" };
     };
     const focus = () => window.dispatchEvent(new Event("focus"));
-    const minutes = (count: number) => vi.setSystemTime(Date.now() + count * 60_000);
+    const pass = async (app: Awaited<ReturnType<typeof mountCoordinator>>, minutes: number) => {
+      for (let minute = 0; minute < minutes; minute += 1) {
+        vi.setSystemTime(Date.now() + 60_000);
+        await app.run(focus);
+      }
+    };
 
     it("keeps the capture until 10 minutes after its image was sent, and attaches it once", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
@@ -1142,22 +1156,22 @@ describe("captures recovered from a closed window", () => {
       try {
         expect(imagesIn(worker)).toEqual([routedCapture.id]);
         for (let times = 0; times < 3; times += 1) await app.run(focus);
-        minutes(60);
-        await app.run(focus);
+        await pass(app, 12);
         expect(app.readSnapShot).toHaveBeenCalledTimes(1);
         expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
 
         // This send fails after 5 minutes and gives the image back. The next one goes through.
         await app.run(() => store().clearComposerContent(worker));
-        minutes(5);
+        await pass(app, 5);
         await app.run(() => void store().addImage(worker, image()));
-        minutes(6);
+        await pass(app, 6);
         await app.run(() => store().clearComposerContent(worker));
-        minutes(9);
+        await pass(app, 8);
+        // The computer sleeps for an hour. That counts as one minute.
+        vi.setSystemTime(Date.now() + 60 * 60_000);
         await app.run(focus);
         expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
-        minutes(1);
-        await app.run(focus);
+        await pass(app, 1);
         expect(app.acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(routedCapture.id);
 
         expect(app.readSnapShot).toHaveBeenCalledTimes(1);
@@ -1169,11 +1183,83 @@ describe("captures recovered from a closed window", () => {
       }
     });
 
+    it("looks again by itself every minute after the image was sent", async () => {
+      openWorker();
+      const app = await mountCoordinator([routedCapture]);
+      const timers = vi.spyOn(globalThis, "setTimeout");
+      try {
+        await app.run(() => store().clearComposerContent(worker));
+        expect(timers.mock.calls.filter(([, ms]) => ms === 60_000)).toHaveLength(1);
+      } finally {
+        await app.unmount();
+      }
+    });
+
+    it("does not attach a sent image again after the window reloads", async () => {
+      openWorker();
+      const waiting = [routedCapture];
+      const app = await mountCoordinator(waiting);
+      await app.run(() => store().clearComposerContent(worker));
+      await app.unmount();
+      const reloaded = await mountCoordinator(waiting);
+      try {
+        expect(imagesIn(worker)).toEqual([]);
+        expect(reloaded.readSnapShot).not.toHaveBeenCalled();
+        expect(reloaded.acknowledgeSnapShot).not.toHaveBeenCalled();
+      } finally {
+        await reloaded.unmount();
+      }
+    });
+
+    it("deletes a capture taken during a slow send once that send is over", async () => {
+      const sent = routing.drafts.hold(ComposerDraftKey.make("thread:open-thread"));
+      const app = await mountCoordinator([routedCapture]);
+      try {
+        for (let times = 0; times < 3; times += 1) await app.run(focus);
+        expect(attached()).toEqual([routedCapture.id]);
+        expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
+        sent();
+        await app.run(focus);
+        expect(app.acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(routedCapture.id);
+        expect(app.readSnapShot).toHaveBeenCalledTimes(1);
+        expect(app.errors()).toEqual([]);
+      } finally {
+        await app.unmount();
+      }
+    });
+
+    it("does not attach a coordinator's image again that was sent after saving failed", async () => {
+      const composer = getProjectCoordinatorComposer(environmentId, projectRef.projectId);
+      composer.setAttachments([]);
+      routing.routeThreadRef = null;
+      routing.projectKey = "repo";
+      const project = { environmentId, id: projectRef.projectId, workspaceSettings: {} };
+      routing.groups = [{ projectKey: "repo", memberProjects: [project] }];
+      routing.projects = [project];
+      routing.location = { href: "/projects/repo", pathname: "/projects/repo" };
+      routing.journalDropsSource = true;
+      const app = await mountCoordinator([routedCapture]);
+      try {
+        expect(composer.getSnapshot().attachments.map(({ id }) => id)).toEqual([routedCapture.id]);
+        expect(app.errors()).toHaveLength(1);
+        composer.setAttachments([]);
+        await app.run(focus);
+        expect(composer.getSnapshot().attachments).toEqual([]);
+        expect(app.errors()).toHaveLength(1);
+        expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
+      } finally {
+        await app.unmount();
+      }
+    });
+
     it("still delivers the next capture", async () => {
       openWorker();
       const app = await mountCoordinator([routedCapture, second]);
       try {
-        expect(imagesIn(worker)).toEqual([routedCapture.id, second.id]);
+        await vi.waitFor(async () => {
+          await app.run(() => undefined);
+          expect(imagesIn(worker)).toEqual([routedCapture.id, second.id]);
+        });
         expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
         expect(app.errors()).toEqual([]);
       } finally {
