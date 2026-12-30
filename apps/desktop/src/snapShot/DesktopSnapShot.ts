@@ -984,6 +984,21 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const readTime = (file: string) =>
+    fileSystem.stat(file).pipe(
+      Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
+      Effect.orElseSucceed(() => undefined),
+    );
+
+  /**
+   * Gives a file this time, but never an earlier one than it has. After the clock moved back, the
+   * later time is what shows a next run how the file compares with an old mark on the disk.
+   */
+  const renewTime = Effect.fnUntraced(function* (file: string, at: number) {
+    const time = DateTime.toDate(DateTime.makeUnsafe(Math.max(at, (yield* readTime(file)) ?? 0)));
+    yield* fileSystem.utimes(file, time, time);
+  });
+
   /**
    * Attach uses up the earlier offer and restarts the 7 days: if Persi quits or the power goes
    * before the attachment is saved, the capture needs a new offer. One of these must have reached
@@ -997,11 +1012,6 @@ export const make = Effect.gen(function* () {
     const mark = path.join(captureDirectory, id + OFFERED_SUFFIX);
     const files = [".json", ".png"].map((suffix) => path.join(captureDirectory, id + suffix));
     const now = yield* Clock.currentTimeMillis;
-    const readTime = (file: string) =>
-      fileSystem.stat(file).pipe(
-        Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
-        Effect.orElseSucceed(() => undefined),
-      );
     // Before the write below: that gives the mark an earlier time if the clock moved back.
     const timeOnDisk = Math.max(markTimes.get(id) ?? 0, (yield* readTime(mark)) ?? 0);
     if (timeOnDisk > 0) markTimes.set(id, timeOnDisk);
@@ -1013,10 +1023,7 @@ export const make = Effect.gen(function* () {
     );
     if (Exit.isSuccess(withdrawn)) {
       yield* fileSystem.remove(mark, { force: true }).pipe(Effect.ignore);
-      const time = DateTime.toDate(DateTime.makeUnsafe(now));
-      yield* Effect.forEach(files, (file) =>
-        fileSystem.utimes(file, time, time).pipe(Effect.ignore),
-      );
+      yield* Effect.forEach(files, (file) => renewTime(file, now).pipe(Effect.ignore));
       return;
     }
     // The mark stays, whatever it holds now: after a power cut it may be empty again, with the
@@ -1024,9 +1031,8 @@ export const make = Effect.gen(function* () {
     const timeNow = yield* readTime(mark);
     if (timeNow === undefined || timeOnDisk === 0) return yield* withdrawn;
     const markedAt = Math.max(timeOnDisk, timeNow);
-    const time = DateTime.toDate(DateTime.makeUnsafe(Math.max(now, markedAt + FILE_TIME_STEP_MS)));
     const newer = yield* Effect.forEach(files, (file) =>
-      fileSystem.utimes(file, time, time).pipe(
+      renewTime(file, Math.max(now, markedAt + FILE_TIME_STEP_MS)).pipe(
         Effect.andThen(storeFile(file)),
         // Read back: the disk may store a coarser time.
         Effect.andThen(readTime(file)),
@@ -1873,7 +1879,11 @@ export const make = Effect.gen(function* () {
         // Attach came first: this capture needs a new offer, in the next run at the earliest.
         if (attachingIds.has(id)) return;
         yield* fileSystem.access(path.join(captureDirectory, `${id}.json`));
-        yield* fileSystem.writeFileString(path.join(captureDirectory, id + OFFERED_SUFFIX), "");
+        const mark = path.join(captureDirectory, id + OFFERED_SUFFIX);
+        const before = yield* readTime(mark);
+        yield* fileSystem.writeFileString(mark, "");
+        // Not synced, so the disk may still have the mark with its earlier time.
+        if (before !== undefined) yield* renewTime(mark, before).pipe(Effect.ignore);
       }).pipe(
         captureFilesMutex.withPermits(1),
         Effect.mapError(

@@ -379,7 +379,18 @@ function startThreadDraftSync(): void {
     ]);
     for (const storeKey of changed) {
       const next = state.draftsByThreadKey[storeKey];
-      if (next === before.draftsByThreadKey[storeKey]) continue;
+      const last = before.draftsByThreadKey[storeKey];
+      if (next === last) continue;
+      // Noting which images localStorage holds is no edit. As one, it would replace a journaled
+      // message that this composer does not show yet.
+      if (
+        next &&
+        last &&
+        next.prompt === last.prompt &&
+        next.images === last.images &&
+        next.files === last.files
+      )
+        continue;
       const target = durableTargetForStoreKey(storeKey, environmentOf);
       if (!target) continue;
       durableComposerDrafts.schedule(target, snapshotOfThreadDraft(next));

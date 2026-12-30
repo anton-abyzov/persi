@@ -33,6 +33,8 @@ Pressing the shortcut while Persi is in front captures Persi itself.
 A capture waits on disk until its attachment is saved to the draft. In chats whose drafts Persi
 cannot save safely, such as most worker chats, it stays until about 10 minutes after you send or
 remove it, not counting time asleep.
+If Persi closed while a message was being sent in that chat, the capture stays until you open the
+chat again, so that saving it cannot replace the message.
 
 If Persi closes while a capture waits, or the Persi window the capture was meant for does, the main
 window offers it to you: on the next launch, or when you return to that window. It does not offer

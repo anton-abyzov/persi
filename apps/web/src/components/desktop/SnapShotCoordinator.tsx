@@ -220,7 +220,7 @@ interface KeptSnapShot {
   failed?: boolean;
   /** Not in the last list of captures: deleted, or its file could not be read just then. */
   unlisted?: boolean;
-  /** An earlier message is still being sent, so its draft is not journaled yet. */
+  /** Its draft is not journaled yet: a message is being sent, or the chat was not opened. */
   waiting?: boolean;
   /** Since its image left the draft: the minutes counted, and when the last one was. */
   gone?: { minutes: number; at: number };
@@ -322,10 +322,16 @@ type JournalState = "saved" | "gone" | "waiting" | "failed";
  * - "saved": it does.
  * - "gone": the image was sent or removed, and the journal has no such copy. Or it moved to a
  *   draft without a journal.
- * - "waiting": not yet. Nothing is journaled while an earlier message is being sent.
+ * - "waiting": not yet. Nothing is journaled while an earlier message is being sent, or before
+ *   a chat was opened: its journal and host may hold a message that its composer does not show.
  * - "failed": it could not be written or read, or that took too long.
+ * `added`: the image was attached just now. That is an edit, so it may be written at once.
  */
-async function checkJournal(id: string, current: () => DraftPlace | null): Promise<JournalState> {
+async function checkJournal(
+  id: string,
+  current: () => DraftPlace | null,
+  added = false,
+): Promise<JournalState> {
   const journal = createIndexedDbDraftJournal();
   if (!journal) return "failed";
   const imageIn = (snapshot: DurableDraftSnapshot | undefined) =>
@@ -358,6 +364,7 @@ async function checkJournal(id: string, current: () => DraftPlace | null): Promi
       )
         return "saved";
       if (!place) return "gone";
+      if (!added && !durableComposerDrafts.isReconciled(durable.key)) return "waiting";
       if (attempt > 0 && durableComposerDrafts.isHeld(durable.key)) return "waiting";
       if (attempt === 2) return "failed";
     }
@@ -409,7 +416,8 @@ export async function deliverSnapShot(
     const { environmentId, projectId } = target.projectRef;
     const composer = getProjectCoordinatorComposer(environmentId, projectId);
     const attachments = composer.getSnapshot().attachments;
-    if (!attachments.some(({ id }) => id === capture.id)) {
+    const added = !attachments.some(({ id }) => id === capture.id);
+    if (added) {
       if (again) return finishDelivery(bridge, capture.id, "gone");
       if (
         attachments.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS ||
@@ -431,8 +439,10 @@ export async function deliverSnapShot(
       ]);
     }
     onAttached();
-    const saved = await checkJournal(capture.id, () =>
-      findInCoordinator(capture.id, target.projectRef),
+    const saved = await checkJournal(
+      capture.id,
+      () => findInCoordinator(capture.id, target.projectRef),
+      added,
     );
     if (saved === "failed")
       throw new Error("The captured window could not be saved to the project draft.");
@@ -486,7 +496,7 @@ export async function deliverSnapShot(
   }
   // The check above reads localStorage, which reaches the disk some time later.
   const saved = attached?.durable
-    ? await checkJournal(capture.id, () => findCapturedImage(capture.id))
+    ? await checkJournal(capture.id, () => findCapturedImage(capture.id), !alreadyAttached)
     : "gone";
   if (saved === "failed") throw new Error("The captured window could not be saved to the draft.");
 
@@ -848,12 +858,15 @@ export function SnapShotCoordinator() {
 
   /** Notices a kept image that is sent or removed, or comes back because the send failed. */
   const noticeKept = useCallback(() => {
-    for (const [id, { failed, gone, projectRef, uncertain, unlisted }] of kept) {
+    for (const [id, { failed, gone, projectRef, uncertain, unlisted, waiting }] of kept) {
       if (unlisted) continue;
       const found = findCapturedImage(id, projectRef) !== null;
-      // One whose image came back after a reload must not stay on offer.
+      // One whose image came back after a reload must not stay on offer. One that lost its image
+      // because opening the chat brought its earlier draft back is offered.
       const changed = uncertain
-        ? found && !failed && offerRef.current?.id === id
+        ? found
+          ? !failed && offerRef.current?.id === id
+          : Boolean(waiting)
         : found === Boolean(gone);
       if (changed) {
         void drainRef.current(true);
@@ -921,10 +934,16 @@ export function SnapShotCoordinator() {
           return false;
         }
         if (state === "saved") await acknowledge();
-        else drainIn(JOURNAL_RETRY_MS);
+        else {
+          const sending = durableComposerDrafts.isHeld(place.durable.key);
+          drainIn(sending ? JOURNAL_RETRY_MS : MINUTE_MS);
+        }
         return true;
       }
-      if (!entry || entry.uncertain) return false;
+      if (!entry || entry.uncertain) {
+        delete entry?.waiting;
+        return false;
+      }
       if (offerRef.current?.id === id) withdrawOffer();
       const now = Date.now();
       entry.gone ??= { minutes: 0, at: now };
