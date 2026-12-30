@@ -1785,6 +1785,8 @@ export const make = Effect.gen(function* () {
         yield* Effect.forEach([".json", ".png"], (suffix) =>
           fileSystem.utimes(path.join(captureDirectory, id + suffix), now, now).pipe(Effect.ignore),
         );
+        // The earlier offer is used up: if this attachment is never saved, it needs a new one.
+        yield* removeCaptureFiles(id, [OFFERED_SUFFIX]).pipe(Effect.ignore);
         const metadata = yield* fileSystem
           .readFileString(path.join(captureDirectory, `${id}.json`))
           .pipe(Effect.flatMap(decodePendingCaptureJson));

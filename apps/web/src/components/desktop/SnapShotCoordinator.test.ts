@@ -743,7 +743,13 @@ async function mountCoordinator(
     if (index >= 0) waiting.splice(index, 1);
   });
   const markSnapShotOffered = vi.fn(async (_id: string) => undefined);
-  const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  const page = Object.assign(new EventTarget(), {
+    visibilityState: "visible",
+    focused: true,
+    hasFocus(): boolean {
+      return this.focused;
+    },
+  });
   const win = Object.assign(new EventTarget(), {
     localStorage: storage,
     setTimeout,
@@ -894,7 +900,10 @@ describe("captures recovered from a closed window", () => {
       { ...second, recovered: true },
     ]);
     try {
-      expect(app.markSnapShotOffered.mock.calls).toEqual([[routedCapture.id]]);
+      await vi.waitFor(async () => {
+        await app.run(() => undefined);
+        expect(app.markSnapShotOffered.mock.calls).toEqual([[routedCapture.id]]);
+      });
       await app.run(() => window.dispatchEvent(new Event("focus")));
       expect(app.markSnapShotOffered).toHaveBeenCalledTimes(1);
       await app.run(() => app.offers()[0]?.onClose?.());
@@ -904,7 +913,7 @@ describe("captures recovered from a closed window", () => {
     }
   });
 
-  it("marks an offer made in a hidden window when the window is shown", async () => {
+  it("marks an offer made in the background when the person comes back to the window", async () => {
     const waiting: Parameters<typeof mountCoordinator>[0] = [];
     const app = await mountCoordinator(waiting);
     const show = (visibilityState: string) =>
@@ -918,7 +927,11 @@ describe("captures recovered from a closed window", () => {
       await app.run(() => routing.listeners.forEach((send) => send({ type: "ready", id: "a" })));
       expect(app.offers()).toHaveLength(1);
       expect(app.markSnapShotOffered).not.toHaveBeenCalled();
+      app.page.focused = false;
       await show("visible");
+      expect(app.markSnapShotOffered).not.toHaveBeenCalled();
+      app.page.focused = true;
+      await app.run(() => window.dispatchEvent(new Event("focus")));
       expect(app.offers()).toHaveLength(1);
       expect(app.markSnapShotOffered.mock.calls).toEqual([[routedCapture.id]]);
     } finally {

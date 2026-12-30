@@ -40,7 +40,8 @@ A capture that is still waiting after 7 days is deleted, its image and app text 
 after Persi has shown you its offer at least once. One you were never offered stays until then,
 however old it is. Persi checks when it starts and each time you return to its main window. While
 Persi keeps running, it does not delete a capture that one of its windows took or offered to you,
-even after that window closes. When you choose **Attach**, the 7 days start again.
+even after that window closes. When you choose **Attach**, the 7 days start again, and it is
+not deleted without a new offer.
 
 ## Changing the shortcut
 

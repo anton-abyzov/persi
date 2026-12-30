@@ -546,14 +546,15 @@ export function SnapShotCoordinator() {
 
   /**
    * Tells the desktop app that the person can see the open offer: only then may the capture
-   * expire. Without a mark it is kept, so a hidden window or a failure just tries again later.
+   * expire. Without a mark it is kept. A window in the background or a failure tries again when
+   * the person comes back to it.
    */
   const markOfferShown = useCallback(async (bridge: DesktopSnapShotBridge) => {
     const offer = offerRef.current;
     if (!offer || offer.marked || !bridge.markSnapShotOffered) return;
     await afterNextPaint();
     if (offerRef.current !== offer || offer.marked) return;
-    if (document.visibilityState !== "visible") return;
+    if (document.visibilityState !== "visible" || !document.hasFocus()) return;
     offer.marked = true;
     await bridge.markSnapShotOffered(offer.id).catch(() => {
       offer.marked = false;

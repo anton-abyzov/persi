@@ -2795,8 +2795,11 @@ describe("DesktopWindow", () => {
         assert.equal((read as { dataUrl: string }).dataUrl, "data:image/png;base64,AQID");
       }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window, project.window])));
 
-      // Persi quit before the attachment was saved: the next run still offers it.
+      // Persi quit before the attachment was saved. The next run still offers it, even one
+      // more than 7 days later: an accepted capture is never deleted without a new offer.
+      yield* TestClock.setTime(expiryNow + 2 * expiryLimitMs);
       yield* Effect.gen(function* () {
+        yield* (yield* DesktopSnapShot.DesktopSnapShot).initialize;
         assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
         yield* readSnapShot.handler(captureOne, main.event);
         yield* acknowledgeSnapShot.handler(captureOne, main.event);
@@ -2824,6 +2827,9 @@ describe("DesktopWindow", () => {
               ? // A missing file: the real error, without changing the capture.
                 real.utimes(`${path}.missing`, atime, mtime)
               : real.utimes(path, atime, mtime),
+          // The mark stays too, so only the fresh time of the other file protects the capture.
+          remove: (path, options) =>
+            path.endsWith(".offered") ? real.remove(`${path}.missing`) : real.remove(path, options),
         });
         yield* Effect.gen(function* () {
           assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);

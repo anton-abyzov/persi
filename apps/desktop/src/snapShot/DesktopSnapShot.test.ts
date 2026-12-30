@@ -1946,7 +1946,16 @@ it.effect(
           scaleFactor: 1,
         });
         yield* service.acknowledge(pending.id);
-        assert.deepEqual(order, ["snapshot", "activate", "land", "complete", "delete", "delete"]);
+        // Image, text and the note that it was offered.
+        assert.deepEqual(order, [
+          "snapshot",
+          "activate",
+          "land",
+          "complete",
+          "delete",
+          "delete",
+          "delete",
+        ]);
       }),
     ).pipe(
       Effect.provide(
