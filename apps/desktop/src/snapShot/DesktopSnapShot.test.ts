@@ -829,11 +829,12 @@ it.effect("reads and acknowledges queued captures through Effect services", () =
       const capture = yield* service.read(captureId);
       assert.strictEqual(capture.dataUrl, "data:image/png;base64,AQID");
 
+      // Reading it to attach it uses up the earlier offer, and nothing else.
+      const offeredPath = metadataPath.replace(/json$/, "offered");
+      assert.deepEqual(removed.splice(0), [offeredPath]);
+
       yield* service.acknowledge(captureId);
-      assert.deepEqual(
-        removed.sort(),
-        [imagePath, metadataPath, metadataPath.replace(/json$/, "offered")].sort(),
-      );
+      assert.deepEqual(removed.sort(), [imagePath, metadataPath, offeredPath].sort());
     }),
   ).pipe(Effect.provide(layer));
 });
