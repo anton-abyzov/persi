@@ -374,6 +374,9 @@ describe("RemoteAskNotifications", () => {
     await render();
     await publish([unnamed]);
     expect(state.show.mock.calls[0]?.[0].body).toBe("Waiting for you on Worker host");
+    // Its row is written again while it still waits: the same ask.
+    await publish([{ ...unnamed, updatedAt: "2026-12-29T09:30:00.000Z" }]);
+    expect(state.show).toHaveBeenCalledTimes(1);
     await publish([{ ...unnamed, lastStatus: "running" }]);
     await publish([{ ...unnamed, updatedAt: "2026-12-29T10:00:00.000Z" }]);
     expect(state.show).toHaveBeenCalledTimes(2);

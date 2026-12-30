@@ -26,7 +26,13 @@ export function nextRemoteAskAlerts(
   previous: readonly RemoteAskAlert[],
   members: readonly AttentionMember[],
 ): readonly RemoteAskAlert[] {
-  const next = remoteAskAlerts(members);
+  const before = new Map(previous.map((ask) => [keyOf(ask), ask]));
+  // An unnamed ask is told apart by since when it waits. Its row can be written
+  // again while it waits, so it keeps the time it was first seen with.
+  const next = remoteAskAlerts(members).map((ask) => {
+    const prior = before.get(keyOf(ask));
+    return ask.action === null && prior?.action === null ? { ...ask, since: prior.since } : ask;
+  });
   const reported = new Set(next.map(keyOf));
   const unread = new Set(
     members
