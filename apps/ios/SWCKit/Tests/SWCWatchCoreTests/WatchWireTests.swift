@@ -69,6 +69,20 @@ import Testing
     #expect(old.machinesTotal == 2)
   }
 
+  @Test func aChatOpenOnTheWatchIsLeftWhenSampleDataOpensOrCloses() {
+    let real = WatchSnapshot(machinesOnline: 1, machinesTotal: 1)
+    let sample = WatchSnapshot(machinesOnline: 1, machinesTotal: 1, sample: true)
+    // The watch was out of reach at Exit and wakes to the real lists.
+    #expect(real.leavesOpenChat(after: sample))
+    #expect(sample.leavesOpenChat(after: real))
+    // Controls: the same model's lists never close a chat.
+    #expect(!real.leavesOpenChat(after: real))
+    #expect(!sample.leavesOpenChat(after: sample))
+    #expect(!real.leavesOpenChat(after: WatchSnapshot(isLoading: true)), "The first lists after launch")
+    #expect(!WatchSnapshot(machinesTotal: 3, needsYou: []).leavesOpenChat(after: real), "Other changes in real data")
+    #expect(!WatchSnapshot(sample: false).leavesOpenChat(after: real), "No mark and a false mark are the same")
+  }
+
   @Test func emptyReasonSaysWhy() {
     #expect(WatchSnapshot().emptyReason == "Add a computer in Persi on your iPhone.")
     #expect(WatchSnapshot(signedOut: true).emptyReason == "Sign in to Persi on your iPhone.")

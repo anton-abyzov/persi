@@ -80,6 +80,14 @@ public struct WatchSnapshot: Codable, Hashable, Sendable {
   /// from an older iPhone and for real data, so the watch says so only when true.
   public var sample: Bool?
 
+  /// Whether these lists come from another model than `previous` did: the
+  /// iPhone opened or left sample data in between. A chat open on the watch
+  /// belongs to the old one and is left, even when the iPhone's word that it
+  /// closed never arrived (the watch was out of reach).
+  public func leavesOpenChat(after previous: WatchSnapshot) -> Bool {
+    (sample == true) != (previous.sample == true)
+  }
+
   public init(machinesOnline: Int = 0, machinesTotal: Int = 0, isLoading: Bool = false, coordinators: [WatchCoordinator] = [], needsYou: [WatchThread] = [], recent: [WatchThread] = [], signedOut: Bool? = nil, voices: [WatchVoice]? = nil, voiceId: String? = nil, sample: Bool? = nil) {
     self.sample = sample
     self.signedOut = signedOut
