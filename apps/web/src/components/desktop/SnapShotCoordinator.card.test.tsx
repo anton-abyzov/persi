@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import type { DesktopPendingSnapShot } from "@specweave-studio/contracts";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import { ToastProvider, toastManager } from "../ui/toast";
 import { SnapShotCoordinator } from "./SnapShotCoordinator";
@@ -60,6 +60,7 @@ const capture: DesktopPendingSnapShot & { recovered: boolean } = {
 
 /** Whether something else is drawn over this element. */
 let covered: (element: Element) => boolean = () => false;
+let root: Root | undefined;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -89,7 +90,9 @@ class MediaQueryStub extends EventTarget {
   matches = false;
 }
 
-afterEach(() => {
+afterEach(async () => {
+  // Before the document is emptied: the toasts are drawn in it, outside the root.
+  await act(async () => root?.unmount());
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -115,15 +118,14 @@ async function mount() {
       onSnapShotEvent: () => () => undefined,
     },
   });
-  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
-    root.render(
+    root?.render(
       <ToastProvider>
         <SnapShotCoordinator />
       </ToastProvider>,
     ),
   );
-  onTestFinished(() => act(async () => root.unmount()));
   // Less than the two checks take.
   await wait(100);
   return { markSnapShotOffered };
