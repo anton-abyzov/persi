@@ -62,7 +62,6 @@ type CaptureTarget = SnapShotTarget;
 type WaitingSnapShot = DesktopPendingSnapShot & { readonly recovered?: boolean };
 
 const OFFER_WINDOW_TITLE_MAX_LENGTH = 80;
-const recoveredSnapShotToastId = (id: string) => `snap-shot-recovered-${id}`;
 
 function describeRecoveredSnapShot({ source }: DesktopPendingSnapShot): string {
   const title =
@@ -525,7 +524,8 @@ export function SnapShotCoordinator() {
 
   // A recovered capture waits for the person: one offer at a time, and a closed offer
   // stays closed until the next launch.
-  const offeredIdRef = useRef<string | null>(null);
+  const offerRef = useRef<{ readonly id: string; readonly toastId: string } | null>(null);
+  const offerCountRef = useRef(0);
   const declinedIdsRef = useRef(new Set<string>());
   const acceptedIdsRef = useRef(new Set<string>());
   const resolveCaptureTargetRef = useRef(resolveCaptureTarget);
@@ -533,16 +533,20 @@ export function SnapShotCoordinator() {
   const drainRef = useRef<() => Promise<void>>(async () => undefined);
 
   const withdrawOffer = useCallback(() => {
-    const id = offeredIdRef.current;
-    if (!id) return;
-    offeredIdRef.current = null;
-    toastManager.close(recoveredSnapShotToastId(id));
+    const offer = offerRef.current;
+    if (!offer) return;
+    offerRef.current = null;
+    toastManager.close(offer.toastId);
   }, []);
 
   const offerRecoveredSnapShot = useCallback(
     (bridge: DesktopSnapShotBridge, item: DesktopPendingSnapShot) => {
       const { id } = item;
-      offeredIdRef.current = id;
+      // A new id for every offer. Reusing one while its card is still leaving keeps the new
+      // card off screen, and then no other capture could be offered either.
+      const toastId = `snap-shot-recovered-${id}-${++offerCountRef.current}`;
+      const isOpen = () => offerRef.current?.toastId === toastId;
+      offerRef.current = { id, toastId };
       toastManager.add({
         ...stackedThreadToast({
           type: "info",
@@ -552,7 +556,7 @@ export function SnapShotCoordinator() {
           actionProps: {
             children: "Attach",
             onClick: () => {
-              if (offeredIdRef.current !== id) return;
+              if (!isOpen()) return;
               withdrawOffer();
               acceptedIdsRef.current.add(id);
               captureLocationsRef.current.set(id, {
@@ -572,7 +576,7 @@ export function SnapShotCoordinator() {
             secondaryActionProps: {
               children: "Delete",
               onClick: () => {
-                if (offeredIdRef.current !== id) return;
+                if (!isOpen()) return;
                 withdrawOffer();
                 void bridge
                   .acknowledgeSnapShot(id)
@@ -590,10 +594,10 @@ export function SnapShotCoordinator() {
             },
           },
         }),
-        id: recoveredSnapShotToastId(id),
+        id: toastId,
         onClose: () => {
-          if (offeredIdRef.current !== id) return;
-          offeredIdRef.current = null;
+          if (!isOpen()) return;
+          offerRef.current = null;
           declinedIdsRef.current.add(id);
           void drainRef.current();
         },
@@ -616,10 +620,23 @@ export function SnapShotCoordinator() {
       do {
         rerunRequestedRef.current = false;
         const pending: ReadonlyArray<WaitingSnapShot> = await bridge.listPendingSnapShots();
-        if (!pending.some((item) => item.id === offeredIdRef.current)) withdrawOffer();
+        if (!pending.some((item) => item.id === offerRef.current?.id)) withdrawOffer();
+        for (const id of acceptedIdsRef.current) {
+          if (pending.some((item) => item.id === id)) continue;
+          acceptedIdsRef.current.delete(id);
+          captureTargetsRef.current.delete(id);
+          captureLocationsRef.current.delete(id);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: "Snapshot could not be attached",
+              description: "Its file is missing or damaged. Take the snapshot again.",
+            }),
+          );
+        }
         for (const item of pending) {
           if (item.recovered && !acceptedIdsRef.current.has(item.id)) {
-            if (!offeredIdRef.current && !declinedIdsRef.current.has(item.id)) {
+            if (!offerRef.current && !declinedIdsRef.current.has(item.id)) {
               offerRecoveredSnapShot(bridge, item);
             }
             continue;

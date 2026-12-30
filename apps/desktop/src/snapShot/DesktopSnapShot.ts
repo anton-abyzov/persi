@@ -881,6 +881,9 @@ export const make = Effect.gen(function* () {
   /**
    * Deletes captures that waited longer than the limit, including the leftovers of an
    * interrupted save that no window can list. Returns the names that remain.
+   *
+   * A capture that a window asked for or took over in this run never expires, not even once
+   * that window has closed: the main window must still get to offer it.
    */
   const removeExpiredCaptures = Effect.fn("desktop.snapShot.removeExpiredCaptures")(function* (
     names: ReadonlyArray<string>,
@@ -901,6 +904,8 @@ export const make = Effect.gen(function* () {
         ),
       );
       if (!old.every(Boolean)) continue;
+      // Last thing before the deletion: a window may have claimed it during the age check.
+      if (Option.isSome(yield* desktopWindow.snapShotOwner(id))) continue;
       for (const name of files) expired.add(name);
       yield* removeCaptureFiles(id, CAPTURE_FILE_SUFFIXES).pipe(
         Effect.catch((cause) => Effect.logWarning("Could not remove an expired snapshot", cause)),
@@ -1740,6 +1745,12 @@ export const make = Effect.gen(function* () {
           .readFileString(path.join(captureDirectory, `${id}.json`))
           .pipe(Effect.flatMap(decodePendingCaptureJson));
         const png = yield* fileSystem.readFile(path.join(captureDirectory, `${id}.png`));
+        // A read means it is being attached. Restart its 7 days, so that quitting before the
+        // attachment is saved does not let the next launch expire it.
+        const now = DateTime.toDate(yield* DateTime.now);
+        yield* Effect.forEach([".json", ".png"], (suffix) =>
+          fileSystem.utimes(path.join(captureDirectory, id + suffix), now, now),
+        ).pipe(Effect.ignore);
         return {
           ...metadata,
           dataUrl: `data:image/png;base64,${Base64.encode(png)}`,

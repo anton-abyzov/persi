@@ -37,7 +37,9 @@ Choose **Attach** to add it to the open chat, or **Delete** to remove it. If you
 comes back on the next launch.
 
 A capture that is still waiting after 7 days is deleted, its image and app text together. Persi
-checks when it starts and each time you return to its main window.
+checks when it starts and each time you return to its main window. While Persi keeps running, it
+does not delete a capture that one of its windows took or offered to you, even after that window
+closes. Once Persi has read a capture to attach it, the 7 days start again.
 
 ## Changing the shortcut
 
