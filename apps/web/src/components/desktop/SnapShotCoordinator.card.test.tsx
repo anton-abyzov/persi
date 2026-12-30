@@ -58,7 +58,7 @@ const capture: DesktopPendingSnapShot & { recovered: boolean } = {
   recovered: true,
 };
 
-/** The element drawn over the page, or null. */
+/** Whether something else is drawn over this element. */
 let covered: (element: Element) => boolean = () => false;
 
 beforeEach(() => {

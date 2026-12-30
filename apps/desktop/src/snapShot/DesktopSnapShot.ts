@@ -120,9 +120,18 @@ const MAC_PERMISSION_MESSAGES = new Set([
 const WAITING_CAPTURE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
 // An empty file beside a capture: its offer has been on screen, so it may expire.
 const OFFERED_SUFFIX = ".offered";
+// Written into that file when Attach cannot remove it. Only an empty one counts.
+const OFFER_WITHDRAWN = "attached";
 const SAVED_CAPTURE_SUFFIXES = [".json", ".png", OFFERED_SUFFIX] as const;
 const CAPTURE_FILE_SUFFIXES = [...SAVED_CAPTURE_SUFFIXES, ".tmp.png", ".json.tmp"] as const;
 const CAPTURE_FILE_PATTERN = /^([a-f0-9-]+)(?:\.png|\.tmp\.png|\.json|\.json\.tmp|\.offered)$/i;
+
+/**
+ * Held by everything that deletes expired captures, from the age check to the deletion, and by a
+ * window's listing until it has claimed what it read. So no cleanup can delete a capture that a
+ * window is being given. Nothing may wait for the person while holding it.
+ */
+export const captureCleanupLock = Semaphore.makeUnsafe(1);
 
 const decodePendingCapture = Schema.decodeUnknownEffect(DesktopPendingSnapShot);
 
@@ -211,6 +220,7 @@ export class DesktopSnapShot extends Context.Service<
     ) => Effect.Effect<void>;
     /** Capture the foreground window in place, including Persi itself. */
     readonly capture: Effect.Effect<void, DesktopSnapShotError>;
+    /** Deletes expired captures first: run it, and claim its results, under `captureCleanupLock`. */
     readonly listPending: Effect.Effect<
       ReadonlyArray<DesktopPendingSnapShot>,
       DesktopSnapShotError
@@ -926,22 +936,26 @@ export const make = Effect.gen(function* () {
     const expired = new Set<string>();
     for (const [id, files] of captures) {
       let offeredAt = -Infinity;
+      let withdrawn = false;
       const savedAt: number[] = [];
       for (const name of files) {
         // A file whose time cannot be read counts as fresh.
-        const time = yield* fileSystem.stat(path.join(captureDirectory, name)).pipe(
-          Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime() ?? Infinity),
-          Effect.orElseSucceed(() => Infinity),
-        );
-        if (name === id + OFFERED_SUFFIX) offeredAt = time;
-        else savedAt.push(time);
+        const info = yield* fileSystem
+          .stat(path.join(captureDirectory, name))
+          .pipe(Effect.orElseSucceed(() => undefined));
+        const time = info ? (Option.getOrUndefined(info.mtime)?.getTime() ?? Infinity) : Infinity;
+        if (name === id + OFFERED_SUFFIX) {
+          offeredAt = time;
+          withdrawn = Number(info?.size) > 0;
+        } else savedAt.push(time);
       }
       // Every file must be old: a fresh one means the capture is still being saved.
       // The time of the mark says nothing about the capture, unless the mark is all that is left.
       const times = savedAt.length > 0 ? savedAt : [offeredAt];
       if (!times.every((time) => time < cutoff)) continue;
       // Attach renews the files, so a mark older than they are is from before it.
-      const offered = Number.isFinite(offeredAt) && savedAt.every((time) => time < offeredAt);
+      const offered =
+        !withdrawn && Number.isFinite(offeredAt) && savedAt.every((time) => time < offeredAt);
       if (!offered && (yield* canBeListed(id, files))) continue;
       // Last thing before the deletion: a window may have claimed it during the age check.
       if (Option.isSome(yield* desktopWindow.snapShotOwner(id))) continue;
@@ -952,6 +966,33 @@ export const make = Effect.gen(function* () {
     }
     return names.filter((name) => !expired.has(name));
   });
+
+  /**
+   * Attach uses up the earlier offer and restarts the 7 days: if Persi quits before the attachment
+   * is saved, the capture needs a new offer. Each step is tried even when another one fails, and
+   * any single one that works is enough:
+   * - the mark is removed, or else written into, so that it no longer counts;
+   * - the files become newer than a mark that still counts, also after the clock moved back.
+   */
+  const withdrawOffer = Effect.fn("desktop.snapShot.withdrawOffer")(function* (id: string) {
+    const mark = path.join(captureDirectory, id + OFFERED_SUFFIX);
+    yield* fileSystem.remove(mark, { force: true }).pipe(
+      // Appended: emptying it first would leave a valid mark if the write then failed.
+      Effect.catch(() => fileSystem.writeFileString(mark, OFFER_WITHDRAWN, { flag: "a" })),
+      Effect.ignore,
+    );
+    const stillCountsFrom = yield* fileSystem.stat(mark).pipe(
+      Effect.map((info) =>
+        Number(info.size) > 0 ? -Infinity : (Option.getOrUndefined(info.mtime)?.getTime() ?? 0),
+      ),
+      Effect.orElseSucceed(() => -Infinity),
+    );
+    const now = yield* Clock.currentTimeMillis;
+    const time = DateTime.toDate(DateTime.makeUnsafe(Math.max(now, stillCountsFrom + 1)));
+    yield* Effect.forEach([".json", ".png"], (suffix) =>
+      fileSystem.utimes(path.join(captureDirectory, id + suffix), time, time).pipe(Effect.ignore),
+    );
+  }, captureFilesMutex.withPermits(1));
 
   const discardCapture = Effect.fn("desktop.snapShot.discardCapture")(function* (id: string) {
     closeLinuxFeedback(id);
@@ -1642,7 +1683,13 @@ export const make = Effect.gen(function* () {
         ),
         Effect.ignore,
         // Here as well as on every listing, so captures expire even if no window asks for them.
-        Effect.andThen(captureFileNames.pipe(Effect.flatMap(removeExpiredCaptures), Effect.ignore)),
+        Effect.andThen(
+          captureFileNames.pipe(
+            Effect.flatMap(removeExpiredCaptures),
+            captureCleanupLock.withPermits(1),
+            Effect.ignore,
+          ),
+        ),
       ),
     ),
     configure,
@@ -1793,16 +1840,9 @@ export const make = Effect.gen(function* () {
     read: (id) =>
       Effect.gen(function* () {
         attachingIds.add(id);
-        // The earlier offer is used up: if this attachment is never saved, it needs a new one.
-        // This waits for a mark that is being written, and none is written after it.
-        yield* removeCaptureFiles(id, [OFFERED_SUFFIX]).pipe(Effect.ignore);
-        // A read means it is being attached. Restart its 7 days first, so that quitting before
-        // the attachment is saved does not let the next launch expire it. One fresh file is
-        // enough to keep both, so a failure on one must not skip the other.
-        const now = DateTime.toDate(yield* DateTime.now);
-        yield* Effect.forEach([".json", ".png"], (suffix) =>
-          fileSystem.utimes(path.join(captureDirectory, id + suffix), now, now).pipe(Effect.ignore),
-        );
+        // A read means it is being attached. This waits for a mark that is being written, and
+        // none is written after it.
+        yield* withdrawOffer(id);
         const metadata = yield* fileSystem
           .readFileString(path.join(captureDirectory, `${id}.json`))
           .pipe(Effect.flatMap(decodePendingCaptureJson));
