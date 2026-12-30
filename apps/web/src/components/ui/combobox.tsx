@@ -142,7 +142,10 @@ function ComboboxSearchInput({
           unstyled
         />
         {accessory || clearable ? (
-          <div className="absolute top-1 right-0 flex items-center gap-0.5">
+          <div
+            className="absolute top-1 right-0 flex items-center gap-0.5"
+            data-slot="combobox-search-end"
+          >
             {accessory}
             {clearable ? (
               <SearchClearButton value={props.value as string} onClear={onClear} />

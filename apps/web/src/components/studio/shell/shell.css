@@ -484,7 +484,7 @@ html.dark[data-theme-id=""] [data-app-sidebar] {
   background: color-mix(in srgb, var(--chat-composer-glass-surface, var(--muted)) 60%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--border) 70%, transparent);
 }
-.sws-picker-search > div > div > div,
+.sws-picker-search > div > div > div:not([data-slot="combobox-search-end"]),
 .sws-picker-search > div > div > div > span {
   width: 100%;
 }
@@ -496,6 +496,11 @@ html.dark[data-theme-id=""] [data-app-sidebar] {
 .sws-picker-search > div > div > svg {
   top: calc(50% - 0.5rem);
   left: 0.75rem;
+}
+/* Inside the pill's own padding, clear of its round end. */
+.sws-picker-search [data-slot="combobox-search-end"] {
+  top: calc(50% - 0.625rem);
+  right: 0.625rem;
 }
 .sws-picker-chip {
   color: var(--muted-foreground);
