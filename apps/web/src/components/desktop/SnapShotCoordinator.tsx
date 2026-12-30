@@ -1,4 +1,5 @@
 import {
+  COMPOSER_DRAFT_MAX_ATTACHMENTS,
   type DesktopPendingSnapShot,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ScopedThreadRef,
@@ -8,6 +9,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGES,
 } from "@specweave-studio/contracts";
+import { parseScopedThreadKey } from "@specweave-studio/client-runtime/environment";
 import { useCallback, useEffect, useRef } from "react";
 import { useLocation, useParams, useRouter, useSearch } from "@tanstack/react-router";
 import { useSettingsProjectGroups } from "../settings/useSettingsProjectGroups";
@@ -15,8 +17,13 @@ import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useUnreachableHosts } from "../../studio/unreachableHosts";
 import { parseProjectWorkspaceSearch } from "../../studio/projectPaneThreads";
 import { getProjectCoordinatorComposer } from "../../studio/projectCoordinatorComposer";
-import { durableComposerDrafts } from "../../lib/durableComposerDraftBindings";
+import {
+  durableComposerDrafts,
+  durableTargetForStoreKey,
+  snapshotOfThreadDraft,
+} from "../../lib/durableComposerDraftBindings";
 import { createIndexedDbDraftJournal } from "../../lib/durableComposerDraftJournal";
+import type { DurableDraftSnapshot, DurableDraftTarget } from "../../lib/durableComposerDrafts";
 import {
   SNAP_SHOT_CONVERSATION_FOCUS_EVENT,
   isCoordinatorSnapShotTarget,
@@ -27,7 +34,7 @@ import {
 } from "./snapShotTarget";
 
 import {
-  type DraftId,
+  DraftId,
   type PersistedComposerImageAttachment,
   useComposerDraftStore,
 } from "../../composerDraftStore";
@@ -184,12 +191,130 @@ async function afterNextPaint(): Promise<void> {
   });
 }
 
+/** How long delivery waits for the draft to reach the disk. Other captures wait behind it. */
+const JOURNAL_WAIT_MS = 5_000;
+const JOURNAL_RETRY_MS = 250;
+/**
+ * How long a capture outlives an image that left its draft without a trace on the disk. A send
+ * may still be on its way, and one that fails puts the image back (`holdTimeoutMs` in
+ * lib/durableComposerDrafts.ts).
+ */
+const SEND_SETTLE_MS = 10 * 60_000;
+
+interface DraftPlace {
+  /** Its journal record, or null when the journal cannot keep this image. */
+  readonly durable: DurableDraftTarget | null;
+  readonly snapshot: DurableDraftSnapshot;
+}
+
+/** The thread or new-chat draft that shows this capture now. */
+function findCapturedImage(id: string): (DraftPlace & { target: CaptureTarget }) | null {
+  const { draftsByThreadKey, draftThreadsByThreadKey } = useComposerDraftStore.getState();
+  for (const [storeKey, draft] of Object.entries(draftsByThreadKey)) {
+    if (!draft.images.some((image) => image.id === id)) continue;
+    const snapshot = snapshotOfThreadDraft(draft);
+    const index = snapshot.attachments.findIndex((attachment) => attachment.id === id);
+    return {
+      target: parseScopedThreadKey(storeKey) ?? DraftId.make(storeKey),
+      snapshot,
+      // Some thread ids have characters a journal key does not allow, and the journal keeps only
+      // the first attachments of a very full draft.
+      durable:
+        index >= 0 && index < COMPOSER_DRAFT_MAX_ATTACHMENTS
+          ? durableTargetForStoreKey(storeKey, (key) => draftThreadsByThreadKey[key]?.environmentId)
+          : null,
+    };
+  }
+  return null;
+}
+
+/**
+ * Waits until the journal on disk holds this image as the draft shows it.
+ * - "saved": it does, or the person has sent or removed the image and that is on disk instead.
+ * - "gone": the image left the draft, but the journal does not say so: a send may be under way.
+ *   Or it moved to a draft without a journal.
+ * - "failed": the write failed, or took too long.
+ */
+async function confirmOnDisk(
+  id: string,
+  attachedAt: number,
+  current: () => DraftPlace | null,
+): Promise<"saved" | "gone" | "failed"> {
+  const journal = createIndexedDbDraftJournal();
+  if (!journal) return "failed";
+  const imageIn = (snapshot: DurableDraftSnapshot | null | undefined) =>
+    snapshot?.attachments.find((attachment) => attachment.id === id);
+  let expired = false;
+  const check = async () => {
+    let durable = current()?.durable;
+    if (!durable) return "gone";
+    for (let retried = false; !expired;) {
+      const before = current();
+      if (before?.durable?.key === durable.key)
+        durableComposerDrafts.schedule(durable, before.snapshot);
+      await durableComposerDrafts.journalSettled();
+      const read = await journal.read(durable.key);
+      const entry = read?.environmentId === durable.environmentId ? read : undefined;
+      const copy = imageIn(entry?.snapshot);
+      const newer = entry !== undefined && entry.editedAt >= attachedAt;
+      const place = current();
+      if (!place) return copy || newer ? "saved" : "gone";
+      if (!place.durable) return "gone";
+      if (place.durable.key !== durable.key) {
+        // A new chat became a thread meanwhile, and its draft moved along.
+        durable = place.durable;
+        continue;
+      }
+      const image = imageIn(place.snapshot);
+      if (
+        copy &&
+        image &&
+        copy.sizeBytes === image.sizeBytes &&
+        JSON.stringify(copy.source) === JSON.stringify(image.source)
+      )
+        return "saved";
+      if (!retried) {
+        // The journal skips a draft it has already tried to write, even if that failed. So take
+        // the image out and put it back: only the second of the two is written.
+        retried = true;
+        const { snapshot } = place;
+        durableComposerDrafts.schedule(durable, {
+          ...snapshot,
+          attachments: snapshot.attachments.filter((attachment) => attachment.id !== id),
+        });
+        durableComposerDrafts.schedule(durable, snapshot);
+      } else if (newer) return "failed";
+      // Nothing is journaled while an earlier message is being sent.
+      else await new Promise((resolve) => setTimeout(resolve, JOURNAL_RETRY_MS));
+    }
+    return "failed";
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([
+      check().catch(() => "failed" as const),
+      new Promise<"failed">((resolve) => {
+        timer = setTimeout(() => resolve("failed"), JOURNAL_WAIT_MS);
+      }),
+    ]);
+    // An image that was sent or removed meanwhile is no error.
+    return result === "failed" && !current() ? "gone" : result;
+  } finally {
+    expired = true;
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Attaches a capture. It is deleted ("delivered") only once its draft is on disk. "kept": it is
+ * attached, or was already sent or removed, but only the capture itself is safe on disk.
+ */
 export async function deliverSnapShot(
   bridge: DesktopSnapShotBridge,
   item: DesktopPendingSnapShot,
   target: CaptureTarget,
   focus = true,
-): Promise<void> {
+): Promise<"delivered" | "kept"> {
   const store = useComposerDraftStore.getState();
   updateSnapShotAnimationSource(item.id, item.source);
   const capture = await bridge.readSnapShot(item.id);
@@ -202,6 +327,7 @@ export async function deliverSnapShot(
   const file = compressed.file;
   const source = resizeSnapShotSource(capture.source, compressed.imageSize);
   const dataUrl = compressed.recompressed ? await readFileAsDataUrl(file) : capture.dataUrl;
+  const attachedAt = Date.now();
   if (isCoordinatorSnapShotTarget(target)) {
     const { environmentId, projectId } = target.projectRef;
     const composer = getProjectCoordinatorComposer(environmentId, projectId);
@@ -226,44 +352,36 @@ export async function deliverSnapShot(
         },
       ]);
     }
-    const draft = composer.getSnapshot();
-    const key = ComposerDraftKey.make(`coordinator:${projectId}`);
-    durableComposerDrafts.schedule(
-      { environmentId, key },
-      {
-        prompt: draft.prompt,
-        attachments: draft.attachments.flatMap((item) =>
-          item.file
-            ? [
-                {
-                  id: item.id,
-                  type: item.type,
-                  name: item.name,
-                  mimeType: item.mimeType,
-                  sizeBytes: item.sizeBytes,
-                  file: item.file,
-                  ...(item.type === "image" && item.source ? { source: item.source } : {}),
-                },
-              ]
-            : [],
-        ),
-      },
-    );
-    await durableComposerDrafts.journalSettled();
-    const saved = await createIndexedDbDraftJournal()?.read(key);
-    if (
-      saved?.environmentId !== environmentId ||
-      !saved.snapshot.attachments.some(
-        (item) =>
-          item.id === capture.id &&
-          item.sizeBytes === file.size &&
-          JSON.stringify(item.source) === JSON.stringify(source),
-      )
-    )
+    const saved = await confirmOnDisk(capture.id, attachedAt, () => {
+      const draft = composer.getSnapshot();
+      if (!draft.attachments.some((item) => item.id === capture.id)) return null;
+      const key = ComposerDraftKey.make(`coordinator:${projectId}`);
+      return {
+        durable: { environmentId, key },
+        snapshot: {
+          prompt: draft.prompt,
+          attachments: draft.attachments.flatMap((item) =>
+            item.file
+              ? [
+                  {
+                    id: item.id,
+                    type: item.type,
+                    name: item.name,
+                    mimeType: item.mimeType,
+                    sizeBytes: item.sizeBytes,
+                    file: item.file,
+                    ...(item.type === "image" && item.source ? { source: item.source } : {}),
+                  },
+                ]
+              : [],
+          ),
+        },
+      };
+    });
+    if (saved === "failed")
       throw new Error("The captured window could not be saved to the project draft.");
     finishSnapShotAnimation(capture.id);
-    await bridge.acknowledgeSnapShot(capture.id);
-    return;
+    return finishDelivery(bridge, capture.id, saved);
   }
   const alreadyAttached =
     store.getComposerDraft(target)?.images.some(({ id }) => id === capture.id) ?? false;
@@ -295,9 +413,19 @@ export async function deliverSnapShot(
       .getComposerDraft(target)
       ?.persistedAttachments.filter((attachment) => attachment.id !== capture.id) ?? [];
   await store.syncPersistedAttachments(target, [...persistedAttachments, persisted]);
-  if (!store.getComposerDraft(target)?.persistedAttachments.some(({ id }) => id === capture.id)) {
+  // Gone already: the person sent or removed it, so there is nothing left to save.
+  const attached = findCapturedImage(capture.id);
+  if (
+    attached &&
+    !store.getComposerDraft(target)?.persistedAttachments.some(({ id }) => id === capture.id)
+  ) {
     throw new Error("The captured window could not be saved to the draft.");
   }
+  // The check above reads localStorage, which reaches the disk some time later.
+  const saved = attached?.durable
+    ? await confirmOnDisk(capture.id, attachedAt, () => findCapturedImage(capture.id))
+    : "gone";
+  if (saved === "failed") throw new Error("The captured window could not be saved to the draft.");
 
   // Reveal the attachment under the flying capture before the desktop tears the overlay down,
   // otherwise the tile is missing for the frames between the landing and its first paint.
@@ -307,8 +435,23 @@ export async function deliverSnapShot(
     finishSnapShotAnimation(capture.id);
     await afterNextPaint();
   }
-  await bridge.acknowledgeSnapShot(capture.id);
+  const result = await finishDelivery(bridge, capture.id, saved);
   if (focus) dispatchSnapShotComposerFocus();
+  return result;
+}
+
+async function finishDelivery(
+  bridge: DesktopSnapShotBridge,
+  id: string,
+  saved: "saved" | "gone",
+): Promise<"delivered" | "kept"> {
+  if (saved === "saved") {
+    await bridge.acknowledgeSnapShot(id);
+    return "delivered";
+  }
+  // Acknowledging would also have taken the flying capture down.
+  await bridge.dismissSnapShotAnimation?.(id).catch(() => undefined);
+  return "kept";
 }
 
 /** A global capture without an existing chat starts an independent chat on the chosen machine. */
@@ -529,6 +672,10 @@ export function SnapShotCoordinator() {
   const declinedIdsRef = useRef(new Set<string>());
   // Each accepted capture with the read that began when the person chose Attach.
   const acceptedRef = useRef(new Map<string, ReturnType<DesktopSnapShotBridge["readSnapShot"]>>());
+  // Captures attached in this run whose files are still needed, with the time their image left
+  // its draft. They are never attached again by themselves.
+  const keptRef = useRef(new Map<string, { goneAt: number | null }>());
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const resolveCaptureTargetRef = useRef(resolveCaptureTarget);
   resolveCaptureTargetRef.current = resolveCaptureTarget;
   const drainRef = useRef<() => Promise<void>>(async () => undefined);
@@ -621,6 +768,45 @@ export function SnapShotCoordinator() {
 
   useEffect(() => withdrawOffer, [withdrawOffer]);
 
+  /** Whether this capture is in a draft, sent or removed, so that nothing more is done now. */
+  const settleKeptSnapShot = useCallback(
+    async (bridge: DesktopSnapShotBridge, id: string): Promise<boolean> => {
+      const place = findCapturedImage(id);
+      const kept = keptRef.current.get(id);
+      if (place) {
+        if (kept) kept.goneAt = null;
+        // No journal for this draft: until the image is sent or removed, the capture is its only
+        // copy that is safe on disk. That also holds for one attached before a restart.
+        else if (!place.durable) keptRef.current.set(id, { goneAt: null });
+        return !place.durable;
+      }
+      if (!kept) return false;
+      if (offerRef.current?.id === id) withdrawOffer();
+      kept.goneAt ??= Date.now();
+      const left = kept.goneAt + SEND_SETTLE_MS - Date.now();
+      if (left > 0) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = setTimeout(() => void drainRef.current(), left);
+      } else await bridge.acknowledgeSnapShot(id).catch(() => undefined);
+      return true;
+    },
+    [withdrawOffer],
+  );
+
+  useEffect(() => {
+    // Notices a kept image that is sent or removed, or comes back because the send failed.
+    const unsubscribe = useComposerDraftStore.subscribe((state, before) => {
+      if (state.draftsByThreadKey === before.draftsByThreadKey) return;
+      for (const [id, { goneAt }] of keptRef.current) {
+        if ((goneAt === null) !== (findCapturedImage(id) !== null)) return void drainRef.current();
+      }
+    });
+    return () => {
+      unsubscribe();
+      clearTimeout(settleTimerRef.current);
+    };
+  }, []);
+
   const drain = useCallback(async () => {
     const bridge = getDesktopSnapShotBridge();
     if (!bridge) return;
@@ -634,6 +820,9 @@ export function SnapShotCoordinator() {
         rerunRequestedRef.current = false;
         const pending: ReadonlyArray<WaitingSnapShot> = await bridge.listPendingSnapShots();
         if (!pending.some((item) => item.id === offerRef.current?.id)) withdrawOffer();
+        for (const id of keptRef.current.keys()) {
+          if (!pending.some((item) => item.id === id)) keptRef.current.delete(id);
+        }
         for (const id of acceptedRef.current.keys()) {
           if (pending.some((item) => item.id === id)) continue;
           acceptedRef.current.delete(id);
@@ -648,7 +837,16 @@ export function SnapShotCoordinator() {
           );
         }
         for (const item of pending) {
-          if (item.recovered && !acceptedRef.current.has(item.id)) {
+          if (!acceptedRef.current.has(item.id) && (await settleKeptSnapShot(bridge, item.id))) {
+            continue;
+          }
+          const place = findCapturedImage(item.id);
+          // One that is already in a draft was attached before a restart, and only needs saving.
+          if (
+            item.recovered &&
+            !acceptedRef.current.has(item.id) &&
+            (!place || keptRef.current.has(item.id))
+          ) {
             if (!offerRef.current && !declinedIdsRef.current.has(item.id)) {
               offerRecoveredSnapShot(bridge, item);
             }
@@ -663,14 +861,17 @@ export function SnapShotCoordinator() {
             rerunRequestedRef.current = true;
           };
           if (!item.recovered) playCaptureSound(item.id);
-          const capturedTarget = await resolveSnapShotDeliveryTarget(
-            captureTargetsRef.current,
-            item.id,
-            resolveCaptureTarget,
-          );
-          const target = capturedTarget
-            ? resolveExistingSnapShotTarget(capturedTarget, routeThreadRef)
-            : null;
+          const capturedTarget = place
+            ? null
+            : await resolveSnapShotDeliveryTarget(
+                captureTargetsRef.current,
+                item.id,
+                resolveCaptureTarget,
+              );
+          // A draft that already has the image gets no second copy, and no other draft gets one.
+          const target =
+            place?.target ??
+            (capturedTarget ? resolveExistingSnapShotTarget(capturedTarget, routeThreadRef) : null);
           if (!target) {
             await dismissSnapShotAnimation(item.id);
             soundedCaptureIdsRef.current.delete(item.id);
@@ -690,12 +891,17 @@ export function SnapShotCoordinator() {
           try {
             const captureLocation = captureLocationsRef.current.get(item.id);
             const read = acceptedRef.current.get(item.id);
-            await deliverSnapShot(
+            const result = await deliverSnapShot(
               read ? { ...bridge, readSnapShot: () => read } : bridge,
               item,
               target,
               false,
             );
+            if (result === "kept") {
+              keptRef.current.set(item.id, { goneAt: null });
+              // It may have been sent or removed already.
+              rerunRequestedRef.current = true;
+            }
             // A recovered capture never lands out of sight: open the conversation it went to.
             const outOfSight =
               item.recovered &&
@@ -722,6 +928,8 @@ export function SnapShotCoordinator() {
             acceptedRef.current.delete(item.id);
             soundedCaptureIdsRef.current.delete(item.id);
           } catch (error) {
+            // The image may be in the draft all the same, and be sent from there.
+            if (findCapturedImage(item.id)) keptRef.current.set(item.id, { goneAt: null });
             await dismissSnapShotAnimation(item.id);
             soundedCaptureIdsRef.current.delete(item.id);
             offerAgain();
@@ -755,6 +963,7 @@ export function SnapShotCoordinator() {
     return operation;
   }, [
     offerRecoveredSnapShot,
+    settleKeptSnapShot,
     playCaptureSound,
     resolveCaptureTarget,
     routeThreadRef,
