@@ -3272,11 +3272,11 @@ describe("DesktopWindow", () => {
   /**
    * A model of a power cut, not a real one: `powerCut` puts every file back as it was at the last
    * sync, or as it was here at the start. No folder is ever synced, so removals are undone and
-   * new files are gone. `syncs` says whether the next sync works.
+   * new files are gone. `syncs` says whether a sync works.
    */
   const unsyncedDisk = Effect.fnUntraced(function* (
     stateDir: string,
-    faults: { readonly markLocked?: boolean; readonly syncs?: () => boolean } = {},
+    faults: { readonly markLocked?: boolean; readonly syncs?: (path: string) => boolean } = {},
   ) {
     const real = yield* FileSystem.FileSystem;
     const directory = `${stateDir}/snap-shots`;
@@ -3299,7 +3299,7 @@ describe("DesktopWindow", () => {
             Object.create(file, {
               sync: {
                 value: Effect.suspend(() =>
-                  faults.syncs?.() === false
+                  faults.syncs?.(path) === false
                     ? Effect.asVoid(real.stat(`${path}/missing`))
                     : file.sync.pipe(Effect.andThen(stored.has(path) ? store(path) : Effect.void)),
                 ),
@@ -3336,6 +3336,7 @@ describe("DesktopWindow", () => {
   it.effect.each([
     "on a healthy disk",
     "when only file times can change",
+    "when only the mark cannot be synced",
     "when the first Attach could not be stored and the second could",
   ])("offers an accepted capture again after a power cut, %s", (disk) =>
     Effect.gen(function* () {
@@ -3344,7 +3345,8 @@ describe("DesktopWindow", () => {
       let syncs = !retried;
       const { layer, powerCut } = yield* unsyncedDisk(stateDir, {
         markLocked: disk === "when only file times can change",
-        syncs: () => syncs,
+        syncs: (path) =>
+          syncs && !(disk === "when only the mark cannot be synced" && path.endsWith(".offered")),
       });
       yield* Effect.gen(function* () {
         assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);

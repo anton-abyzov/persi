@@ -103,6 +103,7 @@ async function mount() {
   const markSnapShotOffered = vi.fn(async (_id: string) => undefined);
   const add = vi.spyOn(toastManager, "add");
   const waiting = [capture];
+  let onEvent: (event: { type: string; id: string }) => void = () => undefined;
   Object.assign(window, {
     desktopBridge: {
       requestSnapShotPermissions: vi.fn(),
@@ -117,7 +118,10 @@ async function mount() {
       acknowledgeSnapShot: vi.fn(async () => {
         waiting.length = 0;
       }),
-      onSnapShotEvent: () => () => undefined,
+      onSnapShotEvent: (listener: typeof onEvent) => {
+        onEvent = listener;
+        return () => undefined;
+      },
     },
   });
   root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -130,7 +134,9 @@ async function mount() {
   );
   // On screen for a while, in front and uncovered.
   await wait(3_000);
-  return { markSnapShotOffered, waiting, offerId: add.mock.calls[0]?.[0].id };
+  /** The coordinator reads the list of waiting captures again. */
+  const listAgain = () => act(async () => onEvent({ type: "ready", id: "another" }));
+  return { markSnapShotOffered, waiting, listAgain, offerId: add.mock.calls[0]?.[0].id };
 }
 
 const slot = (name: string) => document.querySelector<HTMLElement>(`[data-slot="toast-${name}"]`);
@@ -166,7 +172,7 @@ it.each([
   "the person chooses Attach",
   "the person chooses Delete",
 ])("does not mark an offer when %s", async (reason) => {
-  const { markSnapShotOffered, waiting, offerId } = await mount();
+  const { markSnapShotOffered, waiting, listAgain, offerId } = await mount();
   const card = slot("title")?.closest<HTMLElement>('[role="dialog"]');
   expect(card).toBeTruthy();
   expect(offerId).toContain(capture.id);
@@ -176,7 +182,7 @@ it.each([
     await act(async () => (toastManager.close as () => void)());
   } else if (reason === "its capture is gone") {
     waiting.length = 0;
-    await act(async () => window.dispatchEvent(new Event("focus")));
+    await listAgain();
   } else if (reason === "the window goes away") {
     await act(async () => root?.unmount());
   } else if (reason === "the person presses Escape on it") {
