@@ -11,6 +11,7 @@ import {
   type UsageLimitsReport,
   type ProviderInstanceId,
   type ProviderConsumeResetCreditInput,
+  type ServerProviderResetCredits,
   type ServerProviderSlashCommand,
   isProviderAvailable,
   type ServerProvider,
@@ -205,12 +206,20 @@ export interface LimitAccount {
    * read the app kept, as of `limits.checkedAt`, not a live one.
    */
   readonly offline: boolean;
-  /** Where the displayed reset credit can be redeemed. */
+  /**
+   * Where a reset can be redeemed. It names the reset `limits` shows as next
+   * whenever `limits` gives that one's expiry.
+   */
   readonly redeem: {
     readonly environmentId: EnvironmentId;
     readonly input: ProviderConsumeResetCreditInput;
   } | null;
   readonly limits: ServerProviderUsageLimits;
+  /**
+   * The balance's next expiry, when `limits` leaves it out because `redeem`
+   * cannot promise that reset. For warnings and lists, never beside Use reset.
+   */
+  readonly nextResetExpiresAt?: string | undefined;
   /**
    * The provider names no account for this sign-in (no email, login digest or
    * key fingerprint), so it is one machine's reading and is never pooled with
@@ -252,6 +261,30 @@ export const hubRedeemTarget = (
         },
       }
     : null;
+
+/**
+ * Makes the reset a balance shows and the one its redeem request spends the
+ * same. Reset ids are the provider's own, so a hub and a machine on one account
+ * can each redeem an id the other read. A hub always spends the id it is given;
+ * a machine does only when it says so (`choosesCredit`). When the shown reset
+ * cannot be named, the request stays as it was and the balance keeps its count
+ * but not the expiry, which would promise a reset nobody asked for.
+ */
+function pinShownReset<Input extends ProviderConsumeResetCreditInput>(
+  credits: ServerProviderResetCredits,
+  input: Input,
+  choosesCredit: boolean,
+): { readonly credits: ServerProviderResetCredits; readonly input: Input } {
+  const shown = credits.nextCreditId;
+  const viaHub = "sourceId" in input;
+  if (shown && viaHub && input.creditId === shown) return { credits, input };
+  // Only a listed reset is known to clear the usage windows, so only that is asked for.
+  const listed = credits.fullResetExpiries?.some(({ id }) => id === shown) === true;
+  if (shown && listed && (viaHub || choosesCredit))
+    return { credits, input: { ...input, creditId: shown } };
+  const { nextExpiresAt: _, ...count } = credits;
+  return { credits: count, input };
+}
 
 /**
  * Whether `next` is the balance to show over `best`. A readable time comes
@@ -296,6 +329,8 @@ export function collectLimitAccounts(
   /** The same choice among connected readings only, the ones a reset can be redeemed on. */
   const connectedCredits = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
+  /** The machine targets that redeem the exact reset a client names. */
+  const choosing = new Set<LimitAccount["redeem"]>();
   /** Hub readings with a balance but no windows, merged once every account is known. */
   const balances: Array<readonly [key: string, reading: LimitAccount]> = [];
   const merge = (key: string, next: LimitAccount, balanceOnly = false) => {
@@ -372,6 +407,8 @@ export function collectLimitAccounts(
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
       // An open model keys per machine: two machines' `claudeAgent_deepseek` are separate keys.
       const identity = provider.openModelPreset ? null : providerAccountKey(provider);
+      const redeem = { environmentId, input: { instanceId: provider.instanceId } };
+      if (provider.usageLimits.resetCredits?.redeemsChosenCredit) choosing.add(redeem);
       merge(identity ?? `${environmentId}:${provider.instanceId}`, {
         key: `${environmentId}:${provider.instanceId}`,
         ...(identity === null && !provider.openModelPreset ? { unidentified: true } : {}),
@@ -386,7 +423,7 @@ export function collectLimitAccounts(
         environments: [{ environmentId, label }],
         sourceLabel: null,
         offline,
-        redeem: { environmentId, input: { instanceId: provider.instanceId } },
+        redeem,
         limits: provider.usageLimits,
       });
     }
@@ -432,7 +469,23 @@ export function collectLimitAccounts(
     const outOfReach = reading.offline && accounts.get(key)?.offline === false;
     merge(key, outOfReach ? { ...reading, redeem: null } : reading, true);
   }
-  const pooled = [...accounts.values()];
+  const pooled = [...accounts.values()].map((account): LimitAccount => {
+    const { redeem, limits } = account;
+    if (!redeem || !limits.resetCredits) return account;
+    const { credits, input } = pinShownReset(
+      limits.resetCredits,
+      redeem.input,
+      choosing.has(redeem),
+    );
+    return {
+      ...account,
+      redeem: { ...redeem, input },
+      limits: { ...limits, resetCredits: credits },
+      ...(credits.nextExpiresAt === limits.resetCredits.nextExpiresAt
+        ? {}
+        : { nextResetExpiresAt: limits.resetCredits.nextExpiresAt }),
+    };
+  });
   const numbers = accountMaskNumbers(pooled.map((account) => account.email));
   return pooled.map((account) => {
     const number = numbers.get(account.email?.trim().toLowerCase() ?? "");
@@ -1192,9 +1245,8 @@ export function collectProviderUsageLimits(
     // hub, because only the hub path clears the routing cooldown it holds for
     // that account; redeeming natively against the same account resets the
     // subscription upstream but leaves the hub refusing to route to it until
-    // its own cooldown expires. A hub credit id that a fresher native redeem
-    // already spent comes back as `alreadyRedeemed`, which still clears the
-    // cooldown, so preferring it is safe even when the hub snapshot is stale.
+    // its own cooldown expires. The hub is asked for the reset on show, which
+    // another reading may have named, so a stale hub does not spend another one.
     // The newest hub may name no credit, so the target is the newest that does.
     const hubTarget = hubs.find(({ account }) => account.usageLimits.resetCredits?.nextCreditId);
     const hubCreditId = hubTarget?.account.usageLimits.resetCredits?.nextCreditId;
@@ -1203,6 +1255,24 @@ export function collectProviderUsageLimits(
       (!provider.usageLimits.resetCredits ||
         readTime(creditsReadAt(hubCredits.account.usageLimits)) >
           readTime(creditsReadAt(provider.usageLimits)));
+    const target: ProviderConsumeResetCreditInput =
+      hubCreditId && hubTarget
+        ? {
+            sourceId: hubTarget.source.id,
+            accountId: hubTarget.account.id,
+            creditId: hubCreditId,
+          }
+        : { instanceId: provider.instanceId };
+    const shownCredits = showHubCredits
+      ? hubCredits.account.usageLimits.resetCredits
+      : provider.usageLimits.resetCredits;
+    const pinned = shownCredits
+      ? pinShownReset(
+          shownCredits,
+          target,
+          provider.usageLimits.resetCredits?.redeemsChosenCredit === true,
+        )
+      : null;
     accounts.push({
       id: provider.instanceId,
       driver: provider.driver,
@@ -1210,19 +1280,12 @@ export function collectProviderUsageLimits(
       ...(provider.auth.label ? { plan: provider.auth.label } : {}),
       instanceId: provider.instanceId,
       ...(provider.openModelPreset ? { openModelPreset: provider.openModelPreset } : {}),
-      resetCreditInput:
-        hubCreditId && hubTarget
-          ? {
-              sourceId: hubTarget.source.id,
-              accountId: hubTarget.account.id,
-              creditId: hubCreditId,
-            }
-          : { instanceId: provider.instanceId },
+      resetCreditInput: pinned?.input ?? target,
       ...(provider.displayName ? { displayName: provider.displayName } : {}),
       ...(provider.accentColor ? { accentColor: provider.accentColor } : {}),
       ...(provider.auth.email ? { email: provider.auth.email } : {}),
-      limits: showHubCredits
-        ? { ...provider.usageLimits, resetCredits: hubCredits.account.usageLimits.resetCredits }
+      limits: pinned
+        ? { ...provider.usageLimits, resetCredits: pinned.credits }
         : provider.usageLimits,
     });
   }

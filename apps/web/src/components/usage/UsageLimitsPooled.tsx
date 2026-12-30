@@ -55,7 +55,7 @@ import {
   ResetCreditDialog,
   barColor,
   resetCreditsSummary,
-  useResetCredit,
+  useConfirmedReset,
 } from "./UsageLimits";
 import { blockedLabel, usageToneTextClass } from "../../studio/usageIndicatorModel";
 import { instanceLabel, limitAccountLabel } from "./usageAccountLabel";
@@ -134,7 +134,7 @@ function SegmentPopover({
   readonly reset: LimitPoolWindow["resets"][number] | undefined;
   readonly now: number;
   /** Redeem state owned by the segment, since the confirm lives outside this popover. */
-  readonly redeem: ReturnType<typeof useResetCredit> | null;
+  readonly redeem: ReturnType<typeof useConfirmedReset> | null;
   readonly onRedeem: () => void;
 }) {
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
@@ -325,7 +325,11 @@ function RedeemableSegmentPopup({
   readonly redeemAt: NonNullable<LimitAccount["redeem"]>;
   readonly closePopover: () => void;
 }) {
-  const redeem = useResetCredit(redeemAt.environmentId, redeemAt.input);
+  const redeem = useConfirmedReset(
+    redeemAt.environmentId,
+    redeemAt.input,
+    account.limits.resetCredits,
+  );
   return (
     <>
       <PopoverPopup side="top" sideOffset={6}>
@@ -338,16 +342,11 @@ function RedeemableSegmentPopup({
           redeem={redeem}
           onRedeem={() => {
             closePopover();
-            redeem.setConfirming(true);
+            redeem.ask();
           }}
         />
       </PopoverPopup>
-      <ResetCreditDialog
-        open={redeem.confirming}
-        onOpenChange={redeem.setConfirming}
-        onConfirm={() => void redeem.redeem()}
-        disabled={!redeem.canManageProviders}
-      />
+      <ResetCreditDialog reset={redeem} />
       {/* The popover closed before the confirm, so the outcome needs a home outside it. */}
       {redeem.status ? (
         <span role="status" className="col-span-full text-xs text-muted-foreground">
