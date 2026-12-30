@@ -127,6 +127,7 @@ vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => true,
   readEnvironmentScope: () => true,
+  useEnvironmentScopeAccess: () => "granted",
 }));
 vi.mock("../../state/desktopNetworkAccess", () => ({ desktopNetworkAccessStateAtom: null }));
 vi.mock("../../studio/fleet", () => ({
@@ -242,6 +243,8 @@ vi.mock("./ThisMachineAdvanced", () => ({
     <details data-part="advanced">{children}</details>
   ),
 }));
+// The checklist and its Privacy access row: ThisMachineReadiness.test.tsx.
+vi.mock("./MachineReadinessChecklist", () => ({ MachineReadinessChecklist: () => null }));
 import { MachineCardsStartOpen } from "./MachineRow";
 import { AddForAgentsView } from "./MachineSetupAndRepair";
 import { ConnectBothWaysView, MachinesSettingsPanel } from "./MachinesSettings";
@@ -582,6 +585,9 @@ describe("Settings > Machines", () => {
     expect(html.match(/aria-label="M4MAX"/g)).toHaveLength(1);
     const others = html.slice(html.indexOf('data-part="other-machines"'));
     expect(others).not.toContain('aria-label="M4MAX"');
+    // Its card is not in the list, so its readiness checklist has a fold of its own above.
+    expect(html.match(/data-machine-here-readiness/g)).toHaveLength(1);
+    expect(others).not.toContain("data-machine-here-readiness");
     expect(others).toContain('aria-label="MacBook Pro"');
   });
 
