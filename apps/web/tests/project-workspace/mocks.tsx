@@ -2077,3 +2077,5 @@ export const useMachineResources = () => ({
   error: null,
 });
 export const readScratchWorkspaceRoot = fixtureAnything("readScratchWorkspaceRoot");
+/** Resolves once a new project reaches the list; the fixture never creates one. */
+export const waitForProject = async () => null;
