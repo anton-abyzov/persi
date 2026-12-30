@@ -32,8 +32,11 @@ Pressing the shortcut while Persi is in front captures Persi itself.
 
 A capture waits on disk until its attachment is saved to the draft. In chats whose drafts Persi
 cannot save safely, such as most worker chats, it stays until about 10 minutes after you send or
-remove it. If Persi closes before that, or the Persi window the capture was meant for does, the main
-window offers it to you: on the next launch, or when you return to that window. The offer names the
+remove it, not counting time asleep.
+
+If Persi closes while a capture waits, or the Persi window the capture was meant for does, the main
+window offers it to you: on the next launch, or when you return to that window. It does not offer
+one that is still in its draft, but it can offer one you sent shortly before. The offer names the
 captured app and window and the time. Choose **Attach** to add it to the open chat, or **Delete** to
 remove it. If you close the offer, it comes back on the next launch, for up to 7 days after the
 capture.
