@@ -1741,16 +1741,17 @@ export const make = Effect.gen(function* () {
     ),
     read: (id) =>
       Effect.gen(function* () {
+        // A read means it is being attached. Restart its 7 days first, so that quitting before
+        // the attachment is saved does not let the next launch expire it. One fresh file is
+        // enough to keep both, so a failure on one must not skip the other.
+        const now = DateTime.toDate(yield* DateTime.now);
+        yield* Effect.forEach([".json", ".png"], (suffix) =>
+          fileSystem.utimes(path.join(captureDirectory, id + suffix), now, now).pipe(Effect.ignore),
+        );
         const metadata = yield* fileSystem
           .readFileString(path.join(captureDirectory, `${id}.json`))
           .pipe(Effect.flatMap(decodePendingCaptureJson));
         const png = yield* fileSystem.readFile(path.join(captureDirectory, `${id}.png`));
-        // A read means it is being attached. Restart its 7 days, so that quitting before the
-        // attachment is saved does not let the next launch expire it.
-        const now = DateTime.toDate(yield* DateTime.now);
-        yield* Effect.forEach([".json", ".png"], (suffix) =>
-          fileSystem.utimes(path.join(captureDirectory, id + suffix), now, now),
-        ).pipe(Effect.ignore);
         return {
           ...metadata,
           dataUrl: `data:image/png;base64,${Base64.encode(png)}`,

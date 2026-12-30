@@ -939,7 +939,7 @@ describe("captures recovered from a closed window", () => {
       await app.render();
       waiting.push({ ...routedCapture, recovered: true });
       await app.run(() => window.dispatchEvent(new Event("focus")));
-      expect(app.readSnapShot).not.toHaveBeenCalled();
+      expect(app.readSnapShot).toHaveBeenCalledTimes(1);
       expect(app.offers()).toHaveLength(2);
       await app.run(() => press(app.offers()[1]?.actionProps));
       expect(attached()).toEqual([]);

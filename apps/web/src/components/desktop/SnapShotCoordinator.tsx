@@ -527,7 +527,8 @@ export function SnapShotCoordinator() {
   const offerRef = useRef<{ readonly id: string; readonly toastId: string } | null>(null);
   const offerCountRef = useRef(0);
   const declinedIdsRef = useRef(new Set<string>());
-  const acceptedIdsRef = useRef(new Set<string>());
+  // Each accepted capture with the read that began when the person chose Attach.
+  const acceptedRef = useRef(new Map<string, ReturnType<DesktopSnapShotBridge["readSnapShot"]>>());
   const resolveCaptureTargetRef = useRef(resolveCaptureTarget);
   resolveCaptureTargetRef.current = resolveCaptureTarget;
   const drainRef = useRef<() => Promise<void>>(async () => undefined);
@@ -558,7 +559,12 @@ export function SnapShotCoordinator() {
             onClick: () => {
               if (!isOpen()) return;
               withdrawOffer();
-              acceptedIdsRef.current.add(id);
+              // Read now, not when its turn comes: the read restarts its 7 days on disk, and
+              // Persi may quit while another capture is still being attached.
+              const read = bridge.readSnapShot(id);
+              // Delivery awaits the same read and reports its failure.
+              read.catch(() => undefined);
+              acceptedRef.current.set(id, read);
               captureLocationsRef.current.set(id, {
                 requestedHref: locationRef.current.href,
                 returnHref: lastTargetHrefRef.current,
@@ -621,9 +627,9 @@ export function SnapShotCoordinator() {
         rerunRequestedRef.current = false;
         const pending: ReadonlyArray<WaitingSnapShot> = await bridge.listPendingSnapShots();
         if (!pending.some((item) => item.id === offerRef.current?.id)) withdrawOffer();
-        for (const id of acceptedIdsRef.current) {
+        for (const id of acceptedRef.current.keys()) {
           if (pending.some((item) => item.id === id)) continue;
-          acceptedIdsRef.current.delete(id);
+          acceptedRef.current.delete(id);
           captureTargetsRef.current.delete(id);
           captureLocationsRef.current.delete(id);
           toastManager.add(
@@ -635,7 +641,7 @@ export function SnapShotCoordinator() {
           );
         }
         for (const item of pending) {
-          if (item.recovered && !acceptedIdsRef.current.has(item.id)) {
+          if (item.recovered && !acceptedRef.current.has(item.id)) {
             if (!offerRef.current && !declinedIdsRef.current.has(item.id)) {
               offerRecoveredSnapShot(bridge, item);
             }
@@ -644,7 +650,7 @@ export function SnapShotCoordinator() {
           // Attaching failed: forget the choice, so the capture is offered again.
           const offerAgain = () => {
             if (!item.recovered) return;
-            acceptedIdsRef.current.delete(item.id);
+            acceptedRef.current.delete(item.id);
             captureTargetsRef.current.delete(item.id);
             captureLocationsRef.current.delete(item.id);
             rerunRequestedRef.current = true;
@@ -676,7 +682,13 @@ export function SnapShotCoordinator() {
 
           try {
             const captureLocation = captureLocationsRef.current.get(item.id);
-            await deliverSnapShot(bridge, item, target, false);
+            const read = acceptedRef.current.get(item.id);
+            await deliverSnapShot(
+              read ? { ...bridge, readSnapShot: () => read } : bridge,
+              item,
+              target,
+              false,
+            );
             // A recovered capture never lands out of sight: open the conversation it went to.
             const outOfSight =
               item.recovered &&
@@ -700,7 +712,7 @@ export function SnapShotCoordinator() {
               dispatchSnapShotComposerFocus();
             captureLocationsRef.current.delete(item.id);
             captureTargetsRef.current.delete(item.id);
-            acceptedIdsRef.current.delete(item.id);
+            acceptedRef.current.delete(item.id);
             soundedCaptureIdsRef.current.delete(item.id);
           } catch (error) {
             await dismissSnapShotAnimation(item.id);
