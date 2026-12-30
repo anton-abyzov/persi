@@ -27,6 +27,7 @@ apps/ios/
                               PrivacyInfo.xcprivacy
   App/Tests/                  unit tests of the app shell (SpecWithCodeTests)
   UITests/
+  Watch/                     Apple Watch app, with its own PrivacyInfo.xcprivacy
   SWCKit/
     Sources/SWCWire/          Codable wire types: envelopes, shell, thread projection, commands
     Sources/SWCTransport/     HTTP, pairing links, token exchange, Keychain, RpcSocket, supervisor,

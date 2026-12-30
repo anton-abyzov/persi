@@ -168,16 +168,17 @@ The next version must not say **Data Not Collected**. The live label still says 
 | Contact Info: Email        | The email address on the account                              | Yes                | App Functionality | No       |
 | Identifiers: User ID       | The account's id at the sign-in service                       | Yes                | App Functionality | No       |
 | Identifiers: Device ID     | The app's random device id, a phone identity hash and the push token | Yes         | App Functionality | No       |
+| User Content: Other        | The project title, thread title and status line of recent threads | Yes            | App Functionality | No       |
 
-Without an account the app sends none of this to us. The phone's name goes with the device id.
+Without an account the app sends none of this to us. The device type (iPhone or iPad), model, iOS version and app version go with the device id; the phone's own name is not sent.
 
 Change these three together, in the same release:
 
 1. The App Privacy answers in App Store Connect.
-2. `App/PrivacyInfo.xcprivacy` (`NSPrivacyCollectedDataTypes`). It declares no tracking and one required-reason API, `UserDefaults` with reason `CA92.1`. The sign-in SDK ships its own manifest.
+2. `App/PrivacyInfo.xcprivacy` (`NSPrivacyCollectedDataTypes`), which lists the five rows above. It declares no tracking and one required-reason API, `UserDefaults`, with reasons `CA92.1` and `1C8F.1` (the app group shared with the widgets). The Watch app has its own manifest, `Watch/PrivacyInfo.xcprivacy`, with no collected data. The sign-in SDK ships its own manifest.
 3. The privacy policy's "Persi for iPhone" section. It must describe the account, the relay, push notifications, the microphone, and voice providers on the user's own key.
 
-Settle this before answering: with an account, the relay also stores the project title, thread title and a status line of recent threads, to send notifications (`relay_agent_activity_rows` in `infra/relay/src/persistence/schema.ts`). By Apple's definition that looks like User Content > Other User Content, linked, App Functionality. The recommendation is to declare it. The Android answers in `apps/android/play/listing/en-US/data-safety.md` go further and declare messages and photos too, because a computer reached through the account may be reached through the relay.
+The last row is there because, with an account, the relay also stores the project title, thread title and a status line of recent threads, to send notifications (`relay_agent_activity_rows` in `infra/relay/src/persistence/schema.ts`). By Apple's definition that is User Content > Other User Content, linked, App Functionality, so the manifest declares it. The Android answers in `apps/android/play/listing/en-US/data-safety.md` go further and declare messages and photos too, because a computer reached through the account may be reached through the relay.
 
 ## Export compliance
 
@@ -189,7 +190,7 @@ The App ID needs Sign in with Apple and Push Notifications, and the App Group `g
 
 ## App Review notes
 
-Limit 4000. Count: 3987.
+Limit 4000. Count: 3986.
 
 Three paragraphs answer earlier App Review messages, so keep them in every submission. The VPN paragraph answers the automated VPN check that rejected 0.1.0 (2) under 2.1.0 on October 19, 2026, because the app recognizes Tailscale addresses. The Live Activity and Apple Watch paragraphs answer the question of December 10, 2026 (guideline 2.1): does the app include widgets, and how to view them.
 
@@ -219,7 +220,7 @@ PERMISSIONS
 - Background audio: keeps a voice turn going when the phone locks.
 
 DATA
-With sign-in we keep the account name, email and user ID; a device ID, the phone's name, model, iOS version, app version and push token; and the titles, status and model name of recent projects and threads, for notifications. A title can begin with the first words of a message. The sign-in service receives a device identifier when the app starts. Messages, photos and files go to the user's own computers, which pass them to the AI tools the user set up; our relay does not store them. Speech recognition is Apple's, on the device when the language allows. Voice audio goes through the user's computer to an outside voice service only when the user has set one up with their own key; a recorded memo goes to one through the user's Mac only after the user agrees. No ads, no tracking.
+With sign-in we keep the account name, email and user ID; a device ID, the device type, model, iOS version, app version and push token; and the titles, status and model name of recent projects and threads, for notifications. A title can begin with the first words of a message. The sign-in service receives a device identifier when the app starts. Messages, photos and files go to the user's own computers, which pass them to the AI tools the user set up; our relay does not store them. Speech recognition is Apple's, on the device when the language allows. Voice audio goes through the user's computer to an outside voice service only when the user has set one up with their own key; a recorded memo goes to one through the user's Mac only after the user agrees. No ads, no tracking.
 
 VPN: the app has no VPN functionality. It does not use the NetworkExtension framework and has no VPN entitlement. It opens standard HTTP, HTTPS and WebSocket connections. Some users reach their computers over a private network they already run with a separate app, such as Tailscale; Persi then connects to that address, as a browser would.
 
