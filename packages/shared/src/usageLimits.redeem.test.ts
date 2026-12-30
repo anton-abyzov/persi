@@ -175,6 +175,24 @@ describe("the reset on show and the one a request spends", () => {
       });
   });
 
+  it("redeems on a connected machine when a newer hub with windows names no reset", () => {
+    const newest = hub("newest", read(late, unnamed));
+    const count = { count: 1, expires: undefined };
+    const native = machine("native", read(early, chooses(names("first"))));
+    const away = machine("away", read(early, chooses(names("first"))), false);
+    for (const machines of [[native], [native, away]])
+      for (const hosts of orders(...machines, newest))
+        expect(board(...hosts)).toEqual({ ...count, host: "native", input: { instanceId } });
+    // A machine out of reach is not a way to redeem; the count and expiry only inform.
+    for (const hosts of orders(away, newest))
+      expect(board(...hosts)).toEqual({
+        count: 1,
+        expires: expiry("first"),
+        host: undefined,
+        input: undefined,
+      });
+  });
+
   it("asks a connected host for the reset an offline balance shows", () => {
     for (const hosts of orders(
       hub("near", read("unknown", names("second"))),

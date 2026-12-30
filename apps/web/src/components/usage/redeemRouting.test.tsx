@@ -57,6 +57,7 @@ import { usageLimitsBannerItem } from "../chat/ComposerUsageLimits";
 import { resetBannerModel } from "./alerts/resetBanner.logic";
 import { resetExpiryAccounts } from "./alerts/resetExpiry";
 import { ResetExpiryBanner } from "./alerts/ResetExpiryBanner";
+import { ResetCredits } from "./UsageLimits";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
 
 const HOUR = 3_600_000;
@@ -193,6 +194,10 @@ const click = async (button: HTMLElement | undefined | null) => {
 const USE = /^Use reset/;
 const CONFIRM = /^(Use credit|Use 1 reset)$/;
 
+/** The dialog's button. The banner's own can read the same when the provider picks. */
+const confirms = () =>
+  buttons(CONFIRM).filter((button) => button.dataset.testid !== "reset-expiry-use");
+
 interface Surface {
   readonly name: "board" | "banner" | "composer";
   readonly view: (hosts: readonly Host[]) => ReactNode;
@@ -241,10 +246,7 @@ const banner: Surface = {
     [...document.querySelectorAll('[data-testid="reset-expiry-row"]')]
       .map((row) => /(\d+ d )?(\d+ h )?(\d+ min )?left/.exec(row.textContent ?? "")?.[0] ?? "?")
       .join(" + "),
-  ask: async () => {
-    expect(buttons(USE)).toHaveLength(1);
-    await click(buttons(USE)[0]);
-  },
+  ask: async () => click(document.querySelector<HTMLElement>('[data-testid="reset-expiry-use"]')),
 };
 const composer: Surface = {
   name: "composer",
@@ -279,14 +281,14 @@ async function useReset(surface: Surface, hosts: readonly Host[]) {
   let shown = surface.shown();
   await surface.ask();
   if (surface.name === "board") shown = boardShown;
-  expect(buttons(CONFIRM)).toHaveLength(1);
+  expect(confirms()).toHaveLength(1);
   expect(mocks.consume).not.toHaveBeenCalled();
   await click(buttons(/^Cancel$/)[0]);
-  expect(buttons(CONFIRM)).toHaveLength(0);
+  expect(confirms()).toHaveLength(0);
   expect(mocks.consume).not.toHaveBeenCalled();
   await surface.ask();
   expect(mocks.consume).not.toHaveBeenCalled();
-  await click(buttons(CONFIRM)[0]);
+  await click(confirms()[0]);
   return { shown, sent: sent() };
 }
 
@@ -434,8 +436,8 @@ const CASES: Case[] = [
       const shows = {
         // Its count, without the expiry of a reset nobody can name.
         board: "1 banked",
-        // It lists none, so the banner names the older hub's.
-        banner: "20 h left + 21 h left",
+        // It lists none, so the banner names as many of the older hub's as it counts.
+        banner: "21 h left",
         composer: "1 reset credit banked",
       };
       return {
@@ -447,7 +449,11 @@ const CASES: Case[] = [
           hub("unnamed", unnamed),
         ],
         shows: shows[surface.name],
-        sends: surface === composer ? toHub("named", "named-credit", "local") : toHub("named"),
+        sends: {
+          board: toHub("named"),
+          banner: toHub("named", "named-credit-1"),
+          composer: toHub("named", "named-credit", "local"),
+        }[surface.name],
       };
     }),
   ),
@@ -507,6 +513,8 @@ const CASES: Case[] = [
   ),
 ];
 
+const unnamedHub: Reading = { at: 1, count: 1, expires: 10, named: false };
+
 /** Balances whose next reset cannot be promised, so no expiry stands beside Use reset. */
 CASES.push(
   ...([board, composer] as const).flatMap((surface): Case[] => {
@@ -540,8 +548,22 @@ CASES.push(
         shows: count(1),
         sends: toHub("near", "near-credit", surface === composer ? "local" : "near"),
       },
+      {
+        name: "8 connected machine, newer hub with windows that names no reset",
+        surface,
+        hosts: [machine("native", { ...native, at: 6 }), hub("unnamed", unnamedHub)],
+        shows: count(1),
+        sends: toMachine(at),
+      },
     ];
   }),
+  {
+    name: "8 connected machine, newer hub with windows that names no reset",
+    surface: banner,
+    hosts: [machine("native", { ...native, at: 6 }), hub("unnamed", unnamedHub)],
+    shows: "16 h left",
+    sends: toMachine("native", "native-credit-2"),
+  },
   {
     name: "7d connected machine that lets the provider pick, offline balance on show",
     surface: board,
@@ -568,11 +590,10 @@ describe("what Use reset sends, from readings to request", () => {
 
 it("says on the banner that the provider picks when the machine cannot choose", async () => {
   await render(banner, [machine("native", { ...native, chooses: false })]);
-  const button = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-  await click(button("reset-expiry-use"));
+  await banner.ask();
   expect(document.body.textContent).toContain("Codex picks which");
   expect(mocks.consume).not.toHaveBeenCalled();
-  await click(button("reset-expiry-confirm-use"));
+  await click(confirms()[0]);
   expect(sent()).toEqual([toMachine("native")]);
 });
 
@@ -589,14 +610,55 @@ describe("a reset that was already used", () => {
       mocks.consume.mockResolvedValueOnce({ _tag: "Success", value: { outcome: outcome! } });
       await render(surface, [machine("native", { ...native, at: 3 }), hub("near", near)]);
       await surface.ask();
-      await click(buttons(CONFIRM)[0]);
+      await click(confirms()[0]);
       expect(document.body.textContent).toContain(says);
-      expect(buttons(CONFIRM)).toHaveLength(0);
+      expect(confirms()).toHaveLength(0);
       expect(sent()).toEqual([
         toHub("near", "near-credit", surface === composer ? "local" : "near"),
       ]);
     },
   );
+});
+
+it.each([board, banner, composer])(
+  "$name: a double click sends one request, and a later use another",
+  async (surface) => {
+    await render(surface, [machine("native", { ...native, at: 3 }), hub("near", near)]);
+    const request = toHub("near", "near-credit", surface === composer ? "local" : "near");
+    await surface.ask();
+    const [confirm] = confirms();
+    await act(async () => {
+      confirm!.click();
+      confirm!.click();
+    });
+    expect(sent()).toEqual([request]);
+    await surface.ask();
+    await click(confirms()[0]);
+    expect(sent()).toEqual([request, request]);
+  },
+);
+
+it("ends the confirmation when its credits are hidden, even if they return", async () => {
+  const draw = (message: string | null) =>
+    act(async () =>
+      root.render(
+        <ResetCredits
+          environmentId={local}
+          input={{ instanceId: ProviderInstanceId.make("codex") }}
+          credits={{ availableCount: 1 }}
+          now={now}
+          banner={{ label: "studio-host", message }}
+        />,
+      ),
+    );
+  await draw("1 full reset expires soon.");
+  await click(buttons(USE)[0]);
+  expect(confirms()).toHaveLength(1);
+  await draw(null);
+  expect(confirms()).toHaveLength(0);
+  await draw("1 full reset expires soon.");
+  expect(confirms()).toHaveLength(0);
+  expect(mocks.consume).not.toHaveBeenCalled();
 });
 
 describe("the reset on show or its target changes while the confirmation is open", () => {
@@ -671,7 +733,33 @@ describe("the reset on show or its target changes while the confirmation is open
       to: [machine("native", { ...picks, at: 1, expires: 4, credit: "later-credit" })],
       closes: true,
       sends: (at = "native") => toMachine(at),
+      surfaces: everywhere,
+    },
+    {
+      name: "6i the count drops on a machine that names no reset",
+      from: [machine("native", { at: 2, count: 2, expires: 10, named: false })],
+      to: [machine("native", { at: 1, count: 1, expires: 10, named: false })],
+      closes: true,
+      sends: (at = "native") => toMachine(at),
+      // The banner lists named resets only.
       surfaces: [board, composer],
+    },
+    {
+      name: "6j the count drops on a machine that lets the provider pick",
+      from: [machine("native", picks)],
+      to: [machine("native", { ...picks, at: 1, count: 2 })],
+      closes: true,
+      sends: (at = "native") => toMachine(at),
+      surfaces: everywhere,
+    },
+    {
+      name: "6k the expiry left out of a balance that names no reset changes",
+      from: [machine("native", { at: 2, count: 2, expires: 10, named: false })],
+      to: [machine("native", { at: 1, count: 2, expires: 8, named: false })],
+      closes: true,
+      sends: (at = "native") => toMachine(at),
+      // The composer's report does not carry that expiry.
+      surfaces: [board],
     },
     {
       name: "6h the last reset is gone",
@@ -693,20 +781,20 @@ describe("the reset on show or its target changes while the confirmation is open
     const at = surface === composer ? "local" : undefined;
     await render(surface, change.from);
     await surface.ask();
-    expect(buttons(CONFIRM)).toHaveLength(1);
+    expect(confirms()).toHaveLength(1);
     await render(surface, change.to);
     expect(mocks.consume).not.toHaveBeenCalled();
-    expect(buttons(CONFIRM)).toHaveLength(change.closes ? 0 : 1);
+    expect(confirms()).toHaveLength(change.closes ? 0 : 1);
     if (change.closes) {
       // It is over: the old target coming back does not ask by itself.
       await render(surface, change.from);
-      expect(buttons(CONFIRM)).toHaveLength(0);
+      expect(confirms()).toHaveLength(0);
       await render(surface, change.to);
       expect(mocks.consume).not.toHaveBeenCalled();
       if (!change.sends(at)) return;
       await surface.ask();
     }
-    await click(buttons(CONFIRM)[0]);
+    await click(confirms()[0]);
     expect(sent()).toEqual([change.sends(at)]);
   });
 });

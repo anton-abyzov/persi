@@ -429,13 +429,24 @@ describe("two machines on one account", () => {
       expect(account.expiring.map(({ id }) => id)).toEqual(["kept"]);
     });
 
-    it("keeps the machine's list when an older hub host sends only a count", () => {
-      const account = withHub(staleBalance, {
-        checkedAt: at(-2 * hour),
-        left: [kept],
-        lists: false,
+    it("names no more of the machine's resets than a newer count from an older hub host", () => {
+      const counting = (native: typeof staleBalance, ...left: Array<typeof kept>) => {
+        const account = withHub(native, { checkedAt: at(-2 * hour), left, lists: false });
+        return [
+          account.credits.fullResetExpiries?.map(({ id }) => id),
+          account.credits.availableCount,
+        ];
+      };
+      const later = credit("later", 90 * hour);
+      // The one that expires first is the one spent first.
+      expect(counting(staleBalance, kept)).toEqual([["kept"], 1]);
+      expect(counting(staleBalance, used, kept, later)).toEqual([["used", "kept"], 3]);
+      // A reset that ended before the count was read is not part of it.
+      const ended = machine({
+        checkedAt: at(-5 * hour),
+        left: [credit("ended", -3 * hour), kept],
       });
-      expect(account.expiring.map(({ id }) => id)).toEqual(["used", "kept"]);
+      expect(counting(ended, kept, later)).toEqual([["kept"], 2]);
     });
 
     it("uses a hub balance read without usage windows, whether or not the machine has any", () => {
