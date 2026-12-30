@@ -2798,6 +2798,40 @@ describe("DesktopWindow", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect.each(["json", "png"] as const)(
+    "keeps a capture being attached when the time of its %s file cannot change",
+    (locked) =>
+      Effect.gen(function* () {
+        const real = yield* FileSystem.FileSystem;
+        const stateDir = yield* real.makeTempDirectoryScoped();
+        const main = makeAppWindow(1);
+        yield* TestClock.setTime(expiryNow);
+        const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne);
+        yield* setCaptureAge(stateDir, captureOne, expiryLimitMs - 1_000);
+        const offered = [{ ...capture, recovered: true }];
+        const lockedFile = Layer.succeed(FileSystem.FileSystem, {
+          ...real,
+          utimes: (path, atime, mtime) =>
+            path.endsWith(`.${locked}`)
+              ? // A missing file: the real error, without changing the capture.
+                real.utimes(`${path}.missing`, atime, mtime)
+              : real.utimes(path, atime, mtime),
+        });
+        yield* Effect.gen(function* () {
+          assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
+          yield* readSnapShot.handler(captureOne, main.event);
+        }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window], lockedFile)));
+
+        // Persi quit before the attachment was saved, and starts again past the old limit.
+        yield* TestClock.setTime(expiryNow + 2_000);
+        yield* Effect.gen(function* () {
+          yield* (yield* DesktopSnapShot.DesktopSnapShot).initialize;
+          assert.deepEqual(yield* files, [`${captureOne}.json`, `${captureOne}.png`]);
+          assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
+        }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window])));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("reveals only the window that asked for the capture", () =>
     Effect.gen(function* () {
       const main = makeFakeBrowserWindow();

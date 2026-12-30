@@ -881,6 +881,29 @@ describe("captures recovered from a closed window", () => {
     }
   });
 
+  it("reads an accepted capture at once, also while another one is being attached", async () => {
+    const waiting: Parameters<typeof mountCoordinator>[0] = [{ ...second, recovered: true }];
+    const app = await mountCoordinator(waiting);
+    const slowRead = Promise.withResolvers<typeof routedCapture>();
+    try {
+      waiting.push(routedCapture);
+      app.readSnapShot.mockReturnValueOnce(slowRead.promise);
+      await app.run(() => window.dispatchEvent(new Event("focus")));
+      expect(app.readSnapShot.mock.calls).toEqual([[routedCapture.id]]);
+
+      // The read restarts the 7 days on disk, so it must not wait: Persi may quit before then.
+      await app.run(() => press(app.offers()[0]?.actionProps));
+      expect(app.readSnapShot.mock.calls).toEqual([[routedCapture.id], [second.id]]);
+      expect(attached()).toEqual([]);
+
+      await app.run(() => slowRead.resolve(routedCapture));
+      expect(attached()).toEqual([routedCapture.id, second.id]);
+      expect(app.readSnapShot).toHaveBeenCalledTimes(2);
+    } finally {
+      await app.unmount();
+    }
+  });
+
   it("offers the capture again when attaching it fails", async () => {
     const app = await mountCoordinator([{ ...routedCapture, recovered: true }]);
     try {
