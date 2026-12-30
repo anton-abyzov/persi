@@ -36,8 +36,8 @@ remove it, not counting time asleep.
 
 If Persi closes while a capture waits, or the Persi window the capture was meant for does, the main
 window offers it to you: on the next launch, or when you return to that window. It does not offer
-one that is still in its draft, but it can offer one you sent shortly before. The offer names the
-captured app and window and the time. Choose **Attach** to add it to the open chat, or **Delete** to
+one that is still in its draft, but it can offer one you sent shortly before. A window that reloads
+does the same for its own captures. The offer names the captured app and window and the time. Choose **Attach** to add it to the open chat, or **Delete** to
 remove it. If you close the offer, it comes back on the next launch, for up to 7 days after the
 capture.
 

@@ -203,13 +203,20 @@ const JOURNAL_PROBE_KEY = ComposerDraftKey.make("draft:snap-shot-probe");
  */
 const SEND_SETTLE_MINUTES = 10;
 const MINUTE_MS = 60_000;
-/** Outlives a reload of this window, but not Persi: after a restart the capture is offered. */
+/** Outlives a reload of this window, so that no image is attached twice by itself. */
 const KEPT_STORAGE_KEY = "studio:kept-snap-shots";
 
 /** A capture attached in this run whose file is still needed. */
 interface KeptSnapShot {
   /** The project whose coordinator composer it went to, if it did. */
   readonly projectRef: ScopedProjectRef | null;
+  /**
+   * It was attached before this window (re)loaded. If its image is missing now, the reload may
+   * have lost it or the message it was in, so the capture is offered and never deleted by itself.
+   */
+  readonly uncertain?: boolean;
+  /** Saving its draft failed. */
+  failed?: boolean;
   /** Since when its draft cannot be journaled yet, though nothing is wrong. */
   waitingSince?: number;
   /** Since its image left the draft: the minutes counted, and when the last one was. */
@@ -221,7 +228,7 @@ function readKeptSnapShots(): Map<string, KeptSnapShot> {
     const saved = JSON.parse(window.sessionStorage.getItem(KEPT_STORAGE_KEY) ?? "[]") as Array<
       [string, ScopedProjectRef | null]
     >;
-    return new Map(saved.map(([id, projectRef]) => [id, { projectRef }]));
+    return new Map(saved.map(([id, projectRef]) => [id, { projectRef, uncertain: true }]));
   } catch {
     return new Map();
   }
@@ -353,7 +360,7 @@ async function checkJournal(
         continue;
       }
       if (entry && entry.editedAt >= attachedAt) return "failed";
-      // Held back by a send, or broken? See whether as many bytes, all zero, can be written.
+      // Held back by a send, or broken? See whether as many bytes, all zero, can be saved.
       const size = image?.sizeBytes ?? 0;
       await journal.write({
         key: JOURNAL_PROBE_KEY,
@@ -374,8 +381,9 @@ async function checkJournal(
         editedAt: 0,
         synced: true,
       });
+      const probe = await journal.read(JOURNAL_PROBE_KEY);
       await journal.remove(JOURNAL_PROBE_KEY);
-      return "waiting";
+      return probe ? "waiting" : "failed";
     }
     return expired ? "failed" : "gone";
   };
@@ -399,6 +407,7 @@ async function checkJournal(
  * Attaches a capture. It is deleted ("delivered") only once its draft is on disk. With "kept" and
  * "waiting" it is attached, or was already sent or removed, but only the capture itself is safe
  * on disk. `again`: a draft already had the image, so it is only saved, never attached.
+ * `onAttached` runs as soon as the image is in the draft.
  */
 export async function deliverSnapShot(
   bridge: DesktopSnapShotBridge,
@@ -406,6 +415,7 @@ export async function deliverSnapShot(
   target: CaptureTarget,
   focus = true,
   again = false,
+  onAttached: () => void = () => undefined,
 ): Promise<DeliveryResult> {
   const store = useComposerDraftStore.getState();
   updateSnapShotAnimationSource(item.id, item.source);
@@ -445,6 +455,7 @@ export async function deliverSnapShot(
         },
       ]);
     }
+    onAttached();
     const saved = await checkJournal(capture.id, attachedAt, () =>
       findInCoordinator(capture.id, target.projectRef),
     );
@@ -472,6 +483,7 @@ export async function deliverSnapShot(
   ) {
     throw new Error("Remove an attachment, then try this capture again.");
   }
+  onAttached();
   const persisted: PersistedComposerImageAttachment = {
     id: capture.id,
     name: file.name,
@@ -751,10 +763,13 @@ export function SnapShotCoordinator() {
   const keptRef = useRef<Map<string, KeptSnapShot> | null>(null);
   keptRef.current ??= readKeptSnapShots();
   const kept = keptRef.current;
+  // Drains that no person asked for skip these, or their sound and error would keep repeating.
+  const failedIdsRef = useRef(new Set<string>());
+  const coordinatorsRef = useRef(new Map<string, () => void>());
   const wakeRef = useRef<{ at: number; timer: ReturnType<typeof setTimeout> } | null>(null);
   const resolveCaptureTargetRef = useRef(resolveCaptureTarget);
   resolveCaptureTargetRef.current = resolveCaptureTarget;
-  const drainRef = useRef<() => Promise<void>>(async () => undefined);
+  const drainRef = useRef<(quiet?: boolean) => Promise<void>>(async () => undefined);
 
   const withdrawOffer = useCallback(() => {
     const offer = offerRef.current;
@@ -844,13 +859,34 @@ export function SnapShotCoordinator() {
 
   useEffect(() => withdrawOffer, [withdrawOffer]);
 
+  /** Notices a kept image that is sent or removed, or comes back because the send failed. */
+  const noticeKept = useCallback(() => {
+    for (const [id, { gone, projectRef, uncertain }] of kept) {
+      if (!uncertain && Boolean(gone) === Boolean(findCapturedImage(id, projectRef))) {
+        void drainRef.current(true);
+        return;
+      }
+    }
+  }, [kept]);
+
+  const watchCoordinator = useCallback(
+    ({ environmentId, projectId }: ScopedProjectRef) => {
+      const key = JSON.stringify([environmentId, projectId]);
+      if (coordinatorsRef.current.has(key)) return;
+      const composer = getProjectCoordinatorComposer(environmentId, projectId);
+      coordinatorsRef.current.set(key, composer.subscribe(noticeKept));
+    },
+    [noticeKept],
+  );
+
   const keepSnapShot = useCallback(
     (id: string, entry: KeptSnapShot | null) => {
       if (entry) kept.set(id, entry);
       else kept.delete(id);
+      if (entry?.projectRef) watchCoordinator(entry.projectRef);
       writeKeptSnapShots(kept);
     },
-    [kept],
+    [kept, watchCoordinator],
   );
 
   /** Looks at the captures again after this time, or sooner. */
@@ -860,7 +896,7 @@ export function SnapShotCoordinator() {
     clearTimeout(wakeRef.current?.timer);
     const timer = setTimeout(() => {
       wakeRef.current = null;
-      void drainRef.current();
+      void drainRef.current(true);
     }, ms);
     wakeRef.current = { at, timer };
   }, []);
@@ -880,7 +916,7 @@ export function SnapShotCoordinator() {
         // No journal for this draft: until the image is sent or removed, the capture is its only
         // copy that is safe on disk. That also holds for one attached before a restart.
         if (!place.durable) {
-          if (!entry) keepSnapShot(id, { projectRef: null });
+          if (!entry || entry.uncertain) keepSnapShot(id, { projectRef: null });
           return true;
         }
         if (!entry?.waitingSince) return false;
@@ -897,7 +933,7 @@ export function SnapShotCoordinator() {
         else drainIn(overdue ? MINUTE_MS : JOURNAL_RETRY_MS);
         return true;
       }
-      if (!entry) return false;
+      if (!entry || entry.uncertain) return false;
       if (offerRef.current?.id === id) withdrawOffer();
       const now = Date.now();
       entry.gone ??= { minutes: 0, at: now };
@@ -912,194 +948,218 @@ export function SnapShotCoordinator() {
   );
 
   useEffect(() => {
-    // Notices a kept image that is sent or removed, or comes back because the send failed.
+    const coordinators = coordinatorsRef.current;
     const unsubscribe = useComposerDraftStore.subscribe((state, before) => {
-      if (state.draftsByThreadKey === before.draftsByThreadKey) return;
-      for (const [id, { gone, projectRef }] of kept) {
-        if (Boolean(gone) === Boolean(findCapturedImage(id, projectRef))) {
-          void drainRef.current();
-          return;
-        }
-      }
+      if (state.draftsByThreadKey !== before.draftsByThreadKey) noticeKept();
     });
+    for (const { projectRef } of kept.values()) if (projectRef) watchCoordinator(projectRef);
     return () => {
       unsubscribe();
+      for (const stop of coordinators.values()) stop();
+      coordinators.clear();
       clearTimeout(wakeRef.current?.timer);
       wakeRef.current = null;
     };
-  }, [kept]);
+  }, [kept, noticeKept, watchCoordinator]);
 
-  const drain = useCallback(async () => {
-    const bridge = getDesktopSnapShotBridge();
-    if (!bridge) return;
-    if (drainingRef.current) {
-      rerunRequestedRef.current = true;
-      return drainingRef.current;
-    }
+  const drain = useCallback(
+    async (quiet?: boolean) => {
+      const bridge = getDesktopSnapShotBridge();
+      if (!bridge) return;
+      if (!quiet) failedIdsRef.current.clear();
+      if (drainingRef.current) {
+        rerunRequestedRef.current = true;
+        return drainingRef.current;
+      }
 
-    const operation = (async () => {
-      do {
-        rerunRequestedRef.current = false;
-        const pending: ReadonlyArray<WaitingSnapShot> = await bridge.listPendingSnapShots();
-        if (!pending.some((item) => item.id === offerRef.current?.id)) withdrawOffer();
-        for (const id of kept.keys()) {
-          if (!pending.some((item) => item.id === id)) keepSnapShot(id, null);
-        }
-        for (const id of acceptedRef.current.keys()) {
-          if (pending.some((item) => item.id === id)) continue;
-          acceptedRef.current.delete(id);
-          captureTargetsRef.current.delete(id);
-          captureLocationsRef.current.delete(id);
+      const operation = (async () => {
+        do {
+          rerunRequestedRef.current = false;
+          const pending: ReadonlyArray<WaitingSnapShot> = await bridge.listPendingSnapShots();
+          if (!pending.some((item) => item.id === offerRef.current?.id)) withdrawOffer();
+          for (const id of kept.keys()) {
+            if (!pending.some((item) => item.id === id)) keepSnapShot(id, null);
+          }
+          for (const id of acceptedRef.current.keys()) {
+            if (pending.some((item) => item.id === id)) continue;
+            acceptedRef.current.delete(id);
+            captureTargetsRef.current.delete(id);
+            captureLocationsRef.current.delete(id);
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: "Snapshot could not be attached",
+                description: "Its file is missing or damaged. Take the snapshot again.",
+              }),
+            );
+          }
+          for (const item of pending) {
+            if (!acceptedRef.current.has(item.id) && (await settleKeptSnapShot(bridge, item.id))) {
+              continue;
+            }
+            if (failedIdsRef.current.has(item.id)) continue;
+            const known = kept.get(item.id);
+            const place = findCapturedImage(item.id, known?.projectRef);
+            const accepted = acceptedRef.current.has(item.id);
+            // The person decides about these. A normal capture is attached by itself, but only once.
+            const byChoice = Boolean(item.recovered || known?.uncertain || accepted);
+            // One already in a draft was attached before a restart or reload, and only needs saving.
+            if (byChoice && !accepted && (!place || known?.failed)) {
+              if (!offerRef.current && !declinedIdsRef.current.has(item.id)) {
+                offerRecoveredSnapShot(bridge, item);
+              }
+              continue;
+            }
+            // Attaching failed: forget the choice, so the capture is offered again.
+            const offerAgain = () => {
+              if (!byChoice) {
+                failedIdsRef.current.add(item.id);
+                return;
+              }
+              acceptedRef.current.delete(item.id);
+              captureTargetsRef.current.delete(item.id);
+              captureLocationsRef.current.delete(item.id);
+              rerunRequestedRef.current = true;
+            };
+            if (!byChoice) playCaptureSound(item.id);
+            const capturedTarget = place
+              ? null
+              : await resolveSnapShotDeliveryTarget(
+                  captureTargetsRef.current,
+                  item.id,
+                  resolveCaptureTarget,
+                );
+            // A draft that already has the image gets no second copy, and no other draft gets one.
+            const target =
+              place?.target ??
+              (capturedTarget
+                ? resolveExistingSnapShotTarget(capturedTarget, routeThreadRef)
+                : null);
+            if (!target) {
+              await dismissSnapShotAnimation(item.id);
+              soundedCaptureIdsRef.current.delete(item.id);
+              offerAgain();
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: "Snapshot taken, but no project is available",
+                  description: byChoice
+                    ? "Add a project, then attach the snapshot."
+                    : "Add a project, then capture the window again.",
+                }),
+              );
+              continue;
+            }
+
+            const projectRef = isCoordinatorSnapShotTarget(target) ? target.projectRef : null;
+            if (place && !known) keepSnapShot(item.id, { projectRef, uncertain: true });
+            try {
+              const captureLocation = captureLocationsRef.current.get(item.id);
+              const read = acceptedRef.current.get(item.id);
+              const result = await deliverSnapShot(
+                read ? { ...bridge, readSnapShot: () => read } : bridge,
+                item,
+                target,
+                false,
+                place !== null,
+                // At once, not when delivery ends: the window may reload before that.
+                () => {
+                  if (!place) keepSnapShot(item.id, { projectRef });
+                },
+              );
+              const entry = kept.get(item.id);
+              if (result === "delivered") keepSnapShot(item.id, null);
+              else {
+                if (entry) {
+                  delete entry.failed;
+                  if (result === "waiting") entry.waitingSince = Date.now();
+                  else delete entry.waitingSince;
+                }
+                // It may have been sent or removed already.
+                rerunRequestedRef.current = true;
+              }
+              // A recovered capture never lands out of sight: open the conversation it went to.
+              const outOfSight =
+                byChoice &&
+                captureLocation?.requestedHref === router.state.location.href &&
+                !sameSnapShotTarget(currentTargetRef.current, target);
+              const href = !captureLocation
+                ? null
+                : outOfSight
+                  ? captureLocation.returnHref
+                  : snapShotReturnHref(
+                      captureLocation.requestedHref,
+                      router.state.location.href,
+                      captureLocation.returnHref,
+                    );
+              if (href) await router.navigate({ href });
+              await afterNextPaint();
+              if (
+                sameSnapShotTarget(currentTargetRef.current, target) &&
+                !isCoordinatorSnapShotTarget(target)
+              )
+                dispatchSnapShotComposerFocus();
+              captureLocationsRef.current.delete(item.id);
+              captureTargetsRef.current.delete(item.id);
+              acceptedRef.current.delete(item.id);
+              soundedCaptureIdsRef.current.delete(item.id);
+            } catch (error) {
+              const entry = kept.get(item.id);
+              if (entry) {
+                entry.failed = true;
+                delete entry.waitingSince;
+              }
+              await dismissSnapShotAnimation(item.id);
+              soundedCaptureIdsRef.current.delete(item.id);
+              offerAgain();
+              // It was attached, and sent or removed since. That is no error.
+              const wasAttached = place !== null || (entry !== undefined && !entry.uncertain);
+              if (wasAttached && !findCapturedImage(item.id, projectRef)) {
+                failedIdsRef.current.delete(item.id);
+                rerunRequestedRef.current = true;
+                continue;
+              }
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: "Snapshot failed",
+                  description: `Capture ${item.id}: ${
+                    error instanceof Error ? error.message : "Try the capture again."
+                  }`,
+                }),
+              );
+            }
+          }
+        } while (rerunRequestedRef.current);
+      })()
+        .catch((error: unknown) => {
+          dismissAllSnapShotAnimations();
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: "Snapshot could not be attached",
-              description: "Its file is missing or damaged. Take the snapshot again.",
+              title: "Snapshot failed",
+              description: error instanceof Error ? error.message : "Try the capture again.",
             }),
           );
-        }
-        for (const item of pending) {
-          if (!acceptedRef.current.has(item.id) && (await settleKeptSnapShot(bridge, item.id))) {
-            continue;
-          }
-          const place = findCapturedImage(item.id, kept.get(item.id)?.projectRef);
-          // One that is already in a draft was attached before a restart, and only needs saving.
-          if (
-            item.recovered &&
-            !acceptedRef.current.has(item.id) &&
-            (!place || kept.has(item.id))
-          ) {
-            if (!offerRef.current && !declinedIdsRef.current.has(item.id)) {
-              offerRecoveredSnapShot(bridge, item);
-            }
-            continue;
-          }
-          // Attaching failed: forget the choice, so the capture is offered again.
-          const offerAgain = () => {
-            if (!item.recovered) return;
-            acceptedRef.current.delete(item.id);
-            captureTargetsRef.current.delete(item.id);
-            captureLocationsRef.current.delete(item.id);
-            rerunRequestedRef.current = true;
-          };
-          if (!item.recovered) playCaptureSound(item.id);
-          const capturedTarget = place
-            ? null
-            : await resolveSnapShotDeliveryTarget(
-                captureTargetsRef.current,
-                item.id,
-                resolveCaptureTarget,
-              );
-          // A draft that already has the image gets no second copy, and no other draft gets one.
-          const target =
-            place?.target ??
-            (capturedTarget ? resolveExistingSnapShotTarget(capturedTarget, routeThreadRef) : null);
-          if (!target) {
-            await dismissSnapShotAnimation(item.id);
-            soundedCaptureIdsRef.current.delete(item.id);
-            offerAgain();
-            toastManager.add(
-              stackedThreadToast({
-                type: "error",
-                title: "Snapshot taken, but no project is available",
-                description: item.recovered
-                  ? "Add a project, then attach the snapshot."
-                  : "Add a project, then capture the window again.",
-              }),
-            );
-            continue;
-          }
-
-          try {
-            const captureLocation = captureLocationsRef.current.get(item.id);
-            const read = acceptedRef.current.get(item.id);
-            const result = await deliverSnapShot(
-              read ? { ...bridge, readSnapShot: () => read } : bridge,
-              item,
-              target,
-              false,
-              place !== null,
-            );
-            if (result === "delivered") keepSnapShot(item.id, null);
-            else {
-              keepSnapShot(item.id, {
-                projectRef: isCoordinatorSnapShotTarget(target) ? target.projectRef : null,
-                ...(result === "waiting" ? { waitingSince: Date.now() } : {}),
-              });
-              // It may have been sent or removed already.
-              rerunRequestedRef.current = true;
-            }
-            // A recovered capture never lands out of sight: open the conversation it went to.
-            const outOfSight =
-              item.recovered &&
-              captureLocation?.requestedHref === router.state.location.href &&
-              !sameSnapShotTarget(currentTargetRef.current, target);
-            const href = !captureLocation
-              ? null
-              : outOfSight
-                ? captureLocation.returnHref
-                : snapShotReturnHref(
-                    captureLocation.requestedHref,
-                    router.state.location.href,
-                    captureLocation.returnHref,
-                  );
-            if (href) await router.navigate({ href });
-            await afterNextPaint();
-            if (
-              sameSnapShotTarget(currentTargetRef.current, target) &&
-              !isCoordinatorSnapShotTarget(target)
-            )
-              dispatchSnapShotComposerFocus();
-            captureLocationsRef.current.delete(item.id);
-            captureTargetsRef.current.delete(item.id);
-            acceptedRef.current.delete(item.id);
-            soundedCaptureIdsRef.current.delete(item.id);
-          } catch (error) {
-            // The image may be in the draft all the same, and be sent from there.
-            const projectRef = isCoordinatorSnapShotTarget(target) ? target.projectRef : null;
-            if (findCapturedImage(item.id, projectRef)) keepSnapShot(item.id, { projectRef });
-            await dismissSnapShotAnimation(item.id);
-            soundedCaptureIdsRef.current.delete(item.id);
-            offerAgain();
-            toastManager.add(
-              stackedThreadToast({
-                type: "error",
-                title: "Snapshot failed",
-                description: `Capture ${item.id}: ${
-                  error instanceof Error ? error.message : "Try the capture again."
-                }`,
-              }),
-            );
-          }
-        }
-      } while (rerunRequestedRef.current);
-    })()
-      .catch((error: unknown) => {
-        dismissAllSnapShotAnimations();
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Snapshot failed",
-            description: error instanceof Error ? error.message : "Try the capture again.",
-          }),
-        );
-      })
-      .finally(() => {
-        drainingRef.current = null;
-      });
-    drainingRef.current = operation;
-    return operation;
-  }, [
-    offerRecoveredSnapShot,
-    keepSnapShot,
-    kept,
-    settleKeptSnapShot,
-    playCaptureSound,
-    resolveCaptureTarget,
-    routeThreadRef,
-    router,
-    withdrawOffer,
-  ]);
+        })
+        .finally(() => {
+          drainingRef.current = null;
+        });
+      drainingRef.current = operation;
+      return operation;
+    },
+    [
+      offerRecoveredSnapShot,
+      keepSnapShot,
+      kept,
+      settleKeptSnapShot,
+      playCaptureSound,
+      resolveCaptureTarget,
+      routeThreadRef,
+      router,
+      withdrawOffer,
+    ],
+  );
   drainRef.current = drain;
 
   useEffect(() => {
