@@ -72,8 +72,8 @@ targets:
         INFOPLIST_KEY_NSCameraUsageDescription: Scan the QR code shown by Persi on your computer, and take photos or record video you choose to attach to a message.
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to Persi on computers in your home or office network.
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: Save pictures from your chats to your photo library.
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: Dictate messages and talk to Persi by voice, also from Siri and CarPlay. With Built-in voice, audio stays on this device when on-device recognition supports your language. With GPT-Live, it goes to OpenAI on your own key. With your permission, recorded memos go through your Mac to OpenAI via ChatGPT.
-        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Turns what you say into message text and voice turns with Persi, with Apple's speech recognition, on this device when your language allows.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Dictate messages, talk to Persi (also from Siri), and record voice and video memos. Apple recognizes speech on this device when your language allows, otherwise on its servers. Audio goes through your computer to OpenAI for GPT-Live, and for voice or video memo analysis you allow, and to ElevenLabs if you turn on Transcribe with ElevenLabs.
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Turns speech into text for messages, search, voice turns with Persi, memos and Apple Watch dictation, with Apple's speech recognition. It runs on this device when your language allows. Otherwise messages, search and voice turns send audio to Apple.
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         # Persi Connect. Public values, read from the environment when

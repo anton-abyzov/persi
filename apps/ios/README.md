@@ -218,7 +218,7 @@ A link can also start this: `specwithcode://pair?link=<URL-encoded connection li
 
 ## App Store
 
-`App/PrivacyInfo.xcprivacy` declares no tracking and no collected data: the app talks only to the user's own machines. It declares one required-reason API, `UserDefaults` (reason `CA92.1`, data the app itself reads and writes), used for the appearance preference and the device name. Add an entry there before using any other required-reason API, such as file timestamps, system boot time or disk space.
+`App/PrivacyInfo.xcprivacy` is the iPhone and iPad app's privacy manifest. It declares no tracking, and five collected data types, each linked to the user and used for app functionality: Name, Email Address and User ID (sign-in), Device ID (the phone's registration for notifications and sign-in) and Other User Content (project and thread titles kept for notifications and Live Activities). It declares one required-reason API, `UserDefaults`, with reasons `CA92.1` (data the app itself reads and writes) and `1C8F.1` (voice settings shared with the app's own extensions through its App Group). `Watch/PrivacyInfo.xcprivacy` is the Watch app's own manifest: no collected data, because the Watch talks only to the paired iPhone, and `UserDefaults` with `CA92.1`. Keep both in step with the App Privacy answers in `docs/app-store.md`. Add an entry there before using any other required-reason API, such as file timestamps, system boot time or disk space.
 
 ## Fonts
 
