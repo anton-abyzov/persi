@@ -2038,16 +2038,29 @@ struct AgentTests {
       expect(over.change(after: 150, line: line) == .lost, "a real break still loses it")
     }
     expect(LiveElements.oneLine == ["AXTextField", "AXComboBox", "AXSearchField"], "a browser's one-line fields get keys")
-    // 2066: a shot under way when the step went out may already show its effect. It is not the
-    // "before" picture, so the change is still found.
+    // 2066: a shot under way when the step went out is neither the "before" picture nor proof. It
+    // may show a flash from before the step, so only a shot started after the step proves a change.
     var during = FrameStore()
     let shot = { (image: CGImage, t: Double, done: Double) in
       AgentFrame(image: image, t: t, map: tiny, view: CaptureView(pid: 10, windows: [81]), epoch: 0, done: done)
     }
     during.add(shot(dark, 100, 170), grid: grid(10), admitted: true, epoch: 0)
     during.add(shot(lit, 300, 370), grid: grid(200), admitted: true, epoch: 0)
-    expect(during.change(after: 340, line: 0) == .changed(370), "a change seen by a shot under way still counts")
+    expect(during.change(after: 340, line: 0) == .pending, "a shot under way when the step went out is not proof")
     expect(during.change(after: 370, line: 0) == .pending, "a shot that answered before the step is its before picture")
+    var flash = during
+    flash.add(shot(dark, 400, 420), grid: grid(10), admitted: true, epoch: 0)
+    expect(flash.change(after: 340, line: 0) == .pending, "a flash gone again by the first later shot is no change")
+    during.add(shot(lit, 400, 420), grid: grid(200), admitted: true, epoch: 0)
+    expect(during.change(after: 340, line: 0) == .changed(420), "a shot started after the step proves the change")
+    // The same holds for the watched area.
+    var area = FrameStore()
+    area.add(shot(dark, 100, 170), grid: grid(10), admitted: true, epoch: 0)
+    area.watch(AgentInk.point(x: 308, y: 208, label: nil).guideArea)
+    area.add(shot(lit, 300, 370), grid: grid(10), admitted: true, epoch: 0)
+    expect(area.change(after: 340, line: 0) == .pending, "a watched area seen by a shot under way is not proof")
+    area.add(shot(lit, 400, 420), grid: grid(10), admitted: true, epoch: 0)
+    expect(area.change(after: 340, line: 0) == .atTarget(420), "a later shot of the watched area is")
     still.invalidate()
     still.add(AgentFrame(image: lit, t: 1800, map: tiny, view: sampled.view, epoch: still.epoch),
               grid: grid(20), admitted: true, epoch: still.epoch)

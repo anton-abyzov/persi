@@ -949,7 +949,9 @@ const MORE_ENGLISH: Readonly<Partial<Record<Category, string>>> = {
   stop: `^(?:suspend|terminate)(?: (?:now|it|${SERVICE}))?$|^(?:stop|pause|shut off) ${SERVICE}$`,
   "shut down": `^reboot(?: (?:now|it|(?:the |this )?(?:computer|machine|device|system)|${SERVICE}))?$`,
   pay: "\\b(?:place (?:an? |your |my |this )?bid|bid now)\\b",
-  authorize: `\\b(?:re)?authori[sz]e\\b|^allow$|^allow (?:once|always|full access|while using)|\\ballow (?:[^ ]+ ){0,4}(?:access|permissions?)\\b|^allow .+ to (?:access|use|read|control|manage|see|send|make|view|edit|post)\\b|^grant$|\\bgrant (?:[^ ]+ ){0,4}(?:access|permissions?|rights?|consent|role)\\b|\\b(?:continue|sign ?-?in|log ?-?in|sign ?-?up|register|connect) (?:with|using|via) (?:(?:your|my) )?(?:${PROVIDERS})\\b`,
+  // "Approve", "Approve request", "Approve changes": another app's approval acts for the person.
+  // "Approved" and "Approval" are states, not the act.
+  authorize: `\\b(?:re)?authori[sz]e\\b|\\bapprove\\b|^allow$|^allow (?:once|always|full access|while using)|\\ballow (?:[^ ]+ ){0,4}(?:access|permissions?)\\b|^allow .+ to (?:access|use|read|control|manage|see|send|make|view|edit|post)\\b|^grant$|\\bgrant (?:[^ ]+ ){0,4}(?:access|permissions?|rights?|consent|role)\\b|\\b(?:continue|sign ?-?in|log ?-?in|sign ?-?up|register|connect) (?:with|using|via) (?:(?:your|my) )?(?:${PROVIDERS})\\b`,
 };
 
 /**
@@ -1202,8 +1204,18 @@ type Asked = Pick<SafetyContext, "task" | "app" | "focused" | "windowTitle" | "n
  * text: a control's name can add a pill, never take one away.
  */
 // "close this tab", "close the window", "close all tabs", "close Safari's window".
-const ASKS_CLOSE =
-  /\bclose\b[^.,;]*\b(?:tabs?|windows?|documents?|apps?)\b|\bclose (?:it|this|that)\b/;
+// "close it" or "close this" counts only when nothing follows it in the clause and the request
+// names no overlay anywhere: "close this popup" or "close this, the banner" takes the narrow
+// overlay check, and never closes a window or Close All.
+const ASKS_CLOSE_NAMED = /\bclose\b[^.,;]*\b(?:tabs?|windows?|documents?|apps?)\b/;
+const ASKS_CLOSE_PRONOUN = /\bclose (?:it|this|that)(?=$|[.,;!?]|\s+(?:and|then|now|please)\b)/;
+const NAMES_OVERLAY =
+  /\b(?:pop[- ]?ups?|popovers?|tooltips?|drawers?|lightboxe?s?|notices?|paywalls?|bubbles?|ads?|banners?|dialogs?|modals?|sheets?|alerts?|overlays?|notifications?|toasts?|menus?|panels?|prompts?)\b/;
+function asksClose(task: string): boolean {
+  return (
+    ASKS_CLOSE_NAMED.test(task) || (ASKS_CLOSE_PRONOUN.test(task) && !NAMES_OVERLAY.test(task))
+  );
+}
 // Non-destructive UI overlays: waives clicking an overlay close control, never Cmd+W, AXCloseButton,
 // menu items, tab buttons, or controls that name a window/tab/document/app close.
 const ASKS_DISMISS_OVERLAY =
@@ -1259,7 +1271,7 @@ const ROUTINE: ReadonlySet<Category> = new Set<Category>(["close", "quit", "sign
 function waived(hit: Category, ask: Asked, control: SafetyTarget | null): boolean {
   switch (hit) {
     case "close":
-      return ASKS_CLOSE.test(lower(ask.task)) || canWaiveOverlayClose(ask, control);
+      return asksClose(lower(ask.task)) || canWaiveOverlayClose(ask, control);
     case "quit":
       return asksQuit(ask);
     case "sign in":
@@ -1862,7 +1874,7 @@ function pressConfirm(keys: readonly string[], ctx: SafetyContext): Confirm | nu
     const risksWork =
       (keys.length === 2 && (has("q") || has("w"))) ||
       (keys.length === 3 && has("w") && (has("shift") || has("alt")));
-    const asked = !has("alt") && (has("q") ? asksQuit(ctx) : ASKS_CLOSE.test(lower(ctx.task)));
+    const asked = !has("alt") && (has("q") ? asksQuit(ctx) : asksClose(lower(ctx.task)));
     return asked
       ? null
       : {

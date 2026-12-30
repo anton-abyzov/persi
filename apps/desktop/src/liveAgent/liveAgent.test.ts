@@ -14270,10 +14270,10 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(r.count("confirm")).toBe(0);
       expect(r.turnRequests[1]?.feedback).toContain("last presses showed no visible change");
       // The press nobody saw work stays open in the ledger: a done is asked for once more. The
-      // presses after it were seen, so what the new picture shows is the answer.
+      // presses after it prove only themselves, so the answer is told as a sight.
       expect(r.turnRequests[2]?.feedback).toContain('Not confirmed on this Mac: press "All Clear"');
-      expect(r.rows[0]?.outcome).toBe("done");
-      expect(r.says()).toEqual(["It shows 816."]);
+      expect(r.rows[0]?.outcome).toBe("unverified");
+      expect(r.says()).toEqual([seenText("It shows 816.")]);
     });
 
     it.each([
@@ -14407,6 +14407,53 @@ describe("opening by name and the progress rule (t80)", () => {
       }),
     };
 
+    it("asks before another app's Approve button by press or click, with or without a low score", async () => {
+      const scorerOff = {
+        grants: () => ({ grant: { ...plan, decider: "off" as const }, check: async () => true }),
+      };
+      for (const name of ["Approve", "Approve request", "Approve changes"])
+        for (const verb of ["press #2", "click 30 70"])
+          for (const [label, setup] of [
+            ["low score", { grants: planGrants, ...lowRisk }],
+            ["scorer off", scorerOff],
+          ] as const) {
+            const r = openRig({
+              ...setup,
+              answers: {
+                observe: () =>
+                  frameBody({
+                    window: { id: 1, title: "Review" },
+                    elements: [field, { ...search, name }],
+                    focused: null,
+                  }),
+                waitChange: () => ({ changed: true, atTarget: true, t: 30 }),
+                confirm: () => ({ answer: "cancel" }),
+              },
+              turns: [stream(`${verb}\ndone "Finished."\n`)],
+            });
+            r.typed("Review the pull request");
+            await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+            const what = `${name} ${verb} ${label}`;
+            expect(r.count("confirm"), what).toBe(1);
+            expect(r.acts(), what).toHaveLength(0);
+          }
+      // Approving the pill still lets the step run.
+      const approved = openRig({
+        grants: planGrants,
+        ...lowRisk,
+        answers: {
+          observe: () => frameBody({ elements: [field, { ...search, name: "Approve" }] }),
+          waitChange: () => ({ changed: true, atTarget: true, t: 30 }),
+          confirm: () => ({ answer: "approve" }),
+        },
+        turns: [stream("press #2\n"), stream('done "Approved."\n')],
+      });
+      approved.typed("Review the pull request");
+      await vi.waitFor(() => expect(approved.rows).toHaveLength(1));
+      expect(approved.count("confirm")).toBe(1);
+      expect(approved.acts()).toMatchObject([{ verb: "pressElement", n: 2 }]);
+    }, 20000);
+
     it("asks before the same button by another verb, and calls no unseen step a success", async () => {
       let waits = 0;
       const r = openRig({
@@ -14484,6 +14531,181 @@ describe("opening by name and the progress rule (t80)", () => {
       r.typed("tidy up");
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
       expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+    });
+
+    it("never counts a repaint elsewhere as proof of an approved Delete", async () => {
+      for (const verb of ["press #3", `click ${field.x + 2} ${field.y + 2}`]) {
+        const r = openRig({
+          grants: planGrants,
+          ...lowRisk,
+          answers: {
+            observe: twoButtons("Delete", "Cabin class"),
+            act: () => ({ outcome: "done", t: 20 }),
+            waitChange: () => ({ changed: true, by: "frame", t: 30 }),
+            confirm: () => ({ answer: "approve" }),
+          },
+          turns: [stream(`${verb}\ndone "Deleted."\n`), stream('done "Deleted."\n')],
+        });
+        r.typed("tidy up");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.count("confirm"), verb).toBe(1);
+        expect(r.acts(), verb).toHaveLength(1);
+        expect(r.rows[0], verb).toMatchObject({ outcome: "unverified" });
+        expect(r.says(), verb).not.toContain("Deleted.");
+      }
+    });
+
+    it("proves an approved Delete by a change at its button or its acted area", async () => {
+      for (const [verb, proof] of [
+        ["press #3", { changed: true, by: "element", atTarget: true, t: 30 }],
+        [`click ${field.x + 2} ${field.y + 2}`, { changed: true, by: "region", t: 30 }],
+      ] as const) {
+        const r = openRig({
+          grants: planGrants,
+          ...lowRisk,
+          answers: {
+            observe: twoButtons("Delete", "Cabin class"),
+            act: () => ({ outcome: "done", t: 20 }),
+            waitChange: () => proof,
+            confirm: () => ({ answer: "approve" }),
+          },
+          turns: [stream(`${verb}\ndone "Deleted."\n`), stream('done "Deleted."\n')],
+        });
+        r.typed("tidy up");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.count("confirm"), verb).toBe(1);
+        expect(r.rows[0], verb).toMatchObject({ outcome: "done" });
+      }
+    });
+
+    // Delete #3 is focused in a list window. Looks after the act are later; with `gone` they no
+    // longer show it (the item went).
+    const deleteList = (acted: () => boolean, removes: boolean) => () => {
+      const gone = () => acted() && removes;
+      return frameBody({
+        t: acted() ? 40 : 10,
+        window: { id: 1, title: "Items" },
+        elements: [
+          search,
+          ...(gone() ? [] : [{ ...field, n: 3, role: "AXButton", name: "Delete" }]),
+          { ...field, n: 4, x: 700, y: 500, role: "AXButton", name: "Cabin class" },
+        ],
+        focused: gone()
+          ? null
+          : { role: "AXButton", name: "Delete", isTextField: false, isSecure: false },
+      });
+    };
+    const deleteVerbs = [
+      "press #3",
+      `click ${field.x + 2} ${field.y + 2}`,
+      "press delete",
+      "press cmd+backspace",
+      "press return",
+    ];
+    const noTarget = ["apps", "folders", "facts"] as LiveAgentCapability[];
+
+    it("never counts a frame-only repaint as proof of any approved Delete, with or without waitTarget", async () => {
+      for (const verb of deleteVerbs)
+        for (const capabilities of [ALL, noTarget]) {
+          const what = `${verb} ${capabilities.length}`;
+          let acted = false;
+          const r = openRig({
+            grants: planGrants,
+            ...lowRisk,
+            capabilities,
+            answers: {
+              observe: deleteList(() => acted, false),
+              act: () => {
+                acted = true;
+                return { outcome: "done", t: 20 };
+              },
+              waitChange: () => ({ changed: true, by: "frame", t: 30 }),
+              confirm: () => ({ answer: "approve" }),
+            },
+            turns: [stream(`${verb}\ndone "Deleted."\n`), stream('done "Deleted."\n')],
+          });
+          r.typed("delete this item");
+          await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+          expect(r.count("confirm"), what).toBe(1);
+          expect(r.acts(), what).toHaveLength(1);
+          expect(r.rows[0], what).toMatchObject({ outcome: "unverified" });
+          expect(r.says(), what).not.toContain("Deleted.");
+          r.loop.close();
+        }
+    }, 20000);
+
+    it("proves an approved Delete when its button is gone from the next look of the window", async () => {
+      for (const verb of deleteVerbs)
+        for (const capabilities of [ALL, noTarget]) {
+          const what = `${verb} ${capabilities.length}`;
+          let acted = false;
+          const r = openRig({
+            grants: planGrants,
+            ...lowRisk,
+            capabilities,
+            answers: {
+              observe: deleteList(() => acted, true),
+              act: () => {
+                acted = true;
+                return { outcome: "done", t: 20 };
+              },
+              waitChange: () => ({ changed: true, by: "frame", t: 30 }),
+              confirm: () => ({ answer: "approve" }),
+            },
+            turns: [stream(`${verb}\ndone "Deleted."\n`), stream('done "Deleted."\n')],
+          });
+          r.typed("delete this item");
+          await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+          expect(r.count("confirm"), what).toBe(1);
+          expect(r.acts(), what).toHaveLength(1);
+          expect(r.rows[0], what).toMatchObject({ outcome: "done" });
+          expect(r.says(), what).toEqual(["Deleted."]);
+          r.loop.close();
+        }
+    }, 20000);
+
+    it("never proves an approved Delete when its confirm sheet closed with Cancel", async () => {
+      for (const capabilities of [ALL, noTarget]) {
+        let acted = false;
+        const r = openRig({
+          grants: planGrants,
+          ...lowRisk,
+          capabilities,
+          answers: {
+            // Return took the sheet's default Cancel: both buttons left, the item stayed.
+            observe: () =>
+              frameBody({
+                t: acted ? 40 : 10,
+                window: { id: 1, title: "Items" },
+                elements: [
+                  search,
+                  { ...field, n: 4, x: 700, y: 500, role: "AXRow", name: "Report.pdf" },
+                  ...(acted
+                    ? []
+                    : [
+                        { ...field, n: 3, role: "AXButton", name: "Delete" },
+                        { ...field, n: 5, x: 600, role: "AXButton", name: "Cancel" },
+                      ]),
+                ],
+                focused: acted
+                  ? null
+                  : { role: "AXButton", name: "Delete", isTextField: false, isSecure: false },
+              }),
+            act: () => {
+              acted = true;
+              return { outcome: "done", t: 20 };
+            },
+            waitChange: () => ({ changed: true, by: "frame", t: 30 }),
+            confirm: () => ({ answer: "approve" }),
+          },
+          turns: [stream('press return\ndone "Deleted."\n'), stream('done "Deleted."\n')],
+        });
+        r.typed("delete this item");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.rows[0], `${capabilities.length}`).toMatchObject({ outcome: "unverified" });
+        expect(r.says()).not.toContain("Deleted.");
+        r.loop.close();
+      }
     });
 
     it("asks for Return on a window that names no control", async () => {
@@ -14577,11 +14799,88 @@ describe("opening by name and the progress rule (t80)", () => {
         await vi.waitFor(() => expect(r.rows).toHaveLength(1));
         return r;
       };
-      const proven = await run('done "The results are listed."\n');
-      expect(proven.rows[0]).toMatchObject({ outcome: "done" });
-      expect(proven.says()).toEqual(["The results are listed."]);
+      // A press on the field proves the field, not Search: the doubt stays and is told as a sight.
+      const seen = await run('done "The results are listed."\n');
+      expect(seen.rows[0]).toMatchObject({ outcome: "unverified" });
+      expect(seen.says()).toEqual([seenText("The results are listed.")]);
       // Without saying what is seen, only the doubt is left.
       expect((await run("done\n")).says()).toEqual([UNSURE_TEXT]);
+    });
+
+    it("keeps a missed or quiet write in doubt when only a later Search is seen to work", async () => {
+      const requests = [
+        "enter Paris then search",
+        "search for Paris and tell me the results",
+        "find flights to Paris and tell me the cheapest",
+        "search Paris and read me the first result",
+      ];
+      for (const request of requests)
+        for (const missed of [true, false]) {
+          let acts = 0;
+          let waits = 0;
+          const r = openRig({
+            grants: planGrants,
+            answers: {
+              observe: form,
+              // Typing Paris misses its field, or goes in and shows nothing. Only Search shows.
+              act: () =>
+                missed && ++acts === 1
+                  ? { outcome: "stale_target", reason: "target_not_hit", t: 20 }
+                  : { outcome: "done", t: 20 },
+              waitChange: (body) => {
+                const searched = (body as { element?: number }).element === 2;
+                waits++;
+                return searched
+                  ? { changed: true, atTarget: true, t: 60 }
+                  : { changed: false, t: 30 };
+              },
+            },
+            turns: [
+              stream('type #1 "Paris"\n'),
+              stream("press #2\n"),
+              stream('done "Finished."\n'),
+              stream('done "Finished."\n'),
+            ],
+          });
+          r.typed(request);
+          await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+          const what = `${request} ${missed ? "missed" : "quiet"}`;
+          expect(waits, what).toBeGreaterThan(0);
+          expect(r.turnRequests.at(-1)?.feedback, what).toContain(
+            'Not confirmed on this Mac: type "Paris"',
+          );
+          expect(r.rows[0], what).toMatchObject({ outcome: "unverified" });
+          expect(r.says(), what).toEqual([seenText("Finished.")]);
+        }
+    });
+
+    it("settles an answer request when Paris is retyped into the same field before Search", async () => {
+      for (const request of [
+        "search for Paris and tell me the results",
+        "find flights to Paris and tell me the cheapest",
+      ]) {
+        let acts = 0;
+        const r = openRig({
+          grants: planGrants,
+          answers: {
+            observe: form,
+            act: () =>
+              ++acts === 1
+                ? { outcome: "stale_target", reason: "target_not_hit", t: 20 }
+                : { outcome: "done", t: 20 },
+            waitChange: () => ({ changed: true, atTarget: true, t: 60 }),
+          },
+          turns: [
+            stream('type #1 "Paris"\n'),
+            stream('type #1 "Paris"\npress #2\ndone "Finished."\n'),
+            stream('done "Finished."\n'),
+          ],
+        });
+        r.typed(request);
+        await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+        expect(r.rows[0], request).toMatchObject({ outcome: "done" });
+        expect(r.says(), request).toEqual(["Finished."]);
+      }
     });
 
     it("tells the answer it had after the last look, and drops it when more was done", async () => {
@@ -14609,9 +14908,10 @@ describe("opening by name and the progress rule (t80)", () => {
       const last = await run('done "The results are listed."\n');
       expect(last.rows[0]).toMatchObject({ outcome: "unverified" });
       expect(last.says()).toEqual([seenText("Delta, $300.")]);
+      // A press on the field proves the field, not Search: the newer answer, still told as a sight.
       const more = await run("press #1\n", 'done "Now $280 is listed."\n');
-      expect(more.rows[0]).toMatchObject({ outcome: "done" });
-      expect(more.says()).toEqual(["Now $280 is listed."]);
+      expect(more.rows[0]).toMatchObject({ outcome: "unverified" });
+      expect(more.says()).toEqual([seenText("Now $280 is listed.")]);
     });
 
     it("says nothing was done when nothing ran, however often the planner calls it done", async () => {
@@ -15376,6 +15676,32 @@ describe("opening by name and the progress rule (t80)", () => {
       await vi.waitFor(() => expect(idle.rows).toHaveLength(1));
       expect(idle.turnRequests.length).toBeLessThanOrEqual(3);
       expect(idle.rows[0]).toMatchObject({ ended: "stalled" });
+    });
+
+    it("starts a fresh model turn after a takeover, under a new request id", async () => {
+      // A waiting look of the old turn must never take the screen seen after the person's input.
+      let id = 0;
+      const held = Promise.withResolvers<object>();
+      const r = openRig({
+        grants: planGrants,
+        ...lowRisk,
+        requestId: () => `request-000${++id}`,
+        answers: { observe: form, waitChange: () => held.promise },
+        turns: [stream("press #2\n"), stream('done "Finished."\n')],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.count("waitChange")).toBe(1));
+      r.loop.handle({ event: "takeover" });
+      held.resolve({ changed: false, t: 30 });
+      await flush();
+      r.loop.handle({ event: "idle" });
+      await vi.waitFor(() => expect(r.turnRequests).toHaveLength(2));
+      const [before, after] = r.turnRequests;
+      expect(after?.feedback).toContain("mouse or keyboard");
+      expect(before?.request).toBeDefined();
+      expect(after?.request).toBeDefined();
+      expect(after?.request).not.toBe(before?.request);
+      r.loop.close();
     });
   });
 

@@ -3320,6 +3320,63 @@ describe("the owner's first real test", () => {
     ).toBe("confirm");
   });
 
+  it("keeps Close All and Cmd+W gated on 'close this popup' (2021 review 3)", () => {
+    const closeAll = { role: "AXButton", name: "Close All" };
+    const click = { verb: "click", x: 30, y: 70, button: "left", count: 1 } as const;
+    const closeKey = { verb: "press", keys: ["cmd", "w"] } as const;
+    for (const task of [
+      "close this popup",
+      "close that dialog",
+      "close it popup menu",
+      "close this, the pop up",
+      "close it, the cookie notice",
+      "close this popover",
+      "close this, the popup",
+      "close it, the banner",
+      "close this! popup",
+      "close this and the popup",
+      "close it. then the toast",
+      "close that, the alert prompt",
+    ]) {
+      expect(
+        assessCommand({ verb: "pressElement", n: 1 }, { ...chrome, task, target: closeAll })
+          .verdict,
+        `press: ${task}`,
+      ).toBe("confirm");
+      expect(assessCommand(click, { ...chrome, task, target: closeAll }).verdict, task).toBe(
+        "confirm",
+      );
+      expect(
+        assessCommand(closeKey, { ...chrome, task, focused: field("Search") }).verdict,
+        `cmd+w: ${task}`,
+      ).toBe("confirm");
+    }
+    // The overlay's own close button still runs, and a bare "close this" still closes.
+    expect(
+      assessCommand(
+        { verb: "pressElement", n: 1 },
+        { ...chrome, task: "close this popup", target: { role: "AXButton", name: "Close" } },
+      ).verdict,
+    ).toBe("allow");
+    for (const task of [
+      "close this",
+      "close it",
+      "close it now",
+      "close this please",
+      "close it please",
+      "close it, thanks",
+      "close that, then search",
+      "close that and then search",
+      "close this tab",
+      "close the window",
+      "close all tabs",
+    ])
+      expect(
+        assessCommand(closeKey, { ...chrome, task, focused: field("Search") }).verdict,
+        task,
+      ).toBe("allow");
+  });
+
   it("counts a high score on any control that is not plainly harmless", () => {
     const press = { verb: "pressElement", n: 1 } as const;
     for (const name of ["Archive", "Ta bort", "\u062d\u0630\u0641", "Save changes"]) {

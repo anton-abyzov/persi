@@ -105,6 +105,18 @@ describe("confirm class: visibility, plans, teams, access and bookings", () => {
       expect(verdict("AXButton", name), name).toBe("allow");
   });
 
+  it("asks for another app's Approve button, and not for a page or a state that only says so", () => {
+    for (const name of ["Approve", "Approve request", "Approve changes", "Approve and run"]) {
+      expect(verdict("AXButton", name), name).toBe("confirm");
+      expect(verdict("AXButton", name, { task: "Review the pull request" }), name).toBe("confirm");
+      const click: AgentCommand = { verb: "click", x: 30, y: 70, button: "left", count: 1 };
+      expect(assessCommand(click, on("AXButton", name)).verdict, name).toBe("confirm");
+    }
+    for (const name of ["Approved", "Approvals", "Awaiting approval"])
+      expect(verdict("AXButton", name), name).toBe("allow");
+    expect(verdict("AXLink", "How to approve a pull request - GitHub Docs")).toBe("allow");
+  });
+
   it("asks for a role that is also a job only when the step is about access", () => {
     for (const name of ["Editor", "Project manager"]) {
       expect(verdict("AXButton", name, { task: "give Ann access" }), name).toBe("confirm");
