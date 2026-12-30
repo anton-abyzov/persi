@@ -32,6 +32,13 @@ import {
   scheduleSnapShotAnimationDestination,
 } from "../../lib/snapShotAnimation";
 
+// Base UI turns its layout effects off when it loads without a document, and then no toast
+// ever leaves its "starting" state. Give it one while it loads.
+await vi.hoisted(async () => {
+  vi.stubGlobal("document", new EventTarget());
+  await import("@base-ui/react/toast");
+  vi.unstubAllGlobals();
+});
 const routing = vi.hoisted(() => {
   const runtime = {
     projectKey: null as string | null,
