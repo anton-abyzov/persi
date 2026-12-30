@@ -3167,6 +3167,101 @@ describe("DesktopWindow", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  // An offered capture on a disk where only `working` still succeeds. The clock moved back, so the
+  // mark is newer than the capture.
+  const captureOnFailingDisk = Effect.fnUntraced(function* (working: string) {
+    const real = yield* FileSystem.FileSystem;
+    const stateDir = yield* real.makeTempDirectoryScoped();
+    const main = makeAppWindow(1);
+    yield* TestClock.setTime(expiryNow);
+    const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne, true);
+    yield* setCaptureAge(stateDir, captureOne, 2_000);
+    const mark = `${stateDir}/snap-shots/${captureOne}.offered`;
+    const markTime = DateTime.toDate(DateTime.makeUnsafe(expiryNow + 60 * 60 * 1_000));
+    yield* real.utimes(mark, markTime, markTime);
+    // A path that does not exist: the real error, and nothing changes.
+    const unless = (works: boolean, path: string) => (works ? path : `${path}/missing`);
+    const failing = Layer.succeed(FileSystem.FileSystem, {
+      ...real,
+      remove: (path, options) =>
+        working === "removing the mark"
+          ? real.remove(path, options)
+          : real.remove(`${path}/missing`),
+      writeFileString: (path, data, options) =>
+        real.writeFileString(unless(working === "writing into the mark", path), data, options),
+      utimes: (path, atime, mtime) =>
+        real.utimes(
+          unless(
+            working === "changing the time of the json file"
+              ? path.endsWith(".json")
+              : working === "changing the time of the png file"
+                ? path.endsWith(".png")
+                : working === "changing times, not reading the mark",
+            path,
+          ),
+          atime,
+          mtime,
+        ),
+      // Looking inside a file as if it were a folder fails, but not with "not found".
+      stat: (path) =>
+        real.stat(
+          unless(working !== "changing times, not reading the mark" || path !== mark, path),
+        ),
+    });
+    return {
+      main,
+      files,
+      offered: [{ ...capture, recovered: true }],
+      failing: yield* snapShotSession(stateDir, [main.window], failing),
+      restarted: yield* snapShotSession(stateDir, [main.window]),
+    };
+  });
+
+  it.effect.each(["nothing", "changing times, not reading the mark"])(
+    "refuses Attach when the old offer may still count: %s works",
+    (working) =>
+      Effect.gen(function* () {
+        const { main, files, offered, failing, restarted } = yield* captureOnFailingDisk(working);
+        yield* Effect.gen(function* () {
+          assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
+          const attach = yield* Effect.exit(readSnapShot.handler(captureOne, main.event));
+          assert(Exit.isFailure(attach), "Attach was accepted");
+          // Kept and still listed, so the page offers it again.
+          assert.deepEqual(yield* files, offeredFiles);
+          assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
+        }).pipe(Effect.provide(failing));
+
+        // On a working disk Attach is accepted, and then the capture outlives the limit.
+        yield* Effect.gen(function* () {
+          assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
+          yield* readSnapShot.handler(captureOne, main.event);
+        }).pipe(Effect.provide(restarted));
+        assert.deepEqual(yield* files, [`${captureOne}.json`, `${captureOne}.png`]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each([
+    "removing the mark",
+    "writing into the mark",
+    "changing the time of the json file",
+    "changing the time of the png file",
+  ])("accepts Attach and keeps the capture when only %s works", (working) =>
+    Effect.gen(function* () {
+      const { main, offered, failing, restarted } = yield* captureOnFailingDisk(working);
+      yield* Effect.gen(function* () {
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
+        yield* readSnapShot.handler(captureOne, main.event);
+      }).pipe(Effect.provide(failing));
+
+      // Persi quit before the attachment was saved, and starts more than 7 days later.
+      yield* TestClock.setTime(expiryNow + 2 * expiryLimitMs);
+      yield* Effect.gen(function* () {
+        yield* (yield* DesktopSnapShot.DesktopSnapShot).initialize;
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
+      }).pipe(Effect.provide(restarted));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect.each(["before", "after"] as const)(
     "keeps a capture when the startup cleanup would delete it just %s the listing claims it",
     (moment) =>
