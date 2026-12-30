@@ -333,10 +333,11 @@ async function checkJournal(id: string, current: () => DraftPlace | null): Promi
   let expired = false;
   const check = async (): Promise<JournalState> => {
     let place = current();
-    for (let again = false; place?.durable;) {
+    // First only read: scheduling counts as an edit, and could replace a newer copy on the host.
+    for (let attempt = 0; place?.durable; attempt += 1) {
       const { durable, snapshot } = place;
-      if (again) durableComposerDrafts.journalAgain(durable, snapshot);
-      else durableComposerDrafts.schedule(durable, snapshot);
+      if (attempt === 1) durableComposerDrafts.schedule(durable, snapshot);
+      if (attempt === 2) durableComposerDrafts.journalAgain(durable, snapshot);
       await durableComposerDrafts.journalSettled();
       if (expired) return "failed";
       const entry = await journal.read(durable.key);
@@ -344,7 +345,7 @@ async function checkJournal(id: string, current: () => DraftPlace | null): Promi
       place = current();
       // A new chat became a thread meanwhile, and its draft moved along.
       if (place && place.durable?.key !== durable.key) {
-        again = false;
+        attempt = -1;
         continue;
       }
       const image = imageIn(snapshot);
@@ -357,9 +358,8 @@ async function checkJournal(id: string, current: () => DraftPlace | null): Promi
       )
         return "saved";
       if (!place) return "gone";
-      if (durableComposerDrafts.isHeld(durable.key)) return "waiting";
-      if (again) return "failed";
-      again = true;
+      if (attempt > 0 && durableComposerDrafts.isHeld(durable.key)) return "waiting";
+      if (attempt === 2) return "failed";
     }
     return "gone";
   };
