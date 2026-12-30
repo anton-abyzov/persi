@@ -752,7 +752,7 @@ async function mountCoordinator(
     },
     /** Whether something else is drawn over the toasts. */
     covered: false,
-    // Only a card that the real toast list has mounted is found.
+    // Only a card that the toast list has mounted is found.
     getElementById: (id: string) =>
       renderer?.root.findAll((node) => node.type === "button" && node.props.id === id)[0]
         ? cardPart(id)
@@ -845,7 +845,10 @@ async function mountCoordinator(
   };
 }
 
-/** The real toast list with its limit of three, and one button for each card's Attach. */
+/**
+ * Base UI's toast list with its limit of three, and a bare button for each card's Attach. The
+ * app's own card is tested in SnapShotCoordinator.card.test.tsx.
+ */
 function OfferCards() {
   const { toasts } = Toast.useToastManager();
   return createElement(
