@@ -27,6 +27,7 @@ import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -973,25 +974,45 @@ export const make = Effect.gen(function* () {
    * any single one that works is enough:
    * - the mark is removed, or else written into, so that it no longer counts;
    * - the files become newer than a mark that still counts, also after the clock moved back.
+   * Fails when none did: accepting the capture then could let a later run delete it.
    */
   const withdrawOffer = Effect.fn("desktop.snapShot.withdrawOffer")(function* (id: string) {
     const mark = path.join(captureDirectory, id + OFFERED_SUFFIX);
-    yield* fileSystem.remove(mark, { force: true }).pipe(
+    const withdrawn = yield* fileSystem.remove(mark, { force: true }).pipe(
       // Appended: emptying it first would leave a valid mark if the write then failed.
       Effect.catch(() => fileSystem.writeFileString(mark, OFFER_WITHDRAWN, { flag: "a" })),
-      Effect.ignore,
+      Effect.exit,
     );
-    const stillCountsFrom = yield* fileSystem.stat(mark).pipe(
-      Effect.map((info) =>
-        Number(info.size) > 0 ? -Infinity : (Option.getOrUndefined(info.mtime)?.getTime() ?? 0),
-      ),
-      Effect.orElseSucceed(() => -Infinity),
-    );
+    // When the mark is from, if it still counts. Infinity: that cannot be told.
+    const countsFrom = Exit.isSuccess(withdrawn)
+      ? undefined
+      : yield* fileSystem.stat(mark).pipe(
+          Effect.map((info) =>
+            Number(info.size) > 0
+              ? undefined
+              : (Option.getOrUndefined(info.mtime)?.getTime() ?? Infinity),
+          ),
+          Effect.catch((cause) =>
+            Effect.succeed(cause.reason._tag === "NotFound" ? undefined : Infinity),
+          ),
+        );
     const now = yield* Clock.currentTimeMillis;
-    const time = DateTime.toDate(DateTime.makeUnsafe(Math.max(now, stillCountsFrom + 1)));
-    yield* Effect.forEach([".json", ".png"], (suffix) =>
-      fileSystem.utimes(path.join(captureDirectory, id + suffix), time, time).pipe(Effect.ignore),
+    const time = DateTime.toDate(
+      DateTime.makeUnsafe(
+        countsFrom === undefined || countsFrom === Infinity ? now : Math.max(now, countsFrom + 1),
+      ),
     );
+    const files = [".json", ".png"].map((suffix) => path.join(captureDirectory, id + suffix));
+    yield* Effect.forEach(files, (file) => fileSystem.utimes(file, time, time).pipe(Effect.ignore));
+    if (countsFrom === undefined) return;
+    // Read back, because a disk may round the time.
+    const savedAt = yield* Effect.forEach(files, (file) =>
+      fileSystem.stat(file).pipe(
+        Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime() ?? -Infinity),
+        Effect.orElseSucceed(() => -Infinity),
+      ),
+    );
+    if (!savedAt.some((saved) => saved > countsFrom)) return yield* withdrawn;
   }, captureFilesMutex.withPermits(1));
 
   const discardCapture = Effect.fn("desktop.snapShot.discardCapture")(function* (id: string) {
@@ -1841,7 +1862,7 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         attachingIds.add(id);
         // A read means it is being attached. This waits for a mark that is being written, and
-        // none is written after it.
+        // none is written after it. A failure here refuses Attach, and the page offers it again.
         yield* withdrawOffer(id);
         const metadata = yield* fileSystem
           .readFileString(path.join(captureDirectory, `${id}.json`))
