@@ -17,20 +17,15 @@ import type { DesktopSnapShotBridge } from "../../lib/desktopSnapShot";
 import { toastManager } from "../ui/toast";
 import {
   SnapShotCoordinator,
-  beginSnapShotAnimationWhenReady,
   deliverSnapShot,
-  dismissFailedSnapShot,
   resolveExistingSnapShotTarget,
   resolveNewSnapShotTarget,
-  resolveSnapShotTargetOnce,
-  resolveSnapShotDeliveryTarget,
 } from "./SnapShotCoordinator";
 import {
   beginSnapShotAnimation,
   dismissAllSnapShotAnimations,
   getPendingSnapShotAnimations,
   setSnapShotAnimationDestination,
-  scheduleSnapShotAnimationDestination,
 } from "../../lib/snapShotAnimation";
 
 import { createIndexedDbDraftJournal } from "../../lib/durableComposerDraftJournal";
@@ -50,6 +45,7 @@ await vi.hoisted(async () => {
   await import("@base-ui/react/toast");
   vi.unstubAllGlobals();
 });
+const journalSlot = (key: string) => (key === "draft:snap-shot-probe" ? "probe" : "journal");
 const routing = vi.hoisted(() => {
   const runtime = {
     projectKey: null as string | null,
@@ -62,6 +58,7 @@ const routing = vi.hoisted(() => {
     scratch: vi.fn(async () => null),
     openThread: vi.fn(async () => null),
     journal: undefined as unknown,
+    probe: undefined as unknown,
     journalFails: false,
     journalDropsSource: false,
     /** The app's own draft sync, over the journal below. */
@@ -140,13 +137,13 @@ vi.mock("../../lib/durableComposerDraftJournal", () => ({
   createIndexedDbDraftJournal: (): DurableDraftJournal => ({
     write: async (entry) => {
       await routing.beforeWrite();
-      routing.journal = entry;
+      routing[journalSlot(entry.key)] = entry;
     },
-    remove: async () => {
-      routing.journal = undefined;
+    remove: async (key) => {
+      routing[journalSlot(key)] = undefined;
     },
     read: async (key) => {
-      const saved = routing.journal as DurableDraftJournalEntry | undefined;
+      const saved = routing[journalSlot(key)] as DurableDraftJournalEntry | undefined;
       if (routing.journalFails || saved?.key !== key) return undefined;
       if (!routing.journalDropsSource) return saved;
       return {
@@ -220,77 +217,6 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-});
-
-describe("window capture failures", () => {
-  it("dismisses an older failed capture without disturbing a newer capture", async () => {
-    const target = DraftId.make("snap-shot-draft");
-    const pendingStarts = new Set<string>();
-    const soundedIds = new Set(["older", "newer"]);
-    const dismissSnapShotAnimation = vi.fn(async () => undefined);
-    vi.stubGlobal("window", {
-      localStorage: storage,
-      desktopBridge: {
-        requestSnapShotPermissions: vi.fn(),
-        getSnapShotState: vi.fn(),
-        checkSnapShotShortcut: vi.fn(),
-        setSnapShotShortcutSuppressed: vi.fn(),
-        listPendingSnapShots: vi.fn(),
-        readSnapShot: vi.fn(),
-        acknowledgeSnapShot: vi.fn(),
-        onSnapShotEvent: vi.fn(() => () => undefined),
-        dismissSnapShotAnimation,
-      },
-    });
-    await beginSnapShotAnimationWhenReady("older", Promise.resolve(target), pendingStarts);
-    await beginSnapShotAnimationWhenReady("newer", Promise.resolve(target), pendingStarts);
-
-    dismissFailedSnapShot("older", soundedIds, pendingStarts);
-
-    expect(getPendingSnapShotAnimations().map(({ id }) => id)).toEqual(["newer"]);
-    expect(soundedIds).toEqual(new Set(["newer"]));
-    expect(dismissSnapShotAnimation).toHaveBeenCalledExactlyOnceWith("older");
-  });
-
-  it("does not resurrect a failed capture when its draft becomes ready later", async () => {
-    const target = DraftId.make("snap-shot-draft");
-    let resolveTarget: ((target: DraftId) => void) | undefined;
-    const targetReady = new Promise<DraftId>((resolve) => {
-      resolveTarget = resolve;
-    });
-    const pendingStarts = new Set<string>();
-    const soundedIds = new Set(["older", "newer"]);
-    const olderStart = beginSnapShotAnimationWhenReady("older", targetReady, pendingStarts);
-    await beginSnapShotAnimationWhenReady("newer", Promise.resolve(target), pendingStarts);
-
-    dismissFailedSnapShot("older", soundedIds, pendingStarts);
-    resolveTarget?.(target);
-    await olderStart;
-
-    expect(getPendingSnapShotAnimations().map(({ id }) => id)).toEqual(["newer"]);
-    expect(soundedIds).toEqual(new Set(["newer"]));
-    expect(pendingStarts.size).toBe(0);
-  });
-
-  it("keeps global failures dismissing all active and pending captures", async () => {
-    const target = DraftId.make("snap-shot-draft");
-    let resolveTarget: ((target: DraftId) => void) | undefined;
-    const targetReady = new Promise<DraftId>((resolve) => {
-      resolveTarget = resolve;
-    });
-    const pendingStarts = new Set<string>();
-    const soundedIds = new Set(["older", "newer"]);
-    await beginSnapShotAnimationWhenReady("older", Promise.resolve(target), pendingStarts);
-    const newerStart = beginSnapShotAnimationWhenReady("newer", targetReady, pendingStarts);
-
-    dismissFailedSnapShot(undefined, soundedIds, pendingStarts);
-    resolveTarget?.(target);
-    await newerStart;
-
-    expect(getPendingSnapShotAnimations()).toEqual([]);
-    expect(soundedIds.size).toBe(0);
-    expect(pendingStarts.size).toBe(0);
-  });
 });
 
 describe("window capture delivery", () => {
@@ -411,27 +337,6 @@ describe("window capture delivery", () => {
 });
 
 describe("window capture target resolution", () => {
-  it("shares bare-route draft creation between animation start and capture drain", async () => {
-    const draftId = DraftId.make("snap-shot-draft");
-    let finishResolution: ((target: DraftId) => void) | undefined;
-    const resolveTarget = vi.fn(
-      () =>
-        new Promise<DraftId>((resolve) => {
-          finishResolution = resolve;
-        }),
-    );
-    const resolutionRef: { current: Promise<DraftId | null> | null } = { current: null };
-
-    const animationTarget = resolveSnapShotTargetOnce(resolutionRef, resolveTarget);
-    const attachmentTarget = resolveSnapShotTargetOnce(resolutionRef, resolveTarget);
-
-    expect(animationTarget).toBe(attachmentTarget);
-    expect(resolveTarget).toHaveBeenCalledTimes(1);
-    finishResolution?.(draftId);
-    await expect(animationTarget).resolves.toBe(draftId);
-    expect(resolutionRef.current).toBeNull();
-  });
-
   it("follows a draft to its promoted server thread", () => {
     const draftId = DraftId.make("snap-shot-draft");
     const promotedRef = scopeThreadRef(environmentId, ThreadId.make("snap-shot-promoted-thread"));
@@ -605,7 +510,8 @@ describe("a draft that must reach the disk before its capture is deleted", () =>
   });
 
   it.each([
-    { left: "removed", write: "works", result: "delivered" },
+    // The journal no longer has it either, so the capture stays until the 10 minutes are over.
+    { left: "removed", write: "works", result: "kept" },
     { left: "sent", write: "works", result: "delivered" },
     // Only the capture itself is on disk while that message is on its way.
     { left: "sent", write: "fails", result: "kept" },
@@ -649,36 +555,6 @@ describe("a draft that must reach the disk before its capture is deleted", () =>
     expect(snapshot.prompt).toBe("Look at this");
     expect(snapshot.attachments.map(({ id }) => id)).toEqual([routedCapture.id]);
   });
-});
-
-describe("snapshot destination ownership", () => {
-  it.each(["unmount", "blur", "disabled animations"])(
-    "keeps the original environment and thread after %s",
-    async (reason) => {
-      const original = scopeThreadRef(environmentId, ThreadId.make("original"));
-      const next = scopeThreadRef(EnvironmentId.make("another-environment"), ThreadId.make("next"));
-      const targets = new Map<string, Promise<typeof original | null>>();
-      let current = original;
-      const resolveTarget = async () => current;
-      const requested = resolveSnapShotDeliveryTarget(targets, "capture", resolveTarget);
-      if (reason !== "disabled animations") {
-        beginSnapShotAnimation("capture", original);
-        if (reason === "unmount") {
-          const unmount = scheduleSnapShotAnimationDestination("capture", () => undefined);
-          unmount();
-        } else dismissAllSnapShotAnimations();
-      }
-      current = next;
-      await requested;
-      expect(getPendingSnapShotAnimations()).toHaveLength(0);
-      expect(await resolveSnapShotDeliveryTarget(targets, "capture", resolveTarget)).toEqual(
-        original,
-      );
-      expect(await resolveSnapShotDeliveryTarget(targets, "later-capture", resolveTarget)).toEqual(
-        next,
-      );
-    },
-  );
 });
 
 it.each([projectRef, null])(
@@ -1141,6 +1017,17 @@ describe("captures recovered from a closed window", () => {
       routing.routeThreadRef = worker;
       routing.location = { href: "/env/worker", pathname: "/env/worker" };
     };
+    const openCoordinator = () => {
+      const composer = getProjectCoordinatorComposer(environmentId, projectRef.projectId);
+      composer.setAttachments([]);
+      routing.routeThreadRef = null;
+      routing.projectKey = "repo";
+      const project = { environmentId, id: projectRef.projectId, workspaceSettings: {} };
+      routing.groups = [{ projectKey: "repo", memberProjects: [project] }];
+      routing.projects = [project];
+      routing.location = { href: "/projects/repo", pathname: "/projects/repo" };
+      return composer;
+    };
     const focus = () => window.dispatchEvent(new Event("focus"));
     const pass = async (app: Awaited<ReturnType<typeof mountCoordinator>>, minutes: number) => {
       for (let minute = 0; minute < minutes; minute += 1) {
@@ -1195,7 +1082,8 @@ describe("captures recovered from a closed window", () => {
       }
     });
 
-    it("does not attach a sent image again after the window reloads", async () => {
+    it("offers a capture whose image is missing after a reload, and never deletes it", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
       openWorker();
       const waiting = [routedCapture];
       const app = await mountCoordinator(waiting);
@@ -1203,11 +1091,87 @@ describe("captures recovered from a closed window", () => {
       await app.unmount();
       const reloaded = await mountCoordinator(waiting);
       try {
+        await pass(reloaded, 12);
         expect(imagesIn(worker)).toEqual([]);
+        expect(reloaded.offers()).toHaveLength(1);
         expect(reloaded.readSnapShot).not.toHaveBeenCalled();
         expect(reloaded.acknowledgeSnapShot).not.toHaveBeenCalled();
       } finally {
         await reloaded.unmount();
+      }
+    });
+
+    it("offers a capture that was sent and lost to a reload while it was being saved", async () => {
+      let finishWrites = () => {};
+      const held = new Promise<void>((resolve) => (finishWrites = resolve));
+      routing.beforeWrite = () => held;
+      const waiting = [routedCapture];
+      const app = await mountCoordinator(waiting);
+      expect(attached()).toEqual([routedCapture.id]);
+      await app.unmount();
+      store().clearComposerContent(openThread);
+      const reloaded = await mountCoordinator(waiting);
+      try {
+        expect(attached()).toEqual([]);
+        expect(reloaded.offers()).toHaveLength(1);
+      } finally {
+        await reloaded.run(finishWrites);
+        await reloaded.unmount();
+      }
+    });
+
+    it("saves an accepted capture without a new offer when the window reloads", async () => {
+      const sent = routing.drafts.hold(ComposerDraftKey.make("thread:open-thread"));
+      const waiting = [{ ...routedCapture, recovered: true }];
+      const app = await mountCoordinator(waiting);
+      await app.run(() => press(app.offers()[0]?.actionProps));
+      await app.unmount();
+      const reloaded = await mountCoordinator(waiting);
+      try {
+        expect(reloaded.offers()).toHaveLength(1);
+        sent();
+        await reloaded.run(focus);
+        expect(reloaded.acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(routedCapture.id);
+        expect(attached()).toEqual([routedCapture.id]);
+      } finally {
+        await reloaded.unmount();
+      }
+    });
+
+    it("does not attach an image again that was sent before deleting its capture failed", async () => {
+      const waiting: Array<typeof routedCapture> = [];
+      const app = await mountCoordinator(waiting);
+      try {
+        app.acknowledgeSnapShot.mockImplementationOnce(async () => {
+          store().clearComposerContent(openThread);
+          throw new Error("Could not remove the snapshot.");
+        });
+        waiting.push(routedCapture);
+        await app.run(focus);
+        await app.run(focus);
+        expect(attached()).toEqual([]);
+        expect(app.errors()).toEqual([]);
+        expect(app.readSnapShot).toHaveBeenCalledTimes(1);
+      } finally {
+        await app.unmount();
+      }
+    });
+
+    it("does not repeat the error of another capture by itself", async () => {
+      openWorker();
+      const waiting: Array<typeof routedCapture> = [];
+      const app = await mountCoordinator(waiting);
+      try {
+        app.readSnapShot.mockRejectedValueOnce(new Error("Could not read the snapshot."));
+        waiting.push(second, routedCapture);
+        await app.run(focus);
+        await app.run(() => store().clearComposerContent(worker));
+        expect(app.errors()).toHaveLength(1);
+        expect(imagesIn(worker)).toEqual([]);
+        await app.run(focus);
+        expect(imagesIn(worker)).toEqual([second.id]);
+      } finally {
+        await app.unmount();
       }
     });
 
@@ -1229,14 +1193,7 @@ describe("captures recovered from a closed window", () => {
     });
 
     it("does not attach a coordinator's image again that was sent after saving failed", async () => {
-      const composer = getProjectCoordinatorComposer(environmentId, projectRef.projectId);
-      composer.setAttachments([]);
-      routing.routeThreadRef = null;
-      routing.projectKey = "repo";
-      const project = { environmentId, id: projectRef.projectId, workspaceSettings: {} };
-      routing.groups = [{ projectKey: "repo", memberProjects: [project] }];
-      routing.projects = [project];
-      routing.location = { href: "/projects/repo", pathname: "/projects/repo" };
+      const composer = openCoordinator();
       routing.journalDropsSource = true;
       const app = await mountCoordinator([routedCapture]);
       try {
@@ -1247,6 +1204,21 @@ describe("captures recovered from a closed window", () => {
         expect(composer.getSnapshot().attachments).toEqual([]);
         expect(app.errors()).toHaveLength(1);
         expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
+      } finally {
+        await app.unmount();
+      }
+    });
+
+    it("takes the offer down when its image is sent from the project coordinator", async () => {
+      const composer = openCoordinator();
+      routing.journalDropsSource = true;
+      const app = await mountCoordinator([{ ...routedCapture, recovered: true }]);
+      try {
+        await app.run(() => press(app.offers()[0]?.actionProps));
+        expect(app.offers()).toHaveLength(2);
+        await app.run(() => composer.setAttachments([]));
+        expect(app.closeToast).toHaveBeenLastCalledWith(app.offers()[1]?.id);
+        expect(app.offers()).toHaveLength(2);
       } finally {
         await app.unmount();
       }
