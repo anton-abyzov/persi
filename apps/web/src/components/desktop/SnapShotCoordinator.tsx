@@ -107,7 +107,6 @@ export function resolveExistingSnapShotTarget(
 }
 
 const NEXT_PAINT_FALLBACK_MS = 100;
-const OFFER_CHECK_INTERVAL_MS = 300;
 
 export async function beginSnapShotAnimationWhenReady(
   id: string,
@@ -171,37 +170,6 @@ export function resolveSnapShotDeliveryTarget(
     if (!resolved && targets.get(id) === target) targets.delete(id);
   });
   return target;
-}
-
-/**
- * Whether the person can see this offer now: Persi is in front, and the card's button, title and
- * description are the topmost things where they are drawn. False when the browser cannot say.
- */
-function isOfferOnScreen(attachButtonId: string): boolean {
-  if (document.visibilityState !== "visible" || !document.hasFocus()) return false;
-  const button = document.getElementById(attachButtonId);
-  const card = button?.closest('[role="dialog"]');
-  const parts = [
-    button,
-    card?.querySelector('[data-slot="toast-title"]'),
-    card?.querySelector('[data-slot="toast-description"]'),
-  ];
-  return parts.every((part) => {
-    // A card past the toast limit, or behind another one, stays mounted but transparent.
-    if (!part?.checkVisibility?.({ opacityProperty: true, visibilityProperty: true })) return false;
-    const box = part.getBoundingClientRect();
-    return (
-      box.width > 0 &&
-      box.height > 0 &&
-      [0.1, 0.5, 0.9].every((share) => {
-        const top = document.elementFromPoint(
-          box.left + box.width * share,
-          box.top + box.height / 2,
-        );
-        return top !== null && part.contains(top);
-      })
-    );
-  });
 }
 
 async function afterNextPaint(): Promise<void> {
@@ -556,11 +524,7 @@ export function SnapShotCoordinator() {
 
   // A recovered capture waits for the person: one offer at a time, and a closed offer
   // stays closed until the next launch.
-  const offerRef = useRef<{
-    readonly id: string;
-    readonly toastId: string;
-    watched: boolean;
-  } | null>(null);
+  const offerRef = useRef<{ readonly id: string; readonly toastId: string } | null>(null);
   const offerCountRef = useRef(0);
   const declinedIdsRef = useRef(new Set<string>());
   // Each accepted capture with the read that began when the person chose Attach.
@@ -576,29 +540,6 @@ export function SnapShotCoordinator() {
     toastManager.close(offer.toastId);
   }, []);
 
-  /**
-   * Tells the desktop app once the person can see the open offer: only then may the capture
-   * expire. The card must be seen twice in a row, so one that slides past or is covered at once
-   * does not count. After a failure the next drain starts again.
-   */
-  const watchOffer = useCallback(async (bridge: DesktopSnapShotBridge) => {
-    const offer = offerRef.current;
-    if (!offer || offer.watched || !bridge.markSnapShotOffered) return;
-    offer.watched = true;
-    let seenBefore = false;
-    while (offerRef.current === offer) {
-      const seen = isOfferOnScreen(offer.toastId);
-      if (seen && seenBefore) {
-        await bridge.markSnapShotOffered(offer.id).catch(() => {
-          offer.watched = false;
-        });
-        return;
-      }
-      seenBefore = seen;
-      await new Promise((resolve) => setTimeout(resolve, OFFER_CHECK_INTERVAL_MS));
-    }
-  }, []);
-
   const offerRecoveredSnapShot = useCallback(
     (bridge: DesktopSnapShotBridge, item: DesktopPendingSnapShot) => {
       const { id } = item;
@@ -606,7 +547,7 @@ export function SnapShotCoordinator() {
       // card off screen, and then no other capture could be offered either.
       const toastId = `snap-shot-recovered-${id}-${++offerCountRef.current}`;
       const isOpen = () => offerRef.current?.toastId === toastId;
-      offerRef.current = { id, toastId, watched: false };
+      offerRef.current = { id, toastId };
       toastManager.add({
         ...stackedThreadToast({
           type: "info",
@@ -614,8 +555,6 @@ export function SnapShotCoordinator() {
           description: describeRecoveredSnapShot(item),
           timeout: 0,
           actionProps: {
-            // Finds the card on the page, to check that it can be seen.
-            id: toastId,
             children: "Attach",
             onClick: () => {
               if (!isOpen()) return;
@@ -640,6 +579,13 @@ export function SnapShotCoordinator() {
             },
           },
           data: {
+            // Only a click on the card's close button runs this. `onClose` below also runs when
+            // code closes the card, so it is no proof that the person saw the offer.
+            onClose: () => {
+              if (!isOpen()) return;
+              // Not noted: the capture just stays, and is offered again on the next launch.
+              void bridge.markSnapShotOffered?.(id).catch(() => undefined);
+            },
             secondaryActionProps: {
               children: "Delete",
               onClick: () => {
@@ -701,12 +647,10 @@ export function SnapShotCoordinator() {
             }),
           );
         }
-        void watchOffer(bridge);
         for (const item of pending) {
           if (item.recovered && !acceptedRef.current.has(item.id)) {
             if (!offerRef.current && !declinedIdsRef.current.has(item.id)) {
               offerRecoveredSnapShot(bridge, item);
-              void watchOffer(bridge);
             }
             continue;
           }
@@ -810,7 +754,6 @@ export function SnapShotCoordinator() {
     drainingRef.current = operation;
     return operation;
   }, [
-    watchOffer,
     offerRecoveredSnapShot,
     playCaptureSound,
     resolveCaptureTarget,

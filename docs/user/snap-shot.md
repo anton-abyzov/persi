@@ -34,14 +34,15 @@ A capture waits on disk until its attachment is saved to the draft. If Persi clo
 the Persi window the capture was meant for does, the main window offers it to you: on the next
 launch, or when you return to that window. The offer names the captured app and window and the time.
 Choose **Attach** to add it to the open chat, or **Delete** to remove it. If you close the offer, it
-comes back on the next launch.
+comes back on the next launch, for up to 7 days after the capture.
 
-A capture that is still waiting after 7 days is deleted, its image and app text together, but only
-after Persi has shown you its offer at least once. One you were never offered stays until then,
-however old it is. Persi checks when it starts and each time you return to its main window. While
+A capture older than 7 days is deleted, its image and app text together, but only if you closed its
+offer with the **X** button at least once. Otherwise it stays on disk and is offered on every
+launch, however old it is, because Persi cannot know that you saw it. Escape and a swipe do not
+count as closing it. Persi checks when it starts and each time you return to its main window. While
 Persi keeps running, it does not delete a capture that one of its windows took or offered to you,
-even after that window closes. When you choose **Attach**, the 7 days start again, and it is
-not deleted without a new offer.
+even after that window closes. When you choose **Attach**, the 7 days start again, and it is not
+deleted without a new offer that you close.
 
 ## Changing the shortcut
 
