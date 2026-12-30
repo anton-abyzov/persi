@@ -525,10 +525,13 @@ function RoutineRow({
         </div>
         <p className="sws-routine-meta">
           <span data-routine-cadence>{routineCadenceLabel(task.schedule)}</span>
+          {/* Inside the project, "Default" is enough, and the last run still fits on this line. */}
           <span>
             {task.modelPinned
               ? `Pinned to ${task.modelSelection.model}`
-              : routineTrackTitle(task.modelTrack)}
+              : (task.modelTrack ?? "project") === "project"
+                ? "Default"
+                : routineTrackTitle(task.modelTrack)}
           </span>
           {showNext ? (
             <span>

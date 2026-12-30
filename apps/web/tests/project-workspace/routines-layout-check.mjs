@@ -116,9 +116,14 @@ try {
       for (const row of m.rows) {
         NodeAssert.ok(row.right <= m.paneRight + 1, `${row.title} spills out of the pane`);
         // A title line, a meta line and the button row (about 175 px before); a long
-        // name may wrap twice more, and a phone row adds taller touch buttons.
+        // name may wrap twice more, and a phone row adds taller touch buttons. A last run
+        // from an earlier year spells the year out, which takes the meta line to a second
+        // line (19 px): the fixture's October 2026 run does so from January 2027.
         const limit =
-          (width < 600 ? 130 : 100) + (row.title.length > 60 ? 40 : 0) + (row.hasError ? 24 : 0);
+          (width < 600 ? 130 : 100) +
+          (row.title.length > 60 ? 40 : 0) +
+          (row.hasError ? 24 : 0) +
+          (/Last ran [^\n]*, \d{4}, /.test(row.text) ? 20 : 0);
         NodeAssert.ok(row.height <= limit, `${width}: "${row.title}" is ${row.height}px tall`);
         NodeAssert.doesNotMatch(row.text, /\d+\/\d+\/\d{4}/, "numeric date");
         NodeAssert.doesNotMatch(row.text, /Goes to the coordinator/);
