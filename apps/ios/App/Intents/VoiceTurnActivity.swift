@@ -60,6 +60,8 @@ enum VoiceTurnActivity {
   private static func update(_ phase: SessionPhase) {
     // ActivityKit's handle is safe to use from any thread.
     guard let current = activity else { return }
+    // A sample turn started again over its reply: its time starts again too.
+    if staleDate != nil, phase == .listening { staleDate = Date().addingTimeInterval(sampleStaleAfter) }
     nonisolated(unsafe) let activity = current
     let state = VoiceTurnAttributes.ContentState(phase: phase.label, listening: phase == .listening)
     let stale = staleDate

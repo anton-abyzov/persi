@@ -32,7 +32,7 @@ struct SpecWithCodeApp: App {
   var body: some Scene {
     WindowGroup {
       RootView(model: model)
-        .onOpenURL { AppBootstrap.handle(url: $0, model: model) }
+        .onOpenURL { AppBootstrap.handle(url: $0, model: model, onScreen: AppLaunch.model) }
         .task(id: NotificationReconcileKey(active: scenePhase == .active, since: backSince, loading: model.isLoading, unloaded: model.unloadedShells, caughtUp: model.machines.map(\.caughtUpAt))) {
           if scenePhase == .active, !model.isLoading { await AppBootstrap.reconcileNotifications(model: model, since: backSince) }
         }

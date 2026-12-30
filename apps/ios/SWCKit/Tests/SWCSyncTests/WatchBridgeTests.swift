@@ -388,6 +388,21 @@ import SWCWire
     #expect(reply.snapshot?.coordinators.contains { $0.target == percy } == false)
   }
 
+  @Test func leavingTheModelClosesTheOpenChatAndTellsTheWatch() async throws {
+    let (_, bridge, _) = await make()
+    var pushes: [WatchPush] = []
+    bridge.onPush = { pushes.append($0) }
+    bridge.leaveChat()
+    #expect(pushes.isEmpty, "No chat open, nothing to leave")
+    let percy = try #require(bridge.snapshot().coordinators.first { $0.target.kind == .aide }).target
+    _ = await bridge.handle(.open(percy))
+    #expect(bridge.conversation() != nil)
+    pushes = []
+    bridge.leaveChat()
+    #expect(pushes == [.closed(percy)])
+    #expect(bridge.conversation() == nil)
+  }
+
   @Test func aCardWithNoChoicesOnTheWatchCannotBeAnsweredFromIt() async throws {
     let (_, bridge, _) = await make()
     for thread in bridge.snapshot().needsYou {

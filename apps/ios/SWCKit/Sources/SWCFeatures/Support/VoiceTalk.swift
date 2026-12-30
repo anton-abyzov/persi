@@ -812,11 +812,21 @@ final class ScriptedListener: VoiceListening {
     self.words = words
     self.wait = wait
   }
+  private var waiting: Task<Bool, Never>?
+  /// Returns nothing when stopped first, as a closed microphone does.
   func listen(locale: Locale, hints: [String]) async throws -> String {
-    try? await Task.sleep(for: wait)
-    return words
+    waiting?.cancel()
+    let wait = wait
+    let task = Task { (try? await Task.sleep(for: wait)) != nil }
+    waiting = task
+    let heard = await task.value
+    if waiting == task { waiting = nil }
+    return heard ? words : ""
   }
-  func cancel() {}
+  func cancel() {
+    waiting?.cancel()
+    waiting = nil
+  }
 }
 
 /// Sample data's voice: says nothing and finishes after a moment, or after

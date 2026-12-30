@@ -367,6 +367,14 @@ public final class WatchBridge {
     onPush?(.closed(target))
   }
 
+  /// The model behind the watch is going away (sample data opened or left):
+  /// closes the open chat and tells the watch to leave it.
+  public func leaveChat() {
+    guard let session, let target = Self.watchTarget(session.id) else { return }
+    close()
+    onPush?(.closed(target))
+  }
+
   private func open(_ chat: ChatTarget) {
     if session?.id == chat { return }
     close()

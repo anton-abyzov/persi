@@ -53,6 +53,21 @@ import Testing
     #expect(clock.now - start >= .milliseconds(110))
   }
 
+  @Test func theScriptedMicrophoneHearsNothingOnceStopped() async throws {
+    let listener = ScriptedListener(words: "hello", wait: .seconds(4))
+    let clock = ContinuousClock()
+    let start = clock.now
+    let heard = Task { try await listener.listen(locale: Locale(identifier: "en_US"), hints: []) }
+    try await Task.sleep(for: .milliseconds(50))
+    listener.cancel()
+    #expect(try await heard.value == "")
+    #expect(clock.now - start < .seconds(2))
+    // Stopping one turn does not close the next.
+    let next = ScriptedListener(words: "again", wait: .milliseconds(20))
+    next.cancel()
+    #expect(try await next.listen(locale: Locale(identifier: "en_US"), hints: []) == "again")
+  }
+
   @Test func theSilentVoiceFinishesAfterItsPace() async {
     let speaker = QuietSpeaker(pace: .quick)
     var finished = false

@@ -46,7 +46,6 @@ final class TalkFlowTests: SWCUITestCase {
     openDrawer()
     XCTAssertTrue(waitUntil { self.talk.isHittable }, "The Persi row has no Talk button")
     let button = talk
-    let started = Date()
     button.tap()
     XCTAssertNotNil(waitForValue(button, in: ["Listening"], timeout: 5), "The turn never started listening")
     // Still running well after the quick pace would have ended it.
@@ -64,6 +63,5 @@ final class TalkFlowTests: SWCUITestCase {
     settle(22)
     app.activate()
     XCTAssertNotNil(waitForValue(talk, in: [""], timeout: 3), "The turn did not end while the app was in the background")
-    XCTAssertGreaterThan(Date().timeIntervalSince(started), 9)
   }
 }

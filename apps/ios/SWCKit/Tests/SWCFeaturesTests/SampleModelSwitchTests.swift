@@ -63,6 +63,16 @@ import Testing
     AppBootstrap.leaveSample(for: model(), voice: voice)
     #expect(!voice.isRunning, "The turn ends with the sample data, and its Live Activity with it")
     #expect(ended == 1)
-    _ = await turn.value
+    // The scripted microphone closes with the turn: nothing is heard or sent later.
+    let clock = ContinuousClock()
+    let stopped = clock.now
+    let heard = await turn.value
+    #expect(heard == "")
+    #expect(clock.now - stopped < .seconds(2), "The 4 second listening wait ended with the turn")
+    #expect(voice.phase == .ready)
+    try? await Task.sleep(for: .milliseconds(300))
+    #expect(engine.utterances.isEmpty && engine.spokenSends.isEmpty, "A stopped sample turn sends nothing")
+    #expect(!voice.isRunning)
+    #expect(ended == 1)
   }
 }

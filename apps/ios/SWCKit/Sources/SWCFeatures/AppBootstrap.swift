@@ -82,9 +82,12 @@ public enum AppBootstrap {
 
   /// Handles `specwithcode://pair?link=<encoded link>` (opens pairing with the
   /// link filled in) and `specwithcode://thread/<environmentId>/<threadId>`.
-  public static func handle(url: URL, model: AppModel) {
+  /// `onScreen` is sample data while it is open: the talk link runs there,
+  /// as the Talk button and Siri do.
+  public static func handle(url: URL, model: AppModel, onScreen: AppModel? = nil) {
     guard let link = DeepLink(url: url) else { return }
     if link == .talk {
+      let model = onScreen ?? model
       Task { await VoiceTalk.shared.talk(model: model) }
       return
     }

@@ -43,6 +43,8 @@ final class WatchLink: NSObject {
   func use(model: AppModel) {
     guard let old = bridge, self.model !== model else { return }
     live?.end()
+    // An open chat belongs to the old model: the watch leaves it.
+    old.leaveChat()
     old.stopFollowing()
     old.onPush = nil
     locked?.onPush = nil
@@ -54,6 +56,9 @@ final class WatchLink: NSObject {
     contextTime = nil
     attach(model)
     sendEverything()
+    // A reachable watch got the lists as a message. The lists kept for a
+    // sleeping or relaunched watch change too, or it would restore the old model's.
+    if let bridge { storeContext(bridge.snapshot(), immediate: true) }
   }
 
   /// The bridge, live voice and locked Persi for `model`.
