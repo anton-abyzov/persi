@@ -1434,7 +1434,7 @@ describe("a remote worker's ask", () => {
 
   it("names each counted ask and its machine in the count's tooltip", () => {
     const approval = attentionActionWord("approval");
-    const title = (remoteAsks: ProjectAttention["remoteAsks"]) =>
+    const title = (remoteAsks: NonNullable<ProjectAttention["remoteAsks"]>) =>
       attentionCountTitle({ label: "3 need you", remoteAsks });
     expect(
       title([
@@ -1445,7 +1445,7 @@ describe("a remote worker's ask", () => {
         { ...ask, machineLabel: "Build host" },
       ]),
     ).toBe(`3 need you · ${approval} on Build host (2) · ${attentionActionWord("message")}`);
-    expect(title(undefined)).toBe("3 need you");
+    expect(attentionCountTitle({ label: "3 need you" })).toBe("3 need you");
     expect(attentionCountTitle(undefined)).toBeUndefined();
   });
 });

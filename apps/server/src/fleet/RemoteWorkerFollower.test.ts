@@ -958,6 +958,7 @@ describe("a worker whose machine reports what it asks", () => {
       const follower = yield* RemoteWorkerFollower.RemoteWorkerFollower;
       yield* allow();
       // Long finished: only its open decision brings it back.
+      const yesterday = (yield* Clock.currentTimeMillis) - 86_400_000;
       yield* store.modify("rwt:old", () => ({
         id: "rwt:old",
         callerThreadId: "coordinator",
@@ -975,9 +976,7 @@ describe("a worker whose machine reports what it asks", () => {
         deliveredRunIds: ["b-run-1"],
         lostContactNotified: false,
         lastError: null,
-        updatedAt: DateTime.formatIso(
-          DateTime.makeUnsafe(yield * Clock.currentTimeMillis - 86_400_000),
-        ),
+        updatedAt: DateTime.formatIso(DateTime.makeUnsafe(yesterday)),
         asks: { projectId: "remote-project", requests: [], decision: DECISION },
       }));
       yield* follower.resume;

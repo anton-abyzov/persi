@@ -234,9 +234,7 @@ beforeEach(() => {
   vi.stubGlobal(
     "document",
     Object.assign(new EventTarget(), {
-      get visibilityState() {
-        return state.focused ? "visible" : "hidden";
-      },
+      visibilityState: "visible",
       hasFocus: () => state.focused,
     }),
   );
@@ -299,6 +297,7 @@ describe("RemoteAskNotifications", () => {
     __resetRemoteAskAlertsForTests();
     storage.clear();
     await render();
+    await pass(1_000);
     expect(state.show).toHaveBeenCalledTimes(1);
     await publish([approval]);
     state.loaded = false;
