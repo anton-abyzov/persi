@@ -119,11 +119,11 @@ const MAC_PERMISSION_MESSAGES = new Set([
 
 // Stated in docs/user/snap-shot.md.
 const WAITING_CAPTURE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
-// An empty file beside a capture: its offer has been on screen, so it may expire.
+// An empty file beside a capture: the person closed its offer, so it may expire.
 const OFFERED_SUFFIX = ".offered";
 // Disks store file times in steps of up to 2 seconds.
 const FILE_TIME_STEP_MS = 2_000;
-// Written into that file when Attach cannot remove it. Only an empty one counts.
+// Written into that file by Attach before it is removed. Only an empty one counts.
 const OFFER_WITHDRAWN = "attached";
 const SAVED_CAPTURE_SUFFIXES = [".json", ".png", OFFERED_SUFFIX] as const;
 const CAPTURE_FILE_SUFFIXES = [...SAVED_CAPTURE_SUFFIXES, ".tmp.png", ".json.tmp"] as const;
@@ -228,7 +228,7 @@ export class DesktopSnapShot extends Context.Service<
       ReadonlyArray<DesktopPendingSnapShot>,
       DesktopSnapShotError
     >;
-    /** Notes on disk that the person has seen the offer of this capture. */
+    /** Notes on disk that the person closed the offer of this capture. */
     readonly markOffered: (id: string) => Effect.Effect<void, DesktopSnapShotError>;
     readonly read: (id: string) => Effect.Effect<DesktopSnapShotValue, DesktopSnapShotError>;
     readonly setAnimationDestination: (
@@ -921,8 +921,8 @@ export const make = Effect.gen(function* () {
    * Deletes captures that waited longer than the limit, including the leftovers of an
    * interrupted save that no window can list. Returns the names that remain.
    *
-   * One that can be listed goes only after its offer has been on screen, in any run: until
-   * then the person does not know about it.
+   * One that can be listed goes only after the person closed its offer, in any run: until then
+   * nothing shows that they know about it.
    *
    * A capture that a window asked for or took over in this run never expires, not even once
    * that window has closed: the main window must still get to offer it.
@@ -970,53 +970,62 @@ export const make = Effect.gen(function* () {
     return names.filter((name) => !expired.has(name));
   });
 
+  /** Forces a file's content and time to the disk, with `text` written into it first. */
+  const storeFile = (file: string, text?: string) =>
+    Effect.scoped(
+      // Never creates the file. Windows only flushes a file that is open for writing.
+      fileSystem.open(file, { flag: "r+" }).pipe(
+        Effect.tap((opened) =>
+          text === undefined ? Effect.void : opened.writeAll(new TextEncoder().encode(text)),
+        ),
+        Effect.flatMap((opened) => opened.sync),
+      ),
+    );
+
   /**
-   * Attach uses up the earlier offer and restarts the 7 days: if Persi quits before the attachment
-   * is saved, the capture needs a new offer. Each step is tried even when another one fails, and
-   * any single one that works is enough:
-   * - the mark is removed, or else written into, so that it no longer counts;
-   * - the files become newer than a mark that still counts, also after the clock moved back.
-   * Fails when none did: accepting the capture then could let a later run delete it.
+   * Attach uses up the earlier offer and restarts the 7 days: if Persi quits or the power goes
+   * before the attachment is saved, the capture needs a new offer. One of these must have reached
+   * the disk, or this fails, because a later run could delete an accepted capture:
+   * - there is no mark;
+   * - the mark has text in it. It is removed only then, so if a power cut undoes the removal, the
+   *   mark comes back with its text and does not count;
+   * - a capture file is newer than the mark, also after the clock moved back.
    */
   const withdrawOffer = Effect.fn("desktop.snapShot.withdrawOffer")(function* (id: string) {
     const mark = path.join(captureDirectory, id + OFFERED_SUFFIX);
-    const withdrawn = yield* fileSystem.remove(mark, { force: true }).pipe(
-      // Appended: emptying it first would leave a valid mark if the write then failed.
-      Effect.catch(() => fileSystem.writeFileString(mark, OFFER_WITHDRAWN, { flag: "a" })),
+    const files = [".json", ".png"].map((suffix) => path.join(captureDirectory, id + suffix));
+    const now = yield* Clock.currentTimeMillis;
+    const withdrawn = yield* storeFile(mark, OFFER_WITHDRAWN).pipe(
+      Effect.catch((cause) =>
+        cause.reason._tag === "NotFound" ? Effect.void : Effect.fail(cause),
+      ),
       Effect.exit,
     );
-    // When the mark is from, if it still counts. Infinity: that cannot be told.
-    const countsFrom = Exit.isSuccess(withdrawn)
-      ? undefined
-      : yield* fileSystem.stat(mark).pipe(
-          Effect.map((info) =>
-            Number(info.size) > 0
-              ? undefined
-              : (Option.getOrUndefined(info.mtime)?.getTime() ?? Infinity),
-          ),
-          Effect.catch((cause) =>
-            Effect.succeed(cause.reason._tag === "NotFound" ? undefined : Infinity),
-          ),
-        );
-    const now = yield* Clock.currentTimeMillis;
-    const time = DateTime.toDate(
-      DateTime.makeUnsafe(
-        countsFrom === undefined || countsFrom === Infinity
-          ? now
-          : Math.max(now, countsFrom + FILE_TIME_STEP_MS),
+    if (Exit.isSuccess(withdrawn)) {
+      yield* fileSystem.remove(mark, { force: true }).pipe(Effect.ignore);
+      const time = DateTime.toDate(DateTime.makeUnsafe(now));
+      yield* Effect.forEach(files, (file) =>
+        fileSystem.utimes(file, time, time).pipe(Effect.ignore),
+      );
+      return;
+    }
+    // The mark stays, whatever it holds now: after a power cut it may be empty again.
+    const markedAt = yield* fileSystem.stat(mark).pipe(
+      Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (markedAt === undefined) return yield* withdrawn;
+    const time = DateTime.toDate(DateTime.makeUnsafe(Math.max(now, markedAt + FILE_TIME_STEP_MS)));
+    const newer = yield* Effect.forEach(files, (file) =>
+      fileSystem.utimes(file, time, time).pipe(
+        Effect.andThen(storeFile(file)),
+        // Read back: the disk may store a coarser time.
+        Effect.andThen(fileSystem.stat(file)),
+        Effect.map((info) => (Option.getOrUndefined(info.mtime)?.getTime() ?? 0) > markedAt),
+        Effect.orElseSucceed(() => false),
       ),
     );
-    const files = [".json", ".png"].map((suffix) => path.join(captureDirectory, id + suffix));
-    yield* Effect.forEach(files, (file) => fileSystem.utimes(file, time, time).pipe(Effect.ignore));
-    if (countsFrom === undefined) return;
-    // Read back: only what the disk has stored counts.
-    const savedAt = yield* Effect.forEach(files, (file) =>
-      fileSystem.stat(file).pipe(
-        Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime() ?? -Infinity),
-        Effect.orElseSucceed(() => -Infinity),
-      ),
-    );
-    if (!savedAt.some((saved) => saved > countsFrom)) return yield* withdrawn;
+    if (!newer.includes(true)) return yield* withdrawn;
   }, captureFilesMutex.withPermits(1));
 
   const discardCapture = Effect.fn("desktop.snapShot.discardCapture")(function* (id: string) {
