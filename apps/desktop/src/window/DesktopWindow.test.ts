@@ -3373,7 +3373,12 @@ describe("DesktopWindow", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect.each(["at once", "after a first Attach that failed"])(
+  it.effect.each([
+    "at once",
+    "after a first Attach that failed",
+    "after a restart and a second Attach",
+    "after its offer was closed again and Persi restarted",
+  ])(
     "keeps a capture accepted after the clock moved back when the mark cannot be synced, %s",
     (accepted) =>
       Effect.gen(function* () {
@@ -3383,10 +3388,18 @@ describe("DesktopWindow", () => {
         const time = DateTime.toDate(DateTime.makeUnsafe(future));
         const { utimes } = yield* FileSystem.FileSystem;
         yield* utimes(`${stateDir}/snap-shots/${captureOne}.offered`, time, time);
-        let syncs = accepted === "at once";
+        let syncs = accepted !== "after a first Attach that failed";
         const { layer, powerCut } = yield* unsyncedDisk(stateDir, {
           syncs: (path) => syncs && !path.endsWith(".offered"),
         });
+        if (accepted.includes("restart")) {
+          // No power cut: the next run sees what this one wrote, but the disk has the old mark.
+          const first = accepted.startsWith("after a restart") ? readSnapShot : markSnapShotOffered;
+          yield* Effect.gen(function* () {
+            assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
+            yield* first.handler(captureOne, main.event);
+          }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window], layer)));
+        }
         yield* Effect.gen(function* () {
           assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
           if (!syncs) {

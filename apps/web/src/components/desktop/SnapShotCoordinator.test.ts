@@ -126,6 +126,7 @@ vi.mock("../../lib/durableComposerDraftBindings", async (original) => ({
       routing.drafts.schedule(...args),
     journalSettled: () => routing.drafts.journalSettled(),
     isHeld: (key: ComposerDraftKey) => routing.drafts.isHeld(key),
+    isReconciled: (key: ComposerDraftKey) => routing.drafts.isReconciled(key),
     journalAgain: (...args: Parameters<DurableDraftSync["journalAgain"]>) =>
       routing.drafts.journalAgain(...args),
   },
@@ -1207,6 +1208,10 @@ describe("captures recovered from a closed window", () => {
       "does not offer a capture that is in the draft of $thread.threadId after a restart",
       async ({ thread, deleted }) => {
         store().addImage(thread, image());
+        // The chat is open, so its draft was compared with the host.
+        const local = () => snapshotOfThreadDraft(store().getComposerDraft(thread) ?? undefined);
+        const key = ComposerDraftKey.make("thread:open-thread");
+        await routing.drafts.restore({ target: { environmentId, key }, local, apply: () => {} });
         const app = await mountCoordinator([{ ...routedCapture, recovered: true }]);
         try {
           expect(app.offers()).toEqual([]);

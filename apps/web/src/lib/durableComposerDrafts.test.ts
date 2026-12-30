@@ -449,6 +449,23 @@ describe("durable composer drafts", () => {
     expect(sync.isHeld(KEY)).toBe(false);
   });
 
+  it("knows a draft only after an edit here or an answer from the host", async () => {
+    const host = makeHost();
+    const { sync } = makeSync(host);
+    const input = { target: TARGET, local: () => text(""), apply: () => undefined };
+    expect(sync.isReconciled(KEY)).toBe(false);
+    await sync.restoreLocal(input);
+    // The composer closed before the host answered.
+    await sync.restore({ ...input, active: () => false });
+    expect(sync.isReconciled(KEY)).toBe(false);
+    await sync.restore(input);
+    expect(sync.isReconciled(KEY)).toBe(true);
+
+    const edited = makeSync(host).sync;
+    edited.schedule(TARGET, text("typed"));
+    expect(edited.isReconciled(KEY)).toBe(true);
+  });
+
   it("a failed send restores the composer and the host keeps the text", async () => {
     const host = makeHost();
     const { sync } = makeSync(host);
