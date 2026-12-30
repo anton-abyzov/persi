@@ -1015,6 +1015,9 @@ export const make = Effect.gen(function* () {
     // Before the write below: that gives the mark an earlier time if the clock moved back.
     const timeOnDisk = Math.max(markTimes.get(id) ?? 0, (yield* readTime(mark)) ?? 0);
     if (timeOnDisk > 0) markTimes.set(id, timeOnDisk);
+    // Also before it: if Persi is killed during that write, the next run still sees that time.
+    const renewed = timeOnDisk > now ? timeOnDisk + FILE_TIME_STEP_MS : now;
+    yield* Effect.forEach(files, (file) => renewTime(file, renewed).pipe(Effect.ignore));
     const withdrawn = yield* storeFile(mark, OFFER_WITHDRAWN).pipe(
       Effect.catch((cause) =>
         cause.reason._tag === "NotFound" ? Effect.void : Effect.fail(cause),
@@ -1023,7 +1026,6 @@ export const make = Effect.gen(function* () {
     );
     if (Exit.isSuccess(withdrawn)) {
       yield* fileSystem.remove(mark, { force: true }).pipe(Effect.ignore);
-      yield* Effect.forEach(files, (file) => renewTime(file, now).pipe(Effect.ignore));
       return;
     }
     // The mark stays, whatever it holds now: after a power cut it may be empty again, with the
@@ -1881,6 +1883,10 @@ export const make = Effect.gen(function* () {
         yield* fileSystem.access(path.join(captureDirectory, `${id}.json`));
         const mark = path.join(captureDirectory, id + OFFERED_SUFFIX);
         const before = yield* readTime(mark);
+        const now = yield* Clock.currentTimeMillis;
+        // It counts already. Writing would give it an earlier time.
+        if (before !== undefined && before > now && (yield* fileSystem.readFileString(mark)) === "")
+          return;
         yield* fileSystem.writeFileString(mark, "");
         // Not synced, so the disk may still have the mark with its earlier time.
         if (before !== undefined) yield* renewTime(mark, before).pipe(Effect.ignore);

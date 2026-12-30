@@ -416,8 +416,7 @@ export async function deliverSnapShot(
     const { environmentId, projectId } = target.projectRef;
     const composer = getProjectCoordinatorComposer(environmentId, projectId);
     const attachments = composer.getSnapshot().attachments;
-    const added = !attachments.some(({ id }) => id === capture.id);
-    if (added) {
+    if (!attachments.some(({ id }) => id === capture.id)) {
       if (again) return finishDelivery(bridge, capture.id, "gone");
       if (
         attachments.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS ||
@@ -442,7 +441,7 @@ export async function deliverSnapShot(
     const saved = await checkJournal(
       capture.id,
       () => findInCoordinator(capture.id, target.projectRef),
-      added,
+      !again,
     );
     if (saved === "failed")
       throw new Error("The captured window could not be saved to the project draft.");
@@ -496,7 +495,7 @@ export async function deliverSnapShot(
   }
   // The check above reads localStorage, which reaches the disk some time later.
   const saved = attached?.durable
-    ? await checkJournal(capture.id, () => findCapturedImage(capture.id), !alreadyAttached)
+    ? await checkJournal(capture.id, () => findCapturedImage(capture.id), !again)
     : "gone";
   if (saved === "failed") throw new Error("The captured window could not be saved to the draft.");
 
@@ -860,12 +859,19 @@ export function SnapShotCoordinator() {
   const noticeKept = useCallback(() => {
     for (const [id, { failed, gone, projectRef, uncertain, unlisted, waiting }] of kept) {
       if (unlisted) continue;
-      const found = findCapturedImage(id, projectRef) !== null;
+      const place = findCapturedImage(id, projectRef);
+      const found = place !== null;
+      const key = place?.durable?.key;
       // One whose image came back after a reload must not stay on offer. One that lost its image
       // because opening the chat brought its earlier draft back is offered.
       const changed = uncertain
         ? found
-          ? !failed && offerRef.current?.id === id
+          ? (!failed && offerRef.current?.id === id) ||
+            // Its chat was opened, so it can be saved now.
+            (waiting &&
+              key &&
+              durableComposerDrafts.isReconciled(key) &&
+              !durableComposerDrafts.isHeld(key))
           : Boolean(waiting)
         : found === Boolean(gone);
       if (changed) {
