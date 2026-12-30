@@ -20,6 +20,13 @@ import SWCWire
     for _ in 0..<400 where !check() { try? await Task.sleep(for: .milliseconds(5)) }
   }
 
+  @Test func listsFromSampleDataAreMarkedForTheWatch() async {
+    let (_, bridge, _) = await make()
+    #expect(bridge.snapshot().sample == true)
+    #expect(bridge.snapshotForDelivery().sample == true)
+    #expect(!bridge.snapshot().needsYou.isEmpty, "The watch has a sample thread that needs the user")
+  }
+
   @Test func repeatedOpensAndBurstUseOneProjection() async throws {
     let (model, bridge, _) = await make()
     let target = try #require(bridge.snapshot().coordinators.first?.target)
@@ -379,6 +386,21 @@ import SWCWire
     #expect(reply.conversation == nil)
     #expect(pushes.contains(.closed(percy)))
     #expect(reply.snapshot?.coordinators.contains { $0.target == percy } == false)
+  }
+
+  @Test func leavingTheModelClosesTheOpenChatAndTellsTheWatch() async throws {
+    let (_, bridge, _) = await make()
+    var pushes: [WatchPush] = []
+    bridge.onPush = { pushes.append($0) }
+    bridge.leaveChat()
+    #expect(pushes.isEmpty, "No chat open, nothing to leave")
+    let percy = try #require(bridge.snapshot().coordinators.first { $0.target.kind == .aide }).target
+    _ = await bridge.handle(.open(percy))
+    #expect(bridge.conversation() != nil)
+    pushes = []
+    bridge.leaveChat()
+    #expect(pushes == [.closed(percy)])
+    #expect(bridge.conversation() == nil)
   }
 
   @Test func aCardWithNoChoicesOnTheWatchCannotBeAnsweredFromIt() async throws {

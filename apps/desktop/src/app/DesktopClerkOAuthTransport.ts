@@ -1,4 +1,6 @@
-// @effect-diagnostics globalTimers:off globalDate:off -- An Electron IPC handler: the callback deadline and elapsed time run outside any Effect fiber, as in the SDK it replaces.
+// @effect-diagnostics globalTimers:off globalDate:off nodeBuiltinImport:off -- Electron IPC uses Node's random bytes and timing-safe comparison, and a deadline outside any Effect fiber.
+import * as NodeCrypto from "node:crypto";
+
 import type { DesktopConnectSignInState } from "@specweave-studio/contracts";
 
 /**
@@ -189,10 +191,40 @@ function externalOAuthUrlHost(url: unknown): string {
   return parsed.host;
 }
 
+/**
+ * The page is public and a deep link can bypass it. Accept only the fields
+ * clerk-js reads, once each. HTTPS returns for new accounts or cancellation
+ * can have no Clerk fields at all. In every case we need our own state.
+ */
+function parseBrowserCallback(url: string, redirectUrl: string) {
+  if (!url.startsWith(redirectUrl + "?") || url.includes("#") || /\s/.test(url)) return null;
+  const callback = new URL(url);
+  const params = callback.searchParams;
+  const state = params.get("persi_state");
+  if (state === null || !/^[a-f0-9]{64}$/.test(state)) return null;
+  const nonce = params.get("rotating_token_nonce");
+  const status = params.get("__clerk_status");
+  const error = params.get("__clerk_error_code");
+  // Exact counts also rule out duplicates (including encoded names) and unknown keys.
+  const stateOnly = params.size === 1;
+  const success =
+    nonce !== null &&
+    /^[A-Za-z0-9._~+/=-]+$/.test(nonce) &&
+    ((params.size === 2 && status === null) || (params.size === 3 && status === "verified"));
+  // clerk-js supplies a generic failure when Clerk omits the error code.
+  const failure =
+    status === "failed" &&
+    (error === null ? params.size === 2 : params.size === 3 && /^[a-z0-9_]+$/.test(error));
+  if (!stateOnly && !success && !failure) return null;
+  params.delete("persi_state");
+  return { state, callbackUrl: callback.href };
+}
+
 interface WaitingRequest {
   readonly id: number;
   readonly sender: ClerkOAuthSender;
   readonly host: string;
+  readonly returnState: string | undefined;
   readonly startedAt: number;
   readonly resolve: (result: ClerkOAuthCallbackResult) => void;
   readonly reject: (error: Error) => void;
@@ -208,7 +240,10 @@ interface WaitingRequest {
 export function installClerkOAuthTransport(
   dependencies: ClerkOAuthTransportDependencies,
 ): () => void {
-  const { ipcMain, app, redirectUrl, stateChannel } = dependencies;
+  const { ipcMain, app, redirectUrl, browserRedirectUrl, stateChannel } = dependencies;
+  // clerk-js asks for the redirect before creating each attempt. The provider's
+  // own OAuth state goes back to Clerk, not to the desktop.
+  const redirects = new WeakMap<ClerkOAuthSender, string>();
   // A logger that throws must not leave a request waiting or a listener behind.
   const log = (entry: ClerkOAuthLogEntry) => {
     try {
@@ -275,12 +310,36 @@ export function installClerkOAuthTransport(
     request.reject(new Error(REPLACED_MESSAGE));
   };
 
-  const deliverCallback = (callbackUrl: string): void => {
-    if (dependencies.routeElsewhere?.(callbackUrl) === true) return;
+  const deliverCallback = (url: string): boolean => {
     const request = waiting;
+    let callbackUrl = url;
+    if (browserRedirectUrl !== undefined) {
+      const parsed = parseBrowserCallback(url, redirectUrl);
+      if (parsed === null) {
+        log({ event: "callback-ignored", request: request?.id ?? 0, reason: "invalid return" });
+        return false;
+      }
+      if (
+        request?.returnState === undefined ||
+        !NodeCrypto.timingSafeEqual(Buffer.from(parsed.state), Buffer.from(request.returnState))
+      ) {
+        // Another account may own this attempt. It checks the original link
+        // through its own open-url listener before releasing its request.
+        if (dependencies.routeElsewhere?.(url) === true) return true;
+        log({
+          event: "callback-ignored",
+          request: request?.id ?? 0,
+          reason: "no matching sign-in",
+        });
+        return false;
+      }
+      callbackUrl = parsed.callbackUrl;
+    } else if (dependencies.routeElsewhere?.(url) === true) {
+      return true;
+    }
     if (request === null || !release(request)) {
       log({ event: "callback-ignored", request: 0, reason: "no sign-in is waiting" });
-      return;
+      return false;
     }
     log({
       event: "completed",
@@ -295,6 +354,7 @@ export function installClerkOAuthTransport(
       // Focus is a courtesy; the sign-in still completes.
     }
     request.resolve({ callbackUrl });
+    return true;
   };
 
   const openUrlListener = (event: { preventDefault(): void }, url: unknown): void => {
@@ -305,10 +365,9 @@ export function installClerkOAuthTransport(
 
   const secondInstanceListener = (_event: unknown, argv: unknown): void => {
     if (!Array.isArray(argv)) return;
-    const callbackUrl = argv.find((value): value is string =>
-      isClerkOAuthCallbackUrl(value, redirectUrl),
-    );
-    if (callbackUrl !== undefined) deliverCallback(callbackUrl);
+    for (const value of argv) {
+      if (isClerkOAuthCallbackUrl(value, redirectUrl) && deliverCallback(value)) break;
+    }
   };
 
   const handleOpen: ClerkOAuthOpenHandler = (event, url) => {
@@ -327,6 +386,12 @@ export function installClerkOAuthTransport(
     }
     const target = url as string;
     const sender = event.sender;
+    const returnState = redirects.get(sender);
+    if (browserRedirectUrl !== undefined && returnState === undefined) {
+      log({ event: "refused", request: 0, reason: "missing browser redirect" });
+      return Promise.reject(new Error("Clerk: OAuth request needs a fresh browser redirect."));
+    }
+    redirects.delete(sender);
 
     if (waiting !== null) replace(waiting, sender);
 
@@ -337,6 +402,7 @@ export function installClerkOAuthTransport(
         id,
         sender,
         host,
+        returnState,
         startedAt: now(),
         resolve,
         reject,
@@ -361,14 +427,18 @@ export function installClerkOAuthTransport(
   // Electron allows one handler per channel and throws on a second.
   ipcMain.removeHandler(CLERK_OAUTH_TRANSPORT_OPEN_CHANNEL);
   ipcMain.handle(CLERK_OAUTH_TRANSPORT_OPEN_CHANNEL, handleOpen);
-  const { browserRedirectUrl } = dependencies;
   if (browserRedirectUrl !== undefined) {
     // The SDK's rule for this channel: a window's main frame only.
     const handleRedirectUrl: ClerkOAuthRedirectUrlHandler = (event) => {
+      if (disposed) return Promise.reject(new Error(CANCELLED_MESSAGE));
       if (!isClerkOAuthMainFrameEvent(event)) {
         return Promise.reject(new Error(NOT_MAIN_FRAME_MESSAGE));
       }
-      return Promise.resolve(browserRedirectUrl);
+      const redirect = new URL(browserRedirectUrl);
+      const state = NodeCrypto.randomBytes(32).toString("hex");
+      redirect.searchParams.set("persi_state", state);
+      redirects.set(event.sender, state);
+      return Promise.resolve(redirect.href);
     };
     ipcMain.removeHandler(CLERK_OAUTH_TRANSPORT_REDIRECT_URL_CHANNEL);
     ipcMain.handle(CLERK_OAUTH_TRANSPORT_REDIRECT_URL_CHANNEL, handleRedirectUrl);

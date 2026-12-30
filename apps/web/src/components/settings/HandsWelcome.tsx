@@ -5,6 +5,7 @@ import {
   sameLiveAgentShare,
   LIVE_AGENT_CONSENT_VERSION,
   FASTEST_VISION_MODEL,
+  LIVE_AGENT_RECOMMENDED_MODEL,
   LIVE_AGENT_VISION_MODELS,
   consentCovers,
   LIVE_AGENT_CLOUD_SPEECH,
@@ -53,7 +54,12 @@ import { InfoTip } from "./AskPersiInfoTip";
 import { ReadinessNote } from "./AskPersiReadinessNote";
 import { canStart, mergeVoiceGrants, setupReadiness } from "./askPersiReadiness";
 import { modelShareText, setupSummary } from "./askPersiSummary";
-import { liveVoiceConsent, planVoiceConsent } from "./jarvisSpeech";
+import {
+  continuousListeningDisclosure,
+  liveVoiceConsent,
+  openAISpeechContinuousNote,
+  planVoiceConsent,
+} from "./jarvisSpeech";
 import { SharePicker } from "./SharePicker";
 import { SpeechBackendChoice } from "./SpeechBackendChoice";
 import { LIVE_AGENT_STARTED, nothingConnected, planWalk } from "./liveAgentGuide";
@@ -71,7 +77,9 @@ import {
   usePlanStatus,
 } from "./AskPersiPlan";
 import {
+  LIVE_AGENT_PLAN_DEFAULT_MODEL,
   LIVE_AGENT_PLAN_TIER_TEXT,
+  planModelTest,
   planRecommendedTier,
   planTierRuns,
   type LiveAgentPlanTier,
@@ -2164,7 +2172,38 @@ export function HandsSteps({
       </div>
     ) : (
       config && (
-        <div className="mt-4 grid w-full gap-4 text-left">
+        <div className="mt-3 grid w-full gap-2 text-left">
+          <p className="flex items-center gap-1 text-xs text-muted-foreground">
+            <span data-plans-role>
+              {tx("Plans and acts: looks at your screen and picks each step.")}
+            </span>
+            <InfoTip label={tx("About {topic}", { topic: tx("Recommended for planning") })}>
+              {choice === PLAN
+                ? `${tx(
+                    "This job sees each screen picture and picks the next step. On your ChatGPT plan, {model} is recommended.",
+                    {
+                      model: friendlyModel(LIVE_AGENT_PLAN_DEFAULT_MODEL),
+                    },
+                  )} ${tx(planModelTest(LIVE_AGENT_PLAN_DEFAULT_MODEL).note)}`
+                : (() => {
+                    const stepMs = LIVE_AGENT_VISION_MODELS.find(
+                      (m) => m.value === LIVE_AGENT_RECOMMENDED_MODEL,
+                    )?.stepMs;
+                    return stepMs !== undefined
+                      ? tx(
+                          "This job sees each screen picture and picks the next step. With an OpenAI API key, {model} is recommended for everyday screen tasks ({seconds} s a step in testing).",
+                          {
+                            model: friendlyModel(LIVE_AGENT_RECOMMENDED_MODEL),
+                            seconds: stepSeconds(stepMs),
+                          },
+                        )
+                      : tx(
+                          "This job sees each screen picture and picks the next step. With an OpenAI API key, {model} is recommended for everyday screen tasks.",
+                          { model: friendlyModel(LIVE_AGENT_RECOMMENDED_MODEL) },
+                        );
+                  })()}
+            </InfoTip>
+          </p>
           <div role="radiogroup" aria-label={tx("Model")} className="grid gap-2 sm:grid-cols-2">
             <div className={modelColumn}>
               {planOffered && (
@@ -3382,21 +3421,37 @@ export function HandsSteps({
                   : tx("Agree and start with typing")}
             </Button>
           ))}
-        {page === "review" && !editing && (
-          <p id={startHint} className="w-full text-right text-xs text-muted-foreground">
-            {hearAllowed
-              ? onWindows
-                ? tx(
-                    "The mic stays on between requests. Click the mic or press {keys} while listening to turn it off. Stop ends the session.",
-                    { keys: shortcutKeys },
-                  )
-                : tx(
-                    "The mic stays on between requests. To turn it off, click the mic, press Esc or press {keys} while listening. It turns off after 2 minutes of inactivity. Stop ends the session.",
-                    { keys: shortcutKeys },
-                  )
-              : tx("The mic stays off. Type your request in the bar at the top of your screen.")}
-          </p>
-        )}
+        {page === "review" &&
+          !editing &&
+          (() => {
+            const micDisclosure = [
+              continuousListeningDisclosure(tx, shortcutKeys, platform),
+              speechBackendOf(
+                config ?? null,
+                LIVE_AGENT_CLOUD_SPEECH,
+                localSpeechFlag,
+                liveHere,
+                planVoiceHere,
+                platform,
+              ) === "openai-realtime"
+                ? openAISpeechContinuousNote(tx)
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" ");
+            const typingOff = tx(
+              "The mic stays off. Type your request in the bar at the top of your screen.",
+            );
+            return (
+              <p id={startHint} className="w-full text-right text-xs text-muted-foreground">
+                {hearAllowed
+                  ? micDisclosure
+                  : consent
+                    ? typingOff
+                    : `${typingOff} ${tx("If you allow voice later:")} ${micDisclosure}`}
+              </p>
+            );
+          })()}
       </div>
     </div>
   );

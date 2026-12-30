@@ -33,8 +33,10 @@ again if you no longer do.
 - **First-run setup.** The Access step has a closed **Full Disk Access for
   agents (optional)** item. It explains the switch and opens System Settings.
   You can skip it; setup never waits on it.
-- **Settings › Machines.** Each Mac's readiness checklist has a **Privacy
-  access** row that says whether agents there have Full Disk Access:
+- **Settings › Machines.** Open **Check readiness**: under **This machine** for
+  this Mac, or in **Set up and repair** on another Mac's card. The checklist
+  has a **Privacy access** row that says whether agents there have Full Disk
+  Access:
   - **off**: agents can't read other apps' data. **What this allows**
     explains it, and **Open System Settings** opens the right pane on this
     Mac. On another Mac's card the row tells you to open Persi on

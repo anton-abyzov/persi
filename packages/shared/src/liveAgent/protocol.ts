@@ -82,9 +82,12 @@ export const LIVE_AGENT_PROTOCOL_VERSION = 7;
  * pointer and the earlier steps), not only the picture and the request. 4: the setup text also
  * names the last few requests of the session, which each step already sent. 5: the person also
  * agrees to what is shared, the whole screen or one app's windows (including parts of them that
- * other windows cover), and consent names that choice: another choice needs agreeing again.
+ * other windows cover), and consent names that choice: another choice needs agreeing again. 6:
+ * Consent in Setup and Settings also discloses continuous microphone listening (the mic stays on between
+ * requests until turned off or the session ends, and background sounds with OpenAI transcription
+ * can trigger transcription and charges).
  */
-export const LIVE_AGENT_CONSENT_VERSION = 5;
+export const LIVE_AGENT_CONSENT_VERSION = 6;
 
 /** Base64 of one JPEG frame. The whole observe record must still fit the record cap. */
 export const LIVE_AGENT_MAX_FRAME_BASE64 = LIVE_AGENT_MAX_RECORD_BYTES - 64 * 1024;

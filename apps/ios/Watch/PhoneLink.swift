@@ -14,6 +14,8 @@ protocol PhoneLinking: AnyObject {
 
 enum PhoneLinkCopy {
   static let looking = "Looking for iPhone…"
+  /// The iPhone is showing sample data, and so is the watch.
+  static let sample = "Sample data from your iPhone"
   static let outOfReach = "Your iPhone is out of reach. Bring it near and open Persi."
   static let noAnswer = "Your iPhone did not answer. Open Persi on it and try again."
   static let unconfirmed = "Your iPhone did not confirm. Say it again: it will not run twice."

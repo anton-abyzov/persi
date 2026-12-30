@@ -13712,6 +13712,193 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(r.rows[1]).toMatchObject({ outcome: "stopped" });
       r.loop.close();
     });
+
+    it("explains the click-only approval rule instead of going silent after an earlier safe step", async () => {
+      const r = loopRig("act", {
+        speak: true,
+        answers: { observe: mail, confirm: () => ({ answer: "cancel" }) },
+        turns: [
+          stream("press #1\n"),
+          stream('say "Should I send it to Anna?"\n'),
+          stream("press #2\n"),
+        ],
+      });
+      r.typed("reply to Anna and send it");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(acts(r)).toEqual(["pressElement"]);
+      expect(r.rows[0]).toMatchObject({ outcome: "asked" });
+      expect(r.count("confirm")).toBe(0);
+      expect(said(r)).toEqual(["Only a click on Approve can confirm that step."]);
+      // A spoken "yes" after the earlier safe step still cannot approve Send without a card click.
+      r.loop.handle({ event: "final", utterance: 2, revision: 1, text: "yes" });
+      await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+      expect(r.count("confirm")).toBe(1);
+      expect(acts(r)).toEqual(["pressElement"]);
+      expect(r.rows[1]).toMatchObject({ outcome: "stopped" });
+      r.loop.close();
+    });
+
+    it("speaks the click-only approval rule once when a post-step done turn repeats a prose approval question", async () => {
+      const r = loopRig("act", {
+        speak: true,
+        answers: { observe: mail },
+        turns: [
+          stream("press #1\n"),
+          stream('say "Should I send it to Anna?"\ndone "Should I send it to Anna?"\n'),
+        ],
+      });
+      r.typed("draft a reply to Anna");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(acts(r)).toEqual(["pressElement"]);
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+      expect(r.count("confirm")).toBe(0);
+      expect(said(r)).toEqual(["Only a click on Approve can confirm that step."]);
+      r.loop.close();
+    });
+
+    it("explains the click-only rule when a post-step done summary asks for approval on its own", async () => {
+      const r = loopRig("act", {
+        speak: true,
+        answers: { observe: mail },
+        turns: [stream("press #1\n"), stream('done "Should I send it to Anna?"\n')],
+      });
+      r.typed("draft a reply to Anna");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(acts(r)).toEqual(["pressElement"]);
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+      expect(said(r)).toEqual(["Only a click on Approve can confirm that step."]);
+      r.loop.close();
+    });
+
+    it("suppresses a prose approval question in the same turn as a real confirmation card", async () => {
+      const r = loopRig("act", {
+        speak: true,
+        answers: { observe: mail, confirm: () => ({ answer: "approve" }) },
+        turns: [stream('say "Should I send it to Anna?"\npress #2\n'), stream('done "Sent."\n')],
+      });
+      r.typed("send the reply to Anna");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.count("confirm")).toBe(1);
+      expect(acts(r)).toEqual(["pressElement"]);
+      expect(said(r)).toEqual(["Sent."]);
+      expect(said(r)).not.toContain("Only a click on Approve can confirm that step.");
+      r.loop.close();
+    });
+
+    it("keeps the unverified-step warning and never ends silently when a prose approval question appears", async () => {
+      const first = loopRig("act", {
+        speak: true,
+        answers: {
+          observe: mail,
+          waitChange: () => ({ changed: false, t: 30 }),
+        },
+        turns: [stream("press #1\n"), stream('say "Should I send it to Anna?"\n')],
+      });
+      first.typed("reply to Anna and send it");
+      await vi.waitFor(() => expect(first.rows).toHaveLength(1));
+      expect(first.rows[0]).toMatchObject({ outcome: "asked" });
+      expect(said(first)).toEqual([
+        `${UNSURE_TEXT} Only a click on Approve can confirm that step.`,
+      ]);
+      first.loop.close();
+
+      let waitCalls = 0;
+      const repeated = loopRig("act", {
+        speak: true,
+        answers: {
+          observe: mail,
+          waitChange: () => ({ changed: ++waitCalls === 1, t: 30 * waitCalls }),
+        },
+        turns: [
+          stream('say "Should I send it to Anna?"\npress #1\n'),
+          stream("press #1\n"),
+          stream('done "Should I send it to Anna?"\n'),
+        ],
+      });
+      repeated.typed("reply to Anna and send it");
+      await vi.waitFor(() => expect(repeated.rows).toHaveLength(1));
+      expect(repeated.rows[0]).toMatchObject({ outcome: "unverified" });
+      expect(said(repeated)).toEqual([
+        "Only a click on Approve can confirm that step.",
+        UNSURE_TEXT,
+      ]);
+      repeated.loop.close();
+    });
+
+    it("keeps read-back text with a colon and multi-sentence assistant handoff questions intact", async () => {
+      const readBack = loopRig("act", {
+        speak: true,
+        turns: [stream('say "Anna wrote: Can we share the deck?"\n')],
+      });
+      readBack.typed("what did Anna write");
+      await vi.waitFor(() => expect(readBack.rows).toHaveLength(1));
+      expect(said(readBack)).toEqual(["Anna wrote: Can we share the deck?"]);
+      readBack.loop.close();
+
+      const handoff = loopRig("act", {
+        speak: true,
+        answers: { handoff: () => ({ answer: "send", text: "Send the report" }) },
+        turns: [stream('ask persi "Send the report"\n')],
+        server: (base) => ({
+          ...base,
+          handoff: vi.fn(async () => ({ ok: true, value: { state: "queued" } }) as const),
+          handoffStatus: vi.fn(
+            async () =>
+              ({
+                ok: true,
+                value: {
+                  state: "needs-you",
+                  ask: {
+                    id: "ask-1",
+                    text: "The assistant asks: Draft ready. Should I send the report to Anna or Ben?",
+                  },
+                },
+              }) as never,
+          ),
+        }),
+      });
+      handoff.typed("ask the assistant to send the report");
+      await vi.waitFor(() => expect(handoff.server.handoff).toHaveBeenCalledTimes(1));
+      handoff.advance(HANDOFF_POLL_MS);
+      await flush();
+      expect(said(handoff)).toEqual([
+        "The assistant asks: Draft ready. Should I send the report to Anna or Ben?",
+      ]);
+      handoff.loop.close();
+    });
+
+    it("does not leak a raw approval question when Guide repeats a kept step", async () => {
+      const r = loopRig("guide", {
+        speak: true,
+        answers: { observe: mail },
+        turns: [stream('say "Should I send it to Anna?"\n')],
+      });
+      r.typed("how do I send this");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(said(r)[0]).toBe("Only a click on Approve can confirm that step.");
+      expect(said(r).join(" ")).not.toContain("Should I send");
+      const beforeRepeat = said(r).length;
+      r.typed("repeat");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+      expect(said(r)[beforeRepeat]).toBe("Only a click on Approve can confirm that step.");
+      expect(said(r).join(" ")).not.toContain("Should I send");
+      r.loop.close();
+    });
+
+    it("says the click-only approval rule once across multiple turns of the same task", async () => {
+      const r = loopRig("act", {
+        speak: true,
+        answers: { observe: mail },
+        turns: [
+          stream('say "Should I send it to Anna?"\npress #1\n'),
+          stream('done "Should I send it to Anna?"\n'),
+        ],
+      });
+      r.typed("draft a reply to Anna");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(said(r)).toEqual(["Only a click on Approve can confirm that step."]);
+      r.loop.close();
+    });
   });
 
   it("runs a typed correction that opens with a stop word, and only stops on stop words (t98)", async () => {

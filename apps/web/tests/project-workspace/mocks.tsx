@@ -432,6 +432,12 @@ export const useProject = (ref) =>
         (project) => project.environmentId === ref.environmentId && project.id === ref.projectId,
       ) ?? null);
 export const readProject = useProject;
+// The fixture's projects never change, so one that is not here never arrives.
+export const waitForProject = async (ref) => {
+  const found = readProject(ref);
+  if (!found) throw new Error("The project did not appear in the desktop app.");
+  return found;
+};
 export const useThreadShells = () => useSyncExternalStore(subscribeShells, () => shells);
 export const readThreadShells = () => shells;
 // The project page reads its own project's shells, and a host's threads for its links.
