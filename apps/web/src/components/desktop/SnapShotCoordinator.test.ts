@@ -736,7 +736,8 @@ async function mountCoordinator(
   toasts: ReturnType<typeof createElement> | null = null,
 ) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const readSnapShot = vi.fn(async (id: string) => ({ ...routedCapture, id }));
+  // Every capture has its own file name: a draft drops an image with the same name and size.
+  const readSnapShot = vi.fn(async (id: string) => ({ ...routedCapture, id, name: `${id}.png` }));
   const acknowledgeSnapShot = vi.fn(async (id: string) => {
     const index = waiting.findIndex((capture) => capture.id === id);
     if (index >= 0) waiting.splice(index, 1);
