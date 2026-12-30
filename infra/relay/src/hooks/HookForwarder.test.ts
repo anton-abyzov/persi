@@ -149,6 +149,7 @@ function makeHarness(options: Harness = {}) {
               held.push({ ...hook, baseUrl });
               return true;
             }),
+          clear: () => Effect.sync(() => void held.splice(0)),
         }),
         EffectNodeCrypto.layer,
         Layer.succeed(HookForwarder.HookRateLimiter, {
@@ -776,6 +777,45 @@ describe("HookForwarder", () => {
         // The sender cannot choose the delivery id.
         expect(hook?.headers["x-studio-relay-delivery-id"]).toBeUndefined();
         expect(hook?.id).not.toBe("forged");
+      }),
+    );
+
+    it.effect("holds nothing when the link was revoked while the request was upstream", () =>
+      Effect.gen(function* () {
+        const links = [{ ...managedLink, holdWebhooksWhileOffline: true }];
+        const harness = makeHarness({
+          links,
+          // The unlink revokes the link and clears the inbox before the forward fails.
+          execute: (request) =>
+            Effect.sync(() => links.splice(0)).pipe(Effect.andThen(offline(request))),
+        });
+        const response = yield* harness.send(
+          new Request(hookUrl(), { method: "POST", body: "{}" }),
+        );
+        expect(response.status).toBe(404);
+        expect(harness.held).toEqual([]);
+      }),
+    );
+
+    it.effect("keeps what is held when the machine shut down but is still linked", () =>
+      Effect.gen(function* () {
+        let readyAt = readyAllocation.readyAt;
+        const harness = makeHarness({
+          links: [{ ...managedLink, holdWebhooksWhileOffline: true }],
+          get allocation() {
+            return { ...readyAllocation, readyAt };
+          },
+          // A normal shutdown releases the tunnel, so the endpoint is not ready any more.
+          execute: (request) =>
+            Effect.sync(() => {
+              readyAt = null;
+            }).pipe(Effect.andThen(offline(request))),
+        });
+        const response = yield* harness.send(
+          new Request(hookUrl(), { method: "POST", body: "{}" }),
+        );
+        expect(response.status).toBe(202);
+        expect(harness.held).toHaveLength(1);
       }),
     );
 

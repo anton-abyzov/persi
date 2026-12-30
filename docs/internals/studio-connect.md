@@ -96,10 +96,40 @@ endpoints and returns `{ deleted, environmentCount }`. It runs each of the
 caller's environments through the unlink path (revoke, then tunnel and DNS
 teardown), clears each derived webhook inbox, and stops with a retryable
 `upstream_unavailable` if any allocation survives. Only then does it delete the
-user's rows (links, devices, Live Activities, delivery attempts, tunnel limits)
-in one transaction and delete the Clerk user, treating a Clerk 404 as done.
+user's rows in one transaction and delete the Clerk user, treating a Clerk 404
+as done. The rows are links, devices, phone removals, client keys, Live
+Activities, delivery attempts, tunnel limits, extra links and their history,
+owner actions on the account, the Connect account, and the thread activity
+(project and thread titles) of the account's machines. Activity that another
+account can still read through its own active link stays.
 Every step tolerates a previous partial run, so clients retry until `200`. See
 [AccountDeletion](../../infra/relay/src/account/AccountDeletion.ts).
+
+The deletion first writes a marker with the user id and the start time to
+`relay_account_deletions`. The marker is never removed. Inserts that can land
+after the rows are gone check it in the same statement: links, Connect accounts,
+managed allocations, phones, phone removals, client keys, Live Activities,
+delivery attempts, machine limits and entitlement events. A reservation made
+without a capacity skips the check; every link reserves with one. An owner's unlink or
+phone removal is recorded only while the marker is absent or a link is left, so
+an owner can finish a deletion that stopped partway. A machine-limit change is
+refused once the marker exists. A thread activity write needs an active link
+instead, because its row names no account. A webhook request held after its link
+ended is cleared by the request that held it, or by the inbox's 24-hour limit if
+that fails. A credential row, which names the machine and not the account, can
+outlive the deletion, but it opens nothing without an active link.
+
+Queued push jobs are not purged. The relay drops them when it reads them. A job
+that already failed into a dead-letter queue is not read again. It can hold
+project and thread titles, and stays until the queue's retention ends.
+
+Unlinking one machine deletes its stored thread activity too, once no active
+link uses its key. The last Live Activity content sent to the account's phones
+can still name its threads until the next delivery, the next registration or
+account deletion. A server sends its snapshot of active threads once per
+process, so after an unlink and relink in one process a thread that was already
+running or waiting stays out of the badge and the Live Activity until its next
+status change or a server restart. A thread still waiting then can alert again.
 
 ## Idle tunnels are reclaimed and recovered
 

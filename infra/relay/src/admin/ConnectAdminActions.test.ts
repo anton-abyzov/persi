@@ -20,7 +20,11 @@ import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import { clearClerkOAuthVerificationCache } from "../http/ClerkBearer.ts";
-import { relayAdminActions } from "../persistence/schema.ts";
+import {
+  relayAccountDeletions,
+  relayAdminActions,
+  relayManagedTunnelLimits,
+} from "../persistence/schema.ts";
 import {
   ADMIN_SECRETS,
   adminTestConfig,
@@ -657,6 +661,103 @@ describe("removing one phone of one account", () => {
         expect(response.status).toBe(503);
         expect(outside.revokedSessions).toEqual([]);
         expect((yield* accountOf(call, "user_owner")).phones).toHaveLength(1);
+      }),
+    ),
+  );
+});
+
+describe("an account whose deletion has started", () => {
+  const markDeleting = (userId: string) =>
+    Effect.gen(function* () {
+      const db = yield* RelayDb.RelayDb;
+      yield* db
+        .insert(relayAccountDeletions)
+        .values({ userId, startedAt: "2026-11-25T00:00:00.000Z" })
+        .pipe(Effect.orDie);
+    });
+
+  it.effect("records no action and no limit once the account's links are gone", () =>
+    Effect.gen(function* () {
+      const db = yield* RelayDb.RelayDb;
+      const log = yield* ConnectAdminActions.ConnectAdminActionLog;
+      yield* markDeleting("user-a");
+      const refused = [
+        yield* log
+          .begin({
+            ownerUserId: "user-owner",
+            action: "remove_phone",
+            targetUserId: "user-a",
+            targetId: "own-phone",
+            targetLabel: "Own phone",
+          })
+          .pipe(Effect.exit),
+        yield* log
+          .setMachineLimit({
+            ownerUserId: "user-owner",
+            targetUserId: "user-a",
+            before: { maxMachines: 3, source: "free" },
+            setting: { kind: "limited", maxMachines: 5 },
+          })
+          .pipe(Effect.exit),
+      ];
+      expect(refused.map((exit) => exit._tag)).toEqual(["Failure", "Failure"]);
+      expect(yield* db.select().from(relayAdminActions)).toEqual([]);
+      expect(yield* db.select().from(relayManagedTunnelLimits)).toEqual([]);
+    }).pipe(
+      Effect.provide(
+        ConnectAdminActions.layerLog.pipe(
+          Layer.provide(NodeCryptoLayer.layer),
+          Layer.provideMerge(layerSqliteRelayDb()),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("keeps a stored limit when an owner resets a deleting account to the default", () =>
+    Effect.gen(function* () {
+      const db = yield* RelayDb.RelayDb;
+      const log = yield* ConnectAdminActions.ConnectAdminActionLog;
+      yield* db
+        .insert(relayManagedTunnelLimits)
+        .values({
+          userId: "user-a",
+          maxTunnels: 5,
+          unlimited: false,
+          createdAt: "2026-11-24T00:00:00.000Z",
+          updatedAt: "2026-11-24T00:00:00.000Z",
+        })
+        .pipe(Effect.orDie);
+      yield* markDeleting("user-a");
+      const refused = yield* log
+        .setMachineLimit({
+          ownerUserId: "user-owner",
+          targetUserId: "user-a",
+          before: { maxMachines: 5, source: "override" },
+          setting: { kind: "default" },
+        })
+        .pipe(Effect.exit);
+      expect(refused._tag).toBe("Failure");
+      expect(yield* db.select().from(relayAdminActions)).toEqual([]);
+      expect(
+        (yield* db.select().from(relayManagedTunnelLimits)).map((row) => row.maxTunnels),
+      ).toEqual([5]);
+    }).pipe(
+      Effect.provide(
+        ConnectAdminActions.layerLog.pipe(
+          Layer.provide(NodeCryptoLayer.layer),
+          Layer.provideMerge(layerSqliteRelayDb()),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("still lets an owner finish the unlink of a deletion that stopped partway", () =>
+    withActions({}, (call, outside, database) =>
+      Effect.gen(function* () {
+        yield* database(markDeleting("user_founder"));
+        expect((yield* call(unlinkOf("user_founder", "studio"), "owner-session")).status).toBe(200);
+        expect(outside.deprovisioned).toEqual(["user_founder/studio"]);
+        expect((yield* actionsOf(call)).map((action) => action.outcome)).toEqual(["done"]);
       }),
     ),
   );

@@ -3,13 +3,12 @@ import type {
   RelayLiveActivityRegistrationRequest,
 } from "@specweave-studio/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
-import type { SQL } from "drizzle-orm";
-import { PgDialect } from "drizzle-orm/pg-core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as RelayDb from "../db.ts";
-import { relayLiveActivities } from "../persistence/schema.ts";
+import { relayAccountDeletions, relayLiveActivities } from "../persistence/schema.ts";
+import { layerSqliteRelayDb } from "../testing/sqliteD1.ts";
 import * as LiveActivities from "./LiveActivities.ts";
 
 const aggregate: RelayAgentActivityAggregateState = {
@@ -33,219 +32,124 @@ const aggregate: RelayAgentActivityAggregateState = {
   ],
 };
 
+const registration: RelayLiveActivityRegistrationRequest = {
+  deviceId: "device-1" as RelayLiveActivityRegistrationRequest["deviceId"],
+  activityPushToken:
+    "activity-push-token" as RelayLiveActivityRegistrationRequest["activityPushToken"],
+};
+
+const layerSqlite = () => LiveActivities.layer.pipe(Layer.provideMerge(layerSqliteRelayDb()));
+
+/** The stored rows by account. */
+const stored = Effect.gen(function* () {
+  const db = yield* RelayDb.RelayDb;
+  const rows = yield* db.select().from(relayLiveActivities);
+  return Object.fromEntries(rows.map((row) => [row.userId, row]));
+});
+
 describe("LiveActivities", () => {
-  it.effect(
-    "claims Live Activity push tokens globally before upserting the current user device",
-    () => {
-      const registration: RelayLiveActivityRegistrationRequest = {
-        deviceId: "device-1" as RelayLiveActivityRegistrationRequest["deviceId"],
-        activityPushToken:
-          "activity-push-token" as RelayLiveActivityRegistrationRequest["activityPushToken"],
-      };
-      const calls: Array<string> = [];
-      const updateSets: Array<Record<string, unknown>> = [];
-      const updateConditions: Array<SQL> = [];
-      const insertedValues: Array<Record<string, unknown>> = [];
-      const conflictConfigs: Array<{
-        readonly set?: Record<string, unknown>;
-      }> = [];
-      const dialect = new PgDialect();
+  it.effect("moves a Live Activity push token to the account that registers it last", () =>
+    Effect.gen(function* () {
+      const liveActivities = yield* LiveActivities.LiveActivities;
+      yield* liveActivities.register({ userId: "user-1", registration });
+      yield* liveActivities.register({ userId: "user-2", registration });
 
-      const fakeDb = {
-        update: (table: unknown) => {
-          expect(table).toBe(relayLiveActivities);
-          calls.push("update");
-          return {
-            set: (values: Record<string, unknown>) => {
-              updateSets.push(values);
-              calls.push("update.set");
-              return {
-                where: (condition: SQL) => {
-                  expect(condition).toBeDefined();
-                  updateConditions.push(condition);
-                  calls.push("update.where");
-                  return Effect.void;
-                },
-              };
-            },
-          };
-        },
-        insert: (table: unknown) => {
-          expect(table).toBe(relayLiveActivities);
-          calls.push("insert");
-          return {
-            values: (values: Record<string, unknown>) => {
-              insertedValues.push(values);
-              calls.push("insert.values");
-              return {
-                onConflictDoUpdate: (config: { readonly set?: Record<string, unknown> }) => {
-                  expect(config).toBeDefined();
-                  conflictConfigs.push(config);
-                  calls.push("insert.onConflictDoUpdate");
-                  return Effect.void;
-                },
-              };
-            },
-          };
-        },
-      } as unknown as RelayDb.RelayDb["Service"];
-
-      return Effect.gen(function* () {
-        const liveActivities = yield* LiveActivities.LiveActivities;
-        yield* liveActivities.register({ userId: "user-2", registration });
-
-        expect(calls).toEqual([
-          "update",
-          "update.set",
-          "update.where",
-          "insert",
-          "insert.values",
-          "insert.onConflictDoUpdate",
-        ]);
-        expect(updateSets).toEqual([
-          expect.objectContaining({
-            activityPushToken: null,
-            remoteStartQueuedAt: null,
-            remoteStartedAt: null,
-          }),
-        ]);
-        expect(updateConditions.map((condition) => dialect.sqlToQuery(condition))).toEqual([
-          {
-            sql: '"relay_live_activities"."activity_push_token" = $1',
-            params: ["activity-push-token"],
-          },
-        ]);
-        expect(insertedValues).toEqual([
-          expect.objectContaining({
-            userId: "user-2",
-            deviceId: "device-1",
-            activityPushToken: "activity-push-token",
-            remoteStartQueuedAt: null,
-            remoteStartedAt: expect.any(String),
-            endedAt: null,
-            lastAggregateJson: null,
-            lastLiveActivityDeliveryAt: null,
-          }),
-        ]);
-        expect(conflictConfigs[0]?.set).toEqual(
-          expect.objectContaining({
-            activityPushToken: "activity-push-token",
-            remoteStartQueuedAt: null,
-            remoteStartedAt: expect.any(String),
-            endedAt: null,
-            lastAggregateJson: null,
-            lastLiveActivityDeliveryAt: null,
-          }),
-        );
-      }).pipe(
-        Effect.provide(
-          LiveActivities.layer.pipe(Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb))),
-        ),
-      );
-    },
+      const rows = yield* stored;
+      expect(rows["user-1"]).toMatchObject({
+        activityPushToken: null,
+        remoteStartQueuedAt: null,
+        remoteStartedAt: null,
+        endedAt: expect.any(String),
+      });
+      expect(rows["user-2"]).toMatchObject({
+        deviceId: "device-1",
+        activityPushToken: "activity-push-token",
+        remoteStartQueuedAt: null,
+        remoteStartedAt: expect.any(String),
+        endedAt: null,
+        lastAggregateJson: null,
+        lastLiveActivityDeliveryAt: null,
+      });
+    }).pipe(Effect.provide(layerSqlite())),
   );
 
-  it.effect("preserves ended state when a delayed update delivery is marked", () => {
-    const insertedValues: Array<Record<string, unknown>> = [];
-    const conflictConfigs: Array<{
-      readonly set?: Record<string, unknown>;
-    }> = [];
-
-    const fakeDb = {
-      insert: (table: unknown) => {
-        expect(table).toBe(relayLiveActivities);
-        return {
-          values: (values: Record<string, unknown>) => {
-            insertedValues.push(values);
-            return {
-              onConflictDoUpdate: (config: { readonly set?: Record<string, unknown> }) => {
-                conflictConfigs.push(config);
-                return Effect.void;
-              },
-            };
-          },
-        };
-      },
-    } as unknown as RelayDb.RelayDb["Service"];
-
-    return Effect.gen(function* () {
+  it.effect("leaves a Live Activity push token alone when a deleted account registers late", () =>
+    Effect.gen(function* () {
       const liveActivities = yield* LiveActivities.LiveActivities;
-      yield* liveActivities.markDelivery({
-        userId: "user-2",
-        deviceId: "device-1",
-        kind: "live_activity_update",
-        aggregate,
-        deliveredAt: "2026-05-25T00:00:10.000Z",
+      const db = yield* RelayDb.RelayDb;
+      yield* db
+        .insert(relayAccountDeletions)
+        .values({ userId: "user-1", startedAt: "2026-11-25T00:00:00.000Z" });
+      yield* liveActivities.register({ userId: "user-2", registration });
+      yield* liveActivities.register({ userId: "user-1", registration });
+
+      const rows = yield* stored;
+      expect(Object.keys(rows)).toEqual(["user-2"]);
+      expect(rows["user-2"]).toMatchObject({
+        activityPushToken: "activity-push-token",
+        remoteStartedAt: expect.any(String),
+        endedAt: null,
       });
+    }).pipe(Effect.provide(layerSqlite())),
+  );
 
-      expect(insertedValues).toEqual([
-        expect.objectContaining({
-          userId: "user-2",
-          deviceId: "device-1",
-          endedAt: null,
-        }),
-      ]);
-      expect(conflictConfigs[0]?.set).toEqual(
-        expect.objectContaining({
-          endedAt: relayLiveActivities.endedAt,
-          lastLiveActivityDeliveryAt: "2026-05-25T00:00:10.000Z",
-        }),
-      );
-    }).pipe(
-      Effect.provide(
-        LiveActivities.layer.pipe(Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb))),
-      ),
-    );
-  });
-
-  it.effect("retires the previous activity token when a start or end is delivered", () => {
-    const conflictConfigs: Array<{ readonly set?: Record<string, unknown> }> = [];
-    const fakeDb = {
-      insert: () => ({
-        values: () => ({
-          onConflictDoUpdate: (config: { readonly set?: Record<string, unknown> }) => {
-            conflictConfigs.push(config);
-            return Effect.void;
-          },
-        }),
-      }),
-    } as unknown as RelayDb.RelayDb["Service"];
-
-    return Effect.gen(function* () {
+  it.effect("preserves ended state when a delayed update delivery is marked", () =>
+    Effect.gen(function* () {
       const liveActivities = yield* LiveActivities.LiveActivities;
-      const mark = (kind: "live_activity_start" | "live_activity_update" | "live_activity_end") =>
+      const mark = (kind: "live_activity_update" | "live_activity_end", deliveredAt: string) =>
         liveActivities.markDelivery({
           userId: "user-2",
           deviceId: "device-1",
           kind,
           aggregate,
-          deliveredAt: "2026-05-25T00:00:10.000Z",
+          deliveredAt,
         });
-      yield* mark("live_activity_start");
-      yield* mark("live_activity_update");
-      yield* mark("live_activity_end");
+      yield* mark("live_activity_end", "2026-05-25T00:00:05.000Z");
+      yield* mark("live_activity_update", "2026-05-25T00:00:10.000Z");
+
+      expect((yield* stored)["user-2"]).toMatchObject({
+        endedAt: "2026-05-25T00:00:05.000Z",
+        lastAggregateJson: aggregate,
+        lastLiveActivityDeliveryAt: "2026-05-25T00:00:10.000Z",
+      });
+    }).pipe(Effect.provide(layerSqlite())),
+  );
+
+  it.effect("retires the previous activity token when a start or end is delivered", () =>
+    Effect.gen(function* () {
+      const liveActivities = yield* LiveActivities.LiveActivities;
+      const deliveredAt = "2026-05-25T00:00:10.000Z";
+      /** The row after a delivery to a device whose activity token is registered. */
+      const markRegistered = (
+        kind: "live_activity_start" | "live_activity_update" | "live_activity_end",
+      ) =>
+        Effect.gen(function* () {
+          yield* liveActivities.register({ userId: "user-2", registration });
+          yield* liveActivities.markDelivery({
+            userId: "user-2",
+            deviceId: "device-1",
+            kind,
+            aggregate,
+            deliveredAt,
+          });
+          return (yield* stored)["user-2"];
+        });
 
       // A start begins a new activity generation and an end retires the
       // current one; both must drop the stored update token so later
       // deliveries can't route to the dead activity. Plain updates keep it.
-      expect(conflictConfigs[0]?.set).toEqual(
-        expect.objectContaining({
-          activityPushToken: null,
-          remoteStartedAt: "2026-05-25T00:00:10.000Z",
-          endedAt: null,
-        }),
-      );
-      expect(conflictConfigs[1]?.set?.activityPushToken).not.toBeNull();
-      expect(conflictConfigs[2]?.set).toEqual(
-        expect.objectContaining({
-          activityPushToken: null,
-          endedAt: "2026-05-25T00:00:10.000Z",
-        }),
-      );
-    }).pipe(
-      Effect.provide(
-        LiveActivities.layer.pipe(Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb))),
-      ),
-    );
-  });
+      expect(yield* markRegistered("live_activity_start")).toMatchObject({
+        activityPushToken: null,
+        remoteStartedAt: deliveredAt,
+        endedAt: null,
+      });
+      expect(yield* markRegistered("live_activity_update")).toMatchObject({
+        activityPushToken: "activity-push-token",
+      });
+      expect(yield* markRegistered("live_activity_end")).toMatchObject({
+        activityPushToken: null,
+        endedAt: deliveredAt,
+      });
+    }).pipe(Effect.provide(layerSqlite())),
+  );
 });

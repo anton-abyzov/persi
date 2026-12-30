@@ -88,9 +88,11 @@ export class AccountRecords extends Context.Service<
       readonly userId: string;
     }) => Effect.Effect<ReadonlyArray<string>, AccountRecordsPersistenceError>;
     /**
-     * Records that the account's deletion has started. From then on no Connect
-     * account or managed allocation can be created for it, so a link racing
-     * the deletion cannot leave one behind. The marker is never removed.
+     * Records that the account's deletion has started. From then on no link,
+     * Connect account, managed allocation, phone, phone removal, client key,
+     * Live Activity or delivery record can be created for it, so a request or
+     * push job racing the deletion cannot leave one behind. The marker is never
+     * removed.
      */
     readonly markDeleting: (input: {
       readonly userId: string;
@@ -289,8 +291,8 @@ export const deleteAccountRecords = Effect.fn("relay.account.deleteAccountRecord
     const records = yield* AccountRecords;
     const inbox = yield* HookInbox.HookInbox;
     const clerk = yield* ClerkUsers;
-    // First, so a link racing the deletion cannot create an account row or a
-    // managed allocation after the steps below have run.
+    // First, so a request or push job racing the deletion cannot write a row
+    // that names the account after the steps below have run.
     yield* records.markDeleting({ userId: input.userId });
     const environmentIds = yield* records.listEnvironmentIds({ userId: input.userId });
     for (const environmentId of environmentIds) {

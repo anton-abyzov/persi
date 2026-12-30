@@ -1210,7 +1210,7 @@ const RelayClientGroup = HttpApiGroup.make("client")
       .annotate(OpenApi.Summary, "Delete the calling account")
       .annotate(
         OpenApi.Description,
-        "Unlinks every environment (revoking credentials and deleting managed tunnels and DNS), deletes registered devices, Live Activities, delivery records and held webhook requests, then deletes the Clerk user. Idempotent: retry after any failure until it returns deleted: true.",
+        "Unlinks every environment (revoking credentials and deleting managed tunnels and DNS), deletes registered devices, Live Activities, delivery records, held webhook requests and the environments' thread activity (kept only where another account still links the environment), then deletes the Clerk user. Idempotent: retry after any failure until it returns deleted: true.",
       ),
   )
   .annotate(OpenApi.Description, "Cloud-user environment links and registered devices.")

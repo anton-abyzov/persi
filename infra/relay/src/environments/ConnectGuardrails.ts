@@ -26,6 +26,7 @@ import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
 import * as Apns from "../agentActivity/ApnsClient.ts";
 import * as LiveActivities from "../agentActivity/LiveActivities.ts";
+import { accountNotDeleted } from "../persistence/accountNotDeleted.ts";
 import {
   relayConnectEntitlementEvents,
   relayConnectEntitlements,
@@ -181,15 +182,22 @@ export const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
       const id = yield* crypto.randomUUIDv4.pipe(Effect.orDie);
-      yield* db.insert(relayConnectEntitlementEvents).values({
-        id,
-        userId: values.userId,
-        entitlementId: values.entitlementId,
-        kind: values.kind,
-        detailJson: values.detail === undefined ? null : toJson(values.detail),
-        actor: "cron",
-        createdAt: now,
-      });
+      // The account may be deleted while an unlink waits for Cloudflare.
+      yield* db.insert(relayConnectEntitlementEvents).select(
+        RelayDb.rowWhere(
+          relayConnectEntitlementEvents,
+          {
+            id,
+            userId: values.userId,
+            entitlementId: values.entitlementId,
+            kind: values.kind,
+            detailJson: values.detail === undefined ? null : toJson(values.detail),
+            actor: "cron",
+            createdAt: now,
+          },
+          accountNotDeleted(values.userId),
+        ),
+      );
     });
 
   const checkTunnelCount = Effect.gen(function* () {

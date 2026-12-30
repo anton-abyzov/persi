@@ -393,6 +393,30 @@ const make = Effect.gen(function* () {
           yield* outcome("inbox_full");
           return errorResponse(503, "inbox_full");
         }
+        // An unlink or an account deletion may have cleared the inbox while
+        // this request was upstream, and then only the inbox's 24-hour TTL
+        // would drop what was just held. Both revoke the link before they
+        // clear, so a check after the hold catches it.
+        const linked = yield* heldHooks.hasLink(parsed.endpointKey).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not check the link of a held webhook request", {
+              environmentId: endpoint.environmentId,
+              errorTag: error._tag,
+            }).pipe(Effect.as(true)),
+          ),
+        );
+        if (!linked) {
+          yield* inbox.clear({ endpointKey: parsed.endpointKey }).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not clear held webhook requests", {
+                environmentId: endpoint.environmentId,
+                errorTag: error._tag,
+              }),
+            ),
+          );
+          yield* outcome("not_found");
+          return hookNotFound();
+        }
         yield* outcome("held");
         return HttpServerResponse.jsonUnsafe({ queued: true }, { status: 202 });
       });

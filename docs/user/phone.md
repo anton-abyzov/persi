@@ -191,7 +191,11 @@ the iPhone and open Persi once.
 - **Coordinator beside threads**, in **Settings** under **Appearance**, keeps the coordinator next
   to the open thread on a wide screen, such as an unfolded phone.
 - **Delete account**, in **Settings** under **Account**, removes your Persi account and unlinks your
-  computers. This cannot be undone.
+  computers. It also deletes your registered phones and the project and thread titles Persi's server
+  kept for notifications. If a computer is now linked to another Persi account, its titles stay with
+  that account. The server keeps the deleted account's ID and the time the deletion started, so a
+  late request cannot bring the data back. Your threads stay on your computers. This cannot be
+  undone.
 
 ## What leaves your computer and phone
 
