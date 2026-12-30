@@ -563,6 +563,7 @@ const ACK_ONLY =
 // "Who should I send it to?" and "Which file should I delete?" intact.
 const APPROVAL_QUESTION =
   /(?:^|[.!?]\s+)(?:(?:should|shall|can|could|may) (?:i|we)|(?:do you want|would you like) me to) (?:go ahead and )?(?:send|post|pay|purchase|buy|delete|remove|transfer|share|invite)\b/i;
+const CLICK_APPROVE_TEXT = "Only a click on Approve can confirm that step.";
 /** The planner asked for a protected app the person never named. */
 const NOT_ASKED_FOR =
   "A step was refused: that app is protected and opens only when the person names it. Go on with what they asked. If it needs that app, say in one line which app to ask for.";
@@ -946,6 +947,10 @@ interface Task {
   readonly progress: TurnProgress;
   /** Outcome keys of the turn now running, for the progress rule. */
   turnOutcomes: string[];
+  /** True once this turn opened a real confirmation card (`op: "confirm"`). */
+  turnConfirmed: boolean;
+  /** True once this task already replaced a prose approval question with the click-only rule. */
+  explainedApproval: boolean;
   /** The front app and window the last turn rested on, as an opaque key. */
   front: string;
   /** Verbs parsed for this request, sent or not (log only). */
@@ -3549,6 +3554,8 @@ export class LiveAgentLoop {
       turns: Math.max(base?.turns ?? 0, carried?.turns ?? 0),
       progress: new TurnProgress(),
       turnOutcomes: [],
+      turnConfirmed: false,
+      explainedApproval: false,
       front: "",
       tried: [],
       refusals: [],
@@ -6793,6 +6800,7 @@ export class LiveAgentLoop {
     }
     task.turns++;
     task.turnOutcomes = [];
+    task.turnConfirmed = false;
     task.front = frontKey(obs);
     const shown = shownIn(obs);
     task.obsMoved = task.shown !== null && shown !== task.shown;
@@ -7072,11 +7080,13 @@ export class LiveAgentLoop {
         const real = (lines: string[]) => lines.filter(answers);
         const held = real(turn.held.splice(0));
         const words = held.length > 0 ? held : real(task.heldNoAction);
+        const fromPlanner = words.length > 0;
         if (words.length === 0) {
           words.push(task.missing ?? NOTHING_DONE_TEXT);
           if (task.missing !== undefined) task.ended = "not_found";
         }
-        for (const text of words) await this.#say("exact", text, gen).catch(() => null);
+        for (const text of words)
+          await this.#say("exact", text, gen, false, fromPlanner).catch(() => null);
         if (!this.#stale(gen) && !task.finished) this.#finish(task, "asked");
         return "end";
       }
@@ -7123,7 +7133,15 @@ export class LiveAgentLoop {
       const why = this.#told(turn);
       if (why && this.#doubts(task)) {
         turn.held = [];
-        await this.#say("exact", stoppedText(why), gen).catch(() => null);
+        if (APPROVAL_QUESTION.test(why)) {
+          const addRule = !task.turnConfirmed && !task.explainedApproval;
+          if (addRule) task.explainedApproval = true;
+          await this.#say(
+            "exact",
+            addRule ? `${UNSURE_TEXT} ${CLICK_APPROVE_TEXT}` : UNSURE_TEXT,
+            gen,
+          ).catch(() => null);
+        } else await this.#say("exact", stoppedText(why), gen).catch(() => null);
         if (!this.#stale(gen) && !task.finished) this.#finish(task, "asked");
         return "end";
       }
@@ -7190,8 +7208,10 @@ export class LiveAgentLoop {
   async #sayHeld(task: Task, turn: Turn, gen: number): Promise<void> {
     if (this.#verdict(task) !== "done" || task.recoveredScroll) return;
     const held = turn.held.splice(0);
-    for (const text of held)
-      await this.#say(turn.exactHeld.has(text) ? "exact" : "result", text, gen).catch(() => null);
+    for (const text of held) {
+      const exact = turn.exactHeld.has(text);
+      await this.#say(exact ? "exact" : "result", text, gen, false, !exact).catch(() => null);
+    }
   }
 
   /**
@@ -7223,11 +7243,11 @@ export class LiveAgentLoop {
         turn.held = [...task.answer];
       await this.#sayHeld(task, turn, gen);
       if (!answered && !task.recoveredScroll)
-        await this.#say("result", summary, gen).catch(() => null);
+        await this.#say("result", summary, gen, false, true).catch(() => null);
       else if (answered) {
         // Kept for the next request's context, as a spoken line is.
         const line = toSayText(summary);
-        if (line && !this.#stale(gen)) task.said.push(line);
+        if (line && !APPROVAL_QUESTION.test(line) && !this.#stale(gen)) task.said.push(line);
       }
     } else if (refusedOnly) {
       task.ended = "refused";
@@ -7242,7 +7262,17 @@ export class LiveAgentLoop {
       await this.#say("exact", notDoneText(blocker ?? "stale_target"), gen).catch(() => null);
     } else {
       const seen = task.looked ? (this.#told(turn) ?? (task.answer.join(" ") || summary)) : "";
-      await this.#say("exact", seen.trim() ? seenText(seen) : UNSURE_TEXT, gen).catch(() => null);
+      if (seen.trim() && APPROVAL_QUESTION.test(toSayText(seen))) {
+        const addRule = !task.turnConfirmed && !task.explainedApproval;
+        if (addRule) task.explainedApproval = true;
+        await this.#say(
+          "exact",
+          addRule ? `${UNSURE_TEXT} ${CLICK_APPROVE_TEXT}` : UNSURE_TEXT,
+          gen,
+        ).catch(() => null);
+      } else {
+        await this.#say("exact", seen.trim() ? seenText(seen) : UNSURE_TEXT, gen).catch(() => null);
+      }
     }
     if (!this.#stale(gen) && !task.finished)
       this.#finish(task, refusedOnly ? "refused" : nothingRan ? notRunEnd(task) : outcome);
@@ -7255,7 +7285,11 @@ export class LiveAgentLoop {
     const outcome = refused ? "refused" : failed ? "failed" : "simulated";
     // Never pass through a planner's completion summary as proof. An
     // informational answer with no action is labelled as a suggestion.
-    const suggestion = turn.held.join(" ").trim();
+    const rawSuggestion = turn.held.join(" ").trim();
+    const suggestion =
+      rawSuggestion && APPROVAL_QUESTION.test(toSayText(rawSuggestion))
+        ? CLICK_APPROVE_TEXT
+        : rawSuggestion;
     const preview = turn.preview.length ? " I would " + turn.preview.join(", then ") + "." : "";
     const line = refused
       ? "Dry run refused a step. No action was taken." + preview
@@ -7922,13 +7956,21 @@ export class LiveAgentLoop {
         task.talked = true;
         this.#history(task, line, "ok");
         if (this.#mode !== "guide") {
+          // A turn with a real confirmation card already asked on the card; drop any prose
+          // approval question so it never leaks into held speech or `task.answer`.
+          if (task.turnConfirmed && APPROVAL_QUESTION.test(toSayText(line.text))) return;
           // Even a leading line may claim success for a later, refused command.
           // Wait until the complete turn and its effects are known.
           if (!turn.held.includes(line.text)) turn.held.push(line.text);
           return;
         }
-        if (this.#mode === "guide") turn.step.push({ kind: "say", text: line.text });
-        const t = await this.#say("result", line.text, gen);
+        if (this.#mode === "guide") {
+          const kept = APPROVAL_QUESTION.test(toSayText(line.text))
+            ? CLICK_APPROVE_TEXT
+            : line.text;
+          turn.step.push({ kind: "say", text: kept });
+        }
+        const t = await this.#say("result", line.text, gen, false, true);
         // A visible target already accepts clicks while narration plays. Speech alone
         // starts the wait when the instruction finishes.
         if (t !== null && !turn.guideMarked) turn.lastT = Math.max(turn.lastT, t);
@@ -8281,15 +8323,19 @@ export class LiveAgentLoop {
     text: string,
     gen?: number,
     windowQuestion = false,
+    fromPlanner = false,
   ): Promise<number | null> {
     let line = toSayText(text);
     if (!line || this.#closed || (gen !== undefined && this.#stale(gen))) return null;
-    // A planner can still ask in a say line or summary. A real step has its own
-    // verdict. Without a step, explain the rule without asking for a spoken yes.
-    if (APPROVAL_QUESTION.test(line)) {
-      if (this.#task?.steps.length) return null;
+    // A planner can still ask in a say line or summary. Only planner-authored lines are filtered
+    // (never assistant handoff questions or quoted read-back text). A turn that already showed a
+    // real confirmation card suppresses the prose question; otherwise explain the click-only rule
+    // once per task (even after earlier safe steps).
+    if (fromPlanner && APPROVAL_QUESTION.test(line)) {
+      if (this.#task?.turnConfirmed || this.#task?.explainedApproval) return null;
+      if (this.#task) this.#task.explainedApproval = true;
       kind = "exact";
-      line = "Only a click on Approve can confirm that step.";
+      line = CLICK_APPROVE_TEXT;
     }
     this.#task?.said.push(line);
     if (this.#deps.speak) this.#aloud = `${this.#aloud} ${line}`.slice(-1_000);
@@ -8430,7 +8476,7 @@ export class LiveAgentLoop {
     for (const line of lines) {
       if (this.#stale(gen)) return last;
       if (line.kind === "say") {
-        const t = await this.#say("result", line.text, gen);
+        const t = await this.#say("result", line.text, gen, false, true);
         if (t !== null && !marked) last = Math.max(last, t);
         continue;
       }
@@ -9628,6 +9674,8 @@ export class LiveAgentLoop {
     }
     if (confirmed) {
       if (!(await this.#grantOk(task, gen))) return;
+      task.turnConfirmed = true;
+      turn.held = turn.held.filter((text) => !APPROVAL_QUESTION.test(toSayText(text)));
       this.#state("waiting");
       const at = target?.point;
       const asked = this.#deps.now();
