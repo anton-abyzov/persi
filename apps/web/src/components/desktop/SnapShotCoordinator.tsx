@@ -215,8 +215,12 @@ interface KeptSnapShot {
    * have lost it or the message it was in, so the capture is offered and never deleted by itself.
    */
   readonly uncertain?: boolean;
+  /** The person chose Attach, so a failure is followed by a new offer. */
+  readonly chosen?: boolean;
   /** Saving its draft failed. */
   failed?: boolean;
+  /** Not in the last list of captures: deleted, or its file could not be read just then. */
+  unlisted?: boolean;
   /** Since when its draft cannot be journaled yet, though nothing is wrong. */
   waitingSince?: number;
   /** Since its image left the draft: the minutes counted, and when the last one was. */
@@ -861,8 +865,14 @@ export function SnapShotCoordinator() {
 
   /** Notices a kept image that is sent or removed, or comes back because the send failed. */
   const noticeKept = useCallback(() => {
-    for (const [id, { gone, projectRef, uncertain }] of kept) {
-      if (!uncertain && Boolean(gone) === Boolean(findCapturedImage(id, projectRef))) {
+    for (const [id, { failed, gone, projectRef, uncertain, unlisted }] of kept) {
+      if (unlisted) continue;
+      const found = findCapturedImage(id, projectRef) !== null;
+      // One whose image came back after a reload must not stay on offer.
+      const changed = uncertain
+        ? found && !failed && offerRef.current?.id === id
+        : found === Boolean(gone);
+      if (changed) {
         void drainRef.current(true);
         return;
       }
@@ -913,6 +923,7 @@ export function SnapShotCoordinator() {
         );
       if (place) {
         delete entry?.gone;
+        if (!entry?.failed && offerRef.current?.id === id) withdrawOffer();
         // No journal for this draft: until the image is sent or removed, the capture is its only
         // copy that is safe on disk. That also holds for one attached before a restart.
         if (!place.durable) {
@@ -977,8 +988,8 @@ export function SnapShotCoordinator() {
           rerunRequestedRef.current = false;
           const pending: ReadonlyArray<WaitingSnapShot> = await bridge.listPendingSnapShots();
           if (!pending.some((item) => item.id === offerRef.current?.id)) withdrawOffer();
-          for (const id of kept.keys()) {
-            if (!pending.some((item) => item.id === id)) keepSnapShot(id, null);
+          for (const [id, entry] of kept) {
+            entry.unlisted = !pending.some((item) => item.id === id);
           }
           for (const id of acceptedRef.current.keys()) {
             if (pending.some((item) => item.id === id)) continue;
@@ -1002,7 +1013,9 @@ export function SnapShotCoordinator() {
             const place = findCapturedImage(item.id, known?.projectRef);
             const accepted = acceptedRef.current.has(item.id);
             // The person decides about these. A normal capture is attached by itself, but only once.
-            const byChoice = Boolean(item.recovered || known?.uncertain || accepted);
+            const byChoice = Boolean(
+              item.recovered || known?.uncertain || known?.chosen || accepted,
+            );
             // One already in a draft was attached before a restart or reload, and only needs saving.
             if (byChoice && !accepted && (!place || known?.failed)) {
               if (!offerRef.current && !declinedIdsRef.current.has(item.id)) {
@@ -1064,7 +1077,7 @@ export function SnapShotCoordinator() {
                 place !== null,
                 // At once, not when delivery ends: the window may reload before that.
                 () => {
-                  if (!place) keepSnapShot(item.id, { projectRef });
+                  if (!place) keepSnapShot(item.id, { projectRef, chosen: byChoice });
                 },
               );
               const entry = kept.get(item.id);
@@ -1165,7 +1178,8 @@ export function SnapShotCoordinator() {
   useEffect(() => {
     const bridge = getDesktopSnapShotBridge();
     if (!bridge) return;
-    void drain();
+    // Quiet: this also runs again when the open chat changes.
+    void drain(true);
     const unsubscribe = bridge.onSnapShotEvent((event) => {
       switch (event.type) {
         case "requested": {
