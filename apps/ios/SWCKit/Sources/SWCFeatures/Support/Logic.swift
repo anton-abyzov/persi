@@ -226,7 +226,8 @@ nonisolated enum LaunchRoute: String, Sendable, CaseIterable {
 /// Options read from launch arguments:
 /// `-SWCFixture [default|empty|running|fleet|m4-blip|minis-blip]`, `-SWCAppearance light|dark|system`,
 /// `-SWCRoute overview|settings|projectSettings|machines|pair|thread|drawer|search|coordinator|orchestrator|device`,
-/// `-SWCAide on|off` (sample data shows Persi unless it is `off`).
+/// `-SWCAide on|off` (sample data shows Persi unless it is `off`),
+/// `-SWCVoiceConsent ask` (GPT-Live saved and never allowed, so Talk asks).
 /// How the "Allow this phone" block starts in sample data, for screenshots.
 nonisolated enum ApprovalLaunchState: String, Sendable {
   case hidden, confirm
@@ -238,6 +239,7 @@ nonisolated struct LaunchOptions: Equatable, Sendable {
   var route: LaunchRoute?
   var aide: Bool?
   var approvalBlock: ApprovalLaunchState?
+  var asksVoiceConsent = false
 
   static func parse(_ arguments: [String]) -> LaunchOptions {
     var options = LaunchOptions()
@@ -252,6 +254,8 @@ nonisolated struct LaunchOptions: Equatable, Sendable {
         options.route = next.flatMap { value in LaunchRoute.allCases.first { $0.rawValue.lowercased() == value.lowercased() } }
       case "-SWCApprovalBlock":
         options.approvalBlock = next.flatMap { ApprovalLaunchState(rawValue: $0.lowercased()) }
+      case "-SWCVoiceConsent":
+        options.asksVoiceConsent = next?.lowercased() == "ask"
       case "-SWCAide":
         switch next?.lowercased() {
         case "on", "yes", "true", "1": options.aide = true

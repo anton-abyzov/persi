@@ -28,7 +28,8 @@ public enum LiveEndCause: String, Hashable, Sendable {
   case phonePaused
   /// The iPhone is locked and may not carry this session.
   case phoneLocked
-  /// The iPhone ended it for another reason (another watch took over).
+  /// The iPhone ended it for another reason (another watch took over, or
+  /// the person turned live voice off there).
   case phoneEnded
   /// The iPhone stopped answering the Watch.
   case phoneSilent
@@ -51,6 +52,7 @@ public enum LiveEndCause: String, Hashable, Sendable {
     case .spendLimit: self = .budget
     case .phoneSuspended: self = .phonePaused
     case .needsUnlock, .lockedDisabled, .lockedOff: self = .phoneLocked
+    case .needsConsent: self = .phoneEnded
     case .phoneUnreachable, .phoneIncompatible: self = .phoneSilent
     case .unreachable, .notSetUp: self = .macEnded
     case .unsupported: self = .unsupported

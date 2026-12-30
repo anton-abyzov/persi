@@ -18,8 +18,11 @@ import SWCWire
     var provider = "elevenlabs"
     var key = "••••••"
     var methods: [String] = []
+    /// Runs while the computer reads its settings.
+    var duringSettings: (@MainActor () -> Void)?
     func call(_ method: String, _ payload: JSONValue) async throws -> JSONValue {
       methods.append(method)
+      if method == "server.getSettings" { duringSettings?() }
       switch method {
       case "server.getSettings": return .object(["voice": .object(["provider": .string(provider), "elevenLabsApiKey": .string(key)])])
       case "voice.synthesize": return .object(["audio": .string("YWJj")])
@@ -31,15 +34,31 @@ import SWCWire
 
   @Test func selectsComputerOnlyWithKeyAndFullSession() async throws {
     let rpc = Rpc()
-    #expect(try await ComputerVoiceSpeaker.audio(for: "hello", rpc: rpc, unlocked: { false }) == nil)
+    #expect(try await ComputerVoiceSpeaker.audio(for: "hello", rpc: rpc, allowed: { true }, unlocked: { false }) == nil)
     #expect(rpc.methods.isEmpty)
-    #expect(try await ComputerVoiceSpeaker.audio(for: "hello", rpc: rpc, unlocked: { true }) == Data("abc".utf8))
+    #expect(try await ComputerVoiceSpeaker.audio(for: "hello", rpc: rpc, allowed: { true }, unlocked: { true }) == Data("abc".utf8))
     rpc.provider = "local"
-    #expect(try await ComputerVoiceSpeaker.audio(for: "hello", rpc: rpc, unlocked: { true }) == nil)
+    #expect(try await ComputerVoiceSpeaker.audio(for: "hello", rpc: rpc, allowed: { true }, unlocked: { true }) == nil)
     rpc.key = ""
     rpc.provider = "elevenlabs"
-    #expect(try await ComputerVoiceSpeaker.audio(for: "hello", rpc: rpc, unlocked: { true }) == nil)
+    #expect(try await ComputerVoiceSpeaker.audio(for: "hello", rpc: rpc, allowed: { true }, unlocked: { true }) == nil)
     #expect(rpc.methods.filter { $0 == "voice.synthesize" }.count == 1)
+  }
+
+  /// 2128: the check runs before the computer is contacted, so it holds for a
+  /// Watch chat on any computer, whatever that computer's own setting says.
+  @Test func withoutThisPhonesSwitchTheComputerIsNeverCalled() async throws {
+    let rpc = Rpc()
+    #expect(try await ComputerVoiceSpeaker.audio(for: "hello", rpc: rpc, allowed: { false }, unlocked: { true }) == nil)
+    #expect(rpc.methods.isEmpty, "Not even its settings are read")
+  }
+
+  @Test func turningTheSwitchOffWhileSettingsAreReadSendsNoText() async throws {
+    let rpc = Rpc()
+    var allowed = true
+    rpc.duringSettings = { allowed = false }
+    #expect(try await ComputerVoiceSpeaker.audio(for: "hello", rpc: rpc, allowed: { allowed }, unlocked: { true }) == nil)
+    #expect(rpc.methods == ["server.getSettings"])
   }
 
   @Test func errorFallsBackOnce() async {

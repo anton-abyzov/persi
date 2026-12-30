@@ -30,6 +30,14 @@ import SWCWire
     #expect(WatchLiveCopy.ended(.lockedDisabled, stall: nil, wentDark: false) == WatchLiveCopy.message(.lockedDisabled))
   }
 
+  /// 2128: the Watch cannot ask, so it names the exact switch and where it is.
+  @Test func liveVoiceNotAllowedNamesTheIPhoneSwitch() {
+    let text = WatchLiveCopy.message(.needsConsent)
+    #expect(text == "Live voice is off. On your iPhone, open Persi, go to Settings and turn on “Allow live voice with OpenAI”. You can still use Talk.")
+    #expect(text.contains(WatchLiveCopy.liveSwitch) && text.contains("iPhone"))
+    #expect(WatchLiveCopy.ended(.needsConsent, stall: nil, wentDark: false) == text, "The same when it is turned off mid-session")
+  }
+
   @Test func theLinkFailingNamesTheStepNotTheSwitch() {
     #expect(WatchLiveCopy.message(.lockedOff, stall: .noReply(seconds: 6)) == "Your iPhone did not answer in 6 seconds. Open Persi on it and try again.")
     #expect(WatchLiveCopy.ended(.unreachable, stall: .link(domain: "WCErrorDomain", code: 7012), wentDark: true).contains("(WatchConnectivity error 7012)"))

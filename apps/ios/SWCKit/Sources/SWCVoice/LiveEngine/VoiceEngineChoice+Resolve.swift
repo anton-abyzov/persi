@@ -23,6 +23,7 @@ public enum VoiceEngineResolver {
     case .needsUnlock: VoiceLockedPhone.unlockNotice(on: kind)
     case .lockedDisabled: VoiceLockedPhone.offNotice(on: kind)
     case .phoneSuspended: "Your iPhone paused live voice in the background. Using built-in voice."
+    case .needsConsent: "To use GPT-Live, allow it in Persi's settings. Using built-in voice."
     }
   }
 
@@ -36,7 +37,8 @@ public enum VoiceEngineResolver {
     case .needsUnlock: VoiceLockedPhone.unlockNotice(on: kind)
     case .unreachable: "Lost the connection to your computer."
     case .lockedDisabled: VoiceLockedPhone.offNotice(on: kind)
-    case .notSetUp, .unsupported, .phoneUnreachable, .phoneIncompatible, .phoneSuspended: nil
+    // The person just turned live voice off: nothing to explain.
+    case .notSetUp, .unsupported, .phoneUnreachable, .phoneIncompatible, .phoneSuspended, .needsConsent: nil
     }
   }
 

@@ -89,11 +89,14 @@ import SWCWire
     let settings = VoiceSettings(defaults: defaults())
     #expect(!settings.gptLiveReady && !settings.lockedPhoneReady, "Nothing is ready before the computer says so")
     settings.engine = .gptLive
+    settings.liveConsent = true
     #expect(settings.effectiveEngine == .builtIn)
     let mac = FixedStatus(VoiceStatus(liveKeySaved: true, liveAvailable: true, monthlySpentUsd: 3, monthlyCapUsd: 20, lockedPhoneVoice: true))
     await settings.refresh(from: mac)
     #expect(settings.gptLiveReady && settings.lockedPhoneReady)
     #expect(settings.effectiveEngine == .gptLive)
+    settings.liveConsent = false
+    #expect(settings.effectiveEngine == .builtIn, "Ready on the computer is not allowed on this phone")
     #expect(settings.spend?.label == "$3.00 of $20.00 this month")
   }
 
@@ -163,19 +166,68 @@ import SWCWire
     #expect(settings.status == .unavailable)
   }
 
-  @Test func anEngineNeverChosenBecomesLiveOnceTheComputerHasItAndAChoiceStays() {
+  @Test func anEngineNeverChosenBecomesLiveOnceAllowedAndReadyAndAChoiceStays() {
     let ready = VoiceStatus(liveKeySaved: true, liveAvailable: true, monthlySpentUsd: 0, monthlyCapUsd: 10, sessionLimitMinutes: 20, lockedPhoneVoice: false)
     let fresh = VoiceSettings(defaults: UserDefaults(suiteName: "voice-unset-\(UUID().uuidString)")!)
     #expect(!fresh.engineChosen && fresh.engine == .builtIn)
     fresh.apply(ready)
+    #expect(!fresh.engineChosen && fresh.engine == .builtIn, "Ready alone turns nothing on")
+    fresh.liveConsent = true
     #expect(fresh.engineChosen && fresh.engine == .gptLive)
 
     let suite = "voice-kept-\(UUID().uuidString)"
     let chosen = VoiceSettings(defaults: UserDefaults(suiteName: suite)!)
     chosen.engine = .builtIn
     chosen.apply(ready)
+    chosen.liveConsent = true
     #expect(chosen.engine == .builtIn, "a person's Built-in choice stays")
     #expect(VoiceSettings(defaults: UserDefaults(suiteName: suite)!).engineChosen)
+  }
+
+  // 2128: this phone's own agreement, apart from the engine.
+
+  @Test func theAnswerAboutOpenAIStartsUnaskedAndIsKept() {
+    let store = defaults()
+    #expect(VoiceSettings(defaults: store).liveConsent == nil)
+    for answer in [true, false] {
+      VoiceSettings(defaults: store).liveConsent = answer
+      let again = VoiceSettings(defaults: store)
+      #expect(again.liveConsent == answer, "A no is not the same as never asked")
+      #expect(again.liveAllowed == answer)
+    }
+  }
+
+  @Test func readingRepliesWithElevenLabsStartsOffAndIsKept() {
+    let store = defaults()
+    let settings = VoiceSettings(defaults: store)
+    #expect(!settings.readsWithElevenLabs)
+    settings.readsWithElevenLabs = true
+    #expect(VoiceSettings(defaults: store).readsWithElevenLabs)
+  }
+
+  /// The app may have saved GPT-Live by itself, so a saved engine is no agreement.
+  @Test func aSavedEngineIsNoAgreement() {
+    let store = defaults()
+    store.set("gptLive", forKey: VoiceSettings.engineKey)
+    let live = VoiceSettings(defaults: store)
+    #expect(live.engine == .gptLive && live.liveConsent == nil)
+    #expect(!live.liveAllowed && live.shownEngine == .builtIn)
+
+    let builtIn = VoiceSettings(defaults: defaults())
+    builtIn.engine = .builtIn
+    #expect(!builtIn.liveAllowed && builtIn.shownEngine == .builtIn)
+  }
+
+  @Test func turningLiveVoiceOffAndOnKeepsTheEngine() {
+    for engine in VoiceEngineChoice.allCases {
+      let settings = VoiceSettings(defaults: defaults())
+      settings.engine = engine
+      settings.liveConsent = true
+      settings.liveConsent = false
+      #expect(settings.engine == engine && settings.shownEngine == .builtIn)
+      settings.liveConsent = true
+      #expect(settings.engine == engine && settings.shownEngine == engine)
+    }
   }
 }
 

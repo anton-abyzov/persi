@@ -82,6 +82,7 @@ final class WatchLink: NSObject {
     bridge.synthesizeReply = { [weak model] environment, words in
       guard let engine = model?.engine as? LiveEngine, !VoiceTalk.shared.isLocked() else { return nil }
       return try await ComputerVoiceSpeaker.audio(for: words, rpc: engine.voiceRpc(environment),
+                                                   allowed: { VoiceSettings.shared.readsWithElevenLabs },
                                                    unlocked: { !VoiceTalk.shared.isLocked() })
     }
     self.live = WatchLiveBridge(model: model)

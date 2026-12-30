@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 import SWCVoice
 import SWCTransport
@@ -58,8 +59,10 @@ import SWCWire
     let store = UserDefaults(suiteName: "voice-talk-live-\(UUID().uuidString)")!
     talk.settings = VoiceSettings(defaults: store)
     talk.settings.engine = .gptLive
+    talk.settings.liveConsent = true
     let words = await talk.talk(model: await model())
     #expect(words == VoiceTalk.fixtureWords)
+    #expect(talk.lastPath == "built-in: no computer", "Allowed, so it is the missing computer that falls back")
     await talk.waitUntilDone()
   }
 
@@ -99,6 +102,8 @@ import SWCWire
   var streams: [AsyncThrowingStream<JSONValue, Error>.Continuation] = []
   var startedSurface: String?
   var duringStart: (() throws -> Void)?
+  /// Runs while the computer reads its voice status.
+  var duringStatus: (() -> Void)?
   /// While set, `voice.status` waits until `releaseStatus()`.
   var statusNeverAnswers = false
   private var waitingStatus: [CheckedContinuation<Void, Never>] = []
@@ -114,6 +119,7 @@ import SWCWire
     switch method {
     case VoiceMethod.status:
       if statusNeverAnswers { await withCheckedContinuation { waitingStatus.append($0) } }
+      duringStatus?()
       return try .from(VoiceStatus(liveKeySaved: true, liveAvailable: live, monthlySpentUsd: 1, monthlyCapUsd: 10, sessionLimitMinutes: 20, lockedPhoneVoice: true))
     case VoiceMethod.liveStart:
       try duringStart?()
@@ -146,8 +152,8 @@ import SWCWire
 }
 
 @MainActor @Suite struct VoiceTalkLiveTests {
-  func model() async -> AppModel {
-    let engine = FixtureEngine(scenario: .default)
+  func model(_ scenario: FixtureScenario = .default) async -> AppModel {
+    let engine = FixtureEngine(scenario: scenario)
     engine.latency = .milliseconds(5)
     engine.streamDelay = .zero
     let model = AppModel(engine: engine, defaults: UserDefaults(suiteName: "voice-live-\(UUID().uuidString)")!)
@@ -155,10 +161,12 @@ import SWCWire
     return model
   }
 
-  func talk(_ rpc: ScriptedVoiceRpc, audio: SilentLiveAudio) -> VoiceTalk {
+  /// GPT-Live saved and allowed, unless a test says otherwise.
+  func talk(_ rpc: ScriptedVoiceRpc, audio: SilentLiveAudio, consent: Bool? = true) -> VoiceTalk {
     let talk = VoiceTalk()
     talk.settings = VoiceSettings(defaults: UserDefaults(suiteName: "voice-live-settings-\(UUID().uuidString)")!)
     talk.settings.engine = .gptLive
+    talk.settings.liveConsent = consent
     talk.liveRoute = { _ in rpc }
     talk.liveAudio = { audio }
     return talk
@@ -239,6 +247,7 @@ import SWCWire
     let audio = SilentLiveAudio()
     let talk = talk(rpc, audio: audio)
     talk.settings = VoiceSettings(defaults: UserDefaults(suiteName: "voice-live-unset-\(UUID().uuidString)")!)
+    talk.settings.liveConsent = true
     #expect(!talk.settings.engineChosen)
     _ = await talk.talk(model: await model())
     #expect(talk.lastPath == "live" && rpc.methods.contains(VoiceMethod.liveStart))
@@ -251,6 +260,7 @@ import SWCWire
     rpc.live = false
     let talk = talk(rpc, audio: SilentLiveAudio())
     talk.settings = VoiceSettings(defaults: UserDefaults(suiteName: "voice-live-unset-\(UUID().uuidString)")!)
+    talk.settings.liveConsent = true
     let said = spoken(talk)
     _ = await talk.talk(model: await model())
     #expect(talk.lastPath.hasPrefix("built-in") && !rpc.methods.contains(VoiceMethod.liveStart))
@@ -432,6 +442,247 @@ import SWCWire
   }
 }
 
+/// 2128: the question before a person's voice first goes to OpenAI. It is asked
+/// at the tap, before a turn exists, and only on the `providers` sample data
+/// here, because the default sample data names no service.
+extension VoiceTalkLiveTests {
+  /// Stands for the view's own state behind the alert.
+  @MainActor final class Question {
+    var asking = false
+    var binding: Binding<Bool> { Binding(get: { self.asking }, set: { self.asking = $0 }) }
+  }
+
+  /// A talk whose engine nobody chose and whose question nobody answered.
+  func unchosen(_ rpc: ScriptedVoiceRpc, audio: SilentLiveAudio) -> VoiceTalk {
+    let talk = talk(rpc, audio: audio, consent: nil)
+    talk.settings = VoiceSettings(defaults: UserDefaults(suiteName: "voice-live-unasked-\(UUID().uuidString)")!)
+    return talk
+  }
+
+  /// `tap` runs its turn in its own task; this waits for a sign of it.
+  func until(_ condition: () -> Bool) async {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(2)) }
+  }
+
+  @Test func aTapAsksBeforeAnyTurnBegins() async {
+    let model = await model(.providers)
+    let ready = VoiceStatus(liveKeySaved: true, liveAvailable: true, lockedPhoneVoice: false)
+    for chosen in [true, false] {
+      let rpc = ScriptedVoiceRpc()
+      let audio = SilentLiveAudio()
+      let talk = chosen ? talk(rpc, audio: audio, consent: nil) : unchosen(rpc, audio: audio)
+      var began = 0
+      talk.hooks.began = { began += 1 }
+      if !chosen { talk.settings.apply(ready) }
+      let question = Question()
+      talk.tap(model: model, asking: question.binding)
+      #expect(question.asking)
+      try? await Task.sleep(for: .milliseconds(30))
+      #expect(!talk.isRunning && began == 0, "No turn, Live Activity or engine hold")
+      #expect(rpc.methods.isEmpty && audio.starts == 0, "No call and no microphone")
+    }
+  }
+
+  @Test func aTapDoesNotAskWhereItCannotOrNeedNot() async {
+    let model = await model(.providers)
+    let locked = talk(ScriptedVoiceRpc(), audio: SilentLiveAudio(), consent: nil)
+    #expect(locked.asksFirst(model))
+    locked.isLocked = { true }
+    #expect(!locked.asksFirst(model), "A locked phone cannot show it")
+
+    let sample = talk(ScriptedVoiceRpc(), audio: SilentLiveAudio(), consent: nil)
+    let sampleModel = await self.model()
+    #expect(!sample.asksFirst(sampleModel), "Default sample data reaches no service")
+
+    let builtIn = talk(ScriptedVoiceRpc(), audio: SilentLiveAudio(), consent: nil)
+    builtIn.settings.engine = .builtIn
+    #expect(!builtIn.asksFirst(model))
+
+    for answer in [true, false] {
+      #expect(!talk(ScriptedVoiceRpc(), audio: SilentLiveAudio(), consent: answer).asksFirst(model), "Asked once")
+    }
+  }
+
+  @Test func aRunningTurnIsNotInterruptedByTheQuestion() async {
+    let model = await model(.providers)
+    let talk = talk(ScriptedVoiceRpc(), audio: SilentLiveAudio(), consent: nil)
+    _ = await talk.talk(model: model, surface: .siri)
+    #expect(talk.isRunning && !talk.asksFirst(model), "The tap goes to that turn, as before")
+    talk.stop()
+    #expect(talk.asksFirst(model))
+  }
+
+  /// The alert could not be shown: the next tap runs a turn, so Talk is never dead.
+  @Test func aTapWhileAskingRunsBuiltIn() async {
+    let model = await model(.providers)
+    let rpc = ScriptedVoiceRpc()
+    let talk = talk(rpc, audio: SilentLiveAudio(), consent: nil)
+    let question = Question()
+    question.asking = true
+    talk.tap(model: model, asking: question.binding)
+    #expect(!question.asking)
+    await until { talk.lastPath == "built-in: not allowed" }
+    #expect(talk.lastPath == "built-in: not allowed" && !rpc.methods.contains(VoiceMethod.liveStart))
+    #expect(talk.settings.liveConsent == nil, "Still unanswered")
+    await talk.waitUntilDone()
+  }
+
+  @Test func theAnswerRunsTheTurnItWasAskedFor() async {
+    let model = await model(.providers)
+    let allowed = talk(ScriptedVoiceRpc(), audio: SilentLiveAudio(), consent: nil)
+    await allowed.answerConsent(true, model: model)
+    #expect(allowed.lastPath == "live" && allowed.settings.liveConsent == true)
+    allowed.stop()
+
+    let rpc = ScriptedVoiceRpc()
+    let declined = talk(rpc, audio: SilentLiveAudio(), consent: nil)
+    let said = spoken(declined)
+    await declined.answerConsent(false, model: model)
+    #expect(declined.lastPath == "built-in: not allowed" && declined.settings.liveConsent == false)
+    #expect(!rpc.methods.contains(VoiceMethod.liveStart))
+    await declined.waitUntilDone()
+    #expect(!said().contains { $0.contains("GPT-Live") }, "Someone who said no hears nothing about it")
+  }
+
+  @Test func answeringWhileAnotherTurnRunsSavesTheAnswerAndLeavesTheTurn() async {
+    let model = await model(.providers)
+    let rpc = ScriptedVoiceRpc()
+    let talk = talk(rpc, audio: SilentLiveAudio(), consent: nil)
+    var ended = 0
+    talk.hooks.ended = { ended += 1 }
+    let question = Question()
+    talk.tap(model: model, asking: question.binding)
+    #expect(question.asking)
+    // Siri or CarPlay starts its own turn while the question is open.
+    _ = await talk.talk(model: model, surface: .siri)
+    #expect(talk.isRunning)
+    await talk.answerConsent(true, model: model)
+    #expect(talk.isRunning && ended == 0 && talk.settings.liveConsent == true)
+    #expect(!rpc.methods.contains(VoiceMethod.liveStart))
+    await talk.waitUntilDone()
+    #expect(ended == 1)
+  }
+
+  @Test func stoppingWhileTheQuestionIsOpenLeavesItOpen() async {
+    let talk = talk(ScriptedVoiceRpc(), audio: SilentLiveAudio(), consent: nil)
+    let question = Question()
+    talk.tap(model: await model(.providers), asking: question.binding)
+    talk.stop()
+    #expect(question.asking && talk.settings.liveConsent == nil)
+  }
+
+  @Test func answeringOnAPhoneThatLockedMeanwhileTakesTheLockedPath() async {
+    let full = ScriptedVoiceRpc()
+    let voice = ScriptedVoiceRpc()
+    let talk = talk(full, audio: SilentLiveAudio(), consent: nil)
+    talk.settings.worksWhenLocked = true
+    talk.lockedRoute = { _ in voice }
+    talk.lockedEnded = { _, _ in }
+    let model = await model(.providers)
+    let question = Question()
+    talk.tap(model: model, asking: question.binding)
+    #expect(question.asking)
+    talk.isLocked = { true }
+    await talk.answerConsent(true, model: model)
+    #expect(voice.methods.first == VoiceMethod.liveStart)
+    #expect(full.methods.isEmpty, "The full session is unreadable while locked")
+    talk.stop()
+  }
+
+  @Test func anUnknownComputerRunsBuiltInWithoutAWordAndTheNextTapAsks() async {
+    let model = await model(.providers)
+    let rpc = ScriptedVoiceRpc()
+    let talk = unchosen(rpc, audio: SilentLiveAudio())
+    let said = spoken(talk)
+    let question = Question()
+    talk.tap(model: model, asking: question.binding)
+    #expect(!question.asking, "Whether the computer has GPT-Live is not known yet")
+    await until { talk.lastPath == "built-in: not allowed" }
+    await talk.waitUntilDone()
+    #expect(!said().contains { $0.contains("GPT-Live") })
+    #expect(!rpc.methods.contains(VoiceMethod.liveStart))
+    // The turn itself read the status beside it, with no call from here.
+    await until { talk.settings.gptLiveReady }
+    #expect(rpc.methods.contains(VoiceMethod.status) && talk.settings.gptLiveReady)
+    #expect(!talk.settings.engineChosen, "Ready alone turns nothing on")
+    talk.tap(model: model, asking: question.binding)
+    #expect(question.asking)
+  }
+
+  @Test func entriesThatCannotAskRunBuiltInAndExplainOnlyASavedGPTLive() async {
+    let notice = VoiceTalk.notice(.needsConsent)
+    #expect(notice != nil)
+    let model = await model(.providers)
+    for surface in [VoiceSurface.siri, .carplay, .phone] {
+      for saved in [true, false] {
+        let rpc = ScriptedVoiceRpc()
+        let talk = saved ? talk(rpc, audio: SilentLiveAudio(), consent: nil) : unchosen(rpc, audio: SilentLiveAudio())
+        let said = spoken(talk)
+        _ = await talk.talk(model: model, surface: surface)
+        await talk.waitUntilDone()
+        #expect(!rpc.methods.contains(VoiceMethod.liveStart), "\(surface)")
+        #expect(said().contains { $0 == notice } == saved, "\(surface)")
+      }
+    }
+  }
+
+  @Test func turningLiveVoiceOffWhileTheStatusIsReadStartsNothingLive() async {
+    let rpc = ScriptedVoiceRpc()
+    let talk = talk(rpc, audio: SilentLiveAudio())
+    rpc.duringStatus = { [weak talk] in talk?.allowLive(false) }
+    _ = await talk.talk(model: await model())
+    #expect(talk.lastPath == "built-in: not allowed" && !rpc.methods.contains(VoiceMethod.liveStart))
+    await talk.waitUntilDone()
+  }
+
+  @Test func turningLiveVoiceOffEndsALiveTurnOpenOrOpeningButNotABuiltInOne() async {
+    let model = await model()
+    let audio = SilentLiveAudio()
+    let open = talk(ScriptedVoiceRpc(), audio: audio)
+    _ = await open.talk(model: model)
+    #expect(open.isRunning && audio.listening)
+    open.allowLive(false)
+    #expect(!open.isRunning && !audio.listening)
+    #expect(open.settings.engine == .gptLive, "The engine is kept for when it is allowed again")
+
+    let rpc = ScriptedVoiceRpc()
+    let opening = talk(rpc, audio: SilentLiveAudio())
+    rpc.duringStart = { [weak opening] in opening?.allowLive(false) }
+    _ = await opening.talk(model: model)
+    #expect(!opening.isRunning && opening.lastPath != "live")
+
+    let builtIn = talk(ScriptedVoiceRpc(), audio: SilentLiveAudio())
+    builtIn.settings.engine = .builtIn
+    _ = await builtIn.talk(model: model)
+    #expect(builtIn.isRunning)
+    builtIn.allowLive(false)
+    #expect(builtIn.isRunning)
+    await builtIn.waitUntilDone()
+  }
+
+  /// The Watch's session is ended by its own relay, once the answer is saved.
+  @Test func turningLiveVoiceOffIsPassedOnAndAllowingItIsNot() {
+    let talk = talk(ScriptedVoiceRpc(), audio: SilentLiveAudio())
+    var allowedThen: [Bool] = []
+    talk.onLiveTurnedOff = { [weak talk] in allowedThen.append(talk?.settings.liveAllowed ?? true) }
+    talk.allowLive(true)
+    #expect(allowedThen.isEmpty)
+    talk.allowLive(false)
+    #expect(allowedThen == [false])
+  }
+
+  @Test func aDeclinedLiveVoiceStillReadsStatusForTranscribing() async {
+    let rpc = ScriptedVoiceRpc()
+    let talk = talk(rpc, audio: SilentLiveAudio(), consent: false)
+    talk.settings.transcribeWithElevenLabs = true
+    _ = await talk.talk(model: await model())
+    await until { rpc.methods.contains(VoiceMethod.status) }
+    #expect(rpc.methods.contains(VoiceMethod.status) && !rpc.methods.contains(VoiceMethod.liveStart))
+    await talk.waitUntilDone()
+  }
+}
+
 /// `voice.ask` and `voice.reply` as the machine answers them over the voice-only login.
 @MainActor final class AskReplyRpc: VoiceRpc {
   var methods: [String] = []
@@ -491,10 +742,11 @@ import SWCWire
   }
 
   /// A locked phone with Talk while locked on and the given login.
-  func talk(_ voice: AskReplyRpc?, engine: VoiceEngineChoice = .builtIn, words: String = findWords) -> (VoiceTalk, () -> [String], () -> [LiveUnavailable?]) {
+  func talk(_ voice: AskReplyRpc?, engine: VoiceEngineChoice = .builtIn, consent: Bool? = true, words: String = findWords) -> (VoiceTalk, () -> [String], () -> [LiveUnavailable?]) {
     let talk = VoiceTalk()
     talk.settings = VoiceSettings(defaults: UserDefaults(suiteName: "voice-locked-settings-\(UUID().uuidString)")!)
     talk.settings.engine = engine
+    talk.settings.liveConsent = consent
     talk.settings.worksWhenLocked = true
     talk.isLocked = { true }
     talk.liveRoute = { _ in Issue.record("The full session is unreadable while locked"); return nil }
@@ -611,6 +863,21 @@ import SWCWire
     #expect(voice.methods.first == VoiceMethod.liveStart)
     #expect(voice.methods.contains(VoiceMethod.ask))
     #expect(said().contains("Best match: Fix iPhone notification badges, from last Tuesday."))
+  }
+
+  /// 2128: a locked phone cannot ask, so without a yes it runs built-in over
+  /// the same login, and explains the voice only to someone never asked.
+  @Test func gptLiveNotAllowedRunsBuiltInOverTheVoiceLogin() async {
+    let notice = VoiceTalk.notice(.needsConsent)
+    for consent in [nil, false] as [Bool?] {
+      let voice = AskReplyRpc()
+      let (talk, said, _) = talk(voice, engine: .gptLive, consent: consent)
+      _ = await talk.talk(model: await model())
+      await talk.waitUntilDone()
+      #expect(!voice.methods.contains(VoiceMethod.liveStart) && voice.methods.contains(VoiceMethod.ask))
+      #expect(said().contains { $0 == notice } == (consent == nil))
+      #expect(said().contains("Best match: Fix iPhone notification badges, from last Tuesday."))
+    }
   }
 
   @Test func aSiriQuestionIsAskedOnceWithoutTheMicrophone() async {

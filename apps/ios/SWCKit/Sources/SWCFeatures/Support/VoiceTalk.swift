@@ -178,15 +178,16 @@ public final class VoiceTalk {
     return .lockedBuiltIn(rpc, notice: nil)
   }
 
-  /// With GPT-Live chosen and ready on Persi's machine, runs the turn there;
-  /// otherwise built-in runs it, with what is said first (1690 AC-04). A
+  /// With GPT-Live allowed, chosen and ready on Persi's machine, runs the turn
+  /// there; otherwise built-in runs it, with what is said first (1690 AC-04). A
   /// locked phone talks only over its voice login, and says why when it can't.
   private func startLive(_ model: AppModel, locked: Bool, attempt: UUID) async -> LiveStart {
     if locked {
       let start = lockedStart(model)
-      guard case let .lockedBuiltIn(rpc, _) = start, settings.engine == .gptLive else {
+      guard case let .lockedBuiltIn(rpc, _) = start, settings.engine == .gptLive, settings.liveAllowed else {
         lastPath = "built-in: locked"
         Self.log.info("turn path: built-in (locked) after \(self.sinceTap, privacy: .public) ms")
+        if case let .lockedBuiltIn(login, _) = start { return .lockedBuiltIn(login, notice: consentNotice) }
         return start
       }
       // No status read: the Mac answers liveStart with the reason if it can't.
@@ -205,7 +206,9 @@ public final class VoiceTalk {
     // The person picked Built-in. Never chosen means GPT-Live when the
     // computer has it ready, and Built-in without a word otherwise (1886 AC-01).
     let chosen = settings.engineChosen
-    guard settings.engine == .gptLive || !chosen else {
+    let wantsLive = settings.engine == .gptLive || !chosen
+    // Live not allowed: no status to wait for either (2128).
+    guard wantsLive, settings.liveAllowed else {
       // Built-in reads no status; Scribe needs to know the computer can (1886).
       // Read beside listening, never before it.
       if settings.transcribeWithElevenLabs, !locked, let rpc = liveRoute(model) {
@@ -213,7 +216,7 @@ public final class VoiceTalk {
         statusModel = model
         Task { _ = await self.readStatus(rpc, machine: route) }
       }
-      return builtIn("chosen", notice: nil)
+      return builtIn(wantsLive ? "not allowed" : "chosen", notice: consentNotice)
     }
     var rpc = liveRoute(model)
     // Which computer that is: a status read for another one is not this one's.
@@ -244,6 +247,8 @@ public final class VoiceTalk {
       }
     }
     guard starting == attempt else { return .running }
+    // Turned off while the status was read. Nothing below waits before the start.
+    guard settings.liveAllowed else { return builtIn("not allowed", notice: nil) }
     guard settings.engine == .gptLive else { return builtIn("not ready, never chosen", notice: nil) }
     // The computer said GPT-Live is not ready: say why without trying it.
     if answered, !settings.gptLiveReady {
@@ -257,6 +262,35 @@ public final class VoiceTalk {
       return builtIn("start failed: \(problem.rawValue)", notice: Self.notice(problem))
     }
     return .running
+  }
+
+  /// Said when GPT-Live is saved but the person was never asked, so the
+  /// changed voice is explained. Someone who said no hears nothing.
+  private var consentNotice: String? {
+    settings.liveConsent == nil && settings.engine == .gptLive ? Self.notice(.needsConsent) : nil
+  }
+
+  /// Runs once live voice is turned off, so a Watch session this iPhone
+  /// carries ends with it (2128).
+  @ObservationIgnored public var onLiveTurnedOff: @MainActor () -> Void = {}
+
+  /// Saves the person's answer about OpenAI. A no ends a live turn, open or
+  /// opening, and the Watch's session; a built-in turn goes on.
+  public func allowLive(_ allowed: Bool) {
+    settings.liveConsent = allowed
+    guard !allowed else { return }
+    if liveTurn != nil || releaseOpeningAudio != nil { stop() }
+    onLiveTurnedOff()
+  }
+
+  /// Reads whether the computer has GPT-Live while the person was never asked
+  /// and chose no engine, so a later tap knows whether to ask.
+  func learnLive(_ model: AppModel) async {
+    guard !isLocked(), settings.liveConsent == nil, !settings.engineChosen else { return }
+    await pickVoiceMachine(model, ifOlderThan: 300)
+    guard !isLocked(), let rpc = liveRoute(model) else { return }
+    statusModel = model
+    _ = await readStatus(rpc, machine: Self.voiceEnvironment(model))
   }
 
   private static let log = Logger(subsystem: "com.specwithcode.live", category: "talk")
@@ -476,6 +510,7 @@ public final class VoiceTalk {
     Task {
       await pickVoiceMachine(model, ifOlderThan: 300)
       await prepare(model, wanted)
+      await learnLive(model)
     }
   }
 
@@ -729,7 +764,7 @@ public final class VoiceTalk {
         speaker = ComputerVoiceSpeaker { [weak self, weak model] words in
           guard let self, !self.isLocked(), let engine = model?.engine as? LiveEngine,
                 let seat = bridge.replyEnvironmentId else { return nil }
-          return try await ComputerVoiceSpeaker.audio(for: words, rpc: engine.voiceRpc(seat), unlocked: { !self.isLocked() })
+          return try await ComputerVoiceSpeaker.audio(for: words, rpc: engine.voiceRpc(seat), allowed: { self.settings.readsWithElevenLabs }, unlocked: { !self.isLocked() })
         }
       } else {
         speaker = SystemVoiceSpeaker()

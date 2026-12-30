@@ -13,6 +13,7 @@ import SWCWire
     for locked in [LiveUnavailable.needsUnlock, .lockedDisabled, .lockedOff] {
       #expect(LiveEndCause(ended: locked) == .phoneLocked)
     }
+    #expect(LiveEndCause(ended: .needsConsent) == .phoneEnded)
     #expect(LiveEndCause(ended: .phoneUnreachable) == .phoneSilent)
     #expect(LiveEndCause(ended: .unreachable) == .macEnded)
     #expect(LiveEndCause(ended: .unsupported) == .unsupported)
