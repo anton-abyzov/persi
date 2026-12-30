@@ -121,6 +121,10 @@ describe("openRequestsInArgv", () => {
       ).toEqual([]);
     },
   );
+
+  it("never treats the executable as a file to open", () => {
+    expect(openRequestsInArgv([board], "studio", file)).toEqual([]);
+  });
 });
 
 describe("bufferEarlyOpenFiles", () => {

@@ -60,6 +60,7 @@ vi.mock("./MachineSummary", async (importOriginal) => {
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
 import { useMachineNickname } from "~/studio/machineNickname";
+import { PHONE_APP_URL } from "./PhoneConnect.logic";
 import type { MachineConnect, MachineNextStep } from "./machineNextStep.logic";
 import type { MachineSetup } from "./MachineSummary";
 import { PhoneConnectSettings } from "./PhoneConnectSettings";
@@ -132,6 +133,26 @@ afterEach(() => {
 });
 
 describe("Your phone", () => {
+  it("offers Turn on once signed in", () => {
+    const setup = setupOf({ kind: "off", account }, { kind: "turn-on", canAct: true });
+    const view = show(setup);
+    expect(view.card()).toBe("turn-on");
+    expect(view.buttons()).toEqual(["Turn on"]);
+    expect(view.text()).toContain(
+      "Signed in as sam@example.com. It gets a private address that only your account can use.",
+    );
+    view.press("Turn on");
+    expect(setup.turnOn).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the phone with the store code and no primary button once Connect is on", () => {
+    const view = show(setupOf(on, { kind: "add-phone" }));
+    expect(view.card()).toBe("add-phone");
+    expect(view.text()).toContain("Sign in on the phone as sam@example.com");
+    expect(view.codes().map(([url]) => url)).toEqual([PHONE_APP_URL]);
+    expect(view.buttons()).toEqual(["Not now"]);
+  });
+
   it("says where to do it in a window that cannot change this machine's link", () => {
     const view = show(setupOf({ kind: "signed-out" }, { kind: "sign-in", canAct: false }));
     expect(view.text()).toContain("Open Persi on Sam's MacBook Pro to do this.");

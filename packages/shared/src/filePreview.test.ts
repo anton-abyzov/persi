@@ -45,6 +45,7 @@ describe("workspace file previews", () => {
 describe("media path parsing", () => {
   it.each([
     ["https://cdn.example/clip.webm?download=1#t=2", "video"],
+    ["https://example.png", null],
     ["images%2Fresult%2Epng", "image"],
     ["images/result.png%23secret.txt", null],
     ["/tmp/100%.png", "image"],
@@ -55,6 +56,7 @@ describe("media path parsing", () => {
   it.each([
     ["recording.mp4#t=2", "video", false],
     ["recording#take2.mp4", null, true],
+    ["recording?take2.mp4", null, true],
   ])("distinguishes authored URLs from literal filenames in %s", (source, kind, literalVideo) => {
     expect(mediaKindFromPath(source)).toBe(kind);
     expect(isWorkspaceVideoPreviewPath(source)).toBe(literalVideo);

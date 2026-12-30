@@ -4,6 +4,7 @@ import {
   assertAcceptance,
   assertNativeFixture,
   assertTutorialRpc,
+  captionsVtt,
   captureEnvironment,
   ORIGIN,
 } from "./tutorial-capture.mjs";
@@ -100,6 +101,19 @@ test("mixed-provider capture refuses claimed fixtures without proof and ownershi
     { workers: [fixture.workers[0], fixture.workers[0]] },
   ])
     assert.throws(() => assertNativeFixture({ ...fixture, ...patch }, fixture.sourceCommit));
+});
+
+test("captions preserve action order and reject overlapping or injected markup", () => {
+  const beats = [
+    { start: 0, end: 7.25, caption: "Open the project." },
+    { start: 7.25, end: 14, caption: "Save a decision." },
+  ];
+  assert.match(captionsVtt(beats), /00:00:00.000 --> 00:00:07.250/);
+  assert.match(captionsVtt(beats), /00:00:07.250 --> 00:00:14.000/);
+  assert.throws(() => captionsVtt([{ ...beats[0], end: -1 }]));
+  assert.throws(() => captionsVtt([beats[0], { ...beats[1], start: 2 }]));
+  assert.throws(() => captionsVtt([{ ...beats[0], caption: "<script>unsafe</script>" }]));
+  assert.throws(() => captionsVtt([{ ...beats[0], caption: "a\nb" }]));
 });
 test("Personal setup is limited to the named project with disabled providers and scoped reads", () => {
   const scope = {

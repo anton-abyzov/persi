@@ -237,6 +237,13 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
   });
 
+  it("reads and writes settings through the supplied environment", () => {
+    render();
+
+    expect(settingsHooks.read).toHaveBeenCalledWith(remoteEnvironmentId);
+    expect(settingsHooks.useMutation).toHaveBeenCalledWith(remoteEnvironmentId);
+  });
+
   it("awaits an atomic create before closing and retains prepared ACP metadata", async () => {
     const onOpenChange = vi.fn();
     let resolveMutation!: (value: { readonly _tag: "Success"; readonly value: unknown }) => void;

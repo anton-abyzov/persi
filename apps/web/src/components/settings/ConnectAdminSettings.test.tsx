@@ -199,6 +199,15 @@ describe("ConnectAdminSettings", () => {
     expect(state.calls).toEqual([]);
   });
 
+  it("offers a retry when the owner check could not be made", async () => {
+    state.owner = "failed";
+    await mount();
+    expect(pageText()).toContain("Could not check whether this account is an owner.");
+    await press("Try again");
+    expect(state.retryOwner).toHaveBeenCalledTimes(1);
+    expect(state.calls).toEqual([]);
+  });
+
   it("says a failed list failed, never that there are no accounts, and retries", async () => {
     state.answer = (call) =>
       (call as Call).kind === "overview" ? ok(overview) : fail("unavailable", 503);

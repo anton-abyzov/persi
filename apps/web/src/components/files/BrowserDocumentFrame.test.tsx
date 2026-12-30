@@ -7,8 +7,16 @@ vi.mock("~/hooks/useHtmlRenderTheme", () => ({
 
 import { BrowserDocumentFrame, isStudioFileLinkId } from "./BrowserDocumentFrame";
 
-
 describe("BrowserDocumentFrame", () => {
+  it("opens an HTML report on the shared report page, without popups", () => {
+    const html = renderToStaticMarkup(
+      <BrowserDocumentFrame src="https://x.test/r.html" title="Scorecard" pdf={false} htmlRender />,
+    );
+    expect(html).toContain('data-html-render-page="true"');
+    expect(html).toContain('sandbox="allow-scripts allow-forms"');
+    expect(html).not.toContain("allow-popups");
+  });
+
   it("leaves an attachment on today's sandboxed frame", () => {
     const html = renderToStaticMarkup(
       <BrowserDocumentFrame src="https://x.test/page.html" title="Page" pdf={false} />,

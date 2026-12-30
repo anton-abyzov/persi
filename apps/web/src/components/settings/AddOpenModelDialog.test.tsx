@@ -357,6 +357,20 @@ describe("AddOpenModelDialog", () => {
     expect(envValue(payload)("ANTHROPIC_DEFAULT_SONNET_MODEL")).toBe("qwen-local");
   });
 
+  it("says the key goes straight to the vendor and asks for none before a preset is chosen", () => {
+    const tree = render();
+    expect(
+      find(
+        tree,
+        (props) =>
+          props.children ===
+          "Your key goes from this machine straight to the vendor. Persi never sells, pools or resells model access.",
+      ),
+    ).not.toBeNull();
+    expect(input(tree, "open-model-key")).toBeNull();
+    expect(addButton(tree).props.disabled).toBe(true);
+  });
+
   it("keeps the dialog open when the save fails, and saves nothing without the grant", async () => {
     settingsHooks.mutate.mockResolvedValueOnce({ _tag: "Failure", cause: new Error("Conflict") });
     const onOpenChange = vi.fn();

@@ -1,7 +1,15 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { act } from "react";
+import { create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { IPHONE_PROVEN_EXAMPLES, IPHONE_STOP_SENTENCE } from "../../onboarding/iphoneExamples";
-import { iphoneRowState, openIphoneMirroring } from "./IPhoneRow";
+import {
+  IPHONE_MIRRORING_SUPPORT_URL,
+  iphoneRowState,
+  IPhoneRowView,
+  openIphoneMirroring,
+  type IPhoneRowState,
+} from "./IPhoneRow";
 
 describe("iphoneRowState", () => {
   it.each([
@@ -21,8 +29,59 @@ describe("iphoneRowState", () => {
   });
 });
 
-afterEach(() => {
+let renderer: ReactTestRenderer | undefined;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+});
+afterEach(async () => {
+  await act(() => renderer?.unmount());
+  renderer = undefined;
   vi.unstubAllGlobals();
+});
+
+const view = async (state: IPhoneRowState, open = false) => {
+  await act(() => {
+    renderer = create(
+      <IPhoneRowView
+        state={state}
+        open={open}
+        onOpenChange={() => {}}
+        onOpenMirroring={() => {}}
+        onRetry={() => {}}
+        examples={[]}
+      />,
+    );
+  });
+};
+const text = () => JSON.stringify(renderer!.toJSON());
+
+describe("IPhoneRowView", () => {
+  it("is ready to try only once Mac apps are allowed", async () => {
+    await view("ready");
+    expect(text()).toContain("Ready to try");
+    expect(text()).not.toContain("Needs Mac apps first");
+    await act(() => renderer!.unmount());
+    await view("needs-mac-apps");
+    expect(text()).toContain("Needs Mac apps first");
+    expect(text()).not.toContain("Ready to try");
+  });
+
+  it("open, it names the approvals, the pause on pick-up and Apple's own page", async () => {
+    await view("needs-mac-apps", true);
+    for (const line of [
+      "Allow Mac apps above.",
+      "Ask an agent, and approve the access card for iPhone Mirroring the first time.",
+      "The iPhone's camera and microphone do not work while mirrored, Face ID included.",
+      "It pauses after a while with no activity, and stops when the iPhone is unlocked.",
+      "It pauses when you pick the phone up.",
+    ]) {
+      expect(text()).toContain(line);
+    }
+    const link = renderer!.root.findByType("a");
+    expect(link.props.href).toBe(IPHONE_MIRRORING_SUPPORT_URL);
+    expect(link.props.target).toBe("_blank");
+    expect(link.props.rel).toBe("noreferrer");
+  });
 });
 
 describe("openIphoneMirroring", () => {

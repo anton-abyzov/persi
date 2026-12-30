@@ -182,6 +182,25 @@ describe("countPhones", () => {
   });
 });
 
+describe("removing a phone", () => {
+  it("says what removing does and how to undo it", () => {
+    expect(removePhoneDialogCopy(phone()).description).toBe(
+      "It stops getting alerts and can no longer reach your computers. To use it again, sign in to Persi on that phone.",
+    );
+  });
+
+  it("confirms the removal, or that the phone was already gone", () => {
+    expect(removedPhoneToast(phone(), { removed: true })).toEqual({
+      title: "Phone removed",
+      description: "Anton's iPhone is signed out and can no longer reach your computers.",
+    });
+    expect(removedPhoneToast(phone(), { removed: false })).toEqual({
+      title: "Phone already removed",
+      description: "Anton's iPhone is no longer on your account.",
+    });
+  });
+});
+
 describe("removing one install of several", () => {
   const store = duo({ deviceId: "store", phoneGroup: "g" });
   const dev = duo({

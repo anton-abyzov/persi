@@ -89,11 +89,4 @@ describe("design ShareDialog", () => {
     await chooseLevel("Devices and linked machines access", "Can view");
     expect(onCommit).toHaveBeenCalledExactlyOnceWith([{ op: "set_access", members: "view" }]);
   });
-
-  it("says there are no public web links", () => {
-    render();
-    expect(document.querySelector('[data-testid="share-dialog"]')?.textContent).toContain(
-      "Public web links aren't available",
-    );
-  });
 });

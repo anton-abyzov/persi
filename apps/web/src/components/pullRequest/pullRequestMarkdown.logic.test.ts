@@ -76,6 +76,13 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("does not let a different fence marker close an open fence", () => {
+    const body = "```\n~~~\nhttps://example.com/demo.mp4\n```";
+    expect(splitPullRequestBody(body)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: body },
+    ]);
+  });
+
   it("keeps a video tag that shares its line with prose as markdown", () => {
     const body = 'Before <video src="https://example.com/a.mp4"></video> after';
     expect(splitPullRequestBody(body)).toEqual([
@@ -85,6 +92,20 @@ describe("pull request body segmentation", () => {
 
   it("keeps the indentation that opens a code block", () => {
     const body = "    const answer = 42;";
+    expect(splitPullRequestBody(body)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: body },
+    ]);
+  });
+
+  it("treats an info-string fence as a nested opener, not a close", () => {
+    const body = "```\n```javascript\nhttps://example.com/demo.mp4\n```";
+    expect(splitPullRequestBody(body)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: body },
+    ]);
+  });
+
+  it("leaves an indented code line alone even when it is only a video link", () => {
+    const body = "    https://example.com/demo.mp4";
     expect(splitPullRequestBody(body)).toEqual([
       { id: "markdown:0", kind: "markdown", text: body },
     ]);

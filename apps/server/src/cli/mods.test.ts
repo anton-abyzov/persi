@@ -56,6 +56,27 @@ describe("specweave-studio mods", () => {
     }),
   );
 
+  it.effect("lists installed mods with their status", () =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "studio-mods-cli-"));
+      writeMod(
+        NodePath.join(baseDir, "userdata", "mods", "status-clock"),
+        { ...manifest, permissions: ["threads:read"] },
+        "export function register(on) {}\n",
+      );
+      yield* runCli(["mods", "list", "--base-dir", baseDir]);
+      // An approval of other contents must not count for the folder as it is now.
+      NodeFS.writeFileSync(
+        NodePath.join(baseDir, "userdata", "mod-approvals.json"),
+        JSON.stringify({ "status-clock": { sha256: "0".repeat(64) } }),
+      );
+      yield* runCli(["mods", "list", "--base-dir", baseDir]);
+      const output = (yield* TestConsole.logLines).join("\n");
+      assert.include(output, "status-clock 1.0.0: pending (permissions: threads:read)");
+      assert.include(output, "status-clock 1.0.0: changed (permissions: threads:read)");
+    }),
+  );
+
   it.effect("lists what a project folder shares, the way every machine reads it", () =>
     Effect.gen(function* () {
       const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "studio-mods-cli-"));

@@ -109,6 +109,32 @@ describe("Open in Terminal", () => {
     expect(NodeFS.readFileSync(file, "utf8").startsWith("#!/bin/zsh -l\n")).toBe(true);
   });
 
+  it("removes the .command file even when the block replaces the shell with exec", async () => {
+    const shells = ["/bin/sh", ...(NodeFS.existsSync("/bin/zsh") ? ["/bin/zsh"] : [])];
+    for (const [index, shell] of shells.entries()) {
+      const markerFile = NodePath.join(root, `exec-ran-${index}`);
+      const command = await prepareTerminalAppRun({
+        command: `exec /bin/sh -c 'printf replaced > "${markerFile}"'`,
+        cwd,
+        dir: root,
+        name: `run-exec-${index}`,
+        nonce: NONCE,
+        shell,
+        openPath: fakeOpen,
+      });
+      expect(sh(command).status).toBe(0);
+      const file = NodePath.join(root, `run-exec-${index}.command`);
+      const handoff = NodePath.join(root, `run-exec-${index}.handoff`);
+      expect(NodeFS.existsSync(file)).toBe(true);
+      expect(NodeFS.existsSync(handoff)).toBe(true);
+      const ran = NodeChildProcess.spawnSync(file, [], { encoding: "utf8" });
+      expect(ran.status).toBe(0);
+      expect(NodeFS.readFileSync(markerFile, "utf8")).toBe("replaced");
+      expect(NodeFS.existsSync(file)).toBe(false);
+      expect(NodeFS.existsSync(handoff)).toBe(false);
+    }
+  });
+
   it("removes the staged .command file and says nothing was handed over when Terminal cannot be opened", async () => {
     NodeFS.writeFileSync(fakeOpen, "#!/bin/sh\nexit 7\n", { mode: 0o755 });
     const command = await prepareTerminalAppRun({
