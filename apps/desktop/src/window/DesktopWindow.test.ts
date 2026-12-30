@@ -62,6 +62,7 @@ import {
 import {
   acknowledgeSnapShot,
   listPendingSnapShots,
+  markSnapShotOffered,
   readSnapShot,
 } from "../ipc/methods/snapShot.ts";
 import * as MacPermissions from "../permissions/MacPermissions.ts";
@@ -2566,7 +2567,11 @@ describe("DesktopWindow", () => {
       yield* fileSystem.utimes(`${stateDir}/snap-shots/${id}.${extension}`, time, time);
     }
   });
-  const writeWaitingCapture = Effect.fnUntraced(function* (stateDir: string, id: string) {
+  const writeWaitingCapture = Effect.fnUntraced(function* (
+    stateDir: string,
+    id: string,
+    offered = false,
+  ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const directory = `${stateDir}/snap-shots`;
     yield* fileSystem.makeDirectory(directory, { recursive: true });
@@ -2585,11 +2590,14 @@ describe("DesktopWindow", () => {
     };
     yield* fileSystem.writeFile(`${directory}/${id}.png`, new Uint8Array([1, 2, 3]));
     yield* fileSystem.writeFileString(`${directory}/${id}.json`, JSON.stringify(capture));
+    // Its time is the real one, so a fresh mark must not make an old capture look fresh.
+    if (offered) yield* fileSystem.writeFileString(`${directory}/${id}.offered`, "");
     return {
       capture,
       files: fileSystem.readDirectory(directory).pipe(Effect.map((names) => names.sort())),
     };
   });
+  const offeredFiles = ["json", "offered", "png"].map((type) => `${captureOne}.${type}`);
   const makeAppWindow = (id: number) => {
     const fake = makeFakeBrowserWindow();
     Object.assign(fake.window.webContents, { id });
@@ -2678,15 +2686,15 @@ describe("DesktopWindow", () => {
         yield* Effect.gen(function* () {
           const service = yield* DesktopWindow.DesktopWindow;
           yield* service.dispatchSnapShotEvent({ type: "requested", id: captureOne });
-          const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne);
-          yield* writeWaitingCapture(stateDir, captureTwo);
+          const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne, true);
+          yield* writeWaitingCapture(stateDir, captureTwo, true);
           yield* setCaptureAge(stateDir, captureOne, expiryLimitMs + 1_000);
           yield* setCaptureAge(stateDir, captureTwo, expiryLimitMs + 1_000);
 
           const event = lister === "its own window" ? project.event : main.event;
           yield* listPendingSnapShots.handler(undefined, event);
           // The unowned capture of the same age goes, image and text together.
-          assert.deepEqual(yield* files, [`${captureOne}.json`, `${captureOne}.png`]);
+          assert.deepEqual(yield* files, offeredFiles);
           assert.deepEqual(yield* listPendingSnapShots.handler(undefined, project.event), [
             capture,
           ]);
@@ -2700,15 +2708,15 @@ describe("DesktopWindow", () => {
       const main = makeAppWindow(1);
       const layer = yield* snapShotSession(stateDir, [main.window]);
       yield* TestClock.setTime(expiryNow);
-      const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne);
-      yield* writeWaitingCapture(stateDir, captureTwo);
+      const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne, true);
+      yield* writeWaitingCapture(stateDir, captureTwo, true);
       yield* setCaptureAge(stateDir, captureOne, expiryLimitMs - 1_000);
       yield* setCaptureAge(stateDir, captureTwo, expiryLimitMs + 1_000);
       const listed = yield* listPendingSnapShots
         .handler(undefined, main.event)
         .pipe(Effect.provide(layer));
       assert.deepEqual(listed, [{ ...capture, recovered: true }]);
-      assert.deepEqual(yield* files, [`${captureOne}.json`, `${captureOne}.png`]);
+      assert.deepEqual(yield* files, offeredFiles);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -2734,12 +2742,12 @@ describe("DesktopWindow", () => {
       yield* TestClock.setTime(expiryNow);
       yield* Effect.gen(function* () {
         const service = yield* DesktopWindow.DesktopWindow;
-        const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne);
+        const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne, true);
         yield* setCaptureAge(stateDir, captureOne, expiryLimitMs + 1_000);
         afterLastCheck = service.claimSnapShot(captureOne, main.window, { recover: true });
         assert.deepEqual(yield* listPendingSnapShots.handler(undefined, project.event), []);
         assert.isAtLeast(checked, 2);
-        assert.deepEqual(yield* files, [`${captureOne}.json`, `${captureOne}.png`]);
+        assert.deepEqual(yield* files, offeredFiles);
         assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), [
           { ...capture, recovered: true },
         ]);
@@ -2757,13 +2765,13 @@ describe("DesktopWindow", () => {
       yield* Effect.gen(function* () {
         const service = yield* DesktopWindow.DesktopWindow;
         yield* service.dispatchSnapShotEvent({ type: "requested", id: captureOne });
-        const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne);
+        const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne, true);
         yield* setCaptureAge(stateDir, captureOne, expiryLimitMs + 1_000);
         project.isDestroyed.mockReturnValue(true);
         assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), [
           { ...capture, recovered: true },
         ]);
-        assert.deepEqual(yield* files, [`${captureOne}.json`, `${captureOne}.png`]);
+        assert.deepEqual(yield* files, offeredFiles);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -2774,7 +2782,7 @@ describe("DesktopWindow", () => {
       const main = makeAppWindow(1);
       const project = makeAppWindow(2);
       yield* TestClock.setTime(expiryNow);
-      const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne);
+      const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne, true);
       yield* setCaptureAge(stateDir, captureOne, expiryLimitMs - 1_000);
       const offered = [{ ...capture, recovered: true }];
       yield* Effect.gen(function* () {
@@ -2806,7 +2814,7 @@ describe("DesktopWindow", () => {
         const stateDir = yield* real.makeTempDirectoryScoped();
         const main = makeAppWindow(1);
         yield* TestClock.setTime(expiryNow);
-        const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne);
+        const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne, true);
         yield* setCaptureAge(stateDir, captureOne, expiryLimitMs - 1_000);
         const offered = [{ ...capture, recovered: true }];
         const lockedFile = Layer.succeed(FileSystem.FileSystem, {
@@ -2826,10 +2834,149 @@ describe("DesktopWindow", () => {
         yield* TestClock.setTime(expiryNow + 2_000);
         yield* Effect.gen(function* () {
           yield* (yield* DesktopSnapShot.DesktopSnapShot).initialize;
-          assert.deepEqual(yield* files, [`${captureOne}.json`, `${captureOne}.png`]);
+          assert.deepEqual(yield* files, offeredFiles);
           assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
         }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window])));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("offers a capture an open window held past the limit once, then expires it", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const main = makeAppWindow(1);
+      const project = makeAppWindow(2);
+      const session = () => snapShotSession(stateDir, [main.window, project.window]);
+      yield* TestClock.setTime(expiryNow);
+      const { capture, files } = yield* Effect.gen(function* () {
+        const service = yield* DesktopWindow.DesktopWindow;
+        yield* service.dispatchSnapShotEvent({ type: "requested", id: captureOne });
+        const written = yield* writeWaitingCapture(stateDir, captureOne);
+        yield* setCaptureAge(stateDir, captureOne, expiryLimitMs + 1_000);
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), []);
+        return written;
+      }).pipe(Effect.provide(yield* session()));
+
+      // Two more runs: being listed is not being offered, so the first one changes nothing.
+      const offered = [{ ...capture, recovered: true }];
+      for (const shown of [false, true]) {
+        yield* Effect.gen(function* () {
+          yield* (yield* DesktopSnapShot.DesktopSnapShot).initialize;
+          assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
+          if (shown) yield* markSnapShotOffered.handler(captureOne, main.event);
+          // Still there for as long as this run lasts.
+          assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
+        }).pipe(Effect.provide(yield* session()));
+      }
+      assert.deepEqual(yield* files, offeredFiles);
+
+      yield* Effect.gen(function* () {
+        yield* (yield* DesktopSnapShot.DesktopSnapShot).initialize;
+        assert.deepEqual(yield* files, []);
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), []);
+      }).pipe(Effect.provide(yield* session()));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps the second of two old captures when only the first was shown", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const main = makeAppWindow(1);
+      yield* TestClock.setTime(expiryNow);
+      const first = yield* writeWaitingCapture(stateDir, captureOne);
+      const second = yield* writeWaitingCapture(stateDir, captureTwo);
+      yield* setCaptureAge(stateDir, captureOne, expiryLimitMs + 1_000);
+      yield* setCaptureAge(stateDir, captureTwo, expiryLimitMs + 1_000);
+      yield* Effect.gen(function* () {
+        yield* (yield* DesktopSnapShot.DesktopSnapShot).initialize;
+        assert.sameDeepMembers(
+          (yield* listPendingSnapShots.handler(undefined, main.event)) as unknown[],
+          [
+            { ...first.capture, recovered: true },
+            { ...second.capture, recovered: true },
+          ],
+        );
+        yield* markSnapShotOffered.handler(captureOne, main.event);
+      }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window])));
+      yield* Effect.gen(function* () {
+        yield* (yield* DesktopSnapShot.DesktopSnapShot).initialize;
+        assert.deepEqual(yield* second.files, [`${captureTwo}.json`, `${captureTwo}.png`]);
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), [
+          { ...second.capture, recovered: true },
+        ]);
+      }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window])));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps an old capture when its mark cannot be written", () =>
+    Effect.gen(function* () {
+      const real = yield* FileSystem.FileSystem;
+      const stateDir = yield* real.makeTempDirectoryScoped();
+      const main = makeAppWindow(1);
+      yield* TestClock.setTime(expiryNow);
+      const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne);
+      yield* setCaptureAge(stateDir, captureOne, expiryLimitMs + 1_000);
+      const offered = [{ ...capture, recovered: true }];
+      const readOnly = Layer.succeed(FileSystem.FileSystem, {
+        ...real,
+        // A folder that does not exist: the real error, and nothing is written.
+        writeFileString: (path, data) => real.writeFileString(`${path}/missing`, data),
+      });
+      yield* Effect.gen(function* () {
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
+        assert(
+          Exit.isFailure(yield* Effect.exit(markSnapShotOffered.handler(captureOne, main.event))),
+        );
+      }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window], readOnly)));
+      yield* Effect.gen(function* () {
+        yield* (yield* DesktopSnapShot.DesktopSnapShot).initialize;
+        assert.deepEqual(yield* files, [`${captureOne}.json`, `${captureOne}.png`]);
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
+      }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window])));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("writes a mark only for the main window and a capture it was given", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const stateDir = yield* fileSystem.makeTempDirectoryScoped();
+      const main = makeAppWindow(1);
+      const project = makeAppWindow(2);
+      yield* TestClock.setTime(expiryNow);
+      const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne);
+      yield* setCaptureAge(stateDir, captureOne, expiryLimitMs + 1_000);
+      yield* Effect.gen(function* () {
+        const service = yield* DesktopWindow.DesktopWindow;
+        const refused = Effect.fnUntraced(function* (id: unknown, event: typeof main.event) {
+          assert(Exit.isFailure(yield* Effect.exit(markSnapShotOffered.handler(id, event))));
+          assert.deepEqual(yield* fileSystem.readDirectory(stateDir), ["snap-shots"]);
+          assert.notInclude((yield* files).join(), ".offered");
+        });
+        assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), [
+          { ...capture, recovered: true },
+        ]);
+        yield* refused(captureOne, project.event);
+        yield* refused(captureOne, makeAppWindow(3).event);
+        yield* refused(`../${captureOne}`, main.event);
+        yield* refused(`${stateDir}/${captureOne}`, main.event);
+        yield* refused("", main.event);
+        // Never listed to this window.
+        yield* refused(captureTwo, main.event);
+        // A project window's own capture is not the main window's to mark, nor its own.
+        yield* service.dispatchSnapShotEvent({ type: "requested", id: captureTwo });
+        yield* writeWaitingCapture(stateDir, captureTwo);
+        yield* refused(captureTwo, main.event);
+        yield* refused(captureTwo, project.event);
+
+        yield* markSnapShotOffered.handler(captureOne, main.event);
+        assert.include(yield* files, `${captureOne}.offered`);
+        yield* acknowledgeSnapShot.handler(captureOne, main.event);
+        assert.deepEqual(yield* files, [`${captureTwo}.json`, `${captureTwo}.png`]);
+
+        // Its files are gone, although this window still owns the id.
+        yield* service.claimSnapShot(captureOne, main.window, { recover: true });
+        yield* refused(captureOne, main.event);
+      }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window, project.window])));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("reveals only the window that asked for the capture", () =>

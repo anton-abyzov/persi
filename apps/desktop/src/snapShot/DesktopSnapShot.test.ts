@@ -830,7 +830,10 @@ it.effect("reads and acknowledges queued captures through Effect services", () =
       assert.strictEqual(capture.dataUrl, "data:image/png;base64,AQID");
 
       yield* service.acknowledge(captureId);
-      assert.deepEqual(removed.sort(), [imagePath, metadataPath].sort());
+      assert.deepEqual(
+        removed.sort(),
+        [imagePath, metadataPath, metadataPath.replace(/json$/, "offered")].sort(),
+      );
     }),
   ).pipe(Effect.provide(layer));
 });
@@ -861,7 +864,11 @@ it.effect("removes both files of a capture even when one of them cannot be delet
       const service = yield* DesktopSnapShot.make;
       const error = yield* service.acknowledge(captureId).pipe(Effect.flip);
       assert.equal(error.operation, "acknowledge");
-      assert.deepEqual(attempted.sort(), [`${captureId}.json`, `${captureId}.png`]);
+      assert.deepEqual(attempted.sort(), [
+        `${captureId}.json`,
+        `${captureId}.offered`,
+        `${captureId}.png`,
+      ]);
     }),
   ).pipe(Effect.provide(layer));
 });
@@ -906,8 +913,11 @@ it.effect("removes waiting captures after 7 days, image and text together", () =
 
       yield* write(`${id(1)}.png`, 8);
       yield* write(`${id(1)}.json`, 8);
+      // Offered only now: that does not make the capture itself any younger.
+      yield* write(`${id(1)}.offered`, 0);
       yield* write(`${id(2)}.png`, 6);
       yield* write(`${id(2)}.json`, 6);
+      yield* write(`${id(2)}.offered`, 6);
       // Left behind by a crash: no window can ever list these.
       yield* write(`${id(3)}.png`, 8);
       yield* write(`${id(4)}.tmp.png`, 8);
@@ -915,6 +925,19 @@ it.effect("removes waiting captures after 7 days, image and text together", () =
       // Its text was written only now, so the capture is still being saved.
       yield* write(`${id(5)}.png`, 8);
       yield* write(`${id(5)}.json.tmp`, 0);
+      // Never offered, so its age does not matter yet.
+      yield* write(`${id(6)}.png`, 30);
+      yield* write(`${id(6)}.json`, 30);
+      // Its text is damaged: no window can ever list it.
+      yield* write(`${id(7)}.png`, 8);
+      yield* write(`${id(7)}.json`, 8);
+      const damaged = `${captureDirectory}/${id(7)}.json`;
+      const damagedTime = DateTime.toDate(DateTime.makeUnsafe(now - 8 * day));
+      yield* fileSystem.writeFileString(damaged, "{");
+      yield* fileSystem.utimes(damaged, damagedTime, damagedTime);
+      // A mark whose capture is gone.
+      yield* write(`${id(8)}.offered`, 8);
+      yield* write(`${id(9)}.offered`, 6);
       yield* write("notes.txt", 30);
 
       const service = yield* DesktopSnapShot.make.pipe(
@@ -932,20 +955,30 @@ it.effect("removes waiting captures after 7 days, image and text together", () =
       yield* service.initialize;
       const kept = [
         `${id(2)}.json`,
+        `${id(2)}.offered`,
         `${id(2)}.png`,
         `${id(5)}.json.tmp`,
         `${id(5)}.png`,
+        `${id(6)}.json`,
+        `${id(6)}.png`,
+        `${id(9)}.offered`,
         "notes.txt",
       ];
       assert.deepEqual(yield* files, kept);
       assert.deepEqual(
         (yield* service.listPending).map((capture) => capture.id),
-        [id(2)],
+        [id(6), id(2)],
       );
 
       yield* TestClock.setTime(now + 2 * day);
-      assert.deepEqual(yield* service.listPending, []);
-      assert.deepEqual(yield* files, kept.slice(2));
+      assert.deepEqual(
+        (yield* service.listPending).map((capture) => capture.id),
+        [id(6)],
+      );
+      assert.deepEqual(
+        yield* files,
+        kept.filter((name) => !name.startsWith(id(2)) && !name.startsWith(id(9))),
+      );
     }),
   ).pipe(Effect.provide(Layer.mergeAll(layerTest("darwin"), NodeServices.layer))),
 );

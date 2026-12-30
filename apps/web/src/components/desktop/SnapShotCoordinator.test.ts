@@ -742,6 +742,8 @@ async function mountCoordinator(
     const index = waiting.findIndex((capture) => capture.id === id);
     if (index >= 0) waiting.splice(index, 1);
   });
+  const markSnapShotOffered = vi.fn(async (_id: string) => undefined);
+  const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
   const win = Object.assign(new EventTarget(), {
     localStorage: storage,
     setTimeout,
@@ -753,6 +755,7 @@ async function mountCoordinator(
       checkSnapShotShortcut: vi.fn(),
       setSnapShotShortcutSuppressed: vi.fn(),
       listPendingSnapShots: async () => [...waiting],
+      markSnapShotOffered: markSnapShotOffered as typeof markSnapShotOffered | undefined,
       readSnapShot,
       acknowledgeSnapShot,
       onSnapShotEvent: (fn: (e: { type: string; id: string }) => void) => {
@@ -762,7 +765,7 @@ async function mountCoordinator(
     },
   });
   vi.stubGlobal("window", win);
-  vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+  vi.stubGlobal("document", page);
   vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0));
   const addToast = vi.spyOn(toastManager, "add");
   const closeToast = vi.spyOn(toastManager, "close");
@@ -781,6 +784,9 @@ async function mountCoordinator(
     await settle();
   });
   return {
+    bridge: win.desktopBridge,
+    page,
+    markSnapShotOffered,
     readSnapShot,
     acknowledgeSnapShot,
     closeToast,
@@ -877,6 +883,66 @@ describe("captures recovered from a closed window", () => {
       expect(app.offers()).toHaveLength(2);
       expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
       expect(attached()).toEqual([]);
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it("marks a capture as offered only once its own offer is showing", async () => {
+    const app = await mountCoordinator([
+      { ...routedCapture, recovered: true },
+      { ...second, recovered: true },
+    ]);
+    try {
+      expect(app.markSnapShotOffered.mock.calls).toEqual([[routedCapture.id]]);
+      await app.run(() => window.dispatchEvent(new Event("focus")));
+      expect(app.markSnapShotOffered).toHaveBeenCalledTimes(1);
+      await app.run(() => app.offers()[0]?.onClose?.());
+      expect(app.markSnapShotOffered.mock.calls).toEqual([[routedCapture.id], [second.id]]);
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it("marks an offer made in a hidden window when the window is shown", async () => {
+    const waiting: Parameters<typeof mountCoordinator>[0] = [];
+    const app = await mountCoordinator(waiting);
+    const show = (visibilityState: string) =>
+      app.run(() => {
+        app.page.visibilityState = visibilityState;
+        app.page.dispatchEvent(new Event("visibilitychange"));
+      });
+    try {
+      await show("hidden");
+      waiting.push({ ...routedCapture, recovered: true });
+      await app.run(() => routing.listeners.forEach((send) => send({ type: "ready", id: "a" })));
+      expect(app.offers()).toHaveLength(1);
+      expect(app.markSnapShotOffered).not.toHaveBeenCalled();
+      await show("visible");
+      expect(app.offers()).toHaveLength(1);
+      expect(app.markSnapShotOffered.mock.calls).toEqual([[routedCapture.id]]);
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it("still offers when marking fails or the desktop app cannot mark", async () => {
+    const waiting: Parameters<typeof mountCoordinator>[0] = [];
+    const app = await mountCoordinator(waiting);
+    try {
+      app.markSnapShotOffered.mockRejectedValueOnce(new Error("The disk is full."));
+      waiting.push({ ...routedCapture, recovered: true }, { ...second, recovered: true });
+      await app.run(() => window.dispatchEvent(new Event("focus")));
+      expect(app.markSnapShotOffered).toHaveBeenCalledTimes(1);
+      // Tried again the next time the person comes back to the window.
+      await app.run(() => window.dispatchEvent(new Event("focus")));
+      expect(app.markSnapShotOffered.mock.calls).toEqual([[routedCapture.id], [routedCapture.id]]);
+
+      app.bridge.markSnapShotOffered = undefined;
+      await app.run(() => press(app.offers()[0]?.actionProps));
+      expect(attached()).toEqual([routedCapture.id]);
+      expect(app.offers()[1]?.id).toContain(second.id);
+      expect(app.errors()).toEqual([]);
     } finally {
       await app.unmount();
     }
