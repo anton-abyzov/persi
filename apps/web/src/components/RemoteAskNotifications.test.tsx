@@ -296,6 +296,7 @@ describe("RemoteAskNotifications", () => {
     __resetNotificationHistoryForTests();
     __resetRemoteAskAlertsForTests();
     storage.clear();
+    setNotificationsConnected(true);
     await render();
     await pass(1_000);
     expect(state.show).toHaveBeenCalledTimes(1);
