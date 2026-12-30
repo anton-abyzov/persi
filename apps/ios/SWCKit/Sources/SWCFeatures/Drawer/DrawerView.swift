@@ -12,6 +12,7 @@ struct DrawerView: View {
   @State private var scrollPosition = ScrollPosition(edge: .top)
   @State private var awaitingScrollLayout = true
   @State private var settingUpAide = false
+  @State private var askingConsent = false
 
   private static let collapsedProjectCount = 6
   private static let recentCount = 8
@@ -153,7 +154,7 @@ struct DrawerView: View {
   @ViewBuilder private var voiceMenu: some View {
     let settings = VoiceSettings.shared
     let talk = VoiceTalk.shared
-    if settings.engine == .gptLive, !settings.voices.isEmpty {
+    if settings.shownEngine == .gptLive, !settings.voices.isEmpty {
       Menu {
         if let used = talk.voiceSubstitute {
           Section("Last talk used \(used). \(settings.liveVoiceLabel) is not on the computer that answered.") {}
@@ -184,7 +185,7 @@ struct DrawerView: View {
     let talk = VoiceTalk.shared
     let active = talk.isRunning
     return Button {
-      Task { await talk.talk(model: model) }
+      talk.tap(model: model, asking: $askingConsent)
     } label: {
       Image(systemName: active ? "waveform" : "mic")
         .font(.system(size: 15, weight: .medium))
@@ -197,6 +198,7 @@ struct DrawerView: View {
     .accessibilityLabel("Talk to Persi")
     .accessibilityValue(active ? talk.phase.label : "")
     .accessibilityIdentifier("drawer.percy.talk")
+    .modifier(TalkConsent(model: model, asking: $askingConsent))
   }
 
   private func setUpAide() {

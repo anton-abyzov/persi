@@ -72,6 +72,8 @@ public enum LiveUnavailable: String, Error, Codable, Hashable, Sendable {
   /// iOS ended the iPhone's background time during a Watch live session; a
   /// new one may start at once (1702 T-08).
   case phoneSuspended
+  /// The person has not allowed live voice on this iPhone (2128).
+  case needsConsent
 
   /// The `ended` reason as a cause; nil is a normal end. Tolerates both the
   /// camel-case and the dashed spellings of the limit reasons.

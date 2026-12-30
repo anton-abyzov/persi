@@ -1,5 +1,6 @@
 import Foundation
 import SWCSync
+import SWCVoice
 
 /// Builds the app model and routes incoming links.
 ///
@@ -9,7 +10,9 @@ import SWCSync
 /// `-SWCRoute overview|settings|projectSettings|machines|pair|thread|drawer|search`
 /// opens a screen once data is in, for screenshots, and
 /// `-SWCApprovalBlock hidden|confirm` hides the "Allow this phone" block or
-/// asks to stop asking, with sample data only.
+/// asks to stop asking, with sample data only, and
+/// `-SWCVoiceConsent ask` saves GPT-Live with no answer about OpenAI, so Talk
+/// asks in the `providers` sample data.
 public enum AppBootstrap {
   /// Makes the engine for real machines. Set by the app target.
   public static var liveEngineFactory: (@MainActor () -> any AppEngine)?
@@ -43,6 +46,10 @@ public enum AppBootstrap {
       router.restoreDrafts(from: ComposerDraftStore())
     }
     if options.fixture != nil { router.approvalLaunchState = options.approvalBlock }
+    if options.fixture != nil, options.asksVoiceConsent {
+      VoiceSettings.shared.engine = .gptLive
+      VoiceSettings.shared.liveConsent = nil
+    }
     if options.route == nil { router.pendingRestore = store?.load() }
     return model
   }

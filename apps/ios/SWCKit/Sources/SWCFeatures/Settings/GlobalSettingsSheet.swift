@@ -2,6 +2,7 @@ import SwiftUI
 import SWCWire
 import SWCVoice
 import SWCSync
+import SWCWatchCore
 import Weave
 
 /// App settings: machines, per-machine defaults, appearance and about.
@@ -327,6 +328,8 @@ enum LiveVoicePicker {
 
 /// Voice with Persi on this phone and in the car (1690 AC-08): the engine,
 /// what GPT-Live sends where, this month's spend and the locked-phone switch.
+/// Each switch that sends something to an outside service is off by default
+/// and names it, so turning it on is the agreement (2128).
 /// Sample data talks to no voice service, so it leaves those rows out.
 struct VoiceSettingsCard: View {
   @Environment(AppModel.self) private var model
@@ -343,16 +346,24 @@ struct VoiceSettingsCard: View {
   var body: some View {
     GroupedCard(label: "Voice", footer: model.hidesServices ? nil : VoiceSettings.consentLine) {
       if !model.hidesServices {
+        // Always enabled, so it can be turned off while the computer is offline.
+        WeaveToggleRow(
+          WatchLiveCopy.liveSwitch,
+          subtitle: VoiceSettings.liveSwitchLine(),
+          symbol: "waveform.circle",
+          isOn: Binding(get: { settings.liveAllowed }, set: { VoiceTalk.shared.allowLive($0) })
+        )
+        .accessibilityIdentifier("settings.voice.openAI")
         WeaveRow("Engine", stacksTrailing: true) {
           WeaveRowSymbol("waveform")
         } trailing: {
           Menu {
-            Picker("Engine", selection: $settings.engine) {
+            Picker("Engine", selection: Binding(get: { settings.shownEngine }, set: { settings.engine = $0 })) {
               ForEach(VoiceEngineChoice.allCases) { Text($0.label).tag($0) }
             }
           } label: {
             HStack(spacing: WeaveSpacing.s1) {
-              Text(settings.engine.label).lineLimit(1)
+              Text(settings.shownEngine.label).lineLimit(1)
               Image(systemName: "chevron.up.chevron.down")
                 .font(.system(size: 12, weight: .medium))
                 .accessibilityHidden(true)
@@ -362,8 +373,8 @@ struct VoiceSettingsCard: View {
             .frame(minHeight: WeaveSize.minTap)
             .contentShape(Rectangle())
           }
-          .disabled(!settings.gptLiveReady)
-          .accessibilityLabel("Voice engine, \(settings.engine.label)")
+          .disabled(!settings.gptLiveReady || !settings.liveAllowed)
+          .accessibilityLabel("Voice engine, \(settings.shownEngine.label)")
           .accessibilityIdentifier("settings.voice.engine")
         }
       }
@@ -392,7 +403,7 @@ struct VoiceSettingsCard: View {
           .frame(minHeight: WeaveSize.minTap)
           .contentShape(Rectangle())
         }
-        .disabled(settings.voices.isEmpty || !settings.gptLiveReady)
+        .disabled(settings.voices.isEmpty || !settings.gptLiveReady || !settings.liveAllowed)
         .accessibilityIdentifier("settings.voice.liveVoice")
       }
       .accessibilityLabel("Persi's voice, \(settings.liveVoiceLabel)")
@@ -400,6 +411,13 @@ struct VoiceSettingsCard: View {
         ReplyVoiceRow(machine: machine, rpc: rpc).id(id)
       }
       if !model.hidesServices {
+        WeaveToggleRow(
+          VoiceSettings.readingSwitchTitle,
+          subtitle: VoiceSettings.readingSwitchLine(),
+          symbol: "speaker.wave.2",
+          isOn: $settings.readsWithElevenLabs
+        )
+        .accessibilityIdentifier("settings.voice.elevenLabsReading")
         WeaveRow("GPT-Live spend", subtitle: settings.spend?.label ?? VoiceSettings.noSpend, symbol: "dollarsign.circle")
           .accessibilityIdentifier("settings.voice.spend")
         WeaveToggleRow(
@@ -496,7 +514,7 @@ private struct ReplyVoiceEditor: View {
     NavigationStack {
       Form {
         if let saved {
-          Section(machineName) {
+          Section {
             Picker("Reply voice", selection: Binding(get: { saved.provider }, set: { submit(.provider($0)) })) {
               Text("Built-in").tag("local")
               Text("ElevenLabs").tag("elevenlabs")
@@ -512,6 +530,10 @@ private struct ReplyVoiceEditor: View {
                 }
               }
             }
+          } header: {
+            Text(machineName)
+          } footer: {
+            Text(VoiceSettings.replyVoiceFooter())
           }
           Section("ElevenLabs API key") {
             if saved.hasKey { Label("Saved", systemImage: "checkmark") }

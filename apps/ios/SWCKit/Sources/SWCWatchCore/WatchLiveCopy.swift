@@ -9,6 +9,8 @@ public enum WatchLiveCopy {
   public static let macSwitch = "Talk while your iPhone is locked"
   /// The iPhone's switch, as Persi on the iPhone labels it.
   public static let phoneSwitch = "Talk while locked"
+  /// The iPhone's switch that allows live voice at all; its Settings row uses this text (2128).
+  public static let liveSwitch = "Allow live voice with OpenAI"
 
   /// What to say when a running session's last message arrived. A session
   /// that was running did reach the Mac, so these do not reuse the start's
@@ -65,6 +67,7 @@ public enum WatchLiveCopy {
     case .lockedOff: "\(macSwitch) is off on your Mac. Unlock your iPhone, or turn it on in Persi’s voice settings on your Mac."
     case .needsUnlock: "\(phoneSwitch) needs renewing. Unlock your iPhone and open Persi once."
     case .phoneSuspended: "Your iPhone paused live voice in the background. Start again to continue."
+    case .needsConsent: "Live voice is off. On your iPhone, open Persi, go to Settings and turn on “\(liveSwitch)”. You can still use Talk."
     case .unreachable: "Your iPhone answered, but Persi’s Mac did not. It may be offline or out of date."
     case .unsupported: "Live audio is unavailable. Check your audio route and your Mac’s app version."
     }
