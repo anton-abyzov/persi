@@ -58,8 +58,12 @@ interface BalanceReading {
  * only a count above zero, the newest one that lists its resets. An empty
  * balance newer than every list rules those lists out, so the count stays and
  * names none. Equal times go to an empty balance, then to the earlier entry.
+ * An older list keeps to the newest count: it loses what ended before that was
+ * read, then the resets that expire first, which are the ones spent first.
  */
-function namedBalance(readings: readonly [BalanceReading, ...BalanceReading[]]) {
+function namedBalance(
+  readings: readonly [BalanceReading, ...BalanceReading[]],
+): ServerProviderResetCredits {
   const isEmpty = ({ credits }: BalanceReading) => credits.availableCount === 0;
   const newer = (best: BalanceReading, next: BalanceReading) =>
     next.readAt > best.readAt || (next.readAt === best.readAt && isEmpty(next) && !isEmpty(best))
@@ -71,7 +75,19 @@ function namedBalance(readings: readonly [BalanceReading, ...BalanceReading[]]) 
   );
   if (known.length === 0) return newest.credits;
   const named = known.reduce(newer);
-  return isEmpty(named) ? newest.credits : named.credits;
+  if (isEmpty(named)) return newest.credits;
+  if (named === newest) return named.credits;
+  const { availableCount } = newest.credits;
+  // The next reset the older reading named may be one of those left out here.
+  const { nextCreditId: _id, nextExpiresAt: _expiresAt, ...older } = named.credits;
+  return {
+    ...older,
+    availableCount,
+    fullResetExpiries: (named.credits.fullResetExpiries ?? [])
+      .filter(({ expiresAt }) => Date.parse(expiresAt) > newest.readAt)
+      .toSorted((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt))
+      .slice(-availableCount),
+  };
 }
 
 /**

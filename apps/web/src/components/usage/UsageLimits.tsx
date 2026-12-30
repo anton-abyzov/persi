@@ -18,7 +18,7 @@ import {
   remainingPercent,
 } from "@specweave-studio/shared/usageLimits";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { blockedLabel, usageToneTextClassOfUsed } from "../../studio/usageIndicatorModel";
@@ -254,15 +254,20 @@ export function useResetCredit(
   const [status, setStatus] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<ProviderConsumeResetCreditOutcome | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
+  // State is a render late, so a second click in the same moment is stopped here.
+  const sending = useRef(false);
 
   const redeem = async () => {
     setConfirming(false);
-    if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    if (sending.current || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    sending.current = true;
     setBusy(true);
     setStatus(null);
     setOutcome(null);
     setWarning(null);
-    const result = await consume({ environmentId, input });
+    const result = await consume({ environmentId, input }).finally(() => {
+      sending.current = false;
+    });
     setBusy(false);
     if (result._tag === "Success") {
       setOutcome(result.value.outcome);
@@ -282,23 +287,21 @@ export function useResetCredit(
 
 /**
  * A redeem whose confirmation holds only for what was on show when it was
- * asked. When the target or the reset shown changes, or nothing is left to
- * spend, the confirmation is over: nothing is sent, and it does not come back
- * if the old target does.
+ * asked. When the target or the balance changes, or there is nothing on show
+ * to spend, the confirmation is over: nothing is sent, and it does not come
+ * back if the old target does.
  */
 export function useConfirmedReset(
   environmentId: EnvironmentId,
   input: ProviderConsumeResetCreditInput,
+  /** The balance on show; undefined while it is hidden. */
   credits: ServerProviderResetCredits | undefined,
+  /** The next expiry, when the balance leaves it out. */
+  hiddenExpiresAt?: string,
 ) {
   const { confirming, setConfirming, redeem, ...reset } = useResetCredit(environmentId, input);
   const [asked, setAsked] = useState<string | null>(null);
-  const target = JSON.stringify([
-    environmentId,
-    input,
-    credits?.nextCreditId,
-    credits?.nextExpiresAt,
-  ]);
+  const target = JSON.stringify([environmentId, input, credits, hiddenExpiresAt]);
   const open = confirming && asked === target && (credits?.availableCount ?? 0) > 0;
   if (confirming && !open) setConfirming(false);
   return {
@@ -380,9 +383,9 @@ export function ResetCredits({
   readonly now: number;
   readonly banner?: { label: string; message: string | null };
 }) {
-  const reset = useConfirmedReset(environmentId, input, credits);
-  const { canManageProviders, busy, status } = reset;
   const showCredit = credits.availableCount > 0 && (!banner || banner.message !== null);
+  const reset = useConfirmedReset(environmentId, input, showCredit ? credits : undefined);
+  const { canManageProviders, busy, status } = reset;
   if (!showCredit && status === null && !busy) return null;
   return (
     <div
@@ -410,7 +413,7 @@ export function ResetCredits({
         </Button>
       ) : null}
       {status ? <span className="text-foreground">{status}</span> : null}
-      {showCredit ? <ResetCreditDialog reset={reset} /> : null}
+      <ResetCreditDialog reset={reset} />
     </div>
   );
 }

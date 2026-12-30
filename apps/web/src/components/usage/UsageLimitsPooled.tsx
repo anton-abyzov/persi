@@ -329,6 +329,7 @@ function RedeemableSegmentPopup({
     redeemAt.environmentId,
     redeemAt.input,
     account.limits.resetCredits,
+    account.nextResetExpiresAt,
   );
   return (
     <>

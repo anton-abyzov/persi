@@ -328,6 +328,8 @@ export function collectLimitAccounts(
   const creditSources = new Map<string, LimitAccount>();
   /** The same choice among connected readings only, the ones a reset can be redeemed on. */
   const connectedCredits = new Map<string, LimitAccount>();
+  /** The newest of those that has a way to redeem; a hub that names no reset has none. */
+  const connectedRedeems = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   /** The machine targets that redeem the exact reset a client names. */
   const choosing = new Set<LimitAccount["redeem"]>();
@@ -345,6 +347,8 @@ export function collectLimitAccounts(
     if (isBetterBalance(next, creditSources.get(key))) creditSources.set(key, next);
     if (!next.offline && isBetterBalance(next, connectedCredits.get(key)))
       connectedCredits.set(key, next);
+    if (!next.offline && next.redeem && isBetterBalance(next, connectedRedeems.get(key)))
+      connectedRedeems.set(key, next);
     const previous = accounts.get(key);
     if (!previous) {
       // A balance alone has no usage to draw, so it is not an account of its own.
@@ -386,8 +390,10 @@ export function collectLimitAccounts(
       redeem:
         hubRedeems.get(key)?.redeem ??
         (redeemSource
-          ? // A balance-only hub that names no credit leaves the known way to redeem.
-            (redeemSource.redeem ?? (balanceOnly ? previous.redeem : null))
+          ? // A hub that names no credit leaves the known way to redeem.
+            (redeemSource.redeem ??
+            connectedRedeems.get(key)?.redeem ??
+            (balanceOnly ? previous.redeem : null))
           : (winner.redeem ?? previous.redeem ?? next.redeem)),
       creditsCheckedAt: creditSource ? creditsReadAt(creditSource.limits) : undefined,
       limits: {
