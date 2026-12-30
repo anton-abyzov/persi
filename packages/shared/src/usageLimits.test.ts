@@ -691,7 +691,8 @@ describe("pools", () => {
         hub("away", read(late, 1), false),
       )) {
         expect(account.limits.resetCredits?.availableCount).toBe(1);
-        expect(account.redeem?.environmentId).toBe("away");
+        // A hub out of reach cannot redeem either, whatever its time says.
+        expect(account.redeem?.environmentId).toBe("bad");
       }
       // Neither time can be read, so the connected machine still wins.
       for (const account of eitherWay(
@@ -721,10 +722,53 @@ describe("pools", () => {
       const nearBalance = hub("near", read(early, 2, { windows: [] }));
       expect(collect(offline, away, nearBalance).redeem?.environmentId).toBe("near");
       expect(collect(offline, nearBalance, away).redeem?.environmentId).toBe("near");
-      // With nothing else in reach, or no other hub time to trust, it is the one left.
+      // With nothing else in reach, it is the one left.
       expect(collect(offline, away).redeem?.environmentId).toBe("away");
-      for (const account of eitherWay(hub("near", read("unknown", 3)), away)) {
-        expect(account.redeem?.environmentId).toBe("away");
+    });
+
+    it("redeems through a connected hub before an offline one, whatever their times", () => {
+      const native = machine("native", read(early, 3));
+      const near = hub("near", read("unknown", 3));
+      const away = hub("away", read(late, 1, { windows: [] }), false);
+      for (const account of [
+        ...eitherWay(near, away),
+        collect(native, near, away),
+        collect(away, near, native),
+      ]) {
+        expect(account.redeem?.environmentId).toBe("near");
+      }
+      for (const account of eitherWay(
+        hub("away-win", read(late, 3), false),
+        hub("near-bal", read(early, 1, { windows: [] })),
+      )) {
+        expect(account.limits.resetCredits?.availableCount).toBe(1);
+        expect(account.redeem?.environmentId).toBe("near-bal");
+      }
+    });
+
+    it("picks the same hub to redeem in any order", () => {
+      const older = hub("older", read(early, 1, { windows: [] }), false);
+      const newer = hub("newer", read(late, 2, { windows: [] }), false);
+      const near = hub("near", read("unknown", 3));
+      const offline = machine("native", read(early, 3), false);
+      for (const [one, other] of [
+        [older, newer],
+        [newer, older],
+      ] as const) {
+        expect(collect(near, one, other).redeem?.environmentId).toBe("near");
+        expect(collect(offline, one, other).redeem?.environmentId).toBe("newer");
+      }
+    });
+
+    it("chooses the hub to redeem by when its balance was read", () => {
+      for (const observed of ["unknown", "2026-09-03T09:00:00.000Z"]) {
+        for (const account of eitherWay(
+          hub("carried", read(late, 3, { resetCreditsObservedAt: observed })),
+          hub("fresh", read(early, 1)),
+        )) {
+          expect(account.limits.resetCredits?.availableCount).toBe(1);
+          expect(account.redeem?.environmentId).toBe("fresh");
+        }
       }
     });
 
