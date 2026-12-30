@@ -150,6 +150,7 @@ type Page = "sending chat" | "other chat";
 let running: { stop: () => Promise<void> } | null = null;
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   kept.localStorage.clear();
   kept.journal.clear();
   kept.host.clear();
@@ -158,6 +159,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await running?.stop();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -237,8 +239,13 @@ async function run(kind: "thread" | "coordinator", page: Page, waiting: object[]
           }),
     );
   };
-  // Longer than the pause before a draft goes to the host.
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
+  // Longer than the pause before a draft goes to the host. Files are read between the steps.
+  const settle = async () => {
+    for (let step = 0; step < 10; step += 1) {
+      await vi.advanceTimersByTimeAsync(50);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
   let renderer: ReactTestRenderer | undefined;
   await act(async () => {
     renderer = create(tree(page));
