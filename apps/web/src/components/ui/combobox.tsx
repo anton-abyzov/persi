@@ -130,7 +130,7 @@ function ComboboxSearchInput({
         <ComboboxInput
           {...props}
           className={cn(
-            "[&_input]:h-6.5 [&_input]:ps-5 [&_input]:font-sans [&_input]:leading-6.5",
+            "w-full [&_input]:h-6.5 [&_input]:ps-5 [&_input]:font-sans [&_input]:leading-6.5",
             accessory && clearable
               ? "[&_input]:pe-12"
               : accessory || clearable
