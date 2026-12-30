@@ -280,7 +280,7 @@ export function PlanChoicePanel({
             <span id="plan-model-label">{tx("Model")}</span>
             <InfoTip label={tx("About {topic}", { topic: tx("Model") })}>
               {tx(
-                "The model sees each screen picture and picks the next step. The recommended one did best on test screens.",
+                "The model sees each screen picture and picks the next step. Each option shows its recorded screen test note below.",
               )}
             </InfoTip>
           </p>

@@ -1956,6 +1956,329 @@ describe("LiveAgentSettings", () => {
       expect(recipients()).toEqual(["OpenAI"]);
     });
 
+    it("shows the setup continuous-listening disclosure immediately above Agree and allow with Advanced collapsed for local transcription", async () => {
+      const bridge = {
+        ...fakeBridge({
+          ...ready,
+          speechBackend: "apple",
+          shortcut: "CmdOrCtrl+Shift+J",
+          consent: null,
+        }),
+        permissionAction: vi.fn(),
+      };
+      setBridge(bridge);
+      await render(true, true);
+
+      const advanced = hosts(
+        (node) => node.type === "details" && node.props.id === "live-agent-advanced",
+      )[0]!;
+      expect(advanced.props.open).toBeFalsy();
+      expect(rowOf("consent").map(inAdvanced)).toEqual([false]);
+
+      const consentSection = rowOf("consent")[0]!;
+      const disclosure = consentSection.find(
+        (node) => node.type === "p" && node.props["data-consent-mic-disclosure"] !== undefined,
+      );
+      const agreeBtn = button("Agree and allow");
+      expect(agreeBtn.props["aria-describedby"]).toBe(disclosure.props.id);
+      expect(textIn(disclosure)).toBe(
+        "The mic stays on between requests. To turn it off, click the mic, press Esc or press Command + Shift + J while listening. It turns off after 2 minutes of inactivity. Stop ends the session.",
+      );
+      expect(textIn(disclosure)).not.toContain("OpenAI transcription");
+
+      // The disclosure sits immediately before the action row holding "Agree and allow".
+      const bodyChildren = disclosure.parent!.children.filter(
+        (child): child is ReactTestInstance => typeof child !== "string",
+      );
+      const disclosureIndex = bodyChildren.indexOf(disclosure);
+      expect(disclosureIndex).toBeGreaterThanOrEqual(0);
+      expect(textIn(bodyChildren[disclosureIndex + 1]!)).toContain("Agree and allow");
+
+      expect(button("Start").props.disabled).toBe(true);
+      expect(bridge.permissionAction).not.toHaveBeenCalled();
+
+      await click("Agree and allow");
+      expect(bridge.saveConfig).toHaveBeenLastCalledWith({
+        expectedVersion: expect.any(Number),
+        consent: {
+          recipients: ["OpenAI"],
+          version: LIVE_AGENT_CONSENT_VERSION,
+          share: LIVE_AGENT_SHARE_SCREEN,
+        },
+      });
+      expect(rowOf("consent").map(inAdvanced)).toEqual([true]);
+      expect(button("Start").props.disabled).toBe(false);
+      expect(bridge.permissionAction).not.toHaveBeenCalled();
+    });
+
+    it("shows both continuous listening and OpenAI background-sound billing above Agree and allow for OpenAI transcription", async () => {
+      const bridge = fakeBridge({
+        ...ready,
+        speechBackend: "openai-realtime",
+        consent: null,
+      });
+      setBridge(bridge);
+      await render(true, true);
+
+      const advanced = hosts(
+        (node) => node.type === "details" && node.props.id === "live-agent-advanced",
+      )[0]!;
+      expect(advanced.props.open).toBeFalsy();
+      expect(rowOf("consent").map(inAdvanced)).toEqual([false]);
+
+      const consentSection = rowOf("consent")[0]!;
+      const disclosure = consentSection.find(
+        (node) => node.type === "p" && node.props["data-consent-mic-disclosure"] !== undefined,
+      );
+      const agreeBtn = button("Agree and allow");
+      expect(agreeBtn.props["aria-describedby"]).toBe(disclosure.props.id);
+      expect(textIn(disclosure)).toBe(
+        "The mic stays on between requests. To turn it off, click the mic, press Esc or press Control + Option + H while listening. It turns off after 2 minutes of inactivity. Stop ends the session. Background sounds can trigger OpenAI transcription and incur charges while the mic stays on.",
+      );
+
+      const bodyChildren = disclosure.parent!.children.filter(
+        (child): child is ReactTestInstance => typeof child !== "string",
+      );
+      const disclosureIndex = bodyChildren.indexOf(disclosure);
+      expect(textIn(bodyChildren[disclosureIndex + 1]!)).toContain("Agree and allow");
+
+      await click("Agree and allow");
+      expect(bridge.saveConfig).toHaveBeenLastCalledWith({
+        expectedVersion: expect.any(Number),
+        consent: {
+          recipients: ["OpenAI"],
+          version: LIVE_AGENT_CONSENT_VERSION,
+          share: LIVE_AGENT_SHARE_SCREEN,
+          audio: ["OpenAI"],
+        },
+      });
+      expect(rowOf("consent").map(inAdvanced)).toEqual([true]);
+      expect(button("Start").props.disabled).toBe(false);
+    });
+
+    it("keeps the continuous-listening disclosure visible before consent even when microphone permission is missing, without changing permission or Start behavior", async () => {
+      const bridge = {
+        ...fakeBridge({
+          ...ready,
+          speechBackend: "parakeet-v3",
+          consent: null,
+        }),
+        permissionAction: vi.fn(),
+      };
+      const report = (await bridge.permissions()).value;
+      bridge.permissions.mockResolvedValue({
+        ok: true,
+        value: { ...report, permissions: { ...report.permissions, microphone: "missing" } },
+      });
+      setBridge(bridge);
+      await render(true, true);
+
+      expect(rowOf("consent").map(inAdvanced)).toEqual([false]);
+      expect(rowText("consent")).toContain("The mic stays on between requests.");
+      expect(rowText("consent")).not.toContain("OpenAI transcription");
+      expect(rowText("speak")).toContain("Voice still needs access.");
+      expect(bridge.permissionAction).not.toHaveBeenCalled();
+
+      await click("Agree and allow");
+      expect(button("Start").props.disabled).toBe(false);
+      expect(rowText("speak")).toContain("Voice still needs access.");
+      expect(bridge.permissionAction).not.toHaveBeenCalled();
+    });
+
+    it("surfaces the disclosure outside collapsed Advanced on outdated v5 re-consent and records the current version", async () => {
+      const bridge = fakeBridge({
+        ...ready,
+        speechBackend: "openai-realtime",
+        consent: {
+          recipients: ["OpenAI"],
+          audio: ["OpenAI"],
+          version: LIVE_AGENT_CONSENT_VERSION - 1,
+          share: LIVE_AGENT_SHARE_SCREEN,
+        },
+      });
+      setBridge(bridge);
+      await render(true, true);
+
+      const advanced = hosts(
+        (node) => node.type === "details" && node.props.id === "live-agent-advanced",
+      )[0]!;
+      expect(advanced.props.open).toBeFalsy();
+      expect(rowOf("consent").map(inAdvanced)).toEqual([false]);
+      expect(rowText("consent")).toContain(
+        "The text about what is sent was updated. Agree again before the next start.",
+      );
+      expect(rowText("consent")).toContain(
+        "The mic stays on between requests. To turn it off, click the mic, press Esc or press Control + Option + H while listening. It turns off after 2 minutes of inactivity. Stop ends the session. Background sounds can trigger OpenAI transcription and incur charges while the mic stays on.",
+      );
+      expect(button("Start").props.disabled).toBe(true);
+
+      await click("Agree and allow");
+      expect(bridge.saveConfig).toHaveBeenLastCalledWith({
+        expectedVersion: expect.any(Number),
+        consent: {
+          recipients: ["OpenAI"],
+          audio: ["OpenAI"],
+          version: LIVE_AGENT_CONSENT_VERSION,
+          share: LIVE_AGENT_SHARE_SCREEN,
+        },
+      });
+      expect(rowOf("consent").map(inAdvanced)).toEqual([true]);
+      expect(button("Start").props.disabled).toBe(false);
+    });
+
+    it("updates the disclosure outside collapsed Advanced when switching between local and OpenAI transcription triggers re-consent", async () => {
+      const bridge = fakeBridge({
+        ...ready,
+        speechBackend: "apple",
+        consent: {
+          recipients: ["OpenAI"],
+          version: LIVE_AGENT_CONSENT_VERSION,
+          share: LIVE_AGENT_SHARE_SCREEN,
+        },
+      });
+      const persist = bridge.saveConfig.getMockImplementation()!;
+      bridge.saveConfig.mockImplementation(async (patch) =>
+        persist(patch.speechBackend === undefined ? patch : { ...patch, consent: null }),
+      );
+      setBridge(bridge);
+      await render(true, true);
+
+      expect(rowOf("consent").map(inAdvanced)).toEqual([true]);
+      const speechGroup = () =>
+        hosts(
+          (node) =>
+            node.props.role === "radiogroup" && node.props["aria-label"] === "Speech to text",
+        )[0]!;
+
+      // Switch local -> OpenAI transcription: consent surfaces above collapsed Advanced with OpenAI warning.
+      await act(async () => speechGroup().props["data-change"]("openai-realtime"));
+      const advanced = hosts(
+        (node) => node.type === "details" && node.props.id === "live-agent-advanced",
+      )[0]!;
+      expect(advanced.props.open).toBeFalsy();
+      expect(rowOf("consent").map(inAdvanced)).toEqual([false]);
+      expect(rowText("consent")).toContain(
+        "The mic stays on between requests. To turn it off, click the mic, press Esc or press Control + Option + H while listening. It turns off after 2 minutes of inactivity. Stop ends the session. Background sounds can trigger OpenAI transcription and incur charges while the mic stays on.",
+      );
+      expect(button("Start").props.disabled).toBe(true);
+
+      await click("Agree and allow");
+      expect(bridge.saveConfig).toHaveBeenLastCalledWith({
+        expectedVersion: expect.any(Number),
+        consent: {
+          recipients: ["OpenAI"],
+          audio: ["OpenAI"],
+          version: LIVE_AGENT_CONSENT_VERSION,
+          share: LIVE_AGENT_SHARE_SCREEN,
+        },
+      });
+      expect(rowOf("consent").map(inAdvanced)).toEqual([true]);
+
+      // Switch OpenAI -> local transcription: re-consent keeps continuous-listening disclosure, drops OpenAI warning.
+      await act(async () => speechGroup().props["data-change"]("apple"));
+      expect(rowOf("consent").map(inAdvanced)).toEqual([false]);
+      expect(rowText("consent")).toContain("The mic stays on between requests.");
+      expect(rowText("consent")).not.toContain(
+        "Background sounds can trigger OpenAI transcription and incur charges while the mic stays on.",
+      );
+
+      await click("Agree and allow");
+      expect(bridge.saveConfig).toHaveBeenLastCalledWith({
+        expectedVersion: expect.any(Number),
+        consent: {
+          recipients: ["OpenAI"],
+          version: LIVE_AGENT_CONSENT_VERSION,
+          share: LIVE_AGENT_SHARE_SCREEN,
+        },
+      });
+    });
+
+    it.each(["openai-live", "chatgpt-voice"] as const)(
+      "shows the continuous-listening disclosure above Agree and allow for %s without the OpenAI transcription note",
+      async (speechBackend) => {
+        const bridge = fakeBridge({
+          ...ready,
+          consent: null,
+          speechBackend,
+          hasSpeechKey: true,
+        });
+        setBridge(bridge);
+        await render(true, true, true, true);
+
+        const advanced = hosts(
+          (node) => node.type === "details" && node.props.id === "live-agent-advanced",
+        )[0]!;
+        expect(advanced.props.open).toBeFalsy();
+        expect(rowOf("consent").map(inAdvanced)).toEqual([false]);
+
+        const disclosure = hosts(
+          (node) => node.type === "p" && node.props["data-consent-mic-disclosure"] === "",
+        );
+        expect(disclosure).toHaveLength(1);
+        const disclosureText = textIn(disclosure[0]!);
+        expect(disclosureText).toBe(
+          "The mic stays on between requests. To turn it off, click the mic, press Esc or press Control + Option + H while listening. It turns off after 2 minutes of inactivity. Stop ends the session.",
+        );
+        expect(disclosureText).not.toContain(
+          "Background sounds can trigger OpenAI transcription and incur charges while the mic stays on.",
+        );
+        expect(button("Agree and allow").props["aria-describedby"]).toBe(disclosure[0]!.props.id);
+      },
+    );
+
+    it("states the planning job, recommendation and measured step time in Model and speed", async () => {
+      setBridge(fakeBridge(ready));
+      await render();
+      const summary = hosts((node) => node.props.id === "live-agent-model-summary")[0]!;
+      const summaryText = textIn(summary);
+      expect(summaryText).toContain("Plans and acts: GPT-6.1 Terra with your OpenAI key.");
+      expect(summaryText).toContain("Recommended for planning.");
+      expect(summaryText).toContain(
+        "This job must see your screen and act. About 1.7 s a step in testing.",
+      );
+      expect(summaryText).not.toContain("Mac");
+      // Keeps the summary to its single Change control.
+      expect(names()).toEqual([
+        "Use Persi Jarvis",
+        "Start",
+        "Change the planning model",
+        "Speak replies",
+        "Change Shortcut",
+      ]);
+
+      setBridge(fakeBridge({ ...ready, model: "gpt-6.3-astra" }));
+      await render();
+      const otherSummary = hosts((node) => node.props.id === "live-agent-model-summary")[0]!;
+      const otherText = textIn(otherSummary);
+      expect(otherText).toContain("Plans and acts: GPT-6.3 Astra with your OpenAI key.");
+      expect(otherText).not.toContain("Recommended for planning.");
+      expect(otherText).toContain(
+        "This job must see your screen and act. GPT-6.1 Terra is recommended for it. About 1.7 s a step in testing.",
+      );
+
+      setBridge(fakeBridge({ ...ready, provider: "codex-plan", model: "gpt-6.2-sol" }));
+      await render();
+      const planSolText = textIn(hosts((node) => node.props.id === "live-agent-model-summary")[0]!);
+      expect(planSolText).toContain("Plans and acts: GPT-6.2 Sol on your ChatGPT plan.");
+      expect(planSolText).toContain("Recommended for planning.");
+      expect(planSolText).toContain(
+        "This job must see your screen and act. Does long tasks without waiting. Missed 3 of 20 test screens.",
+      );
+      expect(planSolText).not.toContain("1.7 s");
+
+      setBridge(fakeBridge({ ...ready, provider: "codex-plan", model: "gpt-6.1-terra" }));
+      await render();
+      const planTerraText = textIn(
+        hosts((node) => node.props.id === "live-agent-model-summary")[0]!,
+      );
+      expect(planTerraText).toContain("Plans and acts: GPT-6.1 Terra on your ChatGPT plan.");
+      expect(planTerraText).not.toContain("Recommended for planning.");
+      expect(planTerraText).toContain(
+        "This job must see your screen and act. GPT-6.2 Sol is recommended for it. Does long tasks without waiting. Missed 3 of 20 test screens.",
+      );
+      expect(planTerraText).not.toContain("1.9 s");
+    });
+
     it("keeps permissions in sight while a required one is missing", async () => {
       const bridge = fakeBridge(ready);
       const report = (await bridge.permissions()).value;
@@ -2413,13 +2736,29 @@ describe("LiveAgentSettings on Windows", () => {
     expect(text()).toContain("Show Persi Jarvis in screen recordings");
   });
 
+  const MAC_MIC_DISCLOSURE =
+    "The mic stays on between requests. To turn it off, click the mic, press Esc or press Control + Option + H while listening. It turns off after 2 minutes of inactivity. Stop ends the session.";
+  const WINDOWS_MIC_DISCLOSURE =
+    "The mic stays on between requests. Click the mic or press Ctrl + Alt + H while listening to turn it off. Stop ends the session.";
+  const OPENAI_MIC_NOTE =
+    "Background sounds can trigger OpenAI transcription and incur charges while the mic stays on.";
+  const consentParts = () => {
+    const section = hosts(
+      (node) => node.type === "section" && textIn(node).includes("Who receives your screen"),
+    )[0]!;
+    const disclosure = section.find(
+      (node) => node.type === "p" && node.props["data-consent-mic-disclosure"] !== undefined,
+    );
+    const all = textIn(section);
+    const disclosureText = textIn(disclosure);
+    return {
+      all,
+      disclosure: disclosureText,
+      sharing: all.replace(disclosureText, ""),
+    };
+  };
+
   it("keeps the consent word for word with PC for Mac, naming every recipient and the share choice", async () => {
-    const consentText = () =>
-      textIn(
-        hosts(
-          (node) => node.type === "section" && textIn(node).includes("Who receives your screen"),
-        )[0]!,
-      );
     const local = {
       ...configured,
       provider: "openai-compatible" as const,
@@ -2431,13 +2770,18 @@ describe("LiveAgentSettings on Windows", () => {
       shareableApps: vi.fn(async () => ({ ok: true as const, value: [] })),
     });
     await render();
-    const mac = consentText();
+    const mac = consentParts();
     setBridge(windowsBridge(local));
     await renderOn(true);
-    const windows = consentText();
-    expect(windows).toBe(mac.replace(/\bMac\b/g, "PC"));
-    expect(windows).toContain("Local server");
-    expect(windows).toContain("Agree and allow");
+    const windows = consentParts();
+    // Screen/audio/key sharing prose, recipients and button keep exact Mac -> PC parity;
+    // the mic disclosure matches each platform's setup disclosure and shortcut keys.
+    expect(windows.sharing).toBe(mac.sharing.replace(/\bMac\b/g, "PC"));
+    expect(mac.disclosure).toBe(MAC_MIC_DISCLOSURE);
+    expect(windows.disclosure).toBe(WINDOWS_MIC_DISCLOSURE);
+    expect(windows.all).not.toMatch(/\bMac\b/);
+    expect(windows.all).toContain("Local server");
+    expect(windows.all).toContain("Agree and allow");
     expect(hosts((node) => node.props["data-share-picker"] === "screen")).toHaveLength(1);
     // PC copy elsewhere on the page, and the Windows voice for spoken replies.
     expect(text()).toContain("It changes only what shows on this PC");
@@ -2464,21 +2808,19 @@ describe("LiveAgentSettings on Windows", () => {
           />,
         );
       });
-      return textIn(
-        hosts(
-          (node) => node.type === "section" && textIn(node).includes("Who receives your screen"),
-        )[0]!,
-      );
+      return consentParts();
     };
     const mac = await consentFor();
     // The fixture puts "Mac" in the consent text, so the swap below is exercised.
-    expect(mac).toContain("this Mac’s keychain");
+    expect(mac.all).toContain("this Mac’s keychain");
     act(() => renderer.unmount());
     const windows = await consentFor("windows");
-    expect(windows).toBe(mac.replace(/\bMac\b/g, "PC"));
-    expect(windows).toContain("this PC’s keychain");
-    expect(windows).not.toMatch(/\bMac\b/);
-    expect(windows).toContain("goes to OpenAI for speech to text");
+    expect(windows.sharing).toBe(mac.sharing.replace(/\bMac\b/g, "PC"));
+    expect(mac.disclosure).toBe(`${MAC_MIC_DISCLOSURE} ${OPENAI_MIC_NOTE}`);
+    expect(windows.disclosure).toBe(`${WINDOWS_MIC_DISCLOSURE} ${OPENAI_MIC_NOTE}`);
+    expect(windows.all).toContain("this PC’s keychain");
+    expect(windows.all).not.toMatch(/\bMac\b/);
+    expect(windows.all).toContain("goes to OpenAI for speech to text");
   });
 
   it("fills a shared PC app's own name into the consent text as it is, even with the word Mac", async () => {
@@ -2507,21 +2849,21 @@ describe("LiveAgentSettings on Windows", () => {
           />,
         );
       });
-      return textIn(
-        hosts(
-          (node) => node.type === "section" && textIn(node).includes("Who receives your screen"),
-        )[0]!,
-      );
+      return consentParts();
     };
     const mac = await consentFor();
-    expect(mac).toContain("The model sees Mac Mouse Fix’s windows");
+    expect(mac.all).toContain("The model sees Mac Mouse Fix’s windows");
     act(() => renderer.unmount());
     const windows = await consentFor("windows");
     // The app keeps its name; every sentence around it says PC.
-    expect(windows).toContain("The model sees Mac Mouse Fix’s windows");
-    expect(windows).toContain("this PC’s keychain");
-    expect(windows.replaceAll("Mac Mouse Fix", "")).not.toMatch(/\bMac\b/);
-    expect(windows).toBe(mac.replace(/\bMac\b/g, "PC").replaceAll("PC Mouse Fix", "Mac Mouse Fix"));
+    expect(windows.all).toContain("The model sees Mac Mouse Fix’s windows");
+    expect(windows.all).toContain("this PC’s keychain");
+    expect(windows.all.replaceAll("Mac Mouse Fix", "")).not.toMatch(/\bMac\b/);
+    expect(windows.sharing).toBe(
+      mac.sharing.replace(/\bMac\b/g, "PC").replaceAll("PC Mouse Fix", "Mac Mouse Fix"),
+    );
+    expect(mac.disclosure).toBe(`${MAC_MIC_DISCLOSURE} ${OPENAI_MIC_NOTE}`);
+    expect(windows.disclosure).toBe(`${WINDOWS_MIC_DISCLOSURE} ${OPENAI_MIC_NOTE}`);
   });
 
   it("names no GPT-Live or ChatGPT voice on Windows, where this pass does not offer them", async () => {

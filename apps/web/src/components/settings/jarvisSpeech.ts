@@ -34,6 +34,34 @@ export function speechBilling(tx: Tx) {
 }
 
 /**
+ * The continuous-listening disclosure shared by Setup (`HandsWelcome.tsx`) and Settings
+ * (`LiveAgentSettings.tsx`): the mic stays on between requests until turned off or the session
+ * ends.
+ */
+export function continuousListeningDisclosure(
+  tx: Tx,
+  keys: string,
+  platform: LiveAgentPlatform = "macos",
+): string {
+  return platform === "windows"
+    ? tx(
+        "The mic stays on between requests. Click the mic or press {keys} while listening to turn it off. Stop ends the session.",
+        { keys },
+      )
+    : tx(
+        "The mic stays on between requests. To turn it off, click the mic, press Esc or press {keys} while listening. It turns off after 2 minutes of inactivity. Stop ends the session.",
+        { keys },
+      );
+}
+
+/** Added beside continuous listening when OpenAI real-time transcription is chosen. */
+export function openAISpeechContinuousNote(tx: Tx): string {
+  return tx(
+    "Background sounds can trigger OpenAI transcription and incur charges while the mic stays on.",
+  );
+}
+
+/**
  * GPT-Live voice (1953): with Speak replies on, OpenAI hears the person and speaks the lines Persi
  * released. Persi still plans and acts. No speed wording: the measurement does not back one.
  */

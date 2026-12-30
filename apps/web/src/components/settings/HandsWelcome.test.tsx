@@ -16,6 +16,7 @@ import { afterEach, it, expect, vi } from "vite-plus/test";
 import { deferredPromise } from "../../../test/deferredPromise";
 import type { HandsBridge } from "./liveAgentBridge";
 import { PLAN_WATCH_MS } from "./AskPersiConnect";
+import { InfoTip } from "./AskPersiInfoTip";
 import HandsWelcome, {
   HandsSteps,
   VOICE_CHECK_ELEVENLABS_PREPARE_TIMEOUT_MS,
@@ -723,9 +724,96 @@ it("arms the mic for OpenAI speech without Speech Recognition, which is only its
   bridge.permissions.mockResolvedValue(denied);
   bridge.permissionAction.mockResolvedValue(denied);
   await toReview();
+  expect(text()).toContain(
+    "The mic stays on between requests. To turn it off, click the mic, press Esc or press Control + Option + H while listening. It turns off after 2 minutes of inactivity. Stop ends the session. Background sounds can trigger OpenAI transcription and incur charges while the mic stays on.",
+  );
   await click("Agree and keep the mic on");
   expect(text()).not.toContain("Speech Recognition access changed");
   expect(bridge.start).toHaveBeenCalledExactlyOnceWith({ listen: true });
+});
+
+it("omits the OpenAI background-sound note on Setup review for local transcription", async () => {
+  const { toReview } = await mount({
+    ...chosen,
+    speak: true,
+    speechBackend: "apple",
+  });
+  await toReview();
+  expect(text()).toContain(
+    "The mic stays on between requests. To turn it off, click the mic, press Esc or press Control + Option + H while listening. It turns off after 2 minutes of inactivity. Stop ends the session.",
+  );
+  expect(text()).not.toContain(
+    "Background sounds can trigger OpenAI transcription and incur charges while the mic stays on.",
+  );
+});
+
+it("discloses continuous listening and OpenAI background-sound charges on typing-only Setup review before v6 consent", async () => {
+  const { bridge, buttons, click, report, toReview } = await mount({
+    ...chosen,
+    speak: true,
+    speechBackend: "openai-realtime",
+    hasSpeechKey: true,
+  });
+  const denied = ok({
+    ...report,
+    permissions: { ...report.permissions, microphone: "denied" as const },
+  });
+  bridge.permissions.mockResolvedValue(denied);
+  bridge.permissionAction.mockResolvedValue(denied);
+  await toReview();
+  const agreeTyping = buttons("Agree and start with typing")[0]!;
+  const hint = tree.root.findByProps({ id: agreeTyping.props["aria-describedby"] });
+  expect(textOf(hint)).toBe(
+    "The mic stays off. Type your request in the bar at the top of your screen. If you allow voice later: The mic stays on between requests. To turn it off, click the mic, press Esc or press Control + Option + H while listening. It turns off after 2 minutes of inactivity. Stop ends the session. Background sounds can trigger OpenAI transcription and incur charges while the mic stays on.",
+  );
+  await click("Agree and start with typing");
+  expect(bridge.start).toHaveBeenCalledExactlyOnceWith({ listen: false });
+});
+
+it("discloses continuous listening without the OpenAI note on typing-only Setup review for local speech, and keeps the hint short once consented", async () => {
+  const first = await mount({
+    ...chosen,
+    speak: true,
+    speechBackend: "apple",
+  });
+  const denied = ok({
+    ...first.report,
+    permissions: { ...first.report.permissions, microphone: "denied" as const },
+  });
+  first.bridge.permissions.mockResolvedValue(denied);
+  first.bridge.permissionAction.mockResolvedValue(denied);
+  await first.toReview();
+  const agreeTyping = first.buttons("Agree and start with typing")[0]!;
+  const firstHint = tree.root.findByProps({ id: agreeTyping.props["aria-describedby"] });
+  expect(textOf(firstHint)).toBe(
+    "The mic stays off. Type your request in the bar at the top of your screen. If you allow voice later: The mic stays on between requests. To turn it off, click the mic, press Esc or press Control + Option + H while listening. It turns off after 2 minutes of inactivity. Stop ends the session.",
+  );
+  expect(textOf(firstHint)).not.toContain(
+    "Background sounds can trigger OpenAI transcription and incur charges while the mic stays on.",
+  );
+
+  const second = await mount({
+    ...chosen,
+    speak: true,
+    speechBackend: "apple",
+    consent: {
+      recipients: ["OpenAI"],
+      version: LIVE_AGENT_CONSENT_VERSION,
+      share: LIVE_AGENT_SHARE_SCREEN,
+    },
+  });
+  const secondDenied = ok({
+    ...second.report,
+    permissions: { ...second.report.permissions, microphone: "denied" as const },
+  });
+  second.bridge.permissions.mockResolvedValue(secondDenied);
+  second.bridge.permissionAction.mockResolvedValue(secondDenied);
+  await second.toReview();
+  const startTyping = second.buttons("Start with typing")[0]!;
+  const secondHint = tree.root.findByProps({ id: startTyping.props["aria-describedby"] });
+  expect(textOf(secondHint)).toBe(
+    "The mic stays off. Type your request in the bar at the top of your screen.",
+  );
 });
 
 it("keeps Speech Recognition required for OpenAI speech with an older helper (M3-03)", async () => {
@@ -3737,6 +3825,24 @@ it("shows Windows access rows, checks a microphone never tried and asks for no m
   expect(bridge.start).not.toHaveBeenCalled();
 });
 
+it("discloses Windows continuous listening and OpenAI background-sound charges on typing-only Setup review before v6 consent", async () => {
+  const { bridge, buttons, toReview } = await mountWindows({
+    ...chosen,
+    speechBackend: "openai-realtime",
+    hasSpeechKey: true,
+  });
+  bridge.permissions.mockResolvedValue(ok(windowsReport("denied")));
+  bridge.permissionAction.mockResolvedValue(ok(windowsReport("denied")));
+  await toReview();
+  const agreeTyping = buttons("Agree and start with typing")[0]!;
+  const hint = tree.root.findByProps({ id: agreeTyping.props["aria-describedby"] });
+  expect(textOf(hint)).toBe(
+    "The mic stays off. Type your request in the bar at the top of your screen. If you allow voice later: The mic stays on between requests. Click the mic or press Ctrl + Alt + H while listening to turn it off. Stop ends the session. Background sounds can trigger OpenAI transcription and incur charges while the mic stays on.",
+  );
+  expect(textOf(hint)).not.toMatch(/\bMac\b/);
+  expect(textOf(hint)).not.toContain("2 minutes");
+});
+
 it("opens Windows Settings for the microphone once Windows has refused it", async () => {
   const { bridge, click, toReview } = await mountWindows();
   bridge.permissions.mockResolvedValue(ok(windowsReport("denied")));
@@ -3848,6 +3954,53 @@ it("opens setup on a PC only with the Windows switch on", async () => {
   });
   expect(text()).not.toContain("Open Persi on the Mac you want to use.");
   expect(bridge.getConfig.mock.calls.length).toBeGreaterThan(reads);
+});
+
+it("explains the planning job and backs the selected route's recommendation on the Model step", async () => {
+  const planStatus = vi.fn(async () =>
+    ok({
+      state: "signed_out" as const,
+      sentence: "",
+      next: "",
+      action: "sign_in" as const,
+      model: "gpt-6.2-sol",
+      effort: null,
+      version: "0.177.3",
+      resetsAtMs: null,
+      checkedAtMs: 1,
+      tier: "standard" as const,
+      models: [],
+    }),
+  );
+  const { click, pick } = await mount(
+    { enabled: true, provider: "openai" },
+    true,
+    {},
+    { planStatus },
+  );
+  await click("Continue");
+  const role = tree.root.find((el) => el.props["data-plans-role"] === true);
+  expect(textOf(role)).toBe("Plans and acts: looks at your screen and picks each step.");
+  // When the ChatGPT plan is offered and nothing is connected yet, the plan is selected first.
+  const planTips = tree.root.findAllByType(InfoTip);
+  expect(
+    planTips.map((tip) => ({ label: tip.props.label, body: tip.props.children })),
+  ).toContainEqual({
+    label: "About Recommended for planning",
+    body: "This job sees each screen picture and picks the next step. On your ChatGPT plan, GPT-6.2 Sol is recommended. Does long tasks without waiting. Missed 3 of 20 test screens.",
+  });
+  const radios = tree.root.findAll((el) => el.props.role === "radio").map((el) => textOf(el));
+  const recommendedCards = radios.filter((label) => label.includes("Recommended for planning"));
+  expect(recommendedCards).toHaveLength(1);
+
+  await pick("GPT-6.1 Terra");
+  const apiTips = tree.root.findAllByType(InfoTip);
+  expect(
+    apiTips.map((tip) => ({ label: tip.props.label, body: tip.props.children })),
+  ).toContainEqual({
+    label: "About Recommended for planning",
+    body: "This job sees each screen picture and picks the next step. With an OpenAI API key, GPT-6.1 Terra is recommended for everyday screen tasks (1.7 s a step in testing).",
+  });
 });
 
 it("keeps a model check's not_macos refusal word for word on a PC and names the PC otherwise", async () => {
