@@ -121,6 +121,8 @@ const MAC_PERMISSION_MESSAGES = new Set([
 const WAITING_CAPTURE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
 // An empty file beside a capture: its offer has been on screen, so it may expire.
 const OFFERED_SUFFIX = ".offered";
+// Disks store file times in steps of up to 2 seconds.
+const FILE_TIME_STEP_MS = 2_000;
 // Written into that file when Attach cannot remove it. Only an empty one counts.
 const OFFER_WITHDRAWN = "attached";
 const SAVED_CAPTURE_SUFFIXES = [".json", ".png", OFFERED_SUFFIX] as const;
@@ -999,13 +1001,15 @@ export const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const time = DateTime.toDate(
       DateTime.makeUnsafe(
-        countsFrom === undefined || countsFrom === Infinity ? now : Math.max(now, countsFrom + 1),
+        countsFrom === undefined || countsFrom === Infinity
+          ? now
+          : Math.max(now, countsFrom + FILE_TIME_STEP_MS),
       ),
     );
     const files = [".json", ".png"].map((suffix) => path.join(captureDirectory, id + suffix));
     yield* Effect.forEach(files, (file) => fileSystem.utimes(file, time, time).pipe(Effect.ignore));
     if (countsFrom === undefined) return;
-    // Read back, because a disk may round the time.
+    // Read back: only what the disk has stored counts.
     const savedAt = yield* Effect.forEach(files, (file) =>
       fileSystem.stat(file).pipe(
         Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime() ?? -Infinity),
