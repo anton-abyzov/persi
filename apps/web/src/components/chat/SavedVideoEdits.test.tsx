@@ -2,7 +2,7 @@
 import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
 import { useViewerOverlayStore } from "~/viewerOverlayStore";
 import { ViewerOverlayHost } from "../ViewerOverlayHost";
 import { ToastProvider } from "../ui/toast";
@@ -110,6 +110,9 @@ let disk: ReturnType<typeof fakeVideoEditDisk>;
 let close: () => Promise<void>;
 let show: (thread: boolean) => Promise<void>;
 const scroll = Element.prototype.scrollIntoView;
+// The viewer loads the editor on first use. On a busy runner that import alone
+// can outlast the one second the first test waits for the editor to appear.
+beforeAll(() => import("../media/VideoEditor"));
 beforeEach(async () => {
   discard.mockReset();
   disk = fakeVideoEditDisk();
