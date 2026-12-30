@@ -33,6 +33,14 @@ import Testing
     #expect(waits.reduce(.zero, +) == .seconds(600))
   }
 
+  @Test func aSwitchToOrFromSampleDataGoesAtOnce() {
+    let real = WatchSnapshot(machinesOnline: 1, machinesTotal: 2)
+    var sample = real
+    sample.sample = true
+    #expect(WatchContextPace.wait(from: real, to: sample, elapsed: .seconds(1)) == .zero)
+    #expect(WatchContextPace.wait(from: sample, to: real, elapsed: .seconds(1)) == .zero)
+  }
+
   @Test func ordinaryListChangesWaitForTheRestOfTheWindow() {
     let old = WatchSnapshot(machinesOnline: 1, machinesTotal: 2)
     var new = old

@@ -121,6 +121,9 @@ final class WatchStore {
   }
 
   private func took(_ fresh: WatchSnapshot) {
+    // Sample data opened or closed on the iPhone while the watch could not
+    // be told: its open chat is the other model's.
+    if fresh.leavesOpenChat(after: snapshot) { leaveChat() }
     snapshot = fresh
     // The test hook's words wait for somebody to talk to.
     if pendingWords != nil || pendingAudio != nil, coordinator != nil, link.isReachable, !sendsPending { Task { await sendPending() } }
@@ -193,13 +196,20 @@ final class WatchStore {
     case let .closed(target):
       // The iPhone stopped offering this chat: nothing of it stays on screen.
       guard let session, session.target == target else { return }
-      speaker.stop()
-      recorder.cancel()
-      session.listenTurn += 1
-      session.countdown?.cancel()
-      session.watcher?.cancel()
-      self.session = nil
+      leaveChat()
     }
+  }
+
+  /// Takes the open chat off the screen without telling the iPhone, which
+  /// already let it go.
+  private func leaveChat() {
+    guard let session else { return }
+    speaker.stop()
+    recorder.cancel()
+    session.listenTurn += 1
+    session.countdown?.cancel()
+    session.watcher?.cancel()
+    self.session = nil
   }
 
   // MARK: Sessions

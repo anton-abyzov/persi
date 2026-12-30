@@ -63,13 +63,13 @@ Your personal assistant and your coding agents, on the machines you already run.
 
 ## Description
 
-Limit 4000. Count: 2336.
+Limit 4000. Count: 2355.
 
 ```text
-Persi is one SI (super intelligence) for all your work: the models you already use, working as one. Persi for iPhone and iPad is the companion to Persi on your computers. Persi is a personal assistant and a software factory in one: it runs the AI coding tools you already use, on your own machines, and keeps every project moving. Connect once, then follow and steer the work from wherever you are.
+Persi is one SI (super intelligence) for all your work: the models you already use, working as one. Persi for iPhone and iPad is the companion to Persi on your computers. Persi is a personal assistant and a software factory in one: it runs the AI coding tools you already use, on your own machines, and keeps every project moving. Connect, then follow and steer the work from wherever you are.
 
 Ask Persi
-Persi is your personal assistant. Ask what needs you today, get a summary across all your machines, or ask it to remind you about something later.
+Persi is your personal assistant. Ask what needs you today, get a summary of your projects, or ask it to remind you about something later.
 
 Chat with each project's coordinator
 Every project opens as a chat with its coordinator. Ask for status, hand over a new task or change direction without opening a laptop.
@@ -78,17 +78,17 @@ Follow threads on any machine
 See which threads need you, which failed, which are working and which are finished. Open a thread to read its progress and see how far its plan has come.
 
 Stay in control
-Send a message, or queue one to run after the current one. Stop a run. Approve or deny a command once or for the whole session. Pin, resolve, reopen and archive threads.
+Send a message, or queue one to run after the current one. Stop a run. Approve a command once, or for the whole session where the tool allows it, or deny it. Pin, resolve, reopen and archive threads.
 
 Change the settings that matter
-Edit a project's name, goal and instructions, pause its coordinator or archive it. Choose the machine and approval mode for new threads, name your phone, and pick a light or dark look.
+Edit a project's name, goal and instructions, pause its coordinator or archive it. Choose the approval mode for new threads on each machine, name your phone, and pick a light or dark look.
 
 Connect in seconds
 On your computer, open Persi, go to Settings > Machines, press Add a device or machine, choose A phone, then Show QR code. Scan the QR code or paste the connection link. The app then talks straight to that computer over your local network, a private VPN or an address you set up. This connection lasts 30 days; connect again to renew it.
 An account is optional. Sign in on your computers and in the app to reach them all from anywhere.
 
 Private by design
-The app has no ads, no analytics and no tracking. Your messages go only to your own computers, which pass them to the AI tools you set up there. If you sign in, a sign-in service and a relay connect the app to your computers and send notifications. Connection tokens stay in the Keychain on this device.
+The app has no ads and no tracking. Your messages go to your own computers, which pass them to the AI tools you set up there. The app uses a sign-in service. If you sign in, it and a relay connect the app to your computers and send notifications. Connection tokens stay in the Keychain on this device.
 
 Try it before you connect
 Tap Explore with sample data on the welcome screen to look around with made-up machines and projects.
@@ -189,59 +189,58 @@ The App ID needs Sign in with Apple and Push Notifications, and the App Group `g
 
 ## App Review notes
 
-Limit 4000. Count: 3621.
+Limit 4000. Count: 3987.
 
 Three paragraphs answer earlier App Review messages, so keep them in every submission. The VPN paragraph answers the automated VPN check that rejected 0.1.0 (2) under 2.1.0 on October 19, 2026, because the app recognizes Tailscale addresses. The Live Activity and Apple Watch paragraphs answer the question of December 10, 2026 (guideline 2.1): does the app include widgets, and how to view them.
 
 ```text
-Persi for iPhone and iPad is a companion app. It controls Persi, a desktop app people run on their own computers. It sells no AI service or subscription, has no in-app purchases and bundles no third-party runtime.
+Persi for iPhone and iPad is a companion app, with an Apple Watch app. It controls Persi, a desktop app people run on their own computers. The app has no in-app purchases and sells no subscription, and no AI agent or model is bundled.
 
-Sign-in is optional: Sign in with Apple or Google. The demo account in the App Review sign-in fields is a Google account, so use Continue with Google. The Mac linked to it stays online during review. A screen recording of the whole flow is attached.
+HOW TO REVIEW
+Please review with the built-in sample data. The attached recording shows a real account and computer. Steps are for an iPhone held upright.
+1. Launch the app and tap "Explore with sample data" on the welcome screen. A "Sample data" bar stays at the top; Exit there leaves it.
+2. Persi, the assistant, opens as a chat. The menu button (three lines, top left) shows projects, recent threads and Settings (gear, bottom left).
+3. Tap SpecWeave, then the Threads button (speech bubbles, top right). Threads are grouped as Needs you, Failed, Working and "Finished, not resolved". Tap Resolved to unfold it.
+4. Open "Release 3.1 checklist". Its approval card has Approve and Deny. The three-dot menu has Pin, Rename, Resolve, Mark unread, Archive and Delete.
+5. Go back to the SpecWeave chat and tap the project title for project settings.
+This data is made up and reaches no computer.
 
-WITHOUT AN ACCOUNT (sample data)
-1. Launch the app and tap "Explore with sample data" on the welcome screen. A "Sample data" bar stays at the top; Exit leaves it.
-2. Persi, the assistant, opens as a chat. The menu button (top left) shows projects, recent threads and Settings (gear). On iPad this list is a sidebar.
-3. Tap SpecWeave, then the Threads button (top right). Threads are grouped as Needs you, Failed, Working, "Finished, not resolved" and Resolved.
-4. Open "Release 3.1 checklist". Its approval card has Approve and Deny. The "..." menu has Pin, Rename, Resolve, Mark unread, Archive and Delete.
-5. Tap the project title in a project chat for project settings.
-This data is made up. Its messages and approvals reach no computer.
+ON A WIDE SCREEN (an iPad, or an iPhone held sideways): the screen shows columns instead of a menu. Tap the "Persi" title (top left) for all projects. A project shows its threads beside its chat.
 
-WITH THE DEMO ACCOUNT
-1. On the welcome screen tap "Connect your computers", then Continue with Google. "Scan QR code" there connects one computer without an account.
-2. The demo Mac appears. Tap "Start using Persi" and open its project.
-3. Settings > Account > Delete account deletes an account for good. Please keep the demo account so a later review can sign in.
+ACCOUNT
+Sign-in is optional: Sign in with Apple or Continue with Google. To try it, tap Exit, then "Connect your computers". The demo account is in the sign-in fields. A new phone then shows a 6-character code that the owner types on their computer. This protects their computers, so the demo computer stays waiting: tap "Continue without waiting". Settings > Account has Delete account, which deletes an account for good. Please keep the demo account.
 
 PERMISSIONS
 - Camera: scan the QR code; take photos or video to attach to a message.
 - Local network: reach the user's own computers.
 - Photos (add only): save a picture from a chat.
 - Microphone and speech recognition: dictate, talk to Persi, record a memo.
-- Notifications: asked after sign-in, for threads that need the user, finish or fail.
+- Notifications: asked after sign-in, for threads that need the user.
 - Background audio: keeps a voice turn going when the phone locks.
 
 DATA
-With sign-in we keep the account name, email and user ID, a device ID, the phone's name and the push token. We also keep project and thread titles with their status, for notifications. Messages go to the user's own computers, which pass them to the AI tools the user set up. Speech recognition is Apple's, on the device when the language allows. Voice audio goes to an outside voice service only when the user has set one up with their own key; a recorded memo goes to one through the user's Mac, only after the user agrees. Service names in the microphone permission text are there to disclose this. No ads, no tracking.
+With sign-in we keep the account name, email and user ID; a device ID, the phone's name, model, iOS version, app version and push token; and the titles, status and model name of recent projects and threads, for notifications. A title can begin with the first words of a message. The sign-in service receives a device identifier when the app starts. Messages, photos and files go to the user's own computers, which pass them to the AI tools the user set up; our relay does not store them. Speech recognition is Apple's, on the device when the language allows. Voice audio goes through the user's computer to an outside voice service only when the user has set one up with their own key; a recorded memo goes to one through the user's Mac only after the user agrees. No ads, no tracking.
 
-VPN: the app has no VPN functionality. It does not use the NetworkExtension framework, has no VPN entitlement, and never creates, configures or routes traffic through a VPN. It opens standard HTTP, HTTPS and WebSocket connections. Some users reach their computers over a private network they already run with a separate app, such as Tailscale; Persi then connects to that address, as a browser would.
+VPN: the app has no VPN functionality. It does not use the NetworkExtension framework and has no VPN entitlement. It opens standard HTTP, HTTPS and WebSocket connections. Some users reach their computers over a private network they already run with a separate app, such as Tailscale; Persi then connects to that address, as a browser would.
 
-LIVE ACTIVITY: the iPhone app has no Home Screen or Lock Screen widgets, only a Live Activity while a voice turn runs. Use the demo account. Open the menu, tap the microphone beside Persi, allow access, then go Home or lock the phone while it listens. "Hey Siri, talk to Persi" starts the same turn. It ends with the turn.
+LIVE ACTIVITY: the iPhone app has no Home Screen or Lock Screen widgets, only a Live Activity while a voice turn runs. In sample data, open the menu and tap the microphone beside Persi. A scripted turn of about 10 seconds starts, with no sound and no microphone. Go Home or lock the phone to see it. With the phone unlocked, "Hey Siri, talk to Persi" starts the same turn.
 
-APPLE WATCH: install Persi from the Watch app on an iPhone signed in to the demo account and keep the phone near. The watch lists threads that need you, takes a spoken message and answers approvals. It has one complication, "Talk": edit a watch face, tap a slot and choose Persi.
+APPLE WATCH: install Persi from the Watch app on the iPhone. With sample data open on the iPhone, the watch shows it too, marked "Sample data from your iPhone": threads that need the user, a spoken message, an approval. It has one complication, "Talk": edit a watch face, tap a slot and choose Persi.
 ```
 
-Check on a device before submitting. These steps are read from source, not proven on a device:
+Check on a device before submitting. These steps are read from source and run on a simulator, not proven on a device:
 
-- The demo Google account signs in on a phone it has never used, without a code or a "verify it's you" page. The app has no email and password form, so an account with only a password at our sign-in service cannot be used. If Google asks for a second step, App Review is locked out.
-- The demo Mac appears by itself, with no approval code to type. Persi, the assistant, is set up on it, since the microphone shows only then. It has a project with a thread and a waiting approval.
-- The Live Activity stays visible while Persi listens, on the Lock Screen and in the Dynamic Island. In sample data the same microphone button runs a scripted turn that is over in a few seconds, too short to show it. The sample data does not reach Siri.
-- "Hey Siri, talk to Persi" works on the demo account. From a locked phone it also needs Settings > Voice > Talk while locked.
-- The Apple Watch app shows the demo account's threads, answers an approval, and offers the "Talk" complication. It never shows the phone's sample data.
+- The reviewer cannot reach a computer. A phone that signs in shows a 6-character code that must be typed on the account's computer (`apps/server/src/fleet/ConnectDeviceTrust.ts`), and the computer's list of waiting devices does not show the code. So the notes lead with sample data, and the recording shows the real flow.
+- The demo Google account signs in on a phone it has never used, without a code or a "verify it's you" page. The app has no email and password form. After sign-in the setup screen offers "Continue without waiting"; Settings > Account then has Delete account.
+- In sample data opened from the welcome screen, the voice turn listens for 4 seconds, thinks, then stays in its speaking phase for 5 to 12 seconds, silently. Its Live Activity stays on the Lock Screen and in the Dynamic Island for that time and ends with the turn. The app asks iOS for background time for it; if iOS suspends the app anyway, the Live Activity is marked out of date after 45 seconds.
+- "Hey Siri, talk to Persi" runs that same sample turn while sample data is open, with the phone unlocked. From a locked phone the sample turn runs silently for a few seconds and ends, because sample data plays no sound: unlock the phone first.
+- With sample data open on the iPhone, a paired Apple Watch lists the sample threads under the line "Sample data from your iPhone", sends a spoken message and answers the sample approval. After Exit it shows the real data again, leaves an open sample conversation (also when it was out of reach at Exit, once it gets the real lists), and the lists kept for a sleeping watch are replaced too. The "Talk" complication is offered.
 - The microphone text in `project.yml` names the voice services that receive audio, as it must (see Rules for every listing). Read it on the device and check that every service the build can send audio to is in it, "Transcribe with" in Settings > Voice included. On December 29, 2026 the text leaves out the service behind that switch: add it before the next store build. If App Review asks, answer that it is a disclosure: audio goes there only with the user's own key or permission.
 - The same text names CarPlay. The store build is signed without the CarPlay entitlement, so be ready to answer that question, or remove the word.
 
 ## What to Test (TestFlight)
 
-Limit 4000. Count: 1438.
+Limit 4000. Count: 1421.
 
 ```text
 This is a TestFlight build of Persi for iPhone, iPad and Apple Watch.
@@ -253,7 +252,7 @@ Please try:
 - A project: open it from the drawer, send its coordinator a message, then open Threads.
 - A thread: send a message while it runs (it queues), attach a photo, stop a run, answer an approval, then pin, resolve and reopen it.
 - Notifications: allow them after sign-in, lock the phone and wait for a thread to need you.
-- Settings: change a project's goal or instructions, pause and resume its coordinator, and change the default machine, approval mode and appearance.
+- Settings: change a project's goal or instructions, pause and resume its coordinator, and change the approval mode and appearance.
 - iPad: rotate it and resize the window. The project list should stay beside the chat when there is room.
 - Apple Watch: ask Persi something and answer an approval.
 - Leave the app for a minute and come back: it should reconnect without showing your machines offline.
@@ -271,7 +270,7 @@ No third-party name or logo in any picture. The lint cannot see a picture, so op
 
 Settings > Voice and the Apple Watch voice screens name voice services. They never appear in a screenshot or a preview video.
 
-> **Replace in the next version.** The live `02-drawer-projects`, `03-thread-approval` and `04-threads-overview` show third-party product and model names, and logos. `03` also shows a command of a third-party tool. Screenshots are locked on a live version, and a new version starts with the old ones, so replace them on the staged version.
+> **Replace all six in the next version.** The live `02-drawer-projects`, `03-thread-approval` and `04-threads-overview` show third-party product and model names, and logos. `01-persi-chat`, `03` and `05-project-settings` show the name or a command of a third-party tool. Upload PNG files without an alpha channel. Screenshots are locked on a live version, and a new version starts with the old ones, so replace them on the staged version.
 
 iPhone, 6.9-inch display (1320 x 2868), six pictures from sample data on an iPhone 17 Pro Max simulator with a 9:41 status bar. Upload one appearance; light is the default.
 
@@ -304,7 +303,7 @@ A store version cannot drop a device family the live version supports, so the fi
 
 1. The listing lint passes on the staged version, not only on this file.
 2. The review notes on the staged version equal the block above, and someone re-read them against the build.
-3. The demo account signs in on a clean phone, and its Mac is online with Persi running. It stays online until the review ends. Its credentials are only in the App Review sign-in fields, never in the notes or this repository.
+3. The demo account signs in on a clean phone. A reviewer's phone cannot reach that account's computer, because of the device code, so the attached recording shows the real flow and the notes lead with sample data. Its credentials are only in the App Review sign-in fields, never in the notes or this repository.
 4. A short screen recording of the real flow is attached as a review attachment, and its upload is `COMPLETE`: first run, sample data, sign-in, connecting a computer, a thread, an approval, voice and Apple Watch. The rules above apply to it as well.
 5. Every screenshot was opened and shows no third-party name or logo.
 6. The Support, Marketing and Privacy policy URLs return 200.

@@ -54,6 +54,27 @@ public final class VoiceTalk {
   /// Scripted words for sample data, so the flow runs on a simulator without a microphone.
   static let fixtureWords = "What needs me?"
 
+  /// How long sample data's scripted turn takes. Tests and captures keep it
+  /// quick; sample data a person opened from the welcome screen runs at a pace
+  /// they can watch, so its Live Activity is still there after they lock the phone.
+  public enum SamplePace: Sendable {
+    case quick, watchable
+
+    var listening: Duration { self == .quick ? .milliseconds(300) : .seconds(4) }
+
+    /// The silent reply lasts as long as reading it aloud would, within bounds.
+    func speaking(_ text: String) -> Duration {
+      guard self == .watchable else { return .milliseconds(800) }
+      return .milliseconds(min(12_000, max(5_000, text.count * 60)))
+    }
+  }
+
+  @ObservationIgnored public var samplePace: SamplePace = .quick
+
+  /// The running turn is scripted, on sample data: it reaches no computer and
+  /// plays no sound, so nothing but the app's own timers keeps it going.
+  public var isSampleTurn: Bool { listener == nil && model?.engine is FixtureEngine }
+
   public init() {}
 
   /// One voice turn with Persi. Returns the words heard.
@@ -696,7 +717,8 @@ public final class VoiceTalk {
     if let listener {
       voice = PercyVoiceController(link: link, listener: listener(), speaker: QuietSpeaker(), audio: { _ in }, hints: hints)
     } else if model.engine is FixtureEngine {
-      voice = PercyVoiceController(link: link, listener: ScriptedListener(words: Self.fixtureWords), speaker: QuietSpeaker(), audio: { _ in }, hints: hints)
+      let pace = samplePace
+      voice = PercyVoiceController(link: link, listener: ScriptedListener(words: Self.fixtureWords, wait: pace.listening), speaker: QuietSpeaker(pace: pace), audio: { _ in }, hints: hints)
     } else {
       #if os(iOS)
       let speaker: any VoiceSpeaking
@@ -785,24 +807,42 @@ public final class VoiceTalk {
 @MainActor
 final class ScriptedListener: VoiceListening {
   let words: String
-  init(words: String) { self.words = words }
-  func listen(locale: Locale, hints: [String]) async throws -> String {
-    try? await Task.sleep(for: .milliseconds(300))
-    return words
+  let wait: Duration
+  init(words: String, wait: Duration = .milliseconds(300)) {
+    self.words = words
+    self.wait = wait
   }
-  func cancel() {}
+  private var waiting: Task<Bool, Never>?
+  /// Returns nothing when stopped first, as a closed microphone does.
+  func listen(locale: Locale, hints: [String]) async throws -> String {
+    waiting?.cancel()
+    let wait = wait
+    let task = Task { (try? await Task.sleep(for: wait)) != nil }
+    waiting = task
+    let heard = await task.value
+    if waiting == task { waiting = nil }
+    return heard ? words : ""
+  }
+  func cancel() {
+    waiting?.cancel()
+    waiting = nil
+  }
 }
 
-/// Sample data's voice: says nothing and finishes after a moment.
+/// Sample data's voice: says nothing and finishes after a moment, or after
+/// the time reading the reply aloud would take.
 @MainActor
 final class QuietSpeaker: VoiceSpeaking {
   var onFinish: (() -> Void)?
   var onStop: (() -> Void)?
+  private let pace: VoiceTalk.SamplePace
   private var pending: Task<Void, Never>?
+  init(pace: VoiceTalk.SamplePace = .quick) { self.pace = pace }
   func speak(_ text: String) {
     pending?.cancel()
+    let wait = pace.speaking(text)
     pending = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(800))
+      try? await Task.sleep(for: wait)
       guard !Task.isCancelled else { return }
       self?.onFinish?()
     }

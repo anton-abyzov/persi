@@ -43,7 +43,8 @@ public enum WatchContextPace {
     guard let elapsed, elapsed < window,
           old.needsYou.map(\.target) == new.needsYou.map(\.target),
           old.machinesOnline == new.machinesOnline, old.machinesTotal == new.machinesTotal,
-          old.signedOut == new.signedOut, old.isLoading == new.isLoading
+          old.signedOut == new.signedOut, old.isLoading == new.isLoading,
+          old.sample == new.sample
     else { return .zero }
     return window - elapsed
   }
