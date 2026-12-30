@@ -43,6 +43,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../ui/select";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 export {
   workGrantAccountsSummary,
@@ -105,14 +106,17 @@ function CheckList<Id extends string>({
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       {items.length >= FILTER_FROM ? (
-        <input
-          type="search"
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          placeholder={tx("Filter")}
-          aria-label={tx("Filter: {label}", { label })}
-          className="w-40 max-w-full rounded-md border border-input bg-background px-2 py-1 text-xs"
-        />
+        <span className="relative flex w-40 max-w-full">
+          <input
+            type="search"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            placeholder={tx("Filter")}
+            aria-label={tx("Filter: {label}", { label })}
+            className="w-full rounded-md border border-input bg-background py-1 ps-2 pe-8 text-xs"
+          />
+          <SearchClearButton overlay value={filter} />
+        </span>
       ) : null}
       <fieldset className="flex min-w-0 flex-wrap gap-1.5" aria-label={label}>
         {shown.map((item) => {

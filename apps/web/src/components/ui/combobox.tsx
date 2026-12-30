@@ -9,6 +9,7 @@ import { usePageDropdown } from "./pagePopups";
 import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 const ComboboxContext = React.createContext<{
   chipsRef: React.RefObject<Element | null> | null;
@@ -110,11 +111,15 @@ function ComboboxInput({
 
 function ComboboxSearchInput({
   accessory,
+  onClear,
   ...props
 }: React.ComponentProps<typeof ComboboxInput> & {
   /** A control at the end of the field, such as a microphone button. */
   accessory?: React.ReactNode;
+  /** Extra work when the X empties the field, such as turning its microphone off. */
+  onClear?: () => void;
 }) {
+  const clearable = typeof props.value === "string" && !props.disabled;
   return (
     <div className="min-w-0 shrink-0 px-3 pt-2.5">
       <div className="relative -translate-y-px border-b border-border/70 pb-1.5 transition-colors focus-within:border-ring">
@@ -125,15 +130,27 @@ function ComboboxSearchInput({
         <ComboboxInput
           {...props}
           className={cn(
-            "[&_input]:h-6.5 [&_input]:ps-5 [&_input]:font-sans [&_input]:leading-6.5",
-            accessory ? "[&_input]:pe-6" : undefined,
+            "w-full [&_input]:h-6.5 [&_input]:ps-5 [&_input]:font-sans [&_input]:leading-6.5",
+            accessory && clearable
+              ? "[&_input]:pe-12"
+              : accessory || clearable
+                ? "[&_input]:pe-6"
+                : undefined,
           )}
           showTrigger={false}
           size="sm"
           unstyled
         />
-        {accessory ? (
-          <div className="absolute top-1 right-0 flex items-center">{accessory}</div>
+        {accessory || clearable ? (
+          <div
+            className="absolute top-1 right-0 flex items-center gap-0.5"
+            data-slot="combobox-search-end"
+          >
+            {accessory}
+            {clearable ? (
+              <SearchClearButton value={props.value as string} onClear={onClear} />
+            ) : null}
+          </div>
         ) : null}
       </div>
     </div>

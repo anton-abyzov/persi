@@ -749,6 +749,13 @@ code {
 
 /* Native checkboxes, radios and sliders follow the theme accent instead of
    the platform's (GTK and Windows draw them in their own blue). */
+/* Search fields draw SearchClearButton, which a keyboard can reach. */
+@layer base {
+  input[type="search"]::-webkit-search-cancel-button {
+    display: none;
+  }
+}
+
 @layer base {
   input[type="checkbox"],
   input[type="radio"],

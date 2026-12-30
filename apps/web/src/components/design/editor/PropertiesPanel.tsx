@@ -482,6 +482,7 @@ function TokenList({
   return (
     <div className="flex flex-col gap-1">
       <Input
+        clearable
         size="compact"
         placeholder="Search tokens"
         aria-label="Search tokens"

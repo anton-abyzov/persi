@@ -209,6 +209,7 @@ export function SkillSearch({
         <Input
           type="search"
           nativeInput
+          className={searching ? "[&_input]:pe-14" : undefined}
           value={text}
           maxLength={200}
           aria-label={tx("Search skills and notes")}
@@ -216,7 +217,7 @@ export function SkillSearch({
           onChange={(event) => change(event.target.value)}
         />
         {searching ? (
-          <Spinner className="absolute end-2.5 top-1/2 size-3.5 -translate-y-1/2" />
+          <Spinner className="absolute end-8.5 top-1/2 size-3.5 -translate-y-1/2" />
         ) : null}
       </div>
       {error ? (

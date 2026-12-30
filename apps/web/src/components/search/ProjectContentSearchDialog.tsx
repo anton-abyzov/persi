@@ -16,6 +16,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { HighlightedSearchLine } from "./HighlightedSearchLine";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 interface ProjectContentSearchDialogProps {
   readonly onOpenChange: (open: boolean) => void;
@@ -176,35 +177,38 @@ function OpenContentSearchDialog(props: {
       escapeLabel="Back"
       footerActionLabel="Open file"
       inputAccessory={
-        <div className="absolute inset-e-2.5 top-1/2 flex shrink-0 -translate-y-1/2 items-center gap-0.5 rounded-md border bg-muted/30 p-0.5">
-          <SearchOptionButton
-            active={caseSensitive}
-            disabled={!search.canReadFiles}
-            label="Match case"
-            onClick={() => setCaseSensitive((current) => !current)}
-          >
-            Aa
-          </SearchOptionButton>
-          <SearchOptionButton
-            active={wholeWord}
-            disabled={!search.canReadFiles}
-            label="Match whole word"
-            onClick={() => setWholeWord((current) => !current)}
-          >
-            <span className="underline decoration-2 underline-offset-2">ab</span>
-          </SearchOptionButton>
-          <SearchOptionButton
-            active={useRegex}
-            disabled={!search.canReadFiles}
-            label="Use regular expression"
-            onClick={() => setUseRegex((current) => !current)}
-          >
-            .*
-          </SearchOptionButton>
+        <div className="absolute inset-e-2.5 top-1/2 flex shrink-0 -translate-y-1/2 items-center gap-1.5">
+          <SearchClearButton value={search.canReadFiles ? query : ""} />
+          <div className="flex items-center gap-0.5 rounded-md border bg-muted/30 p-0.5">
+            <SearchOptionButton
+              active={caseSensitive}
+              disabled={!search.canReadFiles}
+              label="Match case"
+              onClick={() => setCaseSensitive((current) => !current)}
+            >
+              Aa
+            </SearchOptionButton>
+            <SearchOptionButton
+              active={wholeWord}
+              disabled={!search.canReadFiles}
+              label="Match whole word"
+              onClick={() => setWholeWord((current) => !current)}
+            >
+              <span className="underline decoration-2 underline-offset-2">ab</span>
+            </SearchOptionButton>
+            <SearchOptionButton
+              active={useRegex}
+              disabled={!search.canReadFiles}
+              label="Use regular expression"
+              onClick={() => setUseRegex((current) => !current)}
+            >
+              .*
+            </SearchOptionButton>
+          </div>
         </div>
       }
       inputProps={{
-        className: "pe-30",
+        className: "pe-37",
         disabled: !search.canReadFiles,
         placeholder: `Search in ${target.projectName}`,
         onKeyDown: (event) => {

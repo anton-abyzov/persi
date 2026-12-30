@@ -62,6 +62,7 @@ import {
 } from "./sharePreviewModel";
 import { LinkActions } from "./LinkGrantDialog";
 import { type DrawingCache, whiteboardExports } from "./whiteboardExports";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 type Target = { environmentId: EnvironmentId; projectId: ProjectId; workspaceRoot: string };
 type Request = Target & {
@@ -251,17 +252,20 @@ function ListWindow<T>({
   return (
     <>
       {rows.length > limit && (
-        <input
-          type="search"
-          className="my-2 w-full rounded-md border px-2 py-1"
-          aria-label={tx("Filter paths")}
-          placeholder={tx("Filter paths")}
-          value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value);
-            setOffset(0);
-          }}
-        />
+        <span className="relative my-2 flex">
+          <input
+            type="search"
+            className="w-full rounded-md border py-1 ps-2 pe-8"
+            aria-label={tx("Filter paths")}
+            placeholder={tx("Filter paths")}
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              setOffset(0);
+            }}
+          />
+          <SearchClearButton overlay value={filter} />
+        </span>
       )}
       {matches.slice(start, start + limit).map(render)}
       {start > 0 && (

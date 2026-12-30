@@ -23,6 +23,7 @@ import { filterByFinderQuery } from "~/components/finderSearch";
 import { useThreadShells } from "~/state/entities";
 import type { DesignCodingThread } from "./backend";
 import type { ImplementTarget as Target } from "./handoff";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 const sameBinding = (a: DesignThreadBinding, b: DesignThreadBinding) =>
   a.environmentId === b.environmentId && a.threadId === b.threadId;
@@ -134,9 +135,10 @@ export function ImplementFrameDialog({
                     value={query}
                     onChange={(event) => setQuery(event.currentTarget.value)}
                   />
-                  {dictation.available ? (
+                  {dictation.available || query !== "" ? (
                     <InputGroupAddon align="inline-end">
                       <FinderDictationButton dictation={dictation} label="threads" />
+                      <SearchClearButton value={query} onClear={dictation.cancel} />
                     </InputGroupAddon>
                   ) : null}
                 </InputGroup>

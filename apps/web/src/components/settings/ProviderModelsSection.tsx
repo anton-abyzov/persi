@@ -512,6 +512,7 @@ export function ProviderModelsSection({
       <div className="flex flex-wrap items-center justify-between gap-2">
         {showFilter ? (
           <Input
+            clearable
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
             placeholder={tx("Filter models")}

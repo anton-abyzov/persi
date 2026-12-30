@@ -25,6 +25,7 @@ import {
   type ServerRowGroup,
   type ServerStateFilter,
 } from "./serverRows";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 const KIND_LABEL: Record<ServerKind, string> = {
   http: "Web address",
@@ -298,6 +299,7 @@ export function ServerList({
               aria-label={tx("Search servers")}
               onChange={(event) => setQuery(event.target.value)}
             />
+            <SearchClearButton value={query} />
           </label>
           {offCount > 0 || state !== "all" ? (
             <div

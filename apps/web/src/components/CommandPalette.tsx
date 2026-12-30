@@ -390,6 +390,7 @@ import {
 import type { Project } from "../types";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 /** Why a folder was not added as a project. */
 interface AddProjectFailure {
@@ -1591,12 +1592,12 @@ function OpenCommandPaletteDialog(props: {
     !isRemoteProjectCloneFlow &&
     (isBrowsing || currentView?.addFolder === true);
   // Voice search lives on the palette's own search: not in submenus, forms or folder paths.
+  // Otherwise the field holds a name, a path or a repository, not a search.
+  const paletteSearches = newProjectFlow === null && addProjectCloneFlow === null && !isAddFolder;
   const paletteSearchesByVoice =
+    paletteSearches &&
     (currentView === null ||
       (currentView.groups.length === 1 && currentView.groups[0]?.value === "projects")) &&
-    newProjectFlow === null &&
-    addProjectCloneFlow === null &&
-    !isAddFolder &&
     !isActionsOnly;
   const paletteInputRef = useRef<HTMLInputElement | null>(null);
   const paletteDictation = useFinderDictation({
@@ -4795,12 +4796,16 @@ function OpenCommandPaletteDialog(props: {
   });
 
   const inputAccessory =
-    newProjectFlow !== null ? null : paletteSearchesByVoice ? (
-      <FinderDictationButton
-        dictation={paletteDictation}
-        label="threads, projects and commands"
-        className="absolute inset-e-2.5 top-1/2 -translate-y-1/2"
-      />
+    newProjectFlow !== null ? null : paletteSearches ? (
+      <div className="absolute inset-e-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
+        {paletteSearchesByVoice ? (
+          <FinderDictationButton
+            dictation={paletteDictation}
+            label="threads, projects and commands"
+          />
+        ) : null}
+        <SearchClearButton value={query} onClear={paletteDictation.cancel} />
+      </div>
     ) : addProjectCloneFlow?.step === "repository" ? (
       <Tooltip>
         <TooltipTrigger
@@ -4887,14 +4892,13 @@ function OpenCommandPaletteDialog(props: {
       inputProps={{
         // The submit button is absolutely positioned over the field, so the
         // inner input must reserve enough room for the full action label.
-        className:
-          paletteSearchesByVoice && paletteDictation.available
-            ? "*:data-[slot=autocomplete-input]:pe-10!"
-            : addProjectCloneFlow?.step === "repository"
-              ? "*:data-[slot=autocomplete-input]:pe-32!"
-              : isAddFolder && inDesktopApp
-                ? "*:data-[slot=autocomplete-input]:pe-28!"
-                : undefined,
+        className: paletteSearches
+          ? "*:data-[slot=autocomplete-input]:pe-16!"
+          : addProjectCloneFlow?.step === "repository"
+            ? "*:data-[slot=autocomplete-input]:pe-32!"
+            : isAddFolder && inDesktopApp
+              ? "*:data-[slot=autocomplete-input]:pe-28!"
+              : undefined,
         placeholder: inputPlaceholder,
         ...(newProjectFlow !== null
           ? {

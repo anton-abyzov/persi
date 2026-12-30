@@ -83,6 +83,7 @@ import { Tip } from "./Tip";
 import { designFile, useProjectDesignActions } from "./useProjectDesignActions";
 import { Button } from "../../ui/button";
 import { CharacterCount } from "../../ui/character-count";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 const VIEW_STORAGE_KEY = "studio:project-library-view:v1";
 const ViewSchema = Schema.Literals(["list", "grid"]);
@@ -481,7 +482,11 @@ export function LibraryPane({
           aria-label="Find in the Library"
           placeholder="Find by name"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            // Text alone can hold the field open; emptying it must not take the field away.
+            setFindOpen(true);
+            setQuery(event.target.value);
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;
             event.stopPropagation();
@@ -489,6 +494,7 @@ export function LibraryPane({
             setFindOpen(false);
           }}
         />
+        <SearchClearButton value={query} />
       </label>
     ) : null;
 

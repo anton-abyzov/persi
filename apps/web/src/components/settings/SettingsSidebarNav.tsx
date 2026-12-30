@@ -359,6 +359,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                 ref={searchInputRef}
                 nativeInput
                 type="search"
+                clearable={false}
                 value={query}
                 onChange={(event) => {
                   setQuery(event.currentTarget.value);

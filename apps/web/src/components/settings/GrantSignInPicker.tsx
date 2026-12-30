@@ -11,6 +11,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SelectButton } from "../ui/select";
 import { signInChoices } from "./machineWorkGrants.logic";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 type Account = StudioWorkGrantsSnapshot["accounts"][number];
 
@@ -214,6 +215,7 @@ export function GrantSignInChoices({
                   aria-label={tx("Search sign-ins")}
                   className="min-w-0 flex-1 bg-transparent outline-none"
                 />
+                <SearchClearButton value={query} />
               </label>
             ) : null}
             <ul className="flex max-h-60 flex-col overflow-y-auto" aria-label={label}>

@@ -421,6 +421,7 @@ export const ru: PhraseCatalog = {
   Worktrees: "Worktree",
   "Your data": "Ваши данные",
   "specweave-studio.json is invalid": "Файл specweave-studio.json некорректен",
+  "Clear search": "Очистить поиск",
   "Clear settings search": "Очистить поиск по настройкам",
   "No settings found": "Ничего не найдено",
   "Settings search results": "Результаты поиска по настройкам",

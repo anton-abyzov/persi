@@ -31,6 +31,7 @@ import { useMachineNickname } from "../../studio/machineNickname";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScopeAccess } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 type MemorySummary = ProjectWorkspaceReadResult["memory"];
 
@@ -251,14 +252,17 @@ export function ProjectKnowledge({
               void find(text);
             }}
           >
-            <input
-              type="search"
-              aria-label="Search project knowledge"
-              placeholder="Search as a thread would, for example: storage decision"
-              value={text}
-              maxLength={1_000}
-              onChange={(event) => setText(event.target.value)}
-            />
+            <span className="project-search-box">
+              <input
+                type="search"
+                aria-label="Search project knowledge"
+                placeholder="Search as a thread would, for example: storage decision"
+                value={text}
+                maxLength={1_000}
+                onChange={(event) => setText(event.target.value)}
+              />
+              <SearchClearButton overlay value={text} />
+            </span>
             <button className="project-control" disabled={searching || text.trim().length === 0}>
               {searching ? "Searching…" : "Search"}
             </button>

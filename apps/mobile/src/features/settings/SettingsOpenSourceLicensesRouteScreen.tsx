@@ -8,12 +8,13 @@ import {
   thirdPartyLicenseEntryKey,
   type ThirdPartyLicenseEntry,
 } from "@specweave-studio/shared/thirdPartyLicenses";
-import { useCallback, useMemo, useState } from "react";
-import { Linking, Platform, Pressable, View } from "react-native";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { Linking, Platform, Pressable, type TextInputInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/AppSymbol";
-import { AppText as Text, AppTextInput as TextInput } from "../../components/AppText";
+import { AppText as Text } from "../../components/AppText";
+import { MaterialSearchField } from "../../components/MaterialSearchField";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { NativeHeaderToolbar, NativeStackScreenOptions } from "../../native/StackHeader";
 import {
@@ -72,6 +73,7 @@ export function SettingsOpenSourceLicensesRouteScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState("");
+  const searchInputRef = useRef<TextInputInstance | null>(null);
   const usesNativeMailSearchToolbar = Platform.OS === "ios" && NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED;
   const manifest = useMobileThirdPartyLicenses();
   const entries = manifest?.entries ?? [];
@@ -169,15 +171,14 @@ export function SettingsOpenSourceLicensesRouteScreen() {
         }
         ListHeaderComponent={
           Platform.OS !== "ios" ? (
-            <View className="px-5 pt-4 pb-5">
-              <TextInput
+            <View className="flex-row px-5 pt-4 pb-5">
+              <MaterialSearchField
+                inputRef={searchInputRef}
                 accessibilityLabel="Search open-source licenses"
-                autoCapitalize="none"
-                autoCorrect={false}
-                clearButtonMode="while-editing"
+                clearAccessibilityLabel="Clear search"
+                autoFocus={false}
                 onChangeText={setQuery}
                 placeholder="Search packages"
-                returnKeyType="search"
                 value={query}
               />
             </View>

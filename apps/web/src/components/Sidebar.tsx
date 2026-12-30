@@ -5391,6 +5391,7 @@ export default function Sidebar() {
                       accessory={
                         <FinderDictationButton dictation={projectScopeDictation} label="projects" />
                       }
+                      onClear={projectScopeDictation.cancel}
                       aria-label="Search projects"
                       placeholder="Search projects..."
                       value={projectScopeMenuState.query}

@@ -73,6 +73,7 @@ export function ComponentList({
   return (
     <div className="flex flex-col gap-2" data-testid="component-picker">
       <Input
+        clearable
         size="sm"
         aria-label="Search components"
         placeholder="Search components"

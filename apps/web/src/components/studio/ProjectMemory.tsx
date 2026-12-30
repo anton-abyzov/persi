@@ -11,6 +11,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { squashAtomCommandFailure } from "@specweave-studio/client-runtime/state/runtime";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 type MemorySummary = ProjectWorkspaceReadResult["memory"];
 /** Rows drawn at once; an imported memory can hold thousands of files. */
@@ -395,16 +396,19 @@ export function ProjectMemory({
         <>
           <label className="project-memory-find">
             <span className="sr-only">Find a memory file</span>
-            <input
-              type="search"
-              aria-label="Find a memory file"
-              placeholder={`Find in ${memory.files.length.toLocaleString()} files`}
-              value={filter}
-              onChange={(e) => {
-                setFilter(e.target.value);
-                setShown(MEMORY_LIST_PAGE);
-              }}
-            />
+            <span className="project-search-box">
+              <input
+                type="search"
+                aria-label="Find a memory file"
+                placeholder={`Find in ${memory.files.length.toLocaleString()} files`}
+                value={filter}
+                onChange={(e) => {
+                  setFilter(e.target.value);
+                  setShown(MEMORY_LIST_PAGE);
+                }}
+              />
+              <SearchClearButton overlay value={filter} />
+            </span>
           </label>
           <div className="project-memory-groups" role="group" aria-label="Memory groups">
             <button
