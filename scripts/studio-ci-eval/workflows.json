@@ -3,7 +3,7 @@
     "purpose": "Android tests, lint, build and emulator smoke; signed bundle on a dispatch from main",
     "runs": "pull request and push to main on apps/android, manual",
     "verdict": "keep",
-    "reason": "Path-filtered; one transient Gradle plugin failure in two weeks."
+    "reason": "Path-filtered; one transient Gradle plugin failure in two weeks. 1662 runs the emulator tests in two parts for each Android version."
   },
   "attest-macos.yml": {
     "purpose": "Build provenance attestations for the published macOS files",
@@ -69,7 +69,7 @@
     "purpose": "iPhone width layout tests on the simulator",
     "runs": "pull request on apps/ios, manual",
     "verdict": "optimize",
-    "reason": "Screenshots moved off the pull request path in 1902 (they hit their 15-minute limit every run). The simulator build and layout tests remain at about 25 minutes."
+    "reason": "Screenshots moved off the pull request path in 1902 (they hit their 15-minute limit every run). 1662 builds once and runs the package tests and three groups of layout tests on their own runners; the median was 43 minutes before that."
   },
   "jarvis-windows.yml": {
     "purpose": "Builds and tests the Windows Persi Jarvis Rust helper (x64 desktop E2E + pipe, arm64 fixtures + build)",
