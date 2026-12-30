@@ -1053,7 +1053,10 @@ describe("captures recovered from a closed window", () => {
         await app.run(() => void store().addImage(worker, image()));
         await pass(app, 6);
         await app.run(() => store().clearComposerContent(worker));
-        await pass(app, 8);
+        await pass(app, 7);
+        // Its file cannot be read for a moment.
+        vi.spyOn(app.bridge, "listPendingSnapShots").mockResolvedValueOnce([]);
+        await pass(app, 2);
         // The computer sleeps for an hour. That counts as one minute.
         vi.setSystemTime(Date.now() + 60 * 60_000);
         await app.run(focus);
@@ -1100,6 +1103,30 @@ describe("captures recovered from a closed window", () => {
         await reloaded.unmount();
       }
     });
+
+    it.each(["comes back", "is attached again but not saved"])(
+      "corrects the offer after a reload when the image %s",
+      async (event) => {
+        storage.setItem("studio:kept-snap-shots", JSON.stringify([[routedCapture.id, null]]));
+        const app = await mountCoordinator([routedCapture]);
+        try {
+          const offer = app.offers()[0];
+          if (event === "comes back") {
+            await app.run(() => void store().addImage(openThread, image()));
+            expect(app.closeToast).toHaveBeenCalledWith(offer?.id);
+            expect(app.offers()).toHaveLength(1);
+          } else {
+            routing.journalDropsSource = true;
+            await app.run(() => press(offer?.actionProps));
+            expect(app.errors()).toHaveLength(1);
+            expect(app.offers()).toHaveLength(2);
+          }
+          expect(attached()).toEqual([routedCapture.id]);
+        } finally {
+          await app.unmount();
+        }
+      },
+    );
 
     it("offers a capture that was sent and lost to a reload while it was being saved", async () => {
       let finishWrites = () => {};
