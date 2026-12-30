@@ -2726,7 +2726,7 @@ describe("DesktopWindow", () => {
       const stateDir = yield* real.makeTempDirectoryScoped();
       const main = makeAppWindow(1);
       const project = makeAppWindow(2);
-      let checked = 0;
+      let checked = false;
       let afterLastCheck: Effect.Effect<unknown> = Effect.void;
       const layer = yield* snapShotSession(
         stateDir,
@@ -2736,7 +2736,7 @@ describe("DesktopWindow", () => {
           stat: (path) =>
             real
               .stat(path)
-              .pipe(Effect.tap(() => (++checked === 3 ? afterLastCheck : Effect.void))),
+              .pipe(Effect.tap(() => (path.endsWith(".png") ? afterLastCheck : Effect.void))),
         }),
       );
       yield* TestClock.setTime(expiryNow);
@@ -2744,9 +2744,12 @@ describe("DesktopWindow", () => {
         const service = yield* DesktopWindow.DesktopWindow;
         const { capture, files } = yield* writeWaitingCapture(stateDir, captureOne, true);
         yield* setCaptureAge(stateDir, captureOne, expiryLimitMs + 1_000);
-        afterLastCheck = service.claimSnapShot(captureOne, main.window, { recover: true });
+        afterLastCheck = Effect.suspend(() => {
+          checked = true;
+          return service.claimSnapShot(captureOne, main.window, { recover: true });
+        });
         assert.deepEqual(yield* listPendingSnapShots.handler(undefined, project.event), []);
-        assert.isAtLeast(checked, 3);
+        assert.isTrue(checked);
         assert.deepEqual(yield* files, offeredFiles);
         assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), [
           { ...capture, recovered: true },
@@ -2985,12 +2988,22 @@ describe("DesktopWindow", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  // Runs `during` while another file operation waits, long enough for it to finish if it can.
-  const interleave = (during: () => Promise<unknown>) =>
-    Effect.promise(async () => {
-      void during().catch(() => undefined);
-      await new Promise((resolve) => setTimeout(resolve, 60));
-    });
+  // `start` runs the effect while another file operation waits, long enough for it to finish if
+  // it can. `result` waits for its end.
+  const interleaved = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
+    const context = yield* Effect.context<R>();
+    const scope = yield* Effect.scope;
+    const result = yield* Deferred.make<A, E>();
+    return {
+      start: effect.pipe(
+        Effect.provideContext(context),
+        Deferred.into(result),
+        Effect.forkIn(scope),
+        Effect.andThen(TestClock.withLive(Effect.sleep("60 millis"))),
+      ),
+      result: Deferred.await(result),
+    };
+  });
 
   it.effect.each(["Attach begins while the mark is written", "the mark comes after Attach"])(
     "leaves no mark on an accepted capture when %s",
@@ -3015,21 +3028,14 @@ describe("DesktopWindow", () => {
           }),
         );
         yield* Effect.gen(function* () {
-          const context = yield* Effect.context<
-            | DesktopWindow.DesktopWindow
-            | DesktopSnapShot.DesktopSnapShot
-            | ElectronWindow.ElectronWindow
-          >();
           assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
-          let attaching: Promise<unknown> = Promise.resolve();
-          const attach = () =>
-            (attaching = Effect.runPromiseWith(context)(
-              readSnapShot.handler(captureOne, main.event),
-            ));
-          if (order === "the mark comes after Attach") yield* Effect.promise(attach);
-          else betweenCheckAndMark = interleave(attach);
+          const attach = yield* interleaved(readSnapShot.handler(captureOne, main.event));
+          if (order === "the mark comes after Attach") {
+            yield* attach.start;
+            yield* attach.result;
+          } else betweenCheckAndMark = attach.start;
           yield* Effect.exit(markSnapShotOffered.handler(captureOne, main.event));
-          yield* Effect.promise(() => attaching);
+          yield* attach.result;
           assert.deepEqual(yield* files, [`${captureOne}.json`, `${captureOne}.png`]);
         }).pipe(Effect.provide(layer));
 
@@ -3061,21 +3067,11 @@ describe("DesktopWindow", () => {
         }),
       );
       yield* Effect.gen(function* () {
-        const context = yield* Effect.context<
-          | DesktopWindow.DesktopWindow
-          | DesktopSnapShot.DesktopSnapShot
-          | ElectronWindow.ElectronWindow
-        >();
         yield* listPendingSnapShots.handler(undefined, main.event);
-        let deleting: Promise<unknown> = Promise.resolve();
-        betweenCheckAndMark = interleave(
-          () =>
-            (deleting = Effect.runPromiseWith(context)(
-              acknowledgeSnapShot.handler(captureOne, main.event),
-            )),
-        );
+        const deletion = yield* interleaved(acknowledgeSnapShot.handler(captureOne, main.event));
+        betweenCheckAndMark = deletion.start;
         yield* Effect.exit(markSnapShotOffered.handler(captureOne, main.event));
-        yield* Effect.promise(() => deleting);
+        yield* deletion.result;
         assert.deepEqual(yield* files, []);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -3133,26 +3129,16 @@ describe("DesktopWindow", () => {
         }),
       );
       yield* Effect.gen(function* () {
-        const context = yield* Effect.context<
-          | DesktopWindow.DesktopWindow
-          | DesktopSnapShot.DesktopSnapShot
-          | ElectronWindow.ElectronWindow
-        >();
-        let other: Promise<unknown> = Promise.resolve();
+        const other = yield* interleaved(listPendingSnapShots.handler(undefined, project.event));
         beforeClaim = Effect.gen(function* () {
           beforeClaim = Effect.void;
           yield* TestClock.setTime(expiryNow + 2_000);
-          yield* interleave(
-            () =>
-              (other = Effect.runPromiseWith(context)(
-                listPendingSnapShots.handler(undefined, project.event),
-              )),
-          );
+          yield* other.start;
         });
         assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), [
           { ...capture, recovered: true },
         ]);
-        assert.deepEqual(yield* Effect.promise(() => other), []);
+        assert.deepEqual(yield* other.result, []);
         assert.deepEqual(yield* files, offeredFiles);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

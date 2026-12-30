@@ -837,7 +837,7 @@ async function mountCoordinator(
           await act(settle);
           expect(markSnapShotOffered.mock.calls).toEqual(ids.map((id) => [id]));
         },
-        { timeout: 5_000 },
+        { timeout: 1_500 },
       ),
     /** Longer than the coordinator needs to see a card and mark it. */
     lookLonger: () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 1_200))),
@@ -1004,12 +1004,14 @@ describe("captures recovered from a closed window", () => {
           app.page.covered = false;
           app.page.focused = true;
           if (newer[0]) toastManager.close(newer[0]);
+          if (hidden === "is in the background") window.dispatchEvent(new Event("focus"));
         });
         await app.marked(routedCapture.id);
         await app.lookLonger();
         expect(app.markSnapShotOffered).toHaveBeenCalledTimes(1);
         expect(app.offers()).toHaveLength(1);
       } finally {
+        for (const id of newer) toastManager.close(id);
         await app.unmount();
       }
     },
