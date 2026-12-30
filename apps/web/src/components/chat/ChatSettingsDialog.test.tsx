@@ -95,6 +95,14 @@ it("says a chat shares nothing with other chats and where facts about the person
   expect(text).toContain("Facts about you belong with your personal assistant");
 });
 
+it("does not send personal facts to an assistant that is turned off", () => {
+  state.assistant = false;
+  render();
+  act(() => requestChatSettings({ environmentId, threadRef }));
+  expect(dialog()?.textContent).toContain("it shares nothing with other chats");
+  expect(dialog()?.textContent).not.toContain("personal assistant");
+});
+
 it("hands Switch model and Move to project to their own dialogs", () => {
   render();
   act(() => requestChatSettings({ environmentId, threadRef }));

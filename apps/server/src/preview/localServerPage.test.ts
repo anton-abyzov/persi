@@ -15,8 +15,8 @@ const encoder = new TextEncoder();
 
 describe("decodeHtmlEntities", () => {
   it("leaves unknown and invalid references alone", () => {
-    expect(decodeHtmlEntities("&bogus; &#0; &#xD800; &lt;ok&gt;")).toBe(
-      "&bogus; &#0; &#xD800; <ok>",
+    expect(decodeHtmlEntities("&bogus; &#0; &#xD800; &#x110000; &lt;ok&gt;")).toBe(
+      "&bogus; &#0; &#xD800; &#x110000; <ok>",
     );
   });
 });

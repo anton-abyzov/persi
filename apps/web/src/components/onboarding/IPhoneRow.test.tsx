@@ -71,6 +71,8 @@ describe("IPhoneRowView", () => {
     for (const line of [
       "Allow Mac apps above.",
       "Ask an agent, and approve the access card for iPhone Mirroring the first time.",
+      "The iPhone's camera and microphone do not work while mirrored, Face ID included.",
+      "It pauses after a while with no activity, and stops when the iPhone is unlocked.",
       "It pauses when you pick the phone up.",
     ]) {
       expect(text()).toContain(line);

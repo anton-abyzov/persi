@@ -138,7 +138,9 @@ describe("Your phone", () => {
     const view = show(setup);
     expect(view.card()).toBe("turn-on");
     expect(view.buttons()).toEqual(["Turn on"]);
-    expect(view.text()).toContain("Signed in as sam@example.com.");
+    expect(view.text()).toContain(
+      "Signed in as sam@example.com. It gets a private address that only your account can use.",
+    );
     view.press("Turn on");
     expect(setup.turnOn).toHaveBeenCalledTimes(1);
   });

@@ -117,6 +117,7 @@ describe("the banner page", () => {
 
   it("cuts a long name short, never the device ID or Stop", () => {
     const html = bannerHtml({ label: "x", shortId: "7F3A", startedAt: 0 });
+    expect(html).toMatch(/#who \{[^}]*min-width: 0;/);
     expect(html).toMatch(
       /#name \{[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/,
     );

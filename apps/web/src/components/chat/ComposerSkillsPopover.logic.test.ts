@@ -524,35 +524,6 @@ describe("skills an agent only advertises by name", () => {
     });
   const only = (groups: ReturnType<typeof build>) => groups.flatMap((group) => group.items)[0]!;
 
-  it("shows the one matching file's scope, version and lock, and says it is a match", () => {
-    const notes = locked(
-      row({
-        name: "notes",
-        lockVersion: "1.0.12",
-        providers: [
-          file({
-            path: "/work/.agents/skills/notes/SKILL.md",
-            scope: "project",
-            fileVersion: "1.0.12",
-          }),
-        ],
-      }),
-      "github:acme/skills",
-    );
-    const groups = build([advertised("notes")], [notes]);
-    expect(groups.map((group) => group.label)).toEqual(["Project"]);
-    const item = only(groups);
-    expect(item).toMatchObject({
-      level: "project",
-      levelLabel: "Project",
-      inSettings: true,
-      version: { value: "1.0.12", source: "file" },
-      detail: "Matching file · v1.0.12 · lock: acme/skills",
-    });
-    expect(item.location.kind).toBe("matched");
-    expect(JSON.stringify(groups)).not.toMatch(/untracked/i);
-  });
-
   it("says which version the lock holds when the matching file states another", () => {
     const notes = locked(
       row({

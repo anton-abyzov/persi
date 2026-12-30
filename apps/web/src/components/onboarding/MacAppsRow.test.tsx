@@ -95,6 +95,9 @@ describe("MacAppsRowView", () => {
     await act(() => renderer.unmount());
     await view(off, { requested: true });
     expect(chips()).toHaveLength(0);
+    await act(() => renderer.unmount());
+    await view(off, { open: true });
+    expect(chips()).toHaveLength(0);
   });
 
   it("partly allowed names the one still off", async () => {
