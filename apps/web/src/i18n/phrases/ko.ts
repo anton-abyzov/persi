@@ -420,6 +420,7 @@ export const ko: PhraseCatalog = {
   Worktrees: "워크트리",
   "Your data": "내 데이터",
   "specweave-studio.json is invalid": "specweave-studio.json이 올바르지 않습니다",
+  "Clear search": "검색 지우기",
   "Clear settings search": "설정 검색 지우기",
   "No settings found": "설정을 찾을 수 없습니다",
   "Settings search results": "설정 검색 결과",

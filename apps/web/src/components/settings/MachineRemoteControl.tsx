@@ -48,6 +48,7 @@ import {
   FinderDictationStatus,
   useFinderDictation,
 } from "../FinderDictation";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 export function remoteControlAvailability(
   connected: boolean,
@@ -314,13 +315,15 @@ function MachineRemoteSheet({
                 aria-label={`Search projects and threads on ${name}`}
                 placeholder={tx("Search projects and threads")}
                 type="search"
+                clearable={false}
                 size="sm"
                 value={query}
                 onChange={(event) => setQuery(event.currentTarget.value)}
               />
-              {dictation.available ? (
+              {dictation.available || query !== "" ? (
                 <InputGroupAddon align="inline-end">
                   <FinderDictationButton dictation={dictation} label="projects and threads" />
+                  <SearchClearButton value={query} onClear={dictation.cancel} />
                 </InputGroupAddon>
               ) : null}
             </InputGroup>

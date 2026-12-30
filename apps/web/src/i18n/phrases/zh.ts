@@ -419,6 +419,7 @@ export const zh: PhraseCatalog = {
   Worktrees: "工作树",
   "Your data": "你的数据",
   "specweave-studio.json is invalid": "specweave-studio.json 无效",
+  "Clear search": "清除搜索",
   "Clear settings search": "清除设置搜索",
   "No settings found": "未找到设置",
   "Settings search results": "设置搜索结果",

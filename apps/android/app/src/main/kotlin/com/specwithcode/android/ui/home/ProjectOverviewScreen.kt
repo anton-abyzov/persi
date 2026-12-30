@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -186,7 +187,7 @@ fun ProjectOverviewScreen(
             // "Catching up", then the offline seats' lines.
             if (searching) {
                 item("search") {
-                    OverviewSearchField(query, { query = it }, noun) {
+                    OverviewSearchField(query, { query = it }, noun, onClear = { finder.dictation.stop(); query = "" }) {
                         FinderMic(finder, { query }, { query = it }, dictationLanguage)
                     }
                 }
@@ -331,7 +332,7 @@ private fun OverviewRow(thread: ThreadSummary, host: RowActionHost?, showsMachin
 }
 
 @Composable
-private fun OverviewSearchField(query: String, onQuery: (String) -> Unit, noun: String, mic: @Composable () -> Unit = {}) {
+private fun OverviewSearchField(query: String, onQuery: (String) -> Unit, noun: String, onClear: () -> Unit, mic: @Composable () -> Unit = {}) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     OutlinedTextField(
@@ -339,7 +340,14 @@ private fun OverviewSearchField(query: String, onQuery: (String) -> Unit, noun: 
         onValueChange = onQuery,
         placeholder = { Text("Search ${noun.lowercase()}") },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-        trailingIcon = mic,
+        trailingIcon = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                mic()
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = onClear) { Icon(Icons.Filled.Clear, contentDescription = "Clear search") }
+                }
+            }
+        },
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
         modifier = Modifier.fillMaxWidth().padding(vertical = WeaveSpacing.s2).focusRequester(focus).testTag("overview.searchField"),

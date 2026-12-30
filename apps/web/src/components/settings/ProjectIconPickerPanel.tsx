@@ -20,6 +20,7 @@ import {
 } from "../../projectIconOptions";
 import { ProjectMonogram } from "../ProjectMonogram";
 import { Button } from "../ui/button";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 const isMonogramText = Schema.is(ProjectMonogramText);
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -252,13 +253,14 @@ export function ProjectIconPickerPanel({
             type="search"
             aria-label={mode === "lucide" ? tx("Search icons") : tx("Search or paste an emoji")}
             placeholder={mode === "lucide" ? tx("Search icons") : tx("Search or paste an emoji")}
-            className="h-7 w-full rounded-md border border-input bg-background ps-7 pe-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-7 w-full rounded-md border border-input bg-background ps-7 pe-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
             value={query}
             autoComplete="off"
             spellCheck={false}
             autoFocus
             onChange={(event) => setQuery(event.currentTarget.value)}
           />
+          <SearchClearButton value={query} overlay />
         </label>
       )}
 

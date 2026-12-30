@@ -377,6 +377,7 @@ function ComposerSkillsPanel(
         <div className="relative border-b px-2 py-1.5">
           <SearchIcon className="pointer-events-none absolute top-1/2 left-4 z-10 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
+            clearable
             size="sm"
             value={search}
             onChange={(event) => rememberSearch(event.currentTarget.value)}

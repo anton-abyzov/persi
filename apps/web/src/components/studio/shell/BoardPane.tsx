@@ -102,6 +102,7 @@ import { useBoardThreads } from "./BoardThreads";
 import { LibraryFileViewer } from "./LibraryFileViewer";
 import { ProjectPaneBar, type ProjectPaneBarProps } from "./ProjectPaneBar";
 import { useBoardScroll } from "./useBoardScroll";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 /** How often an open board asks again; the server re-reads only files that changed. */
 const BOARD_REFRESH_MS = 30_000;
@@ -1191,6 +1192,7 @@ function BoardCards({
                   setFilter("");
                 }}
               />
+              <SearchClearButton value={filter} />
             </label>
             <div className="sws-board-work-filters">
               <label>

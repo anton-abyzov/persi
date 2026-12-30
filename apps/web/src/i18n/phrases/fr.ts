@@ -422,6 +422,7 @@ export const fr: PhraseCatalog = {
   Worktrees: "Worktrees",
   "Your data": "Vos données",
   "specweave-studio.json is invalid": "specweave-studio.json n’est pas valide",
+  "Clear search": "Effacer la recherche",
   "Clear settings search": "Effacer la recherche dans les réglages",
   "No settings found": "Aucun réglage trouvé",
   "Settings search results": "Résultats de recherche dans les réglages",

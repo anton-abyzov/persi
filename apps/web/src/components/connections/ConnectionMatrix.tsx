@@ -31,6 +31,7 @@ import {
 } from "./connectionFilters";
 import { otherToolNames, toolLabels } from "./toolLabels";
 import "./connections.css";
+import { SearchClearButton } from "~/components/ui/search-clear";
 export { toolLabels };
 
 const providers = ["codex", "claude"] as const;
@@ -855,6 +856,7 @@ export function ConnectionMatrix({
                 aria-label={tx("Search connections")}
                 onChange={(event) => setQuery(event.target.value)}
               />
+              <SearchClearButton value={query} />
             </label>
             <div className="connection-chips" role="group" aria-label={tx("Filter by AI tool")}>
               <span className="connection-chips-label">{tx("Show tools")}</span>

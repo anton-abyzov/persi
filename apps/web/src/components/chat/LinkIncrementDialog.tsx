@@ -221,6 +221,7 @@ export function LinkIncrementDialog({
         </DialogHeader>
         <DialogPanel>
           <Input
+            clearable
             ref={inputRef}
             placeholder={tx("Search increments by number or title")}
             value={filter}

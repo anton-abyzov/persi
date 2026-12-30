@@ -35,6 +35,7 @@ import {
 } from "./accountsModel";
 import "../machines/usage-machines.css";
 import "./usage-accounts.css";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 const NO_DRIVERS: ReadonlySet<string> = new Set();
 
@@ -569,22 +570,25 @@ export function UsageAccounts({
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <input
-          aria-label="Search accounts"
-          placeholder="Search accounts…"
-          type="search"
-          autoComplete="off"
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            // Escape clears the search; it must not leave the page.
-            if (event.key !== "Escape" || text === "") return;
-            event.preventDefault();
-            event.stopPropagation();
-            setText("");
-          }}
-          className="h-7 w-44 rounded-md border border-input bg-background px-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        />
+        <span className="relative flex w-44">
+          <input
+            aria-label="Search accounts"
+            placeholder="Search accounts…"
+            type="search"
+            autoComplete="off"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              // Escape clears the search; it must not leave the page.
+              if (event.key !== "Escape" || text === "") return;
+              event.preventDefault();
+              event.stopPropagation();
+              setText("");
+            }}
+            className="h-7 w-full rounded-md border border-input bg-background ps-2.5 pe-8 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          <SearchClearButton overlay value={text} />
+        </span>
         <ToggleGroup
           aria-label="Accounts shown"
           variant="segmented"

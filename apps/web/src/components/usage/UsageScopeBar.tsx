@@ -9,6 +9,7 @@ import { NO_USAGE_FILTERS, hasUsageFilters, type UsageFilters } from "./usageFil
 import { type ProviderFilterOption, providerKeyLabel } from "./usageProviderFilter";
 import { FILTER_SUPPORT } from "./usageScope";
 import type { UsageMetric } from "./usageShortcuts";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 function selectionLabel(name: string, selected: readonly string[]): string {
   if (selected.length === 0) return `${name}: All`;
@@ -151,26 +152,29 @@ export function UsageScopeBar({
           labelOf={(key) => providerLabels.get(key) ?? providerKeyLabel(key)}
           onChange={(drivers) => setFilters((current) => ({ ...current, drivers }))}
         />
-        <input
-          aria-label="Search models"
-          placeholder="Search models…"
-          type="search"
-          value={filters.modelQuery}
-          onChange={(event) =>
-            setFilters((current) => ({ ...current, modelQuery: event.target.value }))
-          }
-          onKeyDown={(event) => {
-            // Escape clears the search; it must not leave the page or unpin.
-            if (event.key !== "Escape" || filters.modelQuery === "") return;
-            event.preventDefault();
-            event.stopPropagation();
-            setFilters((current) => ({ ...current, modelQuery: "" }));
-          }}
-          className={cn(
-            "h-7 w-44 rounded-md border border-input bg-background px-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            filters.modelQuery !== "" && "border-primary/40",
-          )}
-        />
+        <span className="relative flex w-44">
+          <input
+            aria-label="Search models"
+            placeholder="Search models…"
+            type="search"
+            value={filters.modelQuery}
+            onChange={(event) =>
+              setFilters((current) => ({ ...current, modelQuery: event.target.value }))
+            }
+            onKeyDown={(event) => {
+              // Escape clears the search; it must not leave the page or unpin.
+              if (event.key !== "Escape" || filters.modelQuery === "") return;
+              event.preventDefault();
+              event.stopPropagation();
+              setFilters((current) => ({ ...current, modelQuery: "" }));
+            }}
+            className={cn(
+              "h-7 w-full rounded-md border border-input bg-background ps-2.5 pe-8 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              filters.modelQuery !== "" && "border-primary/40",
+            )}
+          />
+          <SearchClearButton overlay value={filters.modelQuery} />
+        </span>
         {showProject ? (
           <MultiSelectMenu
             name="Project"

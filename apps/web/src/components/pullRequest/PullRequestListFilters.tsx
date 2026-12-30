@@ -312,6 +312,7 @@ function PullRequestAuthorFilter({
               <SearchIcon aria-hidden />
             </InputGroupAddon>
             <InputGroupInput
+              clearable
               autoFocus
               size="compact"
               value={query}

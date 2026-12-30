@@ -340,6 +340,20 @@ struct ProjectOverviewView: View {
         .autocorrectionDisabled()
         .accessibilityLabel("Search threads")
       FinderMicButton(finder: finder, query: $query)
+      if !query.isEmpty {
+        Button {
+          finder.close()
+          query = ""
+          searchFocused = true
+        } label: {
+          Image(systemName: "xmark.circle.fill")
+            .foregroundStyle(Color.weave.control)
+            .frame(width: WeaveSize.minTap, height: WeaveSize.minTap)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Clear search")
+      }
     }
     .padding(.leading, WeaveSpacing.s4)
     .frame(minHeight: WeaveSize.control)

@@ -131,6 +131,7 @@ import {
   useIdentityMismatchedHosts,
   useUnreachableHosts,
 } from "../../../studio/unreachableHosts";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 const SORT_STORAGE_KEY = "studio:project-threads-sort:v1";
 const SortSchema = Schema.Literals(THREAD_SORTS);
@@ -1301,7 +1302,11 @@ export function ThreadsPane(props: {
                 aria-label={say("Find a project thread")}
                 placeholder={say("Find a thread")}
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => {
+                  // Text alone can hold the field open; emptying it must not take the field away.
+                  if (!findOpen) onFindOpenChange(true);
+                  setQuery(event.target.value);
+                }}
                 onKeyDown={(event) => {
                   if (event.key !== "Escape") return;
                   event.stopPropagation();
@@ -1314,6 +1319,7 @@ export function ThreadsPane(props: {
                 }}
               />
               <FinderDictationButton dictation={findDictation} label="project threads" />
+              <SearchClearButton value={query} onClear={findDictation.cancel} />
             </label>
           ) : null}
           <FinderDictationStatus dictation={findDictation} />
