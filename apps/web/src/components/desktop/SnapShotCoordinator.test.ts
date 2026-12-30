@@ -1,5 +1,6 @@
 import { scopeProjectRef, scopeThreadRef } from "@specweave-studio/client-runtime/environment";
 import {
+  ComposerDraftKey,
   type DesktopPendingSnapShot,
   EnvironmentId,
   ProjectId,
@@ -32,6 +33,16 @@ import {
   scheduleSnapShotAnimationDestination,
 } from "../../lib/snapShotAnimation";
 
+import { createIndexedDbDraftJournal } from "../../lib/durableComposerDraftJournal";
+import { snapshotOfThreadDraft } from "../../lib/durableComposerDraftBindings";
+import {
+  createDurableDraftSync,
+  type DurableDraftEdit,
+  type DurableDraftJournal,
+  type DurableDraftJournalEntry,
+  type DurableDraftSync,
+} from "../../lib/durableComposerDrafts";
+
 // Base UI turns its layout effects off when it loads without a document, and then no toast
 // ever leaves its "starting" state. Give it one while it loads.
 await vi.hoisted(async () => {
@@ -53,6 +64,10 @@ const routing = vi.hoisted(() => {
     journal: undefined as unknown,
     journalFails: false,
     journalDropsSource: false,
+    /** The app's own draft sync, over the journal below. */
+    drafts: undefined as unknown as DurableDraftSync,
+    /** Runs before every journal write. */
+    beforeWrite: async (): Promise<void> => undefined,
     listeners: new Set<(event: { type: string; id: string }) => void>(),
   };
   const navigate = vi.fn(async ({ href }: { href: string }) => {
@@ -113,20 +128,27 @@ vi.mock("../../state/entities", async (original) => ({
   readThreadShell: () => (routing.knownThread ? { id: "worker" } : null),
   readProjects: () => routing.projects,
 }));
-vi.mock("../../lib/durableComposerDraftBindings", () => ({
+vi.mock("../../lib/durableComposerDraftBindings", async (original) => ({
+  ...(await original<typeof import("../../lib/durableComposerDraftBindings")>()),
   durableComposerDrafts: {
-    schedule: (target: unknown, snapshot: unknown) => {
-      routing.journal = { ...(target as object), snapshot };
-    },
-    journalSettled: async () => undefined,
+    schedule: (...args: Parameters<DurableDraftSync["schedule"]>) =>
+      routing.drafts.schedule(...args),
+    journalSettled: () => routing.drafts.journalSettled(),
   },
 }));
 vi.mock("../../lib/durableComposerDraftJournal", () => ({
-  createIndexedDbDraftJournal: () => ({
-    read: async () => {
-      if (routing.journalFails) return undefined;
-      if (!routing.journalDropsSource) return routing.journal;
-      const saved = routing.journal as { snapshot: { attachments: Array<{ source?: unknown }> } };
+  createIndexedDbDraftJournal: (): DurableDraftJournal => ({
+    write: async (entry) => {
+      await routing.beforeWrite();
+      routing.journal = entry;
+    },
+    remove: async () => {
+      routing.journal = undefined;
+    },
+    read: async (key) => {
+      const saved = routing.journal as DurableDraftJournalEntry | undefined;
+      if (routing.journalFails || saved?.key !== key) return undefined;
+      if (!routing.journalDropsSource) return saved;
       return {
         ...saved,
         snapshot: {
@@ -170,6 +192,14 @@ beforeEach(() => {
   routing.journal = undefined;
   routing.journalFails = false;
   routing.journalDropsSource = false;
+  routing.beforeWrite = async () => undefined;
+  const edits = new Map<string, DurableDraftEdit>();
+  routing.drafts = createDurableDraftSync({
+    journal: createIndexedDbDraftJournal(),
+    edits: { read: (key) => edits.get(key), write: (key, edit) => void edits.set(key, edit) },
+    // The host never answers: only this window's journal can hold the draft.
+    transport: { get: async () => null, put: () => new Promise(() => undefined) },
+  });
   routing.listeners.clear();
   routing.scratch.mockClear();
   routing.openThread.mockClear();
@@ -481,6 +511,138 @@ describe("durable snapshot delivery", () => {
   );
 });
 
+describe("a draft that must reach the disk before its capture is deleted", () => {
+  const target = scopeThreadRef(environmentId, ThreadId.make("disk-thread"));
+  const key = ComposerDraftKey.make("thread:disk-thread");
+  const store = () => useComposerDraftStore.getState();
+  const images = () => store().getComposerDraft(target)?.images ?? [];
+  let stopJournaling = () => {};
+
+  beforeEach(() => {
+    vi.stubGlobal("window", { localStorage: storage, dispatchEvent: vi.fn() });
+    // As in the app: every change of the draft is journaled.
+    stopJournaling = useComposerDraftStore.subscribe((state, before) => {
+      if (state.draftsByThreadKey === before.draftsByThreadKey) return;
+      const draft = state.getComposerDraft(target) ?? undefined;
+      routing.drafts.schedule({ environmentId, key }, snapshotOfThreadDraft(draft));
+    });
+  });
+  afterEach(() => stopJournaling());
+
+  const start = () => {
+    const acknowledgeSnapShot = vi.fn(async (_id: string) => undefined);
+    const bridge = {
+      readSnapShot: async () => routedCapture,
+      acknowledgeSnapShot,
+    } as unknown as DesktopSnapShotBridge;
+    return { acknowledgeSnapShot, deliver: () => deliverSnapShot(bridge, routedCapture, target) };
+  };
+  /** Holds journal writes back until `finish` says how they end. */
+  const holdWrites = () => {
+    let finish!: (error?: Error) => void;
+    const held = new Promise<void>((resolve, reject) => {
+      finish = (error) => (error ? reject(error) : resolve());
+    });
+    held.catch(() => undefined);
+    routing.beforeWrite = () => held;
+    return finish;
+  };
+  const soon = () => new Promise((resolve) => setTimeout(resolve, 25));
+
+  it("deletes the capture once, after the write has finished", async () => {
+    const { acknowledgeSnapShot, deliver } = start();
+    const finishWrites = holdWrites();
+    const delivery = deliver();
+    await soon();
+    expect(images()).toHaveLength(1);
+    expect(store().getComposerDraft(target)?.persistedAttachments).toHaveLength(1);
+    expect(acknowledgeSnapShot).not.toHaveBeenCalled();
+    finishWrites();
+    expect(await delivery).toBe("delivered");
+    expect(acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(routedCapture.id);
+  });
+
+  it.each(["fails", "never ends"])(
+    "keeps the capture when the write %s, and a retry attaches no second image",
+    async (problem) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { acknowledgeSnapShot, deliver } = start();
+      const finishWrites = holdWrites();
+      if (problem === "fails") finishWrites(new Error("The disk is full."));
+      const delivery = expect(deliver()).rejects.toThrow("could not be saved to the draft");
+      await vi.advanceTimersByTimeAsync(5_000);
+      await delivery;
+      expect(images()).toHaveLength(1);
+      expect(acknowledgeSnapShot).not.toHaveBeenCalled();
+
+      routing.beforeWrite = async () => undefined;
+      if (problem === "never ends") finishWrites();
+      expect(await deliver()).toBe("delivered");
+      expect(images()).toHaveLength(1);
+      expect(acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(routedCapture.id);
+    },
+  );
+
+  it("keeps the capture when the copy read back lacks its app text", async () => {
+    const { acknowledgeSnapShot, deliver } = start();
+    routing.journalDropsSource = true;
+    await expect(deliver()).rejects.toThrow("could not be saved to the draft");
+    expect(acknowledgeSnapShot).not.toHaveBeenCalled();
+  });
+
+  it("waits for a message that is still being sent, which holds the journal back", async () => {
+    const { acknowledgeSnapShot, deliver } = start();
+    const sent = routing.drafts.hold(key);
+    const delivery = deliver();
+    await soon();
+    expect(images()).toHaveLength(1);
+    expect(acknowledgeSnapShot).not.toHaveBeenCalled();
+    sent();
+    expect(await delivery).toBe("delivered");
+    expect(acknowledgeSnapShot).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { left: "removed", write: "works", result: "delivered" },
+    { left: "sent", write: "works", result: "delivered" },
+    // Only the capture itself is on disk while that message is on its way.
+    { left: "sent", write: "fails", result: "kept" },
+  ])(
+    "reports no error for an image $left while the write is pending and then $write",
+    async ({ left, write, result }) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { acknowledgeSnapShot, deliver } = start();
+      const finishWrites = holdWrites();
+      const delivery = deliver();
+      await soon();
+      expect(acknowledgeSnapShot).not.toHaveBeenCalled();
+      if (left === "sent") {
+        routing.drafts.hold(key);
+        store().clearComposerContent(target);
+      } else store().removeImage(target, routedCapture.id);
+      finishWrites(write === "fails" ? new Error("The disk is full.") : undefined);
+      expect(await delivery).toBe(result);
+      expect(images()).toEqual([]);
+      expect(acknowledgeSnapShot).toHaveBeenCalledTimes(result === "delivered" ? 1 : 0);
+    },
+  );
+
+  it("journals an edit made while the write is pending together with the image", async () => {
+    const { deliver } = start();
+    const finishWrites = holdWrites();
+    const delivery = deliver();
+    await soon();
+    store().setPrompt(target, "Look at this");
+    finishWrites();
+    expect(await delivery).toBe("delivered");
+    await routing.drafts.journalSettled();
+    const { snapshot } = routing.journal as DurableDraftJournalEntry;
+    expect(snapshot.prompt).toBe("Look at this");
+    expect(snapshot.attachments.map(({ id }) => id)).toEqual([routedCapture.id]);
+  });
+});
+
 describe("snapshot destination ownership", () => {
   it.each(["unmount", "blur", "disabled animations"])(
     "keeps the original environment and thread after %s",
@@ -694,11 +856,15 @@ it.each([false, true])(
       readSnapShot: async () => routedCapture,
       acknowledgeSnapShot,
     } as unknown as DesktopSnapShotBridge;
-    if (fails)
-      await expect(deliverSnapShot(bridge, routedCapture, target)).rejects.toThrow(
+    if (fails) {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const delivery = expect(deliverSnapShot(bridge, routedCapture, target)).rejects.toThrow(
         "could not be saved to the project draft",
       );
-    else await deliverSnapShot(bridge, routedCapture, target);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await delivery;
+      vi.useRealTimers();
+    } else await deliverSnapShot(bridge, routedCapture, target);
     expect(composer.getSnapshot().prompt).toBe("Preserve coordinator words");
     expect(composer.getSnapshot().attachments.map((a) => a.id)).toEqual([routedCapture.id]);
     expect(
@@ -942,6 +1108,134 @@ describe("captures recovered from a closed window", () => {
     } finally {
       await app.unmount();
     }
+  });
+
+  describe("whose draft is not safe on disk", () => {
+    // Most worker threads have such an id. The journal has no key for it.
+    const worker = scopeThreadRef(environmentId, ThreadId.make("thread:task:command%3Amcp"));
+    const store = () => useComposerDraftStore.getState();
+    const imagesIn = (thread: typeof worker) =>
+      store()
+        .getComposerDraft(thread)
+        ?.images.map((image) => image.id) ?? [];
+    const image = () => ({
+      type: "image" as const,
+      id: routedCapture.id,
+      name: `${routedCapture.id}.png`,
+      mimeType: routedCapture.mimeType,
+      sizeBytes: 3,
+      previewUrl: routedCapture.dataUrl,
+      file: new File([new Uint8Array([1, 2, 3])], "window.png", { type: "image/png" }),
+      source: routedCapture.source,
+    });
+    const openWorker = () => {
+      routing.routeThreadRef = worker;
+      routing.location = { href: "/env/worker", pathname: "/env/worker" };
+    };
+    const focus = () => window.dispatchEvent(new Event("focus"));
+    const minutes = (count: number) => vi.setSystemTime(Date.now() + count * 60_000);
+
+    it("keeps the capture until 10 minutes after its image was sent, and attaches it once", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      openWorker();
+      const app = await mountCoordinator([routedCapture]);
+      try {
+        expect(imagesIn(worker)).toEqual([routedCapture.id]);
+        for (let times = 0; times < 3; times += 1) await app.run(focus);
+        minutes(60);
+        await app.run(focus);
+        expect(app.readSnapShot).toHaveBeenCalledTimes(1);
+        expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
+
+        // This send fails after 5 minutes and gives the image back. The next one goes through.
+        await app.run(() => store().clearComposerContent(worker));
+        minutes(5);
+        await app.run(() => void store().addImage(worker, image()));
+        minutes(6);
+        await app.run(() => store().clearComposerContent(worker));
+        minutes(9);
+        await app.run(focus);
+        expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
+        minutes(1);
+        await app.run(focus);
+        expect(app.acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(routedCapture.id);
+
+        expect(app.readSnapShot).toHaveBeenCalledTimes(1);
+        expect(imagesIn(worker)).toEqual([]);
+        expect(app.errors()).toEqual([]);
+        expect(app.offers()).toEqual([]);
+      } finally {
+        await app.unmount();
+      }
+    });
+
+    it("still delivers the next capture", async () => {
+      openWorker();
+      const app = await mountCoordinator([routedCapture, second]);
+      try {
+        expect(imagesIn(worker)).toEqual([routedCapture.id, second.id]);
+        expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
+        expect(app.errors()).toEqual([]);
+      } finally {
+        await app.unmount();
+      }
+    });
+
+    it.each([
+      { thread: worker, deleted: 0 },
+      { thread: openThread, deleted: 1 },
+    ])(
+      "does not offer a capture that is in the draft of $thread.threadId after a restart",
+      async ({ thread, deleted }) => {
+        store().addImage(thread, image());
+        const app = await mountCoordinator([{ ...routedCapture, recovered: true }]);
+        try {
+          expect(app.offers()).toEqual([]);
+          expect(app.errors()).toEqual([]);
+          expect(imagesIn(thread)).toEqual([routedCapture.id]);
+          expect(app.acknowledgeSnapShot).toHaveBeenCalledTimes(deleted);
+        } finally {
+          await app.unmount();
+        }
+      },
+    );
+
+    it("does not attach an image again that was sent after saving it had failed", async () => {
+      routing.journalDropsSource = true;
+      const app = await mountCoordinator([routedCapture]);
+      try {
+        expect(app.errors()).toHaveLength(1);
+        expect(attached()).toEqual([routedCapture.id]);
+        await app.run(() => store().clearComposerContent(openThread));
+        await app.run(focus);
+        expect(attached()).toEqual([]);
+        expect(app.errors()).toHaveLength(1);
+        expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
+      } finally {
+        await app.unmount();
+      }
+    });
+
+    it("saves to the same draft when Attach is chosen again in another chat", async () => {
+      routing.journalDropsSource = true;
+      const app = await mountCoordinator([{ ...routedCapture, recovered: true }]);
+      try {
+        await app.run(() => press(app.offers()[0]?.actionProps));
+        expect(app.errors()).toHaveLength(1);
+        expect(app.offers()).toHaveLength(2);
+        expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
+
+        routing.journalDropsSource = false;
+        openWorker();
+        await app.render();
+        await app.run(() => press(app.offers()[1]?.actionProps));
+        expect(attached()).toEqual([routedCapture.id]);
+        expect(imagesIn(worker)).toEqual([]);
+        expect(app.acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(routedCapture.id);
+      } finally {
+        await app.unmount();
+      }
+    });
   });
 
   it("offers the capture again when attaching it fails", async () => {
