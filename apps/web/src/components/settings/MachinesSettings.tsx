@@ -49,6 +49,7 @@ import { WaitingJoinCodes } from "./WaitingJoinCodes";
 import { isPhoneConnectShown, PhoneConnectSettings } from "./PhoneConnectSettings";
 import { scrollToSettingsTarget, SettingsPageContainer } from "./settingsLayout";
 import { ThisMachineAdvanced } from "./ThisMachineAdvanced";
+import { ThisMachineReadiness } from "./ThisMachineReadiness";
 import { usePrimaryFleet } from "./usePrimaryFleet";
 import { useReplacedMachineRecords } from "./useReplacedMachineRecords";
 import { CloudEnvironmentsSection } from "./CloudEnvironmentsSection";
@@ -358,6 +359,18 @@ export function MachinesSettingsPanel() {
                   {renderRow(hereRow, undefined, undefined, true)}
                 </ul>
               </details>
+            ) : null}
+            {fleet.primaryEnvironmentId ? (
+              <ThisMachineReadiness
+                key={fleet.primaryEnvironmentId}
+                environmentId={fleet.primaryEnvironmentId}
+                environmentLabel={hereLabel}
+                connection={
+                  environments.find(
+                    (environment) => environment.environmentId === fleet.primaryEnvironmentId,
+                  )?.connection
+                }
+              />
             ) : null}
             {isPhoneConnectShown() ? (
               <PhoneConnectSettings setup={setup ?? undefined} pairRow={parts.pairPhone} />
