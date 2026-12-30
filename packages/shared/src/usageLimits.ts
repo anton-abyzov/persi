@@ -232,8 +232,6 @@ export const readTime = (iso: string): number => {
   return Number.isFinite(at) ? at : -Infinity;
 };
 
-const hasReadableTime = (iso: string): boolean => readTime(iso) !== -Infinity;
-
 /** Whether a reading's reset balance counts, even when it reports no usage windows. */
 export const hasResetBalance = (limits: ServerProviderUsageLimits): boolean =>
   limits.resetCredits !== undefined && !limits.unavailable;
@@ -271,6 +269,17 @@ function isBetterBalance(next: LimitAccount, best: LimitAccount | undefined): bo
 }
 
 /**
+ * Whether to redeem through `next` rather than `best`, both hubs. One in reach
+ * comes first, because an offline hub cannot redeem however well it is dated.
+ * Then the newest balance wins, a time that cannot be read being the oldest.
+ */
+function isBetterHub(next: LimitAccount, best: LimitAccount | undefined): boolean {
+  if (!best) return true;
+  if (next.offline !== best.offline) return best.offline;
+  return readTime(creditsReadAt(next.limits)) > readTime(creditsReadAt(best.limits));
+}
+
+/**
  * Every account with usable windows across the connected environments, one
  * entry per distinct account. The freshest reads supply windows and credits;
  * native instances supply names and environment labels.
@@ -295,12 +304,7 @@ export function collectLimitAccounts(
     // it upstream but leaves the hub refusing to route to the account until
     // its own cooldown expires, so a hub target wins the redemption outright
     // while the displayed balance still follows the freshest read.
-    const previousHub = hubRedeems.get(key);
-    if (
-      next.redeem &&
-      "sourceId" in next.redeem.input &&
-      (!previousHub || readTime(next.limits.checkedAt) > readTime(previousHub.limits.checkedAt))
-    ) {
+    if (next.redeem && "sourceId" in next.redeem.input && isBetterHub(next, hubRedeems.get(key))) {
       hubRedeems.set(key, next);
     }
     if (isBetterBalance(next, creditSources.get(key))) creditSources.set(key, next);
@@ -423,21 +427,10 @@ export function collectLimitAccounts(
       }
     }
   }
-  // Connected hubs first, so an offline one knows whether another can redeem.
-  for (const [key, reading] of balances.sort(
-    ([, a], [, b]) => Number(a.offline) - Number(b.offline),
-  )) {
-    const hub = hubRedeems.get(key);
-    const connected = accounts.get(key)?.offline === false || hub?.offline === false;
-    // An offline hub gives only its balance while the account can be redeemed
-    // in reach, unless it alone of the hubs has a readable time.
-    const givesTarget =
-      !reading.offline ||
-      !connected ||
-      (hub !== undefined &&
-        !hasReadableTime(hub.limits.checkedAt) &&
-        hasReadableTime(reading.limits.checkedAt));
-    merge(key, givesTarget ? reading : { ...reading, redeem: null }, true);
+  for (const [key, reading] of balances) {
+    // An offline hub gives only its balance while the account is in reach elsewhere.
+    const outOfReach = reading.offline && accounts.get(key)?.offline === false;
+    merge(key, outOfReach ? { ...reading, redeem: null } : reading, true);
   }
   const pooled = [...accounts.values()];
   const numbers = accountMaskNumbers(pooled.map((account) => account.email));
