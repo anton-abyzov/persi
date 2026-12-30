@@ -988,12 +988,22 @@ describe("captures recovered from a closed window", () => {
     it("does not offer a capture that is in the coordinator draft after a restart", async () => {
       const composer = openCoordinator();
       composer.setAttachments([image()]);
+      routing.journal = {
+        key: `coordinator:${projectRef.projectId}`,
+        environmentId,
+        snapshot: { prompt: "", attachments: [image()] },
+        editedAt: 1,
+        synced: true,
+      };
+      // Would count as a new edit, and replace a newer copy on the host.
+      const schedule = vi.spyOn(routing.drafts, "schedule");
       routing.projectKey = null;
       routing.routeThreadRef = openThread;
       const app = await mountCoordinator([{ ...routedCapture, recovered: true }]);
       try {
         expect(app.offers()).toEqual([]);
         expect(attached()).toEqual([]);
+        expect(schedule).not.toHaveBeenCalled();
         expect(app.acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(routedCapture.id);
       } finally {
         await app.unmount();
