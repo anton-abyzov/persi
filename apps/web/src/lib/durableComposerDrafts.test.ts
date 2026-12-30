@@ -404,6 +404,51 @@ describe("durable composer drafts", () => {
     expect(host.drafts.has(KEY)).toBe(false);
   });
 
+  it("journals an unchanged draft again, but not while a send holds it", async () => {
+    const host = makeHost();
+    const entries: DurableDraftJournalEntry[] = [];
+    let full = true;
+    const { sync, log } = makeSync(host, undefined, {
+      journal: {
+        read: async () => entries.at(-1),
+        write: async (entry) => {
+          if (full) throw new Error("The disk is full.");
+          entries.push(entry);
+        },
+        remove: async () => undefined,
+      },
+    });
+    sync.schedule(TARGET, text("keep me"));
+    await sync.journalSettled();
+    full = false;
+    sync.schedule(TARGET, text("keep me"));
+    await sync.journalSettled();
+    expect(entries).toEqual([]);
+
+    const editedAt = log.get(KEY)?.at;
+    sync.journalAgain(TARGET, text("keep me"));
+    await sync.journalSettled();
+    expect(entries).toMatchObject([{ snapshot: { prompt: "keep me" }, editedAt, synced: false }]);
+
+    // Once the host has it, the journal still says so.
+    await sync.flush();
+    sync.journalAgain(TARGET, text("keep me"));
+    await sync.journalSettled();
+    expect(entries.at(-1)).toMatchObject({ editedAt, synced: true });
+    expect(log.get(KEY)?.at).toBe(editedAt);
+    expect(host.puts).toHaveLength(1);
+
+    const written = entries.length;
+    expect(sync.isHeld(KEY)).toBe(false);
+    const release = sync.hold(KEY);
+    expect(sync.isHeld(KEY)).toBe(true);
+    sync.journalAgain(TARGET, text("keep me"));
+    await sync.journalSettled();
+    expect(entries).toHaveLength(written);
+    release();
+    expect(sync.isHeld(KEY)).toBe(false);
+  });
+
   it("a failed send restores the composer and the host keeps the text", async () => {
     const host = makeHost();
     const { sync } = makeSync(host);

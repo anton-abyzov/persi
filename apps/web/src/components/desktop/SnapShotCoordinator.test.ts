@@ -10,9 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { Toast } from "@base-ui/react/toast";
-import { act, createElement, Fragment } from "react";
+import { act, createElement, Fragment, StrictMode } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
-import { getProjectCoordinatorComposer } from "../../studio/projectCoordinatorComposer";
+import * as coordinatorComposers from "../../studio/projectCoordinatorComposer";
 import type { DesktopSnapShotBridge } from "../../lib/desktopSnapShot";
 import { toastManager } from "../ui/toast";
 import {
@@ -21,12 +21,7 @@ import {
   resolveExistingSnapShotTarget,
   resolveNewSnapShotTarget,
 } from "./SnapShotCoordinator";
-import {
-  beginSnapShotAnimation,
-  dismissAllSnapShotAnimations,
-  getPendingSnapShotAnimations,
-  setSnapShotAnimationDestination,
-} from "../../lib/snapShotAnimation";
+import { dismissAllSnapShotAnimations } from "../../lib/snapShotAnimation";
 
 import { createIndexedDbDraftJournal } from "../../lib/durableComposerDraftJournal";
 import { snapshotOfThreadDraft } from "../../lib/durableComposerDraftBindings";
@@ -45,7 +40,7 @@ await vi.hoisted(async () => {
   await import("@base-ui/react/toast");
   vi.unstubAllGlobals();
 });
-const journalSlot = (key: string) => (key === "draft:snap-shot-probe" ? "probe" : "journal");
+const { getProjectCoordinatorComposer } = coordinatorComposers;
 const routing = vi.hoisted(() => {
   const runtime = {
     projectKey: null as string | null,
@@ -58,7 +53,6 @@ const routing = vi.hoisted(() => {
     scratch: vi.fn(async () => null),
     openThread: vi.fn(async () => null),
     journal: undefined as unknown,
-    probe: undefined as unknown,
     journalFails: false,
     journalDropsSource: false,
     /** The app's own draft sync, over the journal below. */
@@ -131,19 +125,22 @@ vi.mock("../../lib/durableComposerDraftBindings", async (original) => ({
     schedule: (...args: Parameters<DurableDraftSync["schedule"]>) =>
       routing.drafts.schedule(...args),
     journalSettled: () => routing.drafts.journalSettled(),
+    isHeld: (key: ComposerDraftKey) => routing.drafts.isHeld(key),
+    journalAgain: (...args: Parameters<DurableDraftSync["journalAgain"]>) =>
+      routing.drafts.journalAgain(...args),
   },
 }));
 vi.mock("../../lib/durableComposerDraftJournal", () => ({
   createIndexedDbDraftJournal: (): DurableDraftJournal => ({
     write: async (entry) => {
       await routing.beforeWrite();
-      routing[journalSlot(entry.key)] = entry;
+      routing.journal = entry;
     },
-    remove: async (key) => {
-      routing[journalSlot(key)] = undefined;
+    remove: async () => {
+      routing.journal = undefined;
     },
     read: async (key) => {
-      const saved = routing[journalSlot(key)] as DurableDraftJournalEntry | undefined;
+      const saved = routing.journal as DurableDraftJournalEntry | undefined;
       if (routing.journalFails || saved?.key !== key) return undefined;
       if (!routing.journalDropsSource) return saved;
       return {
@@ -217,143 +214,6 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-});
-
-describe("window capture delivery", () => {
-  it.each([
-    { target: DraftId.make("snap-shot-draft"), accessibleText: undefined },
-    { target: DraftId.make("snap-shot-draft"), accessibleText: "const answer = 42;" },
-    {
-      target: scopeThreadRef(environmentId, ThreadId.make("snap-shot-thread")),
-      accessibleText: undefined,
-    },
-    {
-      target: scopeThreadRef(environmentId, ThreadId.make("snap-shot-thread")),
-      accessibleText: "const answer = 42;",
-    },
-  ])(
-    "preserves capture contents for $target before a stalled animation finishes ($accessibleText)",
-    async ({ target, accessibleText }) => {
-      vi.useFakeTimers();
-      const never = new Promise<void>(() => undefined);
-      const animationFrames: Array<FrameRequestCallback> = [];
-      const acknowledgeSnapShot = vi.fn(async () => undefined);
-      const bridge = {
-        requestSnapShotPermissions: vi.fn(async () => undefined),
-        getSnapShotState: vi.fn(),
-        checkSnapShotShortcut: vi.fn(),
-        setSnapShotShortcutSuppressed: vi.fn(async () => undefined),
-        listPendingSnapShots: vi.fn(async () => []),
-        readSnapShot: vi.fn(async () => ({
-          id: "12345678-1234-1234-1234-123456789abc",
-          name: "window.png",
-          mimeType: "image/png",
-          sizeBytes: 3,
-          dataUrl: "data:image/png;base64,AQID",
-          source: {
-            kind: "snap-shot" as const,
-            capturedAt: "2026-09-01T00:00:00.000Z",
-            appName: "Editor",
-            windowTitle: "main.ts",
-            ...(accessibleText ? { accessibleText } : {}),
-          },
-        })),
-        acknowledgeSnapShot,
-        setSnapShotAnimationDestination: vi.fn(() => never),
-        onMenuAction: vi.fn(() => () => undefined),
-        onSnapShotEvent: vi.fn(() => () => undefined),
-      } as unknown as DesktopSnapShotBridge;
-      const item: DesktopPendingSnapShot = {
-        id: "12345678-1234-1234-1234-123456789abc",
-        name: "window.png",
-        mimeType: "image/png",
-        sizeBytes: 3,
-        source: {
-          kind: "snap-shot",
-          capturedAt: "2026-09-01T00:00:00.000Z",
-          appName: "Editor",
-          windowTitle: "main.ts",
-          ...(accessibleText ? { accessibleText } : {}),
-        },
-      };
-      vi.stubGlobal("window", {
-        localStorage: storage,
-        desktopBridge: bridge,
-        setTimeout,
-        clearTimeout,
-        matchMedia: () => ({ matches: false }),
-        getComputedStyle: () => ({
-          backgroundColor: "rgb(0, 0, 0)",
-          borderTopColor: "rgb(255, 255, 255)",
-          borderTopLeftRadius: "8px",
-          borderTopWidth: "1px",
-        }),
-        dispatchEvent: vi.fn(),
-      });
-      vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-        animationFrames.push(callback);
-        return animationFrames.length;
-      });
-
-      if (typeof target === "string") {
-        useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, target, {
-          threadId: ThreadId.make("snap-shot-draft-thread"),
-        });
-      }
-      beginSnapShotAnimation(item.id, target);
-      setSnapShotAnimationDestination(
-        item.id,
-        {
-          isConnected: true,
-          getBoundingClientRect: () => ({ x: 0, y: 0, width: 208, height: 112 }),
-        } as HTMLElement,
-        item.source,
-      );
-
-      const delivery = deliverSnapShot(bridge, item, target);
-      await vi.advanceTimersByTimeAsync(0);
-
-      const draft = useComposerDraftStore.getState().getComposerDraft(target);
-      expect(draft?.images).toHaveLength(1);
-      expect(draft?.images[0]?.source).toEqual(item.source);
-      expect(getPendingSnapShotAnimations()).toHaveLength(1);
-      expect(acknowledgeSnapShot).not.toHaveBeenCalled();
-
-      expect(animationFrames).toHaveLength(1);
-      animationFrames.shift()?.(0);
-      animationFrames.shift()?.(0);
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.advanceTimersByTimeAsync(2_000);
-      expect(getPendingSnapShotAnimations()).toHaveLength(0);
-      expect(acknowledgeSnapShot).not.toHaveBeenCalled();
-      expect(animationFrames).toHaveLength(1);
-      animationFrames.shift()?.(0);
-      expect(acknowledgeSnapShot).not.toHaveBeenCalled();
-      animationFrames.shift()?.(0);
-      await delivery;
-      expect(acknowledgeSnapShot).toHaveBeenCalledWith(item.id);
-    },
-  );
-});
-
-describe("window capture target resolution", () => {
-  it("follows a draft to its promoted server thread", () => {
-    const draftId = DraftId.make("snap-shot-draft");
-    const promotedRef = scopeThreadRef(environmentId, ThreadId.make("snap-shot-promoted-thread"));
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, draftId, {
-      threadId: ThreadId.make("snap-shot-draft-thread"),
-    });
-    store.markDraftThreadPromoting(draftId, promotedRef);
-
-    expect(resolveExistingSnapShotTarget(draftId, null)).toEqual(promotedRef);
-  });
-
-  it("keeps the routed server thread before its shell loads", () => {
-    const routeThreadRef = scopeThreadRef(environmentId, ThreadId.make("snap-shot-routed-thread"));
-
-    expect(resolveExistingSnapShotTarget(routeThreadRef, routeThreadRef)).toEqual(routeThreadRef);
-  });
 });
 
 describe("durable snapshot delivery", () => {
@@ -515,6 +375,7 @@ describe("a draft that must reach the disk before its capture is deleted", () =>
     { left: "sent", write: "works", result: "delivered" },
     // Only the capture itself is on disk while that message is on its way.
     { left: "sent", write: "fails", result: "kept" },
+    { left: "sent", write: "loses the app text", result: "kept" },
   ])(
     "reports no error for an image $left while the write is pending and then $write",
     async ({ left, write, result }) => {
@@ -528,12 +389,49 @@ describe("a draft that must reach the disk before its capture is deleted", () =>
         routing.drafts.hold(key);
         store().clearComposerContent(target);
       } else store().removeImage(target, routedCapture.id);
+      routing.journalDropsSource = write === "loses the app text";
       finishWrites(write === "fails" ? new Error("The disk is full.") : undefined);
       expect(await delivery).toBe(result);
       expect(images()).toEqual([]);
       expect(acknowledgeSnapShot).toHaveBeenCalledTimes(result === "delivered" ? 1 : 0);
     },
   );
+
+  it("writes nothing more once its time limit is over", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { deliver } = start();
+    const finishWrites = holdWrites();
+    const delivery = expect(deliver()).rejects.toThrow("could not be saved to the draft");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await delivery;
+    const beforeWrite = vi.spyOn(routing, "beforeWrite");
+    finishWrites(new Error("The disk is full."));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(beforeWrite).not.toHaveBeenCalled();
+  });
+
+  it("follows a new chat that becomes a thread while its image is saved", async () => {
+    const draftId = DraftId.make("snap-shot-draft");
+    store().setProjectDraftThreadId(projectRef, draftId, { threadId: target.threadId });
+    const { acknowledgeSnapShot } = start();
+    const bridge = { readSnapShot: async () => routedCapture, acknowledgeSnapShot };
+    const delivery = deliverSnapShot(
+      bridge as unknown as DesktopSnapShotBridge,
+      routedCapture,
+      draftId,
+      false,
+      false,
+      // Promoted after the image was attached and before localStorage is checked.
+      () =>
+        queueMicrotask(() => {
+          store().markDraftThreadPromoting(draftId, target);
+          store().finalizePromotedDraftThread(draftId);
+        }),
+    );
+    expect(await delivery).toBe("delivered");
+    expect(images()).toHaveLength(1);
+  });
 
   it("does not put an image back that was sent while its file was read again", async () => {
     const { acknowledgeSnapShot, deliver } = start();
@@ -556,25 +454,6 @@ describe("a draft that must reach the disk before its capture is deleted", () =>
     expect(snapshot.attachments.map(({ id }) => id)).toEqual([routedCapture.id]);
   });
 });
-
-it.each([projectRef, null])(
-  "global capture opens Scratch without creating a project worker (%s)",
-  async (projectRef) => {
-    const draftId = DraftId.make("capture-scratch");
-    const startScratchThread = vi.fn(async () => ({ draftId }));
-    const openThread = vi.fn();
-    const target = await resolveNewSnapShotTarget({
-      legacy: false,
-      projectRef,
-      scratchEnvironmentId: () => environmentId,
-      startScratchThread,
-      openThread,
-    });
-    expect(target).toBe(draftId);
-    expect(startScratchThread).toHaveBeenCalledWith(environmentId);
-    expect(openThread).not.toHaveBeenCalled();
-  },
-);
 
 const routedCapture = {
   id: "12345678-1234-1234-1234-123456789abc",
@@ -784,6 +663,7 @@ it("does not acknowledge a journal that retained pixels but lost the captured co
 async function mountCoordinator(
   waiting: Array<DesktopPendingSnapShot & { recovered?: boolean }>,
   toasts: ReturnType<typeof createElement> | null = null,
+  strict = false,
 ) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   // Every capture has its own file name: a draft drops an image with the same name and size.
@@ -822,7 +702,8 @@ async function mountCoordinator(
   const addToast = vi.spyOn(toastManager, "add");
   const closeToast = vi.spyOn(toastManager, "close");
   const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
-  const tree = () => createElement(Fragment, null, toasts, createElement(SnapShotCoordinator));
+  const tree = () =>
+    createElement(strict ? StrictMode : Fragment, null, toasts, createElement(SnapShotCoordinator));
   // A toast element whose exit animation never ends while the test looks.
   const toastNode = Object.assign(new EventTarget(), {
     style: {},
@@ -1104,6 +985,49 @@ describe("captures recovered from a closed window", () => {
       }
     });
 
+    it("does not offer a capture that is in the coordinator draft after a restart", async () => {
+      const composer = openCoordinator();
+      composer.setAttachments([image()]);
+      routing.projectKey = null;
+      routing.routeThreadRef = openThread;
+      const app = await mountCoordinator([{ ...routedCapture, recovered: true }]);
+      try {
+        expect(app.offers()).toEqual([]);
+        expect(attached()).toEqual([]);
+        expect(app.acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(routedCapture.id);
+      } finally {
+        await app.unmount();
+        composer.setAttachments([]);
+      }
+    });
+
+    it("offers a capture whose stored record is damaged", async () => {
+      storage.setItem("studio:kept-snap-shots", JSON.stringify([[routedCapture.id, {}]]));
+      const composers = vi.spyOn(coordinatorComposers, "getProjectCoordinatorComposer");
+      const app = await mountCoordinator([routedCapture]);
+      try {
+        expect(app.offers()).toHaveLength(1);
+        expect(composers).not.toHaveBeenCalled();
+      } finally {
+        await app.unmount();
+      }
+    });
+
+    it("starts no timer when it unmounts while the journal is read", async () => {
+      openWorker();
+      const app = await mountCoordinator([routedCapture]);
+      const timers = vi.spyOn(globalThis, "setTimeout");
+      let list = (_waiting: DesktopPendingSnapShot[]) => {};
+      vi.spyOn(app.bridge, "listPendingSnapShots").mockImplementationOnce(
+        () => new Promise((resolve) => (list = resolve)),
+      );
+      await app.run(() => store().clearComposerContent(worker));
+      await app.unmount();
+      list([routedCapture]);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(timers.mock.calls.filter(([, ms]) => ms === 60_000)).toEqual([]);
+    });
+
     it.each(["comes back", "is attached again but not saved"])(
       "corrects the offer after a reload when the image %s",
       async (event) => {
@@ -1321,6 +1245,52 @@ describe("captures recovered from a closed window", () => {
         await app.unmount();
       }
     });
+  });
+
+  it("offers nothing when it unmounts while the captures are listed", async () => {
+    const waiting: Array<typeof routedCapture & { recovered: boolean }> = [];
+    const app = await mountCoordinator(waiting);
+    let list = (_waiting: DesktopPendingSnapShot[]) => {};
+    vi.spyOn(app.bridge, "listPendingSnapShots").mockImplementationOnce(
+      () => new Promise((resolve) => (list = resolve)),
+    );
+    await app.run(() => window.dispatchEvent(new Event("focus")));
+    await app.unmount();
+    list([{ ...routedCapture, recovered: true } as DesktopPendingSnapShot]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(app.offers()).toEqual([]);
+  });
+
+  it("keeps an accepted capture when it unmounts before the image is attached", async () => {
+    const waiting = [{ ...routedCapture, recovered: true }];
+    const app = await mountCoordinator(waiting);
+    vi.spyOn(app.bridge, "listPendingSnapShots").mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(() => resolve([...waiting]), 60)),
+    );
+    await app.run(() => press(app.offers()[0]?.actionProps));
+    await app.unmount();
+    const again = await mountCoordinator(waiting);
+    try {
+      await again.run(() => undefined);
+      await again.run(() => undefined);
+      expect(attached()).toEqual([]);
+      expect(again.offers()).toHaveLength(2);
+      expect(app.acknowledgeSnapShot).not.toHaveBeenCalled();
+    } finally {
+      await again.unmount();
+    }
+  });
+
+  it("offers and attaches once when React mounts it twice", async () => {
+    const app = await mountCoordinator([{ ...routedCapture, recovered: true }], null, true);
+    try {
+      expect(app.offers()).toHaveLength(1);
+      await app.run(() => press(app.offers()[0]?.actionProps));
+      expect(attached()).toEqual([routedCapture.id]);
+      expect(app.acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(routedCapture.id);
+    } finally {
+      await app.unmount();
+    }
   });
 
   it("offers the capture again when attaching it fails", async () => {

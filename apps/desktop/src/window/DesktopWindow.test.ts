@@ -2833,12 +2833,15 @@ describe("DesktopWindow", () => {
           // The mark stays as it was, so only the fresh time of the other file protects the capture.
           remove: (path, options) =>
             path.endsWith(".offered") ? real.remove(`${path}.missing`) : real.remove(path, options),
-          writeFileString: (path, data) => real.writeFileString(`${path}/missing`, data),
+          open: (path, options) =>
+            real.open(path.endsWith(".offered") ? `${path}/missing` : path, options),
         });
         yield* Effect.gen(function* () {
           assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
           yield* readSnapShot.handler(captureOne, main.event);
         }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window], lockedFile)));
+        const mark = yield* real.stat(`${stateDir}/snap-shots/${captureOne}.offered`);
+        assert.equal(Number(mark.size), 0, "The mark was withdrawn instead");
 
         // Persi quit before the attachment was saved, and starts again past the old limit.
         yield* TestClock.setTime(expiryNow + 2_000);
@@ -3368,6 +3371,39 @@ describe("DesktopWindow", () => {
         assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
       }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window])));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each(["at once", "after a first Attach that failed"])(
+    "keeps a capture accepted after the clock moved back when the mark cannot be synced, %s",
+    (accepted) =>
+      Effect.gen(function* () {
+        const { stateDir, main, offered } = yield* offeredCapture();
+        // Later than the test's clock and the real one, which times what the test writes.
+        const future = Date.parse("2100-01-01T00:00:00.000Z");
+        const time = DateTime.toDate(DateTime.makeUnsafe(future));
+        const { utimes } = yield* FileSystem.FileSystem;
+        yield* utimes(`${stateDir}/snap-shots/${captureOne}.offered`, time, time);
+        let syncs = accepted === "at once";
+        const { layer, powerCut } = yield* unsyncedDisk(stateDir, {
+          syncs: (path) => syncs && !path.endsWith(".offered"),
+        });
+        yield* Effect.gen(function* () {
+          assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
+          if (!syncs) {
+            const first = yield* Effect.exit(readSnapShot.handler(captureOne, main.event));
+            assert(Exit.isFailure(first), "Attach was accepted");
+            syncs = true;
+          }
+          yield* readSnapShot.handler(captureOne, main.event);
+        }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window], layer)));
+
+        yield* powerCut;
+        yield* TestClock.setTime(future + 2 * expiryLimitMs);
+        yield* Effect.gen(function* () {
+          yield* (yield* DesktopSnapShot.DesktopSnapShot).initialize;
+          assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
+        }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window])));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("refuses Attach when nothing can be forced to the disk", () =>
