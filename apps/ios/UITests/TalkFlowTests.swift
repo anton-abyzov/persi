@@ -34,4 +34,36 @@ final class TalkFlowTests: SWCUITestCase {
     attachScreenshot("Talk turn running")
     XCTAssertNotNil(waitForValue(button, in: [""], timeout: 30), "The turn never ended")
   }
+
+  /// Sample data opened from the welcome screen runs its turn at a pace a
+  /// person can watch, so the Live Activity is still there after going Home,
+  /// and the turn ends by itself while the app is in the background.
+  func testSampleDataFromTheWelcomeScreenRunsAWatchableTurn() throws {
+    launch(fixture: "empty")
+    tap(button("Explore with sample data"))
+    waitForHome()
+    try requireModalDrawer("its Persi row has no Talk button")
+    openDrawer()
+    XCTAssertTrue(waitUntil { self.talk.isHittable }, "The Persi row has no Talk button")
+    let button = talk
+    let started = Date()
+    button.tap()
+    XCTAssertNotNil(waitForValue(button, in: ["Listening"], timeout: 5), "The turn never started listening")
+    // Still running well after the quick pace would have ended it.
+    settle(3)
+    XCTAssertNotEqual(button.value as? String ?? "", "", "The turn ended before a person could leave the app")
+    attachScreenshot("Sample turn running")
+    XCUIDevice.shared.press(.home)
+    settle(2)
+    let home = XCUIScreen.main.screenshot()
+    let attachment = XCTAttachment(screenshot: home)
+    attachment.name = "Home with the Live Activity"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    // Long enough for the whole turn: 4 s listening, the reply, at most 12 s speaking.
+    settle(22)
+    app.activate()
+    XCTAssertNotNil(waitForValue(talk, in: [""], timeout: 3), "The turn did not end while the app was in the background")
+    XCTAssertGreaterThan(Date().timeIntervalSince(started), 9)
+  }
 }
