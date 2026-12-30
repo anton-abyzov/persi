@@ -8,6 +8,7 @@ import {
   relayAgentActivityRows,
   relayConnectAccounts,
   relayEnvironmentLinks,
+  relayManagedEndpointAllocations,
 } from "../persistence/schema.ts";
 import { makeSqliteD1 } from "../testing/sqliteD1.ts";
 import * as AccountDeletion from "./AccountDeletion.ts";
@@ -76,6 +77,8 @@ describe("account deletion on the Worker's database", () => {
         link("user-b", "other-machine", "key-4"),
         link("user-a", "left-machine", "key-5"),
         link("user-b", "left-machine", "key-5", now),
+        link("user-a", "two-key-machine", "key-6"),
+        link("user-b", "two-key-machine", "key-7"),
       ]);
       yield* db.insert(relayAgentActivityRows).values([
         activity("own-machine", "key-1", "own"),
@@ -84,17 +87,59 @@ describe("account deletion on the Worker's database", () => {
         activity("shared-machine", "key-3", "shared"),
         activity("other-machine", "key-4", "other"),
         activity("left-machine", "key-5", "left"),
+        activity("two-key-machine", "key-6", "two-key-own"),
+        activity("two-key-machine", "key-7", "two-key-other"),
       ]);
       const records = yield* AccountDeletion.AccountRecords;
       expect(yield* records.deleteUserRows({ userId: "user-a" })).toBe(true);
       const kept = yield* db
         .select({ threadId: relayAgentActivityRows.threadId })
         .from(relayAgentActivityRows);
-      expect(kept.map((row) => row.threadId).toSorted()).toEqual(["other", "shared"]);
+      expect(kept.map((row) => row.threadId).toSorted()).toEqual(["other", "shared", "two-key-other"]);
       const links = yield* db
         .select({ userId: relayEnvironmentLinks.userId })
         .from(relayEnvironmentLinks);
       expect(new Set(links.map((row) => row.userId))).toEqual(new Set(["user-b"]));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        AccountDeletion.layerAccountRecords.pipe(Layer.provideMerge(layerWorkerRelayDb())),
+      ),
+    ),
+  );
+
+  it.effect("keeps thread activity while the account still holds a managed endpoint", () =>
+    Effect.gen(function* () {
+      const db = yield* RelayDb.RelayDb;
+      yield* db.insert(relayEnvironmentLinks).values({
+        userId: "user-a",
+        environmentId: "own-machine",
+        environmentPublicKey: "key-1",
+        endpointHttpBaseUrl: "https://example.test",
+        endpointWsBaseUrl: "wss://example.test",
+        endpointProviderKind: "manual",
+        createdAt: now,
+        updatedAt: now,
+      } as typeof relayEnvironmentLinks.$inferInsert);
+      yield* db.insert(relayManagedEndpointAllocations).values({
+        userId: "user-a",
+        environmentId: "own-machine",
+        hostname: "own.example.test",
+        tunnelName: "own",
+        createdAt: now,
+        updatedAt: now,
+      } as typeof relayManagedEndpointAllocations.$inferInsert);
+      yield* db.insert(relayAgentActivityRows).values({
+        environmentId: "own-machine",
+        environmentPublicKey: "key-1",
+        threadId: "own",
+        stateJson: { title: "own" },
+        updatedAt: now,
+        createdAt: now,
+      } as unknown as typeof relayAgentActivityRows.$inferInsert);
+      const records = yield* AccountDeletion.AccountRecords;
+      expect(yield* records.deleteUserRows({ userId: "user-a" })).toBe(false);
+      expect(yield* db.select().from(relayAgentActivityRows)).toHaveLength(1);
     }).pipe(
       Effect.scoped,
       Effect.provide(
