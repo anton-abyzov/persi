@@ -68,6 +68,7 @@ private struct SetupWelcomeView: View {
             .foregroundStyle(Color.weave.ink)
         }
         if isShort { actions }
+        DeviceChatButton()
         VStack(spacing: WeaveSpacing.s1) {
           Text("One SI for all your work.")
           Text("SI is short for super intelligence: the models you already use, working as one.")

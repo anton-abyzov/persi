@@ -73,6 +73,7 @@ private struct AideSeatWatcher: View {
 private struct AppScreens: View {
   let model: AppModel
   @State private var router: AppRouter
+  @State private var deviceChatPresented = false
   @State private var keyboardInset: CGFloat = 0
   @Environment(\.sampleData) private var sampleData
   @Environment(\.headerTopPadding) private var headerTopPadding
@@ -91,6 +92,8 @@ private struct AppScreens: View {
       WaitingDeviceLinks()
       screens
     }
+    .environment(\.showDeviceChat, sampleData.isActive ? nil : $deviceChatPresented)
+    .sheet(isPresented: $deviceChatPresented) { DeviceChatView() }
     .sheet(item: $router.sheet) { sheet in
       SheetHost(sheet: sheet)
         .environment(model)
@@ -317,6 +320,7 @@ private struct OfflineMachinesView: View {
         if model.connect != nil, offline.contains(where: \.canRetryConnection) {
           WeaveButton("Reconnect", kind: .secondary, action: reconnect)
         }
+        DeviceChatButton()
         WeaveButton("Machines", kind: .ghost) { router.push(.machines) }
       }
       .padding(.top, WeaveSpacing.s8 * 2)
