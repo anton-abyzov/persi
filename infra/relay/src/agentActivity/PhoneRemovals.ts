@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as RelayDb from "../db.ts";
+import { accountNotDeleted } from "../persistence/accountNotDeleted.ts";
 import {
   relayAccountDeletions,
   relayClientKeys,
@@ -420,7 +421,11 @@ export const make = Effect.gen(function* () {
         // One batch: the removal is recorded exactly when the phone stops
         // receiving pushes.
         yield* RelayDb.batch(db, [
-          db.insert(relayMobileDeviceRemovals).values(rows),
+          ...rows.map((row) =>
+            db.insert(relayMobileDeviceRemovals).select(
+              RelayDb.rowWhere(relayMobileDeviceRemovals, row, accountNotDeleted(input.userId)),
+            ),
+          ),
           ...(deviceIds.length > 0
             ? [
                 db

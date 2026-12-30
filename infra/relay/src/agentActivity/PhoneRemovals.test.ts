@@ -7,6 +7,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as RelayDb from "../db.ts";
 import {
+  relayAccountDeletions,
   relayClientKeys,
   relayLiveActivities,
   relayMobileDeviceRemovals,
@@ -164,6 +165,30 @@ describe("PhoneRemovals", () => {
         proofKeyThumbprints: [],
       });
       expect(yield* removals.findBlocking({ userId: USER, deviceId: "missing" })).toBeNull();
+    }).pipe(Effect.provide(layer())),
+  );
+
+  it.effect("records no removal for an account whose deletion has started", () =>
+    Effect.gen(function* () {
+      const removals = yield* PhoneRemovals.PhoneRemovals;
+      const db = yield* RelayDb.RelayDb;
+      yield* register("phone-a", { key: "key-a" });
+      yield* register("phone-b", { userId: "user-2", key: "key-b" });
+      yield* db
+        .insert(relayAccountDeletions)
+        .values({ userId: USER, startedAt: "2026-10-31T00:00:00.000Z" });
+
+      yield* removals.remove({ userId: USER, deviceId: "phone-a" });
+      yield* removals.remove({ userId: "user-2", deviceId: "phone-b" });
+      const recorded = yield* db
+        .select({
+          userId: relayMobileDeviceRemovals.userId,
+          deviceId: relayMobileDeviceRemovals.deviceId,
+        })
+        .from(relayMobileDeviceRemovals);
+      expect(recorded).toEqual([{ userId: "user-2", deviceId: "phone-b" }]);
+      // The phone itself still goes.
+      expect((yield* deviceIds()).devices).toEqual([]);
     }).pipe(Effect.provide(layer())),
   );
 

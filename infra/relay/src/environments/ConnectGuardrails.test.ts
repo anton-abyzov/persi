@@ -7,6 +7,7 @@ import * as Redacted from "effect/Redacted";
 import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
 import {
+  relayAccountDeletions,
   relayConnectEntitlementEvents,
   relayConnectEntitlements,
   relayConnectPromos,
@@ -181,6 +182,28 @@ describe("ConnectGuardrails ended entitlements", () => {
         "unlinked_over_limit",
         "unlinked_over_limit",
       ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("records nothing for an account deleted while its unlink ran", () => {
+    const { layer } = harness();
+    return Effect.gen(function* () {
+      yield* seed;
+      const db = yield* RelayDb.RelayDb;
+      yield* db
+        .update(relayConnectEntitlements)
+        .set({ noticeSentAt: "1969-12-01T00:00:00.000Z" })
+        .where(undefined as never);
+      const guardrails = yield* ConnectGuardrails.ConnectGuardrails;
+      const result = yield* guardrails.endExpiredEntitlements(() =>
+        db
+          .insert(relayAccountDeletions)
+          .values({ userId: "buyer", startedAt: at })
+          .onConflictDoNothing()
+          .pipe(Effect.as(true)),
+      );
+      expect(result.unlinked).toBe(2);
+      expect(yield* db.select().from(relayConnectEntitlementEvents)).toEqual([]);
     }).pipe(Effect.provide(layer));
   });
 

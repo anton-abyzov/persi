@@ -21,10 +21,25 @@ const waiting: RelayAgentActivityState = {
 };
 const device = { user_id: "owner", device_id: "phone" };
 
+/** A publish is stored only for a machine with an active link. */
+const linkMachine = (
+  database: ReturnType<typeof makeSqliteD1>["database"],
+  environmentId: string,
+) =>
+  database
+    .prepare(`INSERT INTO relay_environment_links
+      (user_id, environment_id, environment_public_key, endpoint_http_base_url,
+       endpoint_ws_base_url, endpoint_provider_kind, created_at, updated_at)
+      VALUES ('owner', ?, 'key', '', '', 'managed', '', '')`)
+    .run(environmentId);
+
 it.effect(
   "reserves an alert across concurrent publishes, retries failed devices and enforces the thread cooldown",
-  () =>
-    Effect.gen(function* () {
+  () => {
+    const { database, d1 } = makeSqliteD1();
+    linkMachine(database, "env");
+    linkMachine(database, "other");
+    return Effect.gen(function* () {
       const rows = yield* AgentActivityRows.AgentActivityRows;
       const publish = (state: RelayAgentActivityState) =>
         rows.upsert({ environmentPublicKey: "key", state });
@@ -69,13 +84,40 @@ it.effect(
       expect(yield* send(at(31, "waiting_for_approval"))).toBe("queued");
       expect(yield* publish(at(30, "running"))).toBeUndefined();
       expect(yield* send(at(31, "waiting_for_approval"))).toBeNull();
-    }).pipe(Effect.provide(AgentActivityRows.layer.pipe(Layer.provide(layerSqliteRelayDb())))),
+    }).pipe(
+      Effect.provide(AgentActivityRows.layer.pipe(Layer.provide(layerSqliteRelayDb(d1)))),
+      Effect.ensuring(Effect.sync(() => database.close())),
+    );
+  },
 );
+
+it.effect("queues no alert for an account whose deletion has started", () => {
+  const { database, d1 } = makeSqliteD1();
+  linkMachine(database, "env");
+  database
+    .prepare("INSERT INTO relay_account_deletions (user_id, started_at) VALUES ('owner', '')")
+    .run();
+  return Effect.gen(function* () {
+    const rows = yield* AgentActivityRows.AgentActivityRows;
+    const claim = yield* rows.upsert({ environmentPublicKey: "key", state: waiting });
+    if (!claim) throw new Error("The machine is still linked, so its publish is stored");
+    const queued: Array<string> = [];
+    const enqueue = (user_id: string) =>
+      claim({ ...device, user_id }, Effect.sync(() => queued.push(user_id)));
+    expect(yield* enqueue("owner")).toBeNull();
+    yield* enqueue("other-account");
+    expect(queued).toEqual(["other-account"]);
+  }).pipe(
+    Effect.provide(AgentActivityRows.layer.pipe(Layer.provide(layerSqliteRelayDb(d1)))),
+    Effect.ensuring(Effect.sync(() => database.close())),
+  );
+});
 
 it.effect(
   "keeps a waiting row from before deployment silent until its next phase transition",
   () => {
     const { database, d1 } = makeSqliteD1();
+    linkMachine(database, waiting.environmentId);
     database
       .prepare(`INSERT INTO relay_agent_activity_rows
     (environment_id, environment_public_key, thread_id, state_json, updated_at, created_at)

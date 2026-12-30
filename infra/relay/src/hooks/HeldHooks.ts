@@ -43,6 +43,12 @@ export class HeldHooks extends Context.Service<
       endpointKey: string,
     ) => Effect.Effect<HookEndpoint | null, PersistenceError>;
     /**
+     * Whether an active managed link still owns the endpoint key, ready or not:
+     * a machine that shut down released its tunnel but keeps its link, and what
+     * is held for it must stay.
+     */
+    readonly hasLink: (endpointKey: string) => Effect.Effect<boolean, PersistenceError>;
+    /**
      * Saves an environment's opt-in. Opting out also drops what is already held,
      * rather than delivering it later to an environment that said it does not
      * want it. Only the links the caller's environment key proved are touched.
@@ -66,9 +72,8 @@ const make = Effect.gen(function* () {
   const settings = yield* RelayConfiguration.RelayConfiguration;
   const inbox = yield* HookInbox.HookInbox;
 
-  const resolveEndpoint: HeldHooks["Service"]["resolveEndpoint"] = Effect.fn(
-    "relay.hooks.resolve_endpoint",
-  )(function* (endpointKey) {
+  /** The allocation an endpoint key names and its active managed link, if both exist. */
+  const findLinked = Effect.fnUntraced(function* (endpointKey: string) {
     if (!settings.managedEndpointNamespace) return null;
     const allocation = yield* allocations.getByTunnelName(
       managedEndpointTunnelNameForKey(settings.managedEndpointNamespace, endpointKey),
@@ -78,7 +83,15 @@ const make = Effect.gen(function* () {
       environmentId: allocation.environmentId,
       userId: allocation.userId,
     });
-    if (!link) return null;
+    return link ? { allocation, link } : null;
+  });
+
+  const resolveEndpoint: HeldHooks["Service"]["resolveEndpoint"] = Effect.fn(
+    "relay.hooks.resolve_endpoint",
+  )(function* (endpointKey) {
+    const linked = yield* findLinked(endpointKey);
+    if (linked === null) return null;
+    const { allocation, link } = linked;
     const result = validateManagedEndpoint({
       link,
       allocation,
@@ -91,6 +104,12 @@ const make = Effect.gen(function* () {
       holdWhileOffline: link.holdWebhooksWhileOffline,
     };
   });
+
+  const hasLink: HeldHooks["Service"]["hasLink"] = Effect.fn("relay.hooks.has_link")(
+    function* (endpointKey) {
+      return (yield* findLinked(endpointKey)) !== null;
+    },
+  );
 
   /**
    * Endpoint keys of the managed links the calling environment key proved.
@@ -137,7 +156,7 @@ const make = Effect.gen(function* () {
     return pending;
   });
 
-  return HeldHooks.of({ resolveEndpoint, setHoldWhileOffline, wake });
+  return HeldHooks.of({ resolveEndpoint, hasLink, setHoldWhileOffline, wake });
 });
 
 export const layer = Layer.effect(HeldHooks, make);

@@ -11,6 +11,7 @@ import { and, eq, inArray, ne } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
+import { accountNotDeleted } from "../persistence/accountNotDeleted.ts";
 import { relayLiveActivities, relayMobileDevices } from "../persistence/schema.ts";
 
 export class DeviceRegistrationPersistenceError extends Schema.TaggedError<DeviceRegistrationPersistenceError>()(
@@ -164,11 +165,19 @@ export const make = Effect.gen(function* () {
       // the raw Proxy into the fiber runtime, which spins the isolate at 100%
       // CPU (registrations then hang until the client aborts) — keep every db
       // chain directly yielded.
+      //
+      // A late registration from a deleted account is not stored below, so it
+      // must not take the tokens from the account that uses the phone now.
       if (registration.pushToken) {
         yield* db
           .update(relayMobileDevices)
           .set({ pushToken: null, updatedAt })
-          .where(eq(relayMobileDevices.pushToken, registration.pushToken))
+          .where(
+            and(
+              eq(relayMobileDevices.pushToken, registration.pushToken),
+              accountNotDeleted(input.userId),
+            ),
+          )
           .pipe(
             Effect.mapError(
               (cause) =>
@@ -185,7 +194,12 @@ export const make = Effect.gen(function* () {
         yield* db
           .update(relayMobileDevices)
           .set({ pushToStartToken: null, updatedAt })
-          .where(eq(relayMobileDevices.pushToStartToken, registration.pushToStartToken))
+          .where(
+            and(
+              eq(relayMobileDevices.pushToStartToken, registration.pushToStartToken),
+              accountNotDeleted(input.userId),
+            ),
+          )
           .pipe(
             Effect.mapError(
               (cause) =>
@@ -201,27 +215,33 @@ export const make = Effect.gen(function* () {
 
       yield* db
         .insert(relayMobileDevices)
-        .values({
-          userId: input.userId,
-          deviceId: registration.deviceId,
-          label: registration.label,
-          platform: registration.platform,
-          iosMajorVersion: registration.iosMajorVersion ?? null,
-          androidApiLevel: registration.androidApiLevel ?? null,
-          appVersion: registration.appVersion ?? null,
-          bundleId: registration.bundleId ?? null,
-          apsEnvironment: registration.apsEnvironment ?? null,
-          pushToken: registration.pushToken ?? null,
-          pushToStartToken: registration.pushToStartToken ?? null,
-          proofKeyThumbprint: input.proofKeyThumbprint ?? null,
-          clerkSessionId: input.clerkSessionId ?? null,
-          model: registration.model ?? null,
-          lastSeenAt: updatedAt,
-          phoneIdentity: input.phoneIdentity ?? null,
-          preferencesJson: registration.preferences,
-          createdAt: updatedAt,
-          updatedAt,
-        })
+        .select(
+          RelayDb.rowWhere(
+            relayMobileDevices,
+            {
+              userId: input.userId,
+              deviceId: registration.deviceId,
+              label: registration.label,
+              platform: registration.platform,
+              iosMajorVersion: registration.iosMajorVersion ?? null,
+              androidApiLevel: registration.androidApiLevel ?? null,
+              appVersion: registration.appVersion ?? null,
+              bundleId: registration.bundleId ?? null,
+              apsEnvironment: registration.apsEnvironment ?? null,
+              pushToken: registration.pushToken ?? null,
+              pushToStartToken: registration.pushToStartToken ?? null,
+              proofKeyThumbprint: input.proofKeyThumbprint ?? null,
+              clerkSessionId: input.clerkSessionId ?? null,
+              model: registration.model ?? null,
+              lastSeenAt: updatedAt,
+              phoneIdentity: input.phoneIdentity ?? null,
+              preferencesJson: registration.preferences,
+              createdAt: updatedAt,
+              updatedAt,
+            },
+            accountNotDeleted(input.userId),
+          ),
+        )
         .onConflictDoUpdate({
           target: [relayMobileDevices.userId, relayMobileDevices.deviceId],
           set: {

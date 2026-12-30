@@ -15,7 +15,7 @@ import {
   RelayAdminPrincipal,
   RelayAdminTargetNotFoundError,
 } from "@specweave-studio/contracts/relayAdmin";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
@@ -30,7 +30,12 @@ import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
 import { unlinkEnvironmentRecord } from "../environments/EnvironmentUnlink.ts";
 import * as PhoneRemovalApi from "../http/PhoneRemovalApi.ts";
-import { relayAdminActions, relayManagedTunnelLimits } from "../persistence/schema.ts";
+import { accountNotDeleted } from "../persistence/accountNotDeleted.ts";
+import {
+  relayAdminActions,
+  relayEnvironmentLinks,
+  relayManagedTunnelLimits,
+} from "../persistence/schema.ts";
 import { unavailable } from "./ConnectAdmin.ts";
 import * as ConnectAdminQueries from "./ConnectAdminQueries.ts";
 
@@ -89,6 +94,9 @@ const fromJson = (text: string | null): unknown => {
   }
 };
 
+/** Why a record was refused: it would outlive the account it names. */
+const ACCOUNT_DELETED = "the account is deleted";
+
 const decodeLimit = Schema.decodeUnknownOption(RelayAdminMachineLimit);
 const decodeSetting = Schema.decodeUnknownOption(RelayAdminMachineLimitSetting);
 const decodeKind = Schema.decodeUnknownOption(RelayAdminActionKind);
@@ -126,21 +134,35 @@ export const makeLog = Effect.gen(function* () {
     begin: Effect.fn("relay.admin.actions.begin")(function* (input) {
       const id = yield* crypto.randomUUIDv4.pipe(Effect.mapError(fail("begin")));
       const now = DateTime.formatIso(yield* DateTime.now);
-      yield* db
+      // The deletion removes the links and these records in one batch, and no
+      // link follows it. While a link is left, an owner can still finish the
+      // unlink of a deletion that stopped partway.
+      const notDeleted = sql`${accountNotDeleted(input.targetUserId)} or exists (
+        select 1 from ${relayEnvironmentLinks} as l where l.user_id = ${input.targetUserId}
+      )`;
+      const written = yield* db
         .insert(relayAdminActions)
-        .values({
-          id,
-          ownerUserId: input.ownerUserId,
-          action: input.action,
-          targetUserId: input.targetUserId,
-          targetId: input.targetId,
-          targetLabel: input.targetLabel,
-          beforeJson: null,
-          afterJson: null,
-          outcome: "started",
-          createdAt: now,
-        })
+        .select(
+          RelayDb.rowWhere(
+            relayAdminActions,
+            {
+              id,
+              ownerUserId: input.ownerUserId,
+              action: input.action,
+              targetUserId: input.targetUserId,
+              targetId: input.targetId,
+              targetLabel: input.targetLabel,
+              beforeJson: null,
+              afterJson: null,
+              outcome: "started",
+              createdAt: now,
+            },
+            notDeleted,
+          ),
+        )
+        .returning({ id: relayAdminActions.id })
         .pipe(Effect.mapError(fail("begin")));
+      if (written.length === 0) return yield* fail("begin")(ACCOUNT_DELETED);
       return id;
     }),
     finish: Effect.fn("relay.admin.actions.finish")(function* (id, outcome) {
@@ -153,33 +175,49 @@ export const makeLog = Effect.gen(function* () {
     setMachineLimit: Effect.fn("relay.admin.actions.setMachineLimit")(function* (input) {
       const id = yield* crypto.randomUUIDv4.pipe(Effect.mapError(fail("set-machine-limit")));
       const now = DateTime.formatIso(yield* DateTime.now);
-      const record = db.insert(relayAdminActions).values({
-        id,
-        ownerUserId: input.ownerUserId,
-        action: "set_machine_limit",
-        targetUserId: input.targetUserId,
-        targetId: null,
-        targetLabel: null,
-        beforeJson: toJson(input.before),
-        afterJson: toJson(input.setting),
-        outcome: "done",
-        createdAt: now,
-      });
+      const notDeleted = accountNotDeleted(input.targetUserId);
+      const record = db
+        .insert(relayAdminActions)
+        .select(
+          RelayDb.rowWhere(
+            relayAdminActions,
+            {
+              id,
+              ownerUserId: input.ownerUserId,
+              action: "set_machine_limit",
+              targetUserId: input.targetUserId,
+              targetId: null,
+              targetLabel: null,
+              beforeJson: toJson(input.before),
+              afterJson: toJson(input.setting),
+              outcome: "done",
+              createdAt: now,
+            },
+            notDeleted,
+          ),
+        )
+        .returning({ id: relayAdminActions.id });
       const { setting } = input;
       const change =
         setting.kind === "default"
           ? db
               .delete(relayManagedTunnelLimits)
-              .where(eq(relayManagedTunnelLimits.userId, input.targetUserId))
+              .where(and(eq(relayManagedTunnelLimits.userId, input.targetUserId), notDeleted))
           : db
               .insert(relayManagedTunnelLimits)
-              .values({
-                userId: input.targetUserId,
-                maxTunnels: setting.kind === "limited" ? setting.maxMachines : 0,
-                unlimited: setting.kind === "unlimited",
-                createdAt: now,
-                updatedAt: now,
-              })
+              .select(
+                RelayDb.rowWhere(
+                  relayManagedTunnelLimits,
+                  {
+                    userId: input.targetUserId,
+                    maxTunnels: setting.kind === "limited" ? setting.maxMachines : 0,
+                    unlimited: setting.kind === "unlimited",
+                    createdAt: now,
+                    updatedAt: now,
+                  },
+                  notDeleted,
+                ),
+              )
               .onConflictDoUpdate({
                 target: relayManagedTunnelLimits.userId,
                 set: {
@@ -188,7 +226,12 @@ export const makeLog = Effect.gen(function* () {
                   updatedAt: now,
                 },
               });
-      yield* RelayDb.batch(db, [record, change]).pipe(Effect.mapError(fail("set-machine-limit")));
+      const [written] = yield* RelayDb.batch(db, [record, change]).pipe(
+        Effect.mapError(fail("set-machine-limit")),
+      );
+      if (written === undefined || written.length === 0) {
+        return yield* fail("set-machine-limit")(ACCOUNT_DELETED);
+      }
     }),
     list: Effect.fn("relay.admin.actions.list")(function* (limit) {
       const rows = yield* db

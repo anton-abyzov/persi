@@ -3,43 +3,48 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as RelayDb from "../db.ts";
-import { relayDeliveryAttempts } from "../persistence/schema.ts";
+import { relayAccountDeletions, relayDeliveryAttempts } from "../persistence/schema.ts";
 import { layerSqliteRelayDb } from "../testing/sqliteD1.ts";
 import * as DeliveryAttempts from "./DeliveryAttempts.ts";
 
-describe("DeliveryAttempts", () => {
-  it.effect("records the signed queue source job id for APNs delivery auditability", () => {
-    const insertedValues: Array<Record<string, unknown>> = [];
-    const fakeDb = {
-      insert: (table: unknown) => {
-        expect(table).toBe(relayDeliveryAttempts);
-        return {
-          values: (values: Record<string, unknown>) => {
-            insertedValues.push(values);
-            return Effect.void;
-          },
-        };
-      },
-    } as unknown as RelayDb.RelayDb["Service"];
+const layerSqlite = () =>
+  DeliveryAttempts.layer.pipe(
+    Layer.provideMerge(layerSqliteRelayDb()),
+    Layer.provide(NodeCryptoLayer.layer),
+  );
 
-    return Effect.gen(function* () {
+const job = {
+  userId: "user-1",
+  environmentId: "env-1",
+  threadId: "thread-1",
+  deviceId: "device-1",
+  kind: "push_notification",
+  sourceJobId: "job-1",
+  token: "apns-token",
+} as const;
+
+const stored = Effect.gen(function* () {
+  const db = yield* RelayDb.RelayDb;
+  return yield* db.select().from(relayDeliveryAttempts);
+});
+
+describe("DeliveryAttempts", () => {
+  it.effect("records the signed queue source job id for APNs delivery auditability", () =>
+    Effect.gen(function* () {
       const attempts = yield* DeliveryAttempts.DeliveryAttempts;
       yield* attempts.record({
-        userId: "user-1",
-        environmentId: "env-1",
-        threadId: "thread-1",
-        deviceId: "device-1",
+        ...job,
         kind: "live_activity_update",
-        sourceJobId: "job-1",
-        token: "apns-token",
         apnsStatus: 200,
         apnsId: "apns-id",
       });
 
-      expect(insertedValues).toHaveLength(1);
-      expect(insertedValues[0]).toMatchObject({
+      const rows = yield* stored;
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
         userId: "user-1",
         environmentId: "env-1",
         threadId: "thread-1",
@@ -50,229 +55,85 @@ describe("DeliveryAttempts", () => {
         apnsStatus: 200,
         apnsId: "apns-id",
       });
-    }).pipe(
-      Effect.provide(
-        DeliveryAttempts.layer.pipe(
-          Layer.provide(NodeCryptoLayer.layer),
-          Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
-        ),
-      ),
-    );
-  });
+    }).pipe(Effect.provide(layerSqlite())),
+  );
 
-  it.effect("claims signed queue source jobs before APNs delivery", () => {
-    const insertedValues: Array<Record<string, unknown>> = [];
-    const conflictTargets: Array<unknown> = [];
-    const fakeDb = {
-      insert: (table: unknown) => {
-        expect(table).toBe(relayDeliveryAttempts);
-        return {
-          values: (values: Record<string, unknown>) => {
-            insertedValues.push(values);
-            return {
-              onConflictDoNothing: (config: { readonly target: unknown }) => {
-                conflictTargets.push(config.target);
-                return {
-                  returning: () => Effect.succeed([{ id: values.id }]),
-                };
-              },
-            };
-          },
-        };
-      },
-    } as unknown as RelayDb.RelayDb["Service"];
-
-    return Effect.gen(function* () {
+  it.effect("claims signed queue source jobs before APNs delivery", () =>
+    Effect.gen(function* () {
       const attempts = yield* DeliveryAttempts.DeliveryAttempts;
-      const claimed = yield* attempts.claimSourceJob({
-        userId: "user-1",
-        environmentId: "env-1",
-        threadId: "thread-1",
-        deviceId: "device-1",
-        kind: "push_notification",
-        sourceJobId: "job-1",
-        token: "apns-token",
-      });
+      expect(yield* attempts.claimSourceJob(job)).toBe("claimed");
 
-      expect(claimed).toBe("claimed");
-      expect(conflictTargets).toEqual([relayDeliveryAttempts.sourceJobId]);
-      expect(insertedValues[0]).toMatchObject({
+      const rows = yield* stored;
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
         kind: "push_notification",
         sourceJobId: "job-1",
         tokenSuffix: "ns-token",
         apnsStatus: null,
       });
-    }).pipe(
-      Effect.provide(
-        DeliveryAttempts.layer.pipe(
-          Layer.provide(NodeCryptoLayer.layer),
-          Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
-        ),
-      ),
-    );
-  });
+    }).pipe(Effect.provide(layerSqlite())),
+  );
 
-  it.effect("reports completed source jobs when the durable claim already exists", () => {
-    const fakeDb = {
-      insert: () => ({
-        values: () => ({
-          onConflictDoNothing: () => ({
-            returning: () => Effect.succeed([]),
-          }),
-        }),
-      }),
-      select: () => ({
-        from: () => ({
-          where: () => ({
-            limit: () =>
-              Effect.succeed([
-                {
-                  createdAt: "2026-05-26T00:00:00.000Z",
-                  apnsStatus: 200,
-                  apnsReason: null,
-                  apnsId: null,
-                  transportError: null,
-                },
-              ]),
-          }),
-        }),
-      }),
-    } as unknown as RelayDb.RelayDb["Service"];
-
-    return Effect.gen(function* () {
+  it.effect("reports completed source jobs when the durable claim already exists", () =>
+    Effect.gen(function* () {
       const attempts = yield* DeliveryAttempts.DeliveryAttempts;
-      const claimed = yield* attempts.claimSourceJob({
-        userId: "user-1",
-        environmentId: null,
-        threadId: null,
-        deviceId: "device-1",
-        kind: "live_activity_update",
-        sourceJobId: "job-1",
-        token: "apns-token",
-      });
+      yield* attempts.claimSourceJob(job);
+      yield* attempts.completeSourceJob({ sourceJobId: "job-1", apnsStatus: 200 });
+      expect(yield* attempts.claimSourceJob(job)).toBe("completed");
+      expect(yield* stored).toHaveLength(1);
+    }).pipe(Effect.provide(layerSqlite())),
+  );
 
-      expect(claimed).toBe("completed");
-    }).pipe(
-      Effect.provide(
-        DeliveryAttempts.layer.pipe(
-          Layer.provide(NodeCryptoLayer.layer),
-          Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
-        ),
-      ),
-    );
-  });
-
-  it.effect("reports in-flight source jobs while an active claim lease exists", () => {
-    const fakeDb = {
-      insert: () => ({
-        values: () => ({
-          onConflictDoNothing: () => ({
-            returning: () => Effect.succeed([]),
-          }),
-        }),
-      }),
-      select: () => ({
-        from: () => ({
-          where: () => ({
-            limit: () =>
-              Effect.succeed([
-                {
-                  createdAt: "2999-01-01T00:00:00.000Z",
-                  apnsStatus: null,
-                  apnsReason: null,
-                  apnsId: null,
-                  transportError: null,
-                },
-              ]),
-          }),
-        }),
-      }),
-    } as unknown as RelayDb.RelayDb["Service"];
-
-    return Effect.gen(function* () {
+  it.effect("reports in-flight source jobs until the claim lease expires, then reclaims them", () =>
+    Effect.gen(function* () {
       const attempts = yield* DeliveryAttempts.DeliveryAttempts;
-      const claimed = yield* attempts.claimSourceJob({
-        userId: "user-1",
-        environmentId: null,
-        threadId: null,
-        deviceId: "device-1",
-        kind: "live_activity_update",
-        sourceJobId: "job-1",
-        token: "apns-token",
-      });
+      yield* attempts.claimSourceJob(job);
+      expect(yield* attempts.claimSourceJob(job)).toBe("in_flight");
+      const [claimed] = yield* stored;
 
-      expect(claimed).toBe("in_flight");
-    }).pipe(
-      Effect.provide(
-        DeliveryAttempts.layer.pipe(
-          Layer.provide(NodeCryptoLayer.layer),
-          Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
-        ),
-      ),
-    );
-  });
+      yield* TestClock.adjust("11 minutes");
+      expect(yield* attempts.claimSourceJob(job)).toBe("claimed");
+      const [reclaimed] = yield* stored;
+      expect(reclaimed?.id).toBe(claimed?.id);
+      expect(reclaimed?.createdAt).not.toBe(claimed?.createdAt);
+      // The new claim holds a fresh lease.
+      expect(yield* attempts.claimSourceJob(job)).toBe("in_flight");
+    }).pipe(Effect.provide(layerSqlite())),
+  );
 
-  it.effect("reclaims source jobs after the claim lease expires", () => {
-    const updatedValues: Array<Record<string, unknown>> = [];
-    const fakeDb = {
-      insert: () => ({
-        values: () => ({
-          onConflictDoNothing: () => ({
-            returning: () => Effect.succeed([]),
-          }),
-        }),
-      }),
-      select: () => ({
-        from: () => ({
-          where: () => ({
-            limit: () =>
-              Effect.succeed([
-                {
-                  createdAt: "1969-12-31T23:00:00.000Z",
-                  apnsStatus: null,
-                  apnsReason: null,
-                  apnsId: null,
-                  transportError: null,
-                },
-              ]),
-          }),
-        }),
-      }),
-      update: () => ({
-        set: (values: Record<string, unknown>) => {
-          updatedValues.push(values);
-          return {
-            where: () => ({
-              returning: () => Effect.succeed([{ id: "attempt-1" }]),
-            }),
-          };
-        },
-      }),
-    } as unknown as RelayDb.RelayDb["Service"];
-
-    return Effect.gen(function* () {
+  it.effect("does not reclaim an expired claim once the account's deletion has started", () =>
+    Effect.gen(function* () {
+      const db = yield* RelayDb.RelayDb;
       const attempts = yield* DeliveryAttempts.DeliveryAttempts;
-      const claimed = yield* attempts.claimSourceJob({
-        userId: "user-1",
-        environmentId: null,
-        threadId: null,
-        deviceId: "device-1",
-        kind: "live_activity_update",
-        sourceJobId: "job-1",
-        token: "apns-token",
-      });
+      const owned = { ...job, userId: "user-deleting" };
+      yield* attempts.claimSourceJob(owned);
+      const [claimed] = yield* stored;
+      yield* db
+        .insert(relayAccountDeletions)
+        .values({ userId: "user-deleting", startedAt: "2026-11-25T00:00:00.000Z" })
+        .pipe(Effect.orDie);
 
-      expect(claimed).toBe("claimed");
-      expect(updatedValues[0]?.createdAt).toEqual(expect.any(String));
-    }).pipe(
-      Effect.provide(
-        DeliveryAttempts.layer.pipe(
-          Layer.provide(NodeCryptoLayer.layer),
-          Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
-        ),
-      ),
-    );
-  });
+      yield* TestClock.adjust("11 minutes");
+      expect(yield* attempts.claimSourceJob(owned)).toBe("completed");
+      const [after] = yield* stored;
+      expect(after?.createdAt).toBe(claimed?.createdAt);
+    }).pipe(Effect.provide(layerSqlite())),
+  );
+
+  it.effect("still reclaims an expired claim that carries no account", () =>
+    Effect.gen(function* () {
+      const db = yield* RelayDb.RelayDb;
+      const attempts = yield* DeliveryAttempts.DeliveryAttempts;
+      const anonymous = { ...job, userId: null };
+      yield* db
+        .insert(relayAccountDeletions)
+        .values({ userId: "user-other", startedAt: "2026-11-25T00:00:00.000Z" })
+        .pipe(Effect.orDie);
+      yield* attempts.claimSourceJob(anonymous);
+      yield* TestClock.adjust("11 minutes");
+      expect(yield* attempts.claimSourceJob(anonymous)).toBe("claimed");
+    }).pipe(Effect.provide(layerSqlite())),
+  );
 
   it.effect("completes a claimed source job with the APNs outcome", () => {
     const updatedValues: Array<Record<string, unknown>> = [];
@@ -387,13 +248,6 @@ describe("DeliveryAttempts", () => {
         .select({ id: relayDeliveryAttempts.id })
         .from(relayDeliveryAttempts);
       expect(remaining.map((entry) => entry.id)).toEqual(["recent"]);
-    }).pipe(
-      Effect.provide(
-        DeliveryAttempts.layer.pipe(
-          Layer.provideMerge(layerSqliteRelayDb()),
-          Layer.provide(NodeCryptoLayer.layer),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(layerSqlite())),
   );
 });

@@ -302,8 +302,10 @@ export const relayConnectAccounts = sqliteTable(
 
 /**
  * Accounts whose deletion has started. Written first by account deletion and
- * never removed (Clerk user ids are not reused), so a link racing the
- * deletion cannot create a Connect account or a managed allocation for it.
+ * never removed (Clerk user ids are not reused). Inserts of links, Connect
+ * accounts, managed allocations, phones, phone removals, client keys, Live
+ * Activities, delivery attempts, machine limits and entitlement events check
+ * it in the same statement, so one that lands late leaves no row.
  */
 export const relayAccountDeletions = sqliteTable("relay_account_deletions", {
   userId: text("user_id").primaryKey(),

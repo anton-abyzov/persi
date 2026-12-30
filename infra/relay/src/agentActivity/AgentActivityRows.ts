@@ -148,16 +148,29 @@ export const make = Effect.gen(function* () {
       // Existing rows without metadata only become eligible on a phase change.
       const transition = sql`json_object('source', ${state.updatedAt}, 'ms', ${now.epochMilliseconds})`;
       const stateJson = sql`json_set(${json}, '$._transition', ${transition})`;
+      // The publish was authenticated earlier; the link may have been revoked since.
+      const linked = sql`exists (
+        select 1 from ${relayEnvironmentLinks} as l
+        where l.environment_id = ${state.environmentId}
+          and l.environment_public_key = ${environmentPublicKey}
+          and l.revoked_at is null
+      )`;
       const result = yield* db
         .insert(relayAgentActivityRows)
-        .values({
-          environmentId: state.environmentId,
-          environmentPublicKey,
-          threadId: state.threadId,
-          stateJson,
-          updatedAt: state.updatedAt,
-          createdAt: DateTime.formatIso(now),
-        })
+        .select(
+          RelayDb.rowWhere(
+            relayAgentActivityRows,
+            {
+              environmentId: state.environmentId,
+              environmentPublicKey,
+              threadId: state.threadId,
+              stateJson,
+              updatedAt: state.updatedAt,
+              createdAt: DateTime.formatIso(now),
+            },
+            linked,
+          ),
+        )
         .onConflictDoUpdate({
           target: [
             relayAgentActivityRows.environmentId,

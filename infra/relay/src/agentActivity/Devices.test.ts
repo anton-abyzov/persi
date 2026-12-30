@@ -6,7 +6,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as RelayDb from "../db.ts";
-import { relayLiveActivities, relayMobileDevices } from "../persistence/schema.ts";
+import {
+  relayAccountDeletions,
+  relayLiveActivities,
+  relayMobileDevices,
+} from "../persistence/schema.ts";
 import { layerSqliteRelayDb } from "../testing/sqliteD1.ts";
 import * as Devices from "./Devices.ts";
 
@@ -31,94 +35,47 @@ const registration: RelayDeviceRegistrationRequest = {
 };
 
 describe("Devices", () => {
-  it.effect("claims APNs tokens globally before upserting the current user device", () => {
-    const calls: Array<string> = [];
-    const updateSets: Array<Record<string, unknown>> = [];
-    const updateConditions: Array<SQL> = [];
-    const insertedValues: Array<Record<string, unknown>> = [];
-    const dialect = new PgDialect();
-
-    const fakeDb = {
-      update: (table: unknown) => {
-        expect(table).toBe(relayMobileDevices);
-        calls.push("update");
-        return {
-          set: (values: Record<string, unknown>) => {
-            updateSets.push(values);
-            calls.push("update.set");
-            return {
-              where: (condition: SQL) => {
-                expect(condition).toBeDefined();
-                updateConditions.push(condition);
-                calls.push("update.where");
-                return Effect.void;
-              },
-            };
-          },
-        };
-      },
-      insert: (table: unknown) => {
-        expect(table).toBe(relayMobileDevices);
-        calls.push("insert");
-        return {
-          values: (values: Record<string, unknown>) => {
-            insertedValues.push(values);
-            calls.push("insert.values");
-            return {
-              onConflictDoUpdate: (config: unknown) => {
-                expect(config).toBeDefined();
-                calls.push("insert.onConflictDoUpdate");
-                return Effect.void;
-              },
-            };
-          },
-        };
-      },
-    } as unknown as RelayDb.RelayDb["Service"];
-
-    return Effect.gen(function* () {
+  it.effect("moves APNs tokens to the account that registers them last", () =>
+    Effect.gen(function* () {
       const devices = yield* Devices.Devices;
+      yield* devices.register({ userId: "user-1", registration });
       yield* devices.register({ userId: "user-2", registration });
 
-      expect(calls).toEqual([
-        "update",
-        "update.set",
-        "update.where",
-        "update",
-        "update.set",
-        "update.where",
-        "insert",
-        "insert.values",
-        "insert.onConflictDoUpdate",
-      ]);
-      expect(updateSets).toEqual([
-        expect.objectContaining({ pushToken: null }),
-        expect.objectContaining({ pushToStartToken: null }),
-      ]);
-      expect(updateConditions.map((condition) => dialect.sqlToQuery(condition))).toEqual([
-        {
-          sql: '"relay_mobile_devices"."push_token" = $1',
-          params: ["apns-device-token"],
-        },
-        {
-          sql: '"relay_mobile_devices"."push_to_start_token" = $1',
-          params: ["push-to-start-token"],
-        },
-      ]);
-      expect(insertedValues).toEqual([
-        expect.objectContaining({
-          userId: "user-2",
-          deviceId: "device-1",
-          bundleId: "com.specweave.studio.preview",
-          apsEnvironment: "production",
-          pushToken: "apns-device-token",
-          pushToStartToken: "push-to-start-token",
-        }),
-      ]);
-    }).pipe(
-      Effect.provide(Devices.layer.pipe(Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)))),
-    );
-  });
+      const db = yield* RelayDb.RelayDb;
+      const rows = yield* db.select().from(relayMobileDevices);
+      const byUser = Object.fromEntries(rows.map((row) => [row.userId, row]));
+      expect(byUser["user-1"]).toMatchObject({ pushToken: null, pushToStartToken: null });
+      expect(byUser["user-2"]).toMatchObject({
+        deviceId: "device-1",
+        iosMajorVersion: 18,
+        bundleId: "com.specweave.studio.preview",
+        apsEnvironment: "production",
+        pushToken: "apns-device-token",
+        pushToStartToken: "push-to-start-token",
+        preferencesJson: registration.preferences,
+      });
+    }).pipe(Effect.provide(Devices.layer.pipe(Layer.provideMerge(layerSqliteRelayDb())))),
+  );
+
+  it.effect("leaves APNs tokens alone when a deleted account registers late", () =>
+    Effect.gen(function* () {
+      const devices = yield* Devices.Devices;
+      const db = yield* RelayDb.RelayDb;
+      yield* db
+        .insert(relayAccountDeletions)
+        .values({ userId: "user-1", startedAt: "2026-11-25T00:00:00.000Z" });
+      yield* devices.register({ userId: "user-2", registration });
+      yield* devices.register({ userId: "user-1", registration });
+
+      const rows = yield* db.select().from(relayMobileDevices);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        userId: "user-2",
+        pushToken: "apns-device-token",
+        pushToStartToken: "push-to-start-token",
+      });
+    }).pipe(Effect.provide(Devices.layer.pipe(Layer.provideMerge(layerSqliteRelayDb())))),
+  );
 
   it.effect("unregisters APNs state only for the current user device", () => {
     const calls: Array<string> = [];
