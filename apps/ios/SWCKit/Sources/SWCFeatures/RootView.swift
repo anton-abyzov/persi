@@ -220,6 +220,11 @@ private struct RootContent: View {
         .environment(\.isThreadsPane, true)
     } else if let target = router.landing(in: model) {
       ChatView(target: target)
+        .safeAreaInset(edge: .bottom) {
+          if !model.isLoading && model.machines.allSatisfy({ !$0.status.isOnline && !$0.isSettling }) {
+            DeviceChatButton().padding(.horizontal).padding(.bottom, WeaveSpacing.s2)
+          }
+        }
     } else if model.isLoading || model.machines.contains(where: \.isSettling) {
       // A machine still on its first attempt is connecting, not offline.
       LoadingView()
