@@ -918,7 +918,7 @@ it.effect("removes waiting captures after 7 days, image and text together", () =
       yield* write(`${id(1)}.offered`, 0);
       yield* write(`${id(2)}.png`, 6);
       yield* write(`${id(2)}.json`, 6);
-      yield* write(`${id(2)}.offered`, 6);
+      yield* write(`${id(2)}.offered`, 5);
       // Left behind by a crash: no window can ever list these.
       yield* write(`${id(3)}.png`, 8);
       yield* write(`${id(4)}.tmp.png`, 8);
