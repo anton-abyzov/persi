@@ -14,6 +14,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import type * as Electron from "electron";
 
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
@@ -198,6 +199,10 @@ export const setSnapShotShortcutSuppressed = DesktopIpc.makeIpcMethod({
   }),
 });
 
+// Every listing also deletes expired captures. One at a time, so that none can delete a capture
+// that another listing has read but not yet claimed for its window.
+const listing = Semaphore.makeUnsafe(1);
+
 export const listPendingSnapShots = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.LIST_PENDING_SNAP_SHOTS_CHANNEL,
   payload: Schema.Void,
@@ -216,7 +221,7 @@ export const listPendingSnapShots = DesktopIpc.makeIpcMethod({
       listed.push(claim.value.recovered ? { ...capture, recovered: true } : capture);
     }
     return listed;
-  }),
+  }, listing.withPermits(1)),
 });
 
 export const markSnapShotOffered = DesktopIpc.makeIpcMethod({

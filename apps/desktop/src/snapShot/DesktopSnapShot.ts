@@ -743,6 +743,11 @@ export const make = Effect.gen(function* () {
   });
   const snapshotMutex = yield* Semaphore.make(1);
   const configurationMutex = yield* Semaphore.make(1);
+  // Held while a mark is written and while capture files are removed, so neither can land in
+  // the middle of the other.
+  const captureFilesMutex = yield* Semaphore.make(1);
+  // Captures the person chose to attach in this run. An earlier offer no longer counts for them.
+  const attachingIds = new Set<string>();
   const context = yield* Effect.context<
     DesktopEnvironment.DesktopEnvironment | DesktopWindow.DesktopWindow
   >();
@@ -877,7 +882,7 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
     for (const result of results) yield* result;
-  });
+  }, captureFilesMutex.withPermits(1));
 
   const captureFileNames = fileSystem.readDirectory(captureDirectory).pipe(
     Effect.catchTags({
@@ -920,17 +925,23 @@ export const make = Effect.gen(function* () {
     }
     const expired = new Set<string>();
     for (const [id, files] of captures) {
+      let offeredAt = -Infinity;
+      const savedAt: number[] = [];
+      for (const name of files) {
+        // A file whose time cannot be read counts as fresh.
+        const time = yield* fileSystem.stat(path.join(captureDirectory, name)).pipe(
+          Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime() ?? Infinity),
+          Effect.orElseSucceed(() => Infinity),
+        );
+        if (name === id + OFFERED_SUFFIX) offeredAt = time;
+        else savedAt.push(time);
+      }
       // Every file must be old: a fresh one means the capture is still being saved.
       // The time of the mark says nothing about the capture, unless the mark is all that is left.
-      const saved = files.filter((name) => name !== id + OFFERED_SUFFIX);
-      const old = yield* Effect.forEach(saved.length > 0 ? saved : files, (name) =>
-        fileSystem.stat(path.join(captureDirectory, name)).pipe(
-          Effect.map((info) => Option.exists(info.mtime, (time) => time.getTime() < cutoff)),
-          Effect.orElseSucceed(() => false),
-        ),
-      );
-      if (!old.every(Boolean)) continue;
-      const offered = files.includes(id + OFFERED_SUFFIX);
+      const times = savedAt.length > 0 ? savedAt : [offeredAt];
+      if (!times.every((time) => time < cutoff)) continue;
+      // Attach renews the files, so a mark older than they are is from before it.
+      const offered = Number.isFinite(offeredAt) && savedAt.every((time) => time < offeredAt);
       if (!offered && (yield* canBeListed(id, files))) continue;
       // Last thing before the deletion: a window may have claimed it during the age check.
       if (Option.isSome(yield* desktopWindow.snapShotOwner(id))) continue;
@@ -1768,16 +1779,23 @@ export const make = Effect.gen(function* () {
       Effect.mapError((cause) => new DesktopSnapShotError({ operation: "list-pending", cause })),
     ),
     markOffered: (id) =>
-      fileSystem.access(path.join(captureDirectory, `${id}.json`)).pipe(
-        Effect.andThen(
-          fileSystem.writeFileString(path.join(captureDirectory, id + OFFERED_SUFFIX), ""),
-        ),
+      Effect.gen(function* () {
+        // Attach came first: this capture needs a new offer, in the next run at the earliest.
+        if (attachingIds.has(id)) return;
+        yield* fileSystem.access(path.join(captureDirectory, `${id}.json`));
+        yield* fileSystem.writeFileString(path.join(captureDirectory, id + OFFERED_SUFFIX), "");
+      }).pipe(
+        captureFilesMutex.withPermits(1),
         Effect.mapError(
           (cause) => new DesktopSnapShotError({ operation: "mark-offered", captureId: id, cause }),
         ),
       ),
     read: (id) =>
       Effect.gen(function* () {
+        attachingIds.add(id);
+        // The earlier offer is used up: if this attachment is never saved, it needs a new one.
+        // This waits for a mark that is being written, and none is written after it.
+        yield* removeCaptureFiles(id, [OFFERED_SUFFIX]).pipe(Effect.ignore);
         // A read means it is being attached. Restart its 7 days first, so that quitting before
         // the attachment is saved does not let the next launch expire it. One fresh file is
         // enough to keep both, so a failure on one must not skip the other.
@@ -1785,8 +1803,6 @@ export const make = Effect.gen(function* () {
         yield* Effect.forEach([".json", ".png"], (suffix) =>
           fileSystem.utimes(path.join(captureDirectory, id + suffix), now, now).pipe(Effect.ignore),
         );
-        // The earlier offer is used up: if this attachment is never saved, it needs a new one.
-        yield* removeCaptureFiles(id, [OFFERED_SUFFIX]).pipe(Effect.ignore);
         const metadata = yield* fileSystem
           .readFileString(path.join(captureDirectory, `${id}.json`))
           .pipe(Effect.flatMap(decodePendingCaptureJson));
