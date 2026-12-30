@@ -356,55 +356,58 @@ describe("two machines on one account", () => {
   });
 
   describe("with a usage hub", () => {
-    const withHub = (
-      native: ReturnType<typeof machine>,
-      hub: { checkedAt: string; left: ReadonlyArray<ReturnType<typeof credit>>; lists?: boolean },
-    ) => {
-      const next = hub.left[0];
+    type HubReading = {
+      checkedAt: string;
+      left: ReadonlyArray<ReturnType<typeof credit>>;
+      lists?: boolean;
+      /** False when the reading has a balance but no usage windows. */
+      windows?: boolean;
+    };
+    const withHubs = (native: ReturnType<typeof machine>, ...hubs: HubReading[]) => {
       const presentations = new Map<
         EnvironmentId,
         NonNullable<ReturnType<LimitPresentations["get"]>>
-      >([
-        [first, native],
-        [
-          second,
-          {
-            entry: { target: { label: "hub-host" } },
-            serverConfig: {
-              providers: [],
-              usageLimitSources: [
-                {
-                  id: UsageLimitSourceId.make("cliproxy-hub"),
-                  kind: "cliproxy" as const,
-                  label: "Hub",
-                  checkedAt: hub.checkedAt,
-                  accounts: [
-                    {
-                      id: "account.json",
-                      driver: ProviderDriverKind.make("codex"),
-                      email: "user@example.com",
-                      usageLimits: {
-                        ...native.serverConfig.providers[0]!.usageLimits!,
-                        checkedAt: hub.checkedAt,
-                        resetCreditsObservedAt: undefined,
-                        resetCredits: {
-                          availableCount: hub.left.length,
-                          ...(next ? { nextCreditId: next.id, nextExpiresAt: next.expiresAt } : {}),
-                          ...(hub.lists === false ? {} : { fullResetExpiries: [...hub.left] }),
-                        },
+      >([[first, native]]);
+      for (const [index, hub] of hubs.entries()) {
+        const next = hub.left[0];
+        presentations.set(index === 0 ? second : EnvironmentId.make(`hub-host-${index}`), {
+          entry: { target: { label: "hub-host" } },
+          serverConfig: {
+            providers: [],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make(index === 0 ? "cliproxy-hub" : `cliproxy-hub-${index}`),
+                kind: "cliproxy" as const,
+                label: "Hub",
+                checkedAt: hub.checkedAt,
+                accounts: [
+                  {
+                    id: "account.json",
+                    driver: ProviderDriverKind.make("codex"),
+                    email: "user@example.com",
+                    usageLimits: {
+                      ...native.serverConfig.providers[0]!.usageLimits!,
+                      ...(hub.windows === false ? { windows: [] } : {}),
+                      checkedAt: hub.checkedAt,
+                      resetCreditsObservedAt: undefined,
+                      resetCredits: {
+                        availableCount: hub.left.length,
+                        ...(next ? { nextCreditId: next.id, nextExpiresAt: next.expiresAt } : {}),
+                        ...(hub.lists === false ? {} : { fullResetExpiries: [...hub.left] }),
                       },
                     },
-                  ],
-                },
-              ],
-            },
+                  },
+                ],
+              },
+            ],
           },
-        ],
-      ]);
+        });
+      }
       const accounts = resetExpiryAccounts(presentations, now);
       expect(accounts).toHaveLength(1);
       return accounts[0]!;
     };
+    const withHub = (native: ReturnType<typeof machine>, hub: HubReading) => withHubs(native, hub);
 
     it("drops a reset the hub's newer balance no longer has, and redeems the one it shows", () => {
       const account = withHub(staleBalance, { checkedAt: at(-2 * hour), left: [kept] });
@@ -426,13 +429,81 @@ describe("two machines on one account", () => {
       expect(account.expiring.map(({ id }) => id)).toEqual(["kept"]);
     });
 
-    it("keeps the machine's list when an older hub host sends only a count", () => {
-      const account = withHub(staleBalance, {
-        checkedAt: at(-2 * hour),
-        left: [kept],
-        lists: false,
+    it("names no more of the machine's resets than a newer count from an older hub host", () => {
+      const counting = (native: typeof staleBalance, ...left: Array<typeof kept>) => {
+        const account = withHub(native, { checkedAt: at(-2 * hour), left, lists: false });
+        return [
+          account.credits.fullResetExpiries?.map(({ id }) => id),
+          account.credits.availableCount,
+        ];
+      };
+      const later = credit("later", 90 * hour);
+      // The one that expires first is the one spent first.
+      expect(counting(staleBalance, kept)).toEqual([["kept"], 1]);
+      expect(counting(staleBalance, used, kept, later)).toEqual([["used", "kept"], 3]);
+      // A reset that ended before the count was read is not part of it.
+      const ended = machine({
+        checkedAt: at(-5 * hour),
+        left: [credit("ended", -3 * hour), kept],
       });
-      expect(account.expiring.map(({ id }) => id)).toEqual(["used", "kept"]);
+      expect(counting(ended, kept, later)).toEqual([["kept"], 2]);
+    });
+
+    it("uses a hub balance read without usage windows, whether or not the machine has any", () => {
+      const hub = { checkedAt: at(-2 * hour), left: [kept], windows: false };
+      const bare = machine({ checkedAt: at(-5 * hour), left: [used, kept], weeklyUsed: null });
+      for (const native of [staleBalance, bare]) {
+        const account = withHub(native, hub);
+        expect(account.expiring.map(({ id }) => id)).toEqual(["kept"]);
+        expect(account.due.map(({ creditId }) => creditId)).toEqual(["kept"]);
+        expect(account.redeem).toEqual({
+          environmentId: second,
+          input: { sourceId: "cliproxy-hub", accountId: "account.json", creditId: "kept" },
+        });
+        expect(withHub(native, { ...hub, left: [] }).message).toBeNull();
+      }
+    });
+
+    it("ignores a hub balance whose time cannot be read, and takes one over such a machine", () => {
+      const native = machine({ checkedAt: at(-2 * hour), left: [kept] });
+      const unread = { checkedAt: "unknown", left: [used, kept] };
+      expect(withHub(native, unread).expiring.map(({ id }) => id)).toEqual(["kept"]);
+      const account = withHubs(
+        machine({ checkedAt: "unknown", left: [used, kept] }),
+        { checkedAt: "unknown", left: [used, kept] },
+        { checkedAt: at(-2 * hour), left: [kept] },
+      );
+      expect(account.expiring.map(({ id }) => id)).toEqual(["kept"]);
+      expect(account.redeem.environmentId).toBe("hub-host-1");
+    });
+
+    it("uses the newest list when the newest of two hubs sends only a count", () => {
+      const listing = { checkedAt: at(-3 * hour), left: [kept] };
+      const counting = { checkedAt: at(-2 * hour), left: [kept], lists: false };
+      for (const hubs of [
+        [listing, counting],
+        [counting, listing],
+      ]) {
+        const account = withHubs(staleBalance, ...hubs);
+        expect(account.expiring.map(({ id }) => id)).toEqual(["kept"]);
+        expect(account.due.map(({ creditId }) => creditId)).toEqual(["kept"]);
+        expect(account.redeem.input).toMatchObject({ creditId: "kept" });
+      }
+      // The machine's list is the newest one here, so it stays.
+      const native = machine({ checkedAt: at(-2.5 * hour), left: [kept] });
+      const older = { ...listing, left: [used, kept] };
+      expect(withHubs(native, older, counting).expiring.map(({ id }) => id)).toEqual(["kept"]);
+    });
+
+    it("names no reset an empty balance ruled out, and keeps the newer count", () => {
+      const account = withHubs(
+        staleBalance,
+        { checkedAt: at(-3 * hour), left: [], lists: false },
+        { checkedAt: at(-2 * hour), left: [kept], lists: false },
+      );
+      expect(account.expiring).toEqual([]);
+      expect(account.due).toEqual([]);
+      expect(account.credits.availableCount).toBe(1);
     });
   });
 });

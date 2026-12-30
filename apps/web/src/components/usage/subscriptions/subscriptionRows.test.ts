@@ -1,10 +1,11 @@
 import {
   EnvironmentId,
   ProviderDriverKind,
+  ProviderInstanceId,
   type ServerProviderUsageWindow,
   type UsageResetPeriod,
 } from "@specweave-studio/contracts";
-import type { LimitAccount } from "@specweave-studio/shared/usageLimits";
+import { type LimitAccount, collectLimitAccounts } from "@specweave-studio/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -202,6 +203,48 @@ describe("subscriptionRows", () => {
       checkedAt: now - 5 * 60_000,
     });
     expect(rows[1]?.credits).toBeNull();
+  });
+
+  it("keeps the next expiry when Use reset cannot promise that reset", () => {
+    const [row] = subscriptionRows(
+      collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("studio-host"),
+            {
+              entry: { target: { label: "studio-host" } },
+              serverConfig: {
+                providers: [
+                  {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    driver: codex,
+                    enabled: true,
+                    installed: true,
+                    version: "1",
+                    status: "ready",
+                    auth: { status: "authenticated", email: "made-up@example.com" },
+                    checkedAt: iso(now),
+                    models: [],
+                    slashCommands: [],
+                    skills: [],
+                    usageLimits: {
+                      checkedAt: iso(now),
+                      windows: [weekly(10, 3 * DAY)],
+                      // A machine on an older version: a count and an expiry, no ids.
+                      resetCredits: { availableCount: 2, nextExpiresAt: iso(now + DAY) },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        ]),
+      ),
+      [],
+      {},
+      now,
+    );
+    expect(row?.credits).toMatchObject({ count: 2, nextExpiresAt: now + DAY });
   });
 
   it("names the last reset's loss for the account, and nothing for an account with no ledger", () => {
