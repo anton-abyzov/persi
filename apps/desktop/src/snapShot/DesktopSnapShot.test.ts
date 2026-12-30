@@ -904,7 +904,9 @@ it.effect("removes waiting captures after 7 days, image and text together", () =
                   accessibleText: "private text",
                 },
               })
-            : "png",
+            : name.endsWith(".offered")
+              ? "" // As Persi writes it: a mark with text in it was withdrawn by Attach.
+              : "png",
         );
         yield* fileSystem.utimes(file, time, time);
       });

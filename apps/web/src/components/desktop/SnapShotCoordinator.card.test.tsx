@@ -13,7 +13,7 @@ import { SnapShotCoordinator } from "./SnapShotCoordinator";
 const location = { href: "/", pathname: "/" };
 vi.mock("@tanstack/react-router", () => ({
   useLocation: () => location,
-  useParams: () => null,
+  useParams: () => ({}),
   useSearch: () => ({}),
   useRouter: () => ({ state: { location }, navigate: vi.fn() }),
   useNavigate: () => vi.fn(),
