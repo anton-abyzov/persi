@@ -3279,7 +3279,10 @@ describe("DesktopWindow", () => {
    */
   const unsyncedDisk = Effect.fnUntraced(function* (
     stateDir: string,
-    faults: { readonly markLocked?: boolean; readonly syncs?: (path: string) => boolean } = {},
+    faults: {
+      readonly markLocked?: boolean;
+      readonly syncs?: (path: string) => boolean | "never ends";
+    } = {},
   ) {
     const real = yield* FileSystem.FileSystem;
     const directory = `${stateDir}/snap-shots`;
@@ -3301,11 +3304,13 @@ describe("DesktopWindow", () => {
           Effect.map((file): FileSystem.File =>
             Object.create(file, {
               sync: {
-                value: Effect.suspend(() =>
-                  faults.syncs?.(path) === false
+                value: Effect.suspend(() => {
+                  const works = faults.syncs?.(path);
+                  if (works === "never ends") return Effect.never;
+                  return works === false
                     ? Effect.asVoid(real.stat(`${path}/missing`))
-                    : file.sync.pipe(Effect.andThen(stored.has(path) ? store(path) : Effect.void)),
-                ),
+                    : file.sync.pipe(Effect.andThen(stored.has(path) ? store(path) : Effect.void));
+                }),
               },
             }),
           ),
@@ -3378,6 +3383,7 @@ describe("DesktopWindow", () => {
     "after a first Attach that failed",
     "after a restart and a second Attach",
     "after its offer was closed again and Persi restarted",
+    "after Persi was killed during a first Attach and restarted",
   ])(
     "keeps a capture accepted after the clock moved back when the mark cannot be synced, %s",
     (accepted) =>
@@ -3389,16 +3395,21 @@ describe("DesktopWindow", () => {
         const { utimes } = yield* FileSystem.FileSystem;
         yield* utimes(`${stateDir}/snap-shots/${captureOne}.offered`, time, time);
         let syncs = accepted !== "after a first Attach that failed";
+        let hangs = accepted.startsWith("after Persi was killed");
         const { layer, powerCut } = yield* unsyncedDisk(stateDir, {
-          syncs: (path) => syncs && !path.endsWith(".offered"),
+          syncs: (path) => (hangs ? "never ends" : syncs && !path.endsWith(".offered")),
         });
         if (accepted.includes("restart")) {
           // No power cut: the next run sees what this one wrote, but the disk has the old mark.
-          const first = accepted.startsWith("after a restart") ? readSnapShot : markSnapShotOffered;
           yield* Effect.gen(function* () {
             assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);
-            yield* first.handler(captureOne, main.event);
+            if (hangs) {
+              yield* (yield* interleaved(readSnapShot.handler(captureOne, main.event))).start;
+            } else if (accepted.startsWith("after a restart")) {
+              yield* readSnapShot.handler(captureOne, main.event);
+            } else yield* markSnapShotOffered.handler(captureOne, main.event);
           }).pipe(Effect.provide(yield* snapShotSession(stateDir, [main.window], layer)));
+          hangs = false;
         }
         yield* Effect.gen(function* () {
           assert.deepEqual(yield* listPendingSnapShots.handler(undefined, main.event), offered);

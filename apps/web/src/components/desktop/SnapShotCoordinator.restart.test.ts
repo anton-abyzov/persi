@@ -193,7 +193,10 @@ async function run(kind: "thread" | "coordinator", page: Page, waiting: object[]
     },
   });
   vi.stubGlobal("window", win);
-  vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+  vi.stubGlobal(
+    "document",
+    Object.assign(new EventTarget(), { visibilityState: "visible", documentElement: {} }),
+  );
 
   const { SnapShotCoordinator } = await import("./SnapShotCoordinator");
   const bindings = await import("../../lib/durableComposerDraftBindings");
@@ -300,8 +303,7 @@ async function run(kind: "thread" | "coordinator", page: Page, waiting: object[]
 it.each(["thread", "coordinator"] as const)(
   "keeps the message and the capture when Persi died during a send in a %s",
   async (kind) => {
-    const key =
-      kind === "thread" ? "thread:sending-thread" : `coordinator:${projectRef.projectId}`;
+    const key = kind === "thread" ? "thread:sending-thread" : `coordinator:${projectRef.projectId}`;
     const waiting: object[] = [];
     const before = await run(kind, "sending chat", waiting);
     await before.type(MESSAGE);
@@ -355,7 +357,8 @@ it("saves the capture once its chat was opened and the host has no newer draft",
   expect(after.acknowledgeSnapShot).not.toHaveBeenCalled();
   expect(kept.journal.size).toBe(0);
   await after.open("sending chat");
-  await after.focus();
+  // Any edit is enough, before the message is sent.
+  await after.type("Look at this");
   expect(after.draft().images).toEqual([capture.id]);
   expect(after.acknowledgeSnapShot).toHaveBeenCalledTimes(1);
   expect(after.offers()).toEqual([]);
