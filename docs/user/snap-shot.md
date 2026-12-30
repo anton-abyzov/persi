@@ -36,10 +36,11 @@ launch, or when you return to that window. The offer names the captured app and 
 Choose **Attach** to add it to the open chat, or **Delete** to remove it. If you close the offer, it
 comes back on the next launch.
 
-A capture that is still waiting after 7 days is deleted, its image and app text together. Persi
-checks when it starts and each time you return to its main window. While Persi keeps running, it
-does not delete a capture that one of its windows took or offered to you, even after that window
-closes. When you choose **Attach**, the 7 days start again.
+A capture that is still waiting after 7 days is deleted, its image and app text together, but only
+after Persi has shown you its offer at least once. One you were never offered stays until then,
+however old it is. Persi checks when it starts and each time you return to its main window. While
+Persi keeps running, it does not delete a capture that one of its windows took or offered to you,
+even after that window closes. When you choose **Attach**, the 7 days start again.
 
 ## Changing the shortcut
 

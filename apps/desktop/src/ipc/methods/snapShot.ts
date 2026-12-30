@@ -219,6 +219,18 @@ export const listPendingSnapShots = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const markSnapShotOffered = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.MARK_SNAP_SHOT_OFFERED_CHANNEL,
+  payload: DesktopSnapShotId,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.snapShot.markOffered")(function* (id, event) {
+    // Only the main window makes offers, and only for captures it was given.
+    yield* ensureTrustedSnapShotSender(event);
+    yield* ensureSnapShotOwner(id, event);
+    yield* (yield* DesktopSnapShot.DesktopSnapShot).markOffered(id);
+  }),
+});
+
 export const readSnapShot = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.READ_SNAP_SHOT_CHANNEL,
   payload: DesktopSnapShotId,

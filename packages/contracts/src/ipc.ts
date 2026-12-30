@@ -1675,6 +1675,8 @@ export interface DesktopBridge extends DesktopUpdateBridge, DesktopArtifactAppsB
   onQuickAskShown?: (listener: () => void) => () => void;
   onQuickAskStateChanged?: (listener: (state: DesktopQuickAskState) => void) => () => void;
   listPendingSnapShots?: () => Promise<readonly DesktopPendingSnapShot[]>;
+  /** The offer of this capture is on screen. A capture never marked is never deleted by age. */
+  markSnapShotOffered?: (id: string) => Promise<void>;
   readSnapShot?: (id: string) => Promise<DesktopSnapShot>;
   setSnapShotAnimationDestination?: (
     destination: DesktopSnapShotAnimationDestination,

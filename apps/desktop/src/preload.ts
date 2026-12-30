@@ -329,7 +329,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
             jarvis2Call(IpcChannels.JARVIS2_OPEN_PERMISSION_SETTINGS_CHANNEL, { pane }),
           start: (options) => jarvis2Call(IpcChannels.JARVIS2_START_CHANNEL, options),
           stop: () => jarvis2Call(IpcChannels.JARVIS2_STOP_CHANNEL),
-          runTurn: (transcript) => jarvis2Call(IpcChannels.JARVIS2_RUN_TURN_CHANNEL, { transcript }),
+          runTurn: (transcript) =>
+            jarvis2Call(IpcChannels.JARVIS2_RUN_TURN_CHANNEL, { transcript }),
           approveAction: (approvalId, approved) =>
             jarvis2Call(IpcChannels.JARVIS2_APPROVE_ACTION_CHANNEL, { approvalId, approved }),
           onEvent: (listener) => {
@@ -748,6 +749,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return () => ipcRenderer.removeListener(IpcChannels.QUICK_ASK_STATE_CHANGED_CHANNEL, handler);
   },
   listPendingSnapShots: () => ipcRenderer.invoke(IpcChannels.LIST_PENDING_SNAP_SHOTS_CHANNEL),
+  markSnapShotOffered: (id) => ipcRenderer.invoke(IpcChannels.MARK_SNAP_SHOT_OFFERED_CHANNEL, id),
   readSnapShot: (id) => ipcRenderer.invoke(IpcChannels.READ_SNAP_SHOT_CHANNEL, id),
   setSnapShotAnimationDestination: (destination) =>
     ipcRenderer.invoke(IpcChannels.SET_SNAP_SHOT_ANIMATION_DESTINATION_CHANNEL, destination),

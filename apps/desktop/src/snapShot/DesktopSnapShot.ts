@@ -118,8 +118,11 @@ const MAC_PERMISSION_MESSAGES = new Set([
 
 // Stated in docs/user/snap-shot.md.
 const WAITING_CAPTURE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
-const CAPTURE_FILE_SUFFIXES = [".png", ".tmp.png", ".json", ".json.tmp"] as const;
-const CAPTURE_FILE_PATTERN = /^([a-f0-9-]+)(?:\.png|\.tmp\.png|\.json|\.json\.tmp)$/i;
+// An empty file beside a capture: its offer has been on screen, so it may expire.
+const OFFERED_SUFFIX = ".offered";
+const SAVED_CAPTURE_SUFFIXES = [".json", ".png", OFFERED_SUFFIX] as const;
+const CAPTURE_FILE_SUFFIXES = [...SAVED_CAPTURE_SUFFIXES, ".tmp.png", ".json.tmp"] as const;
+const CAPTURE_FILE_PATTERN = /^([a-f0-9-]+)(?:\.png|\.tmp\.png|\.json|\.json\.tmp|\.offered)$/i;
 
 const decodePendingCapture = Schema.decodeUnknownEffect(DesktopPendingSnapShot);
 
@@ -128,6 +131,7 @@ const decodePendingCaptureJson = Schema.decodeEffect(PendingCaptureJson);
 const encodePendingCaptureJson = Schema.encodeEffect(PendingCaptureJson);
 const DesktopSnapShotOperation = Schema.Literals([
   "list-pending",
+  "mark-offered",
   "read",
   "acknowledge",
   "unsupported",
@@ -149,6 +153,8 @@ export class DesktopSnapShotError extends Schema.TaggedError<DesktopSnapShotErro
     switch (this.operation) {
       case "list-pending":
         return "Could not list pending snapshots.";
+      case "mark-offered":
+        return "Could not note that the snapshot was offered.";
       case "read":
         return "Could not read the snapshot.";
       case "acknowledge":
@@ -209,6 +215,8 @@ export class DesktopSnapShot extends Context.Service<
       ReadonlyArray<DesktopPendingSnapShot>,
       DesktopSnapShotError
     >;
+    /** Notes on disk that the person has seen the offer of this capture. */
+    readonly markOffered: (id: string) => Effect.Effect<void, DesktopSnapShotError>;
     readonly read: (id: string) => Effect.Effect<DesktopSnapShotValue, DesktopSnapShotError>;
     readonly setAnimationDestination: (
       id: string,
@@ -878,9 +886,25 @@ export const make = Effect.gen(function* () {
     }),
   );
 
+  /** Whether a window can list this capture. One that cannot be read right now still counts. */
+  const canBeListed = Effect.fn("desktop.snapShot.canBeListed")(function* (
+    id: string,
+    files: ReadonlyArray<string>,
+  ) {
+    if (!files.includes(`${id}.json`)) return false;
+    const text = yield* fileSystem
+      .readFileString(path.join(captureDirectory, `${id}.json`))
+      .pipe(Effect.option);
+    if (Option.isNone(text)) return true;
+    return Option.isSome(yield* decodePendingCaptureJson(text.value).pipe(Effect.option));
+  });
+
   /**
    * Deletes captures that waited longer than the limit, including the leftovers of an
    * interrupted save that no window can list. Returns the names that remain.
+   *
+   * One that can be listed goes only after its offer has been on screen, in any run: until
+   * then the person does not know about it.
    *
    * A capture that a window asked for or took over in this run never expires, not even once
    * that window has closed: the main window must still get to offer it.
@@ -897,13 +921,17 @@ export const make = Effect.gen(function* () {
     const expired = new Set<string>();
     for (const [id, files] of captures) {
       // Every file must be old: a fresh one means the capture is still being saved.
-      const old = yield* Effect.forEach(files, (name) =>
+      // The time of the mark says nothing about the capture, unless the mark is all that is left.
+      const saved = files.filter((name) => name !== id + OFFERED_SUFFIX);
+      const old = yield* Effect.forEach(saved.length > 0 ? saved : files, (name) =>
         fileSystem.stat(path.join(captureDirectory, name)).pipe(
           Effect.map((info) => Option.exists(info.mtime, (time) => time.getTime() < cutoff)),
           Effect.orElseSucceed(() => false),
         ),
       );
       if (!old.every(Boolean)) continue;
+      const offered = files.includes(id + OFFERED_SUFFIX);
+      if (!offered && (yield* canBeListed(id, files))) continue;
       // Last thing before the deletion: a window may have claimed it during the age check.
       if (Option.isSome(yield* desktopWindow.snapShotOwner(id))) continue;
       for (const name of files) expired.add(name);
@@ -1739,6 +1767,15 @@ export const make = Effect.gen(function* () {
       ),
       Effect.mapError((cause) => new DesktopSnapShotError({ operation: "list-pending", cause })),
     ),
+    markOffered: (id) =>
+      fileSystem.access(path.join(captureDirectory, `${id}.json`)).pipe(
+        Effect.andThen(
+          fileSystem.writeFileString(path.join(captureDirectory, id + OFFERED_SUFFIX), ""),
+        ),
+        Effect.mapError(
+          (cause) => new DesktopSnapShotError({ operation: "mark-offered", captureId: id, cause }),
+        ),
+      ),
     read: (id) =>
       Effect.gen(function* () {
         // A read means it is being attached. Restart its 7 days first, so that quitting before
@@ -1782,7 +1819,7 @@ export const make = Effect.gen(function* () {
         await completeLinuxFeedback(id);
         await transition.complete(id);
       }).pipe(
-        Effect.andThen(removeCaptureFiles(id, [".json", ".png"])),
+        Effect.andThen(removeCaptureFiles(id, SAVED_CAPTURE_SUFFIXES)),
         Effect.mapError(
           (cause) => new DesktopSnapShotError({ operation: "acknowledge", captureId: id, cause }),
         ),

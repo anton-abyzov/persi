@@ -524,7 +524,11 @@ export function SnapShotCoordinator() {
 
   // A recovered capture waits for the person: one offer at a time, and a closed offer
   // stays closed until the next launch.
-  const offerRef = useRef<{ readonly id: string; readonly toastId: string } | null>(null);
+  const offerRef = useRef<{
+    readonly id: string;
+    readonly toastId: string;
+    marked: boolean;
+  } | null>(null);
   const offerCountRef = useRef(0);
   const declinedIdsRef = useRef(new Set<string>());
   // Each accepted capture with the read that began when the person chose Attach.
@@ -540,6 +544,22 @@ export function SnapShotCoordinator() {
     toastManager.close(offer.toastId);
   }, []);
 
+  /**
+   * Tells the desktop app that the person can see the open offer: only then may the capture
+   * expire. Without a mark it is kept, so a hidden window or a failure just tries again later.
+   */
+  const markOfferShown = useCallback(async (bridge: DesktopSnapShotBridge) => {
+    const offer = offerRef.current;
+    if (!offer || offer.marked || !bridge.markSnapShotOffered) return;
+    await afterNextPaint();
+    if (offerRef.current !== offer || offer.marked) return;
+    if (document.visibilityState !== "visible") return;
+    offer.marked = true;
+    await bridge.markSnapShotOffered(offer.id).catch(() => {
+      offer.marked = false;
+    });
+  }, []);
+
   const offerRecoveredSnapShot = useCallback(
     (bridge: DesktopSnapShotBridge, item: DesktopPendingSnapShot) => {
       const { id } = item;
@@ -547,7 +567,7 @@ export function SnapShotCoordinator() {
       // card off screen, and then no other capture could be offered either.
       const toastId = `snap-shot-recovered-${id}-${++offerCountRef.current}`;
       const isOpen = () => offerRef.current?.toastId === toastId;
-      offerRef.current = { id, toastId };
+      offerRef.current = { id, toastId, marked: false };
       toastManager.add({
         ...stackedThreadToast({
           type: "info",
@@ -640,10 +660,12 @@ export function SnapShotCoordinator() {
             }),
           );
         }
+        void markOfferShown(bridge);
         for (const item of pending) {
           if (item.recovered && !acceptedRef.current.has(item.id)) {
             if (!offerRef.current && !declinedIdsRef.current.has(item.id)) {
               offerRecoveredSnapShot(bridge, item);
+              void markOfferShown(bridge);
             }
             continue;
           }
@@ -747,6 +769,7 @@ export function SnapShotCoordinator() {
     drainingRef.current = operation;
     return operation;
   }, [
+    markOfferShown,
     offerRecoveredSnapShot,
     playCaptureSound,
     resolveCaptureTarget,
