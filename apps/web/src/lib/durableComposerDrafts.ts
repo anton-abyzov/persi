@@ -245,6 +245,8 @@ export interface DurableDraftSync {
    * point the composer is empty on success or restored on failure.
    */
   readonly hold: (key: ComposerDraftKey) => () => void;
+  /** Whether a send holds this draft now, so that its edits are not journaled yet. */
+  readonly isHeld: (key: ComposerDraftKey) => boolean;
   /**
    * Brings back the host copy when it is newer than this window's (or this
    * window has nothing). `apply` writes it into the composer.
@@ -267,6 +269,11 @@ export interface DurableDraftSync {
     /** False once the composer is gone: a late answer then changes nothing. */
     readonly active?: () => boolean;
   }) => Promise<"restored" | "kept" | "none">;
+  /**
+   * Journals this draft once more, also when `schedule` would skip it as unchanged: an earlier
+   * write may have failed. Changes nothing else, and does nothing while a send holds the draft.
+   */
+  readonly journalAgain: (target: DurableDraftTarget, snapshot: DurableDraftSnapshot) => void;
   /** Resolves when every journal write so far is on disk. */
   readonly journalSettled: () => Promise<void>;
   /** Applies a host copy without saving it straight back. */
@@ -530,6 +537,18 @@ export function createDurableDraftSync(options: {
     // A send that never settles must not stop this draft from saving.
     const expiry = setTimeout(release, holdTimeoutMs);
     return release;
+  };
+
+  const isHeld: DurableDraftSync["isHeld"] = (key) => (keys.get(key)?.holds ?? 0) > 0;
+
+  const journalAgain: DurableDraftSync["journalAgain"] = (target, snapshot) => {
+    const state = stateFor(target.key, target.environmentId);
+    if (state.holds > 0) return;
+    const next = keepable(snapshot);
+    const confirmed =
+      state.pending === null && state.saving === 0 && state.sent === signatureOf(next);
+    const editedAt = options.edits.read(target.key)?.at ?? now();
+    journalWrite(target.key, state, next, editedAt, confirmed);
   };
 
   const applying: DurableDraftSync["applying"] = (key, run) => {
@@ -800,6 +819,8 @@ export function createDurableDraftSync(options: {
     schedule,
     flush,
     hold,
+    isHeld,
+    journalAgain,
     restore,
     restoreLocal,
     journalSettled: async () => {

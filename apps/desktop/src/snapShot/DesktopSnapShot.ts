@@ -761,6 +761,8 @@ export const make = Effect.gen(function* () {
   const captureFilesMutex = yield* Semaphore.make(1);
   // Captures the person chose to attach in this run. An earlier offer no longer counts for them.
   const attachingIds = new Set<string>();
+  /** The latest time seen on a mark that Attach tried to withdraw: the disk may still have it. */
+  const markTimes = new Map<string, number>();
   const context = yield* Effect.context<
     DesktopEnvironment.DesktopEnvironment | DesktopWindow.DesktopWindow
   >();
@@ -995,6 +997,14 @@ export const make = Effect.gen(function* () {
     const mark = path.join(captureDirectory, id + OFFERED_SUFFIX);
     const files = [".json", ".png"].map((suffix) => path.join(captureDirectory, id + suffix));
     const now = yield* Clock.currentTimeMillis;
+    const readTime = (file: string) =>
+      fileSystem.stat(file).pipe(
+        Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
+        Effect.orElseSucceed(() => undefined),
+      );
+    // Before the write below: that gives the mark an earlier time if the clock moved back.
+    const timeOnDisk = Math.max(markTimes.get(id) ?? 0, (yield* readTime(mark)) ?? 0);
+    if (timeOnDisk > 0) markTimes.set(id, timeOnDisk);
     const withdrawn = yield* storeFile(mark, OFFER_WITHDRAWN).pipe(
       Effect.catch((cause) =>
         cause.reason._tag === "NotFound" ? Effect.void : Effect.fail(cause),
@@ -1009,19 +1019,18 @@ export const make = Effect.gen(function* () {
       );
       return;
     }
-    // The mark stays, whatever it holds now: after a power cut it may be empty again.
-    const markedAt = yield* fileSystem.stat(mark).pipe(
-      Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
-      Effect.orElseSucceed(() => undefined),
-    );
-    if (markedAt === undefined) return yield* withdrawn;
+    // The mark stays, whatever it holds now: after a power cut it may be empty again, with the
+    // time it had before.
+    const timeNow = yield* readTime(mark);
+    if (timeNow === undefined || timeOnDisk === 0) return yield* withdrawn;
+    const markedAt = Math.max(timeOnDisk, timeNow);
     const time = DateTime.toDate(DateTime.makeUnsafe(Math.max(now, markedAt + FILE_TIME_STEP_MS)));
     const newer = yield* Effect.forEach(files, (file) =>
       fileSystem.utimes(file, time, time).pipe(
         Effect.andThen(storeFile(file)),
         // Read back: the disk may store a coarser time.
-        Effect.andThen(fileSystem.stat(file)),
-        Effect.map((info) => (Option.getOrUndefined(info.mtime)?.getTime() ?? 0) > markedAt),
+        Effect.andThen(readTime(file)),
+        Effect.map((stored) => (stored ?? 0) > markedAt),
         Effect.orElseSucceed(() => false),
       ),
     );
