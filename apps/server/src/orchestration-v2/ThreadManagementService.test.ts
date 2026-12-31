@@ -612,7 +612,7 @@ it.effect(
     const layerTest = ThreadManagementService.layer.pipe(
       Layer.provide(
         Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
-          ensureImported: () => Effect.void,
+          ensureTranscript: () => Effect.void,
         }),
       ),
       Layer.provide(

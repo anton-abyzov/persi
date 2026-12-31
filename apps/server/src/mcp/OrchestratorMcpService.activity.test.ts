@@ -923,11 +923,11 @@ it("resolves the project coordinator nextTurnModel on studio_thread_send without
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadShell: (threadId) =>
             Effect.succeed(
-              threadId === coordinatorThreadId
+              (threadId === coordinatorThreadId
                 ? coordinatorThread
                 : threadId === workerThreadId
                   ? workerThread
-                  : null,
+                  : null) as never,
             ),
           getProjectThreadRecords: (input) =>
             Effect.succeed({
