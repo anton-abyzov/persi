@@ -212,9 +212,9 @@ describe("useBoardThreads", () => {
 
   it("keeps one read up to 100 threads and eight plain pages at 480", () => {
     const keysFor = (length: number) =>
-      boardThreadPages(
-        Array.from({ length }, (_, index) => thread(`t${index}`, "host")),
-      ).pages.map((page) => page.key);
+      boardThreadPages(Array.from({ length }, (_, index) => thread(`t${index}`, "host"))).pages.map(
+        (page) => page.key,
+      );
     expect(keysFor(100)).toEqual(["host\u0000atlas\u00001\u00000"]);
     expect(keysFor(480)).toEqual(
       Array.from({ length: 8 }, (_, index) => `host\u0000atlas\u00008\u0000${index}`),
