@@ -8,7 +8,7 @@
  */
 import type { TimelineDetail } from "@specweave-studio/contracts";
 
-import { itemLabel, toolLabel } from "./coordinatorProgress";
+import { itemLabel, toolLabel, unpausedCoordinatorRuns } from "./coordinatorProgress";
 
 export type ActivityMessage = {
   readonly id: string;
@@ -39,11 +39,18 @@ export type ActivityItem = {
   readonly prompt?: string | undefined;
   readonly exitCode?: number | undefined;
   readonly outputIndicatesFailure?: boolean | undefined;
+  readonly nodeId?: string | null | undefined;
+  readonly failure?: { readonly class?: string | null | undefined } | null | undefined;
 };
 
 export type ActivityRun = {
   readonly id: string;
+  readonly ordinal?: number;
   readonly status: string;
+  readonly completedAt?: unknown;
+  readonly startedAt?: unknown;
+  readonly rootNodeId?: string | null | undefined;
+  readonly userMessageId?: string | null | undefined;
   readonly queueHeld?: boolean | null | undefined;
 };
 
@@ -434,6 +441,7 @@ export function coordinatorConversationView(input: {
   readonly turnItems: ReadonlyArray<ActivityItem>;
   readonly runs: ReadonlyArray<ActivityRun>;
   readonly detail: TimelineDetail;
+  readonly latestFailureClass?: string | null | undefined;
 }): CoordinatorConversationView {
   if (input.detail !== "verbose") return EMPTY_VIEW;
   // A reply that is not a notice belongs to its run; the last one is the run's answer.
@@ -452,12 +460,18 @@ export function coordinatorConversationView(input: {
     if (runItems) runItems.push(item);
     else itemsByRun.set(item.runId, [item]);
   }
+  const unpausedIds = new Set(
+    unpausedCoordinatorRuns(input.runs, {
+      latestFailureClass: input.latestFailureClass,
+      turnItems: input.turnItems,
+    }).map((run) => run.id),
+  );
   const activityByMessageId = new Map<string, RunActivity>();
   let liveActivity: RunActivity | null = null;
   for (const run of input.runs) {
     const runItems = itemsByRun.get(run.id);
     if (runItems === undefined) continue;
-    const live = ACTIVE_RUN.has(run.status) && !(run.status === "queued" && run.queueHeld === true);
+    const live = ACTIVE_RUN.has(run.status) && unpausedIds.has(run.id);
     const answer = live ? undefined : repliesByRun.get(run.id)?.at(-1);
     if (!live && answer === undefined) continue;
     const activity = activityOf(run.id, runItems);

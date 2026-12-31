@@ -606,7 +606,11 @@ it.effect(
       instanceId: ProviderInstanceId.make("antigravity"),
       model: "gemini-4-neon",
     };
-    const taken: Array<Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>> = [];
+    const taken: Array<
+      Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> & {
+        readonly nextTurnModelSelection?: { readonly instanceId: string; readonly model: string };
+      }
+    > = [];
     let hasSteerableRun = false;
     const now = DateTime.makeUnsafe("2026-12-31T20:05:00.000Z");
     const layerTest = ThreadManagementService.layer.pipe(
@@ -691,12 +695,18 @@ it.effect(
     yield* send("busy-steer", "steer");
     yield* send("busy-restart", "restart");
 
-    expect(taken.map((command) => [command.dispatchMode.type, command.modelSelection])).toEqual([
-      ["start_immediately", nextModel],
-      ["queue_after_active", nextModel],
-      ["steer_active", undefined],
-      ["steer_active", undefined],
-      ["restart_active", undefined],
+    expect(
+      taken.map((command) => [
+        command.dispatchMode.type,
+        command.modelSelection,
+        command.nextTurnModelSelection,
+      ]),
+    ).toEqual([
+      ["start_immediately", nextModel, undefined],
+      ["queue_after_active", nextModel, undefined],
+      ["steer_active", undefined, nextModel],
+      ["steer_active", undefined, nextModel],
+      ["restart_active", undefined, undefined],
     ]);
   }),
 );

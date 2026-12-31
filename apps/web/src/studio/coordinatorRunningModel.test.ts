@@ -353,4 +353,30 @@ describe("coordinatorModelDisplay", () => {
       }),
     ).toEqual({ shown: claude, fallback: null });
   });
+
+  it("ignores unheld queued runs paused behind a usage-limit stop", () => {
+    const failedAndPausedQueue = [
+      run(1, codex, "failed"),
+      run(2, copilot, "failed"),
+      run(3, copilot, "queued"),
+    ];
+    expect(
+      display({
+        thread: copilot,
+        runs: failedAndPausedQueue,
+        latestFailureClass: "usage_limit",
+      }).fallback,
+    ).toMatchObject({ now: copilot, live: false, spent: true });
+
+    expect(
+      display({
+        picked: claude,
+        saved: claude,
+        thread: copilot,
+        runs: failedAndPausedQueue,
+        latestFailureClass: "usage_limit",
+        handPick: { selection: claude, afterOrdinal: 2 },
+      }),
+    ).toEqual({ shown: claude, fallback: null });
+  });
 });

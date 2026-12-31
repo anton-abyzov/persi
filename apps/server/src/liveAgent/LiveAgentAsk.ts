@@ -17,7 +17,10 @@ import {
   isPersonOnlyQuestionCard,
   isSecretRequestCard,
   MessageId,
+  type ModelSelection,
+  type ProjectId,
   type RunId,
+  type ThreadId,
   RuntimeRequestId,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
@@ -41,6 +44,7 @@ import {
   isTerminalRunStatus,
   ThreadManagementService,
 } from "../orchestration-v2/ThreadManagementService.ts";
+import { wakeModelPicker } from "../project/LaunchedWorkerWake.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { findPercy, percyMessageIdOf, type PercyTarget } from "../voice/live/percyLink.ts";
 
@@ -202,6 +206,10 @@ export const makeAsk = (port: AskPort) =>
 export const makePort = (
   threads: ThreadManagementService["Service"],
   find: AskPort["find"],
+  wakeModel: (
+    projectId: ProjectId,
+    threadId: ThreadId,
+  ) => Effect.Effect<ModelSelection | undefined> = () => Effect.succeed(undefined),
 ): AskPort => {
   const messageOf = (target: PercyTarget, id: MessageId) =>
     threads.getProjectThreadRecords(target, ["messages"], { messageIds: [id] }).pipe(
@@ -263,24 +271,28 @@ export const makePort = (
     exists: (target, key) =>
       Effect.map(messageOf(target, percyMessageIdOf(key)), (found) => found !== undefined),
     send: (target, key, text) =>
-      threads
-        .sendToThread({
-          projectId: target.projectId,
-          threadId: target.threadId,
-          commandId: CommandId.make(`hands:${key}`),
-          messageId: percyMessageIdOf(key),
-          text,
-          attachments: [],
-          // Never interrupts or steers work in progress.
-          mode: "queue",
-          createdBy: "user",
-          // The closest existing source to the desktop app: it runs the web client.
-          creationSource: "web",
-        })
-        .pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        ),
+      Effect.gen(function* () {
+        const nextTurnModelSelection = yield* wakeModel(target.projectId, target.threadId);
+        return yield* threads
+          .sendToThread({
+            projectId: target.projectId,
+            threadId: target.threadId,
+            commandId: CommandId.make(`hands:${key}`),
+            messageId: percyMessageIdOf(key),
+            text,
+            attachments: [],
+            ...(nextTurnModelSelection === undefined ? {} : { nextTurnModelSelection }),
+            // Never interrupts or steers work in progress.
+            mode: "queue",
+            createdBy: "user",
+            // The closest existing source to the desktop app: it runs the web client.
+            creationSource: "web",
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+      }),
     observe: (target, key) =>
       Effect.gen(function* () {
         const at = yield* follow(target, key);
@@ -335,6 +347,7 @@ export const layer = Layer.effect(
     const threads = yield* ThreadManagementService;
     const projects = yield* ProjectStore.ProjectStoreV2;
     const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const wakeModel = yield* wakeModelPicker;
     const provide = <A, E>(
       effect: Effect.Effect<A, E, ThreadManagementService | ProjectStore.ProjectStoreV2>,
     ): Effect.Effect<A, E> => {
@@ -350,7 +363,7 @@ export const layer = Layer.effect(
         : withThreads;
     };
     return yield* makeAsk(
-      makePort(threads, provide(findPercy).pipe(Effect.orElseSucceed(() => null))),
+      makePort(threads, provide(findPercy).pipe(Effect.orElseSucceed(() => null)), wakeModel),
     );
   }),
 );

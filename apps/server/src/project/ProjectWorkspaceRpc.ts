@@ -106,8 +106,11 @@ export const handlers = Effect.gen(function* () {
     const message = SpecweaveSetupRequests.specweaveWakeMessage(wake);
     const threadId = ThreadId.make(wake.threadId);
     return Effect.suspend(() => coordinator.nextTurnModel(projectId, threadId)).pipe(
-      Effect.catchCause(() => Effect.succeed(undefined)),
-      Effect.flatMap((modelSelection) =>
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        () => Effect.succeed(undefined),
+      ),
+      Effect.flatMap((nextTurnModelSelection) =>
         threads.sendToThread({
           projectId,
           commandId: CommandId.make(message.id),
@@ -115,7 +118,7 @@ export const handlers = Effect.gen(function* () {
           messageId: MessageId.make(message.id),
           text: message.text,
           attachments: [],
-          ...(modelSelection === undefined ? {} : { modelSelection }),
+          ...(nextTurnModelSelection === undefined ? {} : { nextTurnModelSelection }),
           // Never interrupts what the thread is doing.
           mode: "queue",
           createdBy: "agent",

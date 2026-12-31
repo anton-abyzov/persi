@@ -254,7 +254,7 @@ import { usePublishSubagentPeek } from "../../studio/subagentPeekStore";
 import { useThreadSubagents } from "./shell/SubagentsChip";
 import { useOpenLink } from "../../browser/useOpenLink";
 import { ProjectWorkerPane } from "./ProjectWorkerPane";
-import { coordinatorProgress } from "../../studio/coordinatorProgress";
+import { coordinatorProgress, unpausedCoordinatorRuns } from "../../studio/coordinatorProgress";
 import { Tip } from "./shell/Tip";
 import { CoordinatorMachineTag } from "./CoordinatorMachineTag";
 import { CoordinatorTopBar, TopBarFold } from "./shell/CoordinatorTopBar";
@@ -813,15 +813,25 @@ export function ProjectWorkspaceSurface({
     coordinatorRef?.environmentId ?? null,
     coordinatorRef?.threadId ?? null,
   );
+  const latestCoordinatorFailureClass = coordinator?.runtime?.lastErrorClass;
   // What the coordinator is doing this second; it answers a send before any reply is written.
+  const unpausedCoordinatorThreadRuns = unpausedCoordinatorRuns(
+    coordinatorThread?.projection.runs,
+    {
+      latestFailureClass: latestCoordinatorFailureClass,
+      turnItems: coordinatorThread?.projection.turnItems,
+    },
+  );
   const coordinatorWork = coordinatorThread
-    ? coordinatorProgress(coordinatorThread.projection)
+    ? coordinatorProgress(coordinatorThread.projection, {
+        latestFailureClass: latestCoordinatorFailureClass,
+      })
     : null;
   const coordinatorWorking = coordinatorWork !== null;
   // Read when a send's response lands, which can be after its whole turn ran.
-  const latestCoordinatorRuns = useLatestRef(coordinatorThread?.projection.runs);
+  const latestCoordinatorRuns = useLatestRef(unpausedCoordinatorThreadRuns);
   const latestCoordinatorWorking = useLatestRef(coordinatorWorking);
-  const latestRunOrdinal = latestOrdinal(coordinatorThread?.projection.runs);
+  const latestRunOrdinal = latestOrdinal(unpausedCoordinatorThreadRuns);
   const failedRunId = coordinatorFailure?.runId ?? null;
   const latestFailedRunId = useLatestRef(failedRunId);
   useEffect(() => {

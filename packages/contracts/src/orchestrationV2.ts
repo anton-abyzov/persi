@@ -4253,6 +4253,12 @@ export type OrchestrationV2ServerCommand =
        * send or the machine's own voice link, never from a client command.
        */
       readonly spoken?: SpokenMessageOrigin;
+      /**
+       * Server only: model to apply if `steer_active` downgrades to a new turn
+       * inside the orchestrator lock when the running turn finishes first.
+       * Never applies to an active steer or restart.
+       */
+      readonly nextTurnModelSelection?: ModelSelection;
     })
   | (Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }> & {
       /** Server only: absent from the public command schema and stripped at transport decoding. */

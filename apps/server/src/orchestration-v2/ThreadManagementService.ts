@@ -648,6 +648,10 @@ const make = Effect.gen(function* () {
         (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active"
           ? undefined
           : input.nextTurnModelSelection);
+      const nextTurnModelSelection =
+        input.modelSelection === undefined && dispatchMode.type === "steer_active"
+          ? input.nextTurnModelSelection
+          : undefined;
       const dispatch = yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: input.commandId,
@@ -660,6 +664,7 @@ const make = Effect.gen(function* () {
         text: input.text,
         attachments: input.attachments,
         ...(modelSelection === undefined ? {} : { modelSelection }),
+        ...(nextTurnModelSelection === undefined ? {} : { nextTurnModelSelection }),
         ...(input.startOnly === true ? { startOnly: true } : {}),
         ...(input.authorityEndsAt === undefined ? {} : { authorityEndsAt: input.authorityEndsAt }),
         ...(input.spoken === undefined ? {} : { spoken: input.spoken }),

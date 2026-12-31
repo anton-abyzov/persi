@@ -436,3 +436,28 @@ it("never replays answered work and keeps requests out of routine groups", () =>
   expect(groups.get("question")?.activities[0]?.summary).toContain("Asked a question");
   expect(groups.get("last")?.activities).toHaveLength(1);
 });
+
+it("does not show liveActivity for held or usage-limit-paused queued runs", () => {
+  const heldView = coordinatorConversationView({
+    messages: [],
+    turnItems: [item({ runId: "run-2", type: "command_execution", status: "pending" })],
+    runs: [
+      { id: "run-1", ordinal: 1, status: "failed" },
+      { id: "run-2", ordinal: 2, status: "queued", queueHeld: true },
+    ],
+    detail: "verbose",
+  });
+  expect(heldView.liveActivity).toBeNull();
+
+  const limitPausedView = coordinatorConversationView({
+    messages: [],
+    turnItems: [item({ runId: "run-2", type: "command_execution", status: "pending" })],
+    runs: [
+      { id: "run-1", ordinal: 1, status: "failed" },
+      { id: "run-2", ordinal: 2, status: "queued" },
+    ],
+    detail: "verbose",
+    latestFailureClass: "usage_limit",
+  });
+  expect(limitPausedView.liveActivity).toBeNull();
+});

@@ -26,6 +26,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { continuationThreadId } from "../handoff/HandoffReceiver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { wakeModelPicker } from "../project/LaunchedWorkerWake.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as FleetTargets from "./FleetTargets.ts";
@@ -233,6 +234,7 @@ const make = Effect.gen(function* () {
   // Absent where a caller builds the follower without it: nothing is then local.
   const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
   const self = Option.isSome(environment) ? yield* environment.value.getEnvironmentId : undefined;
+  const wakeModel = yield* wakeModelPicker;
   const here = HandoffLocalThread.make(threads);
   const scope = yield* Effect.scope;
   const active = yield* Ref.make<ReadonlySet<string>>(new Set());
@@ -343,6 +345,7 @@ const make = Effect.gen(function* () {
         return "transferred" satisfies WakeOutcome;
       if (project.workspaceSettings?.paused || project.workspaceSettings?.archived)
         return "pending" satisfies WakeOutcome;
+      const nextTurnModelSelection = yield* wakeModel(shell.projectId, shell.id);
       return yield* threads
         .sendToThread({
           projectId: shell.projectId,
@@ -352,6 +355,7 @@ const make = Effect.gen(function* () {
           text: message.text,
           notification: message.notification,
           attachments: [],
+          ...(nextTurnModelSelection === undefined ? {} : { nextTurnModelSelection }),
           mode: "queue",
           // The orchestrator shows a server's queued agent-facing message as a notice.
           createdBy: "agent",

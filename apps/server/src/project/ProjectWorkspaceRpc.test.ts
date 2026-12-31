@@ -103,7 +103,7 @@ it.effect("SpecWeave setup wakes the card's thread once it succeeds, never on a 
       projectId,
       threadId: "coordinator",
       text: SPECWEAVE_SET_UP_WAKE,
-      modelSelection: {
+      nextTurnModelSelection: {
         instanceId: ProviderInstanceId.make("antigravity"),
         model: "gemini-4-neon",
       },

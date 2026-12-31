@@ -741,3 +741,93 @@ it.effect("core outcomes survive lost acknowledgements across Stop and provider 
     assert.deepEqual(failures, []);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
+
+it.effect(
+  "a human retry on a switched model carries held inherited runs onto the new model instead of reverting",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:retry-moves-held-runs");
+      yield* createThread(threadId);
+      yield* sendUser(threadId, "brief", "start_immediately");
+      // One send that inherited the thread's exhausted model, one provider wake, and one explicit different model.
+      yield* sendUser(threadId, "inherited queued", "queue_after_active", brokenSelection);
+      yield* notify(threadId, "provider wake", "provider");
+      const explicitOther = { instanceId: broken, model: "gpt-5.2-codex" };
+      yield* sendUser(threadId, "explicit queued", "queue_after_active", explicitOther);
+      yield* stopHoldingQueue(threadId);
+
+      // User switched the coordinator model and retried from the web UI (not a server continuation).
+      yield* sendUser(threadId, "retry on switched model", "start_immediately", fallbackSelection);
+      const afterRetry = yield* projectionOf(threadId);
+      assert.equal(afterRetry.thread.providerInstanceId, fallback);
+      assert.deepEqual(afterRetry.thread.modelSelection, fallbackSelection);
+      assert.isFalse(afterRetry.runs.some((run) => run.queueHeld === true));
+      assert.equal(
+        afterRetry.messages.find((message) => message.text === "provider wake")?.creationSource,
+        "server",
+      );
+
+      // First queued run (inherited the old exhausted model) follows the retry onto fallback instead of reverting.
+      const inheritedRun = yield* completeAndStartNext(threadId);
+      assert.equal(inheritedRun.providerInstanceId, fallback);
+      assert.deepEqual(inheritedRun.modelSelection, fallbackSelection);
+
+      // Second queued run (provider wake converted to server delivery) follows the thread on fallback.
+      const wakeRun = yield* completeAndStartNext(threadId);
+      assert.equal(wakeRun.providerInstanceId, fallback);
+      assert.deepEqual(wakeRun.modelSelection, fallbackSelection);
+
+      // Third queued run had an explicit different model and preserves that choice.
+      const explicitRun = yield* completeAndStartNext(threadId);
+      assert.equal(explicitRun.providerInstanceId, broken);
+      assert.deepEqual(explicitRun.modelSelection, explicitOther);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect(
+  "steer_active downgraded to start_immediately inside the orchestrator lock applies nextTurnModelSelection",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:steer-downgrade-next-turn");
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* createThread(threadId);
+      yield* sendUser(threadId, "first turn", "start_immediately");
+      const firstRun = (yield* projectionOf(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      // Complete run 1 before the steer_active dispatch acquires the lock.
+      yield* sink.write({
+        commandId: CommandId.make(`complete:${firstRun.id}`),
+        events: [
+          {
+            id: EventId.make(`complete:${firstRun.id}`),
+            type: "run.updated",
+            threadId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: { ...firstRun, status: "completed", completedAt: now },
+          },
+        ],
+      });
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`steer-downgrade:${threadId}`),
+        threadId,
+        messageId: MessageId.make(`message:steer-downgrade:${threadId}`),
+        text: "follow-up right as turn finished",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: firstRun.id },
+        nextTurnModelSelection: fallbackSelection,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+
+      const after = yield* projectionOf(threadId);
+      assert.equal(after.thread.providerInstanceId, fallback);
+      assert.deepEqual(after.thread.modelSelection, fallbackSelection);
+      const secondRun = after.runs.find((run) => run.ordinal === 2)!;
+      assert.equal(secondRun.providerInstanceId, fallback);
+      assert.deepEqual(secondRun.modelSelection, fallbackSelection);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);

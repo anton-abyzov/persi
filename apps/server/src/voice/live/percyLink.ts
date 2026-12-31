@@ -32,6 +32,7 @@ import {
   ThreadManagementService,
 } from "../../orchestration-v2/ThreadManagementService.ts";
 import { asksForDetail } from "../../orchestration-v2/spokenTurnNote.ts";
+import { wakeModelPicker } from "../../project/LaunchedWorkerWake.ts";
 import { personalAssistantEnabled } from "../../project/ProjectService.ts";
 import { NEEDS_YOU_LINE } from "./liveConversation.ts";
 import { voiceRefusal } from "./voiceRefusal.ts";
@@ -98,6 +99,8 @@ export const sendToPercy = (
 ) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService;
+    const wakeModel = yield* wakeModelPicker;
+    const nextTurnModelSelection = yield* wakeModel(target.projectId, target.threadId);
     const sent = yield* threads
       .sendToThread({
         projectId: target.projectId,
@@ -108,6 +111,7 @@ export const sendToPercy = (
         text: input.text,
         spoken: { surface: input.surface, reply: asksForDetail(input.text) ? "full" : "short" },
         attachments: [],
+        ...(nextTurnModelSelection === undefined ? {} : { nextTurnModelSelection }),
         // Voice never interrupts work in progress.
         mode: "queue",
         // The owner's own words, from a phone: Persi routes them as the owner's.

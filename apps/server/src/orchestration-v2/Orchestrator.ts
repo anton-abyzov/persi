@@ -6667,14 +6667,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           dispatchMode = { type: "start_immediately" };
         }
       }
+      const effectiveCommandModelSelection =
+        command.modelSelection ??
+        (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active"
+          ? undefined
+          : command.nextTurnModelSelection);
       // Behind a running turn everything but a steer or a restart queues, and then
       // follows the selections queued before it.
       const oneMessage = ultrathinkForOneMessage(
-        command,
+        effectiveCommandModelSelection === command.modelSelection
+          ? command
+          : { ...command, modelSelection: effectiveCommandModelSelection },
         projection.runs.some(isBlockingRun) &&
           dispatchMode.type !== "steer_active" &&
           dispatchMode.type !== "restart_active"
-          ? savedSelectionAfterQueue(projection, command.modelSelection)
+          ? savedSelectionAfterQueue(projection, effectiveCommandModelSelection)
           : projection.thread.modelSelection,
       );
       const modelSelection = oneMessage.modelSelection ?? projection.thread.modelSelection;
@@ -7336,6 +7343,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // only when nothing in it is held), and every message queued behind this run
       // would be held with them.
       if (messageReleasesHeldQueue(command, projection.runs)) {
+        const movePausedQueue =
+          !isServerContinuation(command) &&
+          !modelSelectionsEqual(projection.thread.modelSelection, modelSelection);
+        const limitBlocked = movePausedQueue && queueBlockedByLimit(projection);
+        if (movePausedQueue) {
+          for (const { run } of inheritedRunsLeftOnPreviousSelection(projection, modelSelection)) {
+            if (run.queueHeld === true) {
+              runsFollowingContinuation.add(run.id);
+              continue;
+            }
+            if (!limitBlocked) continue;
+            yield* emit(
+              events,
+              command,
+            )({
+              type: "run.updated",
+              threadId: command.threadId,
+              runId: run.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: { ...run, modelSelection },
+            });
+          }
+          for (const { run, message } of wakesLeftOnAnotherInstance(projection, modelSelection)) {
+            if (run.queueHeld !== true && !limitBlocked) continue;
+            yield* emit(
+              events,
+              command,
+            )({
+              type: "message.updated",
+              threadId: command.threadId,
+              runId: run.id,
+              ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: { ...message, creationSource: "server", updatedAt: now },
+            });
+          }
+        }
         for (const run of projection.runs) {
           if (run.status !== "queued" || run.queueHeld !== true) continue;
           yield* emit(

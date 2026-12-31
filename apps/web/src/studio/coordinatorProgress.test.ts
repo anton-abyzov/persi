@@ -158,6 +158,45 @@ describe("coordinatorProgress", () => {
     expect(coordinatorProgress({ runs: [run("completed", 1), run("queued", 2)] })?.label).toBe(
       "Starting the coordinator",
     );
+    // An unheld queued wake paused behind a usage-limit stop does not drain and must not look live.
+    expect(
+      coordinatorProgress(
+        { runs: [run("failed", 1), run("queued", 2)] },
+        { latestFailureClass: "usage_limit" },
+      ),
+    ).toBeNull();
+    expect(
+      coordinatorProgress({
+        runs: [run("failed", 1), run("queued", 2)],
+        turnItems: [
+          {
+            runId: "run-1",
+            ordinal: 1,
+            type: "error",
+            status: "failed",
+            failure: { class: "usage_limit" },
+          },
+        ],
+      }),
+    ).toBeNull();
+    // An unheld queued run sitting behind another held queued run is also paused.
+    expect(
+      coordinatorProgress({
+        runs: [run("failed", 1), { ...run("queued", 2), queueHeld: true }, run("queued", 3)],
+      }),
+    ).toBeNull();
+    // A server limit-continuation run queued behind a usage-limit stop still reads as continuing.
+    expect(
+      coordinatorProgress(
+        {
+          runs: [
+            run("failed", 1),
+            { ...run("queued", 2), userMessageId: "limit-fallback:coordinator:run-1" },
+          ],
+        },
+        { latestFailureClass: "usage_limit" },
+      )?.label,
+    ).toBe("Usage limit reached, continuing on the next model");
   });
 });
 
