@@ -547,6 +547,7 @@ button.sws-board-card-open {
   font-variant-numeric: tabular-nums;
 }
 .sws-board-thread-summary {
+  width: fit-content;
   max-width: calc(100% - 8px);
   margin: 0 4px 8px;
   display: block;

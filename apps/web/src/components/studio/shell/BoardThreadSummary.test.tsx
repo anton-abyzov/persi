@@ -172,7 +172,9 @@ it("splits the not-done total into its groups, and drops the parts while a searc
     notDone: 3,
   } satisfies ProjectBoardResult;
   await render();
-  expect(total().parentElement!.textContent).toBe("3 not done: 1 Active · 1 Planned · 1 Parked");
+  expect(total().parentElement!.textContent).toBe(
+    "3 not done: 1\u00a0Active · 1\u00a0Planned · 1\u00a0Parked",
+  );
 
   // A search reply: the counts cover the matches, the total is still the whole project's.
   runtime.reply = {

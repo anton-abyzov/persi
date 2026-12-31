@@ -197,7 +197,8 @@ export function BoardSummary(props: {
         </span>
         {props.parts.length > 0 ? (
           <span data-not-done-parts="">
-            {`: ${props.parts.map((part) => `${part.count} ${part.label}`).join(" · ")}`}
+            {/* A count never parts from its label at a line end. */}
+            {`: ${props.parts.map((part) => `${part.count}\u00a0${part.label}`).join(" · ")}`}
           </span>
         ) : null}
       </span>
