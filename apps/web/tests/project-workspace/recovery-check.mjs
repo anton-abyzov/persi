@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : "playwright"
+import * as NodeURL from "node:url";
+const playwright = await import(
+  process.env.PLAYWRIGHT_MODULE
+    ? NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href
+    : "playwright"
 );
+const chromium = playwright.chromium ?? playwright.default?.chromium;
 const output = process.env.UI_EVIDENCE_DIR ?? "/tmp/studio-coordinator-recovery";
 const port = Number(process.env.PROJECT_UI_PORT ?? 5788);
 await fs.mkdir(output, { recursive: true });
@@ -23,6 +26,7 @@ try {
     const context = await browser.newContext({ viewport });
     for (const fixture of [
       "limit",
+      "limit-held",
       "personal-limit",
       "alone",
       "personal-alone",
@@ -48,7 +52,7 @@ try {
       const guidance = page.locator("[data-coordinator-folder-guidance]");
       assert.equal(await guidance.isVisible(), scenario === "incompatible");
       const change = page.getByRole("button", { name: "Switch model", exact: true });
-      if (scenario === "limit" || scenario === "alone") {
+      if (scenario === "limit" || scenario === "limit-held" || scenario === "alone") {
         assert.match(
           await page.locator("[data-coordinator-failure-body]").innerText(),
           /Opus 5\.5/,
@@ -58,7 +62,17 @@ try {
         assert.equal(await change.count(), 0);
         assert.equal(await page.getByText(/pick another model/i).count(), 0);
       }
-      if (scenario === "limit") {
+      if (scenario === "limit-held") {
+        assert(await page.getByText(/2 messages to the coordinator are held/).isVisible());
+        assert(await change.isEnabled());
+        assert(await retry.isEnabled());
+        await page.screenshot({
+          path: path.join(output, `${viewport.width}-${fixture}-before.png`),
+          fullPage: true,
+          animations: "disabled",
+        });
+      }
+      if (scenario === "limit" || scenario === "limit-held") {
         const draft = page.locator("#project-prompt");
         await draft.fill("Keep my separate unsent draft");
         await change.click();

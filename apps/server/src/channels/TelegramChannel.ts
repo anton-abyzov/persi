@@ -53,6 +53,7 @@ import {
   isTerminalRunStatus,
   ThreadManagementService,
 } from "../orchestration-v2/ThreadManagementService.ts";
+import { wakeModelPicker } from "../project/LaunchedWorkerWake.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServiceUpdateHold from "../serviceUpdate/ServiceUpdateHold.ts";
 import * as TelegramBotApi from "./TelegramBotApi.ts";
@@ -117,6 +118,7 @@ const make = Effect.gen(function* () {
   const updateHold = yield* ServiceUpdateHold.optional;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ThreadManagementService;
+  const wakeModel = yield* wakeModelPicker;
   const writes = yield* Semaphore.make(1);
   const wake = yield* Queue.sliding<void>(1);
   const textDecoder = new TextDecoder();
@@ -358,6 +360,10 @@ const make = Effect.gen(function* () {
         yield* api.sendTyping({ token: token.value, chatId }).pipe(Effect.ignore);
       }
       const key = `${active.state.botId ?? 0}:${updateId}`;
+      const nextTurnModelSelection = yield* wakeModel(
+        active.project.projectId,
+        coordinatorThreadId,
+      );
       const result = yield* threads
         .sendToThread({
           projectId: active.project.projectId,
@@ -366,6 +372,7 @@ const make = Effect.gen(function* () {
           messageId: MessageId.make(`telegram-message:${key}`),
           text,
           attachments: [],
+          ...(nextTurnModelSelection === undefined ? {} : { nextTurnModelSelection }),
           // A phone message never interrupts work in progress.
           mode: "queue",
           createdBy: "user",

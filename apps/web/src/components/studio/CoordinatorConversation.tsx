@@ -458,8 +458,9 @@ export function CoordinatorConversation({
         turnItems: turnItems ?? [],
         runs: runs ?? [],
         detail: timelineDetail,
+        latestFailureClass: coordinatorShell?.runtime?.lastErrorClass,
       }),
-    [messages, turnItems, runs, timelineDetail],
+    [messages, turnItems, runs, timelineDetail, coordinatorShell?.runtime?.lastErrorClass],
   );
   const replySources = useMemo(
     () =>

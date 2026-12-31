@@ -217,6 +217,19 @@ describe("coordinatorConversationView", () => {
     expect(view.activityByMessageId.has("latest-2")).toBe(false);
     expect(view.activityByMessageId.has("answer-1")).toBe(true);
   });
+
+  it("does not treat a held queued run as live activity", () => {
+    const view = coordinatorConversationView({
+      messages: [message("m1", "user", "run-1"), message("m2", "user", "run-2")],
+      turnItems: [item({ type: "command_execution", input: "ls", runId: "run-2" })],
+      runs: [
+        { id: "run-1", status: "failed" },
+        { id: "run-2", status: "queued", queueHeld: true },
+      ],
+      detail: "verbose",
+    });
+    expect(view.liveActivity).toBeNull();
+  });
 });
 
 it("keeps failed steps and changes separate from routine checks", () => {
@@ -422,4 +435,29 @@ it("never replays answered work and keeps requests out of routine groups", () =>
   expect(groups.get("approval")?.activities[0]?.summary).toBe("Requested approval");
   expect(groups.get("question")?.activities[0]?.summary).toContain("Asked a question");
   expect(groups.get("last")?.activities).toHaveLength(1);
+});
+
+it("does not show liveActivity for held or usage-limit-paused queued runs", () => {
+  const heldView = coordinatorConversationView({
+    messages: [],
+    turnItems: [item({ runId: "run-2", type: "command_execution", status: "pending" })],
+    runs: [
+      { id: "run-1", ordinal: 1, status: "failed" },
+      { id: "run-2", ordinal: 2, status: "queued", queueHeld: true },
+    ],
+    detail: "verbose",
+  });
+  expect(heldView.liveActivity).toBeNull();
+
+  const limitPausedView = coordinatorConversationView({
+    messages: [],
+    turnItems: [item({ runId: "run-2", type: "command_execution", status: "pending" })],
+    runs: [
+      { id: "run-1", ordinal: 1, status: "failed" },
+      { id: "run-2", ordinal: 2, status: "queued" },
+    ],
+    detail: "verbose",
+    latestFailureClass: "usage_limit",
+  });
+  expect(limitPausedView.liveActivity).toBeNull();
 });

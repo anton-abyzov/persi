@@ -27,6 +27,7 @@ import {
   type ThreadId,
 } from "@specweave-studio/contracts";
 import { formatStudioThreadLink } from "@specweave-studio/shared/studioThreadLinks";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -193,7 +194,12 @@ export const wakeModelPicker = Effect.suspend(() =>
     Effect.serviceOption(ProjectCoordinatorService.ProjectCoordinatorService),
     (coordinators) => (projectId: ProjectId, threadId: ThreadId) =>
       Option.isSome(coordinators)
-        ? coordinators.value.nextTurnModel(projectId, threadId)
+        ? Effect.suspend(() => coordinators.value.nextTurnModel(projectId, threadId)).pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              () => Effect.succeed(undefined),
+            ),
+          )
         : Effect.succeed(undefined),
   ),
 );
