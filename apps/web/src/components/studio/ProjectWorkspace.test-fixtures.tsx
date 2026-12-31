@@ -71,6 +71,7 @@ const state = vi.hoisted(() => ({
     id: string;
     ordinal: number;
     status: string;
+    queueHeld?: boolean;
     requestedAt: string;
     providerInstanceId?: string;
     modelSelection?: { instanceId: string; model: string };

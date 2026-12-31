@@ -1214,6 +1214,7 @@ describe("coordinator recovery when queued messages are held behind a failed tur
         runId: "run-1",
         text: "Investigate the coordinator failure",
         createdAt: requestedAt,
+        streaming: false,
         attachments: [],
       },
     ];
