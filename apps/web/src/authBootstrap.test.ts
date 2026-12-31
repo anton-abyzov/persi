@@ -9,9 +9,11 @@ import {
 import { createBrowserHistory } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import { HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
+import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 import { installEnvironmentHttpTest } from "../test/environmentHttpTest";
 import { __setPrimaryHttpRunnerForTests, type PrimaryHttpEffectRunner } from "./lib/runtime";
@@ -328,54 +330,66 @@ describe("resolveInitialServerAuthGateState", () => {
     expect(attempts).toBe(3);
   });
 
-  it("retries the real desktop bearer HTTP adapter without minting a browser session", async () => {
-    vi.useFakeTimers();
-    const testWindow = installTestBrowser("http://localhost/");
-    const getBearer = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("synthetic service restarting"))
-      .mockResolvedValue("fixture-existing-bearer");
-    testWindow.desktopBridge = {
-      getLocalEnvironmentBootstraps: () => [
-        {
-          id: "primary",
-          label: "Local environment",
-          httpBaseUrl: "http://localhost:8319",
-          wsBaseUrl: "ws://localhost:8319",
-        },
-      ],
-      getLocalEnvironmentBearerToken: getBearer,
-    } as unknown as DesktopBridge;
-    const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      expect(new Headers(init?.headers).get("authorization")).toBe(
-        "Bearer fixture-existing-bearer",
+  it.effect("retries the real desktop bearer HTTP adapter without minting a browser session", () =>
+    Effect.gen(function* () {
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.unstubAllGlobals();
+        }),
       );
-      return Response.json({ authenticated: true, auth: DESKTOP_AUTH });
-    });
-    vi.stubGlobal("fetch", fetch);
-    const { layer: clientLayer } = await import("./environments/primary/httpClient");
-    const { layerForCurrentOrigin } = await import("./environments/primary/httpLayer");
-    const { __resetDesktopPrimaryAuthForTests } =
-      await import("./environments/primary/desktopAuth");
-    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
-    __resetDesktopPrimaryAuthForTests();
-    __setPrimaryHttpRunnerForTests((effect) =>
-      Effect.runPromise(
-        effect.pipe(Effect.provide(clientLayer.pipe(Layer.provide(layerForCurrentOrigin())))),
-      ),
-    );
-    try {
+      vi.useFakeTimers();
+      const testWindow = installTestBrowser("http://localhost/");
+      const getBearer = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("synthetic service restarting"))
+        .mockResolvedValue("fixture-existing-bearer");
+      testWindow.desktopBridge = {
+        getLocalEnvironmentBootstraps: () => [
+          {
+            id: "primary",
+            label: "Local environment",
+            httpBaseUrl: "http://localhost:8319",
+            wsBaseUrl: "ws://localhost:8319",
+          },
+        ],
+        getLocalEnvironmentBearerToken: getBearer,
+      } as unknown as DesktopBridge;
+      const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        expect(new Headers(init?.headers).get("authorization")).toBe(
+          "Bearer fixture-existing-bearer",
+        );
+        return Response.json({ authenticated: true, auth: DESKTOP_AUTH });
+      });
+      vi.stubGlobal("fetch", fetch);
+      const { layer: clientLayer } = yield* Effect.promise(
+        () => import("./environments/primary/httpClient"),
+      );
+      const { layerForCurrentOrigin } = yield* Effect.promise(
+        () => import("./environments/primary/httpLayer"),
+      );
+      const { __resetDesktopPrimaryAuthForTests } = yield* Effect.promise(
+        () => import("./environments/primary/desktopAuth"),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(__resetDesktopPrimaryAuthForTests));
+      const { resolveInitialServerAuthGateState } = yield* Effect.promise(
+        () => import("./environments/primary"),
+      );
+      // Keep the promise-based HTTP callback and its requests in this test's scope.
+      const runRequest = yield* FiberSet.makeRuntimePromise();
+      __resetDesktopPrimaryAuthForTests();
+      __setPrimaryHttpRunnerForTests((effect) =>
+        runRequest(
+          effect.pipe(Effect.provide(clientLayer.pipe(Layer.provide(layerForCurrentOrigin())))),
+        ),
+      );
       const result = resolveInitialServerAuthGateState();
-      await vi.advanceTimersByTimeAsync(500);
-      await expect(result).resolves.toEqual({ status: "authenticated" });
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(500));
+      expect(yield* Effect.promise(() => result)).toEqual({ status: "authenticated" });
       expect(getBearer).toHaveBeenCalledTimes(2);
       expect(fetch).toHaveBeenCalledTimes(1);
       expect(String(fetch.mock.calls[0]?.[0])).toContain("/api/auth/session");
-    } finally {
-      __resetDesktopPrimaryAuthForTests();
-      vi.unstubAllGlobals();
-    }
-  });
+    }),
+  );
 
   it.each([401, 403, 500])("does not retry an actual HTTP %s response", async (status) => {
     vi.useFakeTimers();

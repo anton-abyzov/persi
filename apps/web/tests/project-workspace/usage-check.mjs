@@ -1,14 +1,19 @@
 // Per-machine subscription limits and folder-session project usage, headless.
 // Run serve.mjs first (port 5788). Never headed; screenshots go to PROJECT_UI_OUTPUT.
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+const assert = NodeAssert.default;
+
 const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : "playwright"
+  process.env.PLAYWRIGHT_MODULE
+    ? NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href
+    : "playwright"
 );
 const output = process.env.PROJECT_UI_OUTPUT ?? "/tmp/studio-project-ui";
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
@@ -18,7 +23,7 @@ const browser = await chromium.launch({
 // Popovers fade in; let the animation settle so screenshots show the final frame.
 const shot = async (page, name) => {
   await page.waitForTimeout(400);
-  return page.screenshot({ path: path.join(output, name), fullPage: true });
+  return page.screenshot({ path: NodePath.join(output, name), fullPage: true });
 };
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });

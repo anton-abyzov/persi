@@ -1,7 +1,10 @@
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+
+const assert = NodeAssert.default;
+
 const playwright = await import(
   process.env.PLAYWRIGHT_MODULE
     ? NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href
@@ -10,7 +13,7 @@ const playwright = await import(
 const chromium = playwright.chromium ?? playwright.default?.chromium;
 const output = process.env.UI_EVIDENCE_DIR ?? "/tmp/studio-coordinator-recovery";
 const port = Number(process.env.PROJECT_UI_PORT ?? 5788);
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
@@ -67,7 +70,7 @@ try {
         assert(await change.isEnabled());
         assert(await retry.isEnabled());
         await page.screenshot({
-          path: path.join(output, `${viewport.width}-${fixture}-before.png`),
+          path: NodePath.join(output, `${viewport.width}-${fixture}-before.png`),
           fullPage: true,
           animations: "disabled",
         });
@@ -119,7 +122,7 @@ try {
         await menu.waitFor();
         assert.equal(await page.getByRole("option").first().getAttribute("aria-disabled"), "true");
         await page.screenshot({
-          path: path.join(output, `${viewport.width}-${scenario}-picker.png`),
+          path: NodePath.join(output, `${viewport.width}-${scenario}-picker.png`),
           fullPage: true,
           animations: "disabled",
         });
@@ -212,7 +215,7 @@ try {
       assert.equal(await copyRun.getAttribute("title"), failure);
       assert.equal(await page.getByText(failure, { exact: true }).count(), 0);
       await page.screenshot({
-        path: path.join(output, `${viewport.width}-${fixture}.png`),
+        path: NodePath.join(output, `${viewport.width}-${fixture}.png`),
         fullPage: true,
         animations: "disabled",
       });
@@ -234,7 +237,10 @@ try {
     await context.close();
   }
 } finally {
-  await fs.writeFile(path.join(output, "recovery-results.json"), JSON.stringify(results, null, 2));
+  await NodeFSP.writeFile(
+    NodePath.join(output, "recovery-results.json"),
+    JSON.stringify(results, null, 2),
+  );
   await browser.close();
 }
 console.log(JSON.stringify(results));

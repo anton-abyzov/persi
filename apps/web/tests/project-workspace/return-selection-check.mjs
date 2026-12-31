@@ -1,12 +1,15 @@
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import { pathToFileURL } from "node:url";
-const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeURL from "node:url";
+
+const assert = NodeAssert.default;
+
+const { chromium } = await import(NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 process.env.PWDEBUG = "0";
 process.env.PLAYWRIGHT_HTML_OPEN = "never";
 const out = process.env.UI_EVIDENCE_DIR;
 assert.ok(out);
-await fs.mkdir(out, { recursive: true });
+await NodeFSP.mkdir(out, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH,
@@ -137,5 +140,5 @@ try {
   }
 } finally {
   await browser.close();
-  await fs.writeFile(`${out}/receipt.json`, JSON.stringify({ checks }, null, 2));
+  await NodeFSP.writeFile(`${out}/receipt.json`, JSON.stringify({ checks }, null, 2));
 }

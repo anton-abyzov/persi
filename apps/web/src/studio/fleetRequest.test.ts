@@ -26,68 +26,78 @@ const prepared: PreparedConnection = {
   httpAuthorization: null,
 };
 describe("browser fleet requests", () => {
-  it("uses the prepared environment's authenticated cookie request and accepts metadata without credentials", async () => {
-    let seen: { url: string; init: RequestInit } | undefined;
-    const layer = layerRemoteHttpClient(async (url, init) => {
-      seen = { url: String(url), init: init ?? {} };
-      return Response.json({
-        configured: true,
-        connectPermission: "access:write",
-        observedAt: new Date().toISOString(),
-        listener: "loopback",
-        machines: [],
-      });
-    });
-    await Effect.runPromise(requestFleet(prepared).pipe(Effect.provide(layer)));
-    expect(seen?.url).toBe("http://localhost:8319/api/studio/fleet");
-    expect(seen?.init.credentials).toBe("include");
-  });
-  it("signs the remote worker path sent by the HTTP client without encoding its query into the path", async () => {
-    const proofs: string[] = [];
-    const requests: string[] = [];
-    const relayPrepared: PreparedConnection = {
-      ...prepared,
-      httpBaseUrl: "https://m4.example.test",
-      target: new RelayConnectionTarget({ environmentId, label: "M4" }),
-      httpAuthorization: { _tag: "Dpop", accessToken: "fixture", expiresAtEpochMs: 9999999999999 },
-    };
-    const layer = layerRemoteHttpClient(async (url) => {
-      requests.push(String(url));
-      expect(normalizeDpopHtu(proofs.at(-1)!)).toBe(normalizeDpopHtu(String(url)));
-      expect(new URL(String(url)).searchParams.get("projectId")).toBe("project:linux/m4");
-      return Response.json({ workers: [] });
-    });
-    await Effect.runPromise(
-      requestRemoteWorkers(relayPrepared, ProjectId.make("project:linux/m4")).pipe(
-        Effect.provide(layer),
-        Effect.provideService(ManagedRelay.ManagedRelayDpopSigner, {
-          thumbprint: Effect.succeed("fixture"),
-          createProof: ({ url }) =>
-            Effect.sync(() => {
-              proofs.push(url);
-              return "proof";
-            }),
-        }),
-        Effect.provideService(RemoteEnvironmentAuthorization, {
-          authorizeBearer: () => Effect.die("Unexpected bearer"),
-          authorizeDpop: () => Effect.die("Unexpected socket"),
-          authorizeDpopHttp: () =>
-            Effect.succeed({
-              environmentId,
-              label: "M4",
-              httpBaseUrl: relayPrepared.httpBaseUrl,
-              httpAuthorization: {
-                _tag: "Dpop",
-                accessToken: "fixture",
-                expiresAtEpochMs: 9999999999999,
-              },
-            }),
-        }),
-      ),
-    );
-    expect(requests).toHaveLength(1);
-    expect(proofs).toHaveLength(1);
-  });
+  it.effect(
+    "uses the prepared environment's authenticated cookie request and accepts metadata without credentials",
+    () =>
+      Effect.gen(function* () {
+        let seen: { url: string; init: RequestInit } | undefined;
+        const layer = layerRemoteHttpClient(async (url, init) => {
+          seen = { url: String(url), init: init ?? {} };
+          return Response.json({
+            configured: true,
+            connectPermission: "access:write",
+            observedAt: new Date().toISOString(),
+            listener: "loopback",
+            machines: [],
+          });
+        });
+        yield* requestFleet(prepared).pipe(Effect.provide(layer));
+        expect(seen?.url).toBe("http://localhost:8319/api/studio/fleet");
+        expect(seen?.init.credentials).toBe("include");
+      }),
+  );
+  it.effect(
+    "signs the remote worker path sent by the HTTP client without encoding its query into the path",
+    () =>
+      Effect.gen(function* () {
+        const proofs: string[] = [];
+        const requests: string[] = [];
+        const relayPrepared: PreparedConnection = {
+          ...prepared,
+          httpBaseUrl: "https://m4.example.test",
+          target: new RelayConnectionTarget({ environmentId, label: "M4" }),
+          httpAuthorization: {
+            _tag: "Dpop",
+            accessToken: "fixture",
+            expiresAtEpochMs: 9999999999999,
+          },
+        };
+        const layer = layerRemoteHttpClient(async (url) => {
+          requests.push(String(url));
+          expect(normalizeDpopHtu(proofs.at(-1)!)).toBe(normalizeDpopHtu(String(url)));
+          expect(new URL(String(url)).searchParams.get("projectId")).toBe("project:linux/m4");
+          return Response.json({ workers: [] });
+        });
+        yield* requestRemoteWorkers(relayPrepared, ProjectId.make("project:linux/m4")).pipe(
+          Effect.provide(layer),
+          Effect.provideService(ManagedRelay.ManagedRelayDpopSigner, {
+            thumbprint: Effect.succeed("fixture"),
+            createProof: ({ url }) =>
+              Effect.sync(() => {
+                proofs.push(url);
+                return "proof";
+              }),
+          }),
+          Effect.provideService(RemoteEnvironmentAuthorization, {
+            authorizeBearer: () => Effect.die("Unexpected bearer"),
+            authorizeDpop: () => Effect.die("Unexpected socket"),
+            authorizeDpopHttp: () =>
+              Effect.succeed({
+                environmentId,
+                label: "M4",
+                httpBaseUrl: relayPrepared.httpBaseUrl,
+                httpAuthorization: {
+                  _tag: "Dpop",
+                  accessToken: "fixture",
+                  expiresAtEpochMs: 9999999999999,
+                },
+              }),
+          }),
+        );
+        expect(requests).toHaveLength(1);
+        expect(proofs).toHaveLength(1);
+      }),
+  );
 
   it.effect("signs POST /api/studio/fleet/remote-workers/dismiss with DPoP over relay", () =>
     Effect.gen(function* () {
@@ -156,24 +166,26 @@ describe("browser fleet requests", () => {
     }),
   );
 
-  it("posts only an allowlisted machine ID and preserves the pinned destination for ordinary onboarding", async () => {
-    let seen: RequestInit | undefined;
-    const layer = layerRemoteHttpClient(async (_url, init) => {
-      seen = init;
-      return Response.json({
-        environmentId: "env-m1",
-        host: "https://fixture.tailnet.ts.net:8443",
-        pairingCode: "one-time",
-        expiresAt: new Date(Date.now() + 60000).toISOString(),
-        scopes: [AuthOrchestrationReadScope],
-      });
-    });
-    const result = await Effect.runPromise(
-      requestFleetPairing(prepared, "m1").pipe(Effect.provide(layer)),
-    );
-    expect(JSON.parse(String(seen?.body))).toEqual({ id: "m1" });
-    expect(seen?.method).toBe("POST");
-    expect(seen?.credentials).toBe("include");
-    expect(result.environmentId).toBe("env-m1");
-  });
+  it.effect(
+    "posts only an allowlisted machine ID and preserves the pinned destination for ordinary onboarding",
+    () =>
+      Effect.gen(function* () {
+        let seen: RequestInit | undefined;
+        const layer = layerRemoteHttpClient(async (_url, init) => {
+          seen = init;
+          return Response.json({
+            environmentId: "env-m1",
+            host: "https://fixture.tailnet.ts.net:8443",
+            pairingCode: "one-time",
+            expiresAt: new Date(Date.now() + 60000).toISOString(),
+            scopes: [AuthOrchestrationReadScope],
+          });
+        });
+        const result = yield* requestFleetPairing(prepared, "m1").pipe(Effect.provide(layer));
+        expect(JSON.parse(String(seen?.body))).toEqual({ id: "m1" });
+        expect(seen?.method).toBe("POST");
+        expect(seen?.credentials).toBe("include");
+        expect(result.environmentId).toBe("env-m1");
+      }),
+  );
 });

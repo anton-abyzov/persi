@@ -1,11 +1,14 @@
 // Run against serve.mjs. All operations target its isolated in-memory fixtures.
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+
+const assert = NodeAssert.default;
+
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 process.env.PWDEBUG = "0";
 process.env.PLAYWRIGHT_HTML_OPEN = "never";
 const output = process.env.UI_EVIDENCE_DIR ?? "/tmp/0888-ui-repair-evidence";
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_EXECUTABLE
@@ -141,7 +144,7 @@ try {
   await legacyButton.click();
   assert.equal(await page.evaluate(() => window.__deletionReceipt), "Atlas Studio");
   assert.deepEqual(errors, []);
-  await fs.writeFile(
+  await NodeFSP.writeFile(
     `${output}/0888-ui-browser-evidence.json`,
     JSON.stringify(
       {

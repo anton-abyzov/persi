@@ -2,16 +2,18 @@
 // finished subagent reports stay with their parent agent, a failed run reads
 // "Run failed" under Idle, and real requests still wait on the person.
 // Run with the fixture served (serve.mjs); PWDEBUG=0, PLAYWRIGHT_HTML_OPEN=never.
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+const assert = NodeAssert.default;
 
 process.env.PWDEBUG = "0";
 process.env.PLAYWRIGHT_HTML_OPEN = "never";
-const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
+const { chromium } = await import(NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const output = process.env.UI_EVIDENCE_DIR ?? "/tmp/swc-review-routing-evidence";
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
@@ -82,14 +84,14 @@ try {
         await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
         false,
       );
-      const file = path.join(output, `review-routing-${width}-${theme}.png`);
+      const file = NodePath.join(output, `review-routing-${width}-${theme}.png`);
       await page.screenshot({ path: file, fullPage: true });
       receipts.push({ width, theme, waiting, dependencies, working, idle, screenshot: file });
     }
     assert.deepEqual(errors, []);
     await page.close();
   }
-  await fs.writeFile(path.join(output, "receipt.json"), JSON.stringify(receipts, null, 2));
+  await NodeFSP.writeFile(NodePath.join(output, "receipt.json"), JSON.stringify(receipts, null, 2));
   console.log(JSON.stringify({ passed: true, checks: receipts.length }));
 } finally {
   await browser.close();

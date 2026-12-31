@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
-import * as Effect from "effect/Effect";
+import type * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, type Atom } from "effect/reactivity";
 import { EnvironmentId } from "@specweave-studio/contracts";
 
 const state = vi.hoisted(() => ({
@@ -15,13 +15,29 @@ const state = vi.hoisted(() => ({
 // Exercise the real query's grant/connection gates with a deterministic atom reader.
 // Only HTTP transport and the reactive scheduler are replaced; no provider is invoked.
 vi.mock("@effect/atom-react", async () => {
-  const Effect = await import("effect/Effect");
-  const { AsyncResult } = await import("effect/reactivity");
+  const { AtomRegistry, AsyncResult } = await import("effect/reactivity");
   return {
-    useAtomValue: (atom: { evaluate: (get: (key: string) => unknown) => Effect.Effect<unknown> }) =>
-      AsyncResult.success(
-        Effect.runSync(
-          atom.evaluate((key) => {
+    useAtomValue: (atom: Atom.Atom<AsyncResult.AsyncResult<unknown>>) => {
+      // Every read must see the current grant, even when the environment ID is unchanged.
+      const registry = AtomRegistry.make();
+      try {
+        const result = registry.get(atom);
+        if (!AsyncResult.isSuccess(result))
+          throw new Error("Expected a synchronous capacity result");
+        return result;
+      } finally {
+        registry.dispose();
+      }
+    },
+  };
+});
+vi.mock("../connection/runtime", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    connectionAtomRuntime: {
+      atom: (evaluate: (get: (key: string) => unknown) => Effect.Effect<unknown>) =>
+        Atom.make(() =>
+          evaluate((key) => {
             // A reactive read of the whole presentation restarts the request on every rebuild.
             if (key === "presentation") throw new Error("read the connected atom instead");
             if (key === "connected")
@@ -32,19 +48,9 @@ vi.mock("@effect/atom-react", async () => {
             return state.values[key];
           }),
         ),
-      ),
+    },
   };
 });
-vi.mock("../connection/runtime", () => ({
-  connectionAtomRuntime: {
-    atom: (evaluate: unknown) => ({
-      evaluate,
-      pipe() {
-        return this;
-      },
-    }),
-  },
-}));
 vi.mock("../state/presentation", () => ({
   environmentPresentations: { presentationAtom: () => "presentation" },
 }));

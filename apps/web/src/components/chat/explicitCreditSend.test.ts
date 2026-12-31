@@ -1,20 +1,9 @@
-import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import * as FileSystem from "effect/FileSystem";
-import * as Effect from "effect/Effect";
-import { fileURLToPath } from "node:url";
-const readSource = (url: URL) =>
-  Effect.runPromise(
-    Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(fileURLToPath(url))).pipe(
-      Effect.provide(NodeFileSystem.layer),
-    ),
-  );
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { createRequire } from "node:module";
-// The scripts workspace owns the supported legacy parser API; TypeScript 7 exports version only.
-const ts = createRequire(new URL("../../../../../scripts/package.json", import.meta.url))(
-  "typescript-legacy",
-);
+import * as NodeModule from "node:module";
+import composerText from "./ChatComposer.tsx?raw";
+import viewText from "../ChatView.tsx?raw";
+import runtimeText from "../../../../../packages/client-runtime/src/state/runtime.ts?raw";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -32,6 +21,11 @@ import {
 import { settleAfter, settleCaught } from "../../lib/settle";
 import { retryTransientSend } from "../../lib/transientSendRetry";
 import { routesViaCoordinator } from "../../studio/projectMessageRouting";
+
+// The scripts workspace owns the supported legacy parser API; TypeScript 7 exports version only.
+const ts = NodeModule.createRequire(
+  new URL("../../../../../scripts/package.json", import.meta.url),
+)("typescript-legacy");
 
 const now = Date.parse("2026-10-09T08:00:00.000Z"),
   at = new Date(now).toISOString();
@@ -245,23 +239,21 @@ describe("explicit current credit offer", () => {
 // eligible helper being bypassed at the real button/keyboard or attachment-await boundary.
 const composerSource = ts.createSourceFile(
   "ChatComposer.tsx",
-  await readSource(new URL("./ChatComposer.tsx", import.meta.url)),
+  composerText,
   ts.ScriptTarget.Latest,
   true,
   ts.ScriptKind.TSX,
 );
 const viewSource = ts.createSourceFile(
   "ChatView.tsx",
-  await readSource(new URL("../ChatView.tsx", import.meta.url)),
+  viewText,
   ts.ScriptTarget.Latest,
   true,
   ts.ScriptKind.TSX,
 );
 const runtimeSource = ts.createSourceFile(
   "runtime.ts",
-  await readSource(
-    new URL("../../../../../packages/client-runtime/src/state/runtime.ts", import.meta.url),
-  ),
+  runtimeText,
   ts.ScriptTarget.Latest,
   true,
   ts.ScriptKind.TS,

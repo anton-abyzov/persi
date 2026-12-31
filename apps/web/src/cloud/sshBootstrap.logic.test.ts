@@ -1,5 +1,5 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off - bash checks the commands parse.
-import { spawnSync } from "node:child_process";
+import * as NodeChildProcess from "node:child_process";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -32,9 +32,13 @@ describe("Connect via SSH logic (1647)", () => {
     expect(remote).toContain("umask 077");
     expect(remote).toContain("read -rs K");
     // The remote shell parses it, and so does the inner one.
-    expect(spawnSync("bash", ["-n"], { input: remote, encoding: "utf8" }).status).toBe(0);
+    expect(
+      NodeChildProcess.spawnSync("bash", ["-n"], { input: remote, encoding: "utf8" }).status,
+    ).toBe(0);
     const inner = /bash -c "(.*)"$/.exec(remote)![1]!.replace(/\\(["$])/g, "$1");
-    expect(spawnSync("bash", ["-n"], { input: inner, encoding: "utf8" }).status).toBe(0);
+    expect(
+      NodeChildProcess.spawnSync("bash", ["-n"], { input: inner, encoding: "utf8" }).status,
+    ).toBe(0);
     expect(inner).toContain('printf "%s\\n" "$K" > ~/.config/specwithcode/anthropic.key');
     expect(keyOverSshCommand("my-alias")).toMatch(/^ssh -t my-alias '/);
   });
@@ -43,6 +47,8 @@ describe("Connect via SSH logic (1647)", () => {
     expect(CLAUDE_KEY_HELPER_STEPS).toContain('"apiKeyHelper"');
     expect(CLAUDE_KEY_HELPER_STEPS).not.toMatch(/claude (auth )?login/);
     const afterSudo = CLAUDE_KEY_HELPER_STEPS.split("\n").slice(1).join("\n");
-    expect(spawnSync("bash", ["-n"], { input: afterSudo, encoding: "utf8" }).status).toBe(0);
+    expect(
+      NodeChildProcess.spawnSync("bash", ["-n"], { input: afterSudo, encoding: "utf8" }).status,
+    ).toBe(0);
   });
 });

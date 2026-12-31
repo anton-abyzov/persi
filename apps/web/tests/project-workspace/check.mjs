@@ -1,12 +1,17 @@
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+
+const assert = NodeAssert.default;
+
 const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : "playwright"
+  process.env.PLAYWRIGHT_MODULE
+    ? NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href
+    : "playwright"
 );
 const output = process.env.PROJECT_UI_OUTPUT ?? "/tmp/studio-project-ui";
-await fs.mkdir(output, { recursive: true });
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
@@ -19,7 +24,10 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(`http://127.0.0.1:${process.env.PROJECT_UI_PORT ?? 5788}`);
   await page.waitForLoadState("networkidle");
-  await page.screenshot({ path: path.join(output, "0888-project-desktop.png"), fullPage: true });
+  await page.screenshot({
+    path: NodePath.join(output, "0888-project-desktop.png"),
+    fullPage: true,
+  });
   await page.getByRole("button", { name: /^Open thread Review the landing page, / }).click();
   assert(await page.getByLabel("Project coordinator", { exact: true }).isVisible());
   await page.getByLabel("Worker reply").fill("Continue the selected review");
@@ -30,13 +38,16 @@ try {
   await page.getByLabel("Close thread pane").click();
   await page.getByLabel("Project settings", { exact: true }).click();
   await page.getByRole("dialog").waitFor();
-  await page.screenshot({ path: path.join(output, "0888-project-settings.png"), fullPage: true });
+  await page.screenshot({
+    path: NodePath.join(output, "0888-project-settings.png"),
+    fullPage: true,
+  });
   await page.getByRole("button", { name: "Memory", exact: true }).click();
   await page.getByRole("button", { name: /MEMORY\.md.*128 bytes/ }).click();
   // A file opens as a readable page first; editing is one step further.
   await page.getByRole("button", { name: "Copy", exact: true }).waitFor();
   await page.screenshot({
-    path: path.join(output, "0888-project-memory-view.png"),
+    path: NodePath.join(output, "0888-project-memory-view.png"),
     fullPage: true,
   });
   await page.getByRole("button", { name: "Edit", exact: true }).click();
@@ -47,12 +58,12 @@ try {
     await page.getByLabel("Content of MEMORY.md").inputValue(),
     "Keep this unsaved decision",
   );
-  await page.screenshot({ path: path.join(output, "0888-project-memory.png"), fullPage: true });
+  await page.screenshot({ path: NodePath.join(output, "0888-project-memory.png"), fullPage: true });
   await page.getByRole("button", { name: "Discard edit", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Usage", exact: true }).click();
   assert(await page.getByText(/Some usage was not reported/).isVisible());
   assert((await page.getByRole("dialog").innerText()).includes("Not reported"));
-  await page.screenshot({ path: path.join(output, "0888-project-usage.png"), fullPage: true });
+  await page.screenshot({ path: NodePath.join(output, "0888-project-usage.png"), fullPage: true });
   await page.getByRole("dialog").getByRole("button", { name: "Routines", exact: true }).click();
   assert(await page.getByRole("heading", { name: "Daily project review" }).isVisible());
   assert.equal(await page.getByText("Foreign routine").count(), 0);
@@ -66,22 +77,22 @@ try {
   await page.keyboard.press("Escape");
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await page.screenshot({ path: path.join(output, "0888-project-dark.png"), fullPage: true });
+  await page.screenshot({ path: NodePath.join(output, "0888-project-dark.png"), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => document.documentElement.classList.remove("dark"));
-  await page.screenshot({ path: path.join(output, "0888-project-mobile.png"), fullPage: true });
+  await page.screenshot({ path: NodePath.join(output, "0888-project-mobile.png"), fullPage: true });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await page.getByRole("button", { name: /^Open thread Review the landing page, / }).click();
   assert(!(await page.getByLabel("Project coordinator", { exact: true }).isVisible()));
   assert(await page.getByLabel("Worker reply").isVisible());
   await page.screenshot({
-    path: path.join(output, "0888-project-mobile-worker.png"),
+    path: NodePath.join(output, "0888-project-mobile-worker.png"),
     fullPage: true,
   });
   await page.getByLabel("Close thread pane").click();
   await page.getByLabel("Project settings", { exact: true }).click();
   await page.screenshot({
-    path: path.join(output, "0888-project-mobile-settings.png"),
+    path: NodePath.join(output, "0888-project-mobile-settings.png"),
     fullPage: true,
   });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
@@ -89,8 +100,8 @@ try {
   assert(dialogRect.x >= 15);
   assert(dialogRect.x + dialogRect.width <= 376);
   assert.deepEqual(errors, []);
-  await fs.writeFile(
-    path.join(output, "0888-ui-browser-evidence.json"),
+  await NodeFSP.writeFile(
+    NodePath.join(output, "0888-ui-browser-evidence.json"),
     JSON.stringify(
       {
         scope: "Isolated UI fixture; native provider and thread surface mocked",

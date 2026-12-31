@@ -1,16 +1,18 @@
 // Headless check that the needs-you entry points open the thread that holds the ask
 // (increment 1863): the Threads pane's worker pill and the coordinator's status chip.
 // Run with the fixture served (serve.mjs); PWDEBUG=0, PLAYWRIGHT_HTML_OPEN=never.
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+const assert = NodeAssert.default;
 
 process.env.PWDEBUG = "0";
 process.env.PLAYWRIGHT_HTML_OPEN = "never";
-const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
+const { chromium } = await import(NodeURL.pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const output = process.env.UI_EVIDENCE_DIR ?? "/tmp/swc-needs-you-entry-evidence";
-await fs.mkdir(output, { recursive: true });
+await NodeFSP.mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
@@ -35,13 +37,13 @@ try {
   // The composer's line has no room for the words: they are for the tooltip and readers.
   assert.equal(await chip.locator("[data-worker-asks]").getAttribute("class"), "sr-only");
   assert.equal(await chip.getAttribute("data-opens"), "thread");
-  await page.screenshot({ path: path.join(output, "worker-pill.png") });
+  await page.screenshot({ path: NodePath.join(output, "worker-pill.png") });
 
   assert.equal(await openThread(page), null);
   await pill.click();
   await page.waitForFunction(() => new URL(location.href).searchParams.has("thread"));
   const fromPill = await openThread(page);
-  await page.screenshot({ path: path.join(output, "worker-pill-opened.png") });
+  await page.screenshot({ path: NodePath.join(output, "worker-pill-opened.png") });
 
   // The chip leads to the same topic, by keyboard too.
   await page.goto(`${base}?personal&routed`);
