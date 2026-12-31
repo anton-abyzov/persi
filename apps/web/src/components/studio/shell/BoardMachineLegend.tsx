@@ -22,11 +22,9 @@ export function BoardMachineLegend(props: {
   pick: string | null;
   /** Every thread has said which increment it works on; until then counts are not final. */
   answered: boolean;
-  /** The project has more threads than are read: the counts never become final. */
-  cut: boolean;
   onPick: (id: string | null) => void;
 }) {
-  const { options, pick, answered, cut } = props;
+  const { options, pick, answered } = props;
   // A choice can always be let go, also when its machine has no entry for now.
   if (options.length === 0 && pick === null) return null;
   // One entry is only a legend, unless it is the choice.
@@ -82,9 +80,7 @@ export function BoardMachineLegend(props: {
       ))}
       {answered ? null : (
         <span className="sws-board-legend-note" role="status">
-          {cut
-            ? "This project has more threads than the board reads, so it cannot be narrowed by machine."
-            : "Reading threads…"}
+          Reading threads…
         </span>
       )}
     </div>

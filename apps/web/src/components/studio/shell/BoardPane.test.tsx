@@ -28,7 +28,7 @@ const runtime = vi.hoisted(() => ({
     byIncrement: new Map<string, unknown[]>(),
     multiMachine: false,
     answered: true,
-    cut: false,
+    unreadResolved: 0,
     loaders: null,
   },
 }));
@@ -162,7 +162,7 @@ const threadsOn = (entries: Array<[string, unknown[]]>, answered = true) => ({
   byIncrement: new Map(entries),
   multiMachine: false,
   answered,
-  cut: false,
+  unreadResolved: 0,
   loaders: null,
 });
 
@@ -1237,19 +1237,6 @@ describe("BoardPane", () => {
       expect(entry("desk").disabled).toBe(true);
       await act(async () => entry("desk").click());
       expect(shown()).toHaveLength(5);
-    });
-
-    it("says so when the project has more threads than it reads", async () => {
-      runtime.reply = cards();
-      runtime.working = { ...fleet(false), cut: true };
-      await render();
-      expect(legend()!.querySelector('[role="status"]')!.textContent).toBe(
-        "This project has more threads than the board reads, so it cannot be narrowed by machine.",
-      );
-      expect(entry("desk").disabled).toBe(true);
-      // No card is offered as free either: its thread may be one that was not read.
-      expect(article("0004-d").querySelector(".sws-board-action")).toBeNull();
-      expect(article("0001-a").querySelector(".sws-board-action")!.textContent).toBe("Open thread");
     });
   });
 

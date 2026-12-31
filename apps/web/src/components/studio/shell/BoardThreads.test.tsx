@@ -47,7 +47,8 @@ vi.mock("../../../studio/machineNickname", () => ({ useMachineNicknames: () => n
 const identity = (id: string) => ({ color: id === "host" ? "violet" : "teal" });
 vi.mock("../../../studio/machineIdentity", () => ({ useMachineIdentities: () => identity }));
 
-const { BOARD_THREAD_PAGES, BoardThreadLines, useBoardThreads } = await import("./BoardThreads");
+const { BOARD_THREAD_PAGES, BoardThreadLines, boardThreadPages, useBoardThreads } =
+  await import("./BoardThreads");
 
 const thread = (id: string, environmentId: string, extra: object = {}) =>
   ({
@@ -180,18 +181,21 @@ describe("useBoardThreads", () => {
     expect(seen.answered).toBe(true);
   });
 
-  it("stops calling cards free when a machine has more threads than it reads", async () => {
-    const threads = Array.from({ length: BOARD_THREAD_PAGES * 100 + 200 }, (_, index) =>
+  it("reads every unresolved thread once, however many there are", async () => {
+    // Well past eight full pages, so every page overflows into further reads.
+    const threads = Array.from({ length: BOARD_THREAD_PAGES * 100 + 1200 }, (_, index) =>
       thread(`t${index}`, "host"),
     );
     await act(async () => root.render(<Probe threads={threads} />));
-    expect(runtime.reads).toHaveLength(BOARD_THREAD_PAGES);
     expect(runtime.reads.every((ids) => ids.length <= 100)).toBe(true);
-    expect(seen.answered).toBe(false);
-    expect(seen.cut).toBe(true);
+    expect(runtime.reads.flat().toSorted()).toEqual(threads.map((item) => item.id).toSorted());
+    const keys = boardThreadPages(threads).pages.map((page) => page.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(seen.answered).toBe(true);
+    expect(seen.unreadResolved).toBe(0);
   });
 
-  it("still knows every card when only resolved threads go unread", async () => {
+  it("counts the resolved threads it leaves unread instead of reading more pages", async () => {
     // A long-lived project: far more threads than are read, nearly all of them resolved.
     const threads = Array.from({ length: BOARD_THREAD_PAGES * 100 + 700 }, (_, index) =>
       thread(`t${index}`, "host", index < 40 ? {} : { settledOverride: "settled" }),
@@ -199,11 +203,22 @@ describe("useBoardThreads", () => {
     await act(async () => root.render(<Probe threads={threads} />));
     expect(runtime.reads).toHaveLength(BOARD_THREAD_PAGES);
     expect(runtime.reads.every((ids) => ids.length <= 100)).toBe(true);
-    // Every thread that is not resolved was read; resolved ones decide nothing.
     const read = new Set(runtime.reads.flat());
-    expect(Array.from({ length: 40 }, (_, index) => read.has(`t${index}`))).not.toContain(false);
-    expect(seen.cut).toBe(false);
+    expect(threads.slice(0, 40).filter((item) => !read.has(item.id))).toEqual([]);
+    expect(seen.unreadResolved).toBe(threads.length - read.size);
+    expect(seen.unreadResolved).toBeGreaterThan(0);
     expect(seen.answered).toBe(true);
+  });
+
+  it("keeps one read up to 100 threads and eight plain pages at 480", () => {
+    const keysFor = (length: number) =>
+      boardThreadPages(
+        Array.from({ length }, (_, index) => thread(`t${index}`, "host")),
+      ).pages.map((page) => page.key);
+    expect(keysFor(100)).toEqual(["host\u0000atlas\u00001\u00000"]);
+    expect(keysFor(480)).toEqual(
+      Array.from({ length: 8 }, (_, index) => `host\u0000atlas\u00008\u0000${index}`),
+    );
   });
 
   it("keeps a custom coordinator worker in Needs you while suppressing a nested subagent question", async () => {

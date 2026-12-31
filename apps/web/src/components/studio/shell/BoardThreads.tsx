@@ -81,7 +81,9 @@ export interface BoardThread {
  * One read answers for 100 threads, and a long-lived project has more, so the
  * board reads in pages. A thread's page comes from its id, not its place in
  * the list, so a thread that starts, settles or moves up changes one page's
- * read and leaves the others alone.
+ * read and leaves the others alone. The page count stops here, so thousands of
+ * resolved threads do not multiply the reads; only threads that are not
+ * resolved get extra reads when a page overflows.
  */
 export const BOARD_THREAD_PAGES = 8;
 /** How full a page is planned, so ordinary growth does not overflow it. */
@@ -112,10 +114,29 @@ function pageCount(threads: number): number {
   return pages;
 }
 
-/** The pages to read, and whether some thread that is not resolved fits in none of them. */
+/** One read; the caller keeps it within what a read answers for. */
+function threadPage(key: string, threads: ReadonlyArray<EnvironmentThreadShell>): BoardThreadPage {
+  const threadIds = threads.map((thread) => thread.id).toSorted();
+  return {
+    key,
+    environmentId: threads[0]!.environmentId,
+    projectId: threads[0]!.projectId,
+    threadIds,
+    idsKey: threadIds.join(","),
+    activityKey: threads.reduce(
+      (latest, thread) => (thread.updatedAt > latest ? thread.updatedAt : latest),
+      "",
+    ),
+  };
+}
+
+/**
+ * The pages to read. Every thread that is not resolved is in one of them;
+ * `unreadResolved` counts the resolved threads that are in none.
+ */
 export function boardThreadPages(threads: ReadonlyArray<EnvironmentThreadShell>): {
   readonly pages: ReadonlyArray<BoardThreadPage>;
-  readonly cut: boolean;
+  readonly unreadResolved: number;
 } {
   const byMachine = new Map<string, EnvironmentThreadShell[]>();
   for (const thread of threads) {
@@ -126,46 +147,44 @@ export function boardThreadPages(threads: ReadonlyArray<EnvironmentThreadShell>)
     else byMachine.set(key, [thread]);
   }
   const pages: BoardThreadPage[] = [];
-  let cut = false;
+  let unreadResolved = 0;
   for (const [key, held] of byMachine) {
     const count = pageCount(held.length);
     const buckets: EnvironmentThreadShell[][] = Array.from({ length: count }, () => []);
     for (const thread of held) buckets[count === 1 ? 0 : idHash(thread.id) % count]!.push(thread);
     buckets.forEach((bucket, index) => {
       if (bucket.length === 0) return;
-      let page = bucket;
-      if (bucket.length > THREAD_INCREMENT_PROGRESS_MAX_THREADS) {
-        // Too many for one read: the threads still at work stay, then the newest.
-        const ranked = bucket
-          .map((thread) => ({ thread, resolved: threadTone(thread) === "resolved" }))
-          .toSorted(
-            (left, right) =>
-              Number(left.resolved) - Number(right.resolved) ||
-              right.thread.updatedAt.localeCompare(left.thread.updatedAt),
-          );
-        // Leaving out resolved threads loses no decision: they hold no work,
-        // color no edge and never make a card busy. It does lose their lines on
-        // the cards and in the view's finished list. Only a thread that is not
-        // resolved and goes unread leaves the board not knowing.
-        if (ranked.slice(THREAD_INCREMENT_PROGRESS_MAX_THREADS).some((entry) => !entry.resolved))
-          cut = true;
-        page = ranked.slice(0, THREAD_INCREMENT_PROGRESS_MAX_THREADS).map((entry) => entry.thread);
+      const pageKey = `${key}\u0000${count}\u0000${index}`;
+      if (bucket.length <= THREAD_INCREMENT_PROGRESS_MAX_THREADS) {
+        pages.push(threadPage(pageKey, bucket));
+        return;
       }
-      const threadIds = page.map((thread) => thread.id).toSorted();
-      pages.push({
-        key: `${key}\u0000${count}\u0000${index}`,
-        environmentId: page[0]!.environmentId,
-        projectId: page[0]!.projectId,
-        threadIds,
-        idsKey: threadIds.join(","),
-        activityKey: page.reduce(
-          (latest, thread) => (thread.updatedAt > latest ? thread.updatedAt : latest),
-          "",
-        ),
-      });
+      // Too many for one read. By id, not by time, so a thread that moves
+      // does not push others from one read to the next.
+      const unresolved: EnvironmentThreadShell[] = [];
+      const resolved: EnvironmentThreadShell[] = [];
+      for (const thread of bucket)
+        (threadTone(thread) === "resolved" ? resolved : unresolved).push(thread);
+      unresolved.sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+      resolved.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+      const room = Math.max(0, THREAD_INCREMENT_PROGRESS_MAX_THREADS - unresolved.length);
+      // Leaving out resolved threads loses no decision: they hold no work,
+      // color no edge and never make a card busy. It does lose their lines on
+      // the cards and in the view's finished list, so they are counted.
+      unreadResolved += resolved.length - Math.min(room, resolved.length);
+      const read = [...unresolved, ...resolved.slice(0, room)];
+      for (let part = 0; part * THREAD_INCREMENT_PROGRESS_MAX_THREADS < read.length; part += 1) {
+        const from = part * THREAD_INCREMENT_PROGRESS_MAX_THREADS;
+        pages.push(
+          threadPage(
+            part === 0 ? pageKey : `${pageKey}\u0000${part}`,
+            read.slice(from, from + THREAD_INCREMENT_PROGRESS_MAX_THREADS),
+          ),
+        );
+      }
     });
   }
-  return { pages, cut };
+  return { pages, unreadResolved };
 }
 
 /** What a thread's progress read says about its increment; a fixture may know only the id. */
@@ -204,16 +223,14 @@ export function useBoardThreads(input: {
   readonly byIncrement: ReadonlyMap<string, ReadonlyArray<BoardThread>>;
   /**
    * False until every thread that is read has said which increment it works
-   * on: an empty card then means "not known yet", not "nobody is on it". In a
-   * project past the read limit, resolved threads may be left unread; their
-   * lines are then missing from the cards, which is not said anywhere.
+   * on: an empty card then means "not known yet", not "nobody is on it".
    */
   readonly answered: boolean;
   /**
-   * The project has more unresolved threads than are read, so `answered` never
-   * becomes true. Resolved threads left unread do not count: nothing is decided by them.
+   * How many resolved threads a very long project leaves unread. Their lines
+   * are missing from the cards; nothing else is decided by them.
    */
-  readonly cut: boolean;
+  readonly unreadResolved: number;
   /** Threads run on more than one machine, so each line names its own. */
   readonly multiMachine: boolean;
   readonly loaders: ReactNode;
@@ -223,7 +240,7 @@ export function useBoardThreads(input: {
   // The thread list is a new array on every update of any thread. A page whose
   // threads and newest change are the same keeps its object, so its loader rests.
   const held = useRef(new Map<string, BoardThreadPage>());
-  const { pages, cut } = useMemo(() => {
+  const { pages, unreadResolved } = useMemo(() => {
     const next = boardThreadPages(threads);
     const kept = new Map<string, BoardThreadPage>();
     const pages = next.pages.map((page) => {
@@ -237,7 +254,7 @@ export function useBoardThreads(input: {
       return entry;
     });
     held.current = kept;
-    return { pages, cut: next.cut };
+    return { pages, unreadResolved: next.unreadResolved };
   }, [threads]);
   const pagesKey = pages.map((page) => page.key).join("\u0001");
   const [states, setStates] = useState(() => new Map<string, BoardPageState>());
@@ -263,12 +280,10 @@ export function useBoardThreads(input: {
   const loaders = pages.map((page) => (
     <BoardThreadPageLoader key={page.key} page={page} onChange={onChange} />
   ));
-  const answered =
-    !cut &&
-    pages.every((page) => {
-      const entry = states.get(page.key);
-      return entry?.idsKey === page.idsKey && entry.state.answered;
-    });
+  const answered = pages.every((page) => {
+    const entry = states.get(page.key);
+    return entry?.idsKey === page.idsKey && entry.state.answered;
+  });
   // A page being read again keeps its last answer for the threads it still holds.
   const links = useMemo(() => {
     const result = new Map<string, BoardThreadLink>();
@@ -398,7 +413,7 @@ export function useBoardThreads(input: {
     threads,
     unreachable,
   ]);
-  return { ...joined, answered, cut, loaders };
+  return { ...joined, answered, unreadResolved, loaders };
 }
 
 /** Where a thread runs, in its machine's color; "→ name" once it moved there. */

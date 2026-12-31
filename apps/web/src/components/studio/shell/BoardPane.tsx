@@ -860,7 +860,7 @@ function BoardCards({
     openId !== null &&
     (openedColumn !== "planned" ||
       openedPromoted ||
-      ((working.answered || working.cut) && !evidence.includes(openId)));
+      (working.answered && !evidence.includes(openId)));
   useEffect(() => {
     if (openId === null) {
       revealed.current = null;
@@ -1277,7 +1277,6 @@ function BoardCards({
             options={machineOptions}
             pick={machine}
             answered={working.answered}
-            cut={working.cut}
             onPick={setMachineChoice}
           />
           {board === null ? (
