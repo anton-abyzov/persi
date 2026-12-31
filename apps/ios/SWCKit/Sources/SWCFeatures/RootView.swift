@@ -179,9 +179,9 @@ private struct AppScreens: View {
 private extension View {
   /// Offers local chat under a chat whose computers are all unreachable, in
   /// the main stack on a phone and in the coordinator column on an iPad.
-  func offersDeviceChatOffline(_ model: AppModel) -> some View {
+  func offersDeviceChatOffline(_ model: AppModel, when shown: Bool = true) -> some View {
     safeAreaInset(edge: .bottom) {
-      if !model.isLoading && model.machines.allSatisfy({ !$0.status.isOnline && !$0.isSettling }) {
+      if shown && !model.isLoading && model.machines.allSatisfy({ !$0.status.isOnline && !$0.isSettling }) {
         DeviceChatButton().padding(.horizontal).padding(.bottom, WeaveSpacing.s2)
       }
     }
@@ -222,6 +222,7 @@ private struct RootContent: View {
   @Environment(AppModel.self) private var model
   @Environment(AppRouter.self) private var router
   @Environment(\.isWideLayout) private var wide
+  @Environment(\.isNavigationSidebarVisible) private var columnVisible
 
   var body: some View {
     if router.showsSetup(in: model) {
@@ -229,11 +230,13 @@ private struct RootContent: View {
     } else if model.machines.isEmpty {
       LoadingView()
     } else if wide, router.showsThreadsBeside(in: model) {
+      // The column's coordinator carries the offer while the column is open.
       SidebarView()
+        .offersDeviceChatOffline(model, when: !columnVisible)
         .environment(\.isThreadsPane, true)
     } else if let target = router.landing(in: model) {
       ChatView(target: target)
-        .offersDeviceChatOffline(model)
+        .offersDeviceChatOffline(model, when: !columnVisible || router.besideCoordinator(in: model) == nil)
     } else if model.isLoading || model.machines.contains(where: \.isSettling) {
       // A machine still on its first attempt is connecting, not offline.
       LoadingView()
