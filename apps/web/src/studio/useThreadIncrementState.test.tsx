@@ -66,9 +66,11 @@ async function mount() {
       const before = registry.get(query);
       registry.set(
         query,
-        AsyncResult.fail("offline", { previousSuccess: AsyncResult.value(before).pipe(
-          Option.map((value) => AsyncResult.success(value)),
-        ) }),
+        AsyncResult.fail("offline", {
+          previousSuccess: AsyncResult.value(before).pipe(
+            Option.map((value) => AsyncResult.success(value)),
+          ),
+        }),
       );
     });
   return { seen, render, poll, fail };

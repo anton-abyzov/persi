@@ -156,9 +156,7 @@ it("shows only the totals while a search narrows the cards", async () => {
 
 it("says how many resolved threads were not read, and is absent with nothing to say", async () => {
   await render({ placements: [], unreadResolved: 7 });
-  expect(line()!.textContent).toBe(
-    "Threads: 0 waiting · 0 stopped · 7 resolved threads not read",
-  );
+  expect(line()!.textContent).toBe("Threads: 0 waiting · 0 stopped · 7 resolved threads not read");
   await render({ placements: [], unreadResolved: 0 });
   expect(line()).toBeNull();
 });

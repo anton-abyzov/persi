@@ -190,6 +190,7 @@ describe("useBoardThreads", () => {
       roots: threads,
       shells: threads,
       unreachable: runtime.unreachable,
+      nowMs: Date.parse(now),
     });
     const pane = buildThreadPaneGroups(
       threads,

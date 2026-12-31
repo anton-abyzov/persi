@@ -34,7 +34,10 @@ import { useMachineNicknames } from "../../../studio/machineNickname";
 import { boardThreadWait, type BoardWait } from "../../../studio/boardNeedsYou";
 import type { BoardThreadPlacement } from "../../../studio/boardThreadTotals";
 import { BOARD_CARD_THREADS, boardThreadOrder } from "../../../studio/projectBoardModel";
-import { threadAttentionNote, type ProjectThreadGroup } from "../../../studio/projectWorkspaceModel";
+import {
+  threadAttentionNote,
+  type ProjectThreadGroup,
+} from "../../../studio/projectWorkspaceModel";
 import {
   THREAD_TONE_LABELS,
   attentionRootOf,
