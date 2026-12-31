@@ -640,21 +640,38 @@ describe("BoardPane", () => {
       await render();
       // Backlog and paused work is in the Parked drawer, folded, and a thread never moves it.
       // A waiting thread surfaces its open increment in Needs you.
-      expect(cardIds("planned")).toEqual(["0005-e"]);
+      // A failed thread is not work, so its card stays in Planned.
+      expect(cardIds("planned").toSorted()).toEqual(["0003-c", "0005-e"]);
       expect(cardIds("parked")).toEqual([]);
       expect(cardIds("needsYou")).toEqual(["0002-b"]);
-      expect(cardIds("active").toSorted()).toEqual(["0001-a", "0003-c", "0004-d", "0006-f"]);
+      expect(cardIds("active").toSorted()).toEqual(["0001-a", "0004-d", "0006-f"]);
       expect([
         heading("planned"),
         heading("parked"),
         heading("active"),
         heading("needsYou"),
       ]).toEqual([
-        "Planned1 increment",
+        "Planned2 increments",
         "Parked2 increments",
-        "Active4 increments",
+        "Active3 increments",
         "Needs you1 increment",
       ]);
+    });
+
+    it("keeps No active runner on a card whose only thread failed, beside its thread line", async () => {
+      runtime.reply = board([
+        card("0001-a", "active", { tasks: { total: 4, done: 0 } }),
+        card("0002-b", "active", { tasks: { total: 4, done: 0 } }),
+      ]);
+      runtime.working = threadsOn([
+        ["0001-a", [{ ...working("t1", "failed"), status: "Run failed" }]],
+        ["0002-b", [working("t2", "working")]],
+      ]);
+      await render();
+      expect(cardIds("needsYou")).toEqual([]);
+      expect(article("0001-a")?.textContent).toContain("No active runner");
+      expect(article("0001-a")?.textContent).toContain("Run failed");
+      expect(article("0002-b")?.textContent).not.toContain("No active runner");
     });
 
     it("never moves a card for an idle, resolved or unknown thread", async () => {

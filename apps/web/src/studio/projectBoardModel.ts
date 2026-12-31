@@ -146,8 +146,12 @@ export function boardThreadOrder<T extends { readonly tone: string; readonly upd
   );
 }
 
-/** Thread states that show work on an increment; idle, offline and resolved ones do not. */
-const WORK_TONES: ReadonlySet<string> = new Set(["working", "background", "waiting", "failed"]);
+/**
+ * Thread states that show work on an increment; idle, held, failed, offline and
+ * resolved ones do not. A failed or stalled run is told by its own thread line,
+ * and one that asks the person something has the tone `waiting` already.
+ */
+const WORK_TONES: ReadonlySet<string> = new Set(["working", "background", "waiting"]);
 export function threadShowsWork(tone: string): boolean {
   return WORK_TONES.has(tone);
 }

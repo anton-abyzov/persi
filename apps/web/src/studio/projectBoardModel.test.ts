@@ -130,13 +130,13 @@ it.each(["planned"])("keeps %s cards parked despite historical blockers", (statu
 });
 
 describe("threads that show work", () => {
-  it("counts working, background, waiting and failed threads as work", () => {
-    for (const tone of ["working", "background", "waiting", "failed"])
+  it("counts working, background and waiting threads as work", () => {
+    for (const tone of ["working", "background", "waiting"])
       expect(threadShowsWork(tone)).toBe(true);
   });
 
-  it("never counts idle, resolved, unknown or anything else as work", () => {
-    for (const tone of ["idle", "resolved", "unknown", "offline", "", "Working"])
+  it("never counts failed, idle, held, resolved, unknown or anything else as work", () => {
+    for (const tone of ["failed", "idle", "held", "resolved", "unknown", "offline", "", "Working"])
       expect(threadShowsWork(tone)).toBe(false);
   });
 
@@ -473,6 +473,11 @@ describe("board health strip", () => {
     // Live thread prevents a card with an old mtime from being marked stalled.
     expect(boardCardMatchesHealth(liveCard, [{ tone: "working" }], "stalled", now)).toBe(false);
     expect(boardCardMatchesHealth(stalledCard, [], "stalled", now)).toBe(true);
+    // A failed thread is not work: the card is not Live, still Stalled, and asks nothing.
+    const failed = [{ tone: "failed" }];
+    expect(boardCardMatchesHealth(stalledCard, failed, "live", now)).toBe(false);
+    expect(boardCardMatchesHealth(stalledCard, failed, "stalled", now)).toBe(true);
+    expect(boardCardMatchesHealth(stalledCard, failed, "needsYou", now)).toBe(false);
     expect(boardCardMatchesHealth(reviewCard, [], "ready", now)).toBe(true);
     // Ready to close is an agent's job; a waiting thread moves the card to Needs you instead.
     expect(boardCardMatchesHealth(reviewCard, [], "needsYou", now)).toBe(false);
@@ -810,6 +815,14 @@ describe("cards moved into Active by their threads", () => {
     // A thread waiting on the person is not at work: Needs you lists the card,
     // and once answered and idle it goes back to Planned, not Active.
     expect(boardThreadEvidence(cards, threads)).toEqual(["0001-a"]);
+  });
+
+  it("leaves a card in Planned when its only thread failed", () => {
+    const cards = [{ ...card("0001-a", "planned"), status: "unknown" }];
+    const evidence = (...tones: string[]) =>
+      boardThreadEvidence(cards, new Map([["0001-a", tones.map((tone) => ({ tone }))]]));
+    expect(evidence("failed")).toEqual([]);
+    expect(evidence("failed", "working")).toEqual(["0001-a"]);
   });
 
   it("only grows within one refresh and settles on the next", () => {
@@ -1207,6 +1220,7 @@ describe("Scheduled drawer, Ready to post, wait-state chips, stale Active, and c
     expect(boardCardStaleActive(staleActive, false)).toBe(true);
     expect(boardCardStaleActive(staleActive, true)).toBe(false);
     expect(boardCardMatchesHealth(staleActive, [], "unstarted", now)).toBe(true);
+    expect(boardCardMatchesHealth(staleActive, [{ tone: "failed" }], "unstarted", now)).toBe(true);
     expect(boardCardMatchesHealth(staleActive, [{ tone: "working" }], "unstarted", now)).toBe(
       false,
     );
