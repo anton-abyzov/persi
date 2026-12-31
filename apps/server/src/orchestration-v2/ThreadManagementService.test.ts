@@ -610,11 +610,7 @@ it.effect(
     let hasSteerableRun = false;
     const now = DateTime.makeUnsafe("2026-12-31T20:05:00.000Z");
     const layerTest = ThreadManagementService.layer.pipe(
-      Layer.provide(
-        Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
-          ensureTranscript: () => Effect.void,
-        }),
-      ),
+      Layer.provide(Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadRecords: () =>
