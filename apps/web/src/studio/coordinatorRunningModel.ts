@@ -84,16 +84,17 @@ export function coordinatorModelDisplay(input: {
    */
   readonly handPick?: { readonly selection: ModelSelection; readonly afterOrdinal: number } | null;
 }): CoordinatorModelDisplay {
-  const latest = newestRun(input.runs);
+  // Held queued runs have not been admitted and must not erase a fresh hand-pick
+  // or hide that the latest attempted run stopped on a usage limit.
+  const unheldRuns = (input.runs ?? []).filter(
+    (run) => !(run.status === "queued" && run.queueHeld === true),
+  );
+  const latest = newestRun(unheldRuns);
   // Match the shell identity: admitted work precedes queued next-message choices.
   // Once it is terminal, metadata is authoritative: Switch back changes the
   // thread selection without adding a run, so history must not undo that choice.
-  const ongoing = (input.runs ?? [])
-    .filter(
-      (run) =>
-        ["preparing", "queued", "starting", "running", "waiting"].includes(run.status) &&
-        run.queueHeld !== true,
-    )
+  const ongoing = unheldRuns
+    .filter((run) => ["preparing", "queued", "starting", "running", "waiting"].includes(run.status))
     .toSorted(
       (a, b) =>
         Number(a.status === "queued") - Number(b.status === "queued") || b.ordinal - a.ordinal,

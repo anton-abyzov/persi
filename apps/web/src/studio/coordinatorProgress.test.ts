@@ -3,11 +3,17 @@ import { describe, expect, it } from "vite-plus/test";
 import { coordinatorProgress, latestWorkStep } from "./coordinatorProgress";
 
 const requestedAt = "2026-10-11T16:11:44.994Z";
-const run = (status: string, ordinal = 1, id = `run-${ordinal}`) => ({
+const run = (
+  status: string,
+  ordinal = 1,
+  id = `run-${ordinal}`,
+  extra?: { readonly queueHeld?: boolean },
+) => ({
   id,
   ordinal,
   status,
   requestedAt,
+  ...extra,
 });
 const item = (ordinal: number, type: string, toolName?: string, runId = "run-1") => ({
   runId,
@@ -47,6 +53,27 @@ describe("coordinatorProgress", () => {
     expect(coordinatorProgress({ runs: [] })).toBeNull();
     expect(coordinatorProgress({ runs: [run("completed")] })).toBeNull();
     expect(coordinatorProgress({})).toBeNull();
+  });
+
+  it("ignores held queued runs so a failed coordinator stays idle for recovery", () => {
+    expect(
+      coordinatorProgress({ runs: [run("queued", 1, "run-1", { queueHeld: true })] }),
+    ).toBeNull();
+    expect(
+      coordinatorProgress({
+        runs: [
+          run("failed", 1),
+          run("queued", 2, "run-2", { queueHeld: true }),
+          run("queued", 3, "run-3", { queueHeld: true }),
+        ],
+      }),
+    ).toBeNull();
+    // A waiting run with only held messages behind it is just finishing its own turn.
+    expect(
+      coordinatorProgress({
+        runs: [run("waiting", 1), run("queued", 2, "run-2", { queueHeld: true })],
+      }),
+    ).toEqual({ label: "Finishing the turn", since: requestedAt, waiting: false });
   });
 
   it("says when the turn is blocked on an answer, and hides a count it cannot know", () => {

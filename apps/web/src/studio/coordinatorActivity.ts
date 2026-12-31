@@ -41,7 +41,11 @@ export type ActivityItem = {
   readonly outputIndicatesFailure?: boolean | undefined;
 };
 
-export type ActivityRun = { readonly id: string; readonly status: string };
+export type ActivityRun = {
+  readonly id: string;
+  readonly status: string;
+  readonly queueHeld?: boolean | null | undefined;
+};
 
 export type RunActivityStep = {
   readonly id: string;
@@ -453,7 +457,7 @@ export function coordinatorConversationView(input: {
   for (const run of input.runs) {
     const runItems = itemsByRun.get(run.id);
     if (runItems === undefined) continue;
-    const live = ACTIVE_RUN.has(run.status);
+    const live = ACTIVE_RUN.has(run.status) && !(run.status === "queued" && run.queueHeld === true);
     const answer = live ? undefined : repliesByRun.get(run.id)?.at(-1);
     if (!live && answer === undefined) continue;
     const activity = activityOf(run.id, runItems);

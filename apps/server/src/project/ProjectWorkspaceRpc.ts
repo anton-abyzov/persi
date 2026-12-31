@@ -104,29 +104,33 @@ export const handlers = Effect.gen(function* () {
   ) => {
     if (wake === undefined) return Effect.void;
     const message = SpecweaveSetupRequests.specweaveWakeMessage(wake);
-    return threads
-      .sendToThread({
-        projectId,
-        commandId: CommandId.make(message.id),
-        threadId: ThreadId.make(wake.threadId),
-        messageId: MessageId.make(message.id),
-        text: message.text,
-        attachments: [],
-        // Never interrupts what the thread is doing.
-        mode: "queue",
-        createdBy: "agent",
-        creationSource: "server",
-      })
-      .pipe(
-        Effect.asVoid,
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not wake the thread after a SpecWeave answer.", {
-            projectId,
-            threadId: wake.threadId,
-            cause,
-          }),
-        ),
-      );
+    const threadId = ThreadId.make(wake.threadId);
+    return Effect.suspend(() => coordinator.nextTurnModel(projectId, threadId)).pipe(
+      Effect.catchCause(() => Effect.succeed(undefined)),
+      Effect.flatMap((modelSelection) =>
+        threads.sendToThread({
+          projectId,
+          commandId: CommandId.make(message.id),
+          threadId,
+          messageId: MessageId.make(message.id),
+          text: message.text,
+          attachments: [],
+          ...(modelSelection === undefined ? {} : { modelSelection }),
+          // Never interrupts what the thread is doing.
+          mode: "queue",
+          createdBy: "agent",
+          creationSource: "server",
+        }),
+      ),
+      Effect.asVoid,
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not wake the thread after a SpecWeave answer.", {
+          projectId,
+          threadId: wake.threadId,
+          cause,
+        }),
+      ),
+    );
   };
   return {
     [WS_METHODS.machineHandoffPrepare]: withoutCoordinatorMove(handoff.prepare),

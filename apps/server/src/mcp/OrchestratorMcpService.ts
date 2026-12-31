@@ -1,4 +1,5 @@
 import { checkLocalNeeds, requiredNeeds } from "../fleet/thisMachinePlatform.ts";
+import { wakeModelPicker } from "../project/LaunchedWorkerWake.ts";
 import { launchTierModel } from "./launchTier.ts";
 import { mcpCallerProvenance } from "../orchestration-v2/CardAnswerGate.ts";
 import {
@@ -1403,6 +1404,7 @@ const make = Effect.gen(function* () {
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
+  const wakeModel = yield* wakeModelPicker;
   // Read only to find where a review worker can load sw-review (reviewSkillHint.ts).
   const reviewSkillFs = yield* Effect.serviceOption(FileSystem.FileSystem);
   // An advisor call reads its thread's consults and starts one under that
@@ -5229,6 +5231,10 @@ const make = Effect.gen(function* () {
           requestKey: key,
           operation: "thread-send",
         });
+        const nextTurnModelSelection =
+          mode === "steer" || mode === "restart"
+            ? undefined
+            : yield* wakeModel(target.thread.projectId, target.thread.id);
         const result = yield* threadManagement
           .sendToThread({
             projectId: target.thread.projectId,
@@ -5242,6 +5248,7 @@ const make = Effect.gen(function* () {
             messageId,
             text,
             attachments: [],
+            ...(nextTurnModelSelection === undefined ? {} : { nextTurnModelSelection }),
             mode,
             // The user's own words stay the user's; senderThreadId names who routed them.
             createdBy: forwarded === undefined ? "agent" : "user",

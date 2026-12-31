@@ -82,14 +82,15 @@ let shells = recovery
   ? [
       shell("coord", "Project coordinator", {
         latestRun: { runId: recoveryFailureId, status: "failed" },
+        ...(recovery === "limit-held" ? { heldQueuedCount: 2 } : {}),
         runtime: {
-          ...(recovery === "limit" || recovery === "alone"
+          ...(recovery === "limit" || recovery === "limit-held" || recovery === "alone"
             ? { lastErrorClass: "usage_limit" }
             : {}),
           lastError: missingFolder
             ? // What releases before 2033 stored; it must read the same as a new failure.
               `This thread's workspace folder no longer exists or is not a directory: ${project.workspaceRoot}. Restore the folder at this path before retrying; switching models will fail the same way.`
-            : recovery === "limit" || recovery === "alone"
+            : recovery === "limit" || recovery === "limit-held" || recovery === "alone"
               ? "This profile has reached its weekly usage limit."
               : recovery === "full-access"
                 ? "The previous provider session ended before answering. Retry the message."

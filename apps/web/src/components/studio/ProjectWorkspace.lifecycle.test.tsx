@@ -1123,3 +1123,130 @@ describe("a coordinator whose provider is not prepared on its machine", () => {
     expect(install?.textContent).toBe("Install Copilot on Test host");
   });
 });
+
+describe("coordinator recovery when queued messages are held behind a failed turn", () => {
+  it("keeps Switch model enabled and Retry last message working while queued messages are held", async () => {
+    const { DEFAULT_SERVER_SETTINGS } = await import("@specweave-studio/contracts");
+    state.realCoordinatorModelPicker = true;
+    state.hostSettings = DEFAULT_SERVER_SETTINGS;
+    state.providers = [
+      {
+        instanceId: "claudeAgent",
+        driver: "claudeAgent",
+        displayName: "Claude Code",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        models: [{ slug: "claude-opus-5-6", name: "Opus 5.6", isCustom: false }],
+        usageLimits: {
+          status: "ok",
+          checkedAt: new Date().toISOString(),
+          windows: [
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 100,
+              resetsAt: new Date(Date.now() + 3_600_000).toISOString(),
+            },
+          ],
+        },
+      },
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        models: [{ slug: "gpt-6.1-sol", name: "GPT-6.1 Sol", isCustom: false }],
+      },
+    ];
+    state.coordinatorModel = { instanceId: "claudeAgent", model: "claude-opus-5-6" };
+    state.shells = [
+      shell("coord", {
+        modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-6" },
+        latestRun: { runId: "run-1", status: "failed" },
+        heldQueuedCount: 2,
+        runtime: {
+          status: "failed",
+          lastError: "This profile has reached its weekly usage limit.",
+          lastErrorClass: "usage_limit",
+        },
+      } as unknown as Partial<EnvironmentThreadShell>),
+    ];
+    const requestedAt = new Date().toISOString();
+    state.runs = [
+      {
+        id: "run-1",
+        ordinal: 1,
+        status: "failed",
+        requestedAt,
+        providerInstanceId: "claudeAgent",
+        modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-6" },
+      },
+      {
+        id: "run-2",
+        ordinal: 2,
+        status: "queued",
+        queueHeld: true,
+        requestedAt,
+        providerInstanceId: "claudeAgent",
+        modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-6" },
+      },
+      {
+        id: "run-3",
+        ordinal: 3,
+        status: "queued",
+        queueHeld: true,
+        requestedAt,
+        providerInstanceId: "claudeAgent",
+        modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-6" },
+      },
+    ];
+    state.messages = [
+      {
+        id: "msg-1",
+        role: "user",
+        createdBy: "user",
+        runId: "run-1",
+        text: "Investigate the coordinator failure",
+        createdAt: requestedAt,
+        attachments: [],
+      },
+    ];
+    await render();
+
+    // Held queued runs must not mark the coordinator as actively working.
+    expect(container.querySelector(".sws-coordinator-working")).toBeNull();
+    const switchButton = container.querySelector<HTMLButtonElement>(
+      "[data-switch-coordinator-model]",
+    );
+    expect(switchButton).not.toBeNull();
+    expect(switchButton!.disabled).toBe(false);
+
+    // Clicking Switch model opens the recovery model picker.
+    await act(async () => switchButton!.click());
+    const options = [
+      ...document.querySelectorAll<HTMLElement>('[data-model-picker-content] [role="option"]'),
+    ];
+    expect(options.some((item) => item.textContent?.includes("GPT-6.1 Sol"))).toBe(true);
+
+    // Clicking Retry last message dispatches instead of silently returning due to nativeBusy.
+    const retryButton = [
+      ...container.querySelectorAll<HTMLButtonElement>("[data-coordinator-failure] button"),
+    ].find((button) => button.textContent?.includes("Retry last message"));
+    expect(retryButton).not.toBeUndefined();
+    expect(retryButton!.disabled).toBe(false);
+    await act(async () => retryButton!.click());
+    expect(state.send).toHaveBeenCalledTimes(1);
+    expect(state.send.mock.calls[0]?.[0]).toMatchObject({
+      input: {
+        prompt: "Investigate the coordinator failure",
+        recheck: true,
+      },
+    });
+  });
+});

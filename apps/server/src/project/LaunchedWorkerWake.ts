@@ -193,7 +193,9 @@ export const wakeModelPicker = Effect.suspend(() =>
     Effect.serviceOption(ProjectCoordinatorService.ProjectCoordinatorService),
     (coordinators) => (projectId: ProjectId, threadId: ThreadId) =>
       Option.isSome(coordinators)
-        ? coordinators.value.nextTurnModel(projectId, threadId)
+        ? Effect.suspend(() => coordinators.value.nextTurnModel(projectId, threadId)).pipe(
+            Effect.catchCause(() => Effect.succeed(undefined)),
+          )
         : Effect.succeed(undefined),
   ),
 );

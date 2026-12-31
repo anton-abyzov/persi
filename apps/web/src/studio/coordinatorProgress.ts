@@ -15,6 +15,7 @@ type ProgressRun = {
   readonly status: string;
   readonly requestedAt: unknown;
   readonly userMessageId?: string | null;
+  readonly queueHeld?: boolean | null | undefined;
 };
 
 export type ProgressItem = {
@@ -105,7 +106,7 @@ export function coordinatorProgress(projection: {
   readonly turnItems?: ReadonlyArray<ProgressItem>;
 }): CoordinatorProgress | null {
   const active = (projection.runs ?? [])
-    .filter((run) => ACTIVE.has(run.status))
+    .filter((run) => ACTIVE.has(run.status) && !(run.status === "queued" && run.queueHeld === true))
     .toSorted((left, right) => left.ordinal - right.ordinal);
   const run = active.find((candidate) => EXECUTING.has(candidate.status)) ?? active[0];
   if (run === undefined) return null;

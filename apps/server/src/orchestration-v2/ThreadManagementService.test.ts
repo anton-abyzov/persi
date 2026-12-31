@@ -595,3 +595,112 @@ it.effect("names the sending thread's live run on a message it sends", () =>
     ]);
   }),
 );
+
+it.effect(
+  "applies nextTurnModelSelection to new and queued turns but keeps the active run model on steer and restart",
+  Effect.fn(function* () {
+    const projectId = ProjectId.make("project:next-turn-model");
+    const threadId = ThreadId.make("thread:next-turn-model");
+    const activeRunId = RunId.make("run:next-turn-model:active");
+    const nextModel = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-neon",
+    };
+    const taken: Array<Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>> = [];
+    let hasSteerableRun = false;
+    const now = DateTime.makeUnsafe("2026-12-31T20:05:00.000Z");
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(
+        Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
+          ensureImported: () => Effect.void,
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: {
+                id: threadId,
+                projectId,
+                archivedAt: null,
+                deletedAt: null,
+                activeRunId: hasSteerableRun ? activeRunId : null,
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("claudeAgent"),
+                  model: "claude-opus-5-6",
+                },
+              },
+              runs: hasSteerableRun
+                ? [
+                    {
+                      id: activeRunId,
+                      threadId,
+                      ordinal: 1,
+                      status: "running",
+                      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+                      modelSelection: {
+                        instanceId: ProviderInstanceId.make("claudeAgent"),
+                        model: "claude-opus-5-6",
+                      },
+                      requestedAt: now,
+                    },
+                  ]
+                : [],
+              providerTurns: hasSteerableRun
+                ? [
+                    {
+                      id: "pt-1",
+                      runId: activeRunId,
+                      status: "running",
+                    },
+                  ]
+                : [],
+              messages: [],
+              turnItems: [],
+            } as never),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              if (command.type === "message.dispatch") taken.push(command);
+              return { storedEvents: [] } as never;
+            }),
+        }),
+      ),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(layerTest),
+    );
+    const send = (key: string, mode: "auto" | "queue" | "steer" | "restart") =>
+      service
+        .sendToThread({
+          projectId,
+          commandId: CommandId.make(`command:next-turn-model:${key}`),
+          threadId,
+          messageId: MessageId.make(`message:next-turn-model:${key}`),
+          text: key,
+          attachments: [],
+          nextTurnModelSelection: nextModel,
+          mode,
+          createdBy: "agent",
+          creationSource: "mcp",
+        })
+        .pipe(Effect.exit);
+
+    // Idle thread: auto starts immediately and applies nextTurnModelSelection.
+    hasSteerableRun = false;
+    yield* send("idle-auto", "auto");
+    // Busy thread: queue applies nextTurnModelSelection, while auto/steer/restart keep the active run model.
+    hasSteerableRun = true;
+    yield* send("busy-queue", "queue");
+    yield* send("busy-auto", "auto");
+    yield* send("busy-steer", "steer");
+    yield* send("busy-restart", "restart");
+
+    expect(taken.map((command) => [command.dispatchMode.type, command.modelSelection])).toEqual([
+      ["start_immediately", nextModel],
+      ["queue_after_active", nextModel],
+      ["steer_active", undefined],
+      ["steer_active", undefined],
+      ["restart_active", undefined],
+    ]);
+  }),
+);

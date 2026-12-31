@@ -22,6 +22,7 @@ import { expect, it } from "vite-plus/test";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProjectCoordinatorService from "../project/ProjectCoordinatorService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -890,4 +891,132 @@ it("scheduleTask gives a coordinator's routines their own thread and binds a wor
     expect(saved.at(-1)?.threadId).toBeNull();
     expect(saved.at(-1)?.ownThread).toBe(true);
   }).pipe(Effect.provide(layer), Effect.runPromise);
+});
+
+it("resolves the project coordinator nextTurnModel on studio_thread_send without overriding explicit steers", async () => {
+  const coordinatorThreadId = ThreadId.make("project-coordinator:project-mcp-orchestrator-detail");
+  const workerThreadId = ThreadId.make("thread-mcp-worker-sender");
+  const switchedModel = {
+    instanceId: ProviderInstanceId.make("antigravity"),
+    model: "gemini-4-neon",
+  };
+  const coordinatorThread = baseThread({
+    threadId: coordinatorThreadId,
+    title: "Project coordinator",
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    model: "claude-opus-5-6",
+  });
+  const workerThread = {
+    ...baseThread({
+      threadId: workerThreadId,
+      title: "Worker",
+      instanceId: parentInstanceId,
+      model: "gpt-5.4",
+    }),
+    providerSessionId: "provider-session-mcp-orchestrator-detail",
+  };
+  const received: Array<ThreadManagementService.ThreadManagementSendInput> = [];
+
+  const layer = OrchestratorMcpService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: (threadId) =>
+            Effect.succeed(
+              threadId === coordinatorThreadId
+                ? coordinatorThread
+                : threadId === workerThreadId
+                  ? workerThread
+                  : null,
+            ),
+          getProjectThreadRecords: (input) =>
+            Effect.succeed({
+              thread: input.threadId === coordinatorThreadId ? coordinatorThread : workerThread,
+              runs:
+                input.threadId === workerThreadId
+                  ? [makeRun({ id: activeRunId, ordinal: 1, status: "running" })]
+                  : [],
+              messages: [],
+              turnItems: [],
+            } as never),
+          getThreadRecords: (threadId) =>
+            Effect.succeed({
+              thread: threadId === coordinatorThreadId ? coordinatorThread : workerThread,
+              runs:
+                threadId === workerThreadId
+                  ? [makeRun({ id: activeRunId, ordinal: 1, status: "running" })]
+                  : [],
+              messages: [],
+              turnItems: [],
+            } as never),
+          sendToThread: (input) =>
+            Effect.sync(() => {
+              received.push(input);
+              return {
+                message: { id: input.messageId, text: input.text },
+                run: { id: activeRunId, status: "running" },
+                projection: { runs: [] },
+                delivery: input.mode === "steer" ? "steered" : "started",
+                turnItem: null,
+              } as never;
+            }),
+        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () =>
+            Effect.succeed(
+              Option.some({
+                id: projectId,
+                workspaceSettings: { paused: false, archived: false },
+              } as never),
+            ),
+        } satisfies Partial<ProjectService.ProjectService["Service"]>),
+        Layer.mock(ProjectCoordinatorService.ProjectCoordinatorService)({
+          nextTurnModel: (_pid, threadId) =>
+            Effect.succeed(threadId === coordinatorThreadId ? switchedModel : undefined),
+        } satisfies Partial<ProjectCoordinatorService.ProjectCoordinatorService["Service"]>),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({} as never),
+        Layer.mock(SecretRequests.SecretRequests)({} as never),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+  const workerScope: McpInvocationContext.McpInvocationScope = {
+    ...makeScope(),
+    thread: { ...makeScope().thread!, threadId: workerThreadId },
+  };
+
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    yield* service.sendToThread(workerScope, {
+      threadId: coordinatorThreadId,
+      message: "Batch 2 report ready.",
+    });
+    yield* service.sendToThread(workerScope, {
+      threadId: coordinatorThreadId,
+      message: "Queue behind current turn.",
+      mode: "queue",
+    });
+    yield* service.sendToThread(workerScope, {
+      threadId: coordinatorThreadId,
+      message: "Steer active turn.",
+      mode: "steer",
+    });
+    yield* service.sendToThread(workerScope, {
+      threadId: workerThreadId,
+      message: "Self note.",
+    });
+  }).pipe(Effect.provide(layer), Effect.runPromise);
+
+  expect(received.map((call) => [call.threadId, call.mode, call.nextTurnModelSelection])).toEqual([
+    [coordinatorThreadId, "auto", switchedModel],
+    [coordinatorThreadId, "queue", switchedModel],
+    [coordinatorThreadId, "steer", undefined],
+    [workerThreadId, "auto", undefined],
+  ]);
 });

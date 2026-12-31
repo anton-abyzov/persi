@@ -3,6 +3,7 @@ import { expect, it } from "@effect/vitest";
 import {
   ProjectId,
   ProjectSpecweaveSetUpError,
+  ProviderInstanceId,
   SPECWEAVE_SET_UP_WAKE,
   WS_METHODS,
 } from "@specweave-studio/contracts";
@@ -61,7 +62,14 @@ it.effect("SpecWeave setup wakes the card's thread once it succeeds, never on a 
     Layer.mock(DeclaredRepositories.DeclaredRepositories)({}),
     Layer.mock(MachineHandoff.MachineHandoff)({}),
     Layer.mock(ProjectConnectionService.ProjectConnectionService)({}),
-    Layer.mock(ProjectCoordinatorService.ProjectCoordinatorService)({}),
+    Layer.mock(ProjectCoordinatorService.ProjectCoordinatorService)({
+      nextTurnModel: (_pid, threadId) =>
+        Effect.succeed(
+          threadId === "coordinator"
+            ? { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini-4-neon" }
+            : undefined,
+        ),
+    }),
     Layer.mock(ProjectEnvironmentService.ProjectEnvironmentService)({}),
     Layer.mock(ProjectPlanService.ProjectPlanService)({}),
     Layer.mock(ProjectSkillsService.ProjectSkillsService)({}),
@@ -95,6 +103,10 @@ it.effect("SpecWeave setup wakes the card's thread once it succeeds, never on a 
       projectId,
       threadId: "coordinator",
       text: SPECWEAVE_SET_UP_WAKE,
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-4-neon",
+      },
       mode: "queue",
     });
   }).pipe(Effect.provide(layer));

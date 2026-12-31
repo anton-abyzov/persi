@@ -217,6 +217,19 @@ describe("coordinatorConversationView", () => {
     expect(view.activityByMessageId.has("latest-2")).toBe(false);
     expect(view.activityByMessageId.has("answer-1")).toBe(true);
   });
+
+  it("does not treat a held queued run as live activity", () => {
+    const view = coordinatorConversationView({
+      messages: [message("m1", "user", "run-1"), message("m2", "user", "run-2")],
+      turnItems: [item({ type: "command_execution", input: "ls", runId: "run-2" })],
+      runs: [
+        { id: "run-1", status: "failed" },
+        { id: "run-2", status: "queued", queueHeld: true },
+      ],
+      detail: "verbose",
+    });
+    expect(view.liveActivity).toBeNull();
+  });
 });
 
 it("keeps failed steps and changes separate from routine checks", () => {

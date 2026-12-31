@@ -327,4 +327,30 @@ describe("coordinatorModelDisplay", () => {
     const differentModel = { ...codex, model: "gpt-6-astra" };
     expect(display({ runs: [run(2, differentModel, "running")] }).shown).toEqual(differentModel);
   });
+
+  it("does not let held queued runs hide a spent failure or erase a fresh hand-pick", () => {
+    const failedAndHeld = [
+      run(1, codex, "failed"),
+      run(2, copilot, "failed"),
+      { ...run(3, copilot, "queued"), queueHeld: true },
+    ];
+    expect(
+      display({
+        thread: copilot,
+        runs: failedAndHeld,
+        latestFailureClass: "usage_limit",
+      }).fallback,
+    ).toMatchObject({ now: copilot, live: false, spent: true });
+
+    const handPick = { selection: claude, afterOrdinal: 2 };
+    expect(
+      display({
+        picked: claude,
+        saved: claude,
+        thread: copilot,
+        runs: failedAndHeld,
+        handPick,
+      }),
+    ).toEqual({ shown: claude, fallback: null });
+  });
 });
