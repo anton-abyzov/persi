@@ -46,7 +46,7 @@ import { useLocalStorage } from "../../../hooks/useLocalStorage";
 import { useLifecycleNow } from "../../../hooks/useLifecycleNow";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useAtomCommand } from "../../../state/use-atom-command";
-import { boardThreadTotals } from "../../../studio/boardThreadTotals";
+import { boardNotDoneParts, boardThreadTotals } from "../../../studio/boardThreadTotals";
 import {
   BOARD_COLUMN_PAGE,
   BOARD_DONE_STEP,
@@ -1247,6 +1247,7 @@ function BoardCards({
           {board !== null ? (
             <BoardSummary
               notDone={boardNotDone(board)}
+              parts={counts ? boardNotDoneParts(boardNotDone(board), counts) : []}
               routines={searchedAllRoutines.length}
               behind={board.behind}
               now={now}

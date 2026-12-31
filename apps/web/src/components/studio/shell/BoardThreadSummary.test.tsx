@@ -160,3 +160,28 @@ it("says how many resolved threads were not read, and is absent with nothing to 
   await render({ placements: [], unreadResolved: 0 });
   expect(line()).toBeNull();
 });
+
+it("splits the not-done total into its groups, and drops the parts while a search narrows them", async () => {
+  const total = () => container.querySelector("[data-not-done]")!;
+  const parts = () => container.querySelector("[data-not-done-parts]");
+  const parked: ProjectBoardCard = { ...card("0004-later", "planned"), shelf: "parked" };
+  runtime.reply = {
+    ...reply,
+    cards: [card("0001-open", "active"), card("0003-next", "planned"), parked],
+    counts: { planned: 2, active: 1, review: 0, done: 1, parked: 1 },
+    notDone: 3,
+  } satisfies ProjectBoardResult;
+  await render();
+  expect(total().parentElement!.textContent).toBe("3 not done: 1 Active · 1 Planned · 1 Parked");
+
+  // A search reply: the counts cover the matches, the total is still the whole project's.
+  runtime.reply = {
+    ...reply,
+    cards: [card("0001-open", "active")],
+    counts: { planned: 0, active: 1, review: 0, done: 0 },
+    notDone: 3,
+  } satisfies ProjectBoardResult;
+  await render();
+  expect(total().textContent).toBe("3 not done");
+  expect(parts()).toBeNull();
+});

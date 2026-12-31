@@ -7,7 +7,7 @@ import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/st
 import { boardWorkKind } from "@specweave-studio/shared/specweaveIncrement";
 
 import { useTx } from "../../../i18n";
-import type { BoardThreadTotals } from "../../../studio/boardThreadTotals";
+import type { BoardNotDonePart, BoardThreadTotals } from "../../../studio/boardThreadTotals";
 import {
   BOARD_KIND_LABELS,
   boardBehindLine,
@@ -176,6 +176,8 @@ export function BoardHealthStrip(props: {
  */
 export function BoardSummary(props: {
   readonly notDone: number;
+  /** The groups that add up to `notDone`; empty while a search narrows them. */
+  readonly parts: ReadonlyArray<BoardNotDonePart>;
   readonly routines?: number | undefined;
   readonly behind: ProjectBoardResult["behind"];
   readonly now: number;
@@ -189,8 +191,15 @@ export function BoardSummary(props: {
   const routines = props.routines ?? 0;
   return (
     <p className="sws-board-summary" data-board-summary="">
-      <span className="sws-board-not-done" data-not-done={props.notDone}>
-        {tx("{count} not done", { count: props.notDone })}
+      <span>
+        <span className="sws-board-not-done" data-not-done={props.notDone}>
+          {tx("{count} not done", { count: props.notDone })}
+        </span>
+        {props.parts.length > 0 ? (
+          <span data-not-done-parts="">
+            {`: ${props.parts.map((part) => `${part.count} ${part.label}`).join(" · ")}`}
+          </span>
+        ) : null}
       </span>
       {routines > 0 ? (
         <span data-routines-count={routines}>

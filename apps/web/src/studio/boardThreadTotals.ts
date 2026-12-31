@@ -1,7 +1,9 @@
 /**
- * How the Threads pane's Waiting and Stopped threads map onto the Board, so the
- * two views can be compared: the pane counts threads, the Board shows cards.
+ * What the Board header's lines add up to: the parts of the not-done
+ * total, and how the Threads pane's Waiting and Stopped threads map onto cards.
+ * The pane counts threads, the Board shows cards.
  */
+import { BOARD_GROUP_LABELS, BOARD_GROUPS, type BoardGroupId } from "./projectBoardModel";
 import type { ProjectThreadGroup } from "./projectWorkspaceModel";
 
 /** Where one thread sits: its Threads pane group, and the increment it works on. */
@@ -46,4 +48,26 @@ export function boardThreadTotals(
     };
   };
   return { waiting: totalOf("Waiting"), stopped: totalOf("Stopped") };
+}
+
+export interface BoardNotDonePart {
+  readonly id: BoardGroupId;
+  readonly label: string;
+  readonly count: number;
+}
+
+/**
+ * The open groups that make up the not-done total, in board order. Empty when
+ * they do not add up to it: a search narrows the counts, not the total.
+ */
+export function boardNotDoneParts(
+  notDone: number,
+  counts: Readonly<Record<BoardGroupId, number>>,
+): ReadonlyArray<BoardNotDonePart> {
+  const parts = BOARD_GROUPS.filter((id) => id !== "done" && counts[id] > 0).map((id) => ({
+    id,
+    label: BOARD_GROUP_LABELS[id],
+    count: counts[id],
+  }));
+  return parts.reduce((sum, part) => sum + part.count, 0) === notDone ? parts : [];
 }
