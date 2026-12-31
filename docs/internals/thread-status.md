@@ -91,6 +91,8 @@ Board columns describe **increment lifecycle** (`Planned`, `Active`, `Ready to c
 
 A failed or stalled thread is not work. It never promotes a card to Active, never counts the card as Live, and does not hide Stalled or `No active runner`; the increment view does not say it is working. Its red status line on the card is the cue. A Planned card can therefore carry a failed thread. One that also asks the person something is under `Needs you` for that request, not for the failure.
 
+The Board also counts the threads that the Threads pane lists under `Waiting` and `Stopped`, using the pane's own classification. The **Waiting threads** and **Stopped threads** filters keep the open cards that hold such a thread, and the line under the header gives both thread totals and how many of those threads are on no open card (no increment, or a finished or unlisted one). That last part shows only when the links were read and no search narrows the cards.
+
 ## Dependency chains and opt-in Timeline view
 
 `buildThreadDependencyGraph` walks multi-hop edges cycle-safely (up to depth 8): peer thread waits (`activeWork.waitThreadId`), peer thread refs extracted from current recorded obligation `owner`/`nextEvent` text, nested subagents and sub-subagents, pending workflows and background tasks, active watched open PRs, and reported external waits. Intermediate completed nodes with active descendants are promoted to `waiting` so rows preserve full multi-hop chains (`Build pipeline -> Lint subagent`). Peer waits whose target thread is not yet loaded fall back cleanly to `"Waiting on another thread"`. Settled subagent questions and archived/settled children do not pin a lead in `Waiting`.

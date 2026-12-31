@@ -95,6 +95,27 @@ Each plan is one card. Cards are grouped as **Planned**, **Active**, **Ready to 
 hold cards. Select a card to read its spec and tasks. To narrow the Board, use the **Find an
 increment** search and the **Kind** and **Status** filters.
 
+Above the cards the Board says how much work is open and where it is, for example
+**140 not done: 9 Active · 9 Ready to close · 41 Planned · 81 Parked**. The parts use the same names
+as the groups below. While a search narrows the cards, only the total shows.
+
+### Threads that wait or stopped
+
+The Board shows plans, and the **Threads** tab shows threads. A plan can have several threads or
+none, and a thread can work without a plan, so the two tabs hold different numbers. Two things on
+the Board connect them:
+
+- **Waiting threads** and **Stopped threads** are filters. Each shows the open cards with a thread
+  that **Threads** lists under **Waiting** or **Stopped**. The number on the filter counts cards.
+- A line such as **Threads: 12 waiting · 30 stopped · 25 of them on no open card** counts the
+  threads themselves. A thread is on no open card when it has no plan, or when its plan is done or
+  not on the Board. Press the line to open the **Threads** tab.
+
+In a project with very many threads, the line also says how many resolved threads were not read.
+
+A failed thread is not running work. Its card shows the failure in red, but it no longer counts as
+**Live** because of that thread.
+
 ## Plans written before setup
 
 A project can hold plans that were written before SpecWeave was set up in it,
