@@ -27,7 +27,7 @@ const runtime = vi.hoisted(() => ({
     byIncrement: new Map<string, unknown[]>(),
     multiMachine: false,
     answered: true,
-    cut: false,
+    unreadResolved: 0,
     loaders: null,
   },
 }));
@@ -181,7 +181,7 @@ describe("BoardPane Needs you, Kind filter, and routine exceptions", () => {
       byIncrement: new Map(),
       multiMachine: false,
       answered: true,
-      cut: false,
+      unreadResolved: 0,
       loaders: null,
     };
   });

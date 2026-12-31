@@ -54,17 +54,30 @@ export interface ThreadIncrementState {
    * say whether this browser may read at all.
    */
   readonly answered: boolean;
+  /**
+   * True only when a read was made and its last answer stands. A denied session
+   * is answered but not readable, and so is an answer kept after a failed read:
+   * a thread missing from `progress` then says nothing about its increment.
+   */
+  readonly readable: boolean;
 }
-const EMPTY_STATE: ThreadIncrementState = {
+/** Nothing was read: there are no threads, or this browser may not read. */
+const UNREAD_STATE: ThreadIncrementState = {
   progress: EMPTY,
   unplanned: NO_THREADS,
   answered: true,
+  readable: false,
 };
+const EMPTY_STATE: ThreadIncrementState = { ...UNREAD_STATE, readable: true };
 const PENDING_STATE: ThreadIncrementState = {
   progress: EMPTY,
   unplanned: NO_THREADS,
   answered: false,
+  readable: false,
 };
+/** The answer atom keeps the last answer through a failed read, so the failure is read here. */
+const readFailed = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
+  AsyncResult.isFailure(result);
 
 /**
  * When to refresh one progress query. A busy thread moves many times a
@@ -185,6 +198,7 @@ export function useThreadIncrementState(input: ThreadIncrementQueryInput): Threa
   // The page renders for a new answer; the gate alone hears that a read started or ended.
   const query = atom ?? NO_QUERY;
   const answer = useAtomValue(answerAtom(query));
+  const failed = useAtomValue(query, readFailed);
   const refresh = useAtomRefresh(query);
   const gate = useMemo(
     () =>
@@ -228,18 +242,21 @@ export function useThreadIncrementState(input: ThreadIncrementQueryInput): Threa
   }, [gate, activityKey, linkRevision]);
 
   const answered = atom === null ? !(wantsRead && !canRead && accessUnknown) : answer !== null;
+  const readable = atom !== null && answer !== null && !failed;
   return useMemo(() => {
     if (!answered) return PENDING_STATE;
     const threads = answer?.threads ?? [];
     const unplanned = answer?.unplanned ?? [];
-    if (threads.length === 0 && unplanned.length === 0) return EMPTY_STATE;
+    if (threads.length === 0 && unplanned.length === 0)
+      return readable ? EMPTY_STATE : UNREAD_STATE;
     return {
       progress:
         threads.length === 0 ? EMPTY : new Map(threads.map((entry) => [entry.threadId, entry])),
       unplanned: unplanned.length === 0 ? NO_THREADS : new Set<string>(unplanned),
       answered: true,
+      readable,
     };
-  }, [answered, answer]);
+  }, [answered, answer, readable]);
 }
 
 /**

@@ -557,6 +557,29 @@ export interface PaneStatusContext {
   readonly nowMs?: number | undefined;
 }
 
+type ThreadStatusCache = ReturnType<typeof createThreadStatusCache>;
+/**
+ * The status a thread is grouped under, read through the calling surface's own
+ * cache. The Threads pane and the Board both ask here, so their groups agree.
+ */
+export function groupedThreadStatus(
+  statuses: ThreadStatusCache,
+  thread: EnvironmentThreadShell,
+  context: PaneStatusContext,
+  root: AttentionRoot | undefined = attentionRootOf(context.attention, thread),
+): CanonicalThreadStatus {
+  const key = threadKeyOf(thread);
+  return statuses({
+    thread,
+    hostOffline: context.unreachable?.has(thread.environmentId) ?? false,
+    attentionRoot: root,
+    delegation: context.delegation?.get(key),
+    runningSubagents: context.runningSubagents?.get(key),
+    dependencies: context.dependencies?.get(key),
+    nowMs: context.nowMs ?? Date.now(),
+  });
+}
+
 const paneStatuses = createThreadStatusCache();
 /**
  * The status the pane lists a thread under. Its groups, header line, rows and
@@ -568,16 +591,7 @@ export function paneThreadStatus(
   context: PaneStatusContext,
   root: AttentionRoot | undefined = attentionRootOf(context.attention, thread),
 ): CanonicalThreadStatus {
-  const key = threadKeyOf(thread);
-  return paneStatuses({
-    thread,
-    hostOffline: context.unreachable?.has(thread.environmentId) ?? false,
-    attentionRoot: root,
-    delegation: context.delegation?.get(key),
-    runningSubagents: context.runningSubagents?.get(key),
-    dependencies: context.dependencies?.get(key),
-    nowMs: context.nowMs ?? Date.now(),
-  });
+  return groupedThreadStatus(paneStatuses, thread, context, root);
 }
 
 /** Keep the lifecycle discoverable, including empty resolved history. */

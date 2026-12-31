@@ -214,7 +214,7 @@ const LIVE_MAP = new Map([
   ],
 ]);
 export function useBoardThreads() {
-  return { byIncrement: LIVE_MAP, multiMachine: false, answered: true, cut: false, loaders: null };
+  return { byIncrement: LIVE_MAP, multiMachine: false, answered: true, unreadResolved: 0, loaders: null };
 }
 export const BOARD_THREAD_PAGES = 8;
 export function boardThreadStatusLabel(entry) { return entry.status; }

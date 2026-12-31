@@ -146,8 +146,12 @@ export function boardThreadOrder<T extends { readonly tone: string; readonly upd
   );
 }
 
-/** Thread states that show work on an increment; idle, offline and resolved ones do not. */
-const WORK_TONES: ReadonlySet<string> = new Set(["working", "background", "waiting", "failed"]);
+/**
+ * Thread states that show work on an increment; idle, held, failed, offline and
+ * resolved ones do not. A failed or stalled run is told by its own thread line,
+ * and one that asks the person something has the tone `waiting` already.
+ */
+const WORK_TONES: ReadonlySet<string> = new Set(["working", "background", "waiting"]);
 export function threadShowsWork(tone: string): boolean {
   return WORK_TONES.has(tone);
 }
@@ -725,6 +729,8 @@ export const BOARD_STALLED_MS = BOARD_STALLED_DAYS * 24 * 60 * 60 * 1000;
 export const BOARD_HEALTH_FILTERS = [
   "live",
   "needsYou",
+  "waitingThreads",
+  "stoppedThreads",
   "readyToPost",
   "ready",
   "blocked",
@@ -737,6 +743,8 @@ export type BoardHealthFilterId = (typeof BOARD_HEALTH_FILTERS)[number];
 export const BOARD_HEALTH_LABELS: Record<BoardHealthFilterId, string> = {
   live: "Live",
   needsYou: "Needs you",
+  waitingThreads: "Waiting threads",
+  stoppedThreads: "Stopped threads",
   readyToPost: "Ready to post",
   ready: "Ready to close",
   blocked: "Blocked",
@@ -777,9 +785,16 @@ type HealthCard = Pick<
     >
   >;
 
+interface HealthThread {
+  readonly tone: string;
+  readonly needsYou?: boolean | undefined;
+  /** Its Threads pane group. The tone "waiting" means Needs you, never the Waiting group. */
+  readonly paneGroup?: string | undefined;
+}
+
 export function boardCardMatchesHealth(
   card: HealthCard,
-  threads: ReadonlyArray<{ readonly tone: string; readonly needsYou?: boolean | undefined }>,
+  threads: ReadonlyArray<HealthThread>,
   filter: BoardHealthFilterId | null,
   now: number,
 ): boolean {
@@ -793,6 +808,10 @@ export function boardCardMatchesHealth(
       return live;
     case "needsYou":
       return needsYou;
+    case "waitingThreads":
+      return threads.some((entry) => entry.paneGroup === "Waiting");
+    case "stoppedThreads":
+      return threads.some((entry) => entry.paneGroup === "Stopped");
     case "readyToPost":
       return readyToPost && !needsYou;
     case "ready":
@@ -819,10 +838,7 @@ export function boardCardMatchesHealth(
 
 export function boardHealthOptions(
   cards: ReadonlyArray<HealthCard>,
-  threadsByIncrement: ReadonlyMap<
-    string,
-    ReadonlyArray<{ readonly tone: string; readonly needsYou?: boolean | undefined }>
-  >,
+  threadsByIncrement: ReadonlyMap<string, ReadonlyArray<HealthThread>>,
   now: number,
   routineCounts: number | { readonly needsYou?: number; readonly readyToPost?: number } = 0,
 ): BoardHealthOption[] {
@@ -833,6 +849,8 @@ export function boardHealthOptions(
   const counts: Record<BoardHealthFilterId, number> = {
     live: 0,
     needsYou: needsYouRoutines,
+    waitingThreads: 0,
+    stoppedThreads: 0,
     readyToPost: readyToPostRoutines,
     ready: 0,
     blocked: 0,

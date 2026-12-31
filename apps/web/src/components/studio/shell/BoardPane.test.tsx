@@ -28,7 +28,7 @@ const runtime = vi.hoisted(() => ({
     byIncrement: new Map<string, unknown[]>(),
     multiMachine: false,
     answered: true,
-    cut: false,
+    unreadResolved: 0,
     loaders: null,
   },
 }));
@@ -162,7 +162,7 @@ const threadsOn = (entries: Array<[string, unknown[]]>, answered = true) => ({
   byIncrement: new Map(entries),
   multiMachine: false,
   answered,
-  cut: false,
+  unreadResolved: 0,
   loaders: null,
 });
 
@@ -640,21 +640,38 @@ describe("BoardPane", () => {
       await render();
       // Backlog and paused work is in the Parked drawer, folded, and a thread never moves it.
       // A waiting thread surfaces its open increment in Needs you.
-      expect(cardIds("planned")).toEqual(["0005-e"]);
+      // A failed thread is not work, so its card stays in Planned.
+      expect(cardIds("planned").toSorted()).toEqual(["0003-c", "0005-e"]);
       expect(cardIds("parked")).toEqual([]);
       expect(cardIds("needsYou")).toEqual(["0002-b"]);
-      expect(cardIds("active").toSorted()).toEqual(["0001-a", "0003-c", "0004-d", "0006-f"]);
+      expect(cardIds("active").toSorted()).toEqual(["0001-a", "0004-d", "0006-f"]);
       expect([
         heading("planned"),
         heading("parked"),
         heading("active"),
         heading("needsYou"),
       ]).toEqual([
-        "Planned1 increment",
+        "Planned2 increments",
         "Parked2 increments",
-        "Active4 increments",
+        "Active3 increments",
         "Needs you1 increment",
       ]);
+    });
+
+    it("keeps No active runner on a card whose only thread failed, beside its thread line", async () => {
+      runtime.reply = board([
+        card("0001-a", "active", { tasks: { total: 4, done: 0 } }),
+        card("0002-b", "active", { tasks: { total: 4, done: 0 } }),
+      ]);
+      runtime.working = threadsOn([
+        ["0001-a", [{ ...working("t1", "failed"), status: "Run failed" }]],
+        ["0002-b", [working("t2", "working")]],
+      ]);
+      await render();
+      expect(cardIds("needsYou")).toEqual([]);
+      expect(article("0001-a")?.textContent).toContain("No active runner");
+      expect(article("0001-a")?.textContent).toContain("Run failed");
+      expect(article("0002-b")?.textContent).not.toContain("No active runner");
     });
 
     it("never moves a card for an idle, resolved or unknown thread", async () => {
@@ -1220,19 +1237,6 @@ describe("BoardPane", () => {
       expect(entry("desk").disabled).toBe(true);
       await act(async () => entry("desk").click());
       expect(shown()).toHaveLength(5);
-    });
-
-    it("says so when the project has more threads than it reads", async () => {
-      runtime.reply = cards();
-      runtime.working = { ...fleet(false), cut: true };
-      await render();
-      expect(legend()!.querySelector('[role="status"]')!.textContent).toBe(
-        "This project has more threads than the board reads, so it cannot be narrowed by machine.",
-      );
-      expect(entry("desk").disabled).toBe(true);
-      // No card is offered as free either: its thread may be one that was not read.
-      expect(article("0004-d").querySelector(".sws-board-action")).toBeNull();
-      expect(article("0001-a").querySelector(".sws-board-action")!.textContent).toBe("Open thread");
     });
   });
 
