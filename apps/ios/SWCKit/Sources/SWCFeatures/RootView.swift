@@ -176,6 +176,18 @@ private struct AppScreens: View {
   }
 }
 
+private extension View {
+  /// Offers local chat under a chat whose computers are all unreachable, in
+  /// the main stack on a phone and in the coordinator column on an iPad.
+  func offersDeviceChatOffline(_ model: AppModel) -> some View {
+    safeAreaInset(edge: .bottom) {
+      if !model.isLoading && model.machines.allSatisfy({ !$0.status.isOnline && !$0.isSettling }) {
+        DeviceChatButton().padding(.horizontal).padding(.bottom, WeaveSpacing.s2)
+      }
+    }
+  }
+}
+
 /// Navigation beside or over the main stack: the open thread's coordinator or
 /// a native sidebar list in the persistent column, the phone drawer when it is
 /// modal. The coordinator keeps the main stack's navigator from the
@@ -190,6 +202,7 @@ private struct NavigationColumn: View {
       if let coordinator = router.besideCoordinator(in: model) {
         NavigationStack {
           ChatView(target: coordinator)
+            .offersDeviceChatOffline(model)
             .environment(\.isBesideCoordinator, true)
             .fillsDrawerWidth()
         }
@@ -220,11 +233,7 @@ private struct RootContent: View {
         .environment(\.isThreadsPane, true)
     } else if let target = router.landing(in: model) {
       ChatView(target: target)
-        .safeAreaInset(edge: .bottom) {
-          if !model.isLoading && model.machines.allSatisfy({ !$0.status.isOnline && !$0.isSettling }) {
-            DeviceChatButton().padding(.horizontal).padding(.bottom, WeaveSpacing.s2)
-          }
-        }
+        .offersDeviceChatOffline(model)
     } else if model.isLoading || model.machines.contains(where: \.isSettling) {
       // A machine still on its first attempt is connecting, not offline.
       LoadingView()
@@ -325,7 +334,7 @@ private struct OfflineMachinesView: View {
         if model.connect != nil, offline.contains(where: \.canRetryConnection) {
           WeaveButton("Reconnect", kind: .secondary, action: reconnect)
         }
-        DeviceChatButton()
+        DeviceChatButton().padding(.horizontal)
         WeaveButton("Machines", kind: .ghost) { router.push(.machines) }
       }
       .padding(.top, WeaveSpacing.s8 * 2)

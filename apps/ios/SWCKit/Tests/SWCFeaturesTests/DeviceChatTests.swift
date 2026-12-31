@@ -2,6 +2,8 @@ import Testing
 import Foundation
 @testable import SWCFeatures
 
+private struct Failure: Error {}
+
 @MainActor
 private final class FakeResponder: DeviceResponder {
   var unavailableReason: String?
@@ -9,12 +11,12 @@ private final class FakeResponder: DeviceResponder {
   var resets = 0
   var fail = false
   var suspended = false
-  var continuation: CheckedContinuation<String, Never>?
+  var continuations: [CheckedContinuation<String, Error>] = []
 
   func reply(to prompt: String) async throws -> String {
     requests.append(prompt)
-    if fail { throw CancellationError() }
-    if suspended { return await withCheckedContinuation { continuation = $0 } }
+    if fail { throw Failure() }
+    if suspended { return try await withCheckedThrowingContinuation { continuations.append($0) } }
     return "Local reply"
   }
 
@@ -52,23 +54,38 @@ struct DeviceChatTests {
     #expect(chat.turns.isEmpty && fake.resets == 1)
   }
 
-  @Test func cancelledReplyCannotReplaceNewChat() async throws {
+  private func requests(_ fake: FakeResponder, reach count: Int) async throws {
+    for _ in 0..<200 where fake.continuations.count < count { try await Task.sleep(for: .milliseconds(5)) }
+    try #require(fake.continuations.count == count)
+  }
+
+  /// A stopped request and a cleared one both finish late, one with a reply and
+  /// one with an error, while a newer request is still waiting.
+  @Test func staleReplyAndErrorCannotTouchNewRequest() async throws {
     let fake = FakeResponder()
     fake.suspended = true
     let chat = DeviceChat(fake)
     chat.draft = "First"
     chat.send()
-    for _ in 0..<200 where fake.continuation == nil { try await Task.sleep(for: .milliseconds(5)) }
-    let reply = try #require(fake.continuation)
+    try await requests(fake, reach: 1)
     chat.stop()
-    #expect(chat.draft == "First")
+    #expect(chat.draft == "First" && chat.pending == nil)
+    chat.send()
+    try await requests(fake, reach: 2)
     chat.clear()
-    fake.suspended = false
+    #expect(chat.pending == nil && chat.draft.isEmpty && fake.resets == 1)
     chat.draft = "Second"
     chat.send()
-    reply.resume(returning: "Old reply")
+    try await requests(fake, reach: 3)
+    fake.continuations[0].resume(returning: "Old reply")
+    fake.continuations[1].resume(throwing: Failure())
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(chat.pending == "Second" && chat.turns.isEmpty && chat.problem == nil)
+    fake.continuations[2].resume(returning: "New reply")
     try await settle(chat)
     #expect(chat.turns.map(\.question) == ["Second"])
+    #expect(chat.turns.map(\.answer) == ["New reply"])
+    #expect(chat.draft.isEmpty && chat.problem == nil)
   }
 }
 
@@ -83,6 +100,8 @@ extension DeviceChatTests {
       let followUp = try await model.reply(to: "What country was my question about? One word.")
       #expect(followUp.localizedCaseInsensitiveContains("France"))
       model.reset()
+    } else {
+      Issue.record("The on-device model needs macOS 26 or newer.")
     }
   }
 }
