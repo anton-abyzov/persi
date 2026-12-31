@@ -1,4 +1,7 @@
-import { providerFailureFallbackMessage } from "@specweave-studio/shared/orchestrationV2ThreadError";
+import {
+  BACKGROUND_WORK_BLOCKS_CHANGE_FAILURE_CODE,
+  providerFailureFallbackMessage,
+} from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { assert, it } from "@effect/vitest";
 import {
   NodeId,
@@ -564,6 +567,17 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
     assert.notEqual(firstAttempt.id, retriedAttempt.id);
     assert.equal(firstAttempt.id, ingestorFallback.id);
     assert.equal(firstAttempt.ordinal, 101);
+
+    // The timeline shows this title as it is.
+    assert.equal(firstAttempt.title, "Provider error");
+    assert.equal(
+      makeProviderFailureTurnItem({
+        ...base,
+        providerTurnId: firstTurnId,
+        failure: { ...base.failure, code: BACKGROUND_WORK_BLOCKS_CHANGE_FAILURE_CODE },
+      }).title,
+      "Background work is still running",
+    );
   }).pipe(Effect.provide(IdAllocator.layer)),
 );
 

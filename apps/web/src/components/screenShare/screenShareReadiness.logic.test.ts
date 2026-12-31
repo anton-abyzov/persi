@@ -43,6 +43,23 @@ describe("machineReadinessModel (1519)", () => {
     expect(model.askable).toBe(false);
   });
 
+  it("names the control list in that Mac's words, with every step on that machine", () => {
+    const model = machineReadinessModel(attached({}, { control: "accessibility" }), MACHINE);
+    expect(fill(model.summary)).toBe(
+      "Viewing ready · control needs Device Control and Data Access on Mac Studio",
+    );
+    const steps = model.steps.map(fill);
+    expect(steps).toHaveLength(2);
+    expect(steps.every((step) => step.startsWith("On Mac Studio: "))).toBe(true);
+    expect(steps[0]).toContain("Privacy & Security > Device Control and Data Access.");
+    expect(model.askable).toBe(true);
+    const older = machineReadinessModel(
+      attached({}, { control: "accessibility", controlList: "accessibility" }),
+      MACHINE,
+    );
+    expect(fill(older.steps[0]!)).toContain("Privacy & Security > Accessibility.");
+  });
+
   it("lists every missing step in the order they are done, toggle first for a stale switch", () => {
     const model = machineReadinessModel(
       attached(

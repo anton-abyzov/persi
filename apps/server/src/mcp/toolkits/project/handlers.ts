@@ -27,9 +27,11 @@ import {
   PERSONAL_ASSISTANT_PRIVATE_MESSAGE,
 } from "@specweave-studio/shared/personalAssistant";
 import {
+  isLongRunningEffortSelection,
   modelSelectionEffortValue,
   resolveEffort,
   withEffortSelection,
+  withoutLongRunningEffort,
 } from "@specweave-studio/shared/effortLevel";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -1153,16 +1155,21 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 review: input.taskClass === "review",
               })
             : null;
-        const workerSelection =
+        const pickedWorkerSelection =
           workerLaunch === null
             ? (preferredWorker ?? (tracks ? undefined : project?.defaultModelSelection))
             : workerLaunch.selection;
+        const workerSelection =
+          pickedWorkerSelection == null
+            ? pickedWorkerSelection
+            : withoutLongRunningEffort(pickedWorkerSelection);
+        // A long-running effort stays with the thread that chose it; input.effort can name it.
+        const inheritedSelection =
+          caller?.modelSelection ?? (tracks ? undefined : project?.defaultModelSelection);
+        const inheritedLaunchSelection =
+          inheritedSelection == null ? undefined : withoutLongRunningEffort(inheritedSelection);
         const modelSelection =
-          namedSelection ??
-          (appPicks
-            ? workerSelection
-            : (caller?.modelSelection ?? (tracks ? undefined : project?.defaultModelSelection))) ??
-          undefined;
+          namedSelection ?? (appPicks ? workerSelection : inheritedLaunchSelection) ?? undefined;
         // The model the thread stands in for: the worker model the room check
         // moved it off, else, on the caller's own model, what the caller stands in for.
         const standsInFor =
@@ -1564,6 +1571,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           });
         if (work !== undefined && input.defaultModelSelection != null)
           yield* assertAccountInGrant(work, input.defaultModelSelection.instanceId);
+        if ((input.defaultModelSelection?.options ?? []).some(isLongRunningEffortSelection))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "Persistent stays with the thread that chose it and cannot be saved as a default. Name another effort, or leave it out.",
+          });
         // A project with no folder: only a record, nothing on disk (1646).
         if (noFolder === true) {
           if (

@@ -28,6 +28,7 @@ const REASON_TONES: Readonly<Record<ScreenShareEndReason, ScreenViewerTone>> = {
   grant_removed: "caution",
   host_refused: "caution",
   host_replaced: "caution",
+  refusals_lost: "caution",
   viewer_silent: "error",
   handshake_failed: "error",
   protocol_error: "error",

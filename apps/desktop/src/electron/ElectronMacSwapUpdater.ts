@@ -40,6 +40,7 @@ import {
 import { resolveSwapTarget } from "../updates/macBundleName.ts";
 import { isProductReleaseRepository } from "../updates/releaseRepository.ts";
 import { retainedRunAppVersion } from "../updates/runFollowUp.ts";
+import { noteDownloadStarted } from "../updates/updateTimingRecord.ts";
 import { updateTokenResolver } from "../updates/updateToken.ts";
 import {
   ElectronUpdater,
@@ -356,6 +357,7 @@ export function makeMacSwapUpdater(
     // The staged folder is about to be replaced, so an earlier download no
     // longer exists to install, even if this one fails.
     pending = null;
+    noteDownloadStarted();
     const feed = await feedFor(target.feedBase);
     const dir = workDir();
     await FS.promises.mkdir(dir, { recursive: true, mode: 0o700 });

@@ -171,6 +171,16 @@ describe("incoming worker setup", () => {
       });
     }
   });
+  it("does not replace a key or retry after a refusal that kept the old grant", async () => {
+    const ops = operations();
+    ops.read.mockResolvedValue([{ ...added, pairingConfigured: true }]);
+    const refused = { ...allowed, workers: { ...allowed.workers, problem: "pairing_unavailable" } };
+    ops.allow.mockResolvedValue(refused);
+    const result = await setUpIncomingWorkers(input, ops);
+    expect(result.workers.problem).toBe("pairing_unavailable");
+    expect(ops.add).not.toHaveBeenCalled();
+    expect(ops.allow).toHaveBeenCalledOnce();
+  });
   it("replaces a stale management key once when reusing a listed line hits pairing_unavailable", async () => {
     const staleCoordinator = EnvironmentId.make("m7");
     const ops = operations();
@@ -309,6 +319,36 @@ describe("incoming worker setup view", () => {
       renewable: true,
     });
     await act(async () => renderer!.unmount());
+  });
+  it("does not resubmit over the account when a server reply is lost", async () => {
+    vi.mocked(useEnvironmentScope).mockImplementation(connectSignInThere as never);
+    vi.mocked(requestConfirmDialog).mockResolvedValue(true);
+    vi.mocked(allowIncomingStudioFleetWorkers)
+      .mockReset()
+      .mockRejectedValue(new Error("Connection timed out"));
+    vi.mocked(joinAccountMachineForWorkers).mockReset();
+    const onGranted = vi.fn();
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(
+        <IncomingWorkerAction
+          here={here}
+          coordinator={coordinator}
+          hereLabel="m4"
+          coordinatorLabel="m1"
+          connected
+          coordinatorFleetId="m1"
+          accountJoin
+          onGranted={onGranted}
+        />,
+      );
+    });
+    await act(async () => renderer.root.findByType("button").props.onClick());
+    expect(allowIncomingStudioFleetWorkers).toHaveBeenCalledOnce();
+    expect(joinAccountMachineForWorkers).not.toHaveBeenCalled();
+    expect(onGranted).not.toHaveBeenCalled();
+    expect(JSON.stringify(renderer.toJSON())).toContain("Connection timed out");
+    await act(async () => renderer.unmount());
   });
   it("hands the line over through Connect when m1 refuses the key this machine saved for it (HTTP 401)", async () => {
     vi.mocked(useEnvironmentScope).mockImplementation(connectSignInThere as never);
@@ -578,24 +618,27 @@ describe("incoming worker setup view", () => {
   it("shows the saved access, its expiry and the sending side as done", () => {
     const html = renderToStaticMarkup(
       <IncomingWorkerSaved
+        hereLabel="m4"
         coordinatorLabel="m1"
         access="full-access"
         expiresAt="2027-11-06T12:00:00.000Z"
+        renewable={false}
       />,
     );
-    expect(html).toContain("m1 can run work here · Full access · until November 6, 2027");
-    expect(html).toContain("On m1: done");
+    expect(html).toContain("m1 can now start work on m4 · Full access · until November 6, 2027");
+    expect(html).toContain("Work access from m4 to m1 stays the same.");
   });
   it("says a grant that machine renews itself has no end date", () => {
     const html = renderToStaticMarkup(
       <IncomingWorkerSaved
+        hereLabel="m4"
         coordinatorLabel="m1"
         access="full-access"
         expiresAt="2027-11-06T12:00:00.000Z"
         renewable
       />,
     );
-    expect(html).toContain("m1 can run work here · Full access · renews by itself");
+    expect(html).toContain("m1 can now start work on m4 · Full access · renews by itself");
     expect(html).not.toContain("until");
   });
 });

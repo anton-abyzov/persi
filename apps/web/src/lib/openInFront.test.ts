@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+const confirmDiscard = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
+vi.mock("../confirmDialog", () => ({ requestConfirmDialog: confirmDiscard }));
 const panel = vi.hoisted(() => ({ openFile: vi.fn(), openPullRequest: vi.fn() }));
 vi.mock("../rightPanelStore", () => ({
   useRightPanelStore: { getState: () => panel },
@@ -107,6 +109,24 @@ describe("openPullRequestInFront", () => {
       pullRequest,
     });
     expect(panel.openPullRequest).not.toHaveBeenCalled();
+  });
+
+  it("leaves the panel untouched when cancelling a move from a video session", async () => {
+    openOverlay();
+    const draft = {};
+    const slot = {
+      querySelector: () => draft,
+      contains: (item: unknown) => item === draft,
+    } as unknown as HTMLElement;
+    useViewerOverlayStore.getState().setSlot(slot);
+    try {
+      confirmDiscard.mockResolvedValueOnce(false);
+      await openPullRequestInPanel(pullRequest.panel);
+      expect(panel.openPullRequest).not.toHaveBeenCalled();
+      expect(useViewerOverlayStore.getState().active).not.toBeNull();
+    } finally {
+      useViewerOverlayStore.getState().setSlot(null);
+    }
   });
 
   it("moves it to the panel by closing the overlay first, so the panel is in front", () => {

@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- independent 128-bit grant identifiers.
 import * as NodeCrypto from "node:crypto";
 import {
+  SHARE_ACTIVE_LINK_MESSAGE,
   ShareBundleError,
   type ShareBundleId,
   type ShareGrant,
@@ -32,6 +33,7 @@ const isBundleError = Schema.is(ShareBundleError);
 const encodeRowIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.Number)));
 const failure = (cause: unknown) =>
   isBundleError(cause) ? cause : refuse("Persi could not update sharing history.", "failed");
+const isLink = (channel: ShareChannel) => channel === "public-link" || channel === "private-link";
 type Target = Pick<ShareGrantInput, "bundleId" | "rootHash" | "confirmedTitle">;
 
 export function makeGrants(
@@ -116,7 +118,7 @@ export function makeGrants(
       if (deleting.has(input.bundleId))
         return yield* refuse("That bundle is being deleted.", "not_found");
       if (!allowed(channel)) return yield* refuse("Sharing is unavailable.", "not-available");
-      const link = channel === "public-link" || channel === "private-link";
+      const link = isLink(channel);
       const origin = link ? yield* links.origin : null;
       if (link && !origin)
         return yield* refuse(
@@ -132,6 +134,13 @@ export function makeGrants(
         return yield* refuse("Type the exact bundle title to confirm a public link.");
       return { manifest, origin };
     });
+  // At most one active link per bundle (1747 AC-04), so revoking the link a person
+  // sees ends access. The condition sits inside the write itself. A unique index
+  // would fail on bundles that already have several links from before this rule:
+  // those keep working until each one is revoked or expires.
+  const noActiveLink = (bundleId: ShareBundleId) => sql`NOT EXISTS (SELECT 1 FROM share_grants
+ WHERE bundle_id=${bundleId} AND channel IN ('private-link','public-link')
+ AND revoked_at IS NULL AND expired_at IS NULL)`;
   const create = (input: ShareGrantInput, principal: string | null) =>
     exclusive(
       Effect.gen(function* () {
@@ -147,11 +156,17 @@ export function makeGrants(
           input.channel === "private-link"
             ? yield* Effect.tryPromise({ try: generatePasscode, catch: failure })
             : undefined;
+        // Record expiry now rather than at the hourly sweep. An expired link then
+        // leaves room for a new one and cannot come back if the clock is set back.
+        if (isLink(input.channel)) yield* finish();
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;
-            yield* sql`INSERT INTO share_grants(grant_id,bundle_id,root_hash,channel,permission,principal_ref,created_at,expires_at,passcode_hash)
- VALUES(${grantId},${input.bundleId},${input.rootHash},${input.channel},${input.permission},${principal},${now},${now + seconds * 1000},${verifier?.hash ?? null})`;
+            const added =
+              yield* sql`INSERT INTO share_grants(grant_id,bundle_id,root_hash,channel,permission,principal_ref,created_at,expires_at,passcode_hash)
+ SELECT ${grantId},${input.bundleId},${input.rootHash},${input.channel},${input.permission},${principal},${now},${now + seconds * 1000},${verifier?.hash ?? null}
+ WHERE ${isLink(input.channel) ? noActiveLink(input.bundleId) : sql`1`} RETURNING grant_id`;
+            if (!added.length) return yield* refuse(SHARE_ACTIVE_LINK_MESSAGE);
             yield* events.insertInTransaction(
               { kind: "granted", grantId, bundleId: input.bundleId },
               now,
@@ -185,14 +200,24 @@ export function makeGrants(
         const { manifest } = yield* validate(input, old.channel);
         if (manifest.replaces !== old.bundleId)
           return yield* refuse("Choose a replacement for the shared bundle.");
+        if (isLink(old.channel) && old.expiresAt > (yield* Clock.currentTimeMillis))
+          yield* finish();
         return yield* sql
           .withTransaction(
             Effect.gen(function* () {
               const now = yield* Clock.currentTimeMillis;
               const changed =
                 yield* sql`UPDATE share_grants SET bundle_id=${input.bundleId},root_hash=${input.rootHash}
- WHERE grant_id=${input.grantId} AND bundle_id=${old.bundleId} AND revoked_at IS NULL AND expired_at IS NULL AND expires_at>${now} RETURNING grant_id`;
-              if (!changed.length) return yield* refuse("This grant is no longer active.");
+ WHERE grant_id=${input.grantId} AND bundle_id=${old.bundleId} AND revoked_at IS NULL AND expired_at IS NULL AND expires_at>${now}
+ AND ${isLink(old.channel) ? noActiveLink(input.bundleId) : sql`1`} RETURNING grant_id`;
+              if (!changed.length) {
+                const { revokedAt, expiredAt, expiresAt } = yield* get(input.grantId);
+                return yield* refuse(
+                  revokedAt === null && expiredAt === null && expiresAt > now
+                    ? SHARE_ACTIVE_LINK_MESSAGE
+                    : "This grant is no longer active.",
+                );
+              }
               yield* events.insertInTransaction(
                 {
                   kind: "grant_moved",

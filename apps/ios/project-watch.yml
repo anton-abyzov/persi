@@ -19,7 +19,6 @@ targets:
     sources:
       - path: Watch
       - path: App/AppIcon.icon
-      - path: App/PrivacyInfo.xcprivacy
     dependencies:
       - package: SWCKit
         product: SWCWatchCore
@@ -46,7 +45,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Persi
         INFOPLIST_KEY_WKApplication: YES
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: Dictate messages through your iPhone or talk live with Persi using OpenAI through your computer. Send a memo to your iPhone for optional analysis by OpenAI through your Mac.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Dictate messages, talk live with Persi and record memos. Dictation is recognized on your iPhone, or by Apple's dictation on the watch. Live talk goes through your iPhone and computer to OpenAI. Memos go to your iPhone, then through your computer to OpenAI only if you allow it there.
         INFOPLIST_KEY_WKCompanionAppBundleIdentifier: com.specwithcode.ios
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         CODE_SIGN_ENTITLEMENTS: ""

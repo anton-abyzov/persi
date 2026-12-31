@@ -114,6 +114,7 @@ import {
   useCopyActivities,
   waitingCopies,
 } from "../../studio/folderCopyActivity";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 type DraftRequest = {
   readonly environmentId?: string;
@@ -1089,6 +1090,7 @@ export function StudioOverview() {
                           }}
                         />
                         <FinderDictationButton dictation={chatDictation} label="chats" />
+                        <SearchClearButton value={chatQuery} onClear={chatDictation.cancel} />
                       </label>
                       <FinderDictationStatus dictation={chatDictation} />
                     </>

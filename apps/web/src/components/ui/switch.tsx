@@ -31,11 +31,16 @@ function Switch({
   if (!mixed) return <SwitchControl {...props} mixed={false} />;
   const label = mixedWords ? tx(mixedWords.label, mixedWords.labelValues) : tx(MIXED_SWITCH_LABEL);
   const hint = mixedWords ? tx(mixedWords.hint, mixedWords.hintValues) : tx(MIXED_SWITCH_HINT);
+  const about = props["aria-description"];
   return (
     <span className="inline-flex items-center gap-2" data-slot="switch-mixed">
       <span className="text-xs text-muted-foreground">{label}</span>
       <Tooltip>
-        <TooltipTrigger render={<SwitchControl {...props} mixed aria-description={hint} />} />
+        <TooltipTrigger
+          render={
+            <SwitchControl {...props} mixed aria-description={about ? `${hint} ${about}` : hint} />
+          }
+        />
         <TooltipPopup side="top">{hint}</TooltipPopup>
       </Tooltip>
     </span>

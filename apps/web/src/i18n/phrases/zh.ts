@@ -1,3 +1,4 @@
+import { jarvisSettingsZh } from "./jarvisSettings/zh";
 import { shareBundlesZh } from "./shareBundles/zh";
 import type { PhraseCatalog } from "../phrases";
 import { sharedModelSetupZh } from "./sharedModelSetup/zh";
@@ -28,6 +29,7 @@ import { guidedAddZh } from "./guidedAdd/zh";
 import { newYearZh } from "./newYear/zh";
 import { starNoticeZh } from "./starNotice/zh";
 import { allowedDevicesZh } from "./allowedDevices/zh";
+import { screenAccessZh } from "./screenAccess/zh";
 import { phoneInstallsZh } from "./phoneInstalls/zh";
 import { featureLoadZh } from "./featureLoad/zh";
 import { connectAdminFiltersZh } from "./connectAdminFilters/zh";
@@ -40,6 +42,7 @@ import { usageAccountsZh } from "./usageAccounts/zh";
 
 /** Simplified Chinese Settings titles and labels. "会话" for thread, as in the message catalog. */
 export const zh: PhraseCatalog = {
+  ...jarvisSettingsZh,
   ...shareBundlesZh,
   ...sharedModelSetupZh,
   ...projectModelsZh,
@@ -56,6 +59,7 @@ export const zh: PhraseCatalog = {
   ...newYearZh,
   ...starNoticeZh,
   ...allowedDevicesZh,
+  ...screenAccessZh,
   ...phoneInstallsZh,
   ...featureLoadZh,
   ...connectAdminFiltersZh,
@@ -415,6 +419,7 @@ export const zh: PhraseCatalog = {
   Worktrees: "工作树",
   "Your data": "你的数据",
   "specweave-studio.json is invalid": "specweave-studio.json 无效",
+  "Clear search": "清除搜索",
   "Clear settings search": "清除设置搜索",
   "No settings found": "未找到设置",
   "Settings search results": "设置搜索结果",
@@ -478,8 +483,8 @@ export const zh: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "从 origin 上最新的匹配分支创建此项目的工作树，而不是从本地分支创建。",
   "Current version of the application.": "应用的当前版本。",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Deleted folders are not copied anywhere.":
-    "删除临时文件夹中这么多天未变动的文件夹，默认 14 天。会话、项目、智能体会话、终端或运行中的进程正在使用的文件夹始终保留。包含媒体、大文件或未保存 Git 工作的文件夹永远不会被自动删除，而是列在“释放空间”下由你决定。删除的文件夹不会被复制到任何地方。",
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Only a folder that holds nothing but dependency installs, or a clean, pushed Git clone with its installs and build output, is deleted. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder with files of its own, such as scripts, notes, media or unsaved Git work, is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    "删除临时文件夹中这么多天未变动的文件夹，默认 14 天。只有仅包含已安装依赖的文件夹，或带有其安装内容和构建输出、干净且已推送的 Git 克隆，才会被删除。会话、项目、智能体会话、终端或运行中的进程正在使用的文件夹始终保留。包含自有文件（如脚本、笔记、媒体或未保存 Git 工作）的文件夹永远不会被自动删除，而是列在“释放空间”下由你决定。机器自己的临时文件夹中的旧文件夹同样永远不会被自动删除，也会列在那里。删除的文件夹不会被复制到任何地方。",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "这么多天后删除不活跃的轮转日志文件。当前日志会保留。",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":
@@ -1613,8 +1618,6 @@ export const zh: PhraseCatalog = {
     "邀请码包含这台电脑的 Persi 地址，因此你的主电脑可以从任何地方访问它。在这里关联 Connect 后会自动更新。你的主电脑无需登录。",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "Persi 已在这台电脑上关联，现在就可以生成邀请码。无需在此窗口中登录。",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "之后你的主电脑就可以在这里开始工作。邀请码包含这台电脑的 Persi 地址、Tailscale 地址，或两者都有，所以请先在这里开启 Persi 远程访问或 Tailscale。之后，主电脑自己的密钥即可访问这台电脑；无需任何人保持登录。",
   "Search fonts…": "搜索字体…",
   "No fonts found.": "未找到字体。",
   "Hidden account": "隐藏的账户",
@@ -1757,11 +1760,6 @@ export const zh: PhraseCatalog = {
   "Not allowed": "未允许",
   Revoked: "已撤销",
   Expired: "已过期",
-  "On {coordinatorLabel}: done": "{coordinatorLabel} 上：已完成",
-  "{coordinatorLabel} can run work here · {access} · until {date}":
-    "{coordinatorLabel} 可以在这里运行工作 · {access} · 有效期至 {date}",
-  "{coordinatorLabel} can run work here · {access}":
-    "{coordinatorLabel} 可以在这里运行工作 · {access}",
   "Open the installed desktop app to set this up.": "请打开已安装的桌面应用来设置。",
   "Connect to {coordinatorLabel} first.": "请先连接到 {coordinatorLabel}。",
   "Manage access is needed on {hereLabel}.": "{hereLabel} 上需要管理访问权限。",
@@ -2733,7 +2731,6 @@ export const zh: PhraseCatalog = {
   "Private machines could not be checked. Refresh to retry.": "无法检查私有电脑。刷新以重试。",
   "Saved for the machine picker": "已保存到电脑选择器",
   "Approve again": "再次批准",
-  "Connect machine": "连接电脑",
   "Stop workers": "停止 worker",
   "Coordinators on this machine can no longer start threads on {label}. Workers already running there keep running.":
     "此电脑上的协调者不能再在 {label} 上启动会话。已在那里运行的 worker 会继续运行。",
@@ -2743,8 +2740,6 @@ export const zh: PhraseCatalog = {
   "No other machines yet. Add another computer or a server you rent below.":
     "还没有其他电脑。在下方添加另一台电脑或租用的服务器。",
   "Connect automatically": "自动连接",
-  "Let agents on this machine start work on another computer.":
-    "允许此电脑上的智能体在另一台电脑上开始工作。",
   "Connect command": "连接命令",
   "this machine's ID": "此电脑的 ID",
   "Without its window, run this command on that machine instead:":
@@ -3389,6 +3384,8 @@ export const zh: PhraseCatalog = {
   "Open in panel": "在面板中打开",
   "Open in browser": "在浏览器中打开",
   "{name} could not be loaded from the host.": "无法从主机加载 {name}。",
+  "{name} could not be loaded yet. The machine is busy checking files.":
+    "暂时无法加载 {name}。这台机器正忙于检查文件。",
   Attachments: "附件",
   "Artifacts in this thread": "此会话中的产物",
   "Artifacts {span}": "产物 {span}",
@@ -4035,10 +4032,6 @@ export const zh: PhraseCatalog = {
   "Each new thread gets its own branch and worktree, so parallel threads never share a checkout. Off: threads work in the project folder.":
     "每个新线程都有自己的分支和 worktree，并行线程不会共用同一个检出。关闭：线程在项目文件夹中工作。",
   "Adding a machine to this one?": "要把电脑添加到这台电脑吗？",
-  "Agents on {here} already start work on {machines}. A line made here lets the machine you pick start work on {here}. To add a new machine to {here} instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "{here} 上的智能体已经可以在 {machines} 上开始工作。在这里生成的加入命令会让你选择的电脑在 {here} 上开始工作。如果是要把新电脑添加到 {here}，请在新电脑上打开 Persi，在那里选择“加入你的一台电脑”，然后把它的加入命令粘贴到这里的“添加电脑”中。",
-  "Agents here already start work on {machines}. A line made here lets the machine you pick start work on this one. To add a new machine to this one instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "这台电脑上的智能体已经可以在 {machines} 上开始工作。在这里生成的加入命令会让你选择的电脑在这台电脑上开始工作。如果是要把新电脑添加到这台电脑，请在新电脑上打开 Persi，在那里选择“加入你的一台电脑”，然后把它的加入命令粘贴到这里的“添加电脑”中。",
   "{count} more": "另外 {count} 台",
   "The app updates when idle if enabled below, or the next time you quit it. The service updates once no session is working. With “Pause running work for updates” on, running work pauses for it after the wait below and continues after the update. Off means you install from here.":
     "如果下方已启用，应用会在空闲时更新，否则在下次退出时更新。服务在没有会话运行时更新。开启“为更新暂停运行中的工作”后，运行中的工作会在下方的等待时间后为其暂停，并在更新后继续。“关闭”表示你从这里安装。",
@@ -4091,8 +4084,6 @@ export const zh: PhraseCatalog = {
   "{label} can start work on this {machine}": "{label} 可以在这台{machine}上启动工作",
   "{count} of your machines can start work on this {machine}":
     "你有 {count} 台电脑可以在这台{machine}上启动工作",
-  "Pick it below and press Allow. Nothing to copy or paste.":
-    "在下方选择它并按“允许”。无需复制或粘贴。",
   "If this is your first machine, there is nothing to choose: continue.":
     "如果这是你的第一台电脑，就没有可选的：请继续。",
   "Your phone: get Persi from the App Store or Google Play and sign in as {account}. This {machine} shows up there by itself, with every other computer on this account.":
@@ -4398,8 +4389,8 @@ export const zh: PhraseCatalog = {
   "Used the folder that holds the dropped file.": "已使用拖入文件所在的文件夹。",
   "This machine keeps its folders inside WSL. Type or paste the path instead.":
     "这台电脑的文件夹位于 WSL 中。请输入或粘贴路径。",
-  "Shown on the device you are using. Your other computers show a badge.":
-    "显示在你正在使用的设备上。你的其他电脑会显示角标。",
+  "Shown on the computer the thread belongs to while you are using it, otherwise on the device you used last. Your other computers show a badge.":
+    "你正在使用会话所属的电脑时显示在那台电脑上，否则显示在你最近使用的设备上。你的其他电脑会显示角标。",
   "{count} more on {machine}, in use there": "{machine} 上还有 {count} 项，正在那里使用",
   "Agents found on {machine}": "在 {machine} 上找到的智能体",
   "Looking for {agents}…": "正在查找 {agents}…",
@@ -4564,8 +4555,6 @@ export const zh: PhraseCatalog = {
   "1 running thread stops at {time}": "1 个运行中的会话将于 {time} 停止",
   "Active until {time}": "有效至 {time}",
   "Add {machineLabel}": "添加 {machineLabel}",
-  "Added {machineLabel}. Choose Allow on this line after Refresh.":
-    "已添加 {machineLabel}。刷新后，请在这一行选择“允许”。",
   "After each turn, copies this machine's threads, existing ones too, to your other machines with the same project, so any of them can pick up. Uses a few more tokens.":
     "每轮结束后，将这台电脑的会话（包括已有会话）复制到有同一项目的其他电脑，任何一台都可以接着做。会多用一些 token。",
   "After you left with Away. Ask shows one button to bring it back.":
@@ -4574,8 +4563,6 @@ export const zh: PhraseCatalog = {
     "这台电脑尚未确认合上盖子不会转移任何内容。这台电脑无响应时，另一台电脑仍可能继续某个会话。可能发生这种情况时，这份副本会暂停。",
   "{machine} may still run an older version that continues a thread when this machine goes quiet. Until it confirms, such a thread pauses here. Update {machine} to end this.":
     "{machine} 可能仍在运行旧版本，会在这台电脑无响应时继续会话。在 {machine} 确认之前，这类会话会在这里暂停。更新 {machine} 即可解除。",
-  "Agents on {hereLabel} can start work on {thereLabel}":
-    "{hereLabel} 上的智能体可以在 {thereLabel} 上开始工作",
   "All sign-ins": "所有登录",
   "All sign-ins on this machine": "这台电脑上的所有登录",
   Allow: "允许",
@@ -4601,8 +4588,6 @@ export const zh: PhraseCatalog = {
     "无法读取这台电脑的项目。授权会保留其已有的选择。",
   "Every other machine this app knows is already listed under Who can run work here in Settings > Machines. Change, revoke or restore it there.":
     "此应用知道的其他所有电脑都已列在 设置 > 机器 的“谁可以在这里运行工作”下。请在那里更改、撤销或恢复。",
-  "Expired: that machine must allow workers here again":
-    "已过期：那台电脑需要再次允许这里的工作节点",
   Filter: "筛选",
   "Filter: {label}": "筛选：{label}",
   "Its work may use any sign-in on this machine.": "它的工作可以使用这台电脑上的任何登录。",
@@ -5008,13 +4993,11 @@ export const zh: PhraseCatalog = {
   "Stopped {date}.": "已于 {date} 停止。",
   "Stopped.": "已停止。",
   "{there} stopped it.": "{there} 已停止它。",
-  "{there} has not allowed it yet.": "{there} 尚未允许。",
   "Allow…": "允许…",
   "Set up…": "设置…",
   "Change…": "更改…",
   "Allow {there} to start work here for": "允许 {there} 在这里开始工作的时长",
   "More for {machine}": "{machine} 的更多选项",
-  "Let {thereLabel} start work here": "让 {thereLabel} 在这里开始工作",
   "Allow {there} to start work here": "允许 {there} 在此开始工作",
   "Stop {there} starting work here": "停止 {there} 在此开始工作",
   "Allow {there} again to start work here": "再次允许 {there} 在此开始工作",
@@ -5168,7 +5151,6 @@ export const zh: PhraseCatalog = {
   "Each one shows its own code. Type the code from the device you want to allow.":
     "每台设备显示各自的代码。请输入你要允许的那台设备上的代码。",
   "Type the code shown on the device you want to allow": "输入你要允许的设备上显示的代码",
-  "Allowed {device}. It can now use {machine}.": "已允许 {device}。它现在可以使用 {machine}。",
   "ID {id}": "ID {id}",
   "Deny {device}": "拒绝 {device}",
   "Signed in to Persi as {account}": "已以 {account} 登录 Persi",
@@ -5180,8 +5162,6 @@ export const zh: PhraseCatalog = {
     "此设备的 ID 是 {id}。电脑会在它旁边显示相同的 ID。",
   "Open Persi on each machine below and type its code:":
     "在下面的每台电脑上打开 Persi，然后输入对应的代码：",
-  "This device connects on its own once a machine allows it.":
-    "任意一台电脑允许后，此设备会自动连接。",
   "A phone": "一部手机",
   "A tablet": "一台平板",
   "Allow {coordinatorLabel} to run work on {hereLabel}?":
@@ -5215,8 +5195,6 @@ export const zh: PhraseCatalog = {
     "没有设备在用这个代码等待。请核对申请使用 {machine} 的设备上显示的代码。",
   "No other devices yet. A phone or computer signed in to Persi asks here first, with a code.":
     "还没有其他设备。登录 Persi 的手机或电脑会先在这里用代码申请。",
-  "Not sent on their own. Each secret transfer asks first, and that card appears on the machine that asks, not on this one.":
-    "不会自动发送。每次传输机密都会先询问，该卡片显示在发起请求的电脑上，而不是这台电脑上。",
   "Open Persi on {machine} and type this code:": "在 {machine} 上打开 Persi，然后输入此代码：",
   "Remove {device}?": "移除 {device}？",
   "Sign in to Persi again on this device to ask {machine} for approval.":
@@ -5228,8 +5206,6 @@ export const zh: PhraseCatalog = {
   "The list is right": "列表没问题",
   "These devices were in use when {machine} updated, so they were kept. Remove any you do not know.":
     "{machine} 更新时这些设备正在使用，因此被保留。请移除你不认识的设备。",
-  "This device connects on its own once {machine} allows it.":
-    "{machine} 允许后，此设备会自动连接。",
   "This machine cannot check new devices yet. Open Persi on it and update.":
     "这台电脑还不能检查新设备。请在这台电脑上打开 Persi 并更新。",
   "This machine does not ask before new devices connect yet. Update it to choose which devices can use it.":
@@ -5806,10 +5782,6 @@ export const zh: PhraseCatalog = {
   "Only on {machine}": "仅在 {machine} 上",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
     "{there} 可以在 {here} 上开始工作：{there} 上的智能体可以在 {here} 的项目中开始线程。停止会立即拒绝新工作；已在运行的线程会在 2 分钟后停止。{here} 可以在 {there} 上开始工作：{here} 上的智能体可以在那里开始线程，权限以该行所选的为上限。你可以在任意一台电脑上选择。",
-  "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
-    "只有 {machineLabel} 能允许此操作。在 {machineLabel} 上打开 设置 > 机器，找到 {hereLabel} 的卡片：如果它显示“连接”，先连接，再选择“允许…”。",
-  "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
-    "尚未设置。第 1 步：添加 {machineLabel}，让 {hereLabel} 的服务器能连到它。第 2 步：允许。",
   "Its app": "它的应用",
   "When that machine's app opens this one, it asks once for a code: the code shows there, and you type it here.":
     "当那台电脑的应用打开这台电脑时，会请求一次代码：代码显示在那边，你在这里输入。",
@@ -6090,8 +6062,6 @@ export const zh: PhraseCatalog = {
   "Stop {here}'s workers on {there}": "停止 {here} 在 {there} 上的 worker",
   "Address needs attention": "地址需要处理",
   "Let its app open this machine": "让对方的应用打开这台电脑",
-  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "要从 {machineLabel} 打开这台电脑的项目，请在这里生成一次性链接，然后在那里打开。",
   "Could not change access on {machine}.": "无法更改 {machine} 上的权限。",
   "{machine} did not allow workers from this machine.": "{machine} 未允许来自此机器的工作节点。",
   "Lets the Persi app on that machine open this machine's projects. It is about you, the person, not agents, so it does not change who may start work where.":
@@ -6113,4 +6083,22 @@ export const zh: PhraseCatalog = {
   "That machine could not be reached.": "无法连接到那台机器。",
   "A different Persi answers at that machine's address.":
     "在那台机器的地址上响应的是另一个 Persi。",
+  "Remove dependencies and build output of idle worktrees": "删除闲置 worktree 的依赖和构建输出",
+  "After 3 days without use, removes build output from chat worktrees; dependencies and build output from worktrees no chat records and from worktrees in scratch folders; and dependencies from old chat folders without a worktree and, with Delete merged scratch clones on, from clones in each machine's scratch folder. An install or a build brings them back. Changed, new and tracked files are never touched. Turned off, the worktree rules still remove dependencies from chat worktrees after 3 days, and from finished worktrees no chat records.":
+    "闲置 3 天后，删除聊天 worktree 中的构建输出；没有聊天记录的 worktree 和临时文件夹中 worktree 的依赖和构建输出；以及没有 worktree 的旧聊天文件夹中的依赖，并在开启“Delete merged scratch clones”时删除每台机器临时文件夹中克隆的依赖。安装或构建会让它们回来。已修改、新建和已跟踪的文件绝不会被触碰。关闭后，worktree 规则仍会在 3 天后删除聊天 worktree 中的依赖，以及没有聊天记录的已完成 worktree 中的依赖。",
+  "Remove idle checks copies and old downloads": "删除闲置的检查副本和旧下载",
+  "Checks copies after 14 idle days; old tool versions, update downloads and leftover review folders after 7 days.":
+    "检查副本闲置 14 天后删除；旧工具版本、更新下载和遗留的审查文件夹 7 天后删除。",
+  "Cleanup removed nothing in the last 30 days.": "过去 30 天内清理没有删除任何内容。",
+  "Cleanup removed 1 item in the last 30 days. Its size could not be measured.":
+    "过去 30 天内清理删除了 1 项。其大小无法测量。",
+  "Cleanup removed {count} items in the last 30 days. Their sizes could not be measured.":
+    "过去 30 天内清理删除了 {count} 项。其大小无法测量。",
+  "Cleanup removed at least {size} in the last 30 days, {count} items. Some sizes could not be measured.":
+    "过去 30 天内清理删除了至少 {size}，共 {count} 项。部分大小无法测量。",
+  "Cleanup removed {size} in the last 30 days, 1 item.": "过去 30 天内清理删除了 {size}，共 1 项。",
+  "Cleanup removed {size} in the last 30 days, {count} items.":
+    "过去 30 天内清理删除了 {size}，共 {count} 项。",
+  "This is the apparent size: copies that share disk space count in full, so the disk gained less.":
+    "这是表观大小：共享磁盘空间的副本按完整大小计算，因此磁盘实际腾出的空间更少。",
 };

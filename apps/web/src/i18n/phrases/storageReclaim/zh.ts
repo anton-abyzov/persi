@@ -5,6 +5,8 @@ export const storageReclaimZh: PhraseCatalog = {
   "Could not be checked": "无法检查",
   "Database copies made before updates": "更新前的数据库副本",
   "Dependency installs in idle worktrees": "闲置工作树中安装的依赖",
+  "Files of its own": "自有文件",
+  "In a machine's scratch folder": "位于某台机器的临时文件夹中",
   "Finished worktrees": "已完成的工作树",
   "Holds media": "包含媒体文件",
   "Holds {size}.": "占用 {size}。",
@@ -26,4 +28,10 @@ export const storageReclaimZh: PhraseCatalog = {
   "Unsaved Git work": "未保存的 Git 工作",
   "What each kind of data holds and what can go now. Each button removes only what is safe at the moment you press it.":
     "每类数据占用多少空间，以及现在可以删除多少。每个按钮只删除你按下时安全的内容。",
+  "Leftover worktree folders": "残留的工作树文件夹",
+  "Unreal Engine build caches": "Unreal Engine 构建缓存",
+  "A chat still records it": "仍有聊天记录着它",
+  "No Git worktree left": "已没有 Git 工作树",
+  "Unreal Engine rebuilds it; a rebuild can take hours": "Unreal Engine 会重新生成；可能需要数小时",
+  "Nothing to decide on right now.": "目前没有需要决定的内容。",
 };

@@ -27,6 +27,7 @@ import {
   ChromeUploadInput,
   OrchestratorMcpFailure,
   type OrchestratorMcpMachineRef,
+  EnvironmentId,
 } from "@specweave-studio/contracts";
 import { parseHeldCloudClick } from "@specweave-studio/shared/destructiveCloudAction";
 import { teamRulesToolRefusal } from "@specweave-studio/shared/teamRules";
@@ -43,6 +44,11 @@ import * as BrowserExtension from "../../../browserExtension/BrowserExtension.ts
 import { ChromeTools } from "../../../browserExtension/chromeTools.ts";
 import { BrowserRelayError, OTHER_BROWSERS_LAST } from "../../../browserExtension/relayHub.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import {
+  GUEST_SECRET_REFUSAL,
+  machineMayReceiveSecrets,
+  sessionMayReceiveSecrets,
+} from "../../../fleet/guestAccess.ts";
 import * as RemoteWorkers from "../../../fleet/RemoteWorkers.ts";
 import { workerClientName } from "../../../fleet/workerGrantMint.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -779,6 +785,21 @@ const requirePeer = (caller: ChromePeerInput["caller"]) =>
       client.label !== workerClientName(caller.environmentId)
     )
       return yield* notForAgents;
+    // The owner's signed-in pages never go to a machine marked as someone else's, also
+    // when it was allowed before it was marked (1296).
+    const grants = yield* WorkGrants.WorkGrants;
+    const named = {
+      kind: "coordinator" as const,
+      environmentId: EnvironmentId.make(caller.environmentId),
+    };
+    if (
+      !(yield* sessionMayReceiveSecrets(grants, client)) ||
+      !(yield* machineMayReceiveSecrets(grants, { principal: named }))
+    )
+      return yield* new BrowserExtensionToolError({
+        code: "invalid_request",
+        reason: GUEST_SECRET_REFUSAL,
+      });
     const extension = yield* BrowserExtension.BrowserExtension;
     const state = extension.peerAccess({
       id: client.sessionId,

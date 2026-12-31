@@ -9,6 +9,24 @@ struct SampleDataMode: Sendable {
   var isActive = false
   var enter: @MainActor @Sendable () -> Void = {}
   var exit: @MainActor @Sendable () -> Void = {}
+
+  /// Whether Settings leaves out the rows and lines that name a voice or
+  /// dictation service. Sample mode and the store screenshots do; real
+  /// machines (nil) and the sample data with real provider names never do.
+  static func hidesServices(in scenario: FixtureScenario?) -> Bool {
+    scenario.map { !$0.usesProviders } ?? false
+  }
+
+  /// The line under Dictation in Settings.
+  static func dictationFooter(noun: String, hidesServices: Bool) -> String {
+    let keyboard = hidesServices ? "Keyboard dictation works too." : "Keyboard dictation, Wispr Flow included, works too."
+    return "Tap the mic in any chat. Words appear in the message unsent. Recognition stays on this \(noun) when your language allows. \(keyboard)"
+  }
+}
+
+extension AppModel {
+  /// See `SampleDataMode.hidesServices(in:)`.
+  var hidesServices: Bool { SampleDataMode.hidesServices(in: (engine as? FixtureEngine)?.scenario) }
 }
 
 private nonisolated struct SampleDataModeKey: EnvironmentKey {

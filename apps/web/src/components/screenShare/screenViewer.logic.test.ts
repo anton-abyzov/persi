@@ -5,6 +5,7 @@ import {
   SCREEN_SHARE_NO_PICTURE_MS,
   SCREEN_SHARE_RECORD,
   SCREEN_SHARE_WINDOW_ACTION_NAMES,
+  ScreenShareEndReason,
   encodeScreenShareFrame,
   type ScreenShareSessionState,
 } from "@specweave-studio/contracts";
@@ -393,6 +394,22 @@ describe("ending", () => {
 });
 
 describe("words", () => {
+  it("has plain words for every reason the machine or the server can give", () => {
+    for (const reason of ScreenShareEndReason.literals) {
+      const { title, detail } = screenViewerEndWords({ kind: "reason", reason });
+      expect(title.length).toBeGreaterThan(5);
+      expect(detail.length).toBeGreaterThan(15);
+      // Words, never the identifier.
+      expect(`${title}${detail}`).not.toMatch(/[a-z]_[a-z]/);
+    }
+    expect(screenViewerEndWords({ kind: "reason", reason: "off" }).detail).toContain(
+      "only be turned on at that machine",
+    );
+    const notLetIn = screenViewerEndWords({ kind: "not_let_in" }).detail;
+    expect(notLetIn).toContain("signed in to Persi");
+    expect(notLetIn).toContain("that machine's list of devices");
+  });
+
   it("formats the code, the time left and the storage key", () => {
     expect(formatScreenShareCode("482913")).toBe("482 913");
     expect(screenShareCodeDigits(" 482-913 7")).toBe("482913");
@@ -403,6 +420,29 @@ describe("words", () => {
     expect(screenShareMachineKeyStorageKey("env-1")).toBe(
       "specwithcode:screen-share:machine-key:env-1",
     );
+  });
+});
+
+describe("when the view ends (2101)", () => {
+  const HOUR = 3_600_000;
+  /** The time left on a viewer whose own clock says `now`, some time after the state arrived. */
+  const timeLeft = (live: LiveState, now: number, later = 0) => {
+    const { phase } = run([handshake(true), state(live, now)], initialScreenViewer(now)).model;
+    if (phase.kind !== "live") throw new Error(`not live: ${phase.kind}`);
+    return screenViewerTimeLeft(phase.endsAt, now + later);
+  };
+
+  it("counts the time left on this device's own clock, however far off that is", () => {
+    const live: LiveState = { ...LIVE, endsAt: T0 + 2 * HOUR, endsInMs: 30 * 60_000 };
+    for (const clock of [T0, T0 + HOUR, T0 - HOUR]) {
+      expect(timeLeft(live, clock)).toBe("30 min");
+      expect(timeLeft(live, clock, 10 * 60_000)).toBe("20 min");
+    }
+  });
+
+  it("uses the end an older machine names, which does not say how long is left", () => {
+    expect(timeLeft(LIVE, T0)).toBe("2 h 0 min");
+    expect(timeLeft(LIVE, T0 + HOUR)).toBe("1 h 0 min");
   });
 });
 

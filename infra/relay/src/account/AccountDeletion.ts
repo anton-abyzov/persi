@@ -1,6 +1,6 @@
 import { createClerkClient } from "@clerk/backend";
 import { isClerkAPIResponseError } from "@clerk/backend/errors";
-import { and, eq, notExists, sql } from "drizzle-orm";
+import { and, eq, inArray, notExists, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/sqlite-core";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
@@ -19,6 +19,7 @@ import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import {
   relayAccountDeletions,
+  relayAgentActivityRows,
   relayConnectAccounts,
   relayDeliveryAttempts,
   relayEnvironmentLinks,
@@ -87,17 +88,19 @@ export class AccountRecords extends Context.Service<
       readonly userId: string;
     }) => Effect.Effect<ReadonlyArray<string>, AccountRecordsPersistenceError>;
     /**
-     * Records that the account's deletion has started. From then on no Connect
-     * account or managed allocation can be created for it, so a link racing
-     * the deletion cannot leave one behind. The marker is never removed.
+     * Records that the account's deletion has started. From then on no link,
+     * Connect account, managed allocation, phone, phone removal, client key,
+     * Live Activity or delivery record can be created for it, so a request or
+     * push job racing the deletion cannot leave one behind. The marker is never
+     * removed.
      */
     readonly markDeleting: (input: {
       readonly userId: string;
     }) => Effect.Effect<void, AccountRecordsPersistenceError>;
     /**
      * Hard-deletes devices, phone removals, client keys, Live Activities,
-     * delivery records, tunnel limits,
-     * the Connect account and links, only while the account holds no managed
+     * delivery records, tunnel limits, the thread activity of the account's
+     * machines, the Connect account and links, only while the account holds no managed
      * allocation; the check and the deletes are one batch. Returns false,
      * deleting nothing, when an allocation remains. A founder seat is never
      * returned.
@@ -153,9 +156,33 @@ export const layerAccountRecords = Layer.effect(
             .from(relayManagedEndpointAllocations)
             .where(eq(relayManagedEndpointAllocations.userId, userId)),
         );
+        // Thread activity carries project and thread titles but no user id, so
+        // it is found through the account's links, revoked ones included. A row
+        // another account can still read through its own active link stays.
+        const ownEnvironments = new QueryBuilder()
+          .select({ environmentId: relayEnvironmentLinks.environmentId })
+          .from(relayEnvironmentLinks)
+          .where(eq(relayEnvironmentLinks.userId, userId));
+        const readableByAnotherAccount = sql`exists (
+          select 1 from ${relayEnvironmentLinks} as other_link
+          where other_link.user_id <> ${userId}
+            and other_link.revoked_at is null
+            and other_link.environment_id = ${relayAgentActivityRows.environmentId}
+            and other_link.environment_public_key = ${relayAgentActivityRows.environmentPublicKey}
+        )`;
         // One D1 batch checks for allocations and runs the deletes atomically,
         // so an allocation created after the caller's check keeps every row.
         const results = yield* RelayDb.batch(db, [
+          // Before the links go: this delete finds its rows through them.
+          db
+            .delete(relayAgentActivityRows)
+            .where(
+              and(
+                inArray(relayAgentActivityRows.environmentId, ownEnvironments),
+                sql`not ${readableByAnotherAccount}`,
+                noAllocation,
+              ),
+            ),
           db
             .delete(relayLiveActivities)
             .where(and(eq(relayLiveActivities.userId, userId), noAllocation)),
@@ -264,8 +291,8 @@ export const deleteAccountRecords = Effect.fn("relay.account.deleteAccountRecord
     const records = yield* AccountRecords;
     const inbox = yield* HookInbox.HookInbox;
     const clerk = yield* ClerkUsers;
-    // First, so a link racing the deletion cannot create an account row or a
-    // managed allocation after the steps below have run.
+    // First, so a request or push job racing the deletion cannot write a row
+    // that names the account after the steps below have run.
     yield* records.markDeleting({ userId: input.userId });
     const environmentIds = yield* records.listEnvironmentIds({ userId: input.userId });
     for (const environmentId of environmentIds) {

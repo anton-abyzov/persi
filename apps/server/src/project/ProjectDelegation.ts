@@ -7,6 +7,7 @@ import type {
   ThreadId,
 } from "@specweave-studio/contracts";
 import { isProjectCoordinatorThreadId } from "@specweave-studio/contracts";
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { isHeldSource, withTrackRowOptions } from "@specweave-studio/shared/modelTracks";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import { liveQuotaBoosts } from "@specweave-studio/shared/quotaBoost";
@@ -29,11 +30,16 @@ export function projectWorkerModel(
   const resolved = resolveProjectSettings(settings, project.id, project);
   // On Tracks no single model is the project's: the track for the task decides.
   if (resolved.settings.threadModelMode === "tracks") return null;
+  // A saved default never carries a long-running effort to a worker or a fallback.
   if (resolved.sources.defaultModelSelection === "project")
-    return resolved.settings.defaultModelSelection;
+    return resolved.settings.defaultModelSelection === null
+      ? null
+      : withoutLongRunningEffort(resolved.settings.defaultModelSelection);
   // Like an override, a saved model on a disabled provider does not count.
   const saved = project.defaultModelSelection;
-  return saved !== null && isModelSelectionProviderEnabled(settings, saved) ? saved : null;
+  return saved !== null && isModelSelectionProviderEnabled(settings, saved)
+    ? withoutLongRunningEffort(saved)
+    : null;
 }
 
 /**
@@ -156,7 +162,11 @@ export function projectLimitRule(
 ): ServerSettings {
   const resolved = resolveProjectSettings(settings, project.id, project).settings;
   const model = projectWorkerModel(settings, project);
-  return model === null ? resolved : { ...resolved, defaultModelSelection: model };
+  if (model !== null) return { ...resolved, defaultModelSelection: model };
+  const home = resolved.defaultModelSelection;
+  return home === null
+    ? resolved
+    : { ...resolved, defaultModelSelection: withoutLongRunningEffort(home) };
 }
 
 /**
@@ -253,7 +263,8 @@ export function projectDelegationTarget(
 ): OrchestratorMcpTarget | undefined {
   const preferred = callerWorkerModel(project, callerThreadId, hostDefault);
   if (!preferred || namesModel(target)) return target;
-  const selected = launchSelection ?? preferred;
+  // A long-running effort saved on a default stays out; `target.effort` can name it.
+  const selected = withoutLongRunningEffort(launchSelection ?? preferred);
   return {
     providerInstanceId: selected.instanceId,
     model: selected.model,

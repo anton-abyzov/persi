@@ -7,10 +7,12 @@ import {
 import {
   applySheetUpdate,
   encodeSheetState,
+  onSheetUpdate,
   readSheetYDoc,
   sheetUpdateFromBase64,
   sheetUpdateToBase64,
   sheetYDocFrom,
+  writeSheetChange,
 } from "@specweave-studio/shared/sheetCollab";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -47,7 +49,9 @@ function home(start: SheetDocument) {
   >();
   let refuseNext: LiveSheetSendResult | null = null;
   const everyone = () => [...windows.values()].map((entry) => entry.participant);
+  let held: DocumentSessionEvent[] | null = null;
   const send = (event: DocumentSessionEvent) => {
+    if (held !== null) return void held.push(event);
     for (const entry of windows.values()) entry.store.receive(event);
   };
   const snapshot = (id: string) => {
@@ -71,7 +75,29 @@ function home(start: SheetDocument) {
       doc = sheetYDocFrom(file, "file");
       epoch = "e2";
     },
+    /** Hold back what the windows are sent; the returned function delivers it, in order. */
+    holdBack() {
+      const events: DocumentSessionEvent[] = [];
+      held = events;
+      return () => {
+        held = null;
+        events.forEach(send);
+      };
+    },
+    /** A change someone else made on the home machine's own document. */
+    write(id: string, name: string, value: string) {
+      const before = readSheetYDoc(doc);
+      const stop = onSheetUpdate(doc, (update) =>
+        send({ type: "update", update: sheetUpdateToBase64(update) }),
+      );
+      const [tab, ...rest] = before.document.tabs;
+      const next = { ...tab!, cells: { ...tab!.cells, [name]: value } };
+      writeSheetChange(doc, before, { ...before.document, tabs: [next, ...rest] }, id);
+      stop();
+    },
     restarts: [] as string[],
+    /** Why the session ended, told to a window that joins again by itself. */
+    ended: null as string | null,
     refuse(result: LiveSheetSendResult) {
       refuseNext = result;
     },
@@ -79,6 +105,7 @@ function home(start: SheetDocument) {
     /** The window's subscription starts again, as after a lost connection. */
     restart: (id: string) => snapshot(id),
     join(id: string, access: "edit" | "view"): LiveSheetStore {
+      const machine = this;
       const restarts = this.restarts;
       const answer = async (update: string): Promise<LiveSheetSendResult> => {
         const entry = windows.get(id)!;
@@ -106,9 +133,10 @@ function home(start: SheetDocument) {
             entry.participant = place === null ? rest : { ...rest, place };
             send({ type: "presence", participants: everyone() });
           },
-          restart: () => {
+          restart: (anew = false) => {
             restarts.push(id);
-            snapshot(id);
+            if (anew || machine.ended === null) return snapshot(id);
+            store.receive({ type: "closed", reason: machine.ended });
           },
         },
         MESSAGES,
@@ -309,6 +337,28 @@ describe("a change the home machine does not take", () => {
     expect(first.getState().problem).toBeNull();
   });
 
+  it("keeps someone else's later value when the sheet started over behind unseen changes", async () => {
+    const machine = home(sheet({ A1: "Item" }));
+    const first = machine.join("w1", "edit");
+    const second = machine.join("w2", "edit");
+    const deliver = machine.holdBack();
+    edit(first, "A1", "Draft");
+    await settle();
+    // Theirs is made on the draft, and wins.
+    machine.write("w2", "A1", "Final");
+    machine.startOver(readSheetYDoc(machine.doc).document);
+    machine.refuse("started_over");
+    edit(first, "B1", "Mine");
+    await settle();
+    expect(machine.restarts).toEqual([]);
+    deliver();
+    machine.restart("w1");
+    await settle();
+    expect(cells(first)).toEqual({ A1: "Final", B1: "Mine" });
+    expect(readSheetYDoc(machine.doc).document.tabs[0]!.cells).toEqual({ A1: "Final", B1: "Mine" });
+    second.dispose();
+  });
+
   it("keeps an edit in a tab of its own when its tab is gone from the sheet the home machine started over from", async () => {
     const machine = home(sheet({ A1: "Item" }));
     const first = machine.join("w1", "edit");
@@ -409,6 +459,24 @@ describe("a session that ends", () => {
     await settle();
     expect(first.getState().status).toBe("live");
     expect(first.getState().problem).toBeNull();
+    expect(cells(first)).toEqual({ A1: "Another sheet" });
+    expect(readSheetYDoc(machine.doc).document.tabs[0]!.cells).toEqual({ A1: "Another sheet" });
+    expect(machine.sent("w1")).toBe(1);
+  });
+
+  it("makes no edit again when the refusal arrives before the reason the session ended", async () => {
+    const machine = home(sheet({ A1: "Item" }));
+    const first = machine.join("w1", "edit");
+    machine.refuse("not_open");
+    machine.startOver(sheet({ A1: "Another sheet" }));
+    machine.ended = "The sheet was replaced by another file.";
+    expect(edit(first, "A2", "Rent")).toBe(true);
+    await settle();
+    expect(machine.restarts).toEqual(["w1"]);
+    expect(first.getState()).toMatchObject({ status: "closed", problem: machine.ended });
+    // Opened again by a person, it is the other sheet, without the edit.
+    first.reopen();
+    await settle();
     expect(cells(first)).toEqual({ A1: "Another sheet" });
     expect(readSheetYDoc(machine.doc).document.tabs[0]!.cells).toEqual({ A1: "Another sheet" });
     expect(machine.sent("w1")).toBe(1);

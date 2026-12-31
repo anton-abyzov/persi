@@ -13,6 +13,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../../../config.ts";
 import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
 import { NARROW_WORKER_THREADS_MESSAGE } from "../../../project/assistantAccess.ts";
+import * as ProjectCoordinatorService from "../../../project/ProjectCoordinatorService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as Threads from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -164,5 +165,90 @@ it.effect("refuses a narrow-mode worker steering another thread with attachments
     const result = Array.from(output).at(-1)?.result as { code?: string; message?: string };
     expect(result.code).toBe("capability_denied");
     expect(result.message).toContain(NARROW_WORKER_THREADS_MESSAGE);
+  }).pipe(Effect.provide(services));
+});
+
+it.effect("resolves coordinator nextTurnModelSelection for studio_thread_send_attachments", () => {
+  const callerId = ThreadId.make("worker-sender");
+  const coordinatorId = ThreadId.make("coordinator-target");
+  const projectId = ProjectId.make("project-code");
+  const nextModel = {
+    instanceId: ProviderInstanceId.make("antigravity"),
+    model: "gemini-4-neon",
+  };
+  const existingAttachment = {
+    id: "att-owned-1",
+    type: "image" as const,
+    name: "screenshot.png",
+    mimeType: "image/png",
+    sizeBytes: 12,
+  };
+  const sent: Array<Threads.ThreadManagementSendInput> = [];
+  const shell = (id: ThreadId) => ({
+    ...liveThreadShell(id),
+    projectId,
+  });
+  const services = Layer.mergeAll(
+    Layer.succeed(McpInvocationContext.McpInvocationContext, {
+      environmentId: EnvironmentId.make("test"),
+      requestNamespace: "test",
+      issuedAt: 1,
+      capabilities: new Set(["orchestration" as const]),
+      client: undefined,
+      thread: {
+        threadId: callerId,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerSessionId: "test",
+      },
+    }),
+    Layer.mock(Threads.ThreadManagementService)({
+      getThreadShell: (id) => Effect.succeed(shell(id)),
+      getProjectThreadRecords: (() =>
+        Effect.succeed({
+          thread: shell(coordinatorId),
+          messages: [{ id: "msg-existing", attachments: [existingAttachment] }],
+        })) as never,
+      sendToThread: (input) =>
+        Effect.sync(() => {
+          sent.push(input);
+          return {
+            run: { id: "run-new", status: "starting" },
+            message: { id: input.messageId, attachments: input.attachments },
+          } as never;
+        }),
+    }),
+    Layer.mock(ProjectService.ProjectService)({
+      getById: () =>
+        Effect.succeed(
+          Option.some({
+            workspaceSettings: { kind: "code", coordinatorThreadId: coordinatorId },
+          } as never),
+        ),
+    }),
+    Layer.mock(ProjectCoordinatorService.ProjectCoordinatorService)({
+      nextTurnModel: (_pid, threadId) =>
+        Effect.succeed(threadId === coordinatorId ? nextModel : undefined),
+    }),
+    Layer.mock(ServerSecretStore.ServerSecretStore)({}),
+    ServerConfig.layerTest(process.cwd(), { prefix: "coordinator-attachments-" }),
+  ).pipe(Layer.provideMerge(NodeServices.layer));
+  return Effect.gen(function* () {
+    const toolkit = yield* AttachmentToolkit.pipe(
+      Effect.provide(McpToolAccess.HandlersLayer.layer(handlers)),
+    );
+    yield* toolkit
+      .handle("studio_thread_send_attachments", {
+        threadId: coordinatorId,
+        message: "Here is the updated screenshot",
+        attachments: [existingAttachment],
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      projectId,
+      threadId: coordinatorId,
+      nextTurnModelSelection: nextModel,
+      mode: "auto",
+    });
   }).pipe(Effect.provide(services));
 });

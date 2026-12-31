@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { reopensClosedCard, userInputRuntimeRequest } from "./userInputRuntimeRequest.ts";
 import * as ClaudeForms from "./ClaudeFormResponses.ts";
 import * as CardAnswerGate from "./CardAnswerGate.ts";
@@ -137,7 +138,7 @@ import {
   type TurnItemId,
 } from "@specweave-studio/contracts";
 import { isReviewThread } from "@specweave-studio/shared/adversarialReview";
-import { modelSelectionsEqual } from "@specweave-studio/shared/model";
+import { modelSelectionsEqual, ultrathinkForOneMessage } from "@specweave-studio/shared/model";
 import {
   teamRulesCarriedRefusal,
   workerPickerCeiling,
@@ -245,6 +246,7 @@ import {
   isServerContinuation,
   queuedRunStartSelection,
   wakesLeftOnAnotherInstance,
+  savedSelectionAfterQueue,
 } from "./QueueFollowsThread.ts";
 import {
   failedRunBreakerRefusal,
@@ -3350,7 +3352,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.routing === undefined ? {} : { routing: command.routing }),
       ...(command.launchFallbackFrom == null
         ? {}
-        : { launchFallbackFrom: command.launchFallbackFrom }),
+        : { launchFallbackFrom: withoutLongRunningEffort(command.launchFallbackFrom) }),
       ...(command.origin === undefined ? {} : { origin: command.origin }),
       ...(command.machineNeeds === undefined ? {} : { machineNeeds: command.machineNeeds }),
       ...(command.reviewOf === undefined ? {} : { reviewOf: command.reviewOf }),
@@ -6641,7 +6643,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: START_AUTHORITY_ENDED,
         });
-      const modelSelection = command.modelSelection ?? projection.thread.modelSelection;
       let dispatchMode = resolveMessageDispatchIntent(
         projection,
         command.dispatchMode,
@@ -6666,6 +6667,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           dispatchMode = { type: "start_immediately" };
         }
       }
+      const effectiveCommandModelSelection =
+        command.modelSelection ??
+        (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active"
+          ? undefined
+          : command.nextTurnModelSelection);
+      // Behind a running turn everything but a steer or a restart queues, and then
+      // follows the selections queued before it.
+      const oneMessage = ultrathinkForOneMessage(
+        effectiveCommandModelSelection === command.modelSelection
+          ? command
+          : { ...command, modelSelection: effectiveCommandModelSelection },
+        projection.runs.some(isBlockingRun) &&
+          dispatchMode.type !== "steer_active" &&
+          dispatchMode.type !== "restart_active"
+          ? savedSelectionAfterQueue(projection, effectiveCommandModelSelection)
+          : projection.thread.modelSelection,
+      );
+      const modelSelection = oneMessage.modelSelection ?? projection.thread.modelSelection;
       if (
         command.manualCodexCreditIntent !== undefined &&
         (!manualCreditDispatchAllowed({ ...command, dispatchMode: command.dispatchMode.type }) ||
@@ -6808,7 +6827,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
       // A resume the account change allowed says the limit is gone, and
       // repeats a message the limit kept from the provider.
-      const commandText = limitLiftedResumeText(command, projection) ?? command.text;
+      const commandText = limitLiftedResumeText(command, projection) ?? oneMessage.text;
       const dispatchText =
         delegatedCompletion === undefined
           ? `${handoffContext === null ? "" : `${handoffContext}\n\n---\n\n`}${commandText}${questionReminder}`
@@ -7324,6 +7343,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // only when nothing in it is held), and every message queued behind this run
       // would be held with them.
       if (messageReleasesHeldQueue(command, projection.runs)) {
+        const movePausedQueue =
+          !isServerContinuation(command) &&
+          !modelSelectionsEqual(projection.thread.modelSelection, modelSelection);
+        const limitBlocked = movePausedQueue && queueBlockedByLimit(projection);
+        if (movePausedQueue) {
+          for (const { run } of inheritedRunsLeftOnPreviousSelection(projection, modelSelection)) {
+            if (run.queueHeld === true) {
+              runsFollowingContinuation.add(run.id);
+              continue;
+            }
+            if (!limitBlocked) continue;
+            yield* emit(
+              events,
+              command,
+            )({
+              type: "run.updated",
+              threadId: command.threadId,
+              runId: run.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: { ...run, modelSelection },
+            });
+          }
+          for (const { run, message } of wakesLeftOnAnotherInstance(projection, modelSelection)) {
+            if (run.queueHeld !== true && !limitBlocked) continue;
+            yield* emit(
+              events,
+              command,
+            )({
+              type: "message.updated",
+              threadId: command.threadId,
+              runId: run.id,
+              ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: { ...message, creationSource: "server", updatedAt: now },
+            });
+          }
+        }
         for (const run of projection.runs) {
           if (run.status !== "queued" || run.queueHeld !== true) continue;
           yield* emit(
@@ -8828,7 +8886,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.reviewOf === undefined ? {} : { reviewOf: command.reviewOf }),
         // In the creation event, so the first turn already reads it.
         ...(command.advisorMode === undefined ? {} : { advisorMode: command.advisorMode }),
-        launchFallbackFrom: command.launchFallbackFrom ?? null,
+        // The model a child returns to is its parent's, without the parent's long-running effort.
+        launchFallbackFrom:
+          command.launchFallbackFrom == null
+            ? null
+            : withoutLongRunningEffort(command.launchFallbackFrom),
       };
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,

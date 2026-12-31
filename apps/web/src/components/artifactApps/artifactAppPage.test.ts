@@ -63,6 +63,11 @@ describe("newestArtifactAppPage", () => {
   it("matches the title exactly, case included", () => {
     expect(newestArtifactAppPage([page("att-9", "morning dashboard")], install)).toBeNull();
   });
+
+  it("ignores tools other than page publishing", () => {
+    const items = [page("att-1", "Morning dashboard", { toolName: "Read" })];
+    expect(newestArtifactAppPage(items, install)).toBeNull();
+  });
 });
 
 describe("artifactAppViewState", () => {

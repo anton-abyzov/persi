@@ -5,6 +5,7 @@ import {
   sameLiveAgentShare,
   LIVE_AGENT_CONSENT_VERSION,
   FASTEST_VISION_MODEL,
+  LIVE_AGENT_RECOMMENDED_MODEL,
   LIVE_AGENT_VISION_MODELS,
   consentCovers,
   LIVE_AGENT_CLOUD_SPEECH,
@@ -53,7 +54,12 @@ import { InfoTip } from "./AskPersiInfoTip";
 import { ReadinessNote } from "./AskPersiReadinessNote";
 import { canStart, mergeVoiceGrants, setupReadiness } from "./askPersiReadiness";
 import { modelShareText, setupSummary } from "./askPersiSummary";
-import { liveVoiceConsent, planVoiceConsent } from "./jarvisSpeech";
+import {
+  continuousListeningDisclosure,
+  liveVoiceConsent,
+  openAISpeechContinuousNote,
+  planVoiceConsent,
+} from "./jarvisSpeech";
 import { SharePicker } from "./SharePicker";
 import { SpeechBackendChoice } from "./SpeechBackendChoice";
 import { LIVE_AGENT_STARTED, nothingConnected, planWalk } from "./liveAgentGuide";
@@ -71,7 +77,9 @@ import {
   usePlanStatus,
 } from "./AskPersiPlan";
 import {
+  LIVE_AGENT_PLAN_DEFAULT_MODEL,
   LIVE_AGENT_PLAN_TIER_TEXT,
+  planModelTest,
   planRecommendedTier,
   planTierRuns,
   type LiveAgentPlanTier,
@@ -104,7 +112,7 @@ import { canHostVoiceCall } from "../../studio/voiceCallSupport";
 import { usePrimaryEnvironment } from "../../state/environments";
 import { StarOnGitHubButton } from "../github/StarOnGitHub";
 import { VoiceSettings } from "../studio/VoiceSettings";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
@@ -284,10 +292,10 @@ export default function HandsWelcome({
         initialFocus={popup}
         bottomStickOnMobile={false}
         // Above the toast stack, so an update notice never covers this window.
-        viewportClassName="z-[101]"
-        // Opaque, so its glass blur would show nothing; without it the hero's motion stays cheap.
+        // Keep the animated scene opaque without blurring the app underneath.
+        viewportClassName="z-[101] [--glass-opacity:100%] [--glass-blur:0px] [--glass-saturation:1]"
         // Only the page body scrolls (inside the steps), so Back and the way forward always show.
-        className="flex max-h-[calc(100dvh-2rem)] max-w-2xl flex-col overflow-hidden bg-popover p-0 [-webkit-backdrop-filter:none]! [backdrop-filter:none]! [&_[data-slot=dialog-close]]:bg-popover/90"
+        className="max-h-[calc(100dvh-2rem)] max-w-2xl overflow-hidden"
       >
         {bridge && local ? (
           <HandsSteps
@@ -309,6 +317,11 @@ export default function HandsWelcome({
         <div className="absolute end-14 top-4 z-10 max-sm:hidden sm:top-4.5">
           <StarOnGitHubButton />
         </div>
+        {/* Give the dialog's close icon a solid surface over the artwork. */}
+        <span
+          aria-hidden
+          className="pointer-events-none absolute end-4 top-4 z-10 size-9 rounded-lg bg-popover/90 sm:top-4.5 sm:size-8"
+        />
       </DialogPopup>
     </Dialog>
   );
@@ -638,8 +651,7 @@ export function HandsSteps({
   // Jev's provider and key, saved in the generic settings on this Mac: they decide whether Jev is
   // suggested. Nothing here changes a saved check.
   const jevSettings = usePrimarySettings((settings) => settings.decisionModel);
-  const paid =
-    voice.provider === "elevenlabs" && !!voice.elevenLabsApiKey && !!voice.elevenLabsVoiceId;
+  const paid = voice.provider === "elevenlabs" && !!voice.elevenLabsApiKey;
   const lock = useRef(false);
   const active = useRef(true);
   const host = window.desktopBridge?.getAppBranding?.()?.displayName ?? "Persi";
@@ -792,9 +804,7 @@ export function HandsSteps({
   // Keep a known screen owner in the same retry row as a failed access check.
   const screenBlocker =
     typeof probe !== "string" &&
-    ["live_control_on", "project_call_on", "computer_action_on", "jarvis2_on"].includes(
-      probe.error,
-    )
+    ["live_control_on", "project_call_on", "computer_action_on", "jarvis2_on"].includes(probe.error)
       ? liveAgentErrorText(probe.error, tx, platform)
       : undefined;
   // A queued read may finish on another page. Access and review have their own retry messages.
@@ -2162,7 +2172,38 @@ export function HandsSteps({
       </div>
     ) : (
       config && (
-        <div className="mt-4 grid w-full gap-4 text-left">
+        <div className="mt-3 grid w-full gap-2 text-left">
+          <p className="flex items-center gap-1 text-xs text-muted-foreground">
+            <span data-plans-role>
+              {tx("Plans and acts: looks at your screen and picks each step.")}
+            </span>
+            <InfoTip label={tx("About {topic}", { topic: tx("Recommended for planning") })}>
+              {choice === PLAN
+                ? `${tx(
+                    "This job sees each screen picture and picks the next step. On your ChatGPT plan, {model} is recommended.",
+                    {
+                      model: friendlyModel(LIVE_AGENT_PLAN_DEFAULT_MODEL),
+                    },
+                  )} ${tx(planModelTest(LIVE_AGENT_PLAN_DEFAULT_MODEL).note)}`
+                : (() => {
+                    const stepMs = LIVE_AGENT_VISION_MODELS.find(
+                      (m) => m.value === LIVE_AGENT_RECOMMENDED_MODEL,
+                    )?.stepMs;
+                    return stepMs !== undefined
+                      ? tx(
+                          "This job sees each screen picture and picks the next step. With an OpenAI API key, {model} is recommended for everyday screen tasks ({seconds} s a step in testing).",
+                          {
+                            model: friendlyModel(LIVE_AGENT_RECOMMENDED_MODEL),
+                            seconds: stepSeconds(stepMs),
+                          },
+                        )
+                      : tx(
+                          "This job sees each screen picture and picks the next step. With an OpenAI API key, {model} is recommended for everyday screen tasks.",
+                          { model: friendlyModel(LIVE_AGENT_RECOMMENDED_MODEL) },
+                        );
+                  })()}
+            </InfoTip>
+          </p>
           <div role="radiogroup" aria-label={tx("Model")} className="grid gap-2 sm:grid-cols-2">
             <div className={modelColumn}>
               {planOffered && (
@@ -2534,10 +2575,8 @@ export function HandsSteps({
       {missingKeyAlternatives({ provider: config.provider, jevReady }).map((decider, index) => (
         <Fragment key={decider}>
           {index > 0 && ` ${tx("or")} `}
-          <Button
-            size="sm"
-            variant="link"
-            className="h-auto p-0 align-baseline"
+          <InlineButton
+            className="align-baseline"
             disabled={busy}
             aria-label={tx("Use {check}", { check: deciderTitle(decider, tx) })}
             onClick={() =>
@@ -2549,7 +2588,7 @@ export function HandsSteps({
             {index === 0 && config.provider === PLAN
               ? tx("Use {check}", { check: deciderTitle(decider, tx) })
               : deciderTitle(decider, tx)}
-          </Button>
+          </InlineButton>
         </Fragment>
       ))}
       .
@@ -3039,16 +3078,13 @@ export function HandsSteps({
             <span className="text-warning-foreground">
               {tx("Hear is not allowed yet. You can type until it is.")}
             </span>
-            <Button
-              size="sm"
-              variant="link"
-              className="h-auto px-0"
+            <InlineButton
               disabled={busy}
               data-return="allow-hear"
               onClick={() => void run(() => openAccess())}
             >
               {tx("Allow Hear")}
-            </Button>
+            </InlineButton>
           </p>
         )}
       </section>
@@ -3096,11 +3132,11 @@ export function HandsSteps({
         <div data-slot="hands-body" className="min-h-0 flex-1 overflow-y-auto pb-8">
           <AskPersiHero compact phase={null} />
           <div className="flex flex-col items-center gap-2 px-6 pt-5 text-center sm:px-10">
-            <DialogTitle className="text-2xl font-semibold tracking-tight pe-0!">
-              {LIVE_AGENT_NAME}
+            <DialogTitle className="ms-8">
+              <span className="text-2xl tracking-tight">{LIVE_AGENT_NAME}</span>
             </DialogTitle>
-            <DialogDescription className="max-w-md text-base text-muted-foreground">
-              {tx("Checking what is still needed…")}
+            <DialogDescription className="max-w-md">
+              <span className="text-base">{tx("Checking what is still needed…")}</span>
             </DialogDescription>
           </div>
         </div>
@@ -3132,21 +3168,17 @@ export function HandsSteps({
           )}
           aria-live="polite"
         >
-          {/* A centred title needs no room for the close button, which sits above the hero. */}
-          <DialogTitle
-            className={cn("text-2xl font-semibold tracking-tight", !leftAligned && "pe-0!")}
-          >
-            {titles[page]}
+          {/* Balance the title's reserved close-button space when centred below the hero. */}
+          <DialogTitle className={cn(!leftAligned && "ms-8")}>
+            <span className="text-2xl tracking-tight">{titles[page]}</span>
           </DialogTitle>
           {/* What was recognized comes first, right under the result it belongs to. */}
           {/* Show what Persi Jarvis heard off: the practice keeps its result, not the words. */}
           {(page === "welcome" || page === "sample") && showsHeard(config ?? null) && (
             <HearingCheckWords phase={phase} said={said} />
           )}
-          <DialogDescription
-            className={cn("text-base text-muted-foreground", !leftAligned && "max-w-md")}
-          >
-            {explainKey ? resumeReason : copy[page]}
+          <DialogDescription className={cn(!leftAligned && "max-w-md")}>
+            <span className="text-base">{explainKey ? resumeReason : copy[page]}</span>
           </DialogDescription>
           {!explainKey && resumeReason}
           {/* Apple speech is OpenAI's backup: say what it does before it is asked for (unless the noPermission hint already says so). */}
@@ -3389,21 +3421,37 @@ export function HandsSteps({
                   : tx("Agree and start with typing")}
             </Button>
           ))}
-        {page === "review" && !editing && (
-          <p id={startHint} className="w-full text-right text-xs text-muted-foreground">
-            {hearAllowed
-              ? onWindows
-                ? tx(
-                    "The mic stays on between requests. Click the mic or press {keys} while listening to turn it off. Stop ends the session.",
-                    { keys: shortcutKeys },
-                  )
-                : tx(
-                    "The mic stays on between requests. To turn it off, click the mic, press Esc or press {keys} while listening. It turns off after 2 minutes of inactivity. Stop ends the session.",
-                    { keys: shortcutKeys },
-                  )
-              : tx("The mic stays off. Type your request in the bar at the top of your screen.")}
-          </p>
-        )}
+        {page === "review" &&
+          !editing &&
+          (() => {
+            const micDisclosure = [
+              continuousListeningDisclosure(tx, shortcutKeys, platform),
+              speechBackendOf(
+                config ?? null,
+                LIVE_AGENT_CLOUD_SPEECH,
+                localSpeechFlag,
+                liveHere,
+                planVoiceHere,
+                platform,
+              ) === "openai-realtime"
+                ? openAISpeechContinuousNote(tx)
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" ");
+            const typingOff = tx(
+              "The mic stays off. Type your request in the bar at the top of your screen.",
+            );
+            return (
+              <p id={startHint} className="w-full text-right text-xs text-muted-foreground">
+                {hearAllowed
+                  ? micDisclosure
+                  : consent
+                    ? typingOff
+                    : `${typingOff} ${tx("If you allow voice later:")} ${micDisclosure}`}
+              </p>
+            );
+          })()}
       </div>
     </div>
   );

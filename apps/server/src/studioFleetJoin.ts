@@ -9,6 +9,7 @@ import { readMachineTeamRules } from "./teamRules/TeamRules.ts";
 import * as NodeFSP from "node:fs/promises";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - a random temp name keeps two writers from sharing one file.
 import * as NodeCrypto from "node:crypto";
+import * as DateTime from "effect/DateTime";
 import {
   AuthAccessWriteScope,
   AuthSessionId,
@@ -44,6 +45,7 @@ import {
   sessionIdOfToken,
   workerClientName,
 } from "./fleet/workerGrantMint.ts";
+import { notePersonalRemoval } from "./project/personalRemovalNotes.ts";
 
 /**
  * A machine's invitation to join a fleet, made by `fleet invite` on that
@@ -647,6 +649,11 @@ export async function removeFleetMachineEverywhere(input: {
   readonly revokeWorkerAccess: (target: FleetTarget) => Promise<FleetRemoteRevoke>;
   /** Revokes the phone sessions this machine linked there; must not throw. */
   readonly unlinkPhones?: (target: FleetTarget) => Promise<void>;
+  /**
+   * Whether the owner removes the machine from Persi too (1448 AC-07). Not for a
+   * rollback of an add that failed, and not for a caller that is not the owner.
+   */
+  readonly leavePersi: boolean;
 }): Promise<FleetRemoveResult> {
   const source = await readFleetConfigSource(input.baseDir);
   if (source === null) throw new FleetJoinError("unknown-machine");
@@ -656,6 +663,15 @@ export async function removeFleetMachineEverywhere(input: {
     (machine) => machine.id === wanted || machine.label.trim().toLowerCase() === wanted,
   );
   if (!target) throw new FleetJoinError("unknown-machine");
+  // First: from here on this machine shares no Persi with it, whatever fails below.
+  if (input.leavePersi)
+    await notePersonalRemoval(
+      input.stateDir ?? join(input.baseDir, "userdata"),
+      target.environmentId,
+      DateTime.formatIso(DateTime.nowUnsafe()),
+    ).catch(() => {
+      throw new FleetJoinError("write");
+    });
   const workerAccess = await input.revokeWorkerAccess(target);
   // Before the management token goes: it is what reaches the phone links there.
   await input.unlinkPhones?.(target).catch(() => undefined);

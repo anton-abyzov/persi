@@ -7,11 +7,13 @@ import {
   ProviderInstanceId,
   ProviderSetupError,
   type ServerProviderModel,
+  type ServerProviderUsageLimits,
 } from "@specweave-studio/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -27,6 +29,7 @@ import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
 } from "./AntigravityProvider.ts";
+import type { AntigravitySavedUsage } from "./antigravitySavedUsage.ts";
 import { parseAntigravityUsageJson } from "./antigravityUsageLimits.ts";
 
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
@@ -127,6 +130,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly manifest?: boolean;
     /** What Google answers when asked for the signed-in account's email. */
     readonly accountEmail?: Effect.Effect<string | undefined>;
+    /** The reading kept across restarts, as the driver's store answers. */
+    readonly savedUsage?: AntigravitySavedUsage;
   } = {},
 ) {
   const initialProbe = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
@@ -156,6 +161,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
         Effect.flatten,
       ),
       ...(options.accountEmail ? { accountEmail: options.accountEmail } : {}),
+      ...(options.savedUsage ? { savedUsage: options.savedUsage } : {}),
     },
   );
   const initialUpdate = yield* Stream.toPull(
@@ -593,6 +599,376 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           expect(unread?.unavailable).toBeUndefined();
         }),
       ),
+  );
+
+  // What the driver's store does, without a file: a reading belongs to the
+  // sign-in it was written under and is given back to that sign-in only.
+  const makeSavedUsage = (signIn: { key: string | undefined }) => {
+    const kept: { entry?: { key: string; limits: ServerProviderUsageLimits } } = {};
+    const store: AntigravitySavedUsage = {
+      signInKey: Effect.sync(() => signIn.key),
+      read: Effect.sync(() =>
+        signIn.key !== undefined && kept.entry?.key === signIn.key ? kept.entry : undefined,
+      ),
+      write: (key, limits) =>
+        Effect.sync(() => {
+          if (key !== undefined && key === signIn.key) kept.entry = { key, limits };
+        }),
+    };
+    return { store, kept };
+  };
+  const planAccount = {
+    ...started,
+    sessionSetupResult: {
+      ...sessionSetupResult,
+      _meta: { antigravity: { tier: { name: "Example Plan" } } },
+    },
+  };
+  const weeklyReport =
+    "### Quota Limits\n- **Sample Group**\n  - **Weekly Limit Remaining:** 73% remaining";
+  /** Reads quota once, then returns what a restarted server finds saved. */
+  const readBeforeRestart = Effect.fn("readBeforeRestart")(function* (signIn: {
+    key: string | undefined;
+  }) {
+    const saved = makeSavedUsage(signIn);
+    const before = yield* makeHarness({ savedUsage: saved.store });
+    yield* before.initialize;
+    yield* before.provider.onSessionStarted(
+      planAccount,
+      undefined,
+      Effect.succeed({ report: weeklyReport }),
+    );
+    const reading = (yield* before.provider.snapshot.getSnapshot).usageLimits;
+    expect(reading?.windows).toHaveLength(1);
+    return { saved, reading: reading! };
+  });
+
+  it.effect("after a restart shows the same sign-in's reading with the time it was read", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved, reading } = yield* readBeforeRestart(signIn);
+        yield* TestClock.adjust("2 hours");
+        const after = yield* makeHarness({ savedUsage: saved.store });
+        yield* after.initialize;
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        yield* after.provider.restoreSavedUsage;
+        const restored = yield* after.provider.snapshot.getSnapshot;
+        expect(restored.auth.status).toBe("unknown");
+        expect(restored.usageLimits).toEqual(reading);
+        expect(restored.usageLimits?.checkedAt).toBe(reading.checkedAt);
+        // A health check and the first ordinary session keep it, time included.
+        yield* after.provider.snapshot.refresh;
+        yield* after.provider.onSessionStarted(planAccount);
+        const kept = yield* after.provider.snapshot.getSnapshot;
+        expect(kept.auth.status).toBe("authenticated");
+        expect(kept.usageLimits).toEqual(reading);
+      }),
+    ),
+  );
+
+  it.effect("a restored reading is published, and dropped when the sign-in is replaced", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved, reading } = yield* readBeforeRestart(signIn);
+        yield* TestClock.adjust("2 hours");
+        const after = yield* makeHarness({ savedUsage: saved.store });
+        yield* after.initialize;
+        // The registry learns of it from the stream, not from asking.
+        const published = yield* after.provider.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        // The clock has not moved since the health check: it still publishes.
+        yield* after.provider.restoreSavedUsage;
+        const shown = Option.getOrThrow(yield* Fiber.join(published));
+        expect(shown.usageLimits).toEqual(reading);
+        expect(shown.checkedAt).not.toBe(reading.checkedAt);
+        // The saved sign-in was replaced without a sign-in finishing here: the
+        // first session is another account's and shows none of the old quota.
+        signIn.key = "sign-in-two";
+        yield* after.provider.onSessionStarted(planAccount);
+        const unread = (yield* after.provider.snapshot.getSnapshot).usageLimits;
+        expect(unread?.windows).toEqual([]);
+        expect(unread?.unavailable).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("a restored reading is dropped once its sign-in is replaced or gone", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved, reading } = yield* readBeforeRestart(signIn);
+        for (const now of ["sign-in-two", undefined]) {
+          signIn.key = "sign-in-one";
+          const after = yield* makeHarness({ savedUsage: saved.store });
+          yield* after.initialize;
+          yield* after.provider.restoreSavedUsage;
+          // The same sign-in: asking changes nothing.
+          yield* after.provider.dropForeignRestoredUsage;
+          expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toEqual(reading);
+          const dropped = yield* after.provider.snapshot.streamChanges.pipe(
+            Stream.filter((snapshot) => snapshot.usageLimits === undefined),
+            Stream.runHead,
+            Effect.forkScoped,
+          );
+          yield* Effect.yieldNow;
+          signIn.key = now;
+          yield* after.provider.dropForeignRestoredUsage;
+          expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+          // The registry hears of it although the clock has not moved.
+          expect(Option.isSome(yield* Fiber.join(dropped))).toBe(true);
+        }
+      }),
+    ),
+  );
+
+  it.effect("quota read for one sign-in is never carried on to the one that replaced it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const saved = makeSavedUsage(signIn);
+        const h = yield* makeHarness({ savedUsage: saved.store });
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+        );
+        yield* h.provider.onSessionStarted(planAccount);
+        expect((yield* h.provider.snapshot.getSnapshot).usageLimits?.windows).toHaveLength(1);
+        // A sign-in that failed after Google answered left another account's
+        // sign-in behind, and nothing here was told.
+        signIn.key = "sign-in-two";
+        yield* h.provider.onSessionStarted(planAccount);
+        const unread = (yield* h.provider.snapshot.getSnapshot).usageLimits;
+        expect(unread?.windows).toEqual([]);
+        expect(unread?.unavailable).toBeUndefined();
+        expect(saved.kept.entry?.key).toBe("sign-in-one");
+      }),
+    ),
+  );
+
+  it.effect("a reading is not saved when the sign-in changed while its agent started", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-two" as string | undefined };
+        const saved = makeSavedUsage(signIn);
+        const h = yield* makeHarness({ savedUsage: saved.store });
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+          { signInKey: "sign-in-one" },
+        );
+        expect(saved.kept.entry).toBeUndefined();
+        // Nor is it shown: the agent ran as the sign-in that was replaced.
+        const unshown = yield* h.provider.snapshot.getSnapshot;
+        expect(unshown.usageLimits).toBeUndefined();
+        expect(unshown.auth.status).toBe("unknown");
+        yield* h.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+          { signInKey: "sign-in-two" },
+        );
+        expect(saved.kept.entry?.key).toBe("sign-in-two");
+      }),
+    ),
+  );
+
+  it.effect("a read by an agent of the replaced sign-in drops the restored reading too", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved, reading } = yield* readBeforeRestart(signIn);
+        const after = yield* makeHarness({ savedUsage: saved.store });
+        yield* after.initialize;
+        yield* after.provider.restoreSavedUsage;
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toEqual(reading);
+        signIn.key = "sign-in-two";
+        yield* after.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+          { signInKey: "sign-in-one" },
+        );
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        // The next session is the new sign-in's and starts unread.
+        yield* after.provider.onSessionStarted(planAccount);
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits?.windows).toEqual([]);
+        expect(saved.kept.entry?.key).toBe("sign-in-one");
+      }),
+    ),
+  );
+
+  it.effect("a replaced sign-in is not shown under the previous account's email", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const answer = yield* Ref.make<string | undefined>("first@example.com");
+        const h = yield* makeHarness({
+          savedUsage: makeSavedUsage(signIn).store,
+          accountEmail: Ref.get(answer),
+        });
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(planAccount);
+        yield* h.provider.refreshAccountEmail;
+        yield* h.provider.onSessionStarted(planAccount);
+        expect((yield* h.provider.snapshot.getSnapshot).auth.email).toBe("first@example.com");
+        signIn.key = "sign-in-two";
+        yield* h.provider.onSessionStarted(planAccount);
+        expect((yield* h.provider.snapshot.getSnapshot).auth.email).toBeUndefined();
+        yield* Ref.set(answer, "second@example.com");
+        yield* h.provider.refreshAccountEmail;
+        expect((yield* h.provider.snapshot.getSnapshot).auth.email).toBe("second@example.com");
+      }),
+    ),
+  );
+
+  it.effect("an agent that cannot report quota is not marked unread by an ordinary session", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(
+          started,
+          undefined,
+          Effect.succeed({ quotaNote: "This agent cannot report quota." }),
+        );
+        const unsupported = (yield* h.provider.snapshot.getSnapshot).usageLimits;
+        expect(unsupported?.unavailable?.reason).toBe("unsupported");
+        yield* h.provider.onSessionStarted(started);
+        expect((yield* h.provider.snapshot.getSnapshot).usageLimits).toEqual(unsupported);
+        // An updated agent may report it, so it is unread again.
+        yield* h.provider.onSessionStarted({
+          ...started,
+          initializeResult: {
+            ...initializeResult,
+            agentInfo: { ...initializeResult.agentInfo, version: "agy_acp_server_next" },
+          },
+        });
+        const unread = (yield* h.provider.snapshot.getSnapshot).usageLimits;
+        expect(unread?.windows).toEqual([]);
+        expect(unread?.unavailable).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("after a restart shows nothing saved for another account and reads it fresh", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved } = yield* readBeforeRestart(signIn);
+        signIn.key = "sign-in-two";
+        const after = yield* makeHarness({ savedUsage: saved.store });
+        yield* after.initialize;
+        yield* after.provider.restoreSavedUsage;
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        yield* after.provider.onSessionStarted(planAccount);
+        const unread = (yield* after.provider.snapshot.getSnapshot).usageLimits;
+        expect(unread?.windows).toEqual([]);
+        expect(unread?.unavailable).toBeUndefined();
+        // The fresh read is the new account's and is saved under it.
+        yield* after.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({
+            report:
+              "### Quota Limits\n- **Sample Group**\n  - **Weekly Limit Remaining:** 40% remaining",
+          }),
+        );
+        expect(
+          (yield* after.provider.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent,
+        ).toBe(60);
+        expect(saved.kept.entry?.key).toBe("sign-in-two");
+        expect(saved.kept.entry?.limits.windows[0]?.usedPercent).toBe(60);
+      }),
+    ),
+  );
+
+  it.effect("after a restart shows nothing saved when the account cannot be named", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved } = yield* readBeforeRestart(signIn);
+        signIn.key = undefined;
+        const after = yield* makeHarness({ savedUsage: saved.store });
+        yield* after.initialize;
+        yield* after.provider.restoreSavedUsage;
+        expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        // A reading taken while the account has no name is not kept either.
+        delete saved.kept.entry;
+        yield* after.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+        );
+        expect(saved.kept.entry).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("a restored reading gives way to a sign-out, a sign-in and another launcher", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const { saved, reading } = yield* readBeforeRestart(signIn);
+        for (const end of ["signOut", "signIn", "launcher"] as const) {
+          const after = yield* makeHarness({ savedUsage: saved.store });
+          yield* after.initialize;
+          yield* after.provider.restoreSavedUsage;
+          expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toEqual(reading);
+          yield* end === "signOut"
+            ? after.provider.onSignedOut
+            : end === "signIn"
+              ? after.provider.forgetAccountUsage
+              : after.provider.dropRestoredUsage;
+          expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+          // A late restore never brings it back.
+          if (end !== "launcher") {
+            yield* after.provider.restoreSavedUsage;
+            expect((yield* after.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+          }
+        }
+        // Once a session has confirmed the reading, another launcher's start keeps it.
+        const confirmed = yield* makeHarness({ savedUsage: saved.store });
+        yield* confirmed.initialize;
+        yield* confirmed.provider.restoreSavedUsage;
+        yield* confirmed.provider.onSessionStarted(planAccount);
+        yield* confirmed.provider.dropRestoredUsage;
+        expect((yield* confirmed.provider.snapshot.getSnapshot).usageLimits).toEqual(reading);
+      }),
+    ),
+  );
+
+  it.effect("a session that reads nothing never replaces a real reading with an empty one", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signIn = { key: "sign-in-one" as string | undefined };
+        const saved = makeSavedUsage(signIn);
+        const h = yield* makeHarness({ savedUsage: saved.store });
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(
+          planAccount,
+          undefined,
+          Effect.succeed({ report: weeklyReport }),
+        );
+        const real = (yield* h.provider.snapshot.getSnapshot).usageLimits;
+        yield* TestClock.adjust("10 minutes");
+        // An ordinary session, an empty report and a read with no report at all.
+        yield* h.provider.onSessionStarted(planAccount);
+        yield* h.provider.onSessionStarted(planAccount, undefined, Effect.succeed({ report: "" }));
+        yield* h.provider.onSessionStarted(planAccount, undefined, Effect.succeed({}));
+        expect((yield* h.provider.snapshot.getSnapshot).usageLimits).toEqual(real);
+        expect(saved.kept.entry?.limits).toEqual(real);
+      }),
+    ),
   );
 
   it.effect("never carries a previous sign-in's quota into a refresh or a new sign-in", () =>

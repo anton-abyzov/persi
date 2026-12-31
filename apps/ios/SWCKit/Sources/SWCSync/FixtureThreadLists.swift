@@ -43,8 +43,10 @@ extension FixtureSample {
   /// fix stored, to show how the row reads until that desktop updates.
   static func importedThreads(now: Date) -> [ThreadSummary] {
     func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+    // listing-lint: off
     let claude = ThreadIdentity(provider: "Claude Code", model: "Opus 5.5", providerBrand: "claude", modelBrand: "claude")
     let codex = ThreadIdentity(provider: "Codex", model: "GPT-5.5", providerBrand: "openai", modelBrand: "openai")
+    // listing-lint: on
     func thread(_ id: String, _ title: String, _ identity: ThreadIdentity, updated: Double, resolved: Bool = true) -> ThreadSummary {
       var summary = ThreadSummary(
         ref: ThreadRef(environmentId: studio, threadId: id),
@@ -66,7 +68,9 @@ extension FixtureSample {
     return [
       thread("i-inventory", "In-progress tasks inventory", claude, updated: 28, resolved: false),
       thread("i-workouts", "Plan this week of workouts", claude, updated: 3 * 60),
+      // listing-lint: off
       thread("i-readme", "Initialize Git and add a README.", codex, updated: 26 * 60),
+      // listing-lint: on
       thread("i-login", "/sw-do fix the login page", claude, updated: 2 * day),
       thread("i-prices", "Compare the three pricing tables", codex, updated: 4 * day),
       thread("i-older", "<environment_context>", codex, updated: 9 * day),

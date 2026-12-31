@@ -371,7 +371,7 @@ export function subscriptionRows(
         credits && credits.availableCount > 0
           ? {
               count: credits.availableCount,
-              nextExpiresAt: parseTime(credits.nextExpiresAt),
+              nextExpiresAt: parseTime(credits.nextExpiresAt ?? account.nextResetExpiresAt),
               checkedAt: parseTime(account.creditsCheckedAt ?? creditsReadAt(account.limits)),
             }
           : null,

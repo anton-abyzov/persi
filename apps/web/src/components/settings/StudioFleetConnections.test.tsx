@@ -147,7 +147,9 @@ import {
   type FleetMachineCardExtras,
   StudioFleetConnections,
   StudioFleetRoster,
+  StudioListenerRow,
 } from "./StudioFleetConnections";
+import { appKey, beginMachineAction, workKey } from "./machineAction";
 const m4 = EnvironmentId.make("env-m4"),
   m1 = EnvironmentId.make("env-m1");
 const snapshot: StudioFleetSnapshot = {
@@ -190,7 +192,7 @@ function render(overrides: Partial<Parameters<typeof StudioFleetRoster>[0]> = {}
   });
 }
 const connectButton = (tree: unknown) =>
-  visitElements(tree, (element) => element.props.children === "Connect machine");
+  visitElements(tree, (element) => element.props.children === "Connect app");
 const autoConnectSwitch = (tree: unknown) =>
   visitElements(
     tree,
@@ -386,6 +388,29 @@ describe("private machine roster", () => {
     // A machine that answers is never called gone.
     expect(line(render({ onRemove, canManageWorkers: true }))).toBeNull();
   });
+  it("does not report an unconfirmed removal while someone reads the dialog and cancels", async () => {
+    vi.useFakeTimers();
+    try {
+      runtime.connect.mockResolvedValue({ _tag: "Success", value: { entries: [] } });
+      let cancel!: (value: boolean) => void;
+      runtime.confirm.mockImplementation(() => new Promise((resolve) => (cancel = resolve)));
+      const panel = () => {
+        hooks.beginRender();
+        return StudioFleetConnections({ environmentId: m4, savedEnvironmentIds: [] }).props;
+      };
+      panel().onRemove(snapshot.machines[1]!);
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(runtime.confirm).toHaveBeenCalledOnce();
+      cancel(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(panel().pending).toBeNull();
+      expect(panel().error).toBeNull();
+      expect(runtime.removeMachine).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("says before and after a removal that the machine stays on the Connect account", async () => {
     runtime.connect.mockResolvedValue({ _tag: "Success", value: { entries: [] } });
     runtime.confirm.mockResolvedValue(true);
@@ -608,6 +633,14 @@ describe("private machine roster", () => {
       ),
     ).toBeNull();
   });
+
+  it("does not misrepresent loopback as having no remote access or expose a disabled network toggle", () => {
+    const row = StudioListenerRow({ policy: "loopback-browser", desktop: false });
+    expect(row.props.description).toContain(
+      "Private HTTPS and SSH tunnels can still provide remote access",
+    );
+    expect(row.props.control).toBeUndefined();
+  });
 });
 
 describe("adding a machine", () => {
@@ -623,7 +656,21 @@ describe("adding a machine", () => {
     visitElements(tree, (element) => element.type === "form") as {
       props: { onSubmit: (event: { preventDefault: () => void }) => void };
     } | null;
+  it("keeps the pasted line private and unused if management access is declined", async () => {
+    runtime.confirm.mockResolvedValue(false);
+    const panel = () => {
+      hooks.beginRender();
+      return StudioFleetConnections({ environmentId: m4, savedEnvironmentIds: [] }).props;
+    };
+    panel().onInvitationChange("swc-machine-synthetic");
+    panel().onAddMachine();
+    await vi.waitFor(() => expect(panel().pending).toBeNull());
+    expect(runtime.addMachine).not.toHaveBeenCalled();
+    expect(runtime.confirm.mock.calls[0]?.[0]).toContain("management key");
+    expect(runtime.confirm.mock.calls[0]?.[0]).not.toContain("swc-machine-synthetic");
+  });
   it("sends the pasted line, then forgets it and says what happens next", async () => {
+    runtime.confirm.mockResolvedValue(true);
     runtime.addMachine.mockResolvedValue({
       id: "m1",
       label: "Mac M1",
@@ -647,6 +694,7 @@ describe("adding a machine", () => {
       const after = StudioFleetConnections({ environmentId: m4, savedEnvironmentIds: [] });
       expect(after.props.invitation).toBe("");
       expect(after.props.added).toContain("new address");
+      expect(after.props.added).not.toContain("Agent access is unchanged");
     });
   });
   it.each([
@@ -735,6 +783,28 @@ describe("workers on private machines", () => {
     runtime.snapshot = withWorkers;
     runtime.allowWorkers.mockReset();
     runtime.stopWorkers.mockReset();
+  });
+
+  it("shows work and app actions already pending on other controls for the same machine", () => {
+    const roster = () =>
+      render({
+        snapshot: withWorkers,
+        onWorkers: vi.fn(),
+        onWorkerDraftChange: vi.fn(),
+        canManageWorkers: true,
+      });
+    const opening = beginMachineAction(appKey(m1), "open")!;
+    const work = beginMachineAction(workKey(m4, m1), "allow")!;
+    try {
+      expect(button(roster(), "Connecting…")?.props.disabled).toBe(true);
+      expect(workersRows(roster())[0]).toMatchObject({ disabled: true, saving: true });
+      work.finish();
+      expect(workersRows(roster())[0]?.disabled).toBe(false);
+      expect(button(roster(), "Connecting…")?.props.disabled).toBe(true);
+    } finally {
+      opening.finish();
+      work.finish();
+    }
   });
 
   it("offers workers only for other machines, through this server", () => {

@@ -1,7 +1,17 @@
 import type { EnvironmentId, PullRequestRef, ScopedThreadRef } from "@specweave-studio/contracts";
-import { createContext, type ReactNode, useCallback, useEffect, useId, useRef } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+} from "react";
 import { createPortal } from "react-dom";
 import { create } from "zustand";
+import { requestConfirmDialog } from "./confirmDialog";
+import { leaveVideoEdit, whyVideoEditStays } from "./components/media/videoEdits";
 
 /** One level of the header's trail: what it is and its name. */
 export interface ViewerCrumb {
@@ -27,6 +37,8 @@ export interface ViewerOverlayEntry {
   readonly detail: string | null;
   /** Shown beside the viewer, so the conversation stays in reach. */
   readonly threadRef: ScopedThreadRef | null;
+  /** Opened from the conversation beside the viewer, which then owns what is shown. */
+  readonly beside?: boolean;
   /** Where it was opened from when no thread names it, such as "Library". */
   readonly origin: string | null;
   /** Levels between the origin and the title, for something opened from inside a viewer. */
@@ -330,6 +342,37 @@ export const useViewerOverlayStore = create<ViewerOverlayState>()((set) => ({
     }),
 }));
 
+// Leaving keeps the edit: it is saved first, and only something that could not
+// be saved is worth a question. Competing requests wait for the first one.
+const asking = new WeakSet<Element>();
+export async function mayDiscardVideo(key: string, editor: Element) {
+  if (asking.has(editor)) return false;
+  asking.add(editor);
+  try {
+    const reason = await whyVideoEditStays(editor);
+    const confirmed =
+      reason === null ||
+      (await requestConfirmDialog(
+        reason === "exporting"
+          ? "An export is still running. Leave and stop it? The edit itself is saved."
+          : "Part of this video edit could not be saved on this device. Leave and lose it?",
+        {
+          confirmLabel: reason === "exporting" ? "Stop export" : "Leave anyway",
+          cancelLabel: "Keep editing",
+          variant: "destructive",
+        },
+      ));
+    const current = useViewerOverlayStore.getState();
+    const leaving = Boolean(
+      confirmed && current.active?.key === key && current.slot?.contains(editor),
+    );
+    if (leaving) leaveVideoEdit(editor, reason === "unsaved");
+    return leaving;
+  } finally {
+    asking.delete(editor);
+  }
+}
+
 /** Where a viewer renders: its content, and its actions in the overlay's header. */
 export interface ViewerOverlaySlots {
   readonly content: HTMLElement;
@@ -364,14 +407,16 @@ export function useViewerOverlay(options: {
   readonly trail?: ReadonlyArray<ViewerCrumb> | undefined;
   /** Steps back one level inside the viewer; the header shows Back while it is set. */
   readonly onBack?: (() => void) | null | undefined;
+  readonly collapseThreadOnOpen?: boolean;
   readonly onClose: () => void;
 }): ViewerOverlaySlots | null {
   const key = useId();
+  const beside = useContext(InViewerOverlay);
   const onCloseRef = useRef(options.onClose);
   onCloseRef.current = options.onClose;
   const onBackRef = useRef(options.onBack);
   onBackRef.current = options.onBack;
-  const { open, title } = options;
+  const { open, title, collapseThreadOnOpen } = options;
   const kind = options.kind ?? "File";
   const badge = options.badge ?? null;
   const tone = options.tone ?? null;
@@ -399,21 +444,43 @@ export function useViewerOverlay(options: {
   useEffect(() => {
     if (!open) return;
     const store = useViewerOverlayStore.getState();
-    store.open({
-      key,
-      ...detailsRef.current(),
-      threadRef:
-        environmentId !== undefined && threadId !== undefined ? { environmentId, threadId } : null,
-    });
+    let disposed = false;
+    const claim = () => {
+      store.open({
+        key,
+        ...detailsRef.current(),
+        beside,
+        threadRef:
+          environmentId !== undefined && threadId !== undefined
+            ? { environmentId, threadId }
+            : null,
+      });
+      if (collapseThreadOnOpen) store.setThreadCollapsed(true);
+    };
+    // Every viewer, including reports and lazy file viewers, replaces the
+    // previous portal. Keep its owner alive until its edit is saved.
+    const previous = store.active;
+    const draft = store.slot?.querySelector?.("[data-unsaved-video]");
+    if (previous && previous.key !== key && draft) {
+      // A StrictMode probe or a withdrawn request must not start a dialog.
+      queueMicrotask(async () => {
+        if (disposed) return;
+        const allowed = await mayDiscardVideo(previous.key, draft);
+        if (disposed) return;
+        if (allowed) claim();
+        else onCloseRef.current();
+      });
+    } else claim();
     // The overlay closing, or another viewer taking it, closes this one.
     const unsubscribe = useViewerOverlayStore.subscribe((state, previous) => {
       if (previous.active?.key === key && state.active?.key !== key) onCloseRef.current();
     });
     return () => {
+      disposed = true;
       unsubscribe();
       useViewerOverlayStore.getState().close(key);
     };
-  }, [environmentId, key, open, threadId]);
+  }, [beside, collapseThreadOnOpen, environmentId, key, open, threadId]);
 
   // A new title or trail changes the header in place; the overlay stays open.
   useEffect(() => {

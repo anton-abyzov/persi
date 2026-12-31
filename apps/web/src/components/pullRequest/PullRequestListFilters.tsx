@@ -307,18 +307,21 @@ function PullRequestAuthorFilter({
       </MenuSubTrigger>
       <MenuSubPopup>
         <div className="p-1 pb-2">
-          <InputGroup>
+          <InputGroup
+            // The menu would take typing and Tab, from the field and from its clear button.
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowDown" && event.key !== "Escape") event.stopPropagation();
+            }}
+          >
             <InputGroupAddon>
               <SearchIcon aria-hidden />
             </InputGroupAddon>
             <InputGroupInput
+              clearable
               autoFocus
               size="compact"
               value={query}
               onChange={(event) => setQuery(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "ArrowDown" && event.key !== "Escape") event.stopPropagation();
-              }}
               placeholder="Search authors"
               aria-label="Search authors"
             />

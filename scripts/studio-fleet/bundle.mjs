@@ -28,8 +28,21 @@ import { generateThirdPartyLicenseManifest } from "../lib/third-party-licenses.t
 import { runtimePackage } from "./runtime-package.mjs";
 import { MAC_SERVICE_UPDATER_FILES } from "../lib/studio-service-updater.ts";
 import { BACKUP_PRUNE_FILES } from "../lib/studio-backup-prune.ts";
+import {
+  artifactSizeMode,
+  artifactSizeReport,
+  printArtifactSizeReport,
+  serverBundleSizes,
+} from "../artifact-size.ts";
 import { DISK_ROOM_FILES } from "../lib/studio-disk-room.ts";
 import { assertHelperFor, resourceMonitorBundlePath } from "./resource-monitor-helper.mjs";
+import {
+  bundleNativeTargets,
+  excludedPathReason,
+  nativeTargetKey,
+  packageFitsTargets,
+  requiredNativeBuilds,
+} from "./bundle-targets.mjs";
 
 assert.equal(process.versions.node.split(".")[0], "22", "Use the supported Node22 toolchain");
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -47,13 +60,29 @@ function optional(name, fallback) {
 const output = option("--out");
 const archive = option("--archive");
 // A mac build host also produces the Linux worker archives: the runtime is the same JavaScript,
-// and every native dependency ships its builds for all supported targets.
+// and every native dependency ships its builds for all supported targets in the pnpm store. Each
+// archive keeps only the builds its readers load (bundle-targets.mjs explains which).
 const platform = optional("--platform", process.platform);
 const arch = optional("--arch", process.arch);
 assert.ok(
   ["darwin", "linux"].includes(platform) && ["arm64", "x64"].includes(arch),
   "Supported targets: --platform darwin|linux, --arch arm64|x64",
 );
+const nativeTargets = bundleNativeTargets(platform, arch, optional("--native-targets", ""));
+// What the archive leaves out, by reason, for the receipt.
+const excluded = {};
+function exclude(reason, bytes) {
+  const entry = (excluded[reason] ??= { files: 0, bytes: 0 });
+  entry.files += 1;
+  entry.bytes += bytes;
+}
+// Counts every file under a path the copy leaves out.
+function countExcluded(path, reason) {
+  const stat = lstatSync(path);
+  if (stat.isDirectory())
+    for (const name of readdirSync(path)) countExcluded(join(path, name), reason);
+  else if (stat.isFile()) exclude(reason, stat.size);
+}
 // The helper built for this target (resource-monitor-helper.mjs build). A bundle without it
 // installs and starts, and then has no machine-resource readings at all, so every bundle
 // carries one. The Mac update helpers set the service's own monitor apart (quiescence.py
@@ -96,7 +125,17 @@ assert.ok(
   "Native runtime imports were not detected",
 );
 mkdirSync(output, { recursive: true, mode: 0o700 });
-cpSync(dist, output, { recursive: true, dereference: false });
+// Source maps stay behind: nothing reads them at run time (bundle-targets.mjs).
+cpSync(dist, output, {
+  recursive: true,
+  dereference: false,
+  filter: (from) => {
+    if (from === dist) return true;
+    const reason = excludedPathReason(relative(dist, from).split(sep), nativeTargets);
+    if (reason) countExcluded(from, reason);
+    return !reason;
+  },
+});
 // The server finds its helper at resource-monitor/<platform>-<arch>/ beside bin.mjs. A helper a
 // local server build left in dist for the build host's own target is not this bundle's.
 const resourceMonitorPath = resourceMonitorBundlePath(platform, arch);
@@ -162,6 +201,8 @@ const manifest = {
   arch,
   lockSha256: hash(lock),
   runtimeRoots: [...roots].sort(),
+  // The native builds this archive carries (bundle-targets.mjs); verify-bundle.mjs holds it to them.
+  nativeTargets: nativeTargets.map(nativeTargetKey),
   packages: [],
   files: [],
   // Installers already on machines read this key (install.py, readback.py), so it stays.
@@ -185,6 +226,7 @@ function integrity(name, version) {
   throw new Error(`Runtime dependency lacks locked integrity: ${key}`);
 }
 const volumes = new Set();
+const skippedVolumes = new Set();
 function volumeFor(path) {
   assert.ok(within(store, path), "A runtime dependency escapes the project pnpm store");
   const volume = relative(store, path).split(sep)[0];
@@ -200,6 +242,18 @@ function includeVolume(volume) {
     const stat = lstatSync(from);
     if (stat.isSymbolicLink()) {
       const target = realpathSync(from);
+      // A platform package for a target this archive does not serve (npm's os, cpu and libc).
+      const targetPackage = join(target, "package.json");
+      if (
+        existsSync(targetPackage) &&
+        !packageFitsTargets(JSON.parse(readFileSync(targetPackage, "utf8")), nativeTargets)
+      ) {
+        if (!skippedVolumes.has(volumeFor(target))) {
+          skippedVolumes.add(volumeFor(target));
+          countExcluded(join(store, volumeFor(target)), "package for another target");
+        }
+        return;
+      }
       const dependencyVolume = volumeFor(target);
       includeVolume(dependencyVolume);
       const bundledTarget = join(output, "node_modules/.pnpm", relative(store, target));
@@ -216,6 +270,14 @@ function includeVolume(volume) {
           /^\.env(?:\.|$)/.test(name)
         )
           continue;
+        const reason = excludedPathReason(
+          relative(store, join(from, name)).split(sep),
+          nativeTargets,
+        );
+        if (reason) {
+          countExcluded(join(from, name), reason);
+          continue;
+        }
         copyTree(join(from, name), join(to, name));
       }
     } else if (stat.isFile()) {
@@ -254,18 +316,13 @@ for (const name of roots) {
 }
 // The target's own native builds must be in the archive, or the server will not start there.
 // Each napi package is a pnpm volume of its own; node-pty ships every prebuild in one tree.
+const required = requiredNativeBuilds(platform, arch);
 assert.ok(
-  existsSync(join(output, "node_modules/node-pty/prebuilds", `${platform}-${arch}`)),
+  existsSync(join(output, "node_modules", required.prebuild)),
   `node-pty has no prebuild for ${platform}-${arch}`,
 );
-const gnu = platform === "linux" ? "-gnu" : "";
 const bundledVolumes = readdirSync(join(output, "node_modules/.pnpm"));
-for (const prefix of [
-  `@napi-rs+keyring-${platform}-${arch}${gnu}@`,
-  `@yuuang+ffi-rs-${platform}-${arch}${gnu}@`,
-  `@ff-labs+fff-bin-${platform}-${arch}${gnu}@`,
-  `@cursor+sdk-${platform}-${arch}@`,
-]) {
+for (const prefix of required.volumePrefixes) {
   assert.ok(
     bundledVolumes.some((volume) => volume.startsWith(prefix)),
     `Native build for ${platform}-${arch} is not bundled: ${prefix}`,
@@ -319,6 +376,13 @@ execFileSync("/usr/bin/tar", ["-czf", archive, "--exclude", FINDER_FILE, "-C", o
   env: { COPYFILE_DISABLE: "1", PATH: "/usr/bin:/bin", HOME: process.env.HOME },
   stdio: "ignore",
 });
+// stdout carries the receipt alone, so the sizes go to stderr.
+const sizeReport = artifactSizeReport(
+  serverBundleSizes({ archivePath: archive, outputDir: output, platform, arch }),
+  { mode: artifactSizeMode(process.env) },
+);
+printArtifactSizeReport(sizeReport, (line) => process.stderr.write(line + "\n"));
+assert.ok(!sizeReport.failed, sizeReport.message);
 const receipt = {
   version,
   archive,
@@ -328,6 +392,8 @@ const receipt = {
   packages: manifest.packages.length,
   pnpmVolumes: volumes.size,
   runtimeRoots: manifest.runtimeRoots,
+  nativeTargets: manifest.nativeTargets,
+  excluded,
   license: "LICENSE",
   upstreamProvenance: "UPSTREAM.md",
   generatedNotices: ["third-party-licenses.json", "client/third-party-licenses.json"],

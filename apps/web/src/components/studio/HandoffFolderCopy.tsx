@@ -882,18 +882,23 @@ export function HandoffFolderCopy({
     const environmentId = saved.environmentId as EnvironmentId;
     const operationId = saved.operationId;
     if (sourceChanged) throw new Error(tx("The source changed. Compare again before copying."));
-    await secrets.refreshRoute(saved);
-    if (secretsBlockedNow(project.environmentId, environmentId) && secretsPromised(saved)) {
+    const stopWhenSecretsCannotGo = () => {
+      if (!secretsBlockedNow(project.environmentId, environmentId) || !secretsPromised(saved))
+        return;
       // The form said included: the review says why not, and the person approves it there.
       setStage("preview");
       withoutReplaceAll(saved);
       throw new Error(secrets.gate.note ?? secretsSourceOnlyText(sourceLabel));
-    }
+    };
+    await secrets.refreshRoute(saved);
+    stopWhenSecretsCannotGo();
     // Staged again unless the list sent still matches every window's choice (and a reopen).
     await secrets.sendCurrent(
       operationId,
       secretsSent && !secretsBlockedNow(project.environmentId, environmentId),
     );
+    // Sending asked the source again, and that answer may have been the first no.
+    stopWhenSecretsCannotGo();
     setStage("copying");
     try {
       const input = approveInput(

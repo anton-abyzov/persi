@@ -2,6 +2,7 @@ import SwiftUI
 import SWCWire
 import SWCVoice
 import SWCSync
+import SWCWatchCore
 import Weave
 
 /// App settings: machines, per-machine defaults, appearance and about.
@@ -102,7 +103,7 @@ private struct GlobalSettingsRoot: View {
   /// The language the composer's mic hears. Kept on this phone, like the
   /// same setting on each computer.
   private var dictationSection: some View {
-    GroupedCard(label: "Dictation", footer: "Tap the mic in any chat. Words appear in the message unsent. Recognition stays on this \(DeviceKind.current.noun) when your language allows. Keyboard dictation, Wispr Flow included, works too.") {
+    GroupedCard(label: "Dictation", footer: SampleDataMode.dictationFooter(noun: DeviceKind.current.noun, hidesServices: model.hidesServices)) {
       WeaveRow("Language", stacksTrailing: true) {
         WeaveRowSymbol("mic")
       } trailing: {
@@ -327,6 +328,9 @@ enum LiveVoicePicker {
 
 /// Voice with Persi on this phone and in the car (1690 AC-08): the engine,
 /// what GPT-Live sends where, this month's spend and the locked-phone switch.
+/// Each switch that sends something to an outside service is off by default
+/// and names it, so turning it on is the agreement (2128).
+/// Sample data talks to no voice service, so it leaves those rows out.
 struct VoiceSettingsCard: View {
   @Environment(AppModel.self) private var model
   @State private var settings = VoiceSettings.shared
@@ -340,29 +344,39 @@ struct VoiceSettingsCard: View {
   var lockedChanged: () -> Void = {}
 
   var body: some View {
-    GroupedCard(label: "Voice", footer: VoiceSettings.consentLine) {
-      WeaveRow("Engine", stacksTrailing: true) {
-        WeaveRowSymbol("waveform")
-      } trailing: {
-        Menu {
-          Picker("Engine", selection: $settings.engine) {
-            ForEach(VoiceEngineChoice.allCases) { Text($0.label).tag($0) }
+    GroupedCard(label: "Voice", footer: model.hidesServices ? nil : VoiceSettings.consentLine) {
+      if !model.hidesServices {
+        // Always enabled, so it can be turned off while the computer is offline.
+        WeaveToggleRow(
+          WatchLiveCopy.liveSwitch,
+          subtitle: VoiceSettings.liveSwitchLine(),
+          symbol: "waveform.circle",
+          isOn: Binding(get: { settings.liveAllowed }, set: { VoiceTalk.shared.allowLive($0) })
+        )
+        .accessibilityIdentifier("settings.voice.openAI")
+        WeaveRow("Engine", stacksTrailing: true) {
+          WeaveRowSymbol("waveform")
+        } trailing: {
+          Menu {
+            Picker("Engine", selection: Binding(get: { settings.shownEngine }, set: { settings.engine = $0 })) {
+              ForEach(VoiceEngineChoice.allCases) { Text($0.label).tag($0) }
+            }
+          } label: {
+            HStack(spacing: WeaveSpacing.s1) {
+              Text(settings.shownEngine.label).lineLimit(1)
+              Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 12, weight: .medium))
+                .accessibilityHidden(true)
+            }
+            .font(.weave(.body))
+            .foregroundStyle(Color.weave.muted)
+            .frame(minHeight: WeaveSize.minTap)
+            .contentShape(Rectangle())
           }
-        } label: {
-          HStack(spacing: WeaveSpacing.s1) {
-            Text(settings.engine.label).lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down")
-              .font(.system(size: 12, weight: .medium))
-              .accessibilityHidden(true)
-          }
-          .font(.weave(.body))
-          .foregroundStyle(Color.weave.muted)
-          .frame(minHeight: WeaveSize.minTap)
-          .contentShape(Rectangle())
+          .disabled(!settings.gptLiveReady || !settings.liveAllowed)
+          .accessibilityLabel("Voice engine, \(settings.shownEngine.label)")
+          .accessibilityIdentifier("settings.voice.engine")
         }
-        .disabled(!settings.gptLiveReady)
-        .accessibilityLabel("Voice engine, \(settings.engine.label)")
-        .accessibilityIdentifier("settings.voice.engine")
       }
       WeaveRow("Persi's voice", stacksTrailing: true) {
         WeaveRowSymbol("person.wave.2")
@@ -389,23 +403,32 @@ struct VoiceSettingsCard: View {
           .frame(minHeight: WeaveSize.minTap)
           .contentShape(Rectangle())
         }
-        .disabled(settings.voices.isEmpty || !settings.gptLiveReady)
+        .disabled(settings.voices.isEmpty || !settings.gptLiveReady || !settings.liveAllowed)
         .accessibilityIdentifier("settings.voice.liveVoice")
       }
       .accessibilityLabel("Persi's voice, \(settings.liveVoiceLabel)")
       if let id = model.aide?.ref.environmentId, let machine = model.machine(id), let rpc = replyRpc {
         ReplyVoiceRow(machine: machine, rpc: rpc).id(id)
       }
-      WeaveRow("GPT-Live spend", subtitle: settings.spend?.label ?? VoiceSettings.noSpend, symbol: "dollarsign.circle")
-        .accessibilityIdentifier("settings.voice.spend")
-      WeaveToggleRow(
-        "Transcribe with ElevenLabs",
-        subtitle: [VoiceSettings.scribeLine, settings.scribeAvailable ? nil : VoiceSettings.scribeMissingLine]
-          .compactMap { $0 }.joined(separator: "\n"),
-        symbol: "text.bubble",
-        isOn: $settings.transcribeWithElevenLabs
-      )
-      .accessibilityIdentifier("settings.voice.scribe")
+      if !model.hidesServices {
+        WeaveToggleRow(
+          VoiceSettings.readingSwitchTitle,
+          subtitle: VoiceSettings.readingSwitchLine(),
+          symbol: "speaker.wave.2",
+          isOn: $settings.readsWithElevenLabs
+        )
+        .accessibilityIdentifier("settings.voice.elevenLabsReading")
+        WeaveRow("GPT-Live spend", subtitle: settings.spend?.label ?? VoiceSettings.noSpend, symbol: "dollarsign.circle")
+          .accessibilityIdentifier("settings.voice.spend")
+        WeaveToggleRow(
+          "Transcribe with ElevenLabs",
+          subtitle: [VoiceSettings.scribeLine, settings.scribeAvailable ? nil : VoiceSettings.scribeMissingLine]
+            .compactMap { $0 }.joined(separator: "\n"),
+          symbol: "text.bubble",
+          isOn: $settings.transcribeWithElevenLabs
+        )
+        .accessibilityIdentifier("settings.voice.scribe")
+      }
       WeaveToggleRow(
         "Talk while locked",
         subtitle: ((checking ? ["Checking your Mac…"] : []) + VoiceSettings.lockedLines())
@@ -453,8 +476,8 @@ struct VoiceSettingsCard: View {
   }
 
   private var replyRpc: (any VoiceRpc)? {
-    if let sample = model.engine as? FixtureEngine, sample.scenario == .default { return sampleReplyRpc }
-    return VoiceTalk.machineRoute(model)
+    if let sample = model.engine as? FixtureEngine, sample.scenario == .providers { return sampleReplyRpc }
+    return VoiceTalk.replyRoute(model)
   }
 }
 
@@ -491,7 +514,7 @@ private struct ReplyVoiceEditor: View {
     NavigationStack {
       Form {
         if let saved {
-          Section(machineName) {
+          Section {
             Picker("Reply voice", selection: Binding(get: { saved.provider }, set: { submit(.provider($0)) })) {
               Text("Built-in").tag("local")
               Text("ElevenLabs").tag("elevenlabs")
@@ -507,6 +530,10 @@ private struct ReplyVoiceEditor: View {
                 }
               }
             }
+          } header: {
+            Text(machineName)
+          } footer: {
+            Text(VoiceSettings.replyVoiceFooter())
           }
           Section("ElevenLabs API key") {
             if saved.hasKey { Label("Saved", systemImage: "checkmark") }
@@ -578,7 +605,7 @@ private struct ReplyVoiceEditor: View {
 }
 
 
-/// Backs the default sample's settings editor. All changes last for the
+/// Backs the settings editor in the `providers` sample, never in sample mode. All changes last for the
 /// view's lifetime and an entered key is reduced to its presence immediately.
 @MainActor
 private final class SampleReplyVoiceRpc: VoiceRpc {

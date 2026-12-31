@@ -40,7 +40,7 @@ import { windowTitle } from "@specweave-studio/shared/usageWindows";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { TimerIcon, XIcon, ZapIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useEffect, useMemo, useRef, useState } from "react";
 
 import { Tip } from "../../studio/shell/Tip";
 
@@ -70,6 +70,7 @@ const LEDGER_REFRESH_MS = 5 * MINUTE;
 const ANNOUNCEMENT_NEWS_MS = 48 * 60 * MINUTE;
 /** The banner shows this many subscriptions, one card each, and counts the rest. */
 const SHOWN = 3;
+const DISMISS_HINT = "Hide until this subscription changes";
 const LIMITS_VIEW_KEY = "specwithcode:usage-limits-view";
 
 /**
@@ -273,6 +274,11 @@ function BoostProjects({
   );
 }
 
+/** Without a browser window there is no hover or focus target for the tooltip portal. */
+function AlertTip(props: ComponentProps<typeof Tip>) {
+  return typeof window === "undefined" ? props.children : <Tip {...props} />;
+}
+
 /**
  * One line: the subject (plan, account, machines) then what happened. The account is its
  * own span that breaks anywhere, so a long address wraps in a narrow sidebar instead of
@@ -313,6 +319,9 @@ function AlertLine({
       className="rounded-sm font-medium [overflow-wrap:anywhere] outline-none focus-visible:ring-2 focus-visible:ring-ring"
       // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus opens the account's tooltip
       tabIndex={0}
+      role="group"
+      aria-label={text}
+      aria-description={tip === text ? undefined : tip}
       data-quota-alert-account={identity.kind}
     >
       {at > 0 ? (
@@ -329,14 +338,7 @@ function AlertLine({
   );
   return (
     <>
-      {label} · {/* Without a window (a server render) there is nothing to hover. */}
-      {typeof window === "undefined" ? (
-        account
-      ) : (
-        <Tip label={tip} side="bottom">
-          {account}
-        </Tip>
-      )}
+      {label} · <AlertTip label={tip}>{account}</AlertTip>
       {keepUnits(sentence.slice(lead.length + text.length))}
     </>
   );
@@ -480,6 +482,19 @@ export function QuotaAlertBanner({
         const subject = quotaAlertSubject({ machines: [] }, labelOf(lead), identityOf?.(lead));
         const boostHere =
           boostable !== undefined && group.alerts.includes(boostable) ? boostable : undefined;
+        const boostHint =
+          boostHere === undefined
+            ? undefined
+            : `New worker threads start on ${quotaAlertSubject(
+                { machines: [] },
+                labelOf(boostHere),
+                identityOf?.(boostHere),
+              )} until ${untilLabel(
+                boostHere.kind === "expectedReset"
+                  ? (boostHere.expectedUntil ?? boostHere.periodEnd)
+                  : (boostHere.windowResetsAt ?? boostHere.periodEnd),
+                now,
+              )}. Open threads and the coordinator keep their model.`;
         return (
           <section
             key={group.key}
@@ -518,18 +533,20 @@ export function QuotaAlertBanner({
                   </li>
                 ))}
               </ul>
-              <button
-                type="button"
-                className="-m-1.5 shrink-0 rounded-sm p-1.5 text-muted-foreground outline-none hover:bg-warning/16 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                aria-label={`Hide ${subject} until it changes`}
-                title="Hide until this subscription changes"
-                data-quota-alert-dismiss=""
-                // This subscription's lines only. Each comes back with its next period, a
-                // moved reset or a new kind of line, so nothing is hidden for good.
-                onClick={() => onDismiss(group.alerts)}
-              >
-                <XIcon className="size-3.5" aria-hidden />
-              </button>
+              <AlertTip label={DISMISS_HINT}>
+                <button
+                  type="button"
+                  className="-m-1.5 shrink-0 rounded-sm p-1.5 text-muted-foreground outline-none hover:bg-warning/16 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-label={`Hide ${subject} until it changes`}
+                  aria-description={DISMISS_HINT}
+                  data-quota-alert-dismiss=""
+                  // This subscription's lines only. Each comes back with its next period, a
+                  // moved reset or a new kind of line, so nothing is hidden for good.
+                  onClick={() => onDismiss(group.alerts)}
+                >
+                  <XIcon className="size-3.5" aria-hidden />
+                </button>
+              </AlertTip>
             </div>
             {boostHere !== undefined && picking === quotaAlertId(boostHere) ? (
               <BoostProjects
@@ -544,24 +561,17 @@ export function QuotaAlertBanner({
             ) : (
               <div className="flex flex-wrap gap-x-3 gap-y-1 pl-5.5">
                 {boostHere !== undefined ? (
-                  <button
-                    type="button"
-                    className={LINK}
-                    data-quota-boost-start=""
-                    title={`New worker threads start on ${quotaAlertSubject(
-                      { machines: [] },
-                      labelOf(boostHere),
-                      identityOf?.(boostHere),
-                    )} until ${untilLabel(
-                      boostHere.kind === "expectedReset"
-                        ? (boostHere.expectedUntil ?? boostHere.periodEnd)
-                        : (boostHere.windowResetsAt ?? boostHere.periodEnd),
-                      now,
-                    )}. Open threads and the coordinator keep their model.`}
-                    onClick={() => setPicking(quotaAlertId(boostHere))}
-                  >
-                    Use it for new worker threads until it resets
-                  </button>
+                  <AlertTip label={boostHint}>
+                    <button
+                      type="button"
+                      className={LINK}
+                      aria-description={boostHint}
+                      data-quota-boost-start=""
+                      onClick={() => setPicking(quotaAlertId(boostHere))}
+                    >
+                      Use it for new worker threads until it resets
+                    </button>
+                  </AlertTip>
                 ) : null}
                 <button type="button" className={LINK} onClick={onOpen}>
                   See subscriptions

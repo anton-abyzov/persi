@@ -4253,6 +4253,12 @@ export type OrchestrationV2ServerCommand =
        * send or the machine's own voice link, never from a client command.
        */
       readonly spoken?: SpokenMessageOrigin;
+      /**
+       * Server only: model to apply if `steer_active` downgrades to a new turn
+       * inside the orchestrator lock when the running turn finishes first.
+       * Never applies to an active steer or restart.
+       */
+      readonly nextTurnModelSelection?: ModelSelection;
     })
   | (Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }> & {
       /** Server only: absent from the public command schema and stripped at transport decoding. */
@@ -4286,6 +4292,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   searchThreads: "orchestration.searchThreads",
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
   getThreadProjection: "orchestration.getThreadProjection",
+  getThreadShell: "orchestration.getThreadShell",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
@@ -4372,6 +4379,18 @@ export const OrchestrationV2GetThreadProjectionInput = Schema.Struct({
 });
 export type OrchestrationV2GetThreadProjectionInput =
   typeof OrchestrationV2GetThreadProjectionInput.Type;
+
+/**
+ * One thread's list entry, asked by id. The live list leaves out archived
+ * threads and idle nested subagents, so a client that has no entry asks before
+ * it says a thread is gone. `deleted` and `missing` both mean it cannot open.
+ */
+export const OrchestrationV2ThreadShellLookup = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("found"), shell: OrchestrationV2ThreadShell }),
+  Schema.Struct({ status: Schema.Literal("deleted") }),
+  Schema.Struct({ status: Schema.Literal("missing") }),
+]);
+export type OrchestrationV2ThreadShellLookup = typeof OrchestrationV2ThreadShellLookup.Type;
 
 export const OrchestrationV2SubscribeShellInput = Schema.Struct({
   /**
@@ -4764,6 +4783,10 @@ export const OrchestrationV2RpcSchemas = {
   getThreadProjection: {
     input: OrchestrationV2GetThreadProjectionInput,
     output: OrchestrationV2ThreadProjection,
+  },
+  getThreadShell: {
+    input: OrchestrationV2GetThreadProjectionInput,
+    output: OrchestrationV2ThreadShellLookup,
   },
   getWorkflowScript: {
     input: OrchestrationV2GetWorkflowScriptInput,

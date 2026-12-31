@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "./effortLevel.ts";
 /**
  * Cross-model adversarial review: which model reviews work another model did.
  * The reviewer order is walked by the fallback system (`describeFallbackOrder`),
@@ -157,7 +158,12 @@ export function reviewerOrderGroups(input: {
     input.reviewers.length > 0
       ? input.reviewers.map((saved) => ({
           entry: withTrackEffort(
-            fitSavedTrackEntry("review", saved, input.providers, input.sourceOrder),
+            fitSavedTrackEntry(
+              "review",
+              withoutLongRunningEffort(saved),
+              input.providers,
+              input.sourceOrder,
+            ),
             input.providers,
             trackStartEffort("review", saved.model),
           ),

@@ -3,9 +3,9 @@ import * as Cloudflare from "alchemy/Cloudflare";
 import * as Drizzle from "alchemy/Drizzle";
 import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
-import type { SQL } from "drizzle-orm";
+import { getColumns, is, SQL, sql } from "drizzle-orm";
 import type { EffectSQLiteD1Database } from "drizzle-orm/effect-d1";
-import { SQLiteDialect } from "drizzle-orm/sqlite-core";
+import { SQLiteDialect, type SQLiteInsertValue, type SQLiteTable } from "drizzle-orm/sqlite-core";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type { SqlError } from "effect/sql/SqlError";
@@ -31,6 +31,26 @@ const dialect = new SQLiteDialect();
 export const rawQuery = (query: SQL): BatchableQuery => ({
   toSQL: () => dialect.sqlToQuery(query),
 });
+
+/**
+ * One row for `insert(table).select(...)`, written only while `condition`
+ * holds. The insert statement checks it, so nothing can commit in between.
+ * Values are encoded as `values()` encodes them. Pass it as is: a builder made
+ * from the Worker's `db` proxy renders as nothing inside another query.
+ */
+export const rowWhere = <T extends SQLiteTable>(
+  table: T,
+  row: SQLiteInsertValue<T>,
+  condition: SQL,
+): SQL => {
+  const values = row as unknown as Record<string, unknown>;
+  // Drizzle names every column of the table, in this order, for a raw select.
+  const columns = Object.entries(getColumns<SQLiteTable>(table)).map(([key, column]) => {
+    const value = values[key] === undefined ? (column.default ?? null) : values[key];
+    return is(value, SQL) ? value : sql.param(value, column);
+  });
+  return sql`select ${sql.join(columns, sql`, `)} where ${condition}`;
+};
 
 /**
  * Runs the queries as one D1 batch: a single implicit transaction that

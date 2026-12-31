@@ -219,7 +219,8 @@ describe("who owns a worktree no chat pass decides", () => {
         );
         yield* f.recordThread(`thread-${index}`, folder);
       }
-      yield* TestClock.adjust("61 minutes");
+      // Past six hours, so the pass for idle folders runs again as it did in the first sweep.
+      yield* TestClock.adjust("7 hours");
       f.seen.statements = 0;
       yield* f.sweep;
       expect(f.seen.statements).toBe(forOneFolder);

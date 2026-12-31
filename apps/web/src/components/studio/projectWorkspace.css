@@ -490,6 +490,9 @@
     outline: 2px solid var(--desk-moss);
     outline-offset: 2px;
   }
+  & .project-search-box > input {
+    padding-inline-end: 32px;
+  }
   /* The search wrapper draws the frame; its input drops the dialog's input box. */
   & .project-settings-search > input {
     min-width: 0;
@@ -1126,12 +1129,22 @@
   }
 }
 
+/* A bare search input with its clear button over the end. */
+@utility project-search-box {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  & > input {
+    min-width: 0;
+    flex: 1;
+    padding-inline-end: 32px;
+  }
+}
+
 @utility project-memory-find {
   display: block;
   margin: 16px 0 0;
-  & > input {
-    width: 100%;
-  }
 }
 
 @utility project-memory-groups {
@@ -1292,10 +1305,6 @@
 
 @utility project-knowledge-search {
   margin: 18px 0 8px;
-  & > input {
-    flex: 1;
-    min-width: 0;
-  }
 }
 
 @utility project-knowledge-results {
@@ -1331,7 +1340,7 @@
   display: flex;
   gap: 8px;
   margin-bottom: 22px;
-  & button {
+  & button:not([data-search-clear]) {
     white-space: nowrap;
     border: 1px solid var(--desk-line);
   }

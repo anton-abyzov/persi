@@ -1080,6 +1080,140 @@ describe("board passes", () => {
     });
   });
 
+  /** Makes the next reads of `file` wait until `release` is called, then answer `content`. */
+  function holdReads(file: string, real: string, content: string) {
+    const readFile = readFileCalls.getMockImplementation()!;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const reading = new Promise<void>((resolve) => {
+      readFileCalls.mockImplementation((async (path: never, ...rest: never[]) => {
+        if (String(path) !== real && String(path) !== file) return readFile(path, ...rest);
+        resolve();
+        await held;
+        return Buffer.from(content);
+      }) as never);
+    });
+    return {
+      reading,
+      stopHolding: () => readFileCalls.mockImplementation(readFile),
+      release: () => {
+        readFileCalls.mockImplementation(readFile);
+        release();
+      },
+    };
+  }
+
+  it("lets the auto-start sweep join a running Board pass, and never the other way", async () => {
+    const root = await project();
+    const folder = await increment(root, "0001-ready", {
+      status: "planned",
+      tasks: 1,
+      metadata: { authorized: true },
+    });
+    const metadata = NodePath.join(folder, "metadata.json");
+    const planned = await NodeFSP.readFile(metadata, "utf8");
+    const real = await NodeFSP.realpath(metadata);
+    const write = (status: string) =>
+      NodeFSP.writeFile(metadata, JSON.stringify({ ...JSON.parse(planned), status }));
+    const SWEEP_MS = 5 * 60_000;
+
+    // The sweep asks while a Board pass runs: it takes that pass's answer.
+    let hold = holdReads(metadata, real, planned);
+    try {
+      const board = readProjectBoard(root, { now: NOW });
+      await hold.reading;
+      hold.stopHolding();
+      const sweep = readProjectBoard(root, { now: NOW, quietForMs: SWEEP_MS });
+      // Written after both asked: a pass of the sweep's own would see it.
+      await write("active");
+      hold.release();
+      expect((await board).cards[0]).toMatchObject({ status: "planned" });
+      expect((await sweep).cards[0]).toMatchObject({ status: "planned" });
+    } finally {
+      hold.release();
+    }
+
+    // The Board asks while a sweep pass runs: it reads for itself, after it.
+    await write("planned");
+    const current = await NodeFSP.readFile(metadata, "utf8");
+    hold = holdReads(metadata, real, current);
+    try {
+      const sweep = readProjectBoard(root, { now: NOW, quietForMs: SWEEP_MS });
+      await hold.reading;
+      hold.stopHolding();
+      const board = readProjectBoard(root, { now: NOW });
+      await write("active");
+      hold.release();
+      expect((await sweep).cards[0]).toMatchObject({ status: "planned" });
+      expect((await board).cards[0]).toMatchObject({ status: "active" });
+    } finally {
+      hold.release();
+    }
+  });
+
+  it("does not let another checkout's pass from before a move answer after it", async () => {
+    const id = "0001-shared";
+    const root = await repository("project-board-checkouts-", roots);
+    await increment(root, id, { status: "planned", tasks: 2, metadata: { authorized: true } });
+    // The worktree is a project of its own, and the project folder lists its copy.
+    const lane = await worktree(root, "lane", commitAll(root, "one"), roots);
+    const folder = NodePath.join(lane, ".specweave/increments", id);
+    await NodeFSP.writeFile(NodePath.join(folder, "ledger.jsonl"), `${event("T-01", "claim")}\n`);
+    const metadata = NodePath.join(folder, "metadata.json");
+    const planned = await NodeFSP.readFile(metadata, "utf8");
+    const real = await NodeFSP.realpath(metadata);
+    const holding: { hold?: ReturnType<typeof holdReads> } = {};
+    let late: Promise<unknown> = Promise.resolve();
+    try {
+      const moved = await moveProjectBoardCard(lane, {
+        incrementId: id,
+        target: "active",
+        now: NOW,
+        runSpecweaveCli: async () => {
+          // The project folder's Board reads the worktree's copy, and waits there.
+          const hold = holdReads(metadata, real, planned);
+          holding.hold = hold;
+          late = readProjectBoard(root, { now: NOW });
+          await hold.reading;
+          hold.stopHolding();
+          await NodeFSP.writeFile(
+            metadata,
+            JSON.stringify({ ...JSON.parse(planned), status: "active" }),
+          );
+          return { exitCode: 0, stdout: "", stderr: "" };
+        },
+      });
+      expect(moved.ok).toBe(true);
+      const after = readProjectBoard(root, { now: NOW });
+      holding.hold?.release();
+      await late;
+      expect((await after).cards.find((card) => card.incrementId === id)).toMatchObject({
+        status: "active",
+        source: { kind: "worktree" },
+      });
+    } finally {
+      holding.hold?.release();
+    }
+  });
+
+  it("opens a worktree copy by its spec at once, though a list just found none", async () => {
+    const id = "0001-spec";
+    const root = await repository("project-board-spec-", roots);
+    await increment(root, id, { status: "active", tasks: 2 });
+    const lane = await worktree(root, "lane", commitAll(root, "one"), roots);
+    const folder = NodePath.join(lane, ".specweave/increments", id);
+    const specFile = NodePath.join(folder, "spec.md");
+    const written = await NodeFSP.readFile(specFile, "utf8");
+    await NodeFSP.rm(specFile);
+    // The worktree's copy leads by its ledger, but a copy with no spec is passed over.
+    await NodeFSP.writeFile(NodePath.join(folder, "ledger.jsonl"), `${event("T-01", "claim")}\n`);
+    const listed = (await readProjectBoard(root, { now: NOW })).cards[0];
+    expect(listed?.source?.kind).not.toBe("worktree");
+    // The spec arrives with no change to the metadata. Opening the card looks again.
+    await NodeFSP.writeFile(specFile, written);
+    expect((await cardAt(root, id, NOW))?.source).toMatchObject({ kind: "worktree" });
+  });
+
   it("shares one pass between two spellings of a project folder", async () => {
     const root = await project();
     await increment(root, "0001-linked", { status: "planned", tasks: 1 });

@@ -296,3 +296,21 @@ describe("heldModelOptions", () => {
     expect(heldModelOptions(held, [], CODEX)).toEqual([{ id: "ultracode", value: true }]);
   });
 });
+
+it("never carries or holds a long-running effort", () => {
+  const astra: ReadonlyArray<ProviderOptionDescriptor> = [
+    {
+      id: "reasoningEffort",
+      label: "Reasoning",
+      type: "select",
+      options: [level("medium", "Medium"), level("persistent", "Persistent")],
+    },
+  ];
+  const carried = carryModelOptions({
+    previous: [{ id: "reasoningEffort", value: "persistent" }],
+    previousDescriptors: astra,
+    nextDescriptors: astra,
+  });
+  expect(carried.options).toEqual([]);
+  expect(heldModelOptions([{ id: "reasoningEffort", value: "persistent" }], [], [])).toEqual([]);
+});

@@ -600,6 +600,40 @@ describe("ProjectFolderChange", () => {
     expect(container.querySelector("[data-folder-blocked]")).toBeNull();
   });
 
+  it("holds the change until the person accepts that plan cards read other increments", async () => {
+    state.folderCheck.mockResolvedValue({
+      _tag: "Success",
+      value: check({
+        sameRepository: true,
+        planning: {
+          currentRoot: stub,
+          currentIncrements: 40,
+          targetRoot: null,
+          targetIncrements: 0,
+          brokenLinks: ["0007-auth"],
+          changes: true,
+        },
+      }),
+    });
+    state.changeFolder.mockResolvedValue({ _tag: "Success", value: {} });
+    render();
+    await typeFolder(parent);
+    await click("Check");
+    expect(container.querySelector("[data-folder-planning]")?.textContent).toContain("0007-auth");
+    expect(button("Change folder").disabled).toBe(true);
+
+    const confirm = [...container.querySelectorAll("label")]
+      .find((label) => label.textContent === "Plan cards should read the new folder's increments")!
+      .querySelector("input")!;
+    await act(async () => confirm.click());
+    expect(button("Change folder").disabled).toBe(false);
+    await click("Change folder");
+    expect(state.changeFolder).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "host",
+      input: { projectId: "sample-project", workspaceRoot: parent, confirmPlanningImpact: true },
+    });
+  });
+
   it("reports kept threads after moving up to the umbrella, not that every thread moved", async () => {
     const repository = "/Users/me/Projects/sw-sample-project/repositories/sample-project/api";
     state.folderCheck.mockResolvedValue({
@@ -641,6 +675,44 @@ describe("ProjectFolderChange", () => {
     );
     expect(container.textContent).not.toContain("Same repository");
     expect(button("Change folder").disabled).toBe(true);
+  });
+
+  it("warns about other projects inside or around the folder, deleted ones included", async () => {
+    const other = (n: number, patch: { relation?: "inside" | "contains"; deleted?: boolean }) => ({
+      id: `p${n}`,
+      title: `Repo ${n}`,
+      workspaceRoot: `${parent}/repositories/sample-project/repo-${n}`,
+      relation: "inside" as const,
+      deleted: false,
+      ...patch,
+    });
+    state.folderCheck.mockResolvedValue({
+      _tag: "Success",
+      value: check({
+        sameRepository: true,
+        nestedProjects: [
+          other(1, {}),
+          other(2, { deleted: true }),
+          other(3, { relation: "contains" }),
+          other(4, {}),
+          other(5, {}),
+          other(6, {}),
+        ],
+      } as unknown as Partial<ProjectFolderCheck>),
+    });
+    render();
+    await typeFolder(parent);
+    await click("Check");
+    const line = container.querySelector("[data-folder-nested-projects]")?.textContent ?? "";
+    expect(line).toContain(
+      '"Repo 1" (inside the new folder), "Repo 2" (inside the new folder, deleted), "Repo 3" (contains it)',
+    );
+    expect(line).toContain('"Repo 5" (inside the new folder) and 1 more.');
+    expect(line).not.toContain("Repo 6");
+    expect(line).toContain(
+      "A deleted project's threads, memory and routines do not come back with this change.",
+    );
+    expect(button("Change folder").disabled).toBe(false);
   });
 
   it("says what the new folder holds and offers, unticked, to flip a switch that differs", async () => {

@@ -13,12 +13,16 @@ import {
   WS_METHODS,
 } from "@specweave-studio/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import {
@@ -34,9 +38,11 @@ import { createProjectFaviconCache } from "../projectFaviconCache.ts";
 import { resolveMediaSource } from "../mediaSource.ts";
 import { resolveViewedImageAsset } from "../work-log/presentation.ts";
 import {
+  assetUrlStateFromResult,
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   InvalidAssetCollectionKeyError,
+  isTransientAssetFailure,
   parseAssetCollectionKey,
 } from "./assets.ts";
 
@@ -65,6 +71,7 @@ describe("asset collection keys", () => {
 describe("createAssetEnvironmentAtoms", () => {
   it.effect.each([
     { name: "missing video", path: "/tmp/clip.mp4", fallback: true },
+    { name: "literal filename characters", path: "/tmp/frame#one?two.png", fallback: true },
     { name: "windows path", path: "C:\\Users\\demo\\clip.mp4", fallback: true },
     { name: "inspection failure", path: "/tmp/clip.mp4", error: "inspection", fallback: true },
     { name: "foreign thread", path: "/tmp/clip.mp4", error: "context", fallback: true },
@@ -74,6 +81,7 @@ describe("createAssetEnvironmentAtoms", () => {
     { name: "primary reconnect", path: "/tmp/frame.png", primary: "reconnecting" },
     { name: "same environment", path: "/tmp/clip.mp4", primary: "same" },
     { name: "non-media", path: "/tmp/report.html" },
+    { name: "non-media behind a media-like name", path: "/tmp/frame.png?report.html" },
     { name: "authorization failure", path: "/tmp/clip.mp4", error: "auth" },
   ])("uses the correct environment for $name", (scenario) =>
     Effect.gen(function* () {
@@ -365,6 +373,173 @@ describe("createAssetEnvironmentAtoms", () => {
         resources: [...resources].toReversed(),
       }),
     ).not.toBe(assets.createUrls({ environmentId, resources }));
+  });
+});
+
+describe("asset URL retries", () => {
+  const remoteId = EnvironmentId.make("remote");
+  const localId = EnvironmentId.make("local");
+  const resource = {
+    _tag: "media-file" as const,
+    threadId: ThreadId.make("thread"),
+    path: "/tmp/example/chart.png",
+  };
+  const busy = new AssetWorkspaceAssetInspectionError({ resource, cause: new Error("busy") });
+  const missing = new AssetWorkspaceAssetNotFoundError({ resource });
+  const minted: AssetCreateUrlResult = { relativeUrl: "/api/assets/chart.png", expiresAt: 999999 };
+
+  type Refusal = AssetWorkspaceAssetInspectionError | AssetWorkspaceAssetNotFoundError;
+
+  /** Asks the remote environment for one URL; `reply` answers each of its requests in turn. */
+  const startQuery = Effect.fn("TestAssetRetry.startQuery")(function* (
+    reply: (requestNumber: number) => Effect.Effect<AssetCreateUrlResult, Refusal>,
+    localReply?: Effect.Effect<AssetCreateUrlResult, Refusal>,
+  ) {
+    let remoteRequests = 0;
+    // One entry per remote request, so a test moves the clock only once a request was made.
+    const asked = yield* Queue.unbounded<number>();
+    const supervisors = new Map<
+      EnvironmentId,
+      EnvironmentSupervisor.EnvironmentSupervisor["Service"]
+    >();
+    for (const environmentId of [remoteId, localId]) {
+      const client = {
+        [WS_METHODS.assetsCreateUrl]: () =>
+          Effect.suspend(() => {
+            if (environmentId === localId) return localReply ?? Effect.die("unexpected request");
+            remoteRequests += 1;
+            Queue.offerUnsafe(asked, remoteRequests);
+            return reply(remoteRequests);
+          }),
+      } as unknown as WsRpcProtocolClient;
+      supervisors.set(
+        environmentId,
+        EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: new PrimaryConnectionTarget({
+            environmentId,
+            label: environmentId,
+            httpBaseUrl: `https://${environmentId}.test`,
+            wsBaseUrl: `wss://${environmentId}.test`,
+          }),
+          state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+            ...AVAILABLE_CONNECTION_STATE,
+            phase: "connected" as const,
+          }),
+          session: yield* SubscriptionRef.make(Option.some({ client } as RpcSession)),
+          prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        }),
+      );
+    }
+    const environments = EnvironmentRegistry.EnvironmentRegistry.of({
+      run: (id, effect) =>
+        Effect.provideService(
+          effect,
+          EnvironmentSupervisor.EnvironmentSupervisor,
+          supervisors.get(id)!,
+        ),
+      followStream: (id, stream) =>
+        Stream.provideService(
+          stream,
+          EnvironmentSupervisor.EnvironmentSupervisor,
+          supervisors.get(id)!,
+        ),
+    } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+    const registry = AtomRegistry.make();
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    const assets = createAssetEnvironmentAtoms(
+      Atom.runtime(
+        Layer.mergeAll(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+          // The test's clock, so retry waits move with `TestClock.adjust`.
+          Layer.succeed(Clock.Clock, yield* Clock.Clock),
+        ),
+      ),
+      localReply === undefined
+        ? undefined
+        : Atom.make({ environmentId: localId, httpBaseUrl: "https://local.test" }),
+    );
+    const answer = yield* AtomRegistry.getResult(
+      registry,
+      assets.createUrl({ environmentId: remoteId, input: { resource } }),
+      { suspendOnWaiting: true },
+    ).pipe(Effect.exit, Effect.forkChild);
+    return {
+      asked,
+      state: Fiber.join(answer).pipe(
+        Effect.map((exit) =>
+          assetUrlStateFromResult(AsyncResult.fromExit(exit), "https://remote.test"),
+        ),
+      ),
+      requests: () => remoteRequests,
+    };
+  });
+
+  it.effect("loads once a busy machine can check the file", () =>
+    Effect.gen(function* () {
+      const query = yield* startQuery((requestNumber) =>
+        requestNumber < 3 ? Effect.fail(busy) : Effect.succeed(minted),
+      );
+      expect(yield* Queue.take(query.asked)).toBe(1);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Queue.take(query.asked)).toBe(2);
+      yield* TestClock.adjust("2 seconds");
+
+      expect(yield* query.state).toEqual({
+        _tag: "Success",
+        url: "https://remote.test/api/assets/chart.png",
+        expiresAt: 999999,
+      });
+      expect(query.requests()).toBe(3);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("asks for a missing file once", () =>
+    Effect.gen(function* () {
+      const query = yield* startQuery(() => Effect.fail(missing));
+      yield* Queue.take(query.asked);
+      yield* TestClock.adjust("30 seconds");
+
+      const state = yield* query.state;
+      expect(state).toEqual({ _tag: "Failure", errorTag: "AssetWorkspaceAssetNotFoundError" });
+      expect(isTransientAssetFailure(state)).toBe(false);
+      expect(query.requests()).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { name: "alone", localReply: undefined },
+    { name: "when this machine has no copy either", localReply: Effect.fail(missing) },
+  ])("reports a busy machine after three retries, $name", ({ localReply }) =>
+    Effect.gen(function* () {
+      const query = yield* startQuery(() => Effect.fail(busy), localReply);
+      for (const delay of ["1 second", "2 seconds", "4 seconds"] as const) {
+        yield* Queue.take(query.asked);
+        yield* TestClock.adjust(delay);
+      }
+
+      const state = yield* query.state;
+      expect(state).toEqual({ _tag: "Failure", errorTag: "AssetWorkspaceAssetInspectionError" });
+      expect(isTransientAssetFailure(state)).toBe(true);
+      expect(query.requests()).toBe(4);
+    }).pipe(Effect.scoped),
+  );
+
+  it("names the error behind a failed result only when it is known", () => {
+    expect(
+      assetUrlStateFromResult(AsyncResult.failure(Cause.fail(missing)), "https://remote.test"),
+    ).toEqual({ _tag: "Failure", errorTag: "AssetWorkspaceAssetNotFoundError" });
+    const unknown = assetUrlStateFromResult(
+      AsyncResult.failure(Cause.die("broken")),
+      "https://remote.test",
+    );
+    expect(unknown).toEqual({ _tag: "Failure" });
+    expect(isTransientAssetFailure(unknown)).toBe(false);
+    expect(assetUrlStateFromResult(AsyncResult.initial(true), "https://remote.test")).toEqual({
+      _tag: "Loading",
+    });
   });
 });
 

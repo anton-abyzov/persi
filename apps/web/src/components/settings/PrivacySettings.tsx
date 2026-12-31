@@ -250,8 +250,8 @@ export function PrivacySettingsPanel() {
               <CollapsibleTrigger render={<Button size="sm" variant="outline" />}>
                 {tx("Technical details")}
               </CollapsibleTrigger>
-              <CollapsiblePanel className="pt-3">
-                <p className="text-xs leading-relaxed text-muted-foreground">
+              <CollapsiblePanel>
+                <p className="pt-3 text-xs leading-relaxed text-muted-foreground">
                   {tx(
                     "There is no built-in analytics destination. Enabling collection requires STUDIO_TELEMETRY_ENABLED=true and a PostHog host and key on the server. To disable it, set STUDIO_TELEMETRY_ENABLED=false and restart the server. External OpenTelemetry export is configured separately. These indicators show startup settings, not confirmed delivery.",
                   )}

@@ -4,7 +4,7 @@
 // worker runs, so children stay live.
 import { fixtureProjectDatabase, projectFixture } from "../project/ProjectWorkspace.testkit.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
@@ -14,12 +14,15 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  type Project,
   type ServerProvider,
 } from "@specweave-studio/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
+import * as ServerConfig from "../config.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -77,24 +80,26 @@ const codexProvider: ServerProvider = {
   slashCommands: [],
   skills: [],
 };
-const layerTest = OrchestratorMcpService.layer.pipe(
-  Layer.provideMerge(layerThreads),
-  Layer.provide(
-    Layer.mergeAll(
-      NodeServices.layer,
-      layerAdapters,
-      Layer.mock(ProviderRegistry.ProviderRegistry)({
-        getProviders: Effect.succeed([codexProvider]),
-        refreshInstance: () => Effect.succeed([codexProvider]),
-      }),
-      Layer.mock(ProjectService.ProjectService)({
-        getById: (id) => Effect.succeedSome(projectFixture(id)),
-      }),
-      Layer.mock(SecretRequests.SecretRequests)({}),
-      Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+const layerFor = (project: Partial<Project> = {}) =>
+  OrchestratorMcpService.layer.pipe(
+    Layer.provideMerge(layerThreads),
+    Layer.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        layerAdapters,
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([codexProvider]),
+          refreshInstance: () => Effect.succeed([codexProvider]),
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: (id) => Effect.succeedSome(projectFixture(id, project)),
+        }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      ),
     ),
-  ),
-);
+  );
+const layerTest = layerFor();
 
 const scopeOf = (
   threadId: ThreadId,
@@ -268,4 +273,56 @@ it.effect("a chain is refused one level past the depth limit", () =>
       `a new child would sit at depth ${MAX_DELEGATION_DEPTH + 1} (max ${MAX_DELEGATION_DEPTH})`,
     );
   }).pipe(Effect.ensuring(detachAll), Effect.provide(layerTest)),
+);
+
+it.effect('"new" in a folder without SpecWeave starts no worker and leaves the folder alone', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "delegate-no-specweave-" });
+    yield* Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:delegate-no-specweave");
+      yield* coordinatorAfterTurn(threadId);
+      const scope = scopeOf(threadId);
+      attachTracked(scope);
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const needed = {
+        launched: false,
+        needs: "specweave",
+        specweaveSetupRequest: { threadId, state: "asking" },
+      };
+
+      const delegated = yield* service.delegateTask(scope, {
+        task: "Plan the release.",
+        target,
+        increment: "new",
+        mode: "async",
+        clientRequestId: "no-specweave-delegate",
+      });
+      expect(delegated).toMatchObject(needed);
+      // One entry with "new" stops the whole batch.
+      const created = yield* service.createThreads(scope, {
+        threads: [
+          { title: "Check the build", prompt: "Check the build.", target, increment: "none" },
+          { title: "Plan the release", prompt: "Plan the release.", target, increment: "new" },
+        ],
+        clientRequestId: "no-specweave-create",
+      });
+      expect(created).toMatchObject(needed);
+
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const listed = yield* threads.listProjectThreads({ projectId, includeSubagents: true });
+      expect(listed.map((thread) => thread.id)).toEqual([threadId]);
+      expect(yield* fs.readDirectory(workspaceRoot)).toEqual([]);
+    }).pipe(
+      Effect.ensuring(detachAll),
+      Effect.provide(
+        layerFor({ workspaceRoot }).pipe(
+          // The setup card is kept in the server's state folder.
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "delegate-no-specweave-state-" }),
+          ),
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

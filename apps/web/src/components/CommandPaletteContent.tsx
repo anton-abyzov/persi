@@ -7,14 +7,17 @@ import {
   useRef,
 } from "react";
 
+import { cn } from "~/lib/utils";
 import { Command, CommandFooter, CommandInput, CommandPanel } from "./ui/command";
 import { Kbd, KbdGroup } from "./ui/kbd";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 type CommandPaletteContentProps = Omit<ComponentProps<typeof Command>, "children"> & {
   readonly children: ReactNode;
   readonly escapeLabel?: ReactNode;
   readonly footerActionLabel?: ReactNode;
   readonly footerTrailing?: ReactNode;
+  /** Controls over the end of the input. Left out, the input gets a clear button. */
   readonly inputAccessory?: ReactNode;
   /** A line under the input, such as dictation status. */
   readonly inputStatus?: ReactNode;
@@ -75,8 +78,23 @@ export function CommandPaletteContent({
     >
       <Command {...commandProps}>
         <div className="relative">
-          <CommandInput {...inputProps} ref={inputRef} />
-          {inputAccessory}
+          <CommandInput
+            {...inputProps}
+            className={cn(
+              inputAccessory === undefined && "*:data-[slot=autocomplete-input]:pe-10!",
+              inputProps.className,
+            )}
+            ref={inputRef}
+          />
+          {inputAccessory === undefined ? (
+            <SearchClearButton
+              overlay
+              className="end-3"
+              value={typeof commandProps.value === "string" ? commandProps.value : ""}
+            />
+          ) : (
+            inputAccessory
+          )}
         </div>
         {inputStatus}
         <CommandPanel

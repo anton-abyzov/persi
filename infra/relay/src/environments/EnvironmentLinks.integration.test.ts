@@ -10,12 +10,18 @@ import * as Layer from "effect/Layer";
 
 import * as AccountDeletion from "../account/AccountDeletion.ts";
 import * as RelayDb from "../db.ts";
-import { relayEnvironmentLinks } from "../persistence/schema.ts";
+import {
+  relayAccountDeletions,
+  relayAgentActivityRows,
+  relayEnvironmentLinks,
+} from "../persistence/schema.ts";
 import { layerSqliteRelayDb } from "../testing/sqliteD1.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 
 // EnvironmentLinks on a real SQLite D1: what the stored rows look like after
 // a machine links under one account and then under another.
+
+const now = "2026-11-25T00:00:00.000Z";
 
 const request: RelayEnvironmentLinkRequest = {
   proof: "unused",
@@ -65,6 +71,7 @@ const rows = Effect.gen(function* () {
       userId: relayEnvironmentLinks.userId,
       environmentPublicKey: relayEnvironmentLinks.environmentPublicKey,
       revokedAt: relayEnvironmentLinks.revokedAt,
+      holdWebhooksWhileOffline: relayEnvironmentLinks.holdWebhooksWhileOffline,
     })
     .from(relayEnvironmentLinks)
     .where(eq(relayEnvironmentLinks.environmentId, "env-1"));
@@ -144,6 +151,84 @@ describe("EnvironmentLinks on SQLite D1", () => {
       yield* link("user-a", "key-2");
       const stored = yield* rows;
       expect(stored["user-a"]).toMatchObject({ environmentPublicKey: "key-2", revokedAt: null });
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  // An environment id is public: another account linking it with its own key
+  // must not switch the opt-in on for this one.
+  it.effect("carries the webhook-hold opt-in over only from links with the same key", () =>
+    Effect.gen(function* () {
+      yield* link("user-a", "key-1");
+      const links = yield* EnvironmentLinks.EnvironmentLinks;
+      yield* links.setHoldWebhooksWhileOffline({
+        environmentId: "env-1",
+        environmentPublicKey: "key-1",
+        holdWebhooksWhileOffline: true,
+      });
+      yield* link("user-b", "key-2");
+      yield* link("user-c", "key-1");
+      const stored = yield* rows;
+      expect(stored["user-b"]?.holdWebhooksWhileOffline).toBe(false);
+      expect(stored["user-c"]?.holdWebhooksWhileOffline).toBe(true);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("refuses a link once the account's deletion has started", () =>
+    Effect.gen(function* () {
+      const db = yield* RelayDb.RelayDb;
+      yield* db.insert(relayAccountDeletions).values({ userId: "user-a", startedAt: now });
+      expect(Exit.isFailure(yield* Effect.exit(link("user-a", "key-1")))).toBe(true);
+      yield* link("user-b", "key-1");
+      expect(Object.keys(yield* rows)).toEqual(["user-b"]);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("deletes a machine's thread activity when its last active link goes", () =>
+    Effect.gen(function* () {
+      const db = yield* RelayDb.RelayDb;
+      // Inserted directly: linking a machine ends every other account's link to its key.
+      yield* db.insert(relayEnvironmentLinks).values(
+        [
+          ["user-a", "key-1"],
+          ["user-b", "key-1"],
+          ["user-c", "key-2"],
+        ].map(([userId, environmentPublicKey]) => ({
+          userId: userId!,
+          environmentId: "env-1",
+          environmentPublicKey: environmentPublicKey!,
+          endpointHttpBaseUrl: "https://env.example.test",
+          endpointWsBaseUrl: "wss://env.example.test",
+          endpointProviderKind: "cloudflare_tunnel",
+          createdAt: now,
+          updatedAt: now,
+        })),
+      );
+      yield* db.insert(relayAgentActivityRows).values(
+        ["key-1", "key-2"].map((environmentPublicKey) => ({
+          environmentId: "env-1",
+          environmentPublicKey,
+          threadId: `thread-of-${environmentPublicKey}`,
+          stateJson: { threadTitle: "Thread" } as never,
+          updatedAt: now,
+          createdAt: now,
+        })),
+      );
+      const links = yield* EnvironmentLinks.EnvironmentLinks;
+      const unlink = (userId: string) =>
+        Effect.gen(function* () {
+          yield* links.revokeForUser({
+            userId,
+            environmentId: "env-1",
+            environmentPublicKey: "key-1",
+          });
+          const kept = yield* db
+            .select({ threadId: relayAgentActivityRows.threadId })
+            .from(relayAgentActivityRows);
+          return kept.map((row) => row.threadId).toSorted();
+        });
+      // user-b can still read it through its own link.
+      expect(yield* unlink("user-a")).toEqual(["thread-of-key-1", "thread-of-key-2"]);
+      expect(yield* unlink("user-b")).toEqual(["thread-of-key-2"]);
     }).pipe(Effect.provide(makeLayer())),
   );
 });

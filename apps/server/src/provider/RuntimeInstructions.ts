@@ -268,7 +268,7 @@ The user's attention is scarce and tokens are cheap: lead with the visual that e
  * Artifacts shelf. RuntimeInstructions.test.ts caps its length.
  */
 export const STUDIO_REPORTS_INSTRUCTIONS = `<reports>
-Keep charts in saved reports. Documents you make or cite live in Persi: save each as a report with studio_report_save (or as Markdown in the increment's reports/ folder) and link the saved file. When a linked report has blockers, repeat them in chat below the link. Never publish to or link a provider-hosted page (claude.ai artifacts or docs, ChatGPT canvases or shares); import a document another tool made first, with its source and original link.
+Keep charts in saved reports. Documents you make or cite live in Persi: save each as a report with studio_report_save (or as Markdown in the increment's reports/ folder) and link the saved file. When a linked report has blockers, repeat them in chat below the link. Never publish to or link a provider-hosted page (claude.ai artifacts or docs, ChatGPT canvases or shares); import a document another tool made first, with its source and original link. Keep linked and embedded files where they are; copy temp files somewhere lasting first.
 </reports>`;
 
 /**
@@ -317,26 +317,30 @@ export function takesRecommendedOptions(policy: {
   return policy.runtimeMode === "full-access" && policy.interactionMode !== "plan";
 }
 
+const CONCISE_RESPONSE_STYLE = `<response_style mode="concise">
+- Lead with the result. Skip narration, restating the request and closing recaps.
+- Lead numeric breakdowns with a chart, then 1-3 sentences. No duplicate tables or lists. Give full detail when asked.
+- For a coordinator or parent thread, give a few plain sentences and the path or link that proves it; put more in a file, never compressed. Label paragraphs (**Outcome:**, **Evidence:**) only when needed.
+- ${REPORT_RULES}
+- Ask workers and subagents you brief to report the same way.
+</response_style>`;
+
+const DETAILED_RESPONSE_STYLE = `<response_style mode="detailed">
+- Lead with the result. Lead numeric breakdowns with a chart. Give evidence, trade-offs, open questions and verification steps. Use short headers or lists.
+- Reporting to a coordinator or parent thread, write the result as paragraphs that open with bold labels (**Outcome:**, **Evidence:**).
+- ${REPORT_RULES}
+- Ask workers and subagents you brief to report the same way.
+</response_style>`;
+
 /**
  * How every Persi agent writes, whatever its provider: the user's reply,
  * a worker's report to its coordinator, and the briefs it writes. Concise
  * follows Claude Code's Concise output style. Include the shared writing and
  * formatting blocks in both constants: Pi embeds these directly.
  */
-export const STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS = `<response_style mode="concise">
-- Lead with the result. Skip narration, restating the request and closing recaps.
-- Lead numeric breakdowns with a chart, then 1-3 sentences. No duplicate tables or lists. Give full detail when asked.
-- For a coordinator or parent thread, give a few plain sentences and the path or link that proves it; put more in a file, never compressed. Label paragraphs (**Outcome:**, **Evidence:**) only when needed.
-- ${REPORT_RULES}
-- Ask workers and subagents you brief to report the same way.
-</response_style>\n\n${STUDIO_PRESENTATION_INSTRUCTIONS}\n\n${STUDIO_REPORTS_INSTRUCTIONS}\n\n${STUDIO_WRITING_INSTRUCTIONS}\n\n${STUDIO_OUTPUT_FORMATTING_INSTRUCTIONS}`;
+export const STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS = `${CONCISE_RESPONSE_STYLE}\n\n${STUDIO_PRESENTATION_INSTRUCTIONS}\n\n${STUDIO_REPORTS_INSTRUCTIONS}\n\n${STUDIO_WRITING_INSTRUCTIONS}\n\n${STUDIO_OUTPUT_FORMATTING_INSTRUCTIONS}`;
 
-export const STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS = `<response_style mode="detailed">
-- Lead with the result. Lead numeric breakdowns with a chart. Give evidence, trade-offs, open questions and verification steps. Use short headers or lists.
-- Reporting to a coordinator or parent thread, write the result as paragraphs that open with bold labels (**Outcome:**, **Evidence:**).
-- ${REPORT_RULES}
-- Ask workers and subagents you brief to report the same way.
-</response_style>\n\n${STUDIO_PRESENTATION_INSTRUCTIONS}\n\n${STUDIO_REPORTS_INSTRUCTIONS}\n\n${STUDIO_WRITING_INSTRUCTIONS}\n\n${STUDIO_OUTPUT_FORMATTING_INSTRUCTIONS}`;
+export const STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS = `${DETAILED_RESPONSE_STYLE}\n\n${STUDIO_PRESENTATION_INSTRUCTIONS}\n\n${STUDIO_REPORTS_INSTRUCTIONS}\n\n${STUDIO_WRITING_INSTRUCTIONS}\n\n${STUDIO_OUTPUT_FORMATTING_INSTRUCTIONS}`;
 
 /**
  * A Markdown image or video shows inline on every device, through the thread's
@@ -345,12 +349,17 @@ export const STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS = `<response_style mode
  * gets this line, and Pi receives it through its extension.
  */
 export const STUDIO_MEDIA_INSTRUCTIONS =
-  "Embed one representative image or video from your work as ![caption](/absolute/path) and list the other files as paths.";
+  "Embed one representative image or video from your work as ![caption](/absolute/path) and link the other files as [name](/absolute/path). Wrap a path with spaces: ![caption](</my path.png>).";
 
 export function responseStyleInstructions(style: ResponseStyle = "concise"): string {
   return style === "detailed"
     ? STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS
     : STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS;
+}
+
+/** The reply style for one prompt, when the system prompt or an earlier prompt named another. */
+export function messageResponseStyleInstructions(style: ResponseStyle): string {
+  return `Reply style for this message. It replaces every other <response_style>, in your system prompt and in earlier messages.\n${style === "detailed" ? DETAILED_RESPONSE_STYLE : CONCISE_RESPONSE_STYLE}`;
 }
 
 /**

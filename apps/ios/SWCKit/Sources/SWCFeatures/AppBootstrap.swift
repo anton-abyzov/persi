@@ -1,15 +1,18 @@
 import Foundation
 import SWCSync
+import SWCVoice
 
 /// Builds the app model and routes incoming links.
 ///
-/// Launch arguments: `-SWCFixture [default|empty|running|fleet|m4-blip|minis-blip|long]` serves sample data,
+/// Launch arguments: `-SWCFixture [default|empty|running|fleet|m4-blip|minis-blip|long|providers]` serves sample data,
 /// `-SWCAppearance light|dark` forces an appearance, `-SWCAide off` hides Persi
 /// in that sample data, and
 /// `-SWCRoute overview|settings|projectSettings|machines|pair|thread|drawer|search`
 /// opens a screen once data is in, for screenshots, and
 /// `-SWCApprovalBlock hidden|confirm` hides the "Allow this phone" block or
-/// asks to stop asking, with sample data only.
+/// asks to stop asking, with sample data only, and
+/// `-SWCVoiceConsent ask` saves GPT-Live with no answer about OpenAI, so Talk
+/// asks in the `providers` sample data.
 public enum AppBootstrap {
   /// Makes the engine for real machines. Set by the app target.
   public static var liveEngineFactory: (@MainActor () -> any AppEngine)?
@@ -43,6 +46,10 @@ public enum AppBootstrap {
       router.restoreDrafts(from: ComposerDraftStore())
     }
     if options.fixture != nil { router.approvalLaunchState = options.approvalBlock }
+    if options.fixture != nil, options.asksVoiceConsent {
+      VoiceSettings.shared.engine = .gptLive
+      VoiceSettings.shared.liveConsent = nil
+    }
     if options.route == nil { router.pendingRestore = store?.load() }
     return model
   }
@@ -55,6 +62,26 @@ public enum AppBootstrap {
     return sample
   }
 
+  /// The model on screen changed: sample data opened (its model) or closed
+  /// (the app's own). Set by the app target, so Siri and the Apple Watch
+  /// talk to what the person is looking at.
+  public static var activeModelChanged: (@MainActor (AppModel) -> Void)?
+
+  /// Sample data opened from the welcome screen is now on screen. Its voice
+  /// turn runs at a pace a person can watch.
+  static func showSample(_ sample: AppModel, voice: VoiceTalk = .shared) {
+    voice.stop()
+    voice.samplePace = .watchable
+    activeModelChanged?(sample)
+  }
+
+  /// Sample data closed: `model`, the app's own, is on screen again.
+  static func leaveSample(for model: AppModel, voice: VoiceTalk = .shared) {
+    voice.stop()
+    voice.samplePace = .quick
+    activeModelChanged?(model)
+  }
+
   /// Forgets the navigation state of a model that is no longer shown.
   static func release(_ model: AppModel) {
     routers[ObjectIdentifier(model)] = nil
@@ -62,9 +89,12 @@ public enum AppBootstrap {
 
   /// Handles `specwithcode://pair?link=<encoded link>` (opens pairing with the
   /// link filled in) and `specwithcode://thread/<environmentId>/<threadId>`.
-  public static func handle(url: URL, model: AppModel) {
+  /// `onScreen` is sample data while it is open: the talk link runs there,
+  /// as the Talk button and Siri do.
+  public static func handle(url: URL, model: AppModel, onScreen: AppModel? = nil) {
     guard let link = DeepLink(url: url) else { return }
     if link == .talk {
+      let model = onScreen ?? model
       Task { await VoiceTalk.shared.talk(model: model) }
       return
     }

@@ -145,6 +145,7 @@ extension AccessRequestRow {
       maxHeight: maxHeight,
       waitingCount: waitingCount,
       isElsewhere: isInherited,
+      canAllow: canAllowHere,
       machine: subjects.first(where: { $0.kind == "app" })?.hostLabel ?? machine
     ) { onAnswer($0.engineAnswer) }
   }

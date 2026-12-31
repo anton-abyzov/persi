@@ -5,7 +5,13 @@ import type { StudioFleetInviteResult } from "@specweave-studio/contracts/studio
 import { visitElements } from "../../test/reactElementTree";
 import { reactHookHarness as hooks } from "../../test/reactHookHarness";
 
-const runtime = vi.hoisted(() => ({ invite: vi.fn(), revoke: vi.fn() }));
+const runtime = vi.hoisted(() => ({
+  invite: vi.fn(),
+  revoke: vi.fn(),
+  confirm: vi.fn(),
+  grants: vi.fn(),
+}));
+vi.mock("../../confirmDialog", () => ({ requestConfirmDialog: runtime.confirm }));
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
   const { reactHookHarness } = await import("../../test/reactHookHarness");
@@ -13,6 +19,7 @@ vi.mock("react", async (importOriginal) => {
     ...actual,
     useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
     useState: reactHookHarness.useState,
+    useRef: reactHookHarness.useRef,
   };
 });
 vi.mock("react/compiler-runtime", async () => ({
@@ -30,6 +37,7 @@ vi.mock("../../studio/fleet", () => {
   return {
     FleetInviteFailure,
     inviteStudioFleetMachine: runtime.invite,
+    useMachineWorkGrants: runtime.grants,
     revokeStudioFleetInvitation: runtime.revoke,
     readStudioFleetTailscale: vi.fn(),
     signInStudioFleetTailscale: vi.fn(),
@@ -118,11 +126,57 @@ beforeEach(() => {
   connectAware = true;
   hooks.reset();
   runtime.invite.mockReset();
+  runtime.confirm.mockReset().mockResolvedValue(true);
+  runtime.grants.mockReturnValue({ snapshot: { grants: [] }, failed: false, loading: false });
   render().setCoordinatorEnvironmentId("approved-primary");
   runtime.revoke.mockReset();
 });
 
 describe("inviting this machine to another one", () => {
+  it.each([true, false])(
+    "checks the selected sender before making a key with known limits: %s",
+    async (known) => {
+      runtime.grants.mockReturnValue({
+        snapshot: known
+          ? {
+              grants: [
+                {
+                  coordinatorEnvironmentId: "approved-primary",
+                  machineLabel: "Kitchen",
+                  status: "revoked",
+                  owner: "other",
+                  projects: { kind: "all" },
+                  accounts: { kind: "all" },
+                },
+              ],
+            }
+          : null,
+        failed: false,
+        loading: false,
+      });
+      runtime.confirm.mockResolvedValue(false);
+      await render().create();
+      expect(runtime.confirm).toHaveBeenCalledWith(
+        expect.stringContaining(known ? "Kitchen" : "Could not verify agent access"),
+        expect.objectContaining({ variant: "destructive" }),
+      );
+      expect(runtime.invite).not.toHaveBeenCalled();
+    },
+  );
+
+  it("sends one invitation and discards the line if the dialog closes before it arrives", async () => {
+    let finish!: (value: StudioFleetInviteResult) => void;
+    runtime.invite.mockImplementation(() => new Promise((done) => (finish = done)));
+    const form = render();
+    const creating = form.create();
+    expect(await form.create()).toBeNull();
+    await vi.waitFor(() => expect(runtime.invite).toHaveBeenCalledOnce());
+    form.reset();
+    finish(invitation);
+    expect(await creating).toBeNull();
+    expect(render().invitation).toBeNull();
+  });
+
   it("makes the line with the typed name, shows it once and forgets it on close", async () => {
     runtime.invite.mockResolvedValue(invitation);
     render().setName("  Studio Mac ");
@@ -158,6 +212,15 @@ describe("inviting this machine to another one", () => {
       label: "",
       coordinatorEnvironmentId: "approved-primary",
     });
+  });
+
+  it("ignores a repeated revoke while the first one is pending", async () => {
+    runtime.invite.mockResolvedValue(invitation);
+    await render().create();
+    const form = render();
+    await Promise.all([form.revoke(), form.revoke()]);
+    expect(runtime.revoke).toHaveBeenCalledExactlyOnceWith(invitation);
+    expect(render().revoked).toBe(true);
   });
 
   it("revokes the line through the session it names and stops showing it", async () => {

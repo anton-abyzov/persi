@@ -577,16 +577,19 @@ export function HandoffFolderCopyWatcher({
         saved.environmentId,
         latest.current.commands.secretsRoute,
       );
-      if (
-        saved.secrets === undefined ||
-        (secretsBlockedNow(environmentId, saved.environmentId) && secretsPromised(saved))
-      ) {
+      const leftToPerson = () => {
+        if (
+          saved.secrets !== undefined &&
+          !(secretsBlockedNow(environmentId, saved.environmentId) && secretsPromised(saved))
+        )
+          return false;
         if (saved.replaceAll) {
           const { replaceAll: _dropped, ...rest } = saved;
           writePointer(key, rest);
         }
-        return "ask" as const;
-      }
+        return true;
+      };
+      if (leftToPerson()) return "ask" as const;
       // The choice goes to the source again even after a Replace all that sent it when
       // clicked: the approval then names every file, and the destination requires them. A
       // blocked window takes staged ones off, since an older destination ignores the
@@ -594,6 +597,8 @@ export function HandoffFolderCopyWatcher({
       const staged = await stageSecrets(previewed);
       if (staged === false) return "ask" as const;
       if (stopped || !unchanged(saved)) return "ask" as const;
+      // Staging read the source again, and the way to send secrets may have gone meanwhile.
+      if (leftToPerson()) return "ask" as const;
       // Approved without secrets when this window may not send them or the choice leaves
       // them; otherwise with the list just sent, which the destination then requires.
       const input = approveInput(

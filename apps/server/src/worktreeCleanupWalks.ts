@@ -20,6 +20,7 @@ import {
 import { onlyDependencyIgnores } from "./orphanWorktrees.ts";
 import {
   generatedOutputDir,
+  type GeneratedOutputKind,
   generatedOutputHoldsMedia,
   isGeneratedInfoPlist,
 } from "./worktreeGeneratedOutput.ts";
@@ -604,6 +605,50 @@ export async function verifyGeneratedOutput(
     return !found.media;
   });
   return found.media ? "media" : clean ? "generated" : "blocked";
+}
+
+/**
+ * A generated-output folder that was set aside under another name before it
+ * is removed from a kept worktree (idleRebuildablePrune.ts). The walk runs on
+ * where the folder is now (`stagedDir`, relative to `root`), and media is
+ * judged by the name Git listed it under (`listedDir`), since a renamed
+ * folder no longer says what it is. Returns the snapshot of every folder
+ * walked, for the check right before removal; "media" when a "checked"
+ * folder holds media or a test result bundle; "blocked" on a secret, a
+ * nested repository, a protected folder, a link out, a special file or a
+ * walk past its budget.
+ */
+/**
+ * An installer, an archive or a document in generated output: packaging or an
+ * export made it, and making it again may need signing or the data it came from.
+ */
+const MADE_ARTIFACT =
+  /\.(dmg|pkg|msi|exe|appimage|deb|rpm|apk|aab|ipa|zip|7z|csv|xlsx|docx|pptx)$/i;
+
+export async function verifyStagedGeneratedOutput(input: {
+  readonly root: string;
+  readonly stagedDir: string;
+  readonly listedDir: string;
+  readonly kind: GeneratedOutputKind;
+  readonly budget: { remaining: number };
+  readonly signal: AbortSignal;
+}): Promise<ReadonlyArray<TreeStatEntry> | "media" | "blocked"> {
+  const found = { media: false };
+  const snapshot: Array<TreeStatEntry> = [];
+  const clean = await walkBuildOutput(
+    input.root,
+    input.stagedDir,
+    input.budget,
+    snapshot,
+    input.signal,
+    (rel, dir) => {
+      found.media =
+        input.kind === "checked" &&
+        (generatedOutputHoldsMedia(input.listedDir, rel, dir) || (!dir && MADE_ARTIFACT.test(rel)));
+      return !found.media;
+    },
+  );
+  return found.media ? "media" : clean ? snapshot : "blocked";
 }
 
 async function walkBuildOutput(

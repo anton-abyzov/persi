@@ -2,6 +2,8 @@
 // markup from settingsLayout.tsx, without scope, inheritance or search targets.
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 
+import { useTx } from "../../src/i18n";
+
 export const PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE = "Settings are not available.";
 // The local speech model's host reads. The fixture passes a stand-in model through the seam, so
 // none of these is reached; they only keep the live connection out of the bundle.
@@ -24,15 +26,19 @@ export const usePrimarySettings = <T,>(select: (settings: unknown) => T) =>
 export function SettingsSection(props: {
   readonly title: string;
   readonly icon?: ReactNode;
+  readonly headerAction?: ReactNode;
+  readonly literal?: boolean;
   readonly children: ReactNode;
 }) {
+  const tx = useTx();
   return (
     <section className="space-y-2.5">
       <div className="flex min-h-7 items-start justify-between gap-4 px-3 sm:px-4">
         <h2 className="flex min-h-7 items-center gap-2 text-sm font-semibold text-foreground">
           {props.icon}
-          {props.title}
+          {props.literal ? props.title : tx(props.title)}
         </h2>
+        {props.headerAction}
       </div>
       <div className="relative overflow-visible rounded-xl border border-border/60 bg-card/60 text-foreground [&>*+*]:border-t [&>*+*]:border-border/50 [&>[data-slot=settings-row]]:rounded-none">
         {props.children}
@@ -48,6 +54,7 @@ export function SettingsRow({
   children,
   literal: _literal,
   titleInfo,
+  status,
   ...rowProps
 }: Omit<ComponentPropsWithoutRef<"div">, "title"> & {
   readonly title: ReactNode;
@@ -55,8 +62,10 @@ export function SettingsRow({
   readonly description?: ReactNode;
   readonly control?: ReactNode;
   readonly titleInfo?: ReactNode;
+  readonly status?: ReactNode;
   readonly children?: ReactNode;
 }) {
+  const tx = useTx();
   return (
     <div
       {...rowProps}
@@ -66,16 +75,19 @@ export function SettingsRow({
       <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_minmax(10rem,40%)] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-            <h3 className="min-w-0 text-sm font-medium text-foreground">{title}</h3>
+            <h3 className="min-w-0 text-sm font-medium text-foreground">
+              {typeof title === "string" && !_literal ? tx(title) : title}
+            </h3>
             {titleInfo ? (
               <span className="inline-flex h-5 shrink-0 items-center">{titleInfo}</span>
             ) : null}
           </div>
           {description ? (
             <div className="max-w-xl text-xs leading-normal text-muted-foreground">
-              {description}
+              {typeof description === "string" ? tx(description) : description}
             </div>
           ) : null}
+          {status ? <div className="pt-0.5 text-xs text-muted-foreground">{status}</div> : null}
         </div>
         {control ? (
           <div className="flex w-full min-w-0 flex-wrap items-center gap-2 [&>*]:max-w-full @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end">

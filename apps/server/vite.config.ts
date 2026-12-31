@@ -4,6 +4,7 @@ import { defineConfig, mergeConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
 import { loadRepoEnv, resolveBuildHostedServicesOptIn } from "../../scripts/lib/public-config.ts";
+import { BUNDLE_MINIFY } from "../../scripts/lib/bundle-minify.ts";
 import packageJson from "./package.json" with { type: "json" };
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
 
@@ -89,6 +90,8 @@ export default mergeConfig(
       entry: packExecutable ? ["src/bin.ts"] : ["src/bin.ts", "src/claude-history-worker.ts"],
       outDir: packExecutable ? "dist-exe" : "dist",
       sourcemap: !packExecutable,
+      // Names are kept; see scripts/lib/bundle-minify.ts.
+      minify: BUNDLE_MINIFY,
       clean: true,
       alias: { "jsonc-parser": jsoncParserEsm },
       ...(packExecutable

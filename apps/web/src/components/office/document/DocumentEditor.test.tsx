@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 vi.mock("../../ui/menu", () => ({
   Menu: (props: { children: unknown }) => <div>{props.children as never}</div>,
-  MenuTrigger: (props: { children: unknown }) => <button type="button">{props.children as never}</button>,
+  MenuTrigger: (props: { children: unknown }) => (
+    <button type="button">{props.children as never}</button>
+  ),
   MenuPopup: (props: { children: unknown }) => <div>{props.children as never}</div>,
   MenuItem: (props: { children: unknown }) => <div>{props.children as never}</div>,
   MenuSeparator: () => null,
@@ -43,18 +45,30 @@ function typeInto(text: string) {
   page.editor!.commands.insertContent(text);
 }
 
+function pressSave() {
+  const page = container.querySelector(".office-doc-page") as HTMLElement & {
+    editor?: { commands: { keyboardShortcut: (name: string) => boolean } };
+  };
+  page.editor!.commands.keyboardShortcut("Mod-s");
+}
+
 describe("DocumentEditor saves", () => {
   it("saves what was typed when it closes before autosave runs", async () => {
     const onSave = vi.fn(async (): Promise<DocumentSaveOutcome> => "saved");
     await act(async () => {
-      root.render(<DocumentEditor name="a.docx" document={DOC} onSave={onSave} autosaveMs={60_000} />);
+      root.render(
+        <DocumentEditor name="a.docx" document={DOC} onSave={onSave} autosaveMs={60_000} />,
+      );
     });
     await act(async () => typeInto(" world"));
     expect(onSave).not.toHaveBeenCalled();
     await act(async () => root.unmount());
     root = createRoot(container);
     expect(onSave).toHaveBeenCalledTimes(1);
-    const [document, options] = onSave.mock.calls[0] as unknown as [OfficeDocument, { force: boolean }];
+    const [document, options] = onSave.mock.calls[0] as unknown as [
+      OfficeDocument,
+      { force: boolean },
+    ];
     expect(JSON.stringify(document)).toContain("world");
     expect(options.force).toBe(false);
   });
@@ -67,13 +81,14 @@ describe("DocumentEditor saves", () => {
     });
     await act(async () => typeInto("!"));
     await act(async () => new Promise((done) => setTimeout(done, 50)));
-    const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Try again");
+    const retry = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Try again",
+    );
     expect(retry).toBeDefined();
     await act(async () => retry!.click());
-    expect(onSave.mock.calls.map((call) => (call as unknown as [unknown, { force: boolean }])[1].force)).toEqual([
-      false,
-      false,
-    ]);
+    expect(
+      onSave.mock.calls.map((call) => (call as unknown as [unknown, { force: boolean }])[1].force),
+    ).toEqual([false, false]);
     // A newer file on disk turns the retry into the conflict banner.
     expect(container.querySelector("[data-document-conflict]")).not.toBeNull();
   });
@@ -82,7 +97,13 @@ describe("DocumentEditor saves", () => {
     const onSave = vi.fn(async (): Promise<DocumentSaveOutcome> => "conflict");
     await act(async () => {
       root.render(
-        <DocumentEditor name="a.docx" document={DOC} onSave={onSave} autosaveMs={60_000} draftKey="host:a" />,
+        <DocumentEditor
+          name="a.docx"
+          document={DOC}
+          onSave={onSave}
+          autosaveMs={60_000}
+          draftKey="host:a"
+        />,
       );
     });
     await act(async () => typeInto(" kept"));
@@ -91,7 +112,13 @@ describe("DocumentEditor saves", () => {
     expect(onSave).toHaveBeenCalledTimes(1);
     await act(async () => {
       root.render(
-        <DocumentEditor name="a.docx" document={DOC} onSave={onSave} autosaveMs={60_000} draftKey="host:a" />,
+        <DocumentEditor
+          name="a.docx"
+          document={DOC}
+          onSave={onSave}
+          autosaveMs={60_000}
+          draftKey="host:a"
+        />,
       );
     });
     expect(container.querySelector(".office-doc-page")?.textContent).toContain("kept");
@@ -99,10 +126,25 @@ describe("DocumentEditor saves", () => {
     // Reload latest gives the draft up. Like the host, the reload opens the next editor
     // (a new key) at once, before this one has closed.
     const next = () =>
-      root.render(<DocumentEditor key="next" name="a.docx" document={DOC} onSave={onSave} draftKey="host:a" />);
+      root.render(
+        <DocumentEditor
+          key="next"
+          name="a.docx"
+          document={DOC}
+          onSave={onSave}
+          draftKey="host:a"
+        />,
+      );
     await act(async () => {
       root.render(
-        <DocumentEditor name="a.docx" document={DOC} onSave={onSave} autosaveMs={10} draftKey="host:a" onReload={next} />,
+        <DocumentEditor
+          name="a.docx"
+          document={DOC}
+          onSave={onSave}
+          autosaveMs={10}
+          draftKey="host:a"
+          onReload={next}
+        />,
       );
     });
     await act(async () => typeInto("!"));
@@ -116,7 +158,13 @@ describe("DocumentEditor saves", () => {
     const onSave = vi.fn(async (): Promise<DocumentSaveOutcome> => "conflict");
     await act(async () => {
       root.render(
-        <DocumentEditor name="a.docx" document={DOC} onSave={onSave} autosaveMs={60_000} draftKey="host:b" />,
+        <DocumentEditor
+          name="a.docx"
+          document={DOC}
+          onSave={onSave}
+          autosaveMs={60_000}
+          draftKey="host:b"
+        />,
       );
     });
     await act(async () => typeInto(" stored"));
@@ -142,7 +190,13 @@ describe("DocumentEditor saves", () => {
       const onSave = vi.fn(async (): Promise<DocumentSaveOutcome> => "conflict");
       await act(async () => {
         root.render(
-          <DocumentEditor name="a.docx" document={DOC} onSave={onSave} autosaveMs={60_000} draftKey="host:c" />,
+          <DocumentEditor
+            name="a.docx"
+            document={DOC}
+            onSave={onSave}
+            autosaveMs={60_000}
+            draftKey="host:c"
+          />,
         );
       });
       await act(async () => typeInto(" big"));
@@ -160,7 +214,13 @@ describe("DocumentEditor saves", () => {
     const conflict = vi.fn(async (): Promise<DocumentSaveOutcome> => "conflict");
     await act(async () => {
       root.render(
-        <DocumentEditor name="a.docx" document={DOC} onSave={conflict} autosaveMs={60_000} draftKey="host:d" />,
+        <DocumentEditor
+          name="a.docx"
+          document={DOC}
+          onSave={conflict}
+          autosaveMs={60_000}
+          draftKey="host:d"
+        />,
       );
     });
     await act(async () => typeInto(" first"));
@@ -170,7 +230,15 @@ describe("DocumentEditor saves", () => {
 
     const saved = vi.fn(async (): Promise<DocumentSaveOutcome> => "saved");
     await act(async () => {
-      root.render(<DocumentEditor name="a.docx" document={DOC} onSave={saved} autosaveMs={10} draftKey="host:d" />);
+      root.render(
+        <DocumentEditor
+          name="a.docx"
+          document={DOC}
+          onSave={saved}
+          autosaveMs={10}
+          draftKey="host:d"
+        />,
+      );
     });
     await act(async () => typeInto(" second"));
     await act(async () => new Promise((done) => setTimeout(done, 50)));
@@ -183,7 +251,13 @@ describe("DocumentEditor saves", () => {
     const conflict = vi.fn(async (): Promise<DocumentSaveOutcome> => "conflict");
     await act(async () => {
       root.render(
-        <DocumentEditor name="a.docx" document={DOC} onSave={conflict} autosaveMs={60_000} draftKey="host:e" />,
+        <DocumentEditor
+          name="a.docx"
+          document={DOC}
+          onSave={conflict}
+          autosaveMs={60_000}
+          draftKey="host:e"
+        />,
       );
     });
     await act(async () => typeInto(" mine"));
@@ -192,17 +266,29 @@ describe("DocumentEditor saves", () => {
 
     const saved = vi.fn(async (): Promise<DocumentSaveOutcome> => "saved");
     await act(async () => {
-      root.render(<DocumentEditor name="a.docx" document={DOC} onSave={saved} autosaveMs={10} draftKey="host:e" />);
+      root.render(
+        <DocumentEditor
+          name="a.docx"
+          document={DOC}
+          onSave={saved}
+          autosaveMs={10}
+          draftKey="host:e"
+        />,
+      );
     });
     // Another window closes on the same file and keeps its own edits.
     // Even with the very text this window restored, it is the other window's draft.
-    const stored = JSON.parse(window.localStorage.getItem("specwithcode:document-draft:v1:host%3Ae")!);
+    const stored = JSON.parse(
+      window.localStorage.getItem("specwithcode:document-draft:v1:host%3Ae")!,
+    );
     const other = { ...stored, id: "other-window", revision: "newer", theirs: true };
     window.localStorage.setItem("specwithcode:document-draft:v1:host%3Ae", JSON.stringify(other));
     await act(async () => typeInto(" more"));
     await act(async () => new Promise((done) => setTimeout(done, 50)));
     expect(saved).toHaveBeenCalled();
-    expect(window.localStorage.getItem("specwithcode:document-draft:v1:host%3Ae")).toContain("theirs");
+    expect(window.localStorage.getItem("specwithcode:document-draft:v1:host%3Ae")).toContain(
+      "theirs",
+    );
   });
 
   it("never gives up a draft another editor in the same window kept for the same file", async () => {
@@ -212,7 +298,14 @@ describe("DocumentEditor saves", () => {
     try {
       // The first editor stays open and clean.
       await act(async () => {
-        root.render(<DocumentEditor name="a.docx" document={DOC} onSave={async () => "saved"} draftKey="host:f" />);
+        root.render(
+          <DocumentEditor
+            name="a.docx"
+            document={DOC}
+            onSave={async () => "saved"}
+            draftKey="host:f"
+          />,
+        );
       });
       // A second one on the same file closes with edits it could not save.
       await act(async () => {
@@ -242,11 +335,22 @@ describe("DocumentEditor saves", () => {
   });
 
   it("gives up a draft kept before drafts had ids when Reload latest is chosen", async () => {
-    const legacy = { content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "old draft" }] }] } };
+    const legacy = {
+      content: {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "old draft" }] }],
+      },
+    };
     window.localStorage.setItem("specwithcode:document-draft:v1:host%3Ag", JSON.stringify(legacy));
     await act(async () => {
       root.render(
-        <DocumentEditor name="a.docx" document={DOC} onSave={async () => "conflict"} autosaveMs={10} draftKey="host:g" />,
+        <DocumentEditor
+          name="a.docx"
+          document={DOC}
+          onSave={async () => "conflict"}
+          autosaveMs={10}
+          draftKey="host:g"
+        />,
       );
     });
     expect(container.querySelector(".office-doc-page")?.textContent).toContain("old draft");
@@ -258,3 +362,52 @@ describe("DocumentEditor saves", () => {
   });
 });
 
+describe("DocumentEditor on a file a save would strip", () => {
+  it("writes nothing, not even on Save, until the person accepts the loss", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const onSave = vi.fn(async (): Promise<DocumentSaveOutcome> => "saved");
+    await act(async () => {
+      root.render(
+        <DocumentEditor
+          name="a.docx"
+          document={DOC}
+          lossOnSave={["Comments"]}
+          onSave={onSave}
+          autosaveMs={10}
+        />,
+      );
+    });
+    await act(async () => typeInto(" world"));
+    await act(async () => vi.advanceTimersByTimeAsync(40));
+    await act(async () => pressSave());
+    expect(onSave).not.toHaveBeenCalled();
+    expect(container.querySelector("[data-document-loss]")?.textContent).toContain("Comments");
+
+    const accept = container.querySelector("[data-document-loss-accept]") as HTMLButtonElement;
+    await act(async () => accept.click());
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(onSave.mock.calls[0])).toContain("world");
+    expect(container.querySelector("[data-document-loss]")).toBeNull();
+  });
+
+  it("keeps the edits as a draft instead of writing them when it closes unaccepted", async () => {
+    const onSave = vi.fn(async (): Promise<DocumentSaveOutcome> => "saved");
+    await act(async () => {
+      root.render(
+        <DocumentEditor
+          name="a.docx"
+          document={DOC}
+          lossOnSave={["Comments"]}
+          onSave={onSave}
+          autosaveMs={60_000}
+          draftKey="host:h"
+        />,
+      );
+    });
+    await act(async () => typeInto(" unaccepted"));
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    expect(onSave).not.toHaveBeenCalled();
+    expect(JSON.stringify(unsavedDraft("host:h"))).toContain("unaccepted");
+  });
+});

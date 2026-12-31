@@ -1,4 +1,5 @@
 import { renderRich } from "../../i18n/rich";
+import { ConversationMedia } from "./conversationMedia";
 import { useTx } from "../../i18n";
 import { ArtifactCards } from "./ThreadArtifacts";
 import { UsageWarningLabel } from "./UsageWarningLabel";
@@ -1162,9 +1163,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     [concise, rawRows],
   );
   const stableRows = useStableRows(presented, listIdentityKey);
+  // Recovering a saved position pages by itself, at most twice. The Results only
+  // batch would keep loading past that, so it waits until the position is settled.
+  const recoveringPosition =
+    restoringThreadPosition && rememberedPosition?.atEnd === false && stableRows.length > 0;
   const historyControls = useWorkerHistory(
     listIdentityKey,
-    concise && !threadDetailLoading && !citationRequest,
+    concise && !threadDetailLoading && !citationRequest && !recoveringPosition,
     stableRows,
     pageControls,
   );
@@ -1228,8 +1233,16 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       restoringThreadPosition && restoreRowIndex >= 0 ? { indices: [restoreRowIndex] } : undefined,
     [restoreRowIndex, restoringThreadPosition],
   );
+  const historyCursor = historyControls?.historyCursor ?? null;
+  const restorePage = useRef<{ key: string; cursor: string | null; attempts: number } | null>(null);
+  const [settledPage, setSettledPage] = useState<{ key: string } | null>(null);
+  const canLoadHistory = historyControls?.hasMoreHistory === true;
   useLayoutEffect(() => {
-    if (!restoringThreadPosition || waitingForPage || !hasRows) return;
+    if (!restoringThreadPosition) {
+      restorePage.current = null;
+      return;
+    }
+    if (waitingForPage || !hasRows) return;
     const list = listRef.current;
     if (!list) return;
     if (citationRequest !== null) {
@@ -1270,6 +1283,40 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     if (index >= 0) onManualNavigation();
     if (cancelPositionRestoreRef) cancelPositionRestoreRef.current = cancelRestoration;
     const restore = async () => {
+      // A large folded turn can span the first two pages. Only follow a
+      // changed cursor once, even if the saved row has disappeared.
+      if (position?.atEnd === false && index < 0) {
+        if (historyGapLoading) return;
+        const history = historyControlsRef.current;
+        const previous = restorePage.current?.key === listIdentityKey ? restorePage.current : null;
+        if (
+          (!previous ||
+            (previous === settledPage &&
+              previous.attempts < 2 &&
+              previous.cursor !== null &&
+              historyCursor !== null &&
+              previous.cursor !== historyCursor)) &&
+          canLoadHistory &&
+          history &&
+          historyGapError === null
+        ) {
+          const page = {
+            key: listIdentityKey,
+            cursor: historyCursor,
+            attempts: (previous?.attempts ?? 0) + 1,
+          };
+          restorePage.current = page;
+          // Re-evaluate against committed rows, not a captured index after
+          // an arbitrary animation frame. A superseded request cannot settle
+          // the next thread, even when navigating away and back.
+          const settle = () => {
+            if (restorePage.current === page) setSettledPage(page);
+          };
+          void Promise.resolve(history.onLoadEarlier()).then(settle, settle);
+        }
+        if (restorePage.current?.key === listIdentityKey && restorePage.current !== settledPage)
+          return;
+      }
       // An offset from a different history window has no meaning in this one.
       if (position?.atEnd !== false || index < 0) {
         await list.scrollToEnd({ animated: false });
@@ -1370,6 +1417,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     listRef,
     onManualNavigation,
     rememberedPosition,
+    historyControlsRef,
+    historyCursor,
+    historyGapLoading,
+    historyGapError,
+    canLoadHistory,
+    settledPage,
     restoreRowIndex,
     waitingForPage,
     onIsAtEndChange,
@@ -1948,90 +2001,92 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   }
 
   return (
-    <TimelineRowCtx value={sharedState}>
-      <TimelineActivityProviders activity={activityState} liveSignal={liveSignal}>
-        <TooltipScrollDismissArea
-          ref={setTimelineViewportElement}
-          className="relative h-full min-h-0"
-          data-assistant-citation-viewport="true"
-          data-conversation-find-scope=""
-          // Pinned "Show less" footers ride above the composer that overlays the list's end;
-          // revealed tops land below the banner lane that overlays its start.
-          style={
-            {
-              "--composer-timeline-inset": `${contentInsetEndAdjustment}px`,
-              "--timeline-banner-inset": `${contentInsetStart}px`,
-            } as CSSProperties
-          }
-        >
-          {onCiteAssistantText && citationThreadRef ? (
-            <AssistantSelectionToolbar
-              viewport={timelineViewportElement}
-              threadRef={citationThreadRef}
-              onCite={onCiteAssistantText}
+    <ConversationMedia value={sharedState.onImageExpand}>
+      <TimelineRowCtx value={sharedState}>
+        <TimelineActivityProviders activity={activityState} liveSignal={liveSignal}>
+          <TooltipScrollDismissArea
+            ref={setTimelineViewportElement}
+            className="relative h-full min-h-0"
+            data-assistant-citation-viewport="true"
+            data-conversation-find-scope=""
+            // Pinned "Show less" footers ride above the composer that overlays the list's end;
+            // revealed tops land below the banner lane that overlays its start.
+            style={
+              {
+                "--composer-timeline-inset": `${contentInsetEndAdjustment}px`,
+                "--timeline-banner-inset": `${contentInsetStart}px`,
+              } as CSSProperties
+            }
+          >
+            {onCiteAssistantText && citationThreadRef ? (
+              <AssistantSelectionToolbar
+                viewport={timelineViewportElement}
+                threadRef={citationThreadRef}
+                onCite={onCiteAssistantText}
+              />
+            ) : null}
+            <RunOnDeviceCardProvider threadRef={citationThreadRef} rows={rows}>
+              <LegendList<MessagesTimelineRow>
+                ref={setTimelineList}
+                data={rows}
+                extraData={`${listIdentityKey}:${rows.length}`}
+                keyExtractor={keyExtractor}
+                getItemType={getItemType}
+                renderItem={renderItem}
+                estimatedItemSize={90}
+                initialScrollAtEnd={
+                  citationRequest === null &&
+                  (rememberedPosition?.atEnd !== false ||
+                    (restoringThreadPosition && restoreRowIndex < 0 && !canLoadHistory))
+                }
+                // Legend needs a data refresh to mount new pins without a scroll event.
+                dataVersion={readyCitationRequest?.key ?? listIdentityKey}
+                {...(alwaysRender ? { alwaysRender } : {})}
+                onLoad={onCitationListLoad}
+                {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
+                contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
+                maintainScrollAtEnd={
+                  citationPositioning ||
+                  (restoringThreadPosition && rememberedPosition?.atEnd === false) ||
+                  anchoredEndSpace ||
+                  !liveFollowEnabled ||
+                  disclosureToggleSettling
+                    ? false
+                    : isWorking && !prefersReducedMotion && settlingListIdentity === null
+                      ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
+                      : TIMELINE_MAINTAIN_SCROLL_AT_END
+                }
+                maintainVisibleContentPosition={
+                  citationPositioning ||
+                  (restoringThreadPosition && rememberedPosition?.atEnd === false)
+                    ? false
+                    : maintainVisibleContentPosition
+                }
+                // A taller composer moves a list within this band of its end down by
+                // the growth, so a reader further up is outside it.
+                maintainScrollAtEndThreshold={liveFollowEnabled ? 1 : 0}
+                onScroll={handleScroll}
+                onItemSizeChanged={handleItemSizeChanged}
+                className={cn(
+                  "messages-timeline-scroll scrollbar-gutter-both scroll-pt-[calc(var(--timeline-banner-inset,0px)+0.75rem)] h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
+                  topFadeEnabled && "topbar-scroll-fade",
+                )}
+                ListHeaderComponent={listHeader}
+                ListFooterComponent={timelineListFooter}
+              />
+            </RunOnDeviceCardProvider>
+            <TimelineMinimap
+              items={minimapItems}
+              hasPersistentGutter={minimapHasPersistentGutter}
+              hitStripWidth={minimapHitStripWidth}
+              currentIndex={minimapCurrentIndex}
+              stripMap={minimapStripMap}
+              onSelect={selectMinimapRow}
             />
-          ) : null}
-          <RunOnDeviceCardProvider threadRef={citationThreadRef} rows={rows}>
-            <LegendList<MessagesTimelineRow>
-              ref={setTimelineList}
-              data={rows}
-              extraData={`${listIdentityKey}:${rows.length}`}
-              keyExtractor={keyExtractor}
-              getItemType={getItemType}
-              renderItem={renderItem}
-              estimatedItemSize={90}
-              initialScrollAtEnd={
-                citationRequest === null &&
-                (rememberedPosition?.atEnd !== false ||
-                  (restoringThreadPosition && restoreRowIndex < 0))
-              }
-              // Legend needs a data refresh to mount new pins without a scroll event.
-              dataVersion={readyCitationRequest?.key ?? listIdentityKey}
-              {...(alwaysRender ? { alwaysRender } : {})}
-              onLoad={onCitationListLoad}
-              {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
-              contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
-              maintainScrollAtEnd={
-                citationPositioning ||
-                (restoringThreadPosition && rememberedPosition?.atEnd === false) ||
-                anchoredEndSpace ||
-                !liveFollowEnabled ||
-                disclosureToggleSettling
-                  ? false
-                  : isWorking && !prefersReducedMotion && settlingListIdentity === null
-                    ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
-                    : TIMELINE_MAINTAIN_SCROLL_AT_END
-              }
-              maintainVisibleContentPosition={
-                citationPositioning ||
-                (restoringThreadPosition && rememberedPosition?.atEnd === false)
-                  ? false
-                  : maintainVisibleContentPosition
-              }
-              // A taller composer moves a list within this band of its end down by
-              // the growth, so a reader further up is outside it.
-              maintainScrollAtEndThreshold={liveFollowEnabled ? 1 : 0}
-              onScroll={handleScroll}
-              onItemSizeChanged={handleItemSizeChanged}
-              className={cn(
-                "messages-timeline-scroll scrollbar-gutter-both scroll-pt-[calc(var(--timeline-banner-inset,0px)+0.75rem)] h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
-                topFadeEnabled && "topbar-scroll-fade",
-              )}
-              ListHeaderComponent={listHeader}
-              ListFooterComponent={timelineListFooter}
-            />
-          </RunOnDeviceCardProvider>
-          <TimelineMinimap
-            items={minimapItems}
-            hasPersistentGutter={minimapHasPersistentGutter}
-            hitStripWidth={minimapHitStripWidth}
-            currentIndex={minimapCurrentIndex}
-            stripMap={minimapStripMap}
-            onSelect={selectMinimapRow}
-          />
-        </TooltipScrollDismissArea>
-      </TimelineActivityProviders>
-    </TimelineRowCtx>
+          </TooltipScrollDismissArea>
+        </TimelineActivityProviders>
+      </TimelineRowCtx>
+    </ConversationMedia>
   );
 });
 
@@ -3978,6 +4033,7 @@ function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event"
                 text={presentation.detail}
                 cwd={ctx.markdownCwd}
                 threadRef={ctx.threadRef ?? undefined}
+                onImageExpand={ctx.onImageExpand}
                 skills={ctx.skills}
                 lineBreaks
               />
@@ -4059,6 +4115,7 @@ function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event"
                 text={presentation.detail}
                 cwd={ctx.markdownCwd}
                 threadRef={ctx.threadRef ?? undefined}
+                onImageExpand={ctx.onImageExpand}
                 skills={ctx.skills}
                 lineBreaks
               />
@@ -6104,6 +6161,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
       text={props.text}
       cwd={props.markdownCwd}
       threadRef={ctx.threadRef ?? undefined}
+      onImageExpand={ctx.onImageExpand}
       skills={props.skills}
       className={props.tone === "muted" ? "text-muted-foreground" : "text-foreground"}
       lineBreaks
@@ -6142,6 +6200,7 @@ function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentConte
           text={formatReviewCommentFence(fenceLanguage, comment.diff)}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
+          onImageExpand={ctx.onImageExpand}
           skills={ctx.skills}
           className="text-foreground"
         />

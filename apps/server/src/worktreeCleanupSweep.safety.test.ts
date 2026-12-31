@@ -132,6 +132,7 @@ describe("the worktree sweep keeps what it cannot prove safe", () => {
       const install = f.path.join(folder, "node_modules", "dep");
       yield* f.fs.makeDirectory(install, { recursive: true });
       yield* f.fs.writeFileString(f.path.join(install, "index.js"), "1\n");
+      yield* f.setFilesChangedAt(f.path.join(folder, "node_modules"));
       yield* f.addChat({
         id: "shared-deps",
         folder,
@@ -572,6 +573,7 @@ describe("the worktree sweep keeps what it cannot prove safe", () => {
       const openTarget = f.path.join(folder, "node_modules", "dep", "index.js");
       yield* f.fs.makeDirectory(f.path.dirname(openTarget), { recursive: true });
       yield* f.fs.writeFileString(openTarget, "module.exports = 1;\n");
+      yield* f.setFilesChangedAt(f.path.join(folder, "node_modules"));
       yield* f.addChat({
         id: "dep-open-file",
         folder,
@@ -1006,6 +1008,7 @@ describe("a sweep limited to removals or to dependencies", () => {
         yield* f.commit(kept, "local.txt");
         yield* f.fs.makeDirectory(f.path.join(kept, "node_modules", "dep"), { recursive: true });
         yield* f.fs.writeFileString(f.path.join(kept, "node_modules", "dep", "index.js"), "1");
+        yield* f.setFilesChangedAt(f.path.join(kept, "node_modules"));
         yield* f.addChat({ id: "only-kept", folder: kept, branch: "only-kept", state: "settled" });
 
         // Every keep of an apply sweep is logged at info with its reason (AC-07).
@@ -1125,6 +1128,151 @@ describe("generated build output", () => {
         ]);
         expect(f.removed).toEqual([clean]);
         expect(yield* f.fs.readFileString(f.path.join(shot, "build", "evidence.png"))).toBe("png");
+      }),
+  );
+});
+
+describe("installs and build output of a chat worktree that stays", () => {
+  /** A resolved chat's worktree kept for its unpushed commit, quiet for three days. */
+  const keptWithOutput = Effect.fn("test.keptWithOutput")(function* (f: Fixture, name: string) {
+    yield* f.fs.writeFileString(
+      f.path.join(f.repo, ".git", "info", "exclude"),
+      "node_modules/\ndist/\n",
+    );
+    const folder = yield* f.addWorktree(name);
+    yield* f.commit(folder, "local.txt");
+    yield* f.fs.makeDirectory(f.path.join(folder, "node_modules", "dep"), { recursive: true });
+    yield* f.fs.writeFileString(f.path.join(folder, "node_modules", "dep", "index.js"), "1\n");
+    yield* f.fs.writeFileString(
+      f.path.join(folder, "node_modules", ".modules.yaml"),
+      "layoutVersion: 5\n",
+    );
+    yield* f.fs.makeDirectory(f.path.join(folder, "dist"), { recursive: true });
+    // Larger than the install, so the plan's size shows whether it counts.
+    yield* f.fs.writeFileString(f.path.join(folder, "dist", "app.js"), "x".repeat(200_000));
+    yield* f.setFilesChangedAt(f.path.join(folder, "node_modules"));
+    yield* f.setFilesChangedAt(f.path.join(folder, "dist"));
+    yield* f.addChat({
+      id: name,
+      folder,
+      branch: name,
+      state: "settled",
+      shell: { latestRunCompletedAt: at(-73 * HOUR_MS) },
+    });
+    return folder;
+  });
+  const withIdleRebuildable = (f: Fixture, on: boolean) => {
+    f.hooks.settings = {
+      ...f.hooks.settings,
+      storageCleanup: { ...f.hooks.settings.storageCleanup, removeIdleRebuildable: on },
+    };
+  };
+  const keepLogs = () => {
+    const logs: Array<Record<string, unknown>> = [];
+    const layer = Logger.layer(
+      [
+        Logger.make(({ logLevel, message }) => {
+          const [text, fields] = Array.isArray(message) ? message : [message];
+          if (logLevel === "Info" && text === "storage cleanup kept worktree")
+            logs.push(fields as Record<string, unknown>);
+        }),
+      ],
+      { mergeWithExisting: false },
+    );
+    return { logs, layer };
+  };
+
+  sweepTest(
+    "with idle rebuildable removal off, prunes only node_modules and plans no bytes for dist",
+    () =>
+      Effect.gen(function* () {
+        if (HostProcessPlatform.defaultValue() === "win32") return;
+        const f = yield* sweepFixture;
+        const folder = yield* keptWithOutput(f, "output-off");
+        withIdleRebuildable(f, false);
+        const planned = yield* f.sweep("plan");
+        const installOnly = f.itemOf(planned.items, folder)?.dependencyBytes;
+        expect(installOnly).toBeGreaterThan(0);
+        expect(installOnly).toBeLessThan(200_000);
+        yield* f.sweep("apply");
+        expect(yield* f.fs.exists(f.path.join(folder, "node_modules"))).toBe(false);
+        expect(yield* f.fs.exists(f.path.join(folder, "dist", "app.js"))).toBe(true);
+
+        withIdleRebuildable(f, true);
+        const plannedOn = yield* f.sweep("plan");
+        expect(f.itemOf(plannedOn.items, folder)?.dependencyBytes).toBeGreaterThanOrEqual(200_000);
+        yield* f.sweep("apply");
+        expect(yield* f.fs.exists(f.path.join(folder, "dist"))).toBe(false);
+        expect(yield* f.fs.exists(f.path.join(folder, "local.txt"))).toBe(true);
+      }),
+  );
+
+  sweepTest("stops removing build output once idle rebuildable removal turns off mid-prune", () =>
+    Effect.gen(function* () {
+      if (HostProcessPlatform.defaultValue() === "win32") return;
+      const f = yield* sweepFixture;
+      const folder = yield* keptWithOutput(f, "output-turned-off");
+      withIdleRebuildable(f, true);
+      const install = f.path.join(folder, "node_modules");
+      // Turned off as soon as the install is set aside, before build output is looked at.
+      f.hooks.onSettingsRead = () =>
+        f.fs.exists(install).pipe(
+          Effect.orElseSucceed(() => true),
+          Effect.map((present) => {
+            if (!present) withIdleRebuildable(f, false);
+          }),
+        );
+      yield* f.sweep("apply");
+      expect(yield* f.fs.exists(install)).toBe(false);
+      expect(yield* f.fs.exists(f.path.join(folder, "dist", "app.js"))).toBe(true);
+    }),
+  );
+
+  sweepTest("keeps installs that an install inside the three days changed, in plan and apply", () =>
+    Effect.gen(function* () {
+      if (HostProcessPlatform.defaultValue() === "win32") return;
+      const f = yield* sweepFixture;
+      const folder = yield* keptWithOutput(f, "fresh-install");
+      // `pnpm install` by hand a day ago: it rewrote the install record, no Git clock moved.
+      const record = f.path.join(folder, "node_modules", ".modules.yaml");
+      yield* f.fs.utimes(record, (NOW_MS - DAY_MS) / 1000, (NOW_MS - DAY_MS) / 1000);
+      const planned = yield* f.sweep("plan");
+      expect(f.itemOf(planned.items, folder)?.dependencyBytes).toBeUndefined();
+      const { logs, layer } = keepLogs();
+      yield* f.sweep("apply").pipe(Effect.provide(layer));
+      expect(yield* f.fs.exists(record)).toBe(true);
+      expect(yield* f.fs.exists(f.path.join(folder, "dist", "app.js"))).toBe(true);
+      expect(String(logs.find((log) => log.folder === folder)?.dependencies)).toContain(
+        "an install or a build",
+      );
+
+      // Four days later on the same files, both go.
+      yield* f.fs.utimes(record, (NOW_MS - 4 * DAY_MS) / 1000, (NOW_MS - 4 * DAY_MS) / 1000);
+      const later = yield* f.sweep("plan");
+      expect(f.itemOf(later.items, folder)?.dependencyBytes).toBeGreaterThan(0);
+      yield* f.sweep("apply");
+      expect(yield* f.fs.exists(f.path.join(folder, "node_modules"))).toBe(false);
+      expect(yield* f.fs.exists(f.path.join(folder, "dist"))).toBe(false);
+    }),
+  );
+
+  sweepTest(
+    "keeps installs and dist when a build rewrote a file in dist inside the three days",
+    () =>
+      Effect.gen(function* () {
+        if (HostProcessPlatform.defaultValue() === "win32") return;
+        const f = yield* sweepFixture;
+        const folder = yield* keptWithOutput(f, "fresh-build");
+        // A build that rewrote dist/app.js in place leaves the folder's own time as it was.
+        const built = f.path.join(folder, "dist", "app.js");
+        yield* f.fs.utimes(built, (NOW_MS - DAY_MS) / 1000, (NOW_MS - DAY_MS) / 1000);
+        const planned = yield* f.sweep("plan");
+        expect(f.itemOf(planned.items, folder)?.dependencyBytes).toBeUndefined();
+        yield* f.sweep("apply");
+        expect(yield* f.fs.exists(built)).toBe(true);
+        expect(yield* f.fs.exists(f.path.join(folder, "node_modules", "dep", "index.js"))).toBe(
+          true,
+        );
       }),
   );
 });

@@ -27,6 +27,7 @@ import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { MenuItem } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { PullRequestGlyph } from "./pullRequestIcons";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 interface PullRequestThreadLinksProps {
   environmentId: EnvironmentId;
@@ -252,7 +253,14 @@ function ThreadPicker({
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return (
     <Command mode="none" value={query} onValueChange={setQuery} aria-label="Choose a thread">
-      <CommandInput placeholder="Search threads or projects..." disabled={pending} />
+      <div className="relative">
+        <CommandInput
+          className="*:data-[slot=autocomplete-input]:pe-10!"
+          placeholder="Search threads or projects..."
+          disabled={pending}
+        />
+        <SearchClearButton overlay className="end-3" value={pending ? "" : query} />
+      </div>
       <CommandList className="max-h-80 overflow-y-auto">
         {candidates.length === 0 ? (
           <div className="px-3 py-6 text-center text-sm text-muted-foreground">

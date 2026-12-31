@@ -1,7 +1,11 @@
 import { expect, it } from "vite-plus/test";
 
-import { expandBraceShorthand } from "./markdown-links";
-import { collectThreadArtifacts, settleThreadArtifacts } from "./threadArtifacts";
+import { expandBraceShorthand, fileLinkMetaAtPath } from "./markdown-links";
+import {
+  collectThreadArtifacts,
+  findArtifactIndex,
+  settleThreadArtifacts,
+} from "./threadArtifacts";
 
 const CWD = "/Users/me/Projects/github/specweave-studio";
 
@@ -110,4 +114,109 @@ it("keeps the entries of an unchanged message, and reads it again when its place
     "/Users/me/Downloads/cws/cover.png",
   ]);
   expect(paths([reply], "/work")).toEqual(["/work/docs/notes.md", "/work/cover.png"]);
+});
+
+it("lists a file once however its path is spelled", () => {
+  const names = (text: string) => {
+    const authored = collectThreadArtifacts([{ id: "m1", text }], "/work");
+    return settleThreadArtifacts(authored, new Map()).map((artifact) => artifact.name);
+  };
+  expect(
+    names(
+      "`/tmp/e/x.png` `/tmp/e//x.png` `/tmp/e/./x.png` `/tmp/e/../e/x.png` [x](file:///tmp/e/x.png)",
+    ),
+  ).toEqual(["x.png"]);
+  expect(names("`C:\\e\\x.png` `C:\\e\\.\\x.png` `C:/e/f/../x.png`")).toEqual(["x.png"]);
+  // Another case, or another folder, may be another file.
+  expect(names("`/tmp/e/x.png` `/tmp/e/X.png` `/tmp/f/x.png`")).toHaveLength(3);
+});
+
+it("lists a relative name the host settled and a full path to the same file once", () => {
+  const authored = collectThreadArtifacts(
+    [
+      { id: "m1", text: "Saved `src/x.png`." },
+      { id: "m2", text: "Notes in `docs/notes.md`." },
+      { id: "m3", text: "See [the shot](/work/apps/web/src/x.png)." },
+    ],
+    "/work",
+  );
+  expect(authored).toHaveLength(3);
+  const relative = authored.find((artifact) => artifact.messageId === "m1")!;
+  // What the host answers when a search finds the file in a nested folder.
+  const found = fileLinkMetaAtPath({}, "/work/apps/web/src/x.png", "/work");
+  const settled = new Map([[relative.key, found]]);
+
+  const artifacts = settleThreadArtifacts(authored, settled);
+  expect(artifacts.map((artifact) => [artifact.name, artifact.messageId])).toEqual([
+    ["x.png", "m3"],
+    ["notes.md", "m2"],
+  ]);
+  // Listed where it is newest, under the key of its oldest mention: a viewer opened on the
+  // older entry stays open when the newer message arrives.
+  expect(artifacts[0]?.key).toBe(relative.key);
+  expect(new Set(artifacts.map((artifact) => artifact.key)).size).toBe(artifacts.length);
+  // Alone, it keeps the key it was written under, so an open viewer stays on it, and points at
+  // the file the host found.
+  const [alone] = settleThreadArtifacts([relative], settled);
+  expect(alone?.key).toBe(relative.key);
+  expect(alone && "meta" in alone ? alone.meta.filePath : null).toBe("/work/apps/web/src/x.png");
+});
+
+it("finds a file opened under its newer name once the older name settles", () => {
+  const authored = collectThreadArtifacts(
+    [
+      { id: "m1", text: "Saved `src/x.png`." },
+      { id: "m2", text: "See [the shot](/work/apps/web/src/x.png)." },
+    ],
+    "/work",
+  );
+  const [newer, older] = authored;
+  // Before the host answers, the older name points at a first guess: two entries.
+  const before = settleThreadArtifacts(authored, new Map());
+  expect(before.map((artifact) => artifact.key)).toEqual([newer!.key, older!.key]);
+  const opened = newer!.key;
+
+  const settled = new Map([
+    [older!.key, fileLinkMetaAtPath({}, "/work/apps/web/src/x.png", "/work")],
+  ]);
+  const after = settleThreadArtifacts(authored, settled);
+  expect(after).toHaveLength(1);
+  expect(after[0]?.key).toBe(older!.key);
+  expect(findArtifactIndex(after, opened)).toBe(0);
+  expect(findArtifactIndex(after, older!.key)).toBe(0);
+  expect(findArtifactIndex(after, "file:/work/other.png")).toBe(-1);
+});
+
+it("leaves out placeholder paths and keeps real names with other punctuation", () => {
+  const names = (text: string) => {
+    const authored = collectThreadArtifacts([{ id: "m1", text }], "/work");
+    return settleThreadArtifacts(authored, new Map()).map((artifact) => artifact.name);
+  };
+  for (const path of ["/tmp/<id>/x.png", "/tmp/$RUN/x.png", "/tmp/.../x.png"]) {
+    expect(names(`Saved \`${path}\`.`)).toEqual([]);
+    expect(names(`Saved [the shot](${path}).`)).toEqual([]);
+  }
+  expect(names("Saved `/tmp/<id>/{a,b}.png`.")).toEqual([]);
+  expect(names("Saved [the shot](</tmp/a (1)/x.png>).")).toEqual(["x.png"]);
+  for (const path of [["/tmp/", "{run}/x.png"].join("$"), "/tmp/$RUN_DIR/x.png"]) {
+    expect(names(`Saved [the shot](${path}).`)).toEqual([]);
+  }
+  for (const path of ["/tmp/a(1)/x.png", "/tmp/a$b/x.png", "/tmp/a...b/x.png", "/tmp/$id/x.png"]) {
+    expect(names(`Saved \`${path}\`.`)).toEqual(["x.png"]);
+  }
+  // Route files and prices start with a dollar sign.
+  expect(names("See [the route](/work/src/routes/$id.tsx).")).toEqual(["$id.tsx"]);
+  expect(names("See [the plan](/work/$100-plan.png).")).toEqual(["$100-plan.png"]);
+});
+
+it("keeps a file named beside a placeholder once the host finds it", () => {
+  const authored = collectThreadArtifacts(
+    [{ id: "m1", text: "Runs write `/tmp/<id>/x.png`; this one is `cover.png`." }],
+    "/work",
+  );
+  expect(authored.map((artifact) => artifact.name)).toEqual(["cover.png"]);
+  const settled = new Map([[authored[0]!.key, fileLinkMetaAtPath({}, "/work/cover.png", "/work")]]);
+  expect(settleThreadArtifacts(authored, settled)).toMatchObject([
+    { name: "cover.png", meta: { filePath: "/work/cover.png" } },
+  ]);
 });

@@ -30,6 +30,7 @@ const options: SelectionOptions = {
     isDenied: () => false,
     isProtectedFileIdentity: async () => false,
     matchesProtectedIdentity: async () => false,
+    protectedIdentityStatus: async () => ({ status: "clear" as const }),
     isInsideDeniedFolder: () => false,
     setProviderHomes: () => {},
     setWorktreesDirectories: () => {},

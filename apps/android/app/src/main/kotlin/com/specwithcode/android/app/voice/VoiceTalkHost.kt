@@ -204,12 +204,21 @@ class VoiceTalkHost(
     }
 
     /**
+     * Talk for the session on screen. A Talk link can ask in the moment between a session switch
+     * and [sessions] telling this host, and the session before has another Persi, or none.
+     */
+    private fun currentTalk(): VoiceTalk? {
+        attach(sessions.value)
+        return talk
+    }
+
+    /**
      * One Talk turn, or the tap rules of the one running. Dictation and memos stop on every tap,
      * as on the iPhone: a tap during a built-in reply opens the recognizer for a new phrase too.
      */
     fun talk() {
         notice.value = null
-        val current = talk ?: return
+        val current = currentTalk() ?: return
         stopDictation()
         scope.launch { current.talk() }
     }
@@ -225,7 +234,7 @@ class VoiceTalkHost(
     /** "What needs me": asks Persi without listening. */
     fun askWhatNeedsMe() {
         notice.value = null
-        val current = talk ?: return
+        val current = currentTalk() ?: return
         stopDictation()
         scope.launch { current.ask(PersiVoiceController.WHAT_NEEDS_ME) }
     }
@@ -234,7 +243,7 @@ class VoiceTalkHost(
     fun askQuestion(typed: String): Boolean {
         val words = com.specwithcode.sync.AskQuestion.words(typed) ?: return false
         notice.value = null
-        val current = talk ?: return false
+        val current = currentTalk() ?: return false
         stopDictation()
         scope.launch { current.ask(words) }
         return true
@@ -309,8 +318,11 @@ class VoiceTalkHost(
     /** The Scribe switch shows where a turn can capture its own audio; sample data needs none. */
     private fun scribeShown(): Boolean = session?.isSample == true || devicePlatform().capturesAudio
 
-    /** Whether Talk asks for the microphone first: sample data hears scripted words and needs none. */
-    val needsMicrophone: Boolean get() = session?.isSample != true
+    /**
+     * Whether Talk asks for the microphone first: sample data hears scripted words and needs none.
+     * Read from the session on screen, as [currentTalk] is, because a Talk link asks this first.
+     */
+    val needsMicrophone: Boolean get() = !sessions.value.isSample
 
     private fun attach(next: AppSession) {
         if (next === session) return

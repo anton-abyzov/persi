@@ -30,6 +30,7 @@ import {
 } from "../ScreenShareHost.ts";
 import type { ScreenShareSessionDeps } from "../screenShareSession.deps.ts";
 import { ScreenShareSessions } from "../screenShareSession.logic.ts";
+import { screenShareHostAccess } from "../screenShareTakeBack.logic.ts";
 import { ScreenShareStore, type ScreenShareStoreIo } from "../ScreenShareStore.ts";
 import { BrokerControl } from "./brokerControl.ts";
 import { BrokerLink, type BrokerHello } from "./brokerLink.ts";
@@ -224,7 +225,8 @@ export class ScreenHostService {
       after,
       sessions: {
         status: () => sessions.status(),
-        opened: (sid, environmentId, device) => sessions.opened(sid, environmentId, device),
+        opened: (sid, environmentId, device, sessionLeftMs) =>
+          sessions.opened(sid, environmentId, device, sessionLeftMs),
         received: (sid, payload) => sessions.received(sid, payload),
         closed: (sid, reason) => sessions.closed(sid, reason),
         disconnected: () => sessions.disconnected(),
@@ -245,6 +247,9 @@ export class ScreenHostService {
       }),
       // 2081 D-06: this service has no window to keep a reminder in, and says so.
       onSetupRequest: () => "cannot",
+      access: screenShareHostAccess(store, (thumbprint, by) =>
+        sessions.removeGrant(thumbprint, by),
+      ),
     });
     this.running = { store, sessions, host, screen, control, questions, programs };
     this.turnOn();
@@ -311,7 +316,7 @@ export class ScreenHostService {
     const { sessions } = running;
     switch (message.t) {
       case "remove_grant":
-        return sessions.removeGrant(message.thumbprint);
+        return void sessions.removeGrant(message.thumbprint);
       case "set_unlock":
         return void (await sessions.setUnlockGrant(message.thumbprint, message.on));
       case "set_login":

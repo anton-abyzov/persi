@@ -1,6 +1,7 @@
 import type { ShareBundleEntry, ShareBundleOrigin } from "@specweave-studio/contracts";
 import { escapeHtml } from "../artifactSnapshots/snapshotPolicy.ts";
 import { bundleType } from "./bundleTypes.ts";
+import { encodePath } from "./pageFiles.ts";
 
 export interface Viewing {
   /** Absolute, trusted prefixes without a trailing slash. */
@@ -13,7 +14,6 @@ export interface Viewing {
   permission: "view" | "copy";
 }
 export const scriptsOn = (view: Viewing) => view.origin === "own" || view.runScripts;
-const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 export const openAddress = (view: Viewing, path: string) =>
   view.wrapper + "/?open=" + encodePath(path);
 export function entryDestination(dest: string | undefined) {
@@ -25,6 +25,8 @@ export function entryDestination(dest: string | undefined) {
 export const commonHeaders = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
+  // On every answer, a page's own files included: see pageFiles.ts.
+  "cross-origin-resource-policy": "same-origin",
   "cache-control": "private, no-store, no-transform",
   "x-robots-tag": "noindex, nofollow",
   vary: "Sec-Fetch-Dest",
@@ -115,6 +117,8 @@ const label = (value: string) =>
     ),
   );
 
+/** Said on every page a link serves, so a visitor knows what made it. */
+export const sharedFrom = "Shared from Persi";
 /** Stream folder-ordered rows. Only the iframe ever sees the unlocked prefix. */
 export function* wrapperDocument(
   view: Viewing,
@@ -140,6 +144,7 @@ iframe{width:100%;height:100%;min-width:0;min-height:0;border:0}
   nav{border-right:0;border-bottom:1px solid #d8dee7;padding:8px 12px}
 }
 </style></head><body><nav><h1><bdi>${label(title)}</bdi></h1>`;
+  if (view.appAncestors === undefined) yield "<p>" + sharedFrom + "</p>";
   if (view.appAncestors === undefined && view.permission === "copy") {
     const link = view.wrapper + "/";
     yield `<p><a href="${escapeHtml(link + "zip")}">Download zip</a></p><p><a href="studio://app/share?link=${encodeURIComponent(link)}">Open in Persi</a></p>`;

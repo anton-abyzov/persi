@@ -8,6 +8,7 @@ import {
   LIVE_AGENT_CAP_USD,
   LIVE_AGENT_CLOUD_SPEECH,
   LIVE_AGENT_CONSENT_VERSION,
+  LIVE_AGENT_DEFAULT_SHORTCUT,
   LIVE_AGENT_LIVE_AUDIO_RECIPIENT,
   LIVE_AGENT_LIVE_USD_PER_MINUTE,
   LIVE_AGENT_LIVE_VOICE,
@@ -100,9 +101,11 @@ import {
 import { LiveAgentTextWindowRows } from "./LiveAgentTextWindowRows";
 import { JarvisSpeechWave } from "./JarvisSpeechWave";
 import {
+  continuousListeningDisclosure,
   hasSpeechKey,
   liveVoiceBilling,
   liveVoiceConsent,
+  openAISpeechContinuousNote,
   planVoiceBilling,
   planVoiceConsent,
   speechBilling,
@@ -246,6 +249,7 @@ const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" 
  * is write-only: the bridge only says whether one is saved.
  */
 export function LiveAgentSettings(props: {
+  readonly alongsideJarvis2?: boolean;
   readonly onThisMac: boolean;
   /** Whether this build offers OpenAI speech; tests set it so they do not depend on the build. */
   readonly cloud?: boolean;
@@ -267,7 +271,7 @@ export function LiveAgentSettings(props: {
   return (
     <SettingsSection
       id="live-agent"
-      title={LIVE_AGENT_SETTINGS_LABEL}
+      title={props.alongsideJarvis2 ? tx("Classic Persi Jarvis") : LIVE_AGENT_SETTINGS_LABEL}
       literal
       icon={<AskPersiMark small className="w-4 shrink-0" />}
     >
@@ -281,6 +285,7 @@ export function LiveAgentSettings(props: {
         />
       ) : (
         <LiveAgentControls
+          alongsideJarvis2={props.alongsideJarvis2 === true}
           bridge={bridge}
           cloud={props.cloud ?? LIVE_AGENT_CLOUD_SPEECH}
           live={props.live ?? LIVE_AGENT_LIVE_VOICE}
@@ -293,12 +298,14 @@ export function LiveAgentSettings(props: {
 }
 
 function LiveAgentControls({
+  alongsideJarvis2,
   bridge,
   cloud,
   live,
   planVoice,
   platform,
 }: {
+  readonly alongsideJarvis2: boolean;
   readonly bridge: HandsBridge;
   readonly cloud: boolean;
   readonly live: boolean;
@@ -426,7 +433,6 @@ function LiveAgentControls({
   useEffect(() => {
     if (jevSeen.current === jevKey) return;
     jevSeen.current = jevKey;
-    // oxlint-disable-next-line react/set-state-in-effect -- state changes only after the bridge answers.
     void load();
   }, [jevKey, load]);
   // The setup window saves on its own: read again once it closes, and the plan's last choice too.
@@ -825,6 +831,12 @@ function LiveAgentControls({
         : config.provider === "openai"
           ? tx("{model} with your OpenAI key", { model: plannerName })
           : tx("{model} on your own server", { model: plannerName });
+  /** Who plans and acts, as this config really runs. */
+  const [plans] = jarvisModelRoles(
+    config,
+    { planner: modelNow, cloud, live, plan: planVoice, platform },
+    tx,
+  );
   /** Who hears and who speaks, as this config really runs. */
   const voiceNow = (local: boolean) => {
     const read = (speak: boolean) => {
@@ -884,6 +896,9 @@ function LiveAgentControls({
       ?.focus({ preventScroll: true });
   }
 
+  const enableLabel = alongsideJarvis2
+    ? tx("Enable classic controls")
+    : tx("Use {name}", { name: LIVE_AGENT_NAME });
   const shortcutRow = (
     <SettingsRow
       id="live-agent-shortcut"
@@ -955,6 +970,7 @@ function LiveAgentControls({
       speech={speech}
       audio={audio}
       speechKeyNote={speechKeySource(config, tx, platform)}
+      shortcut={config.shortcut}
       statusRead={status !== null}
       disabled={busy || draftingClaude}
       onRetry={() => void refreshStatus()}
@@ -1022,7 +1038,7 @@ function LiveAgentControls({
       ) : null}
       <SettingsRow
         id="live-agent-enabled"
-        title={tx("Use {name}", { name: LIVE_AGENT_NAME })}
+        title={enableLabel}
         literal
         description={tx(
           "Ask out loud or type, and Persi does it on your screen. Move the pointer to pause or press Esc twice to stop.",
@@ -1031,7 +1047,7 @@ function LiveAgentControls({
           <Switch
             checked={config.enabled}
             disabled={busy}
-            aria-label={tx("Use {name}", { name: LIVE_AGENT_NAME })}
+            aria-label={enableLabel}
             onCheckedChange={(enabled) => void save({ enabled })}
           />
         }
@@ -1041,7 +1057,9 @@ function LiveAgentControls({
         <>
           <SettingsRow
             id="live-agent-start"
-            title={tx("Start {name}", { name: LIVE_AGENT_NAME })}
+            title={tx("Start {name}", {
+              name: alongsideJarvis2 ? tx("Classic Persi Jarvis") : LIVE_AGENT_NAME,
+            })}
             literal
             description={
               <span className="grid gap-1">
@@ -1127,7 +1145,15 @@ function LiveAgentControls({
             id="live-agent-model-summary"
             title={tx("Model and speed")}
             literal
-            description={modelNow}
+            description={
+              <span className="grid gap-1">
+                <span data-plans>
+                  {tx("Plans and acts: {model}.", { model: plans!.value })}
+                  {plans!.mark === "recommended" ? ` ${tx("Recommended for planning")}.` : ""}
+                </span>
+                <span data-plans-why>{plans!.why}</span>
+              </span>
+            }
             control={
               <Button
                 size="sm"
@@ -1432,7 +1458,8 @@ function LiveAgentControls({
                   return (
                     <Button
                       key={model.value}
-                      variant="outline"
+                      variant={selected ? "secondary" : "outline"}
+                      size="sm-multiline"
                       disabled={busy}
                       aria-pressed={selected}
                       onClick={async () => {
@@ -1440,7 +1467,7 @@ function LiveAgentControls({
                         if (await save({ model: model.value, prices: model.prices }))
                           setCustomModel(false);
                       }}
-                      className="h-auto flex-wrap justify-between gap-y-1 whitespace-normal py-2 text-left aria-pressed:border-primary aria-pressed:bg-primary/8 sm:h-auto"
+                      className="flex-wrap justify-between text-left"
                     >
                       <span className="grid gap-0.5">
                         <span>
@@ -2552,6 +2579,8 @@ export function ConsentRow(props: {
   /** Who receives microphone audio for this choice (`speechAudioRecipients`). */
   readonly audio: readonly string[];
   readonly speechKeyNote?: string;
+  /** Configured talk shortcut, shown in the continuous-listening disclosure. */
+  readonly shortcut?: string;
   readonly statusRead: boolean;
   readonly disabled: boolean;
   readonly onRetry: () => void;
@@ -2561,11 +2590,19 @@ export function ConsentRow(props: {
   readonly platform?: LiveAgentPlatform;
 }) {
   const tx = useTx();
+  const micDisclosureId = useId();
   const platform = props.platform ?? "macos";
   // PC words for the sentences only: a shared app's own name is filled in as it is, even when it
   // holds the word "Mac". On macOS `pc` is `tx` and `keyNote` the note as given.
   const pc = platformTx(tx, platform);
   const keyNote = props.speechKeyNote && forPlatform(props.speechKeyNote, platform);
+  const shortcutKeys = platformShortcut(props.shortcut || LIVE_AGENT_DEFAULT_SHORTCUT, platform);
+  const micDisclosure = [
+    continuousListeningDisclosure(tx, shortcutKeys, platform),
+    props.speech === "openai-realtime" ? openAISpeechContinuousNote(tx) : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <SettingsRow
       id="live-agent-consent"
@@ -2629,6 +2666,13 @@ export function ConsentRow(props: {
                 <li key={name}>{name}</li>
               ))}
             </ul>
+            <p
+              id={micDisclosureId}
+              data-consent-mic-disclosure=""
+              className="text-xs text-muted-foreground"
+            >
+              {micDisclosure}
+            </p>
             {props.consented ? (
               <p role="status" className="text-xs text-success-foreground">
                 {tx("You agreed to send to these companies.")}
@@ -2652,6 +2696,7 @@ export function ConsentRow(props: {
                 </p>
                 <Button
                   size="xs"
+                  aria-describedby={micDisclosureId}
                   disabled={props.disabled || props.recipients.length === 0}
                   // The agreement names the audio recipients the text above named.
                   onClick={() => props.onAgree(props.audio)}

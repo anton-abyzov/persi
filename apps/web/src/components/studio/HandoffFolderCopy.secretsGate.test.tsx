@@ -654,6 +654,20 @@ it("stops at the review when the sealed way is gone by the time of the approval"
   expect(container.textContent).toContain("Laptop E can't reach Kiosk D right now");
 });
 
+it("stops at the review when the sealed way goes between the approval's check and the send", async () => {
+  let left = Number.POSITIVE_INFINITY;
+  sealedWindow(() => (left-- > 0 ? { sealed: true } : { sealed: false, reason: "unreachable" }));
+  statuses = [copyStatus("previewed"), copyStatus("previewed"), copyStatus("applied")];
+  await mount();
+  await click("Copy to Kiosk D");
+  // The approval's own check still hears yes; the send right after it hears no.
+  left = 1;
+  await click("Copy to Kiosk D");
+  expect(names()).not.toContain("copyApprove");
+  expect(sealedSecrets()).toEqual([]);
+  expect(container.textContent).toContain("Laptop E can't reach Kiosk D right now");
+});
+
 it("does not approve when the source refuses to seal the secrets", async () => {
   sealedWindow();
   state.handlers.copySealedSecrets = () => {

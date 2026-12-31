@@ -78,6 +78,16 @@ second instance has its own shadow path and login. A shadow-home conflict usuall
 means the directory contains a copied Codex setup. Use a fresh shadow directory
 and sign in again.
 
+## Let Codex work longer with Persistent
+
+Some Codex models offer **Persistent** in the effort picker. It keeps Codex working on a long task
+instead of stopping early, and it uses your limits faster.
+
+- Pick it in the composer's effort menu for the thread that needs it. Pick another level to turn it off.
+- It stays with that thread. New threads, project defaults, model tracks, routines and delegated
+  tasks start at the model's default level unless you choose Persistent there.
+- Only models and accounts that offer Persistent show it.
+
 ## Answer questions while Codex works
 
 Codex can ask a question and keep working. Answer it in the thread's question

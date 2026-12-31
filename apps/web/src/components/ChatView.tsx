@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { renderRich } from "../i18n/rich";
 import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAssistant";
 import { modelLabel as threadIdentityLabel } from "../studio/shellModel";
@@ -677,7 +678,7 @@ import { DraftMachinePicker } from "./chat/DraftMachinePicker";
 import { buildLogicalProjectEnvironments } from "./chat/logicalProjectEnvironments";
 import { useDraftMachineRouting } from "./chat/useDraftMachineRouting";
 import { explicitCreditSendStillMatches, type CreditSendContext } from "./chat/explicitCreditSend";
-import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
+import { useMediaPreviews } from "./chat/useMediaPreviews";
 import { EmbeddedThreadDiffPanel } from "./chat/EmbeddedThreadDiffPanel";
 import { PullRequestThreadDialog } from "./PullRequestThreadDialog";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
@@ -711,7 +712,7 @@ import {
   type PanelLayoutControlsProps,
   RightPanelMaximizeControl,
 } from "./chat/PanelLayoutControls";
-import { expandedImageKey, type ExpandedImagePreview } from "./chat/ExpandedImagePreview";
+import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel, type ThreadDetailsPanelProps } from "./chat/ThreadDetailsPanel";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
@@ -2267,7 +2268,7 @@ function useChatViewState(props: ChatViewProps) {
     return {
       ...serverThreadHistory,
       onLoadEarlier: () => {
-        void loadEarlierThreadHistory({
+        return loadEarlierThreadHistory({
           environmentId: routeThreadDetailTarget.environmentId,
           input: { threadId: routeThreadDetailTarget.threadId },
         });
@@ -2400,13 +2401,6 @@ function useChatViewState(props: ChatViewProps) {
   );
   const [showScrollToBottom, setShowScrollToBottom] = useQuietState(false);
   const [isWorkspaceFileDragActive, setIsWorkspaceFileDragActive] = useState(false);
-  const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
-  useEffect(() => {
-    const item = expandedImage?.images[expandedImage.index];
-    if (item?.type !== "video" || item.src === null || !item.src.startsWith("blob:")) return;
-    const src = item.src;
-    return () => revokeBlobPreviewUrl(src);
-  }, [expandedImage]);
   const [optimisticUserMessages, setOptimisticUserMessages] = useState<ChatMessage[]>([]);
   // Last live snapshot from the setup stream. The server drops a finished
   // snapshot after a grace period and emits null; holding it here bridges the
@@ -2656,6 +2650,9 @@ function useChatViewState(props: ChatViewProps) {
     [draftThread, fallbackDraftProject, settings, threadId],
   );
   const isServerThread = serverThread !== null;
+  const { setExpandedImage, dialogs: mediaDialogs } = useMediaPreviews(
+    isServerThread ? routeThreadTarget : null,
+  );
   const activeThread = isServerThread ? serverThread : localDraftThread;
   const serverLatestRun = useMemo(
     () => (serverProjection === null ? null : deriveLatestThreadRun(serverProjection)),
@@ -5593,7 +5590,7 @@ function useChatViewState(props: ChatViewProps) {
     environmentId,
     environmentUnavailableSendToastSlotRef,
     environments,
-    expandedImage,
+    mediaDialogs,
     explicitDiffOpenRef,
     feedbackSubmissions,
     feedbackUploading,
@@ -8799,11 +8796,7 @@ function useChatViewActions(
     });
     resetLocalDispatch();
     setExpandedImage(null);
-  }, [resetLocalDispatch, threadId]);
-
-  const closeExpandedImage = useCallback(() => {
-    setExpandedImage(null);
-  }, [setExpandedImage]);
+  }, [resetLocalDispatch, setExpandedImage, threadId]);
 
   const activeWorktreePath = activeThread?.worktreePath ?? null;
   const derivedEnvMode: DraftThreadEnvMode = resolveEffectiveEnvMode({
@@ -10132,7 +10125,6 @@ function useChatViewActions(
     cancelPositionRestoreRef,
     cancelTimelineLiveFollowForUserNavigation,
     closeAllRightPanelSurfaces,
-    closeExpandedImage,
     closeOtherRightPanelSurfaces,
     closePanelTerminal,
     closePreviewPanel,
@@ -10383,7 +10375,7 @@ export default function ChatView(props: ChatViewProps) {
     environmentById,
     environmentId,
     environmentUnavailableSendToastSlotRef,
-    expandedImage,
+    mediaDialogs,
     explicitDiffOpenRef,
     feedbackUploading,
     feedbackUploadsInFlightRef,
@@ -10744,7 +10736,6 @@ export default function ChatView(props: ChatViewProps) {
     cancelPositionRestoreRef,
     cancelTimelineLiveFollowForUserNavigation,
     closeAllRightPanelSurfaces,
-    closeExpandedImage,
     closeOtherRightPanelSurfaces,
     closePanelTerminal,
     closePreviewPanel,
@@ -15528,7 +15519,9 @@ export default function ChatView(props: ChatViewProps) {
       text: implementationPrompt,
     });
     const nextThreadTitle = truncate(buildPlanImplementationThreadTitle(planMarkdown));
-    const nextThreadModelSelection: ModelSelection = ctxSelectedModelSelection;
+    // A new thread: a long-running effort stays with the thread that chose it.
+    const nextThreadModelSelection: ModelSelection =
+      withoutLongRunningEffort(ctxSelectedModelSelection);
 
     sendInFlightRef.current = true;
     beginLocalDispatch({ preparingWorktree: false });
@@ -17770,15 +17763,7 @@ export default function ChatView(props: ChatViewProps) {
       <LinkPullRequestDialogHost />
       <LinkIncrementDialogHost />
       {claudeShip.dialog}
-      {expandedImage && (
-        <ExpandedImageDialog
-          key={expandedImageKey(expandedImage)}
-          preview={expandedImage}
-          onClose={closeExpandedImage}
-          // A thread's media opens beside the thread, so it can be steered meanwhile.
-          threadRef={isServerThread ? routeThreadTarget : null}
-        />
-      )}
+      {mediaDialogs}
     </div>
   );
 }

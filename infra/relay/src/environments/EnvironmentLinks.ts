@@ -13,7 +13,12 @@ import { and, eq, isNull, ne, notExists, or, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/sqlite-core";
 
 import * as RelayDb from "../db.ts";
-import { relayEnvironmentCredentials, relayEnvironmentLinks } from "../persistence/schema.ts";
+import { accountNotDeleted } from "../persistence/accountNotDeleted.ts";
+import {
+  relayAgentActivityRows,
+  relayEnvironmentCredentials,
+  relayEnvironmentLinks,
+} from "../persistence/schema.ts";
 
 export interface RelayLinkedEnvironmentRecord extends RelayClientEnvironmentRecord {
   readonly environmentPublicKey: string;
@@ -39,13 +44,16 @@ export class EnvironmentLinkUpsertPersistenceError extends Schema.TaggedError<En
   }
 }
 
-/** The stored link is active under another key, so the write did not apply. */
+/**
+ * The write did not apply: the stored link is active under another key, or the
+ * account's deletion has started.
+ */
 export class EnvironmentLinkKeyConflict extends Schema.TaggedError<EnvironmentLinkKeyConflict>()(
   "EnvironmentLinkKeyConflict",
   { userId: Schema.String, environmentId: Schema.String },
 ) {
   override get message(): string {
-    return `Environment '${this.environmentId}' is linked for user '${this.userId}' under another key`;
+    return `Environment '${this.environmentId}' cannot be linked for user '${this.userId}': another key holds the link, or the account is being deleted`;
   }
 }
 
@@ -200,8 +208,8 @@ export class EnvironmentLinks extends Context.Service<
     }) => Effect.Effect<void, EnvironmentLinkEnvironmentLookupPersistenceError>;
     /**
      * Revokes the user's active link. With `environmentPublicKey`, the same
-     * atomic batch also revokes that key's credentials once no active link
-     * uses them.
+     * atomic batch also revokes that key's credentials and deletes its thread
+     * activity once no active link uses them.
      */
     readonly revokeForUser: (input: {
       readonly userId: string;
@@ -253,25 +261,31 @@ const make = Effect.gen(function* () {
       const { endpoint } = input;
       const upsertLink = db
         .insert(relayEnvironmentLinks)
-        .values({
-          userId: input.userId,
-          environmentId,
-          holdWebhooksWhileOffline: inheritedHoldWebhooks,
-          environmentLabel: proof.descriptor.label,
-          environmentPublicKey: proof.environmentPublicKey,
-          endpointHttpBaseUrl: endpoint.httpBaseUrl,
-          endpointWsBaseUrl: endpoint.wsBaseUrl,
-          endpointProviderKind: endpoint.providerKind,
-          notificationsEnabled: request.notificationsEnabled,
-          liveActivitiesEnabled: request.liveActivitiesEnabled,
-          managedTunnelsEnabled: request.managedTunnelsEnabled,
-          createdByDeviceId: request.deviceId ?? null,
-          hardwareIdentity: input.hardwareIdentity ?? null,
-          installHash: input.installHash ?? null,
-          revokedAt: null,
-          createdAt: now,
-          updatedAt: now,
-        })
+        .select(
+          RelayDb.rowWhere(
+            relayEnvironmentLinks,
+            {
+              userId: input.userId,
+              environmentId,
+              holdWebhooksWhileOffline: inheritedHoldWebhooks,
+              environmentLabel: proof.descriptor.label,
+              environmentPublicKey: proof.environmentPublicKey,
+              endpointHttpBaseUrl: endpoint.httpBaseUrl,
+              endpointWsBaseUrl: endpoint.wsBaseUrl,
+              endpointProviderKind: endpoint.providerKind,
+              notificationsEnabled: request.notificationsEnabled,
+              liveActivitiesEnabled: request.liveActivitiesEnabled,
+              managedTunnelsEnabled: request.managedTunnelsEnabled,
+              createdByDeviceId: request.deviceId ?? null,
+              hardwareIdentity: input.hardwareIdentity ?? null,
+              installHash: input.installHash ?? null,
+              revokedAt: null,
+              createdAt: now,
+              updatedAt: now,
+            },
+            accountNotDeleted(input.userId),
+          ),
+        )
         .onConflictDoUpdate({
           target: [relayEnvironmentLinks.userId, relayEnvironmentLinks.environmentId],
           set: {
@@ -334,6 +348,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      // Another key holds the active link, or the account is being deleted.
       if (applied === undefined || applied.length === 0) {
         return yield* new EnvironmentLinkKeyConflict({ userId: input.userId, environmentId });
       }
@@ -687,7 +702,18 @@ const make = Effect.gen(function* () {
             notExists(activeLinks),
           ),
         );
-      const [rows] = yield* RelayDb.batch(db, [revokeLink, revokeCredentials]).pipe(
+      // Project and thread titles go once no account links this key any more.
+      // Last in the batch: `changes()` above must still see the link update.
+      const deleteActivity = db
+        .delete(relayAgentActivityRows)
+        .where(
+          and(
+            eq(relayAgentActivityRows.environmentId, input.environmentId),
+            eq(relayAgentActivityRows.environmentPublicKey, publicKey),
+            notExists(activeLinks),
+          ),
+        );
+      const [rows] = yield* RelayDb.batch(db, [revokeLink, revokeCredentials, deleteActivity]).pipe(
         Effect.mapError(mapError),
       );
       return (rows?.length ?? 0) > 0;

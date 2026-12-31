@@ -274,6 +274,25 @@ describe("BrowserExtensionCard", () => {
     },
   );
 
+  it("asks a hand-loaded profile to switch to the store install", async () => {
+    state.query.data = {
+      ...status,
+      profiles: status.profiles.map((profile, index) => ({ ...profile, fromStore: index !== 0 })),
+    };
+    await render();
+    expect(text()).toContain("Loaded by hand, so it does not update itself.");
+    const marked = (testId: string, within = renderer.root) =>
+      within.findAll(
+        (node) => typeof node.type === "string" && node.props["data-testid"] === testId,
+      );
+    // Only the profile that did not come from the store carries the warning.
+    expect(
+      marked("browser-extension-profile").map(
+        (row) => marked("browser-extension-hand-loaded", row).length,
+      ),
+    ).toEqual([1, 0]);
+  });
+
   it("hides the pairing code until revealed, and resets only after confirm", async () => {
     await render();
     expect(text()).not.toContain("SECRET-1");

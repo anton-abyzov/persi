@@ -16,7 +16,7 @@ enum FixtureOnePercy {
     [
       MachineSummary(id: studio, label: "Studio", status: .connected, platform: "macOS · arm64", serverVersion: "1.1.0", address: "https://studio.local:3773", tokenDaysLeft: 28),
       MachineSummary(id: laptop, label: "Laptop", status: away ? .offline : .connected, platform: "macOS · arm64", serverVersion: "1.1.0", address: "https://laptop.local:3773", tokenDaysLeft: 28),
-      MachineSummary(id: desktop, label: "Desktop", status: .connected, platform: "Windows · x64", serverVersion: "1.1.0", address: "https://desktop.local:3773", tokenDaysLeft: 28),
+      MachineSummary(id: desktop, label: "Desktop", status: .connected, platform: "macOS · x64", serverVersion: "1.1.0", address: "https://desktop.local:3773", tokenDaysLeft: 28),
     ]
   }
 
@@ -80,7 +80,7 @@ enum FixtureOnePercy {
   private static func thread(_ id: String, _ projectId: String, _ title: String, _ at: Date, unread: Bool = false) -> ThreadShell {
     let json = """
     {"createdBy":"user","creationSource":"mobile","id":"\(id)","projectId":"\(projectId)","title":"\(title)",
-     "providerInstanceId":"claude","modelSelection":{"instanceId":"claude","model":"claude-opus-5-5"},
+     "providerInstanceId":"Coding agent","modelSelection":{"instanceId":"Coding agent","model":"Default"},
      "runtimeMode":"full-access","interactionMode":"default","branch":null,"worktreePath":null,
      "lineage":{"parentThreadId":null,"relationshipToParent":null,"rootThreadId":"\(id)"},
      "forkedFrom":null,"activeProviderThreadId":null,"latestRunId":null,"activeRunId":null,"status":"idle",

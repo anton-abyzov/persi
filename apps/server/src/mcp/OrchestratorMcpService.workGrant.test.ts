@@ -180,6 +180,7 @@ const world = (status: "running" | "interrupted", grant: EffectiveWorkGrant = li
     ...existing,
     id: ScheduledTaskId.make("task-linked"),
     projectId: linkedProject,
+    modelSelection: { instanceId: "codex", model: "synthetic" },
     webhook: { url: "https://relay.example/hooks/task-linked/token-2", hasSecret: false },
   };
   const layer = OrchestratorMcpService.layer.pipe(
@@ -214,6 +215,9 @@ const world = (status: "running" | "interrupted", grant: EffectiveWorkGrant = li
                 },
               } as never;
             }),
+          // Every routine here is this grant's own.
+          readGrant: () =>
+            Effect.succeed({ coordinatorEnvironmentId: grant.coordinatorEnvironmentId } as never),
           delete: (input) =>
             Effect.sync(() => {
               deleted.push(input.id);
@@ -310,6 +314,31 @@ describe("M-02: routines and bulk calls under another machine's grant", () => {
     expect(own.tasks.every((task) => task.webhookUrl?.startsWith("https://relay.example/"))).toBe(
       true,
     );
+  });
+
+  // 1296: routines turned on for someone else's machine still give it no address that
+  // runs them as this machine's own work; the owner's own machine gets it as before.
+  it("answers a saved routine without its webhook run URL to someone else's machine", async () => {
+    for (const [owner, seen] of [
+      ["other", false],
+      ["self", true],
+    ] as const) {
+      const { run } = world("running", { ...unscopedGrant(M4), owner });
+      const made = await run((service) =>
+        service.scheduleTask(fromM4, {
+          projectId: linkedProject,
+          prompt: "Check the search console",
+          schedule: { type: "interval", everyMs: 3_600_000 },
+        }),
+      );
+      const changed = await run((service) =>
+        service.updateScheduledTask(fromM4, {
+          scheduledTaskId: ScheduledTaskId.make("task-linked"),
+          prompt: "Something else",
+        }),
+      );
+      expect([made, changed].map((task) => task.webhookUrl !== undefined)).toEqual([seen, seen]);
+    }
   });
 
   // Review round 5: the owner's own machines, kept as legacy grants on update,

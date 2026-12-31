@@ -37,3 +37,16 @@ export function orphanSweepDue(lastSweepAt: number | null, now: number): boolean
   if (lastSweepAt > now + ORPHAN_SWEEP_FUTURE_SKEW_MS) return true;
   return now - lastSweepAt >= ORPHAN_SWEEP_INTERVAL_MS;
 }
+
+/**
+ * One thing a cleanup pass removed. `apparentBytes` is its size as a disk
+ * usage walk reports it, measured before it went: copies that share disk
+ * space (APFS clones, hard links into a package store) count in full, so the
+ * disk may gain less. Null when it could not be measured.
+ */
+export interface CleanupRemoval {
+  /** The rule that removed it, such as "idle-dependencies" or "checks-copy". */
+  readonly rule: string;
+  readonly path: string;
+  readonly apparentBytes: number | null;
+}

@@ -21,6 +21,7 @@ const common = {
   "x-content-type-options": "nosniff",
   "x-dns-prefetch-control": "off",
   "referrer-policy": "no-referrer",
+  "cross-origin-resource-policy": "same-origin",
 };
 it("pins every source to the unlocked folder and grants null CORS only on entries", () => {
   const f = files + "/f/";
@@ -45,6 +46,13 @@ it("pins every source to the unlocked folder and grants null CORS only on entrie
     "content-security-policy":
       "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
   });
+});
+it("says on a link, and only there, that the page was shared from Persi", () => {
+  const page = (v: Viewing) =>
+    [...wrapperDocument(v, "T", [{ path: "a.html" }], "a.html")].join("");
+  expect(page(view)).toContain("<p>Shared from Persi</p>");
+  expect(page({ ...view, permission: "copy" })).toContain("<p>Shared from Persi</p>");
+  expect(page({ ...view, appAncestors: "'self'" })).not.toContain("Shared from Persi");
 });
 it("keeps unlock out of links and escapes titles, groups and paths", () => {
   const path = "a&b/100% #'.html";

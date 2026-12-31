@@ -9,6 +9,7 @@ import { stringifyJson } from "../../json.ts";
 import { sha256 } from "../../nodeCrypto.ts";
 import { makeProjectContextHooks } from "../../project/ProjectContextHooks.ts";
 import { makeSubagentLaunchHooks } from "./ClaudeSubagentLaunchHook.ts";
+import { makeClaudeReplyStyleHooks } from "./ClaudeReplyStyleHook.ts";
 import { withClaudeSafetyHook } from "./ClaudeSafetyHook.ts";
 import { CLAUDE_SHELL_TOOLS, makeNoShellHooks } from "./ClaudeNoShellHook.ts";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
@@ -4238,6 +4239,8 @@ export function makeClaudeAdapterV2(
     { readonly atMs: number; readonly apiModelId: string }
   >();
   const latestContextTokens = new Map<string, number>();
+  // Outlives a session released while idle: its conversation keeps earlier style notes.
+  const replyStyleHooks = makeClaudeReplyStyleHooks();
 
   // Re-scan on every send: skills are added and switched off mid-session, and
   // the scan is a few directory reads. A skill switched off via skillOverrides,
@@ -8931,6 +8934,8 @@ export function makeClaudeAdapterV2(
           emitSettlement: typeof emitProviderEvent = emitProviderEvent,
         ) {
           projectContextHooks.register(nativeThreadId, turnInput);
+          const replyStyle = turnInput.runtimePolicy.responseStyle ?? "concise";
+          replyStyleHooks.register(nativeThreadId, replyStyle);
           const existing = yield* Ref.get(queryContext);
           // A continuation prompts nothing: it drains output the live process
           // already produced, so it keeps that process whatever its selection,
@@ -9167,7 +9172,8 @@ export function makeClaudeAdapterV2(
             // project folders wait the same way (the process keeps less
             // access than granted), and so does a new model, effort or model
             // option: this turn runs on the process's selection and the next
-            // process takes the saved one. Only a permission, tool or removed
+            // process takes the saved one. A new reply style goes with each
+            // prompt instead (ClaudeReplyStyleHook). Only a permission, tool or removed
             // folder change needs a new process now.
             const onlyFoldersAdded =
               existing.queryCoreKey !== queryCoreKey &&
@@ -9342,7 +9348,11 @@ export function makeClaudeAdapterV2(
                   subagentLaunchHooks(
                     turnInput.threadId,
                     withClaudeSafetyHook(
-                      projectContextHooks.hooks(nativeThreadId, queryOptions.hooks),
+                      replyStyleHooks.hooks(
+                        nativeThreadId,
+                        replyStyle,
+                        projectContextHooks.hooks(nativeThreadId, queryOptions.hooks),
+                      ),
                     ),
                     // The run a launch belongs to, for the per-run subagent cap.
                     () => {

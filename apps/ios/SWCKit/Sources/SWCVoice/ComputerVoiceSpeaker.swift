@@ -14,6 +14,7 @@ public final class ComputerVoiceSpeaker: NSObject, VoiceSpeaking, AVAudioPlayerD
   private var request: UUID?
   private var lookup: Task<Void, Never>?
   private var timer: Task<Void, Never>?
+  var sleepUntil: @MainActor (ContinuousClock.Instant) async throws -> Void = { try await Task.sleep(until: $0, clock: .continuous) }
   var startPlayback: @MainActor (AVAudioPlayer) -> Bool = { $0.play() }
   private var player: AVAudioPlayer?
   private var playingText: String?
@@ -26,12 +27,14 @@ public final class ComputerVoiceSpeaker: NSObject, VoiceSpeaking, AVAudioPlayerD
     self.fetch = fetch
   }
 
-  public static func audio(for text: String, rpc: any VoiceRpc, unlocked: @MainActor () -> Bool) async throws -> Data? {
-    guard unlocked(), !Task.isCancelled else { return nil }
-    let settings = try await rpc.call(RpcMethod.serverGetSettings.rawValue, .object([:]), whileAllowed: unlocked).decode(ServerSettings.self)
-    guard settings.voice?.provider == "elevenlabs", settings.voice?.hasKey == true, unlocked(), !Task.isCancelled else { return nil }
-    let reply = try await rpc.call(VoiceMethod.synthesize, .object(["text": .string(text)]), whileAllowed: unlocked).decode(VoiceSynthesizeResult.self)
-    return unlocked() && !Task.isCancelled ? reply.audio : nil
+  /// The only place the app asks a computer to read text with ElevenLabs.
+  /// `allowed` is this phone's own switch: off, nothing is called (2128).
+  public static func audio(for text: String, rpc: any VoiceRpc, allowed: @MainActor () -> Bool, unlocked: @MainActor () -> Bool) async throws -> Data? {
+    guard allowed(), unlocked(), !Task.isCancelled else { return nil }
+    let settings = try await rpc.call(RpcMethod.serverGetSettings.rawValue, .object([:]), whileAllowed: { allowed() && unlocked() }).decode(ServerSettings.self)
+    guard settings.voice?.provider == "elevenlabs", settings.voice?.hasKey == true, allowed(), unlocked(), !Task.isCancelled else { return nil }
+    let reply = try await rpc.call(VoiceMethod.synthesize, .object(["text": .string(text)]), whileAllowed: { allowed() && unlocked() }).decode(VoiceSynthesizeResult.self)
+    return allowed() && unlocked() && !Task.isCancelled ? reply.audio : nil
   }
 
   public func speak(_ text: String) {
@@ -52,9 +55,10 @@ public final class ComputerVoiceSpeaker: NSObject, VoiceSpeaking, AVAudioPlayerD
       }
       speakLocally(text, id: id)
     }
-    timer = Task { [weak self] in
-      do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-      guard let self, request == id else { return }
+    timer = Task { [weak self, sleepUntil] in
+      do { try await sleepUntil(deadline) } catch { return }
+      // A sleep that already ended does not throw when cancelled: the answer may have settled this request.
+      guard let self, request == id, !Task.isCancelled else { return }
       lookup?.cancel()
       speakLocally(text, id: id)
     }

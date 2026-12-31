@@ -131,6 +131,17 @@ describe("SidebarChatRow rename", () => {
     expect(error()).toBe("Thread not found.");
   });
 
+  it("ends the edit for good when renaming stops being allowed", async () => {
+    await render();
+    await doubleClick();
+    await render(null);
+    expect(input()).toBeNull();
+    expect(container.querySelector("li[data-renaming]")).toBeNull();
+    await render();
+    expect(input()).toBeNull();
+    expect(commit).not.toHaveBeenCalled();
+  });
+
   it("leaves a coordinator-named chat as it is on double click", async () => {
     await render(null);
     await doubleClick();

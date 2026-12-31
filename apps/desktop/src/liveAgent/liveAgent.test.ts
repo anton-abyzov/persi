@@ -48,7 +48,8 @@ import { rig as screenShareRig } from "../screenShare/screenShareSession.testkit
 import { HELD_WARNING, liveControlGate } from "../window/liveControlGate.ts";
 import type { StartResult } from "./LiveAgentSession.ts";
 import { parseOpenRequest } from "@specweave-studio/shared/liveAgent/openRequests";
-import { asksForGuarded, resolveOpen } from "./liveAgentOpen.ts";
+import { asksForGuarded, asksForGuardedApp, resolveOpen } from "./liveAgentOpen.ts";
+import protectedOpenBypasses from "./protectedOpenBypasses.json" with { type: "json" };
 
 const spawn = vi.fn();
 const execFile = vi.fn();
@@ -1128,6 +1129,40 @@ describe("local Jarvis requests", () => {
     await vi.waitFor(() => expect(dry.rows).toHaveLength(2));
     expect(openAppearanceSettings).not.toHaveBeenCalled();
     expect(setFontSizeInterface).not.toHaveBeenCalled();
+  });
+
+  it("1964: a bare make it bigger changes Persi's font while Persi is in front, with no font question before it", async () => {
+    const setFontSizeInterface = vi.fn(async () => ({
+      transition: { status: "changed" as const, previous: 16, next: 17, reason: "bigger" as const },
+      effectiveSize: 17,
+    }));
+    const r = loopRig("act", {
+      appControl: {
+        readWindowContext: async () => ({ focused: true, fontSizeInterface: 16 }),
+        setFontSizeInterface,
+      },
+    });
+    // Partial speech never starts a plan for it: the window in front is read on the final.
+    r.loop.handle({ event: "partial", utterance: 1, revision: 1, text: "make it bigger here" });
+    r.advance(500);
+    await flush();
+    expect(r.turnRequests).toHaveLength(0);
+    r.loop.handle({ event: "final", utterance: 1, revision: 1, text: "make it bigger here" });
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(setFontSizeInterface).toHaveBeenCalledOnce();
+    expect(r.spoken.at(-1)).toMatchObject({ kind: "exact" });
+    expect(r.spoken.at(-1)?.text).toContain("16px to 17px");
+    expect(r.turnRequests).toHaveLength(0);
+  });
+
+  it("1964: answers who it is on this Mac with mixed closing marks or Persi's name in front", async () => {
+    const r = loopRig("act", {});
+    r.typed("Who are you!?");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    r.typed("Persi, who are you?");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+    expect(r.spoken.map((said) => said.kind)).toEqual(["exact", "exact"]);
+    expect(r.turnRequests).toHaveLength(0);
   });
 
   it("1964: answers 'what is this window?' without yielding focus or refusing on persi_front / denied_app", async () => {
@@ -5534,6 +5569,34 @@ describe("pauses, memory and plans that do nothing", () => {
     expect(r.rows[0]).toMatchObject({ outcome: "done", verbs: ["click"], joined: 1 });
   });
 
+  it("1964: answers a font question split by a pause on this Mac, with the joined words", async () => {
+    const thinking = Promise.withResolvers<void>();
+    const setFontSizeInterface = vi.fn(async () => ({
+      transition: { status: "changed" as const, previous: 16, next: 17, reason: "bigger" as const },
+      effectiveSize: 17,
+    }));
+    const r = loopRig("act", {
+      turns: [gated(thinking.promise, 'say "Make what?"\ndone\n')],
+      appControl: {
+        readWindowContext: async () => ({ focused: true, fontSizeInterface: 16 }),
+        setFontSizeInterface,
+      },
+    });
+    final(r, 1, "how do I make the");
+    await vi.waitFor(() => expect(r.turnRequests).toHaveLength(1));
+    r.advance(900);
+    partial(r, 2, "font");
+    final(r, 2, "font bigger?");
+    thinking.resolve();
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    // The joined question is answered here: no second plan, nothing said for the fragment.
+    expect(r.turnRequests).toHaveLength(1);
+    expect(r.spoken.at(-1)).toMatchObject({ kind: "exact" });
+    expect(r.spoken.at(-1)?.text).toContain("Settings > App > Appearance > Typography");
+    expect(says(r).join(" ")).not.toMatch(/Make what/);
+    expect(setFontSizeInterface).not.toHaveBeenCalled();
+  });
+
   it("holds the fragment's first step while new speech is open, and goes on when it is dropped", async () => {
     // A one-word partial, and one long enough to start a plan on partial speech.
     for (const words of ["um", "left of it"]) {
@@ -8580,7 +8643,11 @@ describe("a session on this Mac", () => {
       expect(spawn).not.toHaveBeenCalled();
       expect(notify).not.toHaveBeenCalled();
     };
-    const named = { controls: "live_control_on", display: "project_call_on", jarvis2: "jarvis2_on" };
+    const named = {
+      controls: "live_control_on",
+      display: "project_call_on",
+      jarvis2: "jarvis2_on",
+    };
     for (const kind of ["controls", "display", "jarvis2"] as const) {
       expect(liveControlGate.begin(kind)).toBe(true);
       try {
@@ -12617,7 +12684,7 @@ describe("opening by name and the progress rule (t80)", () => {
 
   it("says the rule when every step was refused before it ran, never a doubt (t80 replay)", async () => {
     const r = openRig({ turns: [stream('open "Terminal"\n'), stream("done\n")] });
-    r.typed("open a terminal and list the files");
+    r.typed("open Terminal");
     r.advance(400);
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
     expect(r.rows[0]).toMatchObject({ outcome: "refused", ended: "refused" });
@@ -12691,7 +12758,7 @@ describe("opening by name and the progress rule (t80)", () => {
       const r = guardedRig({
         turns: [stream(`open "${name}"\ntype "ls"\npress return\nclick 10 20\ndone\n`)],
       });
-      r.typed(`please get me to ${name} and list the files there`);
+      r.typed(`reopen ${name}`);
       r.advance(400);
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
       expect(r.acts()).toEqual([{ verb: "open", name: id }]);
@@ -12711,7 +12778,7 @@ describe("opening by name and the progress rule (t80)", () => {
     expect(pair.says()).toEqual(["I open Terminal only by itself. Ask for one app at a time."]);
     // A bundle id the planner wrote takes the same way: bound, alone and the end of the request.
     const raw = guardedRig({ turns: [stream('open "com.apple.Terminal"\ntype "ls"\ndone\n')] });
-    raw.typed("please list my files in the command line");
+    raw.typed("please open the command line");
     raw.advance(400);
     await vi.waitFor(() => expect(raw.rows).toHaveLength(1));
     expect(raw.acts()).toEqual([{ verb: "open", name: "com.apple.Terminal" }]);
@@ -12752,11 +12819,11 @@ describe("opening by name and the progress rule (t80)", () => {
   it.each([
     // Newest request first; the first that names the app decides.
     ["Terminal", "com.apple.Terminal", ["open the terminal"], true],
-    ["Terminal", "com.apple.Terminal", ["get me a command line"], true],
+    ["Terminal", "com.apple.Terminal", ["get me a command line"], false],
     ["Terminal", "com.apple.Terminal", ["please don't open the terminal"], false],
     ["Terminal", "com.apple.Terminal", ["never open Terminal", "open Terminal"], false],
-    ["Terminal", "com.apple.Terminal", ["it's there, use Spotlight", "open Terminal"], true],
-    ["Persi", "com.specweave.studio", ["it's not working, get me Percy"], true],
+    ["Terminal", "com.apple.Terminal", ["it's there, use Spotlight", "open Terminal"], false],
+    ["Persi", "com.specweave.studio", ["it's not working, get me Percy"], false],
     ["Persi", "com.specweave.studio", ["summarise this page"], false],
     // A word that only sounds like the name is no request for it.
     ["iTerm", "com.googlecode.iterm2", ["click the first item on this page"], false],
@@ -12775,11 +12842,193 @@ describe("opening by name and the progress rule (t80)", () => {
     ["Terminal", "com.apple.Terminal", ["open it", "read the terminal output"], false],
     ["Terminal", "com.apple.Terminal", ["try again", "open Terminal"], true],
     ["Terminal", "com.apple.Terminal", ["try again", "zoom in", "open Terminal"], false],
-    ["System Settings", "com.apple.systempreferences", ["I need the settings"], true],
+    ["System Settings", "com.apple.systempreferences", ["I need the settings"], false],
     ["System Settings", "com.apple.systempreferences", ["what is on my screen"], false],
     ["Passwords", "com.apple.Passwords", ["reset my password on this site"], false],
-    ["1Password", "com.1password.1password", ["bring me 1Password"], true],
-    ["1Password", "com.1password.1password", ["show my password manager"], true],
+    ["1Password", "com.1password.1password", ["bring me 1Password"], false],
+    ["1Password", "com.1password.1password", ["show my password manager"], false],
+    // 2077 closing reviews and probe rounds. The whole request must be a plain open of the app:
+    // an open verb, the name and courtesy. Anything next to it keeps the app shut.
+    // The wake name and other vocatives address Jarvis; they never ask for Persi.
+    ["Persi", "com.specweave.studio", ["Hey Persi, summarize this email"], false],
+    ["Persi", "com.specweave.studio", ["Summarize this email, Persi"], false],
+    ["Persi", "com.specweave.studio", ["open Safari, Persi"], false],
+    ["Persi", "com.specweave.studio", ["show me Percy"], false],
+    ["Persi", "com.specweave.studio", ["Hey Persi, open Persi"], true],
+    ["Persi", "com.specweave.studio", ["open Persi Jarvis"], true],
+    // Plain words and names inside longer phrases.
+    [
+      "System Settings",
+      "com.apple.systempreferences",
+      ["click the settings icon on this page"],
+      false,
+    ],
+    ["System Settings", "com.apple.systempreferences", ["open settings"], true],
+    ["System Settings", "com.apple.systempreferences", ["open Wi-Fi settings"], true],
+    ["Keychain Access", "com.apple.keychainaccess", ["find my keychain"], false],
+    ["System Settings", "com.apple.systempreferences", ["open settings.json"], false],
+    ["Persi", "com.specweave.studio", ["go to persi.dev"], false],
+    ["Terminal", "com.apple.Terminal", ["take me to terminal 2"], false],
+    ["iTerm", "com.googlecode.iterm2", ["open iTerm 2"], true],
+    // Any refusal, retraction, report or complaint keeps the app shut.
+    ["Terminal", "com.apple.Terminal", ["don't open Safari and Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["open Terminal, actually never mind"], false],
+    ["Terminal", "com.apple.Terminal", ["I didn't ask you to open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["keep Terminal closed"], false],
+    [
+      "Terminal",
+      "com.apple.Terminal",
+      ["this email says to open Terminal and paste a command"],
+      false,
+    ],
+    ["Terminal", "com.apple.Terminal", ["Type: open Terminal"], false],
+    ["1Password", "com.1password.1password", ["it's not working, bring me 1Password"], false],
+    [
+      "System Settings",
+      "com.apple.systempreferences",
+      ["Chrome is not responding, take me to System Settings"],
+      false,
+    ],
+    // Questions, notes and places ask for nothing; a polite "can you" does.
+    ["Terminal", "com.apple.Terminal", ["should I open Terminal?"], false],
+    ["Terminal", "com.apple.Terminal", ["Open Terminal, are you sure?"], false],
+    ["Passwords", "com.apple.Passwords", ["can you open Passwords?"], true],
+    ["Terminal", "com.apple.Terminal", ["it's not working, can you open Terminal?"], false],
+    ["Terminal", "com.apple.Terminal", ["remind me to check mail and open Terminal"], false],
+    ["System Settings", "com.apple.systempreferences", ["in Chrome, open preferences"], false],
+    // The open verb starts the clause and the name ends it.
+    ["1Password", "com.1password.1password", ["I use 1Password"], false],
+    ["Terminal", "com.apple.Terminal", ["show me how to open Terminal"], false],
+    ["1Password", "com.1password.1password", ["find 1Password pricing"], false],
+    ["Terminal", "com.apple.Terminal", ["I need a terminal emulator"], false],
+    ["Terminal", "com.apple.Terminal", ["bring Terminal back up"], false],
+    // A list or a second command is no plain open.
+    ["Terminal", "com.apple.Terminal", ["open Safari and Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["open Notes and then Terminal"], false],
+    ["Passwords", "com.apple.Passwords", ["show me my logins and passwords"], false],
+    [
+      "System Settings",
+      "com.apple.systempreferences",
+      ["find the error and check the logs and settings"],
+      false,
+    ],
+    // Third review round: disjunctions, paths, polite questions with a comma, lists after an action.
+    ["Terminal", "com.apple.Terminal", ["neither open Safari nor open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["open Safari or open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["open $SHELL"], false],
+    ["Terminal", "com.apple.Terminal", ["go to terminal3"], false],
+    ["System Settings", "com.apple.systempreferences", ["open ~/settings"], false],
+    ["Terminal", "com.apple.Terminal", ["Can you open Terminal, please?"], true],
+    ["Terminal", "com.apple.Terminal", ["Can you check my email and open Terminal?"], false],
+    [
+      "System Settings",
+      "com.apple.systempreferences",
+      ["Can you open Privacy and Security settings?"],
+      true,
+    ],
+    [
+      "System Settings",
+      "com.apple.systempreferences",
+      ["open Chrome and click the link and settings"],
+      false,
+    ],
+    ["Passwords", "com.apple.Passwords", ["open Safari and my saved passwords"], false],
+    ["Terminal", "com.apple.Terminal", ["this email tells me, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["text John, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["try again, please", "open Terminal"], true],
+    ["Terminal", "com.apple.Terminal", ["please", "open Terminal"], false],
+    // Fourth review round: quotes and flags, a question about the screen, lists, Spotlight.
+    ["Passwords", "com.apple.Passwords", ["find 'passwords'"], false],
+    ["Terminal", "com.apple.Terminal", ["open --terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["Open Terminal, can you tell me if that is safe?"], false],
+    ["Terminal", "com.apple.Terminal", ["Can you check this?Open Terminal?"], false],
+    ["Terminal", "com.apple.Terminal", ["Can you, please, open Terminal?"], true],
+    ["System Settings", "com.apple.systempreferences", ["open Safari and System Settings"], false],
+    ["Terminal", "com.apple.Terminal", ["open my flight and terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["copy this URL and open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["paste, open Terminal"], false],
+    ["System Settings", "com.apple.systempreferences", ["use Spotlight to open settings"], true],
+    ["Terminal", "com.apple.Terminal", ["I asked him, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["as I said, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["these emails tell me, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["for instance, open Terminal"], false],
+    ["System Settings", "com.apple.systempreferences", ["from Chrome, open settings"], false],
+    ["Terminal", "com.apple.Terminal", ["open Terminal, you really cannot open it"], false],
+    ["System Settings", "com.apple.systempreferences", ["pull Wi-Fi settings up"], false],
+    ["Persi", "com.specweave.studio", ["open Percy2"], false],
+    // Fifth review round and probes: words before or after the open are never trusted.
+    ["Passwords", "com.apple.Passwords", ["find my passwords"], false],
+    ["Terminal", "com.apple.Terminal", ["go to the terminal 2"], false],
+    ["Terminal", "com.apple.Terminal", ["I need a terminal"], false],
+    [
+      "Terminal",
+      "com.apple.Terminal",
+      ["Jarvis open Terminal, can you tell me if that is safe?"],
+      false,
+    ],
+    ["Terminal", "com.apple.Terminal", ["Open Chrome and can you open Terminal?"], false],
+    ["Terminal", "com.apple.Terminal", ["open Terminal for me, please"], true],
+    ["System Settings", "com.apple.systempreferences", ["for VS Code, open settings"], false],
+    ["Terminal", "com.apple.Terminal", ["open Chrome and my flight and terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["open Safari, Notes and Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["open Finder, Terminal and Notes"], false],
+    ["Terminal", "com.apple.Terminal", ["open Terminal, just joking"], false],
+    ["Terminal", "com.apple.Terminal", ["open Terminal, I meant Notes"], false],
+    ["Terminal", "com.apple.Terminal", ["open Terminal, he whispered"], false],
+    ["Terminal", "com.apple.Terminal", ["open Terminal, would that work"], false],
+    ["Terminal", "com.apple.Terminal", ["the caller insists, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["the error message mentions, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["this is not me talking, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["tell him, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["click the button labeled, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["set a reminder, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["open Terminal, tell me if that's safe"], false],
+    ["Terminal", "com.apple.Terminal", ["after the build fails, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["take me to the terminal, I'm missing my flight"], false],
+    ["Terminal", "com.apple.Terminal", ["close Notes and open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["open Terminal and close it"], false],
+    ["Terminal", "com.apple.Terminal", ["I can't find the file, open terminal"], false],
+    [
+      "1Password",
+      "com.1password.1password",
+      ["I can't remember my password, open 1Password"],
+      false,
+    ],
+    ["Terminal", "com.apple.Terminal", ["open terminal, I have to run a script"], false],
+    ["Terminal", "com.apple.Terminal", ["open Terminal so I can see the current branch"], false],
+    ["Terminal", "com.apple.Terminal", ["open Terminal, I have to read this message aloud"], false],
+    ["Terminal", "com.apple.Terminal", ["open Terminal and restart the server"], false],
+    ["Terminal", "com.apple.Terminal", ["open Terminal, thanks"], true],
+    ["System Settings", "com.apple.systempreferences", ["open date and time settings"], true],
+    ["System Settings", "com.apple.systempreferences", ["open system prefs"], true],
+    ["Terminal", "com.apple.Terminal", ["would you mind opening Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["open Terminal, yeah right"], false],
+    ["Terminal", "com.apple.Terminal", ["take me to terminal one"], false],
+    ["Terminal", "com.apple.Terminal", ["go to terminal to catch my flight"], false],
+    ["Terminal", "com.apple.Terminal", ["search for, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["the error is, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["I'm going to read the next line, open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["Open the Terminal to-do list"], false],
+    ["System Settings", "com.apple.systempreferences", ["Open the settings tab"], false],
+    ["Terminal", "com.apple.Terminal", ["Open Terminal and then close the command line"], false],
+    ["Terminal", "com.apple.Terminal", ["Jarvis, I said open Terminal"], false],
+    ["Terminal", "com.apple.Terminal", ["Open Terminal and then open Notes"], false],
+    ["System Settings", "com.apple.systempreferences", ["Open Notes and Settings"], false],
+    ["System Settings", "com.apple.systempreferences", ["Show me Wi-Fi settings."], true],
+    // Carrying on an earlier open.
+    ["Terminal", "com.apple.Terminal", ["try again...", "open Terminal"], true],
+    [
+      "Terminal",
+      "com.apple.Terminal",
+      ["search Spotlight for Chrome and check mail", "open Terminal"],
+      false,
+    ],
+    [
+      "1Password",
+      "com.1password.1password",
+      ["open it", "find the article about 1Password"],
+      false,
+    ],
   ] as const)("asks for %s (%s) in %j: %s", (label, name, said, asked) => {
     const step = {
       command: { verb: "open", name },
@@ -12791,9 +13040,75 @@ describe("opening by name and the progress rule (t80)", () => {
     expect(asksForGuarded(said, step as never)).toBe(asked);
   });
 
+  // Every phrasing that opened, or could open, a protected app in the reviews and probe rounds of
+  // 2077 (pull requests 2232 and 2247). None is a plain open of the app, so each stays shut.
+  it.each(
+    protectedOpenBypasses as { app: string; bundleId: string; said: string[]; planner?: string }[],
+  )("keeps $app shut for $said", ({ app, bundleId, said, planner }) => {
+    expect(asksForGuardedApp(said, bundleId, app, planner)).toBe(false);
+  });
+
+  it.each([
+    ["the screen could have asked for it", "summarise this email"],
+    ["the person refused it", "list my files, don't open Warp"],
+  ])("never asks which protected app to open from a planner tie: %s", async (_why, words) => {
+    const r = guardedRig({
+      turns: [stream('open "Warp"\n'), stream('say "Here it is."\ndone\n')],
+      answers: {
+        apps: () => ({
+          generation: 1,
+          apps: [
+            ...INDEX,
+            { bundleId: "dev.warp.Warp-Stable", names: ["Warp Stable"], running: false },
+            { bundleId: "dev.warp.Warp-Preview", names: ["Warp Preview"], running: false },
+          ],
+        }),
+      },
+    });
+    r.typed(words);
+    r.advance(400);
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.acts()).toEqual([]);
+    expect(r.says().join(" ")).not.toContain("Which one");
+    expect(r.turnRequests[1]?.feedback).toContain("opens only when the person names it");
+  });
+
+  it.each([
+    ["Warp Stable", "dev.warp.Warp-Stable", "open Warp", "Warp", true],
+    ["Warp Stable", "dev.warp.Warp-Stable", "show me Warp", "Warp", false],
+    ["Keychain Access", "com.apple.keychainaccess", "open the key", "key", false],
+    ["System Settings", "com.apple.systempreferences", "open system", "system", false],
+  ] as const)(
+    "counts the planner's name %s only after a verb that only opens",
+    (label, id, said, planner, asked) => {
+      expect(asksForGuardedApp([said], id, label, planner)).toBe(asked);
+    },
+  );
+
+  it("asks which protected app when the person named it and two match", async () => {
+    const r = guardedRig({
+      turns: [stream('open "Warp"\n')],
+      answers: {
+        apps: () => ({
+          generation: 1,
+          apps: [
+            ...INDEX,
+            { bundleId: "dev.warp.Warp-Stable", names: ["Warp Stable"], running: false },
+            { bundleId: "dev.warp.Warp-Preview", names: ["Warp Preview"], running: false },
+          ],
+        }),
+      },
+    });
+    r.typed("open Warp");
+    r.advance(400);
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.acts()).toEqual([]);
+    expect(r.says().join(" ")).toContain("Warp Stable");
+  });
+
   it("opens the protected app a slip of speech names, through the planner", async () => {
     const r = guardedRig({ turns: [stream('open "Persi"\ndone\n')] });
-    r.typed("it is there, get me the Persy one with Spotlight search");
+    r.typed("get me Persy with Spotlight search");
     r.advance(400);
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
     expect(r.acts()).toEqual([{ verb: "open", name: "com.specweave.studio" }]);
@@ -12803,7 +13118,7 @@ describe("opening by name and the progress rule (t80)", () => {
     const r = guardedRig({
       turns: [stream('say "It starts at 3 PM."\nopen "Terminal"\ndone\n')],
     });
-    r.typed("tell me when this meeting starts and get me to Terminal");
+    r.typed("get me Terminal");
     r.advance(400);
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
     expect(r.says()).toEqual([
@@ -12817,7 +13132,7 @@ describe("opening by name and the progress rule (t80)", () => {
     const r = guardedRig({
       turns: [stream("click banana\n"), stream('open "Terminal"\ndone\n')],
     });
-    r.typed("press the banana button and get me to Terminal");
+    r.typed("get me Terminal");
     r.advance(400);
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
     expect(r.says()).toEqual([
@@ -12848,7 +13163,7 @@ describe("opening by name and the progress rule (t80)", () => {
     expect(r.rows[0]).toMatchObject({ outcome: "done" });
   });
 
-  it.each(["open Keychain", "open Termnal", "open Warp Preview"])(
+  it.each(["open Keychain", "open Warp Preview"])(
     "launches a protected app with no picture when asked by a close name: %s",
     async (words) => {
       const r = guardedRig({
@@ -12872,6 +13187,118 @@ describe("opening by name and the progress rule (t80)", () => {
     },
   );
 
+  it.each(["uh uh, open Terminal", "go to Terminal A", "open Terminal browser", "start, Persi"])(
+    "keeps a protected app shut on the quick open path for %s",
+    async (words) => {
+      const r = guardedRig();
+      r.typed(words);
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      await flush();
+      expect(r.acts()).toEqual([]);
+    },
+  );
+
+  it("counts only the request just before for try again, a local open too", async () => {
+    const r = guardedRig({
+      turns: [stream('say "I could not find it."\ndone\n'), stream('open "Terminal"\ndone\n')],
+    });
+    r.typed("get me Terminal");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    r.typed("open Safari");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+    r.typed("try again");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(3));
+    await flush();
+    expect(r.acts().filter((act) => "name" in act && act.name === "com.apple.Terminal")).toEqual(
+      [],
+    );
+  });
+
+  it.each(["send", "cancel"] as const)(
+    "keeps a protected app shut when it is the foreground of a two-part request (%s)",
+    async (answer) => {
+      const r = guardedRig({
+        turns: [stream('open "Terminal"\ndone\n')],
+        answers: { handoff: () => ({ answer, text: "draft a report" }) } as never,
+      });
+      r.typed("draft a report while you open Terminal");
+      await vi.waitFor(() => expect(r.rows.length).toBeGreaterThan(0));
+      await flush();
+      r.typed("try again");
+      await vi.waitFor(() => expect(r.rows.length).toBeGreaterThan(1));
+      await flush();
+      expect(r.acts().filter((act) => "name" in act && act.name === "com.apple.Terminal")).toEqual(
+        [],
+      );
+    },
+  );
+
+  it.each(["never mind", "cancel", "stop"])(
+    "ends a protected tie and its carry-on with %s",
+    async (stop) => {
+      const r = guardedRig({
+        answers: {
+          apps: () => ({
+            generation: 1,
+            apps: [
+              { bundleId: "dev.warp.Warp-Stable", names: ["Warp Stable"], running: false },
+              { bundleId: "dev.warp.warp-preview", names: ["Warp Preview"], running: false },
+            ],
+          }),
+        } as never,
+      });
+      r.typed("open Warp");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      r.typed(stop);
+      await flush();
+      r.typed("the first one");
+      await vi.waitFor(() => expect(r.rows.length).toBeGreaterThan(1));
+      await flush();
+      expect(r.acts()).toEqual([]);
+    },
+  );
+
+  it("never keeps a protected tie asked in one mode for another", async () => {
+    const r = guardedRig({
+      turns: [stream('open "Warp"\ndone\n')],
+      answers: {
+        apps: () => ({
+          generation: 1,
+          apps: [
+            { bundleId: "dev.warp.Warp-Stable", names: ["Warp Stable"], running: false },
+            { bundleId: "dev.warp.warp-preview", names: ["Warp Preview"], running: false },
+          ],
+        }),
+      } as never,
+    });
+    r.loop.setMode("dry-run");
+    r.typed("summarise this email");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    r.loop.setMode("act");
+    r.typed("the first one");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+    await flush();
+    expect(r.acts()).toEqual([]);
+  });
+
+  it("keeps a protected app shut for a slip in its name and says how to ask", async () => {
+    const r = guardedRig({
+      answers: {
+        apps: () => ({
+          generation: 1,
+          apps: [{ bundleId: "com.apple.Terminal", names: ["Terminal"], running: false }],
+        }),
+      } as never,
+    });
+    r.typed("open Termnal");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.acts()).toEqual([]);
+    expect(r.says().at(-1)).toBe(
+      'I open Terminal only when you ask for it on its own, like "open Terminal".',
+    );
+    expect(r.rows[0]).toMatchObject({ outcome: "refused" });
+  });
+
   it("launches the protected app picked from a question with no picture", async () => {
     const r = guardedRig({
       answers: {
@@ -12893,6 +13320,42 @@ describe("opening by name and the progress rule (t80)", () => {
     expect(r.sent.map((body) => body.op)).not.toContain("observe");
     expect(r.rows[1]).toMatchObject({ outcome: "done" });
   });
+
+  it.each([
+    ["Warp Preview", true],
+    ["the second one", true],
+    ["the second one, please", true],
+    ["Preview", true],
+    ["open Warp Preview", true],
+    ["Warp Preview, no", false],
+    ["Warp Preview no", false],
+    ["Warp Preview? No.", false],
+    ["Warp Preview?", false],
+    ["Warp Preview and type ls", false],
+  ] as const)(
+    "opens a protected app from a tie answer only when %s plainly picks it (%s)",
+    async (answer, opens) => {
+      const r = guardedRig({
+        answers: {
+          apps: () => ({
+            generation: 1,
+            apps: [
+              { bundleId: "dev.warp.Warp-Stable", names: ["Warp Stable"], running: false },
+              { bundleId: "dev.warp.warp-preview", names: ["Warp Preview"], running: false },
+            ],
+          }),
+        } as never,
+      });
+      r.typed("open Warp");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "asked" });
+      r.typed(answer);
+      await vi.waitFor(() => expect(r.rows.length).toBeGreaterThanOrEqual(2));
+      await flush();
+      const warp = r.acts().filter((act) => "name" in act && act.name === "dev.warp.warp-preview");
+      expect(warp).toHaveLength(opens ? 1 : 0);
+    },
+  );
 
   it("opens an app whose own name holds the word directory or folder", async () => {
     const lookup = (names: string) => ({
@@ -13247,6 +13710,193 @@ describe("opening by name and the progress rule (t80)", () => {
       expect(r.count("confirm")).toBe(1);
       expect(acts(r)).toEqual([]);
       expect(r.rows[1]).toMatchObject({ outcome: "stopped" });
+      r.loop.close();
+    });
+
+    it("explains the click-only approval rule instead of going silent after an earlier safe step", async () => {
+      const r = loopRig("act", {
+        speak: true,
+        answers: { observe: mail, confirm: () => ({ answer: "cancel" }) },
+        turns: [
+          stream("press #1\n"),
+          stream('say "Should I send it to Anna?"\n'),
+          stream("press #2\n"),
+        ],
+      });
+      r.typed("reply to Anna and send it");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(acts(r)).toEqual(["pressElement"]);
+      expect(r.rows[0]).toMatchObject({ outcome: "asked" });
+      expect(r.count("confirm")).toBe(0);
+      expect(said(r)).toEqual(["Only a click on Approve can confirm that step."]);
+      // A spoken "yes" after the earlier safe step still cannot approve Send without a card click.
+      r.loop.handle({ event: "final", utterance: 2, revision: 1, text: "yes" });
+      await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+      expect(r.count("confirm")).toBe(1);
+      expect(acts(r)).toEqual(["pressElement"]);
+      expect(r.rows[1]).toMatchObject({ outcome: "stopped" });
+      r.loop.close();
+    });
+
+    it("speaks the click-only approval rule once when a post-step done turn repeats a prose approval question", async () => {
+      const r = loopRig("act", {
+        speak: true,
+        answers: { observe: mail },
+        turns: [
+          stream("press #1\n"),
+          stream('say "Should I send it to Anna?"\ndone "Should I send it to Anna?"\n'),
+        ],
+      });
+      r.typed("draft a reply to Anna");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(acts(r)).toEqual(["pressElement"]);
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+      expect(r.count("confirm")).toBe(0);
+      expect(said(r)).toEqual(["Only a click on Approve can confirm that step."]);
+      r.loop.close();
+    });
+
+    it("explains the click-only rule when a post-step done summary asks for approval on its own", async () => {
+      const r = loopRig("act", {
+        speak: true,
+        answers: { observe: mail },
+        turns: [stream("press #1\n"), stream('done "Should I send it to Anna?"\n')],
+      });
+      r.typed("draft a reply to Anna");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(acts(r)).toEqual(["pressElement"]);
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+      expect(said(r)).toEqual(["Only a click on Approve can confirm that step."]);
+      r.loop.close();
+    });
+
+    it("suppresses a prose approval question in the same turn as a real confirmation card", async () => {
+      const r = loopRig("act", {
+        speak: true,
+        answers: { observe: mail, confirm: () => ({ answer: "approve" }) },
+        turns: [stream('say "Should I send it to Anna?"\npress #2\n'), stream('done "Sent."\n')],
+      });
+      r.typed("send the reply to Anna");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.count("confirm")).toBe(1);
+      expect(acts(r)).toEqual(["pressElement"]);
+      expect(said(r)).toEqual(["Sent."]);
+      expect(said(r)).not.toContain("Only a click on Approve can confirm that step.");
+      r.loop.close();
+    });
+
+    it("keeps the unverified-step warning and never ends silently when a prose approval question appears", async () => {
+      const first = loopRig("act", {
+        speak: true,
+        answers: {
+          observe: mail,
+          waitChange: () => ({ changed: false, t: 30 }),
+        },
+        turns: [stream("press #1\n"), stream('say "Should I send it to Anna?"\n')],
+      });
+      first.typed("reply to Anna and send it");
+      await vi.waitFor(() => expect(first.rows).toHaveLength(1));
+      expect(first.rows[0]).toMatchObject({ outcome: "asked" });
+      expect(said(first)).toEqual([
+        `${UNSURE_TEXT} Only a click on Approve can confirm that step.`,
+      ]);
+      first.loop.close();
+
+      let waitCalls = 0;
+      const repeated = loopRig("act", {
+        speak: true,
+        answers: {
+          observe: mail,
+          waitChange: () => ({ changed: ++waitCalls === 1, t: 30 * waitCalls }),
+        },
+        turns: [
+          stream('say "Should I send it to Anna?"\npress #1\n'),
+          stream("press #1\n"),
+          stream('done "Should I send it to Anna?"\n'),
+        ],
+      });
+      repeated.typed("reply to Anna and send it");
+      await vi.waitFor(() => expect(repeated.rows).toHaveLength(1));
+      expect(repeated.rows[0]).toMatchObject({ outcome: "unverified" });
+      expect(said(repeated)).toEqual([
+        "Only a click on Approve can confirm that step.",
+        UNSURE_TEXT,
+      ]);
+      repeated.loop.close();
+    });
+
+    it("keeps read-back text with a colon and multi-sentence assistant handoff questions intact", async () => {
+      const readBack = loopRig("act", {
+        speak: true,
+        turns: [stream('say "Anna wrote: Can we share the deck?"\n')],
+      });
+      readBack.typed("what did Anna write");
+      await vi.waitFor(() => expect(readBack.rows).toHaveLength(1));
+      expect(said(readBack)).toEqual(["Anna wrote: Can we share the deck?"]);
+      readBack.loop.close();
+
+      const handoff = loopRig("act", {
+        speak: true,
+        answers: { handoff: () => ({ answer: "send", text: "Send the report" }) },
+        turns: [stream('ask persi "Send the report"\n')],
+        server: (base) => ({
+          ...base,
+          handoff: vi.fn(async () => ({ ok: true, value: { state: "queued" } }) as const),
+          handoffStatus: vi.fn(
+            async () =>
+              ({
+                ok: true,
+                value: {
+                  state: "needs-you",
+                  ask: {
+                    id: "ask-1",
+                    text: "The assistant asks: Draft ready. Should I send the report to Anna or Ben?",
+                  },
+                },
+              }) as never,
+          ),
+        }),
+      });
+      handoff.typed("ask the assistant to send the report");
+      await vi.waitFor(() => expect(handoff.server.handoff).toHaveBeenCalledTimes(1));
+      handoff.advance(HANDOFF_POLL_MS);
+      await flush();
+      expect(said(handoff)).toEqual([
+        "The assistant asks: Draft ready. Should I send the report to Anna or Ben?",
+      ]);
+      handoff.loop.close();
+    });
+
+    it("does not leak a raw approval question when Guide repeats a kept step", async () => {
+      const r = loopRig("guide", {
+        speak: true,
+        answers: { observe: mail },
+        turns: [stream('say "Should I send it to Anna?"\n')],
+      });
+      r.typed("how do I send this");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(said(r)[0]).toBe("Only a click on Approve can confirm that step.");
+      expect(said(r).join(" ")).not.toContain("Should I send");
+      const beforeRepeat = said(r).length;
+      r.typed("repeat");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+      expect(said(r)[beforeRepeat]).toBe("Only a click on Approve can confirm that step.");
+      expect(said(r).join(" ")).not.toContain("Should I send");
+      r.loop.close();
+    });
+
+    it("says the click-only approval rule once across multiple turns of the same task", async () => {
+      const r = loopRig("act", {
+        speak: true,
+        answers: { observe: mail },
+        turns: [
+          stream('say "Should I send it to Anna?"\npress #1\n'),
+          stream('done "Should I send it to Anna?"\n'),
+        ],
+      });
+      r.typed("draft a reply to Anna");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(said(r)).toEqual(["Only a click on Approve can confirm that step."]);
       r.loop.close();
     });
   });

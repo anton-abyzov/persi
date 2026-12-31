@@ -154,6 +154,7 @@ const harness = (
           }).pipe(Effect.orDie),
       }),
       Layer.mock(Cleanup.ServiceUpdateCleanup)({
+        markStoppedForUpdate: () => Effect.succeed(0),
         finalizeStuckRuns: () => Effect.succeed({ interrupted: 0, completed: 0 }),
         listMessageModeRequests: Effect.sync(() => [
           { threadId: ThreadId.make("t2"), requestId: RuntimeRequestId.make("m2") },

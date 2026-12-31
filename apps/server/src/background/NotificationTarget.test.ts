@@ -288,3 +288,224 @@ describe("BackgroundPolicy.notificationTarget", () => {
     }).pipe(Effect.provide(layer)),
   );
 });
+
+const reading = (overrides: Partial<HostPowerSnapshot> = {}): HostPowerSnapshot => ({
+  source: "electron-main",
+  idle: "false",
+  idleSeconds: 0,
+  locked: "false",
+  suspended: false,
+  onBattery: "false",
+  lowPowerMode: "unknown",
+  thermalState: "nominal",
+  stale: false,
+  updatedAt: NOW,
+  ...overrides,
+});
+
+function inUse(
+  leases: readonly ClientActivityLease[],
+  power: HostPowerSnapshot,
+  selfEnvironmentId: EnvironmentId | null = SELF,
+) {
+  return BackgroundPolicy.ownerMachineInUse({
+    leases,
+    hostPower: power,
+    selfEnvironmentId,
+    now: NOW,
+  });
+}
+
+const ownApp = (overrides: Partial<ClientActivityLease> & { interactedSecondsAgo?: number } = {}) =>
+  lease("desk-self", { hostEnvironmentId: SELF, ...overrides });
+
+describe("ownerMachineInUse (1436 AC-01, AC-13)", () => {
+  it("is in use with input 20 s ago, whatever the app window does", () => {
+    assert.deepStrictEqual(inUse([ownApp()], reading({ idleSeconds: 20 })), {
+      inUse: true,
+      reason: "input",
+      inputAgeMs: 20_000,
+    });
+  });
+
+  it("adds the report's age, so an old report only looks more idle", () => {
+    const old = reading({ idleSeconds: 30, updatedAt: DateTime.makeUnsafe(NOW_MS - 100_000) });
+    assert.deepStrictEqual(inUse([ownApp()], old), {
+      inUse: false,
+      reason: "idle",
+      inputAgeMs: 130_000,
+    });
+  });
+
+  it("includes the 120 s boundary after adding report age", () => {
+    const power = reading({ idleSeconds: 100, updatedAt: DateTime.makeUnsafe(NOW_MS - 20_000) });
+    assert.strictEqual(inUse([ownApp()], power).inUse, true);
+    assert.strictEqual(inUse([ownApp()], { ...power, idleSeconds: 101 }).inUse, false);
+  });
+
+  it("does not count an app left in front on a machine idle for ten minutes (D-07)", () => {
+    const idle = reading({ idleSeconds: 600, idle: "true" });
+    const focused = ownApp({ visible: true, focused: true, interactedSecondsAgo: 600 });
+    assert.deepInclude(inUse([focused], idle), { inUse: false, reason: "idle" });
+    // Focus alone never outvotes a reading that can be trusted.
+    assert.deepInclude(inUse([ownApp(foreground)], idle), { inUse: false, reason: "idle" });
+    assert.strictEqual(inUse([ownApp()], idle).inUse, false);
+  });
+
+  it("falls back to an app touched within 120 s when the report is older than the window", () => {
+    const old = reading({ idleSeconds: 5, updatedAt: DateTime.makeUnsafe(NOW_MS - 121_000) });
+    assert.deepInclude(inUse([ownApp({ ...foreground, interactedSecondsAgo: 30 })], old), {
+      inUse: true,
+      reason: "foreground",
+    });
+    assert.deepInclude(inUse([ownApp({ ...foreground, interactedSecondsAgo: 121 })], old), {
+      inUse: false,
+      reason: "idle",
+    });
+    assert.deepInclude(inUse([ownApp({ interactedSecondsAgo: 30 })], old), {
+      inUse: false,
+      reason: "idle",
+    });
+  });
+
+  it("is not in use while locked or suspended", () => {
+    assert.deepInclude(inUse([ownApp(foreground)], reading({ locked: "true" })), {
+      inUse: false,
+      reason: "locked",
+    });
+    assert.deepInclude(inUse([ownApp(foreground)], reading({ suspended: true })), {
+      inUse: false,
+      reason: "suspended",
+    });
+    // The veto comes first, whatever else the reading lacks.
+    const touched = ownApp({ ...foreground, interactedSecondsAgo: 5 });
+    assert.deepInclude(inUse([touched], reading({ locked: "true", idleSeconds: null })), {
+      inUse: false,
+      reason: "locked",
+    });
+    assert.deepInclude(
+      inUse([touched], reading({ suspended: true, lastAgentInputAtMs: NOW_MS - 3_000 })),
+      { inUse: false, reason: "suspended" },
+    );
+  });
+
+  it("needs a live app on this machine", () => {
+    assert.deepInclude(inUse([], reading()), { inUse: false, reason: "no-lease" });
+    assert.deepInclude(inUse([lease("desk-other", { hostEnvironmentId: OTHER })], reading()), {
+      inUse: false,
+      reason: "no-lease",
+    });
+    assert.deepInclude(
+      inUse([lease("phone", { clientKind: "mobile", hostEnvironmentId: SELF })], reading()),
+      {
+        inUse: false,
+        reason: "no-lease",
+      },
+    );
+    assert.deepInclude(inUse([ownApp()], reading(), null), { inUse: false, reason: "no-lease" });
+    assert.strictEqual(
+      inUse([ownApp({ ...foreground, clientKind: "unknown" })], reading()).inUse,
+      false,
+    );
+    assert.strictEqual(inUse([ownApp({ ...foreground, expiresAt: NOW })], reading()).inUse, false);
+    const quiet = ownApp({ updatedAt: DateTime.makeUnsafe(NOW_MS - 40_000) });
+    assert.deepInclude(inUse([quiet], reading()), { inUse: false, reason: "no-lease" });
+  });
+
+  it("uses only a foreground app touched within 120 s with stale or missing host power", () => {
+    const stale = reading({ stale: true, idleSeconds: 5 });
+    const web = { ...foreground, clientKind: "web" } as const;
+    assert.deepInclude(inUse([ownApp({ ...web, interactedSecondsAgo: 60 })], stale), {
+      inUse: true,
+      reason: "foreground",
+    });
+    assert.deepInclude(inUse([ownApp()], stale), { inUse: false, reason: "no-reading" });
+    const missing = reading({ idleSeconds: null });
+    assert.deepInclude(inUse([ownApp({ ...foreground, interactedSecondsAgo: 120 })], missing), {
+      inUse: true,
+      reason: "foreground",
+    });
+    assert.deepInclude(inUse([ownApp({ ...foreground, interactedSecondsAgo: 300 })], missing), {
+      inUse: false,
+      reason: "no-reading",
+    });
+    // An app that reported no time counts on its 45 s flag, which cannot stick.
+    assert.deepInclude(inUse([ownApp(foreground)], missing), { inUse: true, reason: "foreground" });
+    assert.deepInclude(inUse([ownApp({ ...foreground, recentlyInteracted: false })], missing), {
+      inUse: false,
+      reason: "no-reading",
+    });
+    assert.deepInclude(inUse([ownApp({ interactedSecondsAgo: 10 })], hostPower), {
+      inUse: false,
+      reason: "no-reading",
+    });
+  });
+
+  it("(f) ignores the idle reading within 120 s of agent-injected input", () => {
+    const agent = reading({ idleSeconds: 2, lastAgentInputAtMs: NOW_MS - 3_000 });
+    assert.deepInclude(inUse([ownApp()], agent), { inUse: false, reason: "agent-input" });
+    assert.deepInclude(inUse([ownApp({ ...foreground, interactedSecondsAgo: 30 })], agent), {
+      inUse: true,
+      reason: "foreground",
+    });
+    // An app left in front while the agent drives the machine is nobody.
+    assert.deepInclude(inUse([ownApp({ ...foreground, interactedSecondsAgo: 600 })], agent), {
+      inUse: false,
+      reason: "agent-input",
+    });
+    const boundary = reading({ idleSeconds: 2, lastAgentInputAtMs: NOW_MS - 120_000 });
+    assert.strictEqual(inUse([ownApp()], boundary).inUse, false);
+    const longAgo = reading({ idleSeconds: 2, lastAgentInputAtMs: NOW_MS - 121_000 });
+    assert.deepInclude(inUse([ownApp()], longAgo), { inUse: true, reason: "input" });
+  });
+});
+
+describe("BackgroundPolicy.notificationDecision", () => {
+  it.effect("returns the target and whether this machine is in use", () =>
+    Effect.gen(function* () {
+      const clockMs = 120_000;
+      yield* TestClock.adjust(`${clockMs} millis`);
+      const policy = yield* BackgroundPolicy.BackgroundPolicy;
+      assert.deepStrictEqual(yield* policy.notificationDecision(SELF), {
+        notificationTarget: null,
+        ownerInUse: false,
+      });
+      yield* policy.reportClientActivity(AuthSessionId.make("session"), RpcClientId.make(1), {
+        clientId: "desk-self",
+        clientKind: "desktop-renderer",
+        visible: false,
+        focused: false,
+        recentlyInteracted: false,
+        scopes: [],
+        ttlMs: 45_000,
+        observedAt: DateTime.makeUnsafe(clockMs),
+        hostEnvironmentId: SELF,
+      });
+      assert.deepStrictEqual(yield* policy.notificationDecision(SELF), {
+        notificationTarget: { clientId: "desk-self", reason: "owner" },
+        ownerInUse: true,
+      });
+    }).pipe(
+      Effect.provide(
+        BackgroundPolicy.layer.pipe(
+          Layer.provide(
+            Layer.merge(
+              Layer.succeed(
+                HostPowerMonitor.HostPowerMonitor,
+                HostPowerMonitor.HostPowerMonitor.of({
+                  // Reported just now: input 20 s ago.
+                  snapshot: Effect.map(DateTime.now, (updatedAt) =>
+                    reading({ idleSeconds: 20, updatedAt }),
+                  ),
+                  report: () => Effect.void,
+                  streamChanges: Stream.empty,
+                }),
+              ),
+              ServerSettings.layerTest(),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+});

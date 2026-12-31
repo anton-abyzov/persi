@@ -15,14 +15,8 @@ export function SettingHelp({ label, children }: { label: string; children: Reac
       >
         <InfoIcon className="size-3" />
       </PopoverTrigger>
-      <PopoverPopup
-        aria-label={`About ${label}`}
-        side="top"
-        width="sm"
-        padding="compact"
-        className="text-xs"
-      >
-        {children}
+      <PopoverPopup aria-label={`About ${label}`} side="top" width="sm" padding="compact">
+        <div className="text-xs">{children}</div>
       </PopoverPopup>
     </Popover>
   );

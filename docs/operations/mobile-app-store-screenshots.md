@@ -2,6 +2,13 @@
 
 > For maintainers. Using Persi? See [docs/user](../user/).
 
+> **Not store-ready. Do not upload this output to a store.** This harness captures the Expo app
+> (`apps/mobile`), which is not the app on the App Store. Its fixtures show third-party project names
+> and logos, a model name and a private-network hostname. Nothing it writes may go to a store until
+> the fixtures are neutral. iPhone, iPad and Apple Watch screenshots come from `apps/ios`: see
+> [the listing document](../../apps/ios/docs/app-store.md#screenshots). The Android listing images
+> under `apps/android/play/listing` must be retaken with neutral sample data before the next upload.
+
 The screenshot harness runs the real mobile application against three disposable local Persi
 environments. It creates an isolated base directory and server for each environment, real Git
 projects with deterministic content, seeded orchestration projections, and persisted terminal
@@ -32,8 +39,8 @@ The command:
 6. Navigates to the real application route for every requested scene.
 7. Sets the requested system appearance and palette, normalizes status bars, converts captures to 24-bit RGB PNGs without alpha, and
    validates dimensions, aspect ratio, file size, and screenshot count before succeeding.
-8. Writes store-ready folders beneath `artifacts/app-store/screenshots/` that can be uploaded
-   directly to App Store Connect or Google Play Console.
+8. Writes folders beneath `artifacts/app-store/screenshots/` that match the stores' sizes and slots.
+   They are not store-ready: see the warning at the top.
 
 The servers, Metro, temporary root directory, and devices started by the runner are cleaned up after
 capture. Pass `--keep-running` to retain them for inspection; the runner prints the base-directory

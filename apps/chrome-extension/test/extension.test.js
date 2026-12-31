@@ -274,6 +274,32 @@ describe("extensionVersion.generated.ts", () => {
 });
 
 describe("pairing page and popup words", () => {
+  it("never leaves color as the only signal", async () => {
+    const { badgeFor, titleFor } = await import("../src/status.js");
+    const texts = [
+      "connected",
+      "disconnected",
+      "rejected",
+      "paused",
+      "connecting",
+      "reconnecting",
+      "not_paired",
+    ].map((phase) => badgeFor(phase).text);
+    expect(texts).toEqual(["ON", "OFF", "!", "II", "…", "…", "OFF"]);
+    expect(
+      titleFor({ phase: "disconnected", disconnectedAt: Date.UTC(2026, 9, 23, 6, 13) }),
+    ).toMatch(/NOT connected since .+ Agents cannot use this profile/);
+    expect(titleFor({ phase: "paused" })).toMatch(/paused.*Agents cannot use this profile/);
+  });
+
+  it("tells an already paired profile what pairing again replaces", async () => {
+    const { replacesText } = await import("../src/pair.js");
+    expect(replacesText({ phase: "connected", machine: "MacBook Pro" })).toBe(
+      "This profile is paired with MacBook Pro. Pairing here replaces that.",
+    );
+    expect(replacesText({ phase: "not_paired", machine: "MacBook Pro" })).toBe("");
+  });
+
   it("ships the pairing page in the store package", () => {
     expect(packageFiles()).toEqual(expect.arrayContaining(["src/pair.html", "src/pair.js"]));
   });

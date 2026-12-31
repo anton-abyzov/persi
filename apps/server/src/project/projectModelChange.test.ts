@@ -268,6 +268,13 @@ describe("modelSelectionProblem", () => {
     expect(
       modelSelectionProblem({ ...opus, options: [{ id: "effort", value: "extreme" }] }, providers),
     ).toContain("takes one of: medium, high");
+    // Offered by the model or not, a long-running effort is never saved as a default.
+    expect(
+      modelSelectionProblem(
+        { ...opus, options: [{ id: "effort", value: "persistent" }] },
+        providers,
+      ),
+    ).toContain("Persistent stays with the thread that chose it");
     expect(
       modelSelectionProblem({ ...opus, options: [{ id: "ultracode", value: "on" }] }, providers),
     ).toContain("pass true or false");

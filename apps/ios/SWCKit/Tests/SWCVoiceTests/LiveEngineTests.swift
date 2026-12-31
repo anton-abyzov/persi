@@ -99,11 +99,16 @@ func frame(dbfs: Float) -> [Int16] {
     #expect(VoiceEngineResolver.resolve(chosen: .gptLive, liveProblem: nil).engine == .gptLive)
   }
 
-  @Test(arguments: [LiveUnavailable.notSetUp, .unreachable, .spendLimit, .sessionLimit, .unsupported])
+  @Test(arguments: [LiveUnavailable.notSetUp, .unreachable, .spendLimit, .sessionLimit, .unsupported, .needsConsent])
   func everyLiveProblemFallsBackWithASpokenNotice(problem: LiveUnavailable) {
     let resolved = VoiceEngineResolver.resolve(chosen: .gptLive, liveProblem: problem)
     #expect(resolved.engine == .builtIn)
     #expect(resolved.notice?.hasSuffix("Using built-in voice.") == true)
+  }
+
+  @Test func liveNotAllowedPointsToSettingsAndEndsWithoutAWord() {
+    #expect(VoiceEngineResolver.notice(for: .needsConsent) == "To use GPT-Live, allow it in Persi's settings. Using built-in voice.")
+    #expect(VoiceEngineResolver.endNotice(for: .needsConsent) == nil, "The person just turned it off")
   }
 
   @MainActor @Test func theStubTransportIsUnavailable() async {

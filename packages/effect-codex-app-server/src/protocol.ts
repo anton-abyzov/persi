@@ -465,7 +465,13 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
         return yield* Deferred.await(deferred).pipe(
           Effect.onInterrupt(() => removePending(String(requestId))),
         );
-      });
+      }).pipe(
+        // One span per request, from send to reply, so a slow start can be split by method.
+        Effect.withSpan("codex-app-server.request", {
+          kind: "client",
+          attributes: { "rpc.method": method },
+        }),
+      );
 
     const notify = (method: string, payload?: unknown) =>
       offerOutgoing({

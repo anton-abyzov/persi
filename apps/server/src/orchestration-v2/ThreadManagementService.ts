@@ -120,6 +120,8 @@ export interface ThreadManagementSendInput {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
+  /** Model for a new or queued turn; ignored when steering or restarting an active run. */
+  readonly nextTurnModelSelection?: ModelSelection;
   readonly mode: ThreadManagementSendMode;
   /** Start a turn now or fail, never queue (`startOnlyDispatch.ts`). */
   readonly startOnly?: boolean;
@@ -641,6 +643,15 @@ const make = Effect.gen(function* () {
               Effect.map((shell) => shell?.activeRunId ?? null),
               Effect.orElseSucceed(() => null),
             );
+      const modelSelection =
+        input.modelSelection ??
+        (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active"
+          ? undefined
+          : input.nextTurnModelSelection);
+      const nextTurnModelSelection =
+        input.modelSelection === undefined && dispatchMode.type === "steer_active"
+          ? input.nextTurnModelSelection
+          : undefined;
       const dispatch = yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: input.commandId,
@@ -652,7 +663,8 @@ const make = Effect.gen(function* () {
         ...(input.notification === undefined ? {} : { notification: input.notification }),
         text: input.text,
         attachments: input.attachments,
-        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        ...(modelSelection === undefined ? {} : { modelSelection }),
+        ...(nextTurnModelSelection === undefined ? {} : { nextTurnModelSelection }),
         ...(input.startOnly === true ? { startOnly: true } : {}),
         ...(input.authorityEndsAt === undefined ? {} : { authorityEndsAt: input.authorityEndsAt }),
         ...(input.spoken === undefined ? {} : { spoken: input.spoken }),

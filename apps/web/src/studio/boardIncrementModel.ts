@@ -204,7 +204,7 @@ export function threadsBusy(
   ).length;
 }
 
-/** Threads that count as working: never an idle, resolved, offline or unknown one. */
+/** Threads that count as working: never an idle, failed, resolved, offline or unknown one. */
 export function threadsAtWork(threads: ReadonlyArray<{ readonly tone: string }>): number {
   return threads.filter((thread) => threadShowsWork(thread.tone)).length;
 }

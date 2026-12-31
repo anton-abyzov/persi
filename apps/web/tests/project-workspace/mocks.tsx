@@ -82,14 +82,15 @@ let shells = recovery
   ? [
       shell("coord", "Project coordinator", {
         latestRun: { runId: recoveryFailureId, status: "failed" },
+        ...(recovery === "limit-held" ? { heldQueuedCount: 2 } : {}),
         runtime: {
-          ...(recovery === "limit" || recovery === "alone"
+          ...(recovery === "limit" || recovery === "limit-held" || recovery === "alone"
             ? { lastErrorClass: "usage_limit" }
             : {}),
           lastError: missingFolder
             ? // What releases before 2033 stored; it must read the same as a new failure.
               `This thread's workspace folder no longer exists or is not a directory: ${project.workspaceRoot}. Restore the folder at this path before retrying; switching models will fail the same way.`
-            : recovery === "limit" || recovery === "alone"
+            : recovery === "limit" || recovery === "limit-held" || recovery === "alone"
               ? "This profile has reached its weekly usage limit."
               : recovery === "full-access"
                 ? "The previous provider session ended before answering. Retry the message."
@@ -432,6 +433,12 @@ export const useProject = (ref) =>
         (project) => project.environmentId === ref.environmentId && project.id === ref.projectId,
       ) ?? null);
 export const readProject = useProject;
+// The fixture's projects never change, so one that is not here never arrives.
+export const waitForProject = async (ref) => {
+  const found = readProject(ref);
+  if (!found) throw new Error("The project did not appear in the desktop app.");
+  return found;
+};
 export const useThreadShells = () => useSyncExternalStore(subscribeShells, () => shells);
 export const readThreadShells = () => shells;
 // The project page reads its own project's shells, and a host's threads for its links.
@@ -1402,6 +1409,7 @@ export const useArchivedThreadSnapshots = () => {
 
 export const useAssetUrlState = () => ({ _tag: "Loading" });
 export const useAssetUrlRefresh = () => async () => null;
+export const isTransientAssetFailure = () => false;
 export const AttachmentFilePreview = () => <p>Attachment preview fixture</p>;
 export const ReadOnlySourcePreview = () => <p>Source preview fixture</p>;
 

@@ -333,7 +333,7 @@ App Review guideline 5.1.1(v) requires deleting the account from inside the app.
 `DELETE /v1/client/account` on the relay with the signed-in user's Clerk session token as
 `Authorization: Bearer <token>`. The relay revokes and unlinks every environment the user linked,
 deletes their Cloudflare tunnels and DNS records, held webhook deliveries, mobile devices, push
-registrations and Live Activities, then deletes the Clerk user. It answers
+registrations, Live Activities and stored thread activity, then deletes the Clerk user. It answers
 `200 {"deleted": true, "environmentCount": N}`. A `500` with `reason: "upstream_unavailable"`
 means Cloudflare or Clerk failed partway; the call is idempotent, so the app retries it. The
 relay needs `CLERK_SECRET_KEY` to delete the Clerk user. TestFlight does not need any of this. The

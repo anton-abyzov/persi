@@ -382,6 +382,30 @@ describe("MessagesTimeline", () => {
     }
   });
 
+  it("opens user message media in the conversation outside the virtualized row", async () => {
+    const onImageExpand = vi.fn();
+    const text = "Review the second take";
+    let renderer: ReactTestRenderer | undefined;
+    try {
+      await act(async () => {
+        renderer = create(
+          <MessagesTimeline
+            {...buildProps()}
+            onImageExpand={onImageExpand}
+            timelineEntries={[buildUserTimelineEntry(text)]}
+          />,
+        );
+      });
+      const markdown = renderer!.root.findAll(
+        (node) => node.props.text === text && node.props.parseRawHtml === false,
+      );
+      expect(markdown.length).toBeGreaterThan(0);
+      expect(markdown[0]!.props.onImageExpand).toBe(onImageExpand);
+    } finally {
+      await act(() => renderer?.unmount());
+    }
+  });
+
   it("preserves arbitrary XML-like tags and comparisons in rendered user messages", async () => {
     const { MessagesTimeline } = await import("./MessagesTimeline");
     const markup = renderToStaticMarkup(
@@ -496,6 +520,99 @@ describe("MessagesTimeline", () => {
     expect(warm).toContain("Cached prompt");
     expect(warm).toContain("Load earlier turns");
     expect(warm).not.toContain('data-timeline-loading="true"');
+  });
+
+  describe.each(["normal", "concise"] as const)("recovers a saved row in %s", (timelineDetail) => {
+    const older = (id: string) => {
+      const entry = buildUserTimelineEntry("Older " + id);
+      return { ...entry, id, message: { ...entry.message, id: MessageId.make(id) } };
+    };
+    // Each step is the history window after one more page: cursor, loaded rows, error.
+    it.each([
+      ["already loaded", "entry-1", [], 0, "row"],
+      ["one page back", "saved", [["second", ["saved"], null]], 1, "row"],
+      [
+        "two pages back",
+        "saved",
+        [
+          ["second", ["other"], null],
+          ["third", ["saved", "other"], null],
+        ],
+        2,
+        "row",
+      ],
+      [
+        "missing after two pages",
+        "saved",
+        [
+          ["second", ["a"], null],
+          ["third", ["b", "a"], null],
+          ["fourth", ["c", "b", "a"], null],
+        ],
+        2,
+        "end",
+      ],
+      ["failing page", "saved", [["first", [], "History unavailable"]], 1, "end"],
+    ] as const)("%s", async (name, rowId, pages, requests, target) => {
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+      vi.stubGlobal("requestAnimationFrame", () => 0);
+      vi.stubGlobal("cancelAnimationFrame", () => {});
+      __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, timelineDetail });
+      const props = buildProps();
+      const routeThreadKey = `environment-local:recover-${timelineDetail}-${name}`;
+      rememberTimelinePosition(routeThreadKey, { atEnd: false, rowId, offsetWithinRow: 24 });
+      const scrollToEnd = vi.fn().mockResolvedValue(undefined);
+      const scrollToIndex = vi.fn().mockResolvedValue(undefined);
+      props.listRef.current = {
+        getScrollableNode: () => null,
+        scrollToEnd,
+        scrollToIndex,
+      } as unknown as LegendListRef;
+      let settle = () => {};
+      const onLoadEarlier = vi.fn(() => new Promise<void>((resolve) => (settle = resolve)));
+      const view = (
+        historyCursor: string,
+        ids: ReadonlyArray<string>,
+        error: string | null,
+        loading: boolean,
+      ) => (
+        <MessagesTimeline
+          {...props}
+          routeThreadKey={routeThreadKey}
+          timelineEntries={[...ids.map(older), buildUserTimelineEntry("Loaded turn")]}
+          historyControls={{ hasMoreHistory: true, historyCursor, loading, error, onLoadEarlier }}
+        />
+      );
+      let renderer: ReactTestRenderer | undefined;
+      try {
+        await act(() => {
+          renderer = create(view("first", [], null, false));
+        });
+        let before: readonly [string, ReadonlyArray<string>] = ["first", []];
+        for (const [index, [cursor, ids, error]] of pages.entries()) {
+          // The saved row is not given up while one of its pages is on its way.
+          if (index < requests) expect(scrollToEnd).not.toHaveBeenCalled();
+          await act(() => renderer?.update(view(before[0], before[1], null, true)));
+          // The rows can commit before the request reports back.
+          await act(() => renderer?.update(view(cursor, ids, error, false)));
+          await act(async () => settle());
+          before = [cursor, ids];
+        }
+        expect(onLoadEarlier).toHaveBeenCalledTimes(requests);
+        if (target === "row") {
+          expect(scrollToEnd).not.toHaveBeenCalled();
+          expect(scrollToIndex).toHaveBeenLastCalledWith(
+            expect.objectContaining({ viewOffset: -24 }),
+          );
+        } else {
+          expect(scrollToIndex).not.toHaveBeenCalled();
+          expect(scrollToEnd).toHaveBeenCalled();
+        }
+      } finally {
+        await act(() => renderer?.unmount());
+        __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+      }
+    });
   });
 
   it("requests only one older page for a filtered window and leaves retries to the reader", async () => {

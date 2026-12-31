@@ -131,6 +131,7 @@ export function ScreenHeader(props: ScreenHeaderProps) {
                 type="monochrome"
               />
               <TextInput
+                ref={inputRef}
                 accessibilityLabel={search.placeholder}
                 autoCapitalize="none"
                 onChangeText={search.onChangeText}
@@ -144,6 +145,23 @@ export function ScreenHeader(props: ScreenHeaderProps) {
                 className="flex-1 text-base font-sans text-header-foreground"
                 style={{ paddingVertical: 7 * scale }}
               />
+              {search.value.length > 0 ? (
+                <Pressable
+                  accessibilityLabel={search.clearAccessibilityLabel ?? "Clear search"}
+                  accessibilityRole="button"
+                  hitSlop={10}
+                  onPress={() => {
+                    search.onChangeText("");
+                    inputRef.current?.focus();
+                  }}
+                >
+                  <SymbolView
+                    name="xmark.circle.fill"
+                    size={Math.round(17 * scale)}
+                    tintColorClassName="accent-foreground-muted"
+                  />
+                </Pressable>
+              ) : null}
             </View>
             {menuView}
           </View>

@@ -19,11 +19,14 @@ extension FixtureEngine {
 }
 
 extension FixtureEngine {
+  /// The sample threads' refs, for content search.
+  static func sampleThreadRefs() -> [ThreadRef] { FixtureSample.threads(now: .now).map(\.ref) }
+
   /// A finished message per sample thread, for content search.
   static let sampleMessageText: [String: String] = [
     "t-onboarding": "The iPhone push notification prompt now waits until onboarding ends, so the alert no longer appears on the first screen.",
     "t-offline": "Saved recipes sync when the phone is back online; the queue retries every 30 seconds.",
-    "t-release": "Release notes are ready. Publishing 3.1 to npm needs your approval.",
+    "t-release": "Release notes are ready. Publishing 3.1 needs your approval.",
     "t-links": "Fixed 12 links on the docs site that pointed at the old notifications page.",
   ]
 }

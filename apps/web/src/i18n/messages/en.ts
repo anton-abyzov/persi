@@ -73,6 +73,28 @@ export const en = {
   "Ready while away": "Ready while away",
   "Remote unlock from {device} works until {date}":
     "Remote unlock from {device} works until {date}",
+  "Restart before you leave if the system is waiting to restart.":
+    "Restart before you leave if the system is waiting to restart.",
+  "Connect a display and keep it connected.": "Connect a display and keep it connected.",
+  "Turn on Can sign in at the login screen for {device}.":
+    "Turn on Can sign in at the login screen for {device}.",
+  "Lock this computer and test unlocking from {device}.":
+    "Lock this computer and test unlocking from {device}.",
+  "Make Persi’s services start before anyone signs in.":
+    "Make Persi’s services start before anyone signs in.",
+  "Make the network connect before anyone signs in.":
+    "Make the network connect before anyone signs in.",
+  "Keep this computer plugged in.": "Keep this computer plugged in.",
+  "Turn off automatic suspend on AC power in your session.":
+    "Turn off automatic suspend on AC power in your session.",
+  "Turn off automatic suspend on AC power at the login screen.":
+    "Turn off automatic suspend on AC power at the login screen.",
+  "Keep the lid open if this computer has one.": "Keep the lid open if this computer has one.",
+  "Plan for someone to type the disk passphrase after a restart.":
+    "Plan for someone to type the disk passphrase after a restart.",
+  "On {machine}: {step}": "On {machine}: {step}",
+  "On this computer: {step}": "On this computer: {step}",
+  "Version {version}": "Version {version}",
   "On this Mac: {step}": "On this Mac: {step}",
   "Since {date}": "Since {date}",
   "Last unlocked {date}": "Last unlocked {date}",

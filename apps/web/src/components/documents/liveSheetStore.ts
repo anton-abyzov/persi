@@ -41,15 +41,25 @@ const LOCAL = "local";
 const REMOTE = "remote";
 const ACTIVITY_SHOWN = 50;
 
-export type LiveSheetSendResult = "merged" | "view_only" | "refused" | "not_open" | "failed";
+export type LiveSheetSendResult =
+  | "merged"
+  | "view_only"
+  | "refused"
+  | "not_open"
+  | "started_over"
+  | "failed";
 
 export interface LiveSheetTransport {
-  /** Send one merge update to the home machine. */
-  readonly update: (update: string) => Promise<LiveSheetSendResult>;
+  /** Send one merge update to the home machine, made on the merge state `epoch` names. */
+  readonly update: (update: string, epoch: string | null) => Promise<LiveSheetSendResult>;
   /** Say where this window is; null when it is nowhere on the sheet. */
   readonly presence: (place: DocumentSessionPlace | null) => void;
-  /** The home machine refused a change this window already shows: start over from its state. */
-  readonly restart: () => void;
+  /**
+   * Join again: the home machine refused a change this window already shows, or
+   * never got one. `anew` when a person opens the sheet again after its session
+   * ended, and nothing of that session goes along.
+   */
+  readonly restart: (anew?: boolean) => void;
 }
 
 export interface LiveSheetMessages {
@@ -227,13 +237,19 @@ export class LiveSheetStore {
   #send(update: Uint8Array): void {
     const doc = this.#doc;
     this.#unsent += 1;
-    void this.#transport.update(sheetUpdateToBase64(update)).then(
+    void this.#transport.update(sheetUpdateToBase64(update), this.#epoch).then(
       (result) => {
         // An answer for a document this window has since replaced counts for nothing: it
         // neither marks an edit of the new one undelivered nor starts the new one over.
         if (doc !== this.#doc) return;
         this.#unsent -= 1;
         if (result === "failed" || result === "not_open") this.#undelivered = true;
+        if (result === "started_over") {
+          // The new state is on its way, behind changes this window has not seen yet: joining
+          // again now would skip those, and make this window's older edits again over them.
+          this.#undelivered = true;
+          return;
+        }
         if (result === "merged" || this.#state.status === "closed") return;
         if (result === "failed" || result === "not_open") {
           // Not delivered: the next snapshot brings the two together again.
@@ -419,7 +435,7 @@ export class LiveSheetStore {
     this.#undelivered = false;
     this.#discard = false;
     this.#set({ ...INITIAL, draft: this.#state.draft });
-    this.#transport.restart();
+    this.#transport.restart(true);
   }
 
   /** The kept sheet was saved somewhere, or is not wanted. */

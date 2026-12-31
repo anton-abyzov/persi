@@ -44,8 +44,8 @@ import {
 
 /**
  * A turn that failed because the conversation no longer fits the model
- * (Claude's `prompt_too_long`, a refill right after compaction, or a
- * provider handoff that does not fit, `ContextHandoffBudgetError`) is
+ * (Claude's `prompt_too_long`, Codex's `contextWindowExceeded`, a refill right
+ * after compaction, or a provider handoff that does not fit, `ContextHandoffBudgetError`) is
  * recovered the way a person would with the "Resume with less context"
  * banner: the thread is compacted, then the request that got no answer is
  * sent again. Each step is one run whose message id names the failed run:
@@ -96,6 +96,8 @@ const OVERFLOW_CODES: ReadonlySet<string> = new Set([
   "prompt_too_long",
   "rapid_refill_breaker",
   "context_length_exceeded",
+  // Codex names it this way; its message matches none of the patterns below.
+  "contextWindowExceeded",
   CONTEXT_HANDOFF_BUDGET_FAILURE_CODE,
 ]);
 

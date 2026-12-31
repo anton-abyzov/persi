@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { nestedProjectsSummary, planningSummary, repositorySummary } from "./ProjectFolderChange";
+import {
+  nestedProjectsSummary,
+  planningSummary,
+  refusalSummary,
+  repositorySummary,
+} from "./ProjectFolderChange";
 
 describe("folder check summaries", () => {
   it("asks for confirmation only when plan cards would read other increments", () => {
@@ -38,6 +43,13 @@ describe("folder check summaries", () => {
     });
   });
 
+  it("falls back to a plain reason when a refusal has no detail", () => {
+    expect(refusalSummary({})).toBeNull();
+    expect(refusalSummary({ refusal: { reason: "folder_protected", detail: " " } })).toBe(
+      "This folder is protected and cannot be a project folder.",
+    );
+  });
+
   it("mentions deleted projects only when one overlaps", () => {
     expect(nestedProjectsSummary({})).toBeNull();
     expect(nestedProjectsSummary({ nestedProjects: [] })).toBeNull();
@@ -57,7 +69,6 @@ describe("folder check summaries", () => {
       'Other projects overlap this folder: "Umb" (contains it). They keep their own folders and threads.',
     );
   });
-
 });
 
 describe("repositorySummary", () => {

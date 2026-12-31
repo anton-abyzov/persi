@@ -28,6 +28,7 @@ import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
   environmentShell,
+  environmentSnapshotAtom,
   environmentShellReportsAtom,
   type EnvironmentShellReport,
 } from "./shell";
@@ -327,44 +328,66 @@ export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | 
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
 }
 
-export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Promise<boolean> {
+export function waitForThreadShell(
+  ref: ScopedThreadRef,
+  timeoutMs = 5_000,
+  signal?: AbortSignal,
+): Promise<boolean> {
   return waitForAtomValue({
     registry: appAtomRegistry,
     atom: environmentThreadShells.threadShellAtom(ref),
     predicate: (thread) => thread !== null,
     timeoutMs,
+    signal,
   });
 }
 
 /**
- * What a project move did, read from what landed: the source thread now in the target
- * project (kept in place) or the new thread (restarted). Null when neither shows in time.
+ * What a project move did, read from the unpatched host snapshot so optimistic overlays
+ * are never mistaken for server confirmation: the new thread ("restarted"), the source
+ * thread now in the target project ("kept"), or null once the host snapshot reaches
+ * `minSequence` without either outcome, times out, or is aborted.
  */
 export function waitForThreadMoveOutcome(input: {
   readonly source: ScopedThreadRef;
   readonly moved: ScopedThreadRef;
   readonly projectId: string;
+  readonly minSequence?: number;
   readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
 }): Promise<"kept" | "restarted" | null> {
-  const timeoutMs = input.timeoutMs ?? 5_000;
-  const kept = waitForAtomValue({
-    registry: appAtomRegistry,
-    atom: environmentThreadShells.threadShellAtom(input.source),
-    predicate: (thread) => thread !== null && thread.projectId === input.projectId,
-    timeoutMs,
-  }).then((ok) => (ok ? ("kept" as const) : null));
-  const restarted = waitForThreadShell(input.moved, timeoutMs).then((ok) =>
-    ok ? ("restarted" as const) : null,
-  );
-  return new Promise((resolve) => {
-    let pending = 2;
-    for (const outcome of [kept, restarted]) {
-      void outcome.then((value) => {
-        pending -= 1;
-        if (value !== null || pending === 0) resolve(value);
-      });
+  const snapshotAtom = environmentSnapshotAtom(input.source.environmentId);
+  const evaluate = (): {
+    readonly done: boolean;
+    readonly outcome: "kept" | "restarted" | null;
+  } => {
+    const snapshot = appAtomRegistry.get(snapshotAtom);
+    if (snapshot === null) return { done: false, outcome: null };
+    if (snapshot.threads.some((thread) => thread.id === input.moved.threadId)) {
+      return { done: true, outcome: "restarted" };
     }
-  });
+    const source = snapshot.threads.find((thread) => thread.id === input.source.threadId);
+    if (source !== undefined && source.projectId === input.projectId) {
+      return { done: true, outcome: "kept" };
+    }
+    if (input.minSequence !== undefined && snapshot.snapshotSequence >= input.minSequence) {
+      return { done: true, outcome: null };
+    }
+    return { done: false, outcome: null };
+  };
+
+  const immediate = evaluate();
+  if (immediate.done) return Promise.resolve(immediate.outcome);
+  if (input.signal?.aborted) return Promise.resolve(null);
+
+  const timeoutMs = input.timeoutMs ?? 5_000;
+  return waitForAtomValue({
+    registry: appAtomRegistry,
+    atom: snapshotAtom,
+    predicate: () => evaluate().done,
+    timeoutMs,
+    signal: input.signal,
+  }).then(() => evaluate().outcome);
 }
 
 /** Whether the environment hosts preview tabs in its own browser (`runtime: "server"`),

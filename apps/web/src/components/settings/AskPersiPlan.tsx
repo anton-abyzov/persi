@@ -280,7 +280,7 @@ export function PlanChoicePanel({
             <span id="plan-model-label">{tx("Model")}</span>
             <InfoTip label={tx("About {topic}", { topic: tx("Model") })}>
               {tx(
-                "The model sees each screen picture and picks the next step. The recommended one did best on test screens.",
+                "The model sees each screen picture and picks the next step. Each option shows its recorded screen test note below.",
               )}
             </InfoTip>
           </p>
@@ -647,9 +647,8 @@ export function CopyCommand({ command }: { command: string }) {
     <span className="inline-flex items-center gap-0.5 rounded-sm border bg-background ps-1.5 align-baseline font-mono text-compact">
       {command}
       <Button
-        size="xs"
+        size="icon-micro"
         variant="ghost"
-        className="h-5 px-1"
         aria-label={copied ? tx("Copied") : tx("Copy {command}", { command })}
         onClick={() => {
           void navigator.clipboard?.writeText(command).then(

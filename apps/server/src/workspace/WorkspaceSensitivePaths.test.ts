@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, describe, expect, it, vi } from "@effect/vitest";
-import { HostProcessEnvironment } from "@specweave-studio/shared/hostProcess";
+import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { symlinksSupported } from "@specweave-studio/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -2293,5 +2293,344 @@ describe("makeSensitivePathGuard", () => {
     } finally {
       await NodeFS.promises.rm(temp, { recursive: true, force: true });
     }
+  });
+
+  describe("when a refused folder or a file call does not hold still", () => {
+    type Readdir = typeof NodeFS.promises.readdir;
+    type Stat = typeof NodeFS.promises.stat;
+
+    /** A server home with a busy refused folder, and ordinary files outside it. */
+    const withBusyHome = async (
+      run: (paths: {
+        readonly temp: string;
+        readonly secretsDir: string;
+        readonly busyDir: string;
+        readonly outsideDir: string;
+        readonly ordinary: string;
+        readonly newGuard: (
+          platform?: NodeJS.Platform,
+        ) => WorkspaceSensitivePaths.SensitivePathGuard;
+      }) => Promise<void>,
+    ) => {
+      const temp = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "studio-busy-"));
+      try {
+        const home = NodePath.join(temp, "home");
+        const base = NodePath.join(home, ".specwithcode");
+        const stateDir = NodePath.join(base, "userdata");
+        const secretsDir = NodePath.join(stateDir, "secrets");
+        const busyDir = NodePath.join(stateDir, "provider-processes");
+        const outsideDir = NodePath.join(temp, "outside");
+        for (const folder of [secretsDir, busyDir, outsideDir])
+          await NodeFS.promises.mkdir(folder, { recursive: true });
+        await NodeFS.promises.writeFile(NodePath.join(secretsDir, "token.bin"), "secret");
+        await NodeFS.promises.writeFile(NodePath.join(busyDir, "entry.json"), "{}");
+        const ordinary = NodePath.join(outsideDir, "notes.md");
+        await NodeFS.promises.writeFile(ordinary, "hello");
+        await run({
+          temp,
+          secretsDir,
+          busyDir,
+          outsideDir,
+          ordinary,
+          newGuard: (platform) =>
+            WorkspaceSensitivePaths.makeSensitivePathGuard(
+              {
+                baseDir: base,
+                stateDir,
+                secretsDir,
+                settingsPath: NodePath.join(stateDir, "settings.json"),
+                dbPath: NodePath.join(stateDir, "statev2.sqlite"),
+                homeDir: home,
+                identityCacheMillis: 5_000,
+              },
+              platform,
+            ),
+        });
+      } finally {
+        vi.restoreAllMocks();
+        await NodeFS.promises.rm(temp, { recursive: true, force: true });
+      }
+    };
+
+    /** Adds a file to `folder` and moves its times after every listing of it. */
+    const churn = (
+      folder: string,
+      onListed: (
+        listing: number,
+        entries: ReadonlyArray<NodeFS.Dirent>,
+      ) => Promise<ReadonlyArray<NodeFS.Dirent>> = async (_, entries) => entries,
+    ) => {
+      const realReaddir = NodeFS.promises.readdir.bind(NodeFS.promises) as (
+        ...args: Array<unknown>
+      ) => Promise<ReadonlyArray<NodeFS.Dirent>>;
+      const state = { listings: 0 };
+      const spy = vi.spyOn(NodeFS.promises, "readdir").mockImplementation((async (
+        target: NodeFS.PathLike,
+        options?: unknown,
+      ) => {
+        const entries = await realReaddir(target, options);
+        if (String(target) !== folder) return entries;
+        state.listings += 1;
+        const listing = state.listings;
+        const returned = await onListed(listing, entries);
+        await NodeFS.promises.writeFile(NodePath.join(folder, `added-${listing}.json`), "{}");
+        const seconds = 1_700_000_000 + listing * 2;
+        await NodeFS.promises.utimes(folder, seconds, seconds);
+        return returned;
+      }) as unknown as Readdir);
+      return { state, stop: () => spy.mockRestore() };
+    };
+
+    /** Fails the first `times` calls that name `failing`; returns how many calls named it. */
+    const failCalls = (
+      method: "readdir" | "stat",
+      failing: string,
+      code: string,
+      times = Number.POSITIVE_INFINITY,
+    ) => {
+      const real = NodeFS.promises[method].bind(NodeFS.promises) as (
+        ...args: Array<unknown>
+      ) => Promise<unknown>;
+      const state = { calls: 0 };
+      const fake = (target: NodeFS.PathLike, options?: unknown) => {
+        if (String(target) !== failing) return real(target, options);
+        state.calls += 1;
+        return state.calls <= times
+          ? Promise.reject(Object.assign(new Error(`planted ${code}`), { code }))
+          : real(target, options);
+      };
+      const spy =
+        method === "readdir"
+          ? vi.spyOn(NodeFS.promises, "readdir").mockImplementation(fake as unknown as Readdir)
+          : vi.spyOn(NodeFS.promises, "stat").mockImplementation(fake as unknown as Stat);
+      return { state, stop: () => spy.mockRestore() };
+    };
+
+    it("allows an ordinary file while a refused folder changes on every scan", () =>
+      withBusyHome(async ({ busyDir, ordinary, newGuard }) => {
+        const ordinaryStat = await NodeFS.promises.stat(ordinary, { bigint: true });
+        const { state } = churn(busyDir);
+        for (const platform of [HostProcessPlatform.defaultValue(), "linux"] as const) {
+          const before = state.listings;
+          const guard = newGuard(platform);
+          expect(await guard.matchesProtectedIdentity(ordinary)).toBe(false);
+          expect(state.listings).toBe(before + 2);
+          expect(await guard.isProtectedFileIdentity(ordinaryStat)).toBe(false);
+          expect(await guard.protectedIdentityStatus(ordinary)).toEqual({ status: "clear" });
+          expect(await guard.matchesProtectedIdentity(ordinary, new Map(), "write")).toBe(false);
+        }
+      }));
+
+    it("still refuses hard links to, and symlink targets of, a folder that keeps changing", () =>
+      withBusyHome(async ({ busyDir, outsideDir, newGuard }) => {
+        const hardLink = NodePath.join(outsideDir, "linked.json");
+        await NodeFS.promises.link(NodePath.join(busyDir, "entry.json"), hardLink);
+        const linkTarget = NodePath.join(outsideDir, "target.json");
+        await NodeFS.promises.writeFile(linkTarget, "{}");
+        await NodeFS.promises.symlink(linkTarget, NodePath.join(busyDir, "pointer.json"));
+        churn(busyDir);
+        const guard = newGuard();
+        for (const file of [hardLink, linkTarget, NodePath.join(busyDir, "entry.json")]) {
+          expect(await guard.matchesProtectedIdentity(file)).toBe(true);
+          expect(await guard.protectedIdentityStatus(file)).toEqual({ status: "protected" });
+        }
+      }));
+
+    it("still refuses entries that only one of the two listings returned", () =>
+      withBusyHome(async ({ busyDir, outsideDir, newGuard }) => {
+        const aliases: Array<string> = [];
+        for (const name of ["only-1", "only-2"]) {
+          const entry = NodePath.join(busyDir, `${name}.json`);
+          await NodeFS.promises.writeFile(entry, "{}");
+          const hardLink = NodePath.join(outsideDir, `${name}-linked.json`);
+          await NodeFS.promises.link(entry, hardLink);
+          const linkTarget = NodePath.join(outsideDir, `${name}-target.json`);
+          await NodeFS.promises.writeFile(linkTarget, "{}");
+          await NodeFS.promises.symlink(linkTarget, NodePath.join(busyDir, `${name}-pointer.json`));
+          aliases.push(hardLink, linkTarget);
+        }
+        const { state } = churn(busyDir, async (listing, entries) =>
+          entries.filter(
+            (entry) => !entry.name.startsWith("only-") || entry.name.startsWith(`only-${listing}`),
+          ),
+        );
+        const guard = newGuard();
+        for (const file of aliases) {
+          state.listings = 0;
+          expect(await guard.protectedIdentityStatus(file)).toEqual({ status: "protected" });
+        }
+      }));
+
+    it("refuses while another folder takes the refused folder's place mid-scan", () =>
+      withBusyHome(async ({ temp, busyDir, ordinary, newGuard }) => {
+        churn(busyDir, async (listing, entries) => {
+          if (listing === 1) {
+            // Moved aside, not removed, so the new folder cannot get the same inode.
+            await NodeFS.promises.rename(busyDir, NodePath.join(temp, "moved-aside"));
+            await NodeFS.promises.mkdir(busyDir);
+          }
+          return entries;
+        });
+        expect(await newGuard().protectedIdentityStatus(ordinary)).toEqual({
+          status: "unknown",
+          reason: `folder-replaced:${busyDir}`,
+        });
+      }));
+
+    it("counts both listings toward the file limit", () =>
+      withBusyHome(async ({ busyDir, ordinary, newGuard }) => {
+        // Each listing alone stays under the limit of 16,384.
+        churn(busyDir, async (listing, entries) =>
+          Array.from(
+            { length: 8_200 },
+            (_, index) =>
+              Object.create(
+                entries.find((entry) => entry.isFile())!,
+                {
+                  name: { value: `made-up-${listing}-${index}.json` },
+                },
+              ) as NodeFS.Dirent,
+          ),
+        );
+        expect(await newGuard("linux").protectedIdentityStatus(ordinary)).toEqual({
+          status: "unknown",
+          reason: `too-many-files:${busyDir}`,
+        });
+      }));
+
+    it("finds a file added during the last listing once the kept result expires", () =>
+      withBusyHome(async ({ busyDir, outsideDir, ordinary, newGuard }) => {
+        let fakeNow = 1_700_000_000_000;
+        vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
+        const { state, stop } = churn(busyDir);
+        const guard = newGuard();
+        expect(await guard.matchesProtectedIdentity(ordinary)).toBe(false);
+        expect(state.listings).toBe(2);
+        stop();
+        const hardLink = NodePath.join(outsideDir, "late.json");
+        await NodeFS.promises.link(NodePath.join(busyDir, "added-2.json"), hardLink);
+        fakeNow += 6_000;
+        expect(await guard.matchesProtectedIdentity(hardLink)).toBe(true);
+        expect(await guard.matchesProtectedIdentity(ordinary)).toBe(false);
+      }));
+
+    it.each(["EMFILE", "ENFILE", "EAGAIN", "EINTR", "EBUSY", "EIO"])(
+      "gets past one %s during the scan",
+      (code) =>
+        withBusyHome(async ({ secretsDir, ordinary, newGuard }) => {
+          for (const [method, failing] of [
+            ["readdir", secretsDir],
+            ["stat", secretsDir],
+            ["stat", NodePath.join(secretsDir, "token.bin")],
+          ] as const) {
+            const { state, stop } = failCalls(method, failing, code, 1);
+            expect(await newGuard("linux").protectedIdentityStatus(ordinary)).toEqual({
+              status: "clear",
+            });
+            expect(state.calls).toBeGreaterThan(1);
+            stop();
+          }
+        }),
+    );
+
+    it("refuses and names the cause when the scan keeps failing", () =>
+      withBusyHome(async ({ secretsDir, ordinary, newGuard }) => {
+        // A transient error gets two more tries; any other error gets none.
+        for (const [code, calls] of [
+          ["EIO", 3],
+          ["EACCES", 1],
+        ] as const) {
+          const { state, stop } = failCalls("readdir", secretsDir, code);
+          const guard = newGuard();
+          expect(await guard.protectedIdentityStatus(ordinary)).toEqual({
+            status: "unknown",
+            reason: `list-failed:${code}:${secretsDir}`,
+          });
+          expect(state.calls).toBe(calls);
+          expect(await guard.matchesProtectedIdentity(ordinary)).toBe(true);
+          stop();
+          expect(await guard.protectedIdentityStatus(ordinary)).toEqual({ status: "clear" });
+        }
+      }));
+
+    it("refuses while a refused folder holds a symlink that loops", () =>
+      withBusyHome(async ({ secretsDir, ordinary, newGuard }) => {
+        const loop = NodePath.join(secretsDir, "loop");
+        await NodeFS.promises.symlink(loop, loop);
+        const guard = newGuard();
+        expect(await guard.matchesProtectedIdentity(ordinary)).toBe(true);
+        expect(await guard.protectedIdentityStatus(ordinary)).toEqual({
+          status: "unknown",
+          reason: `stat-failed:ELOOP:${loop}`,
+        });
+      }));
+
+    it("refuses a target whose own stat keeps failing, and still answers for a missing one", () =>
+      withBusyHome(async ({ outsideDir, ordinary, newGuard }) => {
+        const guard = newGuard();
+        for (const code of ["EMFILE", "EACCES"]) {
+          const { stop } = failCalls("stat", ordinary, code);
+          // The second check finds the failed stat in the shared cache.
+          const statCache: WorkspaceSensitivePaths.IdentityStatCache = new Map();
+          for (let check = 0; check < 2; check += 1) {
+            expect(await guard.matchesProtectedIdentity(ordinary, statCache)).toBe(true);
+            expect(await guard.protectedIdentityStatus(ordinary, statCache)).toEqual({
+              status: "unknown",
+              reason: `target-stat-failed:${code}:${ordinary}`,
+            });
+          }
+          stop();
+          expect(await guard.protectedIdentityStatus(ordinary, statCache)).toEqual({
+            status: "clear",
+          });
+        }
+        expect(
+          await guard.protectedIdentityStatus(NodePath.join(outsideDir, "gone", "missing.md")),
+        ).toEqual({ status: "clear" });
+      }));
+
+    it("still refuses a hard link to a secret when the first stat of it fails", () =>
+      withBusyHome(async ({ secretsDir, outsideDir, newGuard }) => {
+        const hardLink = NodePath.join(outsideDir, "linked.bin");
+        await NodeFS.promises.link(NodePath.join(secretsDir, "token.bin"), hardLink);
+        failCalls("stat", hardLink, "EMFILE", 1);
+        expect(await newGuard().protectedIdentityStatus(hardLink)).toEqual({ status: "protected" });
+      }));
+
+    it("refuses when a folder above an existing target cannot be checked", () =>
+      withBusyHome(async ({ outsideDir, ordinary, newGuard }) => {
+        failCalls("stat", outsideDir, "EMFILE");
+        expect(await newGuard().protectedIdentityStatus(ordinary)).toEqual({
+          status: "unknown",
+          reason: `ancestor-stat-failed:EMFILE:${outsideDir}`,
+        });
+      }));
+
+    it("refuses a file that does not exist yet when a folder above it cannot be checked", () =>
+      withBusyHome(async ({ outsideDir, newGuard }) => {
+        const created = NodePath.join(outsideDir, "new.bin");
+        for (const code of ["EMFILE", "EACCES"]) {
+          const { stop } = failCalls("stat", outsideDir, code);
+          const guard = newGuard();
+          expect(await guard.matchesProtectedIdentity(created, new Map(), "write")).toBe(true);
+          expect(await guard.protectedIdentityStatus(created, new Map(), "write")).toEqual({
+            status: "unknown",
+            reason: `ancestor-stat-failed:${code}:${outsideDir}`,
+          });
+          stop();
+          expect(await guard.protectedIdentityStatus(created, new Map(), "write")).toEqual({
+            status: "clear",
+          });
+        }
+      }));
+
+    it("refuses an existing target when a folder above it fails for a lasting reason", () =>
+      withBusyHome(async ({ outsideDir, ordinary, newGuard }) => {
+        failCalls("stat", outsideDir, "EACCES");
+        expect(await newGuard().protectedIdentityStatus(ordinary)).toEqual({
+          status: "unknown",
+          reason: `ancestor-stat-failed:EACCES:${outsideDir}`,
+        });
+      }));
   });
 });

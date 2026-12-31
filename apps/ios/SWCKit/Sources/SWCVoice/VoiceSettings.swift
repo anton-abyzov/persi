@@ -61,10 +61,43 @@ public final class VoiceSettings {
   nonisolated static let lockedKey = "swc.voice.lockedPhone"
   nonisolated static let liveVoiceKey = "swc.voice.liveVoice"
   nonisolated static let scribeKey = "swc.voice.scribe"
+  nonisolated static let liveConsentKey = "swc.voice.openAIConsent"
+  nonisolated static let elevenLabsRepliesKey = "swc.voice.elevenLabsReplies"
 
   public static var consentLine: String { consentLine(on: .current) }
   public static func consentLine(on kind: DeviceKind) -> String {
-    "GPT-Live sends what you say to OpenAI, on your own OpenAI key saved on your computer. Built-in keeps speech on this \(kind.noun) when your language allows."
+    "GPT-Live sends what you say to OpenAI, on your own OpenAI key saved on your computer. Built-in keeps speech on this \(kind.noun) when your language allows, unless Transcribe with ElevenLabs is on."
+  }
+
+  /// The question at the first Talk that could reach OpenAI (2128). It names
+  /// who receives what, and promises nothing about which voice runs after a no.
+  public static let consentTitle = "Send your voice to OpenAI?"
+  public static func consentMessage(on kind: DeviceKind = .current) -> String {
+    let covers = switch kind {
+    case .phone: "Your choice covers every way you talk to Persi from this iPhone, including Siri and your Apple Watch."
+    case .tablet: "Your choice covers every way you talk to Persi from this iPad, including Siri."
+    }
+    return "Live voice sends what you say, and Persi's answers, through your computer to OpenAI, on the OpenAI key saved there. With an ElevenLabs voice for Persi, those answers also go to ElevenLabs. \(covers)\n\nIf you say no, live voice stays off and Talk still works. You can change this in Settings."
+  }
+  /// Under the live voice switch, whose title is `WatchLiveCopy.liveSwitch`.
+  public static func liveSwitchLine(on kind: DeviceKind = .current) -> String {
+    let line = "Sends what you say, and Persi's answers, through your computer to OpenAI. With an ElevenLabs voice for Persi, the answers also go to ElevenLabs. Talking to Persi from this \(kind.noun), Siri included, uses it when Engine is GPT-Live."
+    return switch kind {
+    case .phone: line + " Live with Persi on your Apple Watch uses it whenever this is on."
+    case .tablet: line
+    }
+  }
+  public static let readingSwitchTitle = "Read replies with ElevenLabs"
+  public static func readingSwitchLine(on kind: DeviceKind = .current) -> String {
+    let covers = switch kind {
+    case .phone: "Covers this iPhone and your Apple Watch, project chats included."
+    case .tablet: "Covers this iPad."
+    }
+    return "When ElevenLabs is the reply voice on a computer, that computer sends the text read aloud to ElevenLabs. \(covers) When this is off, the built-in voice reads it. Live voice is separate."
+  }
+  /// On the reply voice screen, which edits the computer's setting.
+  public static func replyVoiceFooter(on kind: DeviceKind = .current) -> String {
+    "This \(kind.noun) reads replies with ElevenLabs only while \(readingSwitchTitle) is on in Settings. Live voice and Transcribe with ElevenLabs have their own switches."
   }
   public static let lockedSubtitle = "Anyone who can use Persi from your Lock Screen or paired Watch can ask about your work and request actions. Your usual approvals still require a tap."
   /// An iPad pairs with no Watch, so its line leaves the Watch out.
@@ -131,8 +164,15 @@ public final class VoiceSettings {
   /// the computer can. Never read on a GPT-Live turn, which hears for itself.
   public var scribeReady: Bool { transcribeWithElevenLabs && scribeAvailable }
 
-  /// The engine a turn runs on: GPT-Live only while the computer has it ready.
-  public var effectiveEngine: VoiceEngineChoice { engine == .gptLive && gptLiveReady ? .gptLive : .builtIn }
+  /// The engine a turn runs on: GPT-Live only while the person allows it and
+  /// the computer has it ready.
+  public var effectiveEngine: VoiceEngineChoice { gptLiveReady ? shownEngine : .builtIn }
+
+  /// No live session opens, on any surface, unless this is true (2128).
+  public var liveAllowed: Bool { liveConsent == true }
+
+  /// What Settings and the drawer show: GPT-Live only while it may run.
+  public var shownEngine: VoiceEngineChoice { liveAllowed ? engine : .builtIn }
 
   /// Takes the computer's status. Talk while locked turns itself off only
   /// when the computer itself says it no longer mints the voice-only key
@@ -140,10 +180,14 @@ public final class VoiceSettings {
   /// (`explicit: false`) never does (1795 AC-02).
   public func apply(_ status: VoiceStatus, explicit: Bool = true) {
     self.status = status
-    // Never chosen: GPT-Live once the computer has it ready (1886 AC-01). A
-    // person who picked Built-in keeps it.
-    if !engineChosen, status.gptLiveReady { engine = .gptLive }
+    adoptLive()
     if explicit, !status.lockedPhoneVoice, worksWhenLocked { worksWhenLocked = false }
+  }
+
+  /// Never chosen: GPT-Live once the person allows it and the computer has it
+  /// ready (1886 AC-01). A person who picked Built-in keeps it.
+  private func adoptLive() {
+    if liveAllowed, !engineChosen, status.gptLiveReady { engine = .gptLive }
   }
 
   public func refresh(from source: (any VoiceStatusSource)?) async {
@@ -174,7 +218,7 @@ public final class VoiceSettings {
   }
 
   /// False until an engine was saved, by the person or by the first ready
-  /// answer: an unset engine means "GPT-Live when the computer has it".
+  /// answer with live voice allowed: an unset engine means "GPT-Live when the computer has it".
   public private(set) var engineChosen: Bool
 
   /// Off by default (1690 D-02).
@@ -185,6 +229,21 @@ public final class VoiceSettings {
   /// The live voice for Persi from this iPhone and its Watch (1705); nil is the computer's default.
   public var liveVoiceId: String? {
     didSet { defaults.set(liveVoiceId, forKey: Self.liveVoiceKey) }
+  }
+
+  /// The person's answer to sending live voice to OpenAI; nil until asked.
+  /// Kept apart from `engine`, so allowing again restores what they had.
+  public var liveConsent: Bool? {
+    didSet {
+      defaults.set(liveConsent, forKey: Self.liveConsentKey)
+      adoptLive()
+    }
+  }
+
+  /// Text read aloud may go to ElevenLabs from this phone and its Watch. Off
+  /// by default: the computer's reply voice may have been set by someone else.
+  public var readsWithElevenLabs: Bool {
+    didSet { defaults.set(readsWithElevenLabs, forKey: Self.elevenLabsRepliesKey) }
   }
 
   /// "Transcribe with ElevenLabs" for built-in turns (1886). Off by default:
@@ -199,6 +258,9 @@ public final class VoiceSettings {
     engine = defaults.string(forKey: Self.engineKey).flatMap(VoiceEngineChoice.init(rawValue:)) ?? .builtIn
     worksWhenLocked = defaults.bool(forKey: Self.lockedKey)
     liveVoiceId = defaults.string(forKey: Self.liveVoiceKey)
+    // `bool(forKey:)` would read "never asked" as "declined".
+    liveConsent = defaults.object(forKey: Self.liveConsentKey) as? Bool
+    readsWithElevenLabs = defaults.bool(forKey: Self.elevenLabsRepliesKey)
     transcribeWithElevenLabs = defaults.bool(forKey: Self.scribeKey)
   }
 

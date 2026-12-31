@@ -15,6 +15,7 @@ import {
 } from "../updates/replacedInstall.ts";
 import { startUpdateRelaunchGuard } from "../updates/macUpdateRelaunchGuard.ts";
 import { downloadVersion } from "../updates/pendingAppUpdate.ts";
+import { noteDownloadStarted } from "../updates/updateTimingRecord.ts";
 import {
   type DebUpdaterInstall,
   isDebInstall,
@@ -305,6 +306,7 @@ const makeService = (
       // Every handover to Squirrel follows a download, so tracking starts here.
       trackStaging();
       forgetDownloadRecord(autoUpdater);
+      noteDownloadStarted();
       const channel = autoUpdater.channel;
       return Effect.tryPromise({
         try: () => autoUpdater.downloadUpdate(),

@@ -301,3 +301,54 @@ describe("quota boost", () => {
     expect(projectLimitRule(settings, project).defaultModelSelection).toEqual(saved);
   });
 });
+
+it("keeps a saved long-running effort out of the model a limited thread falls back to", () => {
+  const id = ProjectId.make("project-persistent-home");
+  const codex = ProviderInstanceId.make("codex");
+  const saved = {
+    instanceId: codex,
+    model: "gpt-5",
+    options: [
+      { id: "reasoningEffort", value: "persistent" },
+      { id: "fastMode", value: true },
+    ],
+  };
+  const kept = { instanceId: codex, model: "gpt-5", options: [{ id: "fastMode", value: true }] };
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    threadModelMode: "model" as const,
+    projectSettingsFolded: true,
+  };
+  const project = { id, defaultModelSelection: saved };
+  expect(projectWorkerModel(settings, project)).toEqual(kept);
+  expect(projectLimitRule(settings, project).defaultModelSelection).toEqual(kept);
+  // A machine default saved before the rule existed is home for a project without its own.
+  const machine = { ...settings, defaultModelSelection: saved };
+  expect(
+    projectLimitRule(machine, { id, defaultModelSelection: null }).defaultModelSelection,
+  ).toEqual(kept);
+});
+
+it("does not hand a default's long-running effort to a worker", () => {
+  const coordinator = ThreadId.make("coordinator");
+  const project = {
+    workspaceSettings: { ...DEFAULT_PROJECT_WORKSPACE_SETTINGS, coordinatorThreadId: coordinator },
+    defaultModelSelection: {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5",
+      options: [
+        { id: "reasoningEffort", value: "persistent" },
+        { id: "fastMode", value: true },
+      ],
+    },
+  };
+  expect(projectDelegationTarget(project, ThreadId.make("worker"), undefined)).toEqual({
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5",
+    options: [{ id: "fastMode", value: true }],
+  });
+  // Naming it on the call still works.
+  expect(
+    projectDelegationTarget(project, ThreadId.make("worker"), { effort: "persistent" }),
+  ).toMatchObject({ effort: "persistent" });
+});

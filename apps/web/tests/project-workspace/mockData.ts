@@ -151,7 +151,7 @@ export const settings = {
   coordinatorModelSelection:
     recovery === "incompatible" || recovery === "full-access"
       ? { instanceId: "github-copilot-cli", model: "claude-opus-5.5" }
-      : recovery === "limit" || recovery === "alone"
+      : recovery === "limit" || recovery === "limit-held" || recovery === "alone"
         ? { instanceId: "claudeAgent", model: "claude-opus-5-5" }
         : recovery
           ? { instanceId: "codex", model: "gpt-6" }
@@ -911,7 +911,7 @@ export const baseThreadProjection = () => ({
           },
         ],
         runs:
-          recovery === "limit" || recovery === "alone"
+          recovery === "limit" || recovery === "limit-held" || recovery === "alone"
             ? [
                 {
                   id: recoveryFailureId,
@@ -921,6 +921,28 @@ export const baseThreadProjection = () => ({
                   providerInstanceId: "claudeAgent",
                   modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
                 },
+                ...(recovery === "limit-held"
+                  ? [
+                      {
+                        id: "run-held-1",
+                        status: "queued",
+                        queueHeld: true,
+                        ordinal: 2,
+                        requestedAt: minutesAgo(0, 20),
+                        providerInstanceId: "claudeAgent",
+                        modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+                      },
+                      {
+                        id: "run-held-2",
+                        status: "queued",
+                        queueHeld: true,
+                        ordinal: 3,
+                        requestedAt: minutesAgo(0, 40),
+                        providerInstanceId: "claudeAgent",
+                        modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+                      },
+                    ]
+                  : []),
               ]
             : [],
         turnItems: [],

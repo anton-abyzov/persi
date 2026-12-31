@@ -22,9 +22,9 @@ import {
   ClipboardListIcon,
   TableIcon,
 } from "lucide-react";
-import { type ComponentProps, use, useEffect, useMemo, useState } from "react";
+import { type ComponentProps, use, useEffect, useMemo, useRef, useState } from "react";
 
-import { useAssetUrlState } from "~/assets/assetUrls";
+import { isTransientAssetFailure, useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { openFileInFront } from "~/lib/openInFront";
 import {
@@ -52,6 +52,8 @@ import { InViewerOverlay } from "~/viewerOverlayStore";
 import {
   collectThreadArtifacts,
   settleThreadArtifacts,
+  artifactFileKey,
+  findArtifactIndex,
   isViewableArtifact,
   nativeArtifact,
   type ThreadArtifact,
@@ -384,7 +386,7 @@ export function ThreadArtifactsMenu(props: {
   );
   // Entries, not artifacts: a thread that only named a pull request has nothing to list.
   if (entries.length === 0 || props.threadRef === null) return null;
-  const index = viewable.findIndex((artifact) => artifact.key === openKey);
+  const index = openKey === null ? -1 : findArtifactIndex(viewable, openKey);
   // Logs fold away and are not counted, unless the thread named nothing else.
   const listed = entries.filter((entry) => !entry.hidden);
   const visible = listed.filter((entry) => entry.pinned || !entry.log).length || listed.length;
@@ -759,11 +761,22 @@ function ThreadSequenceViewer(props: {
   const thread = useThreadArtifacts(props.threadRef, props.cwd);
   const sequence = useMemo(() => {
     const inThread = thread.filter(isViewableArtifact).toReversed();
-    const keys = new Set(inThread.map((artifact) => artifact.key));
-    return [...inThread, ...props.local.filter((artifact) => !keys.has(artifact.key))];
+    // The thread lists a file under the key of its first mention; the click may name it by path.
+    const keys = new Set(inThread.flatMap((artifact) => [artifact.key, artifactFileKey(artifact)]));
+    return [
+      ...inThread,
+      ...props.local.filter(
+        (artifact) => !keys.has(artifact.key) && !keys.has(artifactFileKey(artifact)),
+      ),
+    ];
   }, [props.local, thread]);
   const [key, setKey] = useState(props.initialKey);
-  const index = sequence.findIndex((artifact) => artifact.key === key);
+  const clicked = props.local.find((artifact) => artifact.key === key);
+  const exact = findArtifactIndex(sequence, key);
+  const index =
+    exact >= 0 || !clicked
+      ? exact
+      : sequence.findIndex((artifact) => artifactFileKey(artifact) === artifactFileKey(clicked));
   if (sequence.length === 0) return null;
   return (
     <ArtifactViewer
@@ -866,6 +879,15 @@ export function ArtifactCards(props: {
   );
 }
 
+/** How often one tile asks for a new URL after its bytes did not load. */
+const THUMBNAIL_RETRIES = 2;
+/** How long a tile waits before asking again for a file the machine was too busy to check. */
+const THUMBNAIL_BUSY_RETRY_MS = 5_000;
+
+/**
+ * An image or video tile, or the kind's icon while there is nothing to show.
+ * Callers key each row by its artifact, so another artifact starts afresh.
+ */
 function ArtifactThumbnail(props: {
   readonly threadRef: ScopedThreadRef;
   readonly artifact: ViewableArtifact;
@@ -876,13 +898,44 @@ function ArtifactThumbnail(props: {
     () => (media ? artifactResource(props.threadRef, artifact) : null),
     [artifact, media, props.threadRef],
   );
-  const asset = useAssetUrlState(props.threadRef.environmentId, resource);
-  const url = asset._tag === "Success" ? asset.url : null;
+  const variant = artifact.kind === "image" ? "thumb" : undefined;
+  const asset = useAssetUrlState(props.threadRef.environmentId, resource, variant);
+  const refresh = useAssetUrlRefresh(props.threadRef.environmentId, resource, variant);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const retries = useRef(0);
+  const url = asset._tag === "Success" && asset.url !== failedUrl ? asset.url : null;
+  // A machine busy for longer than the request's own retries: ask again later, within the limit.
+  const busy = isTransientAssetFailure(asset);
+  useEffect(() => {
+    if (!busy || retries.current >= THUMBNAIL_RETRIES) return;
+    const timer = setTimeout(() => {
+      retries.current += 1;
+      void refresh().catch(() => null);
+    }, THUMBNAIL_BUSY_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [busy, refresh]);
+  const onError = () => {
+    setFailedUrl(url);
+    if (retries.current >= THUMBNAIL_RETRIES) return;
+    retries.current += 1;
+    // A refused request leaves the icon up; the asset state carries the outcome.
+    void refresh().catch(() => null);
+  };
   if (url && artifact.kind === "image") {
-    return <img src={url} alt="" className="artifact-card-thumb" loading="lazy" />;
+    return (
+      <img src={url} alt="" className="artifact-card-thumb" loading="lazy" onError={onError} />
+    );
   }
   if (url && artifact.kind === "video") {
-    return <video src={`${url}#t=0.1`} muted preload="metadata" className="artifact-card-thumb" />;
+    return (
+      <video
+        src={`${url}#t=0.1`}
+        muted
+        preload="metadata"
+        className="artifact-card-thumb"
+        onError={onError}
+      />
+    );
   }
   const Icon = KIND_ICON[artifact.kind];
   return (

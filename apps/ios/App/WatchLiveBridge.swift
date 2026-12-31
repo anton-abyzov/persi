@@ -22,6 +22,7 @@ final class WatchLiveBridge {
       // Locking counts as locked, before protected data is actually gone.
       isLocked: { EngineHolds.shared.locking || talk.isLocked() },
       full: { model.aideEnabled ? talk.liveRoute(model) : nil },
+      liveAllowed: { talk.settings.liveAllowed },
       lockedEnabled: { talk.settings.worksWhenLocked },
       lockedReady: { await talk.lockedRouteWhenReady(model) },
       lockedEnded: { talk.lockedEnded(model, $0) },
@@ -34,6 +35,8 @@ final class WatchLiveBridge {
       self?.holdEngine()
       if !active { self?.onIdle?() }
     }
+    // Turned off in Settings: the session ends now, even if the Watch has stopped asking.
+    talk.onLiveTurnedOff = { [weak self] in self?.relay.liveTurnedOff() }
   }
 
   var isActive: Bool { relay.isActive }

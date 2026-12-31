@@ -16,7 +16,7 @@ import * as Outbox from "../../../project/CoordinatorMessageOutbox.ts";
 import * as Store from "../../../project/CoordinatorMessageStore.ts";
 import { ProjectService } from "../../../project/ProjectService.ts";
 import { ServerEnvironment } from "../../../environment/ServerEnvironment.ts";
-import { HandoffPeers } from "../../../handoff/handoffPeers.ts";
+import { HandoffPeerError, HandoffPeers } from "../../../handoff/handoffPeers.ts";
 import type { CoordinatorMessageRecord } from "../../../project/CoordinatorMessageStore.ts";
 import { membershipOf } from "../../../project/CoordinatorMessageFrame.ts";
 import {
@@ -49,7 +49,13 @@ describe("live coordinator outbox wiring", () => {
                 messageId: request.messageId,
                 count: 1,
               })
-            : Effect.fail(new Outbox.CoordinatorMessageOutboxError({ message: "offline" }));
+            : Effect.fail(
+                new HandoffPeerError({
+                  code: "unreachable",
+                  message: "linux-mini did not answer.",
+                  uncertain: true,
+                }),
+              );
         }),
       coordinatorMessageReceipt: () =>
         Effect.succeed({ capabilities: ["coordinator-message.v1"], state: "settling" }),
@@ -61,6 +67,7 @@ describe("live coordinator outbox wiring", () => {
       } as unknown as ProjectService["Service"]),
       Layer.succeed(ServerEnvironment, {
         getEnvironmentId: Effect.succeed(M5),
+        getDescriptor: Effect.succeed({ environmentId: M5, label: "M5" }),
       } as unknown as ServerEnvironment["Service"]),
     );
     return Effect.gen(function* () {
@@ -127,6 +134,7 @@ describe("live coordinator outbox wiring", () => {
       } as unknown as ProjectService["Service"]),
       Layer.succeed(ServerEnvironment, {
         getEnvironmentId: Effect.succeed(M5),
+        getDescriptor: Effect.succeed({ environmentId: M5, label: "M5" }),
       } as unknown as ServerEnvironment["Service"]),
     );
     return {

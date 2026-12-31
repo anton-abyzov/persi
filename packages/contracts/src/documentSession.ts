@@ -117,6 +117,8 @@ export const DocumentSessionOpenInput = Schema.Struct({
   ...DocumentSessionTarget,
   /** Chosen by the window; names it in `update` and `presence`. */
   sessionKey,
+  /** The key this window last had the document open under, when it opens again by itself. */
+  continues: Schema.optionalKey(sessionKey),
   /** "edit" needs filesystem:write, like saving the file. */
   access: DocumentSessionAccess,
 });
@@ -125,6 +127,8 @@ export type DocumentSessionOpenInput = typeof DocumentSessionOpenInput.Type;
 export const DocumentSessionUpdateInput = Schema.Struct({
   ...DocumentSessionTarget,
   sessionKey,
+  /** The merge state the change was made on, as the snapshot named it. */
+  epoch: Schema.optionalKey(bounded(64)),
   update,
 });
 export type DocumentSessionUpdateInput = typeof DocumentSessionUpdateInput.Type;
@@ -145,6 +149,8 @@ export const DocumentSessionErrorCode = Schema.Literals([
   "refused",
   /** The window has no open session on this document; open it again. */
   "not_open",
+  /** The change was made on a merge state that was started over; a snapshot of the new one follows. */
+  "started_over",
   "failed",
 ]);
 export type DocumentSessionErrorCode = typeof DocumentSessionErrorCode.Type;

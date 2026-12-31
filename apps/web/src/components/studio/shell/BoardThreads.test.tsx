@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { EnvironmentId } from "@specweave-studio/contracts";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
+import { buildThreadDependencyGraph } from "@specweave-studio/client-runtime/state/thread-status-engine";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -9,12 +10,14 @@ const runtime = vi.hoisted(() => ({
   /** `${environmentId}:${threadId}` to increment id. */
   links: new Map<string, string>(),
   answered: true,
+  readable: true,
+  unreachable: new Set<string>(),
   reads: [] as string[][],
 }));
 const cache = new Map<string, unknown>();
 vi.mock("../../../studio/useThreadIncrementProgress", () => ({
   useThreadIncrementState: (input: { environmentId: string; threadIds: string[] }) => {
-    const key = `${input.environmentId}|${input.threadIds.join(",")}|${runtime.answered}`;
+    const key = `${input.environmentId}|${input.threadIds.join(",")}|${runtime.answered}|${runtime.readable}`;
     let state = cache.get(key);
     if (!state) {
       runtime.reads.push(input.threadIds);
@@ -23,7 +26,8 @@ vi.mock("../../../studio/useThreadIncrementProgress", () => ({
         const incrementId = runtime.links.get(`${input.environmentId}:${id}`);
         if (incrementId) progress.set(id, { incrementId });
       }
-      cache.set(key, (state = { progress, unplanned: new Set(), answered: runtime.answered }));
+      const { answered, readable } = runtime;
+      cache.set(key, (state = { progress, unplanned: new Set(), answered, readable }));
     }
     return state;
   },
@@ -35,10 +39,9 @@ const ENVIRONMENTS = {
   ],
 };
 vi.mock("../../../state/environments", () => ({ useEnvironments: () => ENVIRONMENTS }));
-const NONE = new Set<string>();
 const NO_NOTES = new Map();
 vi.mock("../../../studio/unreachableHosts", () => ({
-  useUnreachableHosts: () => NONE,
+  useUnreachableHosts: () => runtime.unreachable,
   useHostReachStates: () => NO_NOTES,
   useHostDownNotes: () => NO_NOTES,
 }));
@@ -47,7 +50,9 @@ vi.mock("../../../studio/machineNickname", () => ({ useMachineNicknames: () => n
 const identity = (id: string) => ({ color: id === "host" ? "violet" : "teal" });
 vi.mock("../../../studio/machineIdentity", () => ({ useMachineIdentities: () => identity }));
 
-const { BOARD_THREAD_PAGES, BoardThreadLines, useBoardThreads } = await import("./BoardThreads");
+const { buildThreadPaneGroups } = await import("../../../studio/shellModel");
+const { BOARD_THREAD_PAGES, BoardThreadLines, boardThreadPages, useBoardThreads } =
+  await import("./BoardThreads");
 
 const thread = (id: string, environmentId: string, extra: object = {}) =>
   ({
@@ -97,6 +102,8 @@ describe("useBoardThreads", () => {
     root = createRoot(container);
     runtime.links = new Map();
     runtime.answered = true;
+    runtime.readable = true;
+    runtime.unreachable = new Set();
     runtime.reads = [];
     cache.clear();
   });
@@ -150,6 +157,70 @@ describe("useBoardThreads", () => {
     expect(seen.answered).toBe(false);
   });
 
+  it("places every thread in its Threads pane group, with or without an increment", async () => {
+    const ended = (status: string) => ({
+      latestRun: { runId: "run", status, completedAt: "2026-11-14T08:30:00Z" },
+      runtime: { status, activeRunId: null },
+    });
+    const now = new Date().toISOString();
+    const running = { runtime: { status: "running", activityStartedAt: now, updatedAt: now } };
+    const threads = [
+      thread("working", "host", running),
+      thread("waits", "host", {
+        runtime: { status: "waiting", updatedAt: now },
+        activeWork: { kind: "wait", label: "Waiting", startedAt: now, waitThreadId: "working" },
+      }),
+      thread("cancelled", "host", ended("cancelled")),
+      thread("held", "host", { ...ended("completed"), heldQueuedCount: 1 }),
+      thread("resolved", "host", { ...ended("completed"), settledOverride: "settled" }),
+      // It runs on a machine out of reach, but the machine that serves it answers.
+      thread("moved", "host", {
+        ...ended("cancelled"),
+        source: { ownerMachineId: "host", executionMachineId: "rack" },
+      }),
+      thread("offline", "other", ended("cancelled")),
+    ];
+    const archived = thread("gone", "host", { archivedAt: "2026-11-14T09:30:00Z" });
+    runtime.unreachable = new Set(["rack", "other"]);
+    runtime.links = new Map([["host:moved", "0002-build"]]);
+    await act(async () => root.render(<Probe threads={[...threads, archived]} />));
+
+    const count = (group: string) => seen.placements.filter((item) => item.group === group).length;
+    const dependencies = buildThreadDependencyGraph({
+      roots: threads,
+      shells: threads,
+      unreachable: runtime.unreachable,
+      nowMs: Date.parse(now),
+    });
+    const pane = buildThreadPaneGroups(
+      threads,
+      "activity",
+      "",
+      undefined,
+      runtime.unreachable,
+      undefined,
+      undefined,
+      dependencies,
+    );
+    for (const { group, threads: listed } of pane)
+      expect([group, count(group)]).toEqual([group, listed.length]);
+    expect(seen.placements).toHaveLength(threads.length);
+    expect([count("Waiting"), count("Stopped"), count("Unknown")]).toEqual([1, 3, 1]);
+    // The cancelled thread has no increment: it is counted, and is on no card.
+    expect(seen.placements[2]).toEqual({ group: "Stopped", incrementId: null });
+    expect([...seen.byIncrement.keys()]).toEqual(["0002-build"]);
+    expect(seen.byIncrement.get("0002-build")![0]!.paneGroup).toBe("Stopped");
+  });
+
+  it("is readable only when every page was read", async () => {
+    const threads = [thread("a", "host"), thread("b", "other")];
+    await act(async () => root.render(<Probe threads={threads} />));
+    expect(seen.readable).toBe(true);
+    runtime.readable = false;
+    await act(async () => root.render(<Probe threads={[threads[0]!, thread("c", "other")]} />));
+    expect(seen).toMatchObject({ answered: true, readable: false });
+  });
+
   it("reads a long project in pages that hold still when one thread changes", async () => {
     const make = (extra: EnvironmentThreadShell[] = []) => [
       ...Array.from({ length: 150 }, (_, index) =>
@@ -180,18 +251,21 @@ describe("useBoardThreads", () => {
     expect(seen.answered).toBe(true);
   });
 
-  it("stops calling cards free when a machine has more threads than it reads", async () => {
-    const threads = Array.from({ length: BOARD_THREAD_PAGES * 100 + 200 }, (_, index) =>
+  it("reads every unresolved thread once, however many there are", async () => {
+    // Well past eight full pages, so every page overflows into further reads.
+    const threads = Array.from({ length: BOARD_THREAD_PAGES * 100 + 1200 }, (_, index) =>
       thread(`t${index}`, "host"),
     );
     await act(async () => root.render(<Probe threads={threads} />));
-    expect(runtime.reads).toHaveLength(BOARD_THREAD_PAGES);
     expect(runtime.reads.every((ids) => ids.length <= 100)).toBe(true);
-    expect(seen.answered).toBe(false);
-    expect(seen.cut).toBe(true);
+    expect(runtime.reads.flat().toSorted()).toEqual(threads.map((item) => item.id).toSorted());
+    const keys = boardThreadPages(threads).pages.map((page) => page.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(seen.answered).toBe(true);
+    expect(seen.unreadResolved).toBe(0);
   });
 
-  it("still knows every card when only resolved threads go unread", async () => {
+  it("counts the resolved threads it leaves unread instead of reading more pages", async () => {
     // A long-lived project: far more threads than are read, nearly all of them resolved.
     const threads = Array.from({ length: BOARD_THREAD_PAGES * 100 + 700 }, (_, index) =>
       thread(`t${index}`, "host", index < 40 ? {} : { settledOverride: "settled" }),
@@ -199,11 +273,22 @@ describe("useBoardThreads", () => {
     await act(async () => root.render(<Probe threads={threads} />));
     expect(runtime.reads).toHaveLength(BOARD_THREAD_PAGES);
     expect(runtime.reads.every((ids) => ids.length <= 100)).toBe(true);
-    // Every thread that is not resolved was read; resolved ones decide nothing.
     const read = new Set(runtime.reads.flat());
-    expect(Array.from({ length: 40 }, (_, index) => read.has(`t${index}`))).not.toContain(false);
-    expect(seen.cut).toBe(false);
+    expect(threads.slice(0, 40).filter((item) => !read.has(item.id))).toEqual([]);
+    expect(seen.unreadResolved).toBe(threads.length - read.size);
+    expect(seen.unreadResolved).toBeGreaterThan(0);
     expect(seen.answered).toBe(true);
+  });
+
+  it("keeps one read up to 100 threads and eight plain pages at 480", () => {
+    const keysFor = (length: number) =>
+      boardThreadPages(Array.from({ length }, (_, index) => thread(`t${index}`, "host"))).pages.map(
+        (page) => page.key,
+      );
+    expect(keysFor(100)).toEqual(["host\u0000atlas\u00001\u00000"]);
+    expect(keysFor(480)).toEqual(
+      Array.from({ length: 8 }, (_, index) => `host\u0000atlas\u00008\u0000${index}`),
+    );
   });
 
   it("keeps a custom coordinator worker in Needs you while suppressing a nested subagent question", async () => {

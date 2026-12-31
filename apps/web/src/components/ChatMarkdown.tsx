@@ -1,3 +1,4 @@
+import { useTx } from "../i18n";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   AuthFilesystemReadScope,
@@ -238,6 +239,7 @@ import { useRemoteOpenResolution, type RemoteOpenMode } from "../remoteOpen";
 import { useRightPanelStore } from "../rightPanelStore";
 import { openFileInFront, stepOutOfViewerOverlay, viewerOverlayInFront } from "~/lib/openInFront";
 import { InViewerOverlay, type ViewerFileTarget } from "~/viewerOverlayStore";
+import { ConversationMedia } from "./chat/conversationMedia";
 import { readThreadShell, useProjects } from "../state/entities";
 import { useServerConfigFacts } from "../state/presentation";
 import { shellEnvironment } from "../state/shell";
@@ -1648,15 +1650,40 @@ function expandableMarkdownImageProps(
   };
 }
 
+/** Loads a failed image again. It may sit inside a link, which it must not follow. */
+function ChatMarkdownImageRetry(props: { readonly onRetry: () => Promise<unknown> }) {
+  const tx = useTx();
+  const [retrying, setRetrying] = useState(false);
+  return (
+    <Button
+      type="button"
+      size="micro"
+      variant="outline"
+      data-image-retry=""
+      disabled={retrying}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setRetrying(true);
+        void props.onRetry().finally(() => setRetrying(false));
+      }}
+    >
+      {tx("Try again")}
+    </Button>
+  );
+}
+
 function ChatMarkdownMediaUnavailableLabel(props: {
   readonly alt: string;
   readonly kind?: "image" | "video" | undefined;
+  readonly onRetry?: (() => Promise<unknown>) | undefined;
 }) {
   const label = props.kind === "video" ? "Video unavailable" : "Image unavailable";
   return (
-    <span className="inline-flex items-center gap-1.5">
+    <span className="inline-flex flex-wrap items-center justify-center gap-1.5">
       <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
       {props.alt.length > 0 ? `${label} · ${props.alt}` : label}
+      {props.onRetry ? <ChatMarkdownImageRetry onRetry={props.onRetry} /> : null}
     </span>
   );
 }
@@ -1667,6 +1694,7 @@ function ChatMarkdownImageFallback(props: {
   readonly copyMarkdown?: string | undefined;
   readonly kind?: "image" | "video";
   readonly actionsSource?: MediaActionSource | undefined;
+  readonly onRetry?: (() => Promise<unknown>) | undefined;
 }) {
   const content = (
     <span
@@ -1676,7 +1704,11 @@ function ChatMarkdownImageFallback(props: {
         "rounded-md border border-border/40 bg-muted/40 px-2 py-1 text-xs text-muted-foreground",
       )}
     >
-      <ChatMarkdownMediaUnavailableLabel alt={props.alt} kind={props.kind} />
+      <ChatMarkdownMediaUnavailableLabel
+        alt={props.alt}
+        kind={props.kind}
+        onRetry={props.onRetry}
+      />
     </span>
   );
   return props.actionsSource ? (
@@ -1721,6 +1753,8 @@ function ChatMarkdownImage(props: {
   readonly actionsSource: MediaActionSource;
   readonly originalUrl?: string | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
+  /** Signs a new URL for a failed image; without it the failure offers no retry. */
+  readonly onRetry?: (() => Promise<unknown>) | undefined;
 }) {
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -1753,6 +1787,15 @@ function ChatMarkdownImage(props: {
     },
   });
 
+  const { onRetry } = props;
+  const retry = onRetry
+    ? async () => {
+        // A refused URL shows through `sourceFailed`; the bytes are asked for again either way.
+        await onRetry().catch(() => null);
+        setFailedSrc(null);
+      }
+    : undefined;
+
   if (settled) {
     return (
       <MediaActions source={props.actionsSource}>
@@ -1782,6 +1825,7 @@ function ChatMarkdownImage(props: {
         alt={props.alt}
         copyMarkdown={props.copyMarkdown}
         actionsSource={props.actionsSource}
+        onRetry={retry}
       />
     ) : (
       <span
@@ -1810,7 +1854,7 @@ function ChatMarkdownImage(props: {
       >
         {failed ? (
           <span className="flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
-            <ChatMarkdownMediaUnavailableLabel alt={props.alt} />
+            <ChatMarkdownMediaUnavailableLabel alt={props.alt} onRetry={retry} />
           </span>
         ) : src !== null ? (
           <img
@@ -1905,7 +1949,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   readonly variant?: AssetVariant | undefined;
 }) {
   const assetUrl = useAssetUrlState(props.environmentId, props.resource, props.variant);
-  const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, props.resource);
+  const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, props.resource, props.variant);
   const resource = props.resource;
   const path =
     resource._tag === "media-file"
@@ -1952,9 +1996,11 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     ...(reference ? { reference } : {}),
     ...(relativePath && (resource._tag === "media-file" || resource._tag === "workspace-file")
       ? {
-          onOpenFile: () => {
+          onOpenFile: async () => {
             // The side panel is behind the viewer overlay; step out so it shows.
-            stepOutOfViewerOverlay();
+            const left = stepOutOfViewerOverlay();
+            // Wait only for a save: a keyboard pick counts as one while it is handled.
+            if (left !== true && !(await left)) return;
             useRightPanelStore
               .getState()
               .openFile(
@@ -1999,6 +2045,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       actionsSource={actionsSource}
       originalUrl={props.originalUrl}
       onImageExpand={props.onImageExpand}
+      onRetry={refreshAssetUrl}
     />
   );
 });
@@ -2711,12 +2758,19 @@ function useChatMarkdownState({
   // lightbox over it: taking the overlay would close that document, and the
   // preview with it.
   const [localMediaInViewer, setLocalMediaInViewer] = useState(false);
-  const openLocalMedia = useCallback((preview: ExpandedImagePreview | null) => {
-    setLocalMediaInViewer(
-      markdownRef.current?.closest('[data-viewer-overlay-content="true"]') != null,
-    );
-    setLocalMediaPreview(preview);
-  }, []);
+  const openConversationMedia = use(ConversationMedia);
+  const openLocalMedia = useCallback(
+    (preview: ExpandedImagePreview | null) => {
+      const inViewer = markdownRef.current?.closest('[data-viewer-overlay-content="true"]') != null;
+      if (preview && !inViewer && openConversationMedia) {
+        openConversationMedia(preview);
+        return;
+      }
+      setLocalMediaInViewer(inViewer);
+      setLocalMediaPreview(preview);
+    },
+    [openConversationMedia],
+  );
   const expandMedia = onImageExpand ?? openLocalMedia;
   const mediaRequestId = useRef(0);
   useEffect(() => {
@@ -3285,11 +3339,13 @@ function useChatMarkdownState({
                   threadRef &&
                   fileLinkMeta.line !== undefined &&
                   MARKDOWN_DOCUMENT_PATTERN.test(fileLinkMeta.basename)
-                ? () => {
+                ? async () => {
                     // Both rendered Markdown readers lack source lines. The file
                     // panel reveals a line even when rendered view is preferred.
                     claimWorkspaceBasenameLookup();
-                    stepOutOfViewerOverlay();
+                    const left = stepOutOfViewerOverlay();
+                    // Wait only for a save: a keyboard pick counts as one while it is handled.
+                    if (left !== true && !(await left)) return;
                     useRightPanelStore
                       .getState()
                       .openFile(

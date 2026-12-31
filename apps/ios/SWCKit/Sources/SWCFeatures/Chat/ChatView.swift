@@ -91,6 +91,7 @@ private struct ChatScreen: View {
   @AppStorage(AppDefaults.dictationLanguage) private var dictationLanguage = ""
   @State private var choosingAttachment = false
   @State private var showingMemo = false
+  @State private var askingConsent = false
   /// Turn folds the person opened, by fold row id.
   @State private var expandedFolds: Set<String> = []
 
@@ -1132,7 +1133,7 @@ private struct ChatScreen: View {
         onMic: { dictation.toggle(language: dictationLanguage, draft: draft, cursor: DictationText.cursor(composerSelection, in: draft.wrappedValue)) },
         isDictating: dictation.isActive,
         onAcceptSuggestion: { draft.wrappedValue = $0 }
-      ).talkControl(isTalking: VoiceTalk.shared.isRunning, action: model.aideEnabled ? { dictation.stop(); Task { await VoiceTalk.shared.talk(model: model) } } : nil)
+      ).talkControl(isTalking: VoiceTalk.shared.isRunning, action: model.aideEnabled ? { dictation.stop(); VoiceTalk.shared.tap(model: model, asking: $askingConsent) } : nil)
       .attachmentControl {
         WeaveIconButton("plus", label: "Attach", style: .sunken, size: WeaveSize.innerControl) {
           choosingAttachment = true
@@ -1152,6 +1153,7 @@ private struct ChatScreen: View {
         }
         #endif
       }
+      .modifier(TalkConsent(model: model, asking: $askingConsent))
     }
     .frame(maxWidth: WeaveSize.readableColumn)
     .frame(maxWidth: .infinity)
@@ -1505,8 +1507,8 @@ private struct ChatScreen: View {
     if sentModel == nil { router.sentModels[target] = nil }
     let previousSent = router.sentModels[target]
     var sent: SentModel?
-    if modelBase != nil, let selection {
-      sent = SentModel(selection: selection, threadWas: threadSummary?.modelSelection, runStartedBefore: threadSummary?.latestRunStartedAt)
+    if let modelBase, let selection {
+      sent = SentModel(selection: ModelTraits.repeating(selection, pickedOn: modelBase), threadWas: threadSummary?.modelSelection, runStartedBefore: threadSummary?.latestRunStartedAt)
       router.sentModels[target] = sent
     }
     router.optionDrafts[target] = nil

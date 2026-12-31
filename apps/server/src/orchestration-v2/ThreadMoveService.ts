@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { teamRulesClampMode, teamRulesClampToCarried } from "@specweave-studio/shared/teamRules";
 import { teamRulesForFolder } from "../teamRules/TeamRules.ts";
 import {
@@ -415,7 +416,10 @@ const make = Effect.gen(function* () {
         threadId: command.targetThreadId,
         projectId: target.id,
         title: source.title,
-        modelSelection: defaults.defaultModelSelection ?? source.modelSelection,
+        // The fresh thread is a new one: a long-running effort stays with the thread that chose it.
+        modelSelection: withoutLongRunningEffort(
+          defaults.defaultModelSelection ?? source.modelSelection,
+        ),
         runtimeMode: targetRuntimeMode,
         interactionMode: "default",
         workspaceStrategy: { type: "root" },

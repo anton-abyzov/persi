@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import type { DraftId } from "~/composerDraftStore";
@@ -310,7 +311,7 @@ export function DraftHeroHeadline({
             resolveProjectSettings(environmentSettings, project.id, project).settings,
             environmentConfig?.providers ?? [],
           )
-        : project.defaultModelSelection;
+        : project.defaultModelSelection && withoutLongRunningEffort(project.defaultModelSelection);
       if (defaultModelSelection) {
         setModelSelection(draftId, defaultModelSelection, {
           replaceOptions: true,

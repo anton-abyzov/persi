@@ -402,7 +402,7 @@ export function resolveFileReferences<Key>(
         const pattern = singleInlineCodeFileLinkMeta(`./${path}`, cwd, folder);
         return pattern && { ...pattern, requiresHost: true as const };
       }
-      const meta = settleInlineCodeFileLink(path, cwd, baseDir, baseDirs, lastFolder === null);
+      const meta = settleInlineCodeFileLink(path, cwd, baseDir, baseDirs);
       if (!relativeFolder || !meta?.requiresHost || !meta.search) return meta;
       // A relative folder is a hint to check on the host, not a new base
       // for paths with separators (which may already include that folder).
@@ -445,7 +445,6 @@ function settleInlineCodeFileLink(
   cwd: string | undefined,
   baseDir: string | undefined,
   inferredBaseDirs: { readonly forPaths: string[]; readonly forNames: string[] },
-  searchWorkspace = true,
 ): MarkdownFileLinkMeta | null {
   const meta = singleInlineCodeFileLinkMeta(span, cwd, baseDir);
   if (!meta) return null;
@@ -459,9 +458,9 @@ function settleInlineCodeFileLink(
     : [];
   const search = plain
     ? {
-        // Under a folder the message just named, a same-named file elsewhere
-        // in the workspace is not the one it means.
-        roots: [...bases, ...(cwd && searchWorkspace ? [cwd] : [])],
+        // The folders the message named come first. The workspace stays last,
+        // where only a file whose name matches nothing else is taken.
+        roots: [...bases, ...(cwd ? [cwd] : [])],
         path: span
           .trim()
           .replace(/(?::\d+){1,2}(?:\s*[-–]\s*\d+)?$/, "")

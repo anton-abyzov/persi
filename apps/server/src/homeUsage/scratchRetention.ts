@@ -1,18 +1,24 @@
 /**
- * Retention for `<identity>/scratch`: the service deletes folders there that
+ * Retention for one scratch root (`<identity>/scratch`, or a machine scratch
+ * root from `scratchRoots.ts`; the guard runs it once per root): the service deletes folders there that
  * nothing uses and nothing changed in for `scratchAfterDays`, copying
  * nothing. The decision is `decideScratchPrune`, the same one
  * `specweave-studio scratch prune` makes; ages come from the home folder walk
  * (off the event loop), live paths from the running processes' working
  * folders, and every candidate must also pass the orphan-worktree sweep's
  * ownership check (any thread, deleted ones included, session, terminal or
- * project). Right before removal the folder is measured once more, then,
+ * project) and the keep rules in `keepReason` (a checks copy reading Git
+ * objects from it). Right before removal the folder is measured once more, then,
  * under the workspace lease a turn start takes, its real path, age, the
  * process folders and its owners are read again; any change keeps it. The
  * walk stays outside the lease, so a turn start there never waits on it. A
  * folder that would go but
- * holds media, a lot of data or unsaved Git work is offered instead
- * (`scratchOffers.ts`): kept and listed for a person to remove. Every old
+ * holds media, a lot of data, unsaved Git work or, in the home's own scratch
+ * folder, any file besides package installs outside a Git checkout is offered
+ * instead (`scratchOffers.ts`): kept and listed for a person to remove. With
+ * `offerOnly` (the guard sets it for machine scratch roots) every such
+ * folder is offered and none is removed: a folder of scripts, prompts or
+ * notes there gives `inspect` no reason, yet may be the only copy. Every old
  * folder kept or offered is logged with its reason.
  *
  * @module homeUsage/scratchRetention
@@ -26,12 +32,13 @@ import {
   type ScratchEntry,
   type ScratchLivePath,
 } from "../scratchPrune.ts";
-import type { ScratchInspection, ScratchOffer } from "./scratchOffers.ts";
+import type { ScratchOffer, ScratchOfferReason, ScratchPassInspection } from "./scratchOffers.ts";
 import type { WalkChild } from "./walkTree.ts";
 
 export interface ScratchRemoval {
   readonly name: string;
   readonly path: string;
+  /** Its size by the last walk before the removal (allocated, as `du` reports it). */
   readonly bytes: number;
 }
 
@@ -116,8 +123,37 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
   readonly lease: <A, E>(path: string, effect: Effect.Effect<A, E>) => Effect.Effect<A, E>;
   /** The real path, or null when it cannot be read. */
   readonly realPath: (path: string) => Effect.Effect<string | null>;
-  /** Media, size and Git checks; never fails. */
-  readonly inspect: (path: string) => Effect.Effect<ScratchInspection>;
+  /**
+   * Media, size and Git checks, and with `offerOnly` null files of the
+   * folder's own (`inspectScratchFolderForRemoval`); never fails.
+   */
+  readonly inspect: (path: string) => Effect.Effect<ScratchPassInspection>;
+  /**
+   * Why `path` must stay besides age, use and ownership (a checks copy reads
+   * Git objects from it), or null. Read at the first pass and again under the
+   * lease; required so no caller can remove without it.
+   */
+  readonly keepReason: (path: string) => Effect.Effect<string | null>;
+  /**
+   * Null: an old folder that passes every check and holds nothing `inspect`
+   * names is removed. A sentence: no folder is removed; every old folder
+   * that passes the checks is offered instead, with the reason
+   * `machine-scratch` and this sentence first in its detail. Required so no
+   * caller removes whole folders without choosing to.
+   */
+  readonly offerOnly: string | null;
+  /**
+   * Read again under the lease, right before a removal: why the folder now
+   * holds files of its own, or null. The late measurement dates no file
+   * inside a cache or install folder, so a file written there after
+   * `inspect` is seen only here. `checkouts` are the ones `inspect` verified;
+   * `unchangedSince` is the newest change the late measurement saw, so any
+   * later change in them (a file, a commit, a stash) keeps the folder.
+   */
+  readonly ownFilesNow?: (
+    path: string,
+    checks: { readonly checkouts: ReadonlyArray<string>; readonly unchangedSince: number },
+  ) => Effect.Effect<string | null>;
   readonly report?: ScratchPassReport;
 }) {
   const removed: Array<ScratchRemoval> = [];
@@ -145,10 +181,17 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
     | { readonly _tag: "removed" };
   /**
    * Under the lease: still the same plain folder, old enough by its last
-   * measurement `late`, unused and unowned, then gone. Only cheap reads run
-   * here: a turn start in the folder waits for them.
+   * measurement `late`, unused and unowned, then gone. A turn start in the
+   * folder waits for these reads, so no Git command and no measurement runs
+   * here. `ownFilesNow` is the longest: a synchronous walk of at most
+   * `CONTENT_WALK_LIMIT` folders and `CHANGE_CHECK_LIMIT` timestamps
+   * (`rebuildableContent.ts`), on the event loop.
    */
-  const lastChecksAndRemove = (late: WalkChild, folder: string) =>
+  const lastChecksAndRemove = (
+    late: WalkChild,
+    folder: string,
+    checks: { readonly checkouts: ReadonlyArray<string>; readonly unchangedSince: number },
+  ) =>
     Effect.gen(function* () {
       const kept = (reason: string): LastOutcome => ({ _tag: "kept", reason });
       if ((yield* input.realPath(folder)) !== folder)
@@ -158,6 +201,10 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
       const [decision] = decide([late], lateCwds, yield* input.now);
       if (decision === undefined || decision.action !== "remove")
         return kept(decision?.reason ?? "it is gone");
+      const keep = yield* input.keepReason(folder);
+      if (keep !== null) return kept(keep);
+      const own = input.ownFilesNow === undefined ? null : yield* input.ownFilesNow(folder, checks);
+      if (own !== null) return kept(own);
       // Owners last, right before removal.
       if (yield* input.isOwned(folder))
         return kept("a thread, session, terminal or project uses it");
@@ -181,6 +228,11 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
       const old = decision.newestMs !== null && firstNow - decision.newestMs >= afterDays * DAY_MS;
       if (old || decision.reason.startsWith("age unknown"))
         yield* keptOld(decision.path, decision.reason);
+      continue;
+    }
+    const keep = yield* input.keepReason(decision.path);
+    if (keep !== null) {
+      yield* keptOld(decision.path, keep);
       continue;
     }
     if (yield* input.isOwned(decision.path)) {
@@ -213,19 +265,26 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
       continue;
     }
     const inspection = yield* input.inspect(recheck.path);
-    if (inspection.reasons.length > 0) {
+    if (inspection.reasons.length > 0 || input.offerOnly !== null) {
+      const reasons: ReadonlyArray<ScratchOfferReason> =
+        input.offerOnly === null
+          ? inspection.reasons
+          : [...new Set<ScratchOfferReason>(["machine-scratch", ...inspection.reasons])];
+      const detail = [input.offerOnly ?? "", inspection.detail]
+        .filter((sentence) => sentence !== "")
+        .join(" ");
       input.report?.offers.push({
         path: recheck.path,
         bytes: child.bytes,
         newestMs: child.newestMs,
-        reasons: inspection.reasons,
-        detail: inspection.detail,
+        reasons,
+        detail,
       });
       yield* Effect.logInfo("scratch retention offered an old folder instead of removing it", {
         path: recheck.path,
         bytes: child.bytes,
-        reasons: inspection.reasons,
-        detail: inspection.detail,
+        reasons,
+        detail,
       });
       continue;
     }
@@ -253,7 +312,13 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
     }
     // The last checks and the removal hold the lease: a turn that starts
     // before is seen by them, and one that starts after waits for the removal.
-    const outcome = yield* input.lease(recheck.path, lastChecksAndRemove(late, recheck.path));
+    const outcome = yield* input.lease(
+      recheck.path,
+      lastChecksAndRemove(late, recheck.path, {
+        checkouts: inspection.checkouts,
+        unchangedSince: late.newestMs,
+      }),
+    );
     if (outcome._tag === "kept") {
       yield* keptOld(recheck.path, outcome.reason);
       continue;
@@ -266,10 +331,10 @@ export const runScratchRetention = Effect.fn("ScratchRetention.run")(function* <
       });
       continue;
     }
-    removed.push({ name: child.name, path: recheck.path, bytes: child.bytes });
+    removed.push({ name: child.name, path: recheck.path, bytes: late.bytes });
     yield* Effect.logInfo("storage cleanup removed an old scratch folder", {
       path: recheck.path,
-      bytes: child.bytes,
+      bytes: late.bytes,
       reason: recheck.reason,
     });
   }

@@ -5,6 +5,8 @@ export const storageReclaimRu: PhraseCatalog = {
   "Could not be checked": "Не удалось проверить",
   "Database copies made before updates": "Копии базы данных перед обновлениями",
   "Dependency installs in idle worktrees": "Установленные зависимости в неактивных рабочих копиях",
+  "Files of its own": "Собственные файлы",
+  "In a machine's scratch folder": "В черновой папке компьютера",
   "Finished worktrees": "Завершённые рабочие копии",
   "Holds media": "Есть медиафайлы",
   "Holds {size}.": "Занимает {size}.",
@@ -27,4 +29,11 @@ export const storageReclaimRu: PhraseCatalog = {
   "Unsaved Git work": "Несохранённая работа в Git",
   "What each kind of data holds and what can go now. Each button removes only what is safe at the moment you press it.":
     "Сколько занимает каждый вид данных и что можно удалить сейчас. Каждая кнопка удаляет только то, что безопасно в момент нажатия.",
+  "Leftover worktree folders": "Оставшиеся папки рабочих копий",
+  "Unreal Engine build caches": "Кэши сборки Unreal Engine",
+  "A chat still records it": "Чат всё ещё ссылается на неё",
+  "No Git worktree left": "Рабочей копии Git не осталось",
+  "Unreal Engine rebuilds it; a rebuild can take hours":
+    "Unreal Engine создаст её заново; это может занять часы",
+  "Nothing to decide on right now.": "Сейчас решать нечего.",
 };

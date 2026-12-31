@@ -1,6 +1,5 @@
 import {
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
-  type DesktopRuntimeInfo,
   type DesktopUpdateActionResult,
   type DesktopUpdateRefusalReason,
   type DesktopUpdateChannel,
@@ -18,6 +17,13 @@ import {
   serializeInstallRecord,
   versionReached,
 } from "./installAttempt.ts";
+import {
+  clearInstallQuit,
+  configureUpdateTiming,
+  noteDownloadProgress,
+  noteInstallQuit,
+  noteUpdateDownloaded,
+} from "./updateTimingRecord.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -67,9 +73,9 @@ import {
   newestRelease,
   readPendingAppDownload,
   removeAppDownloadOf,
-  removeInstalledAppDownload,
   updaterCacheDir,
 } from "./pendingAppUpdate.ts";
+import { isArm64HostRunningIntelBuild, makeDifferentialDownloads } from "./macDifferentialBase.ts";
 import { readIncludePrereleasesAt } from "./prereleaseSetting.ts";
 import { versionFromTag } from "./githubReleaseFeed.ts";
 import { teamRulesUpdateFeedReason } from "@specweave-studio/shared/teamRules";
@@ -324,10 +330,6 @@ function shouldBroadcastDownloadProgress(
   return nextStep !== previousStep || nextPercent === 100;
 }
 
-function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean {
-  return runtimeInfo.hostArch === "arm64" && runtimeInfo.appArch === "x64";
-}
-
 /** @public Service construction is part of the canonical Effect module API. */
 export const make = Effect.gen(function* () {
   const config = yield* DesktopConfig.DesktopConfig;
@@ -522,11 +524,32 @@ export const make = Effect.gen(function* () {
           )
       : false;
 
-  // MacUpdater's differential download is what copies each download to
-  // <cache>/update.zip (MacUpdater.doDownloadUpdate's done), a second 150 MB
-  // kept for good; on macOS every download is a full one instead.
-  const disableDifferentialDownload =
-    environment.platform === "darwin" || isArm64HostRunningIntelBuild(environment.runtimeInfo);
+  const join = (...parts: ReadonlyArray<string>) => environment.path.join(...parts);
+  // electron-updater's cache folder, named by app-update.yml.
+  const updaterCache = Ref.get(appUpdateYmlConfigRef).pipe(
+    Effect.map((appUpdateYml) =>
+      updaterCacheDir({
+        platform: environment.platform,
+        homeDirectory: environment.homeDirectory,
+        localAppData: Option.getOrUndefined(config.localAppDataDirectory),
+        xdgCacheHome: Option.getOrUndefined(config.xdgCacheHome),
+        updaterCacheDirName: Option.getOrUndefined(appUpdateYml)?.updaterCacheDirName,
+        join,
+      }),
+    ),
+  );
+
+  // Differential downloads, and on macOS the one base zip they keep (macDifferentialBase.ts).
+  const differentialDownloads = makeDifferentialDownloads({
+    fileSystem,
+    join,
+    platform: environment.platform,
+    runtimeInfo: environment.runtimeInfo,
+    runningVersion: environment.appVersion,
+    macDifferentialUpdates: desktopSettings.get.pipe(Effect.map((s) => s.macDifferentialUpdates)),
+    cacheDir: updaterCache,
+    setDisableDifferentialDownload: electronUpdater.setDisableDifferentialDownload,
+  });
 
   const hasUpdateFeedConfig = Ref.get(appUpdateYmlConfigRef).pipe(
     Effect.map((appUpdateYmlConfig) => Option.isSome(appUpdateYmlConfig) || config.mockUpdates),
@@ -718,6 +741,7 @@ export const make = Effect.gen(function* () {
       join,
       yield* updaterCache,
       listed.filter((version) => !stagedPrereleases.has(version)),
+      yield* differentialDownloads.keepsBase,
     );
     if (removed !== null && !stagedPrereleases.has(removed)) dropped.add(removed);
     yield* noteStagedPrerelease;
@@ -874,7 +898,7 @@ export const make = Effect.gen(function* () {
       // Squirrel stages the download for install-on-quit if the flag is set
       // when it finishes: set it now, for this version.
       yield* Effect.suspend(() => activation.applyActivation);
-      yield* electronUpdater.setDisableDifferentialDownload(disableDifferentialDownload);
+      yield* differentialDownloads.apply;
       yield* logUpdaterInfo("downloading update");
       const finished = yield* electronUpdater.downloadUpdate.pipe(
         Effect.timeoutOption(DOWNLOAD_STALL_LIMIT),
@@ -1013,9 +1037,9 @@ export const make = Effect.gen(function* () {
     startAutomaticDownload,
     tryStartDownload: tryStartUpdateAction("download"),
     finishDownload: finishUpdateAction("download"),
-    downloadUpdate: electronUpdater
-      .setDisableDifferentialDownload(disableDifferentialDownload)
-      .pipe(Effect.andThen(electronUpdater.downloadUpdate)),
+    downloadUpdate: differentialDownloads.apply.pipe(
+      Effect.andThen(electronUpdater.downloadUpdate),
+    ),
     downloadStallLimit: DOWNLOAD_STALL_LIMIT,
     installReady: electronUpdater.installReady,
   });
@@ -1039,6 +1063,14 @@ export const make = Effect.gen(function* () {
     );
 
   const installAttemptPath = environment.path.join(updateRestartMarkerDir, INSTALL_ATTEMPT_FILE);
+  yield* Effect.sync(() =>
+    configureUpdateTiming({
+      dir: updateRestartMarkerDir,
+      runningVersion: environment.appVersion,
+      platform: environment.platform,
+      arch: process.arch,
+    }),
+  );
   const installFailurePath = environment.path.join(updateRestartMarkerDir, INSTALL_FAILURE_FILE);
   const readRuntimeFile = (path: string) =>
     fileSystem.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
@@ -1138,12 +1170,10 @@ export const make = Effect.gen(function* () {
       if (restaged && (yield* waitForStaging)) return true;
       yield* logUpdaterInfo("staging the downloaded update before installing it");
       yield* electronUpdater.setAutoInstallOnAppQuit(true);
-      const finished = yield* electronUpdater
-        .setDisableDifferentialDownload(disableDifferentialDownload)
-        .pipe(
-          Effect.andThen(electronUpdater.downloadUpdate),
-          Effect.timeoutOption(DOWNLOAD_STALL_LIMIT),
-        );
+      const finished = yield* differentialDownloads.applyKeepingWaiting.pipe(
+        Effect.andThen(electronUpdater.downloadUpdate),
+        Effect.timeoutOption(DOWNLOAD_STALL_LIMIT),
+      );
       if (Option.isNone(finished)) return false;
       return yield* waitForStaging;
     }).pipe(
@@ -1257,6 +1287,7 @@ export const make = Effect.gen(function* () {
     yield* releaseQuitHolds();
     yield* removeUpdateRestartMarker;
     yield* removeInstallAttempt;
+    yield* Effect.sync(clearInstallQuit);
     const failedVersion = (yield* Ref.get(updateStateRef)).downloadedVersion;
     if (failedVersion !== null) {
       yield* recordInstallFailure({
@@ -1512,6 +1543,8 @@ export const make = Effect.gen(function* () {
             return { accepted: true, completed: false, failed: true };
           }
           yield* markRestartStep("quit-and-install");
+          const installing = (yield* Ref.get(updateStateRef)).downloadedVersion;
+          yield* Effect.sync(() => noteInstallQuit(installing));
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,
@@ -1603,21 +1636,6 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const join = (...parts: ReadonlyArray<string>) => environment.path.join(...parts);
-  // electron-updater's cache folder, named by app-update.yml.
-  const updaterCache = Ref.get(appUpdateYmlConfigRef).pipe(
-    Effect.map((appUpdateYml) =>
-      updaterCacheDir({
-        platform: environment.platform,
-        homeDirectory: environment.homeDirectory,
-        localAppData: Option.getOrUndefined(config.localAppDataDirectory),
-        xdgCacheHome: Option.getOrUndefined(config.xdgCacheHome),
-        updaterCacheDirName: Option.getOrUndefined(appUpdateYml)?.updaterCacheDirName,
-        join,
-      }),
-    ),
-  );
-
   const appTargetForRun = Effect.gen(function* () {
     if (!(yield* Ref.get(updaterConfiguredRef))) return null;
     const running = environment.appVersion;
@@ -1653,8 +1671,7 @@ export const make = Effect.gen(function* () {
   // Runs before the startup check, so no download of this launch is going.
   const removeInstalledDownload = Effect.gen(function* () {
     if (Option.isSome(yield* activeUpdateAction)) return;
-    const cacheDir = yield* updaterCache;
-    yield* removeInstalledAppDownload(fileSystem, join, cacheDir, environment.appVersion);
+    yield* differentialDownloads.removeInstalledDownload;
   });
 
   const startUpdatePollers: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
@@ -1894,6 +1911,7 @@ export const make = Effect.gen(function* () {
   const handleUpdateDownloaded = Effect.fn("desktop.updates.handleUpdateDownloaded")(function* (
     raw: unknown,
   ) {
+    yield* differentialDownloads.afterDownload(raw);
     yield* decodeUpdateInfo(raw).pipe(
       Effect.flatMap(
         Effect.fn("desktop.updates.applyUpdateDownloaded")(function* (info) {
@@ -2004,7 +2022,7 @@ export const make = Effect.gen(function* () {
       yield* electronUpdater.setAutoDownload(false);
       yield* activation.applyActivation;
       yield* applyAutoUpdaterChannel(settings.updateChannel);
-      yield* electronUpdater.setDisableDifferentialDownload(disableDifferentialDownload);
+      yield* differentialDownloads.applyKeepingWaiting;
 
       if (isArm64HostRunningIntelBuild(environment.runtimeInfo)) {
         yield* logUpdaterInfo(
@@ -2029,9 +2047,11 @@ export const make = Effect.gen(function* () {
         runEffect(handleUpdaterError(error));
       });
       yield* electronUpdater.on("download-progress", (progress: unknown) => {
+        noteDownloadProgress(progress);
         runEffect(handleDownloadProgress(progress));
       });
       yield* electronUpdater.on("update-downloaded", (info: unknown) => {
+        noteUpdateDownloaded(info);
         runEffect(handleUpdateDownloaded(info));
       });
 

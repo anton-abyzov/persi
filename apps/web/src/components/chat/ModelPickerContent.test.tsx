@@ -273,6 +273,19 @@ describe("model picker provider management", () => {
   });
 });
 
+describe("model picker background work", () => {
+  it("names the work and says that a pick waits for it, only while there is some", async () => {
+    await mount({ backgroundWork: "Waiting on subagent Review" });
+    const note = () => container.querySelector("[data-model-picker-background-work-note]");
+    expect(note()?.textContent).toContain("Waiting on subagent Review.");
+    expect(note()?.textContent).toContain(
+      "A model or effort you pick now applies when it finishes.",
+    );
+    await mount({ backgroundWork: null });
+    expect(note()).toBeNull();
+  });
+});
+
 describe("model picker one-click setup", () => {
   const quickSetup = (
     overrides: Partial<NonNullable<ComponentProps<typeof ModelPickerContent>["quickSetup"]>> = {},
@@ -869,7 +882,9 @@ describe("calm picker search", () => {
       disabledRow.click();
     });
     expect(onInstanceModelChange).not.toHaveBeenCalled();
-    expect(container.querySelector("[data-model-picker-disabled-notice]")?.textContent).toBe(reason);
+    expect(container.querySelector("[data-model-picker-disabled-notice]")?.textContent).toBe(
+      reason,
+    );
 
     // Changing search clears the stale disabled notice.
     await type("opus");
@@ -895,9 +910,13 @@ describe("calm picker search", () => {
 
     // Selecting a disabled row through handleModelSelect (e.g. keyboard Enter) also sets the notice.
     await act(async () => {
-      comboboxState.onValueChange?.(modelPickerModelKey(claude.instanceId, "claude-fable-5"), { event: {} });
+      comboboxState.onValueChange?.(modelPickerModelKey(claude.instanceId, "claude-fable-5"), {
+        event: {},
+      });
     });
-    expect(container.querySelector("[data-model-picker-disabled-notice]")?.textContent).toBe(reason);
+    expect(container.querySelector("[data-model-picker-disabled-notice]")?.textContent).toBe(
+      reason,
+    );
     expect(onInstanceModelChange).not.toHaveBeenCalled();
 
     // Selecting an unavailable model through handleModelSelect surfaces the unavailable notice.
@@ -913,7 +932,9 @@ describe("calm picker search", () => {
       ]),
     });
     await act(async () => {
-      comboboxState.onValueChange?.(modelPickerModelKey(claude.instanceId, "claude-legacy"), { event: {} });
+      comboboxState.onValueChange?.(modelPickerModelKey(claude.instanceId, "claude-legacy"), {
+        event: {},
+      });
     });
     expect(container.querySelector("[data-model-picker-disabled-notice]")?.textContent).toBe(
       "This model is unavailable on this account.",

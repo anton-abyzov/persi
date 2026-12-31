@@ -2132,6 +2132,8 @@ export const layerWithOptions = (
                           input.runtimePolicy.cwd,
                           options,
                           input.modelSelection.model,
+                          undefined,
+                          runtime.readNativeRoute,
                         );
                       }
                     }).pipe(

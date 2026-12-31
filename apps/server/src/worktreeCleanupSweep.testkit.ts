@@ -166,6 +166,9 @@ export const baseSettings: ServerSettings = {
  * ownership tables, as the projections keep them. Every Git call the sweep
  * makes is recorded with its folder.
  */
+/** Tests can set mtimes but not ctimes, so the sweep reads only mtimes. */
+const byMtime = (stat: { readonly mtimeMs: number }) => stat.mtimeMs;
+
 export const sweepFixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -200,16 +203,59 @@ export const sweepFixture = Effect.gen(function* () {
   yield* sql`CREATE TABLE orchestration_events (sequence INTEGER PRIMARY KEY, aggregate_kind TEXT, application_event_version INTEGER)`;
   yield* sql`INSERT INTO projection_projects VALUES (${repo}, NULL)`;
   const worktreesRoot = yield* fs.realPath(config.worktreesDir);
+  /**
+   * Moves a checkout's Git activity (`HEAD`, the index and the reflog) to a
+   * moment on the test clock. The tests run on a fixed clock, so what Git
+   * stamps with the real time would always read as used a moment ago.
+   */
+  const setGitActivity = Effect.fn("test.setGitActivity")(function* (
+    worktree: string,
+    atMs: number = NOW_MS - 30 * 24 * HOUR_MS,
+  ) {
+    // A linked worktree's `.git` is a file that names its Git folder.
+    const dotGit = path.join(worktree, ".git");
+    const gitDir =
+      (yield* fs.stat(dotGit)).type === "Directory"
+        ? dotGit
+        : (yield* fs.readFileString(dotGit)).replace(/^gitdir: /, "").trim();
+    const reflog = path.join(gitDir, "logs", "HEAD");
+    if (yield* fs.exists(reflog)) {
+      const seconds = Math.floor(atMs / 1000);
+      const text = yield* fs.readFileString(reflog);
+      yield* fs.writeFileString(reflog, text.replace(/> \d+ ([+-]\d{4})\t/g, `> ${seconds} $1\t`));
+    }
+    for (const name of ["HEAD", "index", path.join("logs", "HEAD")]) {
+      const file = path.join(gitDir, name);
+      if (yield* fs.exists(file)) yield* fs.utimes(file, atMs / 1000, atMs / 1000);
+    }
+  });
+  /**
+   * Moves the time of `target` and of everything under it to a moment on the
+   * test clock, as an install or a build left long ago. Files carry the real
+   * time, which the fixed clock reads as a moment ago.
+   */
+  const setFilesChangedAt = Effect.fn("test.setFilesChangedAt")(function* (
+    target: string,
+    atMs: number = NOW_MS - 30 * 24 * HOUR_MS,
+  ) {
+    const entries = yield* fs.readDirectory(target, { recursive: true });
+    // Deepest first, so dating a file does not move its folder's time again.
+    for (const entry of [...entries].toSorted((a, b) => b.length - a.length))
+      yield* fs.utimes(path.join(target, entry), atMs / 1000, atMs / 1000).pipe(Effect.ignore);
+    yield* fs.utimes(target, atMs / 1000, atMs / 1000);
+  });
   const addWorktree = (branch: string) =>
     Effect.gen(function* () {
       const worktree = path.join(worktreesRoot, "repo", branch);
       yield* run(repo, ["worktree", "add", "-b", branch, worktree]);
+      yield* setGitActivity(worktree);
       return worktree;
     });
   const commit = Effect.fn("test.commit")(function* (worktree: string, file: string) {
     yield* fs.writeFileString(path.join(worktree, file), "work\n");
     yield* run(worktree, ["add", file]);
     yield* run(worktree, ["commit", "-m", file]);
+    yield* setGitActivity(worktree);
   });
 
   const threads: Array<OrchestrationV2ThreadShell> = [];
@@ -383,14 +429,20 @@ export const sweepFixture = Effect.gen(function* () {
   const sweep = (mode: WorktreeSweepMode, options: WorktreeSweepOptions = {}) =>
     withSweepServices(
       Effect.gen(function* () {
-        const run = yield* makeWorktreeCleanupSweep({ liveTerminals: () => hooks.terminals });
+        const run = yield* makeWorktreeCleanupSweep({
+          liveTerminals: () => hooks.terminals,
+          changedAt: byMtime,
+        });
         return yield* run(mode, hooks.settings, yield* Clock.currentTimeMillis, options);
       }),
     );
   /** One instance for several sweeps, as the service keeps it. */
   const sweeper = withSweepServices(
     Effect.gen(function* () {
-      const run = yield* makeWorktreeCleanupSweep({ liveTerminals: () => hooks.terminals });
+      const run = yield* makeWorktreeCleanupSweep({
+        liveTerminals: () => hooks.terminals,
+        changedAt: byMtime,
+      });
       return (mode: WorktreeSweepMode) =>
         Effect.gen(function* () {
           return yield* run(mode, hooks.settings, yield* Clock.currentTimeMillis);
@@ -416,6 +468,8 @@ export const sweepFixture = Effect.gen(function* () {
     worktreesRoot,
     addWorktree,
     commit,
+    setGitActivity,
+    setFilesChangedAt,
     addChat,
     setShell,
     removed,

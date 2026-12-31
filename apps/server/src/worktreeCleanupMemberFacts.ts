@@ -72,6 +72,8 @@ export interface MemberState {
   /** The checkout whose `git worktree` commands own this member. */
   readonly repository: string;
   readonly registration: string | null;
+  /** Its own Git folder, for the idle clock; null or absent when its registration is not trusted. */
+  readonly gitDir?: string | null;
   readonly locked: boolean;
   /** Other members inside this one, relative and with forward slashes. */
   readonly inside: ReadonlyArray<string>;

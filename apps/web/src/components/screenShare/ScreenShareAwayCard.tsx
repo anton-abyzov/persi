@@ -25,9 +25,12 @@ const grades = {
 export function ScreenShareAwayCard({
   state,
   grant,
+  machine,
 }: {
   state: ScreenShareLocalState;
   grant: ScreenShareGrant;
+  /** This computer's name, for a Linux computer's steps; a Mac says "this Mac". */
+  machine?: string | undefined;
 }) {
   const t = useT();
   const tx = useTx();
@@ -35,6 +38,13 @@ export function ScreenShareAwayCard({
   const { rows, missing, until, tone } = awayCard(state, grant, Date.now());
   const device = deviceNameText(grant.label, grant.machine);
   const args = { device, permission: tx(screenShareControlListName(state.controlList)) };
+  const linux = state.platform === "linux";
+  const place = (step: string) =>
+    !linux
+      ? t("On this Mac: {step}", { step })
+      : machine
+        ? t("On {machine}: {step}", { machine, step })
+        : t("On this computer: {step}", { step });
   const date = (ms: number) =>
     new Date(ms).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
 
@@ -53,7 +63,9 @@ export function ScreenShareAwayCard({
           }
         >
           {missing
-            ? t(missing.step, args)
+            ? linux
+              ? place(t(missing.step, args))
+              : t(missing.step, args)
             : t("Remote unlock from {device} works until {date}", { device, date: date(until) })}
         </span>
       </summary>
@@ -63,14 +75,15 @@ export function ScreenShareAwayCard({
           return (
             <li key={row.check} className="flex items-start justify-between gap-3 py-2 text-xs">
               <div className="min-w-0 break-words">
-                {t("On this Mac: {step}", { step: t(row.step, args) })}
+                {place(t(row.step, args))}
                 <div className="text-muted-foreground">
+                  {row.version && t("Version {version}", { version: row.version })}{" "}
                   {row.update && row.update !== "unknown" && t(updates[row.update])}{" "}
                   {row.time !== undefined &&
                     t(
                       row.update
                         ? "Since {date}"
-                        : row.check === "test"
+                        : row.check === "test" || row.check === "linuxTest"
                           ? "Last unlocked {date}"
                           : "Until {date}",
                       { date: date(row.time) },

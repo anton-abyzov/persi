@@ -6,8 +6,13 @@ import type {
 } from "@specweave-studio/contracts";
 import {
   collectLimitAccounts,
+  creditsReadAt,
+  hasResetBalance,
+  hubRedeemTarget,
   limitAccountKey,
   providersWithLimits,
+  readTime,
+  type LimitAccount,
   type LimitPresentations,
 } from "@specweave-studio/shared/usageLimits";
 import {
@@ -43,6 +48,55 @@ export function resetExpiryMessage(count: number, first: string) {
     : `${count} full resets expire within 48 hours. The first expires ${date} at ${time}.`;
 }
 
+interface BalanceReading {
+  readonly credits: ServerProviderResetCredits;
+  readonly readAt: number;
+}
+
+/**
+ * The balance to name resets from: the newest reading, or, when that one sends
+ * only a count above zero, the newest one that lists its resets. An empty
+ * balance newer than every list rules those lists out, so the count stays and
+ * names none. Equal times go to an empty balance, then to the earlier entry.
+ * An older list keeps to the newest count: it loses what ended before that was
+ * read, then the resets that expire first, which are the ones spent first.
+ */
+function namedBalance(
+  readings: readonly [BalanceReading, ...BalanceReading[]],
+): ServerProviderResetCredits {
+  const isEmpty = ({ credits }: BalanceReading) => credits.availableCount === 0;
+  const newer = (best: BalanceReading, next: BalanceReading) =>
+    next.readAt > best.readAt || (next.readAt === best.readAt && isEmpty(next) && !isEmpty(best))
+      ? next
+      : best;
+  const newest = readings.reduce(newer);
+  const known = readings.filter(
+    (reading) => isEmpty(reading) || reading.credits.fullResetExpiries !== undefined,
+  );
+  if (known.length === 0) return newest.credits;
+  const named = known.reduce(newer);
+  if (isEmpty(named)) return newest.credits;
+  if (named === newest) return named.credits;
+  const { availableCount } = newest.credits;
+  // The next reset the older reading named may be one of those left out here.
+  const { nextCreditId: _id, nextExpiresAt: _expiresAt, ...older } = named.credits;
+  return {
+    ...older,
+    availableCount,
+    fullResetExpiries: (named.credits.fullResetExpiries ?? [])
+      .filter(({ expiresAt }) => Date.parse(expiresAt) > newest.readAt)
+      .toSorted((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt))
+      .slice(-availableCount),
+  };
+}
+
+/**
+ * Each account's expiring resets, from the machine or usage hub that read its
+ * balance last.
+ * A turn's usage update carries the balance over unread, so the newest usage
+ * reading can hold an older balance. The weekly use comes from the newest usage
+ * reading that has a live weekly window. Equal times go to the lower machine id.
+ */
 export function resetExpiryAccounts(presentations: LimitPresentations, now: number) {
   const latest = new Map<
     string,
@@ -50,37 +104,67 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
       environmentId: EnvironmentId;
       instanceId: ProviderInstanceId;
       credits: ServerProviderResetCredits;
-      checkedAt: number;
+      /** When the balance was read, not the usage around it. */
+      readAt: number;
       label: string;
-      weekly: FullResetWeekly | null;
     }
+  >();
+  const usage = new Map<
+    string,
+    { environmentId: EnvironmentId; checkedAt: number; weekly: FullResetWeekly }
+  >();
+  const hubs = new Map<
+    string,
+    Array<BalanceReading & { readonly redeem: LimitAccount["redeem"] }>
   >();
   for (const [environmentId, host] of presentations) {
     if (host.connection && host.connection.phase !== "connected") continue;
+    for (const source of host.serverConfig?.usageLimitSources ?? []) {
+      for (const account of source.accounts) {
+        const limits = account.usageLimits;
+        const key = limitAccountKey(account.driver, account.email, limits);
+        if (key === null || !limits.resetCredits || !hasResetBalance(limits)) continue;
+        const reading = {
+          credits: limits.resetCredits,
+          readAt: readTime(creditsReadAt(limits)),
+          redeem: hubRedeemTarget(environmentId, source, account),
+        };
+        hubs.set(key, [...(hubs.get(key) ?? []), reading]);
+      }
+    }
     for (const provider of providersWithLimits(host.serverConfig?.providers ?? [])) {
       const limits = provider.usageLimits;
       if (provider.driver !== "codex" || !limits?.resetCredits || limits.unavailable) continue;
       const key =
         limitAccountKey(provider.driver, provider.auth.email, limits) ??
         JSON.stringify([environmentId, provider.instanceId]);
-      const checkedAt = Date.parse(limits.checkedAt);
+      const checkedAt = readTime(limits.checkedAt);
+      const weekly = fullResetWeekly(limits.windows, now);
+      const known = usage.get(key);
+      if (
+        weekly &&
+        (!known ||
+          checkedAt > known.checkedAt ||
+          (checkedAt === known.checkedAt && environmentId < known.environmentId))
+      )
+        usage.set(key, { environmentId, checkedAt, weekly });
+      const readAt = readTime(creditsReadAt(limits));
       const previous = latest.get(key);
       if (
         previous &&
-        (previous.checkedAt > checkedAt ||
-          (previous.checkedAt === checkedAt && previous.environmentId <= environmentId))
+        (previous.readAt > readAt ||
+          (previous.readAt === readAt && previous.environmentId <= environmentId))
       )
         continue;
       latest.set(key, {
         environmentId,
         instanceId: provider.instanceId,
         credits: limits.resetCredits,
-        checkedAt,
+        readAt,
         label:
           maskedAccountText(provider.auth.email) ??
           maskedAccountText(provider.displayName) ??
           host.entry.target.label,
-        weekly: fullResetWeekly(limits.windows, now),
       });
     }
   }
@@ -97,14 +181,19 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
   );
   return [...latest].map(([key, account]) => {
     const pooled = merged.get(key);
-    const credits =
-      pooled?.limits.resetCredits?.availableCount === 0 &&
-      Date.parse(pooled.limits.checkedAt) >= account.checkedAt
-        ? pooled.limits.resetCredits
-        : account.credits;
+    const weekly = usage.get(key)?.weekly ?? null;
+    const hubReadings = hubs.get(key) ?? [];
+    // A usage hub can hold the newest balance. An older hub host sends only a
+    // count, which cannot say which resets are left unless none are.
+    const credits = namedBalance([account, ...hubReadings]);
     const expiring = expiringFullResets(credits, now);
     const first = expiring[0];
-    const target = pooled?.redeem;
+    // Without usage windows anywhere the account is not pooled, but its hub still redeems.
+    const target =
+      pooled?.redeem ??
+      hubReadings
+        .filter((reading) => reading.redeem)
+        .toSorted((a, b) => (a.readAt === b.readAt ? 0 : b.readAt > a.readAt ? 1 : -1))[0]?.redeem;
     const viaHub = Boolean(target && "sourceId" in target.input && first);
     // An older host drops the id and lets Codex pick, so only a host that says
     // it redeems the chosen credit gets one, and only then does the banner promise it.
@@ -135,10 +224,10 @@ export function resetExpiryAccounts(presentations: LimitPresentations, now: numb
       message: first
         ? withHint(
             resetExpiryMessage(expiring.length, first.expiresAt),
-            fullResetHint(account.weekly, Date.parse(first.expiresAt)),
+            fullResetHint(weekly, Date.parse(first.expiresAt)),
           )
         : null,
-      weekly: account.weekly,
+      weekly,
       laterExpiresAt: later[0] ?? null,
       due: dueFullResetReminders(credits, now),
     };

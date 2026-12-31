@@ -136,6 +136,31 @@ it("saves an existing registration without creating a project", async () => {
   expect(state.create).not.toHaveBeenCalled();
 });
 
+it("registers a new folder on the chosen machine without creating a missing one", async () => {
+  const onSaved = vi.fn();
+  state.create.mockResolvedValue({ _tag: "Success", value: {} });
+  state.listing = {
+    parentPath: "/home/me/Projects/",
+    entries: [{ name: "product", fullPath: "/home/me/Projects/product" }],
+  };
+  await render({ onSaved });
+  await act(async () => button("Browse…").click());
+  await act(async () => button("product").click());
+  await act(async () => button("Use this folder").click());
+  expect(state.create).toHaveBeenCalledExactlyOnceWith({
+    environmentId: "m3",
+    input: expect.objectContaining({
+      workspaceRoot: "/home/me/Projects/product",
+      createWorkspaceRootIfMissing: false,
+    }),
+  });
+  expect(onSaved).toHaveBeenCalledExactlyOnceWith(
+    "m3",
+    "00000000-0000-4000-8000-000000000009",
+    "/home/me/Projects/product",
+  );
+});
+
 it("refuses a relative path and an unavailable machine", async () => {
   const onSaved = vi.fn();
   await render({ onSaved });

@@ -587,6 +587,11 @@ export const PeerErrorBody = Schema.Struct({
    * a "no", and the source keeps its hold. Absent on every plain refusal.
    */
   uncertain: Schema.optional(Schema.Boolean),
+  /**
+   * When the caller's personal seat was removed, on a refusal that says so
+   * (1448 AC-07). Absent from older machines and for a removal without a time.
+   */
+  removedAt: Schema.optional(IsoDateTime),
 });
 export type PeerErrorBody = typeof PeerErrorBody.Type;
 

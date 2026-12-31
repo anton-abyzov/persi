@@ -238,15 +238,18 @@ export class HandoffPeerError extends Data.TaggedError("HandoffPeerError")<{
    */
   readonly local?: boolean | undefined;
   /**
-   * For a local `needs_grant` from this machine's own grant there: "none" when
-   * it holds none (never allowed, or the owner stopped it here), otherwise
-   * whether the grant it held was revoked there or expired.
+   * For a `needs_grant` about this machine's own grant there: "none" when it
+   * holds none (never allowed, or the owner stopped it here), otherwise whether
+   * the grant it held was revoked there or expired. The destination's 401 reads
+   * as "revoked": it takes this machine's sign-in no longer.
    */
   readonly grant?: "none" | "revoked" | "expired" | undefined;
   /** The destination answered, in a form this version cannot read. Still in doubt, but not silent. */
   readonly answered?: boolean | undefined;
   /** The destination runs a version from before this call existed. */
   readonly needsUpdate?: boolean | undefined;
+  /** When the destination removed this machine's personal seat, on a refusal that says so. */
+  readonly removedAt?: string | undefined;
 }> {}
 
 const unreachable = (label: string, uncertain: boolean, local = false) =>
@@ -476,6 +479,7 @@ export const refusedAnswer = (label: string, status: number, json: unknown): Han
       check: refusal.value.check,
       // The machine says it may have acted: no "no" to release a hold on.
       uncertain: refusal.value.uncertain === true,
+      ...(refusal.value.removedAt === undefined ? {} : { removedAt: refusal.value.removedAt }),
     });
   }
   return status >= 500
@@ -754,6 +758,7 @@ export const make = Effect.gen(function* () {
           message: `${target.label}: this machine's work grant there was revoked`,
           check: "grant",
           uncertain: false,
+          grant: "revoked",
         });
       }
       const json = yield* Effect.tryPromise({

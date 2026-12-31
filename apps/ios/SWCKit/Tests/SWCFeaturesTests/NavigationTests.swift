@@ -27,6 +27,12 @@ struct LaunchOptionsTests {
     #expect(LaunchOptions.parse(["app", "-SWCRoute", "Search"]).route == .search)
   }
 
+  @Test func voiceConsentAsksOnlyWhenTold() {
+    #expect(LaunchOptions.parse(["app", "-SWCFixture", "providers", "-SWCVoiceConsent", "ask"]).asksVoiceConsent)
+    #expect(!LaunchOptions.parse(["app", "-SWCFixture", "providers", "-SWCVoiceConsent", "yes"]).asksVoiceConsent)
+    #expect(!LaunchOptions.parse(["app", "-SWCFixture", "providers"]).asksVoiceConsent)
+  }
+
   @Test func unknownValuesAreIgnored() {
     let options = LaunchOptions.parse(["app", "-SWCAppearance", "sepia", "-SWCRoute", "nowhere"])
     #expect(options.appearance == nil)

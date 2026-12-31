@@ -399,7 +399,15 @@ public final class LiveEngine: AppEngine {
     } else if status.state == .needsRepair, status.lastError == .connect(.signedOut) {
       // Only an attempt that ended this way is a refusal. A computer reached through Connect found the session gone: the
       // account card must say so too, not keep showing Clerk's cached user.
-      Task { await connectSessionRejected() }
+      // With nobody signed in there was no session to refuse, and a sign-in
+      // that lands before this is handled is newer than the refusal.
+      if let connect, connect.account.currentUser != nil || model?.connect?.user != nil {
+        let generation = connect.signInGeneration
+        Task {
+          guard generation == connect.signInGeneration else { return }
+          await connectSessionRejected()
+        }
+      }
     }
     if let days = status.tokenDaysLeft { entry.tokenDaysLeft = days }
     // A computer got through again: the relay accepts the session Clerk kept.

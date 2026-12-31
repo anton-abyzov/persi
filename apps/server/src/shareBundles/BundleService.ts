@@ -181,8 +181,10 @@ export class BundleService extends Context.Service<
     ) => Effect.Effect<ShareBundleDetail, ShareBundleError>;
     readonly list: Effect.Effect<ShareBundleList, ShareBundleError>;
     readonly get: (input: ShareBundleIdInput) => Effect.Effect<ShareBundleDetail, ShareBundleError>;
+    /** `host` is set only by the link receiver; the import RPC takes a path alone. */
     readonly importZip: (
       input: ShareImportInput,
+      host?: string,
     ) => Effect.Effect<ShareImportResult, ShareBundleError>;
     readonly addToProject: (
       input: ShareAddToProjectInput,
@@ -366,8 +368,9 @@ export const make = (options: BundleServiceOptions) =>
         save(input).pipe(
           Effect.tap(() => options.sharing?.audit("exported", input.id) ?? Effect.void),
         ),
-      importZip: (input) => {
-        const publish = importZip(input.path, { guard, home, stateDir: config.stateDir }, store);
+      importZip: (input, host) => {
+        const policy = { guard, home, stateDir: config.stateDir };
+        const publish = importZip(input.path, policy, store, host);
         const sharing = options.sharing;
         return sharing
           ? sharing.withImportPermit(

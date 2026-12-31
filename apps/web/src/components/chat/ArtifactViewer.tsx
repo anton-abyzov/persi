@@ -9,12 +9,13 @@ import {
   DownloadIcon,
   ExternalLinkIcon,
   PanelRightOpenIcon,
+  RotateCwIcon,
 } from "lucide-react";
-import { type ReactNode, type Ref, useMemo, useRef, useState } from "react";
+import { type ReactNode, type Ref, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ARTIFACT_KIND_LABEL } from "~/artifactShelf";
-import { useAssetUrlState } from "~/assets/assetUrls";
+import { isTransientAssetFailure, useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { stepOutOfViewerOverlay } from "~/lib/openInFront";
@@ -161,6 +162,7 @@ export function ArtifactViewer(props: {
     !("attachmentId" in artifact) &&
     (htmlSource?.key === artifact.key ? htmlSource.source : lineReveal !== undefined);
   const asset = useAssetUrlState(props.threadRef.environmentId, resource);
+  const refreshAsset = useAssetUrlRefresh(props.threadRef.environmentId, resource);
   const url = asset._tag === "Success" ? asset.url : null;
   const path = "meta" in artifact ? artifact.meta.filePath : null;
   const createdAt = useArtifactDate(props.threadRef, artifact);
@@ -251,9 +253,11 @@ export function ArtifactViewer(props: {
           <>
             {props.onOpenInPanel && "meta" in artifact && !unavailable ? (
               <MenuItem
-                onClick={() => {
+                onClick={async () => {
                   // Out of the overlay first, or the file opens in it as it closes.
-                  stepOutOfViewerOverlay();
+                  const left = stepOutOfViewerOverlay();
+                  // Wait only for a save: a keyboard pick counts as one while it is handled.
+                  if (left !== true && !(await left)) return;
                   props.onOpenInPanel?.(artifact);
                   props.onClose();
                 }}
@@ -297,6 +301,8 @@ export function ArtifactViewer(props: {
             cwd={props.cwd}
             url={url}
             failed={asset._tag === "Failure"}
+            busy={isTransientAssetFailure(asset)}
+            onRefresh={refreshAsset}
             revealLine={lineReveal}
             showHtmlSource={showingHtmlSource}
             imageRef={imageRef}
@@ -309,6 +315,65 @@ export function ArtifactViewer(props: {
   );
 }
 
+/** Asks the host for the file again: on request, and once by itself when it was only busy. */
+function useAssetRetry(refresh: () => Promise<unknown>, busy: boolean) {
+  const [retrying, setRetrying] = useState(false);
+  const running = useRef(false);
+  const retriedBusy = useRef(false);
+  const retry = useCallback(async () => {
+    if (running.current) return;
+    running.current = true;
+    setRetrying(true);
+    try {
+      await refresh();
+    } catch {
+      // The asset state carries the failure, and the notice says it.
+    } finally {
+      running.current = false;
+      setRetrying(false);
+    }
+  }, [refresh]);
+  useEffect(() => {
+    if (!busy || retriedBusy.current) return;
+    retriedBusy.current = true;
+    void retry();
+  }, [busy, retry]);
+  return { retry, retrying };
+}
+
+function RetryButton(props: {
+  readonly retrying: boolean;
+  readonly onRetry: () => Promise<unknown>;
+}) {
+  const tx = useTx();
+  return (
+    <Button
+      type="button"
+      size="xs"
+      variant="outline"
+      data-artifact-retry=""
+      disabled={props.retrying}
+      onClick={() => void props.onRetry()}
+    >
+      <RotateCwIcon aria-hidden />
+      {tx("Try again")}
+    </Button>
+  );
+}
+
+/** Why a file did not load, with what can be done about it. */
+function LoadFailedNotice(props: { readonly text: string; readonly children: ReactNode }) {
+  return (
+    <div
+      className="m-auto flex flex-col items-center gap-3 p-6 text-center text-muted-foreground text-sm"
+      role="alert"
+    >
+      <p>{props.text}</p>
+      <div className="flex gap-1">{props.children}</div>
+    </div>
+  );
+}
+
 function ArtifactBody(props: {
   readonly artifact: ViewableArtifact;
   readonly environmentId: EnvironmentId;
@@ -316,12 +381,18 @@ function ArtifactBody(props: {
   readonly cwd: string | undefined;
   readonly url: string | null;
   readonly failed: boolean;
+  /** The failure is a passing one: the host could not check the file yet. */
+  readonly busy: boolean;
+  /** Asks the host for a new URL; the result arrives through `url` and `failed`. */
+  readonly onRefresh: () => Promise<unknown>;
   readonly revealLine?: number | undefined;
   readonly showHtmlSource?: boolean;
   readonly imageRef: Ref<ZoomableImageHandle>;
   readonly fileState?: ViewerFileState | null | undefined;
 }): ReactNode {
+  const tx = useTx();
   const { artifact, url } = props;
+  const { retry, retrying } = useAssetRetry(props.onRefresh, props.busy);
   const notice = (text: string) => (
     <p className="m-auto p-6 text-center text-muted-foreground text-sm">{text}</p>
   );
@@ -407,25 +478,55 @@ function ArtifactBody(props: {
     default:
       break;
   }
+  const retryButton = <RetryButton retrying={retrying} onRetry={retry} />;
+  if (props.failed && props.busy) {
+    // Not the missing-file notice: a busy machine may fail to list the folder
+    // too, and a file that is there would read as gone.
+    return (
+      <LoadFailedNotice
+        text={tx("{name} could not be loaded yet. The machine is busy checking files.", {
+          name: artifact.name,
+        })}
+      >
+        {retryButton}
+        {path !== null ? <CopyPathButton path={path} /> : null}
+      </LoadFailedNotice>
+    );
+  }
+  const failedText = tx("{name} could not be loaded from the host.", { name: artifact.name });
   if (props.failed && path !== null) {
     // Most often the file left the disk; the notice checks and says which.
     return (
       <MissingFileNotice
         environmentId={props.environmentId}
         path={path}
-        error={`${artifact.name} could not be loaded from the host.`}
-        actions={<CopyPathButton path={path} />}
+        error={failedText}
+        actions={
+          <>
+            {retryButton}
+            <CopyPathButton path={path} />
+          </>
+        }
         onOpenFrom={(machine, missing) =>
           openFileFromMachine(machine, missing, { threadRef: props.threadRef })
         }
       />
     );
   }
-  if (props.failed) return notice(`${artifact.name} could not be loaded from the host.`);
-  if (url === null) return notice("Loading…");
+  if (props.failed) return <LoadFailedNotice text={failedText}>{retryButton}</LoadFailedNotice>;
+  if (url === null) return notice(tx("Loading…"));
   switch (artifact.kind) {
     case "image":
-      return <ArtifactImage key={url} src={url} name={artifact.name} imageRef={props.imageRef} />;
+      return (
+        <ArtifactImage
+          key={url}
+          src={url}
+          name={artifact.name}
+          imageRef={props.imageRef}
+          retrying={retrying}
+          onRetry={retry}
+        />
+      );
     case "video":
       return (
         <video
@@ -484,14 +585,25 @@ function ArtifactImage(props: {
   readonly src: string;
   readonly name: string;
   readonly imageRef: Ref<ZoomableImageHandle>;
+  readonly retrying: boolean;
+  readonly onRetry: () => Promise<unknown>;
 }) {
   const tx = useTx();
   const [failed, setFailed] = useState(false);
   if (failed) {
     return (
-      <p className="m-auto p-6 text-center text-muted-foreground text-sm">
-        {renderRich(tx("{name} could not be loaded from the host."), { name: props.name })}
-      </p>
+      <LoadFailedNotice
+        text={tx("{name} could not be loaded from the host.", { name: props.name })}
+      >
+        <RetryButton
+          retrying={props.retrying}
+          onRetry={async () => {
+            await props.onRetry();
+            // A new URL remounts this; the same one is loaded again.
+            setFailed(false);
+          }}
+        />
+      </LoadFailedNotice>
     );
   }
   return (

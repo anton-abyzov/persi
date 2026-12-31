@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the type of the server whose answers are labelled.
+import type * as NodeHttp from "node:http";
 import * as FindMyWay from "effect/http/FindMyWay";
 import * as Mime from "effect/http/Mime";
 import {
@@ -346,13 +348,19 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
  */
 const routeMatcher = (paths: ReadonlyArray<`/${string}`>) => {
   const router = FindMyWay.make<true>();
-  for (const path of paths) router.all(path, true);
-  return (request: HttpServerRequest.HttpServerRequest): boolean => {
+  // Like HttpRouter, a wildcard covers its bare prefix too.
+  const all = new Set(
+    paths.flatMap((path) =>
+      path.endsWith("/*") ? [path, path.slice(0, -2) as `/${string}`] : [path],
+    ),
+  );
+  for (const path of all) router.all(path, true);
+  return (request: Pick<HttpServerRequest.HttpServerRequest, "url">): boolean => {
     try {
-      return (
-        router.find(request.method, request.url) !== undefined ||
-        (request.method === "HEAD" && router.find("GET", request.url) !== undefined)
-      );
+      // The router answers a broken escape with no route at all, without a word.
+      decodeURIComponent(request.url.split(/[?#]/, 1)[0]!);
+      // The paths hold for every method, those the router has never heard of too.
+      return router.find("GET", request.url) !== undefined;
     } catch {
       return true;
     }
@@ -372,12 +380,27 @@ const isMcpRequest = routeMatcher([
   `${LIVE_AGENT_ROUTE_PREFIX}/*`,
   `${JARVIS2_ROUTE_PREFIX}/*`,
 ]);
-const isContainedView = routeMatcher([
-  "/s",
-  "/s/*",
-  "/api/snapshots/*",
-  "/api/share-bundles/view/*",
-]);
+const SHARE_ROUTES = ["/s/*", "/api/share-bundles/view/*"] as const;
+const isContainedView = routeMatcher([...SHARE_ROUTES, "/api/snapshots/*"]);
+const isShareRequest = routeMatcher(SHARE_ROUTES);
+
+/**
+ * Puts the resource policy on every answer to a shared-bundle address, the ones given
+ * outside the routes too: while they are still being built, when no route takes the
+ * address, or when Node refuses what the request expects.
+ */
+export function guardShareAnswers<T extends NodeHttp.Server>(server: T): T {
+  const label = ({ url = "/" }: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
+    if (isShareRequest({ url })) response.setHeader("cross-origin-resource-policy", "same-origin");
+  };
+  server.on("request", label);
+  // Node's own answer, given here because a listener replaces it.
+  server.on("checkExpectation", (request, response) => {
+    label(request, response);
+    response.writeHead(417).end();
+  });
+  return server;
+}
 
 export const layerHttpCompression = HttpRouter.middleware(HttpMiddleware.compression(), {
   global: true,
@@ -536,10 +559,8 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
 // Signed URLs (webhooks, assets, attachment uploads) carry bearer tokens in
 // the path itself, where query redaction cannot reach them.
 const SIGNED_URL_ROUTES = [
-  "/s",
-  "/s/*",
+  ...SHARE_ROUTES,
   "/api/snapshots/*",
-  "/api/share-bundles/view/*",
   `${WEBHOOK_ROUTE_PREFIX}/*`,
   `${ASSET_ROUTE_PREFIX}/*`,
   `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/*`,
@@ -597,6 +618,16 @@ export const layerAssetRoute = HttpRouter.add(
     );
     if (!asset) {
       return HttpServerResponse.text("Not Found", { status: 404 });
+    }
+    // The guard could not decide right now, so the client should ask again.
+    if (asset.kind === "unavailable") {
+      return HttpServerResponse.text("Unavailable", {
+        status: 503,
+        headers: {
+          "retry-after": String(asset.retryAfterSeconds),
+          "cache-control": "no-store",
+        },
+      });
     }
     if (asset.kind === "bytes") {
       return HttpServerResponse.uint8Array(asset.bytes, {

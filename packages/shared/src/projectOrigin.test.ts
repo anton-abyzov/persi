@@ -8,6 +8,7 @@ describe("isAutomatedWorkspaceRoot", () => {
     "/Users/x/.specwithcode/m4/scratch/run-shell-blocks-installed/workspace",
     "/Users/x/Projects/scratch/swc-copy-source-2026-10-20/specweave-copy-fixture",
     "/Users/x/.local/share/specweave/fleet/handoff-proof-20261013/easychamp-handoff119/sw-easychamp",
+    "/Users/x/Projects/research/studio-copilot/provider-proof-140/grok-fixture",
     "/private/tmp/claude-501/scratchpad/project",
     // Sample apps an agent registered to record a demo (October 30, 2026).
     "/Users/x/Projects/experiments/greet-app-demo",

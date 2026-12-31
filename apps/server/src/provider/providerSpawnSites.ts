@@ -57,8 +57,10 @@ export const NON_AGENT_PROVIDER_SPAWNS: Readonly<Record<string, string>> = {
   "textGeneration/codexMcpOff.ts": "codex mcp list --json before text generation, no turns",
   "cli/browser.ts": "browser setup: system package installs and lookups",
   "cli/checks.ts": "git metadata probes for check-run verification receipts",
+  "cli/dbCompact.ts": "lsof check that no process has the compact-copy input open",
   "cli/heavyCheckLock.ts": "ps start-time lookup for the heavy-check gate holder",
   "cli/verificationCopy.ts": "git and the dependency install for the verification copy",
+  "cli/verificationCopyObjects.ts": "git, to share and prune Git objects of the verification copy",
   "cli/uninstall.ts": "Windows runtime folder removal after the CLI exits",
 };
 

@@ -445,6 +445,38 @@ describe("Codex models that arrive without their effort list", () => {
   });
 });
 
+it("names the long-running level and says what it costs", () => {
+  const capabilities = mapCodexModelCapabilities({
+    additionalSpeedTiers: [],
+    defaultReasoningEffort: "medium",
+    description: "Test model",
+    displayName: "GPT Test",
+    hidden: false,
+    id: "gpt-test",
+    isDefault: true,
+    model: "gpt-test",
+    supportedReasoningEfforts: [
+      { description: "Balanced", reasoningEffort: "medium" },
+      { description: "Keep working on long-running tasks", reasoningEffort: "persistent" },
+    ],
+  } as Parameters<typeof mapCodexModelCapabilities>[0]);
+
+  assert.deepStrictEqual(capabilities.optionDescriptors?.[0], {
+    id: "reasoningEffort",
+    label: "Reasoning",
+    type: "select",
+    options: [
+      { id: "medium", label: "Medium", isDefault: true },
+      {
+        id: "persistent",
+        label: "Persistent",
+        description: "Keeps working on long tasks. Uses limits faster.",
+      },
+    ],
+    currentValue: "medium",
+  });
+});
+
 it("maps current Codex model capability fields", () => {
   const capabilities = mapCodexModelCapabilities({
     additionalSpeedTiers: [],

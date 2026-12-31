@@ -598,26 +598,54 @@ describe("the desktop's Clerk OAuth open handler", () => {
  * handler exists), so a bump cannot quietly drop or weaken the handler.
  */
 describe("the browser return page (1453)", () => {
-  const install = (browserRedirectUrl: string | undefined) => {
+  const install = (
+    browserRedirectUrl: string | undefined,
+    routeElsewhere?: (url: string) => boolean,
+  ) => {
     const ipcMain = new FakeIpcMain();
     const app = new FakeApp();
     const sdkRedirectHandler = vi.fn(async () => REDIRECT_URL);
     ipcMain.handle(CLERK_OAUTH_TRANSPORT_REDIRECT_URL_CHANNEL, sdkRedirectHandler);
+    const focusWindow = vi.fn();
+    const onWaiting = vi.fn();
+    const log: ClerkOAuthLogEntry[] = [];
     const cleanup = installClerkOAuthTransport({
       ipcMain,
       app,
       openExternal: async () => undefined,
-      focusWindow: () => undefined,
+      focusWindow,
+      onWaiting,
+      ...(routeElsewhere && { routeElsewhere }),
       redirectUrl: REDIRECT_URL,
       browserRedirectUrl,
       stateChannel: STATE_CHANNEL,
-      log: () => undefined,
+      log: (entry) => log.push(entry),
     });
     const redirectHandler = () =>
       ipcMain.handlers.get(CLERK_OAUTH_TRANSPORT_REDIRECT_URL_CHANNEL) as
         | ClerkOAuthRedirectUrlHandler
         | undefined;
-    return { ipcMain, app, cleanup, sdkRedirectHandler, redirectHandler };
+    const open = (sender: ClerkOAuthSender) =>
+      track(
+        (ipcMain.handlers.get(CLERK_OAUTH_TRANSPORT_OPEN_CHANNEL) as ClerkOAuthOpenHandler)(
+          mainFrameEvent(sender),
+          SIGN_IN_URL,
+        ),
+      );
+    const redirect = async (sender: ClerkOAuthSender) =>
+      new URL(await redirectHandler()!(mainFrameEvent(sender)));
+    return {
+      ipcMain,
+      app,
+      cleanup,
+      sdkRedirectHandler,
+      redirectHandler,
+      redirect,
+      open,
+      focusWindow,
+      onWaiting,
+      log,
+    };
   };
 
   it("only a production build on the production Clerk instance uses the page", () => {
@@ -646,29 +674,147 @@ describe("the browser return page (1453)", () => {
     const handler = redirectHandler()!;
     expect(handler).not.toBe(sdkRedirectHandler);
     const window = makeSender();
-    await expect(handler(mainFrameEvent(window))).resolves.toBe(CONNECT_BROWSER_RETURN_URL);
+    const url = new URL(await handler(mainFrameEvent(window)));
+    expect(url.origin + url.pathname).toBe(CONNECT_BROWSER_RETURN_URL);
+    expect(url.search).toMatch(/^\?persi_state=[0-9a-f]{64}$/);
     await expect(handler({ sender: window, senderFrame: {} })).rejects.toThrow(
       "Clerk: OAuth request did not originate from a window's main frame.",
     );
     expect(sdkRedirectHandler).not.toHaveBeenCalled();
   });
 
-  it("still completes only on the studio://app/ link, never on the page's own address", async () => {
-    const { ipcMain, app } = install(CONNECT_BROWSER_RETURN_URL);
-    const window = makeSender();
-    const request = track(
-      (ipcMain.handlers.get(CLERK_OAUTH_TRANSPORT_OPEN_CHANNEL) as ClerkOAuthOpenHandler)(
-        mainFrameEvent(window),
-        SIGN_IN_URL,
-      ),
-    );
+  it.each(["open-url", "second-instance"])(
+    "ignores unsolicited or malformed %s links until this attempt returns",
+    async (channel) => {
+      const { app, redirect, open, focusWindow, onWaiting, log } = install(
+        CONNECT_BROWSER_RETURN_URL,
+      );
+      const sender = makeSender();
+      const url = await redirect(sender);
+      const request = open(sender);
+      const deliver = (link: string) => {
+        if (channel === "open-url") app.emit(channel, { preventDefault: vi.fn() }, link);
+        else app.emit(channel, {}, ["persi", link]);
+      };
+      const bound = REDIRECT_URL + url.search;
+      const failure = "__clerk_status=failed&__clerk_error_code=oauth_access_denied";
+      for (const link of [
+        REDIRECT_URL + "?" + failure,
+        REDIRECT_URL + "?__clerk_status=failed",
+        REDIRECT_URL,
+        CALLBACK_URL,
+        url.href,
+        REDIRECT_URL + "?persi_state=" + "0".repeat(64) + "&" + failure,
+        bound + "&persi_state=duplicate",
+        bound + "&other=unknown",
+        bound + "&rotating_token_nonce=",
+        bound + "&rotating_token_nonce=one&rotating_token_nonce=two",
+        bound + "&__clerk_status=verified",
+        bound + "&__clerk_status=failed&__clerk_error_code=",
+        bound + "&__clerk_status=failed&__clerk_status=failed",
+        bound + "&__clerk_status=failed&rotating_token_nonce=unexpected",
+        bound + "&" + failure + "&rotating_token_nonce=unexpected",
+        bound + "#fragment",
+        bound.replace("app/", "user@app/"),
+      ]) {
+        deliver(link);
+        await flush();
+        expect(request.current.status).toBe("pending");
+      }
+      expect(statesSentTo(sender)).toEqual(["waiting"]);
+      expect(onWaiting.mock.calls).toEqual([[true]]);
+      expect(focusWindow).not.toHaveBeenCalled();
+      const valid = CALLBACK_URL + "&" + url.search.slice(1);
+      deliver(valid);
+      deliver(valid);
+      await flush();
+      expect(request.current).toEqual({ status: "resolved", value: { callbackUrl: CALLBACK_URL } });
+      expect(statesSentTo(sender)).toEqual(["waiting", "completed"]);
+      expect(onWaiting.mock.calls).toEqual([[true], [false]]);
+      expect(focusWindow).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(log)).not.toContain(url.searchParams.get("persi_state")!);
+      expect(JSON.stringify(log)).not.toContain("TOKEN-SECRET-4");
+    },
+  );
+
+  it("uses a redirect once and only for the window that requested it", async () => {
+    const { app, redirect, open } = install(CONNECT_BROWSER_RETURN_URL);
+    const sender = makeSender();
+    const url = await redirect(sender);
+    const other = open(makeSender());
+    const request = open(sender);
+    const duplicate = open(sender);
     await flush();
-    app.emit("open-url", { preventDefault: vi.fn() }, `${CONNECT_BROWSER_RETURN_URL}?x=1`);
+    expect(other.current.status).toBe("rejected");
+    expect(duplicate.current.status).toBe("rejected");
+    expect(request.current.status).toBe("pending");
+    // On HTTPS Clerk can return no fields of its own for new accounts and cancellations.
+    app.emit("open-url", { preventDefault: vi.fn() }, REDIRECT_URL + url.search);
+    await flush();
+    expect(request.current).toEqual({ status: "resolved", value: { callbackUrl: REDIRECT_URL } });
+  });
+
+  it.each([
+    "__clerk_status=failed",
+    "__clerk_status=failed&__clerk_error_code=external_account_not_found",
+  ])(
+    "ignores the replaced attempt and passes a matching failure to Clerk (%s)",
+    async (failure) => {
+      const { app, redirect, open } = install(CONNECT_BROWSER_RETURN_URL);
+      const sender = makeSender();
+      const first = await redirect(sender);
+      const replaced = open(sender);
+      const second = await redirect(sender);
+      const current = open(sender);
+      expect(second.search).not.toBe(first.search);
+      app.emit(
+        "open-url",
+        { preventDefault: vi.fn() },
+        REDIRECT_URL + first.search + "&" + failure,
+      );
+      await flush();
+      expect(replaced.current.status).toBe("rejected");
+      expect(current.current.status).toBe("pending");
+      app.emit("second-instance", {}, [REDIRECT_URL, REDIRECT_URL + second.search + "&" + failure]);
+      await flush();
+      expect(current.current).toEqual({
+        status: "resolved",
+        value: { callbackUrl: REDIRECT_URL + "?" + failure },
+      });
+    },
+  );
+
+  it("keeps the original deadline after ignoring a callback", async () => {
+    const { app, redirect, open } = install(CONNECT_BROWSER_RETURN_URL);
+    const sender = makeSender();
+    await redirect(sender);
+    const request = open(sender);
+    await vi.advanceTimersByTimeAsync(CLERK_OAUTH_CALLBACK_TIMEOUT_MS - 1);
+    app.emit("open-url", { preventDefault: vi.fn() }, CALLBACK_URL);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(rejectionMessage(request)).toBe("Clerk: OAuth callback timed out.");
+  });
+
+  it("checks the state again in the account receiving a routed link", async () => {
+    const other = install(CONNECT_BROWSER_RETURN_URL);
+    const main = install(CONNECT_BROWSER_RETURN_URL, (link) => {
+      other.app.emit("open-url", { preventDefault: vi.fn() }, link);
+      return true;
+    });
+    const sender = makeSender();
+    const redirect = await other.redirect(sender);
+    const request = other.open(sender);
+    const deliver = (query: string) =>
+      main.app.emit("open-url", { preventDefault: vi.fn() }, REDIRECT_URL + query);
+    deliver("?persi_state=" + "b".repeat(64));
     await flush();
     expect(request.current.status).toBe("pending");
-    app.emit("open-url", { preventDefault: vi.fn() }, CALLBACK_URL);
+    deliver(redirect.search + "&rotating_token_nonce=abc%2B123%3D");
     await flush();
-    expect(request.current).toEqual({ status: "resolved", value: { callbackUrl: CALLBACK_URL } });
+    expect(request.current).toEqual({
+      status: "resolved",
+      value: { callbackUrl: REDIRECT_URL + "?rotating_token_nonce=abc%2B123%3D" },
+    });
   });
 
   it("without a page, the SDK's own redirect answer stays and cleanup leaves it alone", () => {

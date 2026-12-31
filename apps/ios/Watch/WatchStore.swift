@@ -66,10 +66,12 @@ final class WatchStore {
   @ObservationIgnored private var wantsTalk = false
   /// The person is looking: the app is in front and the wrist is raised.
   /// Words already counting down to be sent wait for a tap once the wrist drops.
-  @ObservationIgnored var isInFront = true { didSet { if !isInFront { holdHeard() } } }
-  // First check still diagnoses a missing run at 20 s. Later safety
-  // checks let the phone's 25 s background window close between polls.
-  static let replyWaits: [Duration] = [.seconds(20), .seconds(40)] + Array(repeating: .seconds(60), count: 9)
+  @ObservationIgnored var isInFront = true {
+    didSet {
+      recorder.showsLevel = isInFront
+      if !isInFront { holdHeard() }
+    }
+  }
 
   func findThreads(_ query: String) async -> WatchReply { await link.send(.findThreads(query)) }
 
@@ -119,6 +121,9 @@ final class WatchStore {
   }
 
   private func took(_ fresh: WatchSnapshot) {
+    // Sample data opened or closed on the iPhone while the watch could not
+    // be told: its open chat is the other model's.
+    if fresh.leavesOpenChat(after: snapshot) { leaveChat() }
     snapshot = fresh
     // The test hook's words wait for somebody to talk to.
     if pendingWords != nil || pendingAudio != nil, coordinator != nil, link.isReachable, !sendsPending { Task { await sendPending() } }
@@ -191,13 +196,20 @@ final class WatchStore {
     case let .closed(target):
       // The iPhone stopped offering this chat: nothing of it stays on screen.
       guard let session, session.target == target else { return }
-      speaker.stop()
-      recorder.cancel()
-      session.listenTurn += 1
-      session.countdown?.cancel()
-      session.watcher?.cancel()
-      self.session = nil
+      leaveChat()
     }
+  }
+
+  /// Takes the open chat off the screen without telling the iPhone, which
+  /// already let it go.
+  private func leaveChat() {
+    guard let session else { return }
+    speaker.stop()
+    recorder.cancel()
+    session.listenTurn += 1
+    session.countdown?.cancel()
+    session.watcher?.cancel()
+    self.session = nil
   }
 
   // MARK: Sessions
@@ -360,7 +372,7 @@ final class WatchStore {
   private func watchForReply(in session: WatchSessionModel) {
     session.watcher?.cancel()
     session.watcher = Task { [weak self, weak session] in
-      for (round, delay) in Self.replyWaits.enumerated() {
+      for (round, delay) in WatchReplyFallback.waits.enumerated() {
         try? await Task.sleep(for: delay)
         guard !Task.isCancelled, let self, let session, self.session === session, session.state.phase == .thinking else { return }
         let look = await self.link.send(.open(session.target))

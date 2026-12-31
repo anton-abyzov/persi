@@ -18,7 +18,7 @@ import {
   remainingPercent,
 } from "@specweave-studio/shared/usageLimits";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { blockedLabel, usageToneTextClassOfUsed } from "../../studio/usageIndicatorModel";
@@ -180,7 +180,9 @@ export function LimitWindows({
     <div
       className={
         compact
-          ? "grid grid-cols-[minmax(0,9rem)_minmax(3rem,1fr)_auto] gap-x-3 gap-y-0.5"
+          ? // The label column is never narrower than a window's own name and its
+            // percent; in a panel too narrow for all three, the reset time gives way.
+            "grid grid-cols-[minmax(min-content,9rem)_minmax(1.5rem,1fr)_minmax(0,auto)] gap-x-3 gap-y-0.5"
           : "grid grid-cols-[11rem_minmax(0,1fr)_7rem] gap-x-4 gap-y-1"
       }
     >
@@ -222,9 +224,9 @@ export function LimitWindows({
               </span>
             </span>
             <WindowBar color={color} window={window} now={now} />
-            <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+            <span className="flex min-w-0 items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
               {pace ? <PaceIcon pace={pace} /> : null}
-              <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
+              <span className="ms-auto min-w-0 truncate">{resetsIn ?? ""}</span>
             </span>
           </Fragment>
         );
@@ -252,15 +254,20 @@ export function useResetCredit(
   const [status, setStatus] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<ProviderConsumeResetCreditOutcome | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
+  // State is a render late, so a second click in the same moment is stopped here.
+  const sending = useRef(false);
 
   const redeem = async () => {
     setConfirming(false);
-    if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    if (sending.current || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    sending.current = true;
     setBusy(true);
     setStatus(null);
     setOutcome(null);
     setWarning(null);
-    const result = await consume({ environmentId, input });
+    const result = await consume({ environmentId, input }).finally(() => {
+      sending.current = false;
+    });
     setBusy(false);
     if (result._tag === "Success") {
       setOutcome(result.value.outcome);
@@ -279,24 +286,53 @@ export function useResetCredit(
 }
 
 /**
+ * A redeem whose confirmation holds only for what was on show when it was
+ * asked. When the target or the balance changes, or there is nothing on show
+ * to spend, the confirmation is over: nothing is sent, and it does not come
+ * back if the old target does.
+ */
+export function useConfirmedReset(
+  environmentId: EnvironmentId,
+  input: ProviderConsumeResetCreditInput,
+  /** The balance on show; undefined while it is hidden. */
+  credits: ServerProviderResetCredits | undefined,
+  /** The next expiry, when the balance leaves it out. */
+  hiddenExpiresAt?: string,
+) {
+  const { confirming, setConfirming, redeem, ...reset } = useResetCredit(environmentId, input);
+  const [asked, setAsked] = useState<string | null>(null);
+  const target = JSON.stringify([environmentId, input, credits, hiddenExpiresAt]);
+  const open = confirming && asked === target && (credits?.availableCount ?? 0) > 0;
+  if (confirming && !open) setConfirming(false);
+  return {
+    ...reset,
+    confirming: open,
+    ask: () => {
+      if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+      setAsked(target);
+      setConfirming(true);
+    },
+    cancel: () => setConfirming(false),
+    // The closing dialog can still take a click, which confirms nothing.
+    confirm: () => {
+      if (open) void redeem();
+    },
+  };
+}
+
+/**
  * The confirm for a redeem. Redeeming spends a credit the provider granted the
  * user, so it never fires on a bare click. Mount it outside any popover that
  * holds the button: dialogs stack under popovers, and closing the popover
  * would unmount a dialog rendered inside it.
  */
 export function ResetCreditDialog({
-  open,
-  onOpenChange,
-  onConfirm,
-  disabled = false,
+  reset,
 }: {
-  readonly open: boolean;
-  readonly onOpenChange: (open: boolean) => void;
-  readonly onConfirm: () => void;
-  readonly disabled?: boolean;
+  readonly reset: ReturnType<typeof useConfirmedReset>;
 }) {
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={reset.confirming} onOpenChange={(open) => !open && reset.cancel()}>
       <AlertDialogPopup>
         <AlertDialogHeader>
           <AlertDialogTitle>Use a reset credit?</AlertDialogTitle>
@@ -307,7 +343,7 @@ export function ResetCreditDialog({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
-          <Button disabled={disabled} onClick={onConfirm}>
+          <Button disabled={!reset.canManageProviders} onClick={reset.confirm}>
             Use credit
           </Button>
         </AlertDialogFooter>
@@ -347,13 +383,9 @@ export function ResetCredits({
   readonly now: number;
   readonly banner?: { label: string; message: string | null };
 }) {
-  const { canManageProviders, confirming, setConfirming, busy, status, redeem } = useResetCredit(
-    environmentId,
-    input,
-  );
-  const [confirmedTarget, setConfirmedTarget] = useState<string | null>(null);
-  const targetKey = JSON.stringify([environmentId, input, credits.nextCreditId]);
   const showCredit = credits.availableCount > 0 && (!banner || banner.message !== null);
+  const reset = useConfirmedReset(environmentId, input, showCredit ? credits : undefined);
+  const { canManageProviders, busy, status } = reset;
   if (!showCredit && status === null && !busy) return null;
   return (
     <div
@@ -375,23 +407,13 @@ export function ResetCredits({
           size="xs"
           variant="outline"
           disabled={busy || !canManageProviders}
-          onClick={() => {
-            if (readEnvironmentScope(environmentId, AuthProvidersManageScope)) {
-              setConfirmedTarget(targetKey);
-              setConfirming(true);
-            }
-          }}
+          onClick={reset.ask}
         >
           {busy ? "Using…" : "Use reset"}
         </Button>
       ) : null}
       {status ? <span className="text-foreground">{status}</span> : null}
-      <ResetCreditDialog
-        open={confirming && showCredit && confirmedTarget === targetKey}
-        onOpenChange={setConfirming}
-        onConfirm={() => void redeem()}
-        disabled={!canManageProviders}
-      />
+      <ResetCreditDialog reset={reset} />
     </div>
   );
 }

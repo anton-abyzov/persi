@@ -5,6 +5,7 @@ import { useId, useState } from "react";
 import type * as React from "react";
 
 import { cn } from "~/lib/utils";
+import { SearchClearButton } from "./search-clear";
 
 type InputProps = Omit<InputPrimitive.Props & React.RefAttributes<HTMLInputElement>, "size"> & {
   size?: "sm" | "compact" | "default" | "lg" | number;
@@ -14,6 +15,11 @@ type InputProps = Omit<InputPrimitive.Props & React.RefAttributes<HTMLInputEleme
   nativeInput?: boolean;
   /** Show "used / max" at the end of the field. Needs `maxLength`. */
   showCount?: boolean;
+  /**
+   * Show an X that empties the field while it has text. On for `type="search"`;
+   * turn it off where the field's row already holds one. Needs a string `value`.
+   */
+  clearable?: boolean;
 };
 
 const countFormat = new Intl.NumberFormat();
@@ -25,8 +31,14 @@ function Input({
   unstyled = false,
   nativeInput = false,
   showCount = false,
+  clearable,
   ...props
 }: InputProps) {
+  const canClear =
+    (clearable ?? props.type === "search") &&
+    typeof props.value === "string" &&
+    !props.disabled &&
+    !props.readOnly;
   const countMax = showCount && typeof props.maxLength === "number" ? props.maxLength : null;
   const [uncontrolledLength, setUncontrolledLength] = useState(() =>
     typeof props.defaultValue === "string" ? props.defaultValue.length : 0,
@@ -62,6 +74,7 @@ function Input({
       "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none",
     props.type === "file" &&
       "text-muted-foreground file:me-3 file:bg-transparent file:font-medium file:text-foreground file:text-sm",
+    canClear && "pe-8",
     countMax !== null && (countMax >= 10_000 ? "pe-28" : countMax >= 1000 ? "pe-24" : "pe-16"),
   );
   let inputElement: React.ReactElement;
@@ -108,6 +121,7 @@ function Input({
       data-slot="input-control"
     >
       {inputElement}
+      {canClear ? <SearchClearButton overlay value={props.value as string} /> : null}
       {countMax !== null ? (
         <span
           id={countId}

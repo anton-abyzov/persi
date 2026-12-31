@@ -1,6 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- disposable signed files and synthetic fixture.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
@@ -18,13 +20,15 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ConnectDeviceTrust } from "../fleet/ConnectDeviceTrust.ts";
 import * as Clock from "effect/Clock";
-import { HttpRouter } from "effect/http";
+import { Headers, HttpRouter } from "effect/http";
 import * as Media from "../assets/MediaFile.ts";
 import * as ServerConfig from "../config.ts";
-import { layerBrowserApiCors, layerHttpCompression } from "../http.ts";
+import { guardShareAnswers, layerBrowserApiCors, layerHttpCompression } from "../http.ts";
+import { holdEarlyHttpRequests, MAX_EARLY_HTTP_REQUESTS } from "../httpEarlyRequests.ts";
 import { BundleStore, shareBundleRootHash } from "./BundleStore.ts";
 import { canonicalJson, signedBytes } from "./BundleSigning.ts";
-import { makeLayer, mintView } from "./BundleViewHttp.ts";
+import { adapts, makeLayer, mintView } from "./BundleViewHttp.ts";
+import { PAGE_LIMITS } from "./pageFiles.ts";
 import { zipLayout } from "./zipLayout.ts";
 import { canonicalBlobStore, zipRange, readBlobs } from "./ZipWriter.ts";
 const commonHeaders = {
@@ -33,6 +37,7 @@ const commonHeaders = {
   vary: "Sec-Fetch-Dest",
   "permissions-policy": "camera=(), microphone=(), geolocation=()",
   "x-content-type-options": "nosniff",
+  "cross-origin-resource-policy": "same-origin",
   "x-dns-prefetch-control": "off",
   "referrer-policy": "no-referrer",
 };
@@ -411,7 +416,7 @@ it.live(
   check(async ({ request, base }) => {
     const spy = vi.spyOn(Media, "streamMediaFile");
     try {
-      const response = await request(base + "f/large.mp4", dest);
+      const response = await request(base + "f/large.mp4", { "sec-fetch-dest": "video" });
       const reader = response.body!.getReader();
       const first = await reader.read();
       expect(first.value!.length).toBeLessThan(2000000);
@@ -421,6 +426,155 @@ it.live(
       await expect(handle.stat()).rejects.toMatchObject({ code: "EBADF" });
     } finally {
       spy.mockRestore();
+    }
+  }),
+);
+it.live(
+  "sends the same-origin resource policy on every answer, whatever asks and however",
+  check(async ({ request, base, enabled, manifest }) => {
+    const paths = ["", "?open=a.png", "zip", "nothing", "f/missing.png", "f/%2e"];
+    for (const { path } of manifest.entries)
+      paths.push("f/" + path.split("/").map(encodeURIComponent).join("/"));
+    const dests = ["iframe", "document", "image", "style", "script", "video", "audio", "font"];
+    for (const prefix of [base, enabled, base.replace(".0.", ".1.")])
+      for (const path of paths) {
+        for (const to of [...dests, "empty", "worker", undefined])
+          for (const mode of ["no-cors", "cors", "navigate", undefined]) {
+            const response = await request(prefix + path, {
+              ...(to ? { "sec-fetch-dest": to } : {}),
+              ...(mode ? { "sec-fetch-mode": mode } : {}),
+            });
+            const asked = [path, to, mode, response.status].join(" ");
+            expect(response.headers.get("cross-origin-resource-policy"), asked).toBe("same-origin");
+            await response.body?.cancel();
+          }
+        for (const [method, range] of [
+          ["HEAD", ""],
+          ["POST", ""],
+          ["OPTIONS", ""],
+          ["GET", "bytes=0-1"],
+          ["GET", "bytes=99999999-"],
+        ] as const) {
+          const response = await request(
+            prefix + path,
+            { "sec-fetch-dest": "video", "sec-fetch-mode": "no-cors", ...(range && { range }) },
+            method,
+          );
+          expect(response.headers.get("cross-origin-resource-policy"), method + path).toBe(
+            "same-origin",
+          );
+          await response.body?.cancel();
+        }
+      }
+    // The addresses without a capability, asked the way a page on another site asks first.
+    // A broken escape reaches no route, so only the server can label that answer.
+    for (const path of ["/token/%ZZ", "/token/%80"])
+      for (const method of ["OPTIONS", "GET"]) {
+        const headers = { origin: "https://other.example", "access-control-request-method": "GET" };
+        const response = await request("/api/share-bundles/view" + path, headers, method);
+        expect(response.status).toBe(404);
+        expect(response.headers.get("access-control-allow-origin"), method + path).toBeNull();
+      }
+    for (const path of ["", "/", "/x", "?x", "//"])
+      for (const method of ["OPTIONS", "GET", "HEAD", "PUT"]) {
+        const response = await request(
+          "/api/share-bundles/view" + path,
+          { origin: "https://other.example", "access-control-request-method": "GET" },
+          method,
+        );
+        expect(response.headers.get("cross-origin-resource-policy"), method + path).toBe(
+          "same-origin",
+        );
+        expect(response.headers.get("access-control-allow-origin"), method + path).toBeNull();
+      }
+  }),
+);
+it("changes only a page or sheet that a browser loads next to other files", () => {
+  const kind = (dest: string, type: string, count = 2, size = 1, range?: string) => {
+    const entry = {
+      path: "a",
+      type: "file" as const,
+      size,
+      sha256: "",
+      crc32: "",
+      role: "original" as const,
+    };
+    const headers = Headers.fromInput({ "sec-fetch-dest": dest, ...(range && { range }) });
+    return adapts(
+      { headers },
+      { entries: Array.from({ length: count }, () => entry) },
+      entry,
+      type,
+    );
+  };
+  expect(kind("iframe", "text/html; charset=utf-8")).toBe("page");
+  expect(kind("style", "text/css; charset=utf-8")).toBe("sheet");
+  expect(kind("iframe", "video/mp4", 1)).toBe("player");
+  for (const stored of [
+    kind("iframe", "text/html; charset=utf-8", 1),
+    kind("empty", "text/html; charset=utf-8"),
+    kind("empty", "text/css; charset=utf-8"),
+    kind("iframe", "text/html; charset=utf-8", 2, PAGE_LIMITS.html + 1),
+    kind("style", "text/css; charset=utf-8", 2, PAGE_LIMITS.css + 1),
+    kind("iframe", "video/mp4", 2, 1, "bytes=0-"),
+    kind("video", "video/mp4"),
+  ])
+    expect(stored).toBeNull();
+});
+it.live(
+  "keeps its headers when a request fails in a way nobody foresaw",
+  check(async ({ base, request }) => {
+    const open = vi.spyOn(Media, "openMediaFile").mockImplementation(() => Effect.die("synthetic"));
+    try {
+      await empty(await request(base + "f/a.png", { "sec-fetch-dest": "image" }), 500);
+    } finally {
+      open.mockRestore();
+    }
+  }),
+);
+it.live("labels the answers given outside the routes", () =>
+  Effect.promise(async () => {
+    const node = NodeHttp.createServer();
+    let seen = 0;
+    const full = Promise.withResolvers<void>();
+    node.on("request", () => ++seen === MAX_EARLY_HTTP_REQUESTS && full.resolve());
+    const server = holdEarlyHttpRequests(guardShareAnswers(node));
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const { port } = server.address() as NodeNet.AddressInfo;
+    const sockets: NodeNet.Socket[] = [];
+    try {
+      const ask = (path: string, more = "", method = "GET") =>
+        new Promise<string>((done, fail) => {
+          const socket = NodeNet.connect(port, "127.0.0.1", () =>
+            socket.write(`${method} ${path} HTTP/1.1\r\nHost: a\r\n${more}\r\n`),
+          );
+          sockets.push(socket.on("error", fail));
+          socket.once("data", (data) => done(data.toString().toLowerCase()));
+        });
+      const held = Array.from({ length: MAX_EARLY_HTTP_REQUESTS }, () => ask("/s/token/"));
+      await full.promise;
+      const refused = await ask("/s/token/f/a.png");
+      expect(refused).toContain("503 service unavailable");
+      expect(refused).toContain("cross-origin-resource-policy: same-origin");
+      const unexpected = await ask("/s/token/", "Expect: 100-other\r\n");
+      expect(unexpected).toContain("417 expectation failed");
+      expect(unexpected).toContain("cross-origin-resource-policy: same-origin");
+      expect(await ask("/api/other")).not.toContain("cross-origin-resource-policy");
+      // A route that dies: Node's own headers and the policy, nothing else.
+      server.on("request", (_, response) => response.writeHead(500).end());
+      for (const answer of await Promise.all(
+        held.slice(0, 1).concat(ask("/api/share-bundles/view/x"), ask("/s/token/%ZZ")),
+      ))
+        expect(answer).toContain("cross-origin-resource-policy: same-origin");
+      // CONNECT asks for a tunnel, and Node closes it without an answer.
+      for (const method of NodeHttp.METHODS.filter((name) => name !== "CONNECT"))
+        expect(await ask("/s/token/", "", method), method).toContain(
+          "cross-origin-resource-policy: same-origin",
+        );
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      server.closeAllConnections();
+      server.close();
     }
   }),
 );
@@ -518,6 +672,8 @@ it.live(
       });
       expect(await response.text()).toBe(path + payload);
     }
+    state.own = false;
+    state.own = true;
     const wrapper = await request(own);
     expect(Object.fromEntries(wrapper.headers)).toEqual(wrapperFields(own));
     expect(await wrapper.text()).not.toContain("sandbox=");
@@ -556,7 +712,11 @@ it.live(
       const response = await request(entry, { "sec-fetch-dest": destination });
       expect(response.status).toBe(200);
       expect(response.headers.has("location")).toBe(false);
-      expect(await response.text()).toBe("a.mp4" + payload);
+      const text = await response.text();
+      // Opened in the frame, a video gets a page that asks for it with CORS.
+      if (destination === "iframe")
+        expect(text).toContain(`crossorigin="anonymous" src="${site}${base}f/a.mp4"`);
+      else expect(text).toBe("a.mp4" + payload);
     }
     await empty(await request(entry), 403);
   }),

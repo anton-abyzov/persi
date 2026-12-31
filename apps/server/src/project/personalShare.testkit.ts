@@ -46,6 +46,7 @@ import { describeCopy, linkedCopyFor } from "./LinkedPeerRoute.ts";
 import { type LinkedPeerSyncDeps, makeLinkedPeerSync } from "./LinkedPeerSync.ts";
 import * as LinkedPeerSyncState from "./LinkedPeerSyncState.ts";
 import { personalPeerSyncDeps, unlinkedPersonalIdentity } from "./PersonalPeerSync.ts";
+import type { PersonalRemovalNote } from "./personalRemovalNotes.ts";
 import { makePersonalShareEngine, type PersonalShareEngine } from "./PersonalShareEngine.ts";
 import { makePersonalShareReconciler } from "./PersonalShareReconciler.ts";
 import type { PersonalRestorePointSummary } from "./personalRestorePoint.ts";
@@ -92,6 +93,8 @@ export interface SeatOptions {
   /** The assistant's creation time; the older one is the machine's assistant. */
   readonly createdAt?: string;
   readonly account?: ConnectAccount;
+  /** The seat whose `userdata` was copied here: this one has the same project id. */
+  readonly copiedFrom?: string;
 }
 
 /** What the in-process network needs of a machine to call it. */
@@ -119,7 +122,7 @@ export const makeShareSeat = (
 ) =>
   Effect.gen(function* () {
     const environmentId = EnvironmentId.make(`env-${name}`);
-    const projectId = ProjectId.make(`percy-${name}`);
+    const projectId = ProjectId.make(`percy-${options.copiedFrom ?? name}`);
     const createdAt = options.createdAt ?? "2026-11-01T00:00:00.000Z";
     let project: Project = {
       id: projectId,
@@ -310,6 +313,7 @@ export const makeShareSeat = (
             code: error.code,
             message: error.message,
             check: error.check,
+            ...(error.removedAt === undefined ? {} : { removedAt: error.removedAt }),
             uncertain: false,
           })
         : new HandoffPeerError({ code: "failed", message: String(error), uncertain: false });
@@ -349,7 +353,10 @@ export const makeShareSeat = (
         }),
     };
 
+    /** The machines the owner removed from this one's list. */
+    let removals: ReadonlyArray<PersonalRemovalNote> = [];
     const engine: PersonalShareEngine["Service"] = yield* makePersonalShareEngine({
+      removedHere: Effect.sync(() => removals),
       selfEnvironmentId: environmentId,
       selfLabel: Effect.succeed(label),
       account: Effect.sync(() => account),
@@ -483,6 +490,18 @@ export const makeShareSeat = (
       failNextLinkWrites: (count: number) => {
         failLinkWrites = count;
       },
+      /** The owner removed `machines` here; each removal still waits. */
+      setRemoving: (machines: ReadonlyArray<EnvironmentId>) => {
+        removals = machines.map((id) => ({
+          environmentId: id,
+          removedAt: "2026-11-02T00:00:00.000Z",
+          waiting: true,
+        }));
+      },
+      /** The owner removed `machine` here at `removedAt`, and it is carried out. */
+      setRemoved: (machine: EnvironmentId, removedAt: string) => {
+        removals = [{ environmentId: machine, removedAt, waiting: false }];
+      },
       isOnline: () => online,
       isOldVersion: () => oldVersion,
       /** This machine issues `peer` a grant of `kind` (the peer calls with it) or none. */
@@ -591,6 +610,7 @@ export const linkedTick = (seat: ShareSeat, all: ReadonlyArray<ShareSeat>) =>
             code: error.code,
             message: error.message,
             check: error.check,
+            ...(error.removedAt === undefined ? {} : { removedAt: error.removedAt }),
             uncertain: false,
           })
         : new HandoffPeerError({ code: "failed", message: String(error), uncertain: false });
@@ -657,7 +677,7 @@ export const linkedTick = (seat: ShareSeat, all: ReadonlyArray<ShareSeat>) =>
       giveWay: () => Effect.die("no give way for a personal seat"),
       adoptMembers: () => Effect.die("no member lists for a personal seat"),
       addPredecessorMembers: () => Effect.die("no member lists for a personal seat"),
-      ...personalPeerSyncDeps(seat.projects, seat.environment),
+      ...personalPeerSyncDeps(seat.projects, seat.environment, undefined, seat.engine.switchedOnAt),
       personalReach: seat.engine.reach,
       memory: seat.memory,
       plans: {

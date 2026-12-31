@@ -1,4 +1,6 @@
 import {
+  type AssetCreateUrlResult,
+  AssetWorkspaceAssetNotFoundError,
   AuthFilesystemReadScope,
   EnvironmentAuthorizationError,
   EnvironmentId,
@@ -13,19 +15,27 @@ const state = vi.hoisted(() => ({
   session: null as Pick<AuthSessionState, "authenticated" | "scopes"> | null,
   phase: "connected" as "connected" | "offline",
   assetAtom: {},
+  assetResult: null as AsyncResult.AsyncResult<AssetCreateUrlResult, unknown> | null,
+  effects: [] as Array<() => void>,
   mint: vi.fn(),
   assetQuery: vi.fn(),
   assetsQuery: vi.fn(),
 }));
 
-vi.mock("react", () => ({
-  useCallback: <A>(callback: A) => callback,
-  useMemo: <A>(factory: () => A) => factory(),
-}));
+vi.mock("react", async () => {
+  const { reactHookHarness } = await import("~/test/reactHookHarness");
+  return {
+    useCallback: <A>(callback: A) => callback,
+    useEffect: (effect: () => void) => void state.effects.push(effect),
+    useMemo: <A>(factory: () => A) => factory(),
+    useRef: reactHookHarness.useRef,
+  };
+});
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: (atom: unknown) =>
     atom === state.assetAtom
-      ? AsyncResult.success({ relativeUrl: "/api/assets/image.png", expiresAt: 1 })
+      ? (state.assetResult ??
+        AsyncResult.success({ relativeUrl: "/api/assets/image.png", expiresAt: 1 }))
       : Array.isArray(atom)
         ? atom
         : AsyncResult.initial(false),
@@ -51,6 +61,8 @@ vi.mock("~/state/assets", () => ({
 }));
 vi.mock("~/state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.mint }));
 
+import { reactHookHarness } from "~/test/reactHookHarness";
+
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "./assetUrls";
 
 const environmentId = EnvironmentId.make("asset-environment");
@@ -63,7 +75,19 @@ const designAsset = {
   asset: `${"a".repeat(64)}.png`,
 } as const;
 
+/** One render of a mounted view, effects included; `reactHookHarness.reset()` mounts a new one. */
+function renderAssetUrlState(...args: Parameters<typeof useAssetUrlState>) {
+  reactHookHarness.beginRender();
+  state.effects.length = 0;
+  const result = useAssetUrlState(...args);
+  for (const effect of state.effects.splice(0)) effect();
+  return result;
+}
+
 beforeEach(() => {
+  reactHookHarness.reset();
+  state.effects.length = 0;
+  state.assetResult = null;
   state.session = null;
   state.phase = "connected";
   state.assetQuery.mockReset().mockReturnValue(state.assetAtom);
@@ -125,6 +149,51 @@ it("lets the server authorize an explicit refresh before the client grant loads"
   });
   state.mint.mockResolvedValue(AsyncResult.failure(Cause.fail(denied)));
   await expect(useAssetUrlRefresh(environmentId, resource)()).rejects.toBe(denied);
+});
+
+it("refreshes the URL of the variant a view shows", async () => {
+  await useAssetUrlRefresh(environmentId, resource, "thumb")();
+  expect(state.mint).toHaveBeenCalledWith({ environmentId, input: { resource, variant: "thumb" } });
+});
+
+it("asks again once when a view opens on a cached failure", () => {
+  state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
+  const cause = Cause.fail(new AssetWorkspaceAssetNotFoundError({ resource }));
+  const settled = AsyncResult.failure<AssetCreateUrlResult, unknown>(cause);
+  const failure = { _tag: "Failure", errorTag: "AssetWorkspaceAssetNotFoundError" };
+
+  state.assetResult = settled;
+  expect(renderAssetUrlState(environmentId, resource, "thumb")).toEqual(failure);
+  expect(state.mint.mock.calls).toEqual([
+    [{ environmentId, input: { resource, variant: "thumb" } }],
+  ]);
+
+  state.assetResult = AsyncResult.failure(cause, { waiting: true });
+  expect(renderAssetUrlState(environmentId, resource, "thumb")).toEqual({ _tag: "Loading" });
+  // The second answer is the verdict, even when the caller rebuilds the resource each render.
+  state.assetResult = settled;
+  expect(renderAssetUrlState(environmentId, { ...resource }, "thumb")).toEqual(failure);
+  expect(state.mint).toHaveBeenCalledTimes(1);
+
+  renderAssetUrlState(environmentId, resource);
+  expect(state.mint).toHaveBeenCalledTimes(2);
+  expect(state.mint).toHaveBeenLastCalledWith({ environmentId, input: { resource } });
+
+  reactHookHarness.reset();
+  renderAssetUrlState(environmentId, resource);
+  expect(state.mint).toHaveBeenCalledTimes(3);
+});
+
+it("does not ask again for a failure that arrives while the view is open", () => {
+  state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
+  state.assetResult = AsyncResult.initial(true);
+  expect(renderAssetUrlState(environmentId, resource)).toEqual({ _tag: "Loading" });
+
+  state.assetResult = AsyncResult.failure(
+    Cause.fail(new AssetWorkspaceAssetNotFoundError({ resource })),
+  );
+  expect(renderAssetUrlState(environmentId, resource)).toMatchObject({ _tag: "Failure" });
+  expect(state.mint).not.toHaveBeenCalled();
 });
 
 it("does not mint host file or design image URLs in a batch without a file grant", () => {

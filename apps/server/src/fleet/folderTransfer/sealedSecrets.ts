@@ -63,18 +63,22 @@ export interface SealedSecretsSource {
   readonly copySecretsSealedTo: (
     input: FolderCopySecretsInput,
     sealTo: string,
+    ticket: number,
   ) => Effect.Effect<FolderCopySourceStatus, FolderCopyError>;
 }
 
 /**
  * Stages the ticked secret files sealed to the destination machine's key. The
  * destination is the one saved when the copy was offered. An empty list only
- * withdraws them, which needs no key.
+ * withdraws them, which needs no key. The key can take half a minute to come: a
+ * withdrawal made meanwhile wins over this approval.
  */
 export const stageSealedSecrets = (
   source: SealedSecretsSource,
   peer: SecretsPeer["Service"],
   input: FolderCopySecretsInput,
+  /** This request's place among the secrets requests, taken before it waited on anything. */
+  ticket: number,
 ): Effect.Effect<FolderCopySourceStatus, FolderCopyError> =>
   Effect.gen(function* () {
     if (input.paths.length === 0) return yield* source.copySecrets(input);
@@ -83,5 +87,5 @@ export const stageSealedSecrets = (
       destinationEnvironmentId,
       operationId: input.operationId,
     });
-    return yield* source.copySecretsSealedTo(input, sealTo);
+    return yield* source.copySecretsSealedTo(input, sealTo, ticket);
   });

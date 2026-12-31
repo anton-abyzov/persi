@@ -282,7 +282,7 @@ describe("threadsAtWork", () => {
           (tone) => ({ tone }),
         ),
       ),
-    ).toBe(4);
+    ).toBe(3);
     expect(threadsAtWork([])).toBe(0);
   });
 });

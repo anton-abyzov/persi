@@ -390,6 +390,11 @@ function makeAcpRegistryRuntime(options: AcpRegistryAdapterV2Options) {
         model: modelSelection?.model,
         ...(input.resumeSessionId === undefined ? {} : { resumeSessionId: input.resumeSessionId }),
         spawner: options.childProcessSpawner,
+        probeReuse: {
+          fileSystem: options.fileSystem,
+          instanceId: options.instanceId,
+          environment: options.environment,
+        },
       });
       const resolvedSpawn = startupModel?.spawn ?? resolved.spawn;
       const sessionSpawn =

@@ -69,6 +69,29 @@ export const ja: Messages = {
   "Ready while away": "外出前の確認",
   "Remote unlock from {device} works until {date}":
     "{device} からのリモートロック解除の期限は {date} です",
+  "Restart before you leave if the system is waiting to restart.":
+    "システムが再起動を待っている場合は、出かける前に再起動してください。",
+  "Connect a display and keep it connected.": "ディスプレイを接続し、そのままにしてください。",
+  "Turn on Can sign in at the login screen for {device}.":
+    "{device} の「Can sign in at the login screen」をオンにしてください。",
+  "Lock this computer and test unlocking from {device}.":
+    "このコンピューターをロックし、{device} からのロック解除を試してください。",
+  "Make Persi’s services start before anyone signs in.":
+    "誰もサインインしていなくても Persi のサービスが起動するようにしてください。",
+  "Make the network connect before anyone signs in.":
+    "誰もサインインしていなくてもネットワークに接続するようにしてください。",
+  "Keep this computer plugged in.": "このコンピューターを電源に接続したままにしてください。",
+  "Turn off automatic suspend on AC power in your session.":
+    "自分のセッションで、電源接続時の自動サスペンドをオフにしてください。",
+  "Turn off automatic suspend on AC power at the login screen.":
+    "ログイン画面で、電源接続時の自動サスペンドをオフにしてください。",
+  "Keep the lid open if this computer has one.":
+    "ノートパソコンの場合は蓋を開けたままにしてください。",
+  "Plan for someone to type the disk passphrase after a restart.":
+    "再起動後に誰かがディスクのパスフレーズを入力できるようにしてください。",
+  "On {machine}: {step}": "{machine} で：{step}",
+  "On this computer: {step}": "このコンピューターで：{step}",
+  "Version {version}": "バージョン {version}",
   "On this Mac: {step}": "この Mac で：{step}",
   "Since {date}": "{date} から",
   "Last unlocked {date}": "最終ロック解除：{date}",

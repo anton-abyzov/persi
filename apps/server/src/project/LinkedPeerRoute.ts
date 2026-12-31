@@ -58,6 +58,14 @@ import { LinkedPeerSyncState } from "./LinkedPeerSyncState.ts";
 import { coordinatorContentDigest, ProjectLink } from "./ProjectLink.ts";
 import { CoordinatorReleaseGuard } from "./ProjectLinkStandby.ts";
 import { ProjectPlanService } from "./ProjectPlanService.ts";
+import { type RemovedMember, removalStands, removalTime } from "./linkMembership.ts";
+import { personalLinkIdForAccount } from "./personalLinkId.ts";
+import {
+  noPersonalRemovalNotes,
+  type PersonalRemovalNotes,
+  personalRemovalNotes,
+  removalPending,
+} from "./personalRemovalNotes.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 export class LinkedPeerReceiver extends Context.Service<
@@ -153,23 +161,35 @@ export const linkedCopyFor = (
       const local = { environmentId: selfEnvironmentId, cloudUserId: localCloudUserId };
       if (logicalProjectId !== undefined && identity.id !== logicalProjectId) {
         // A seat still on a link this one left: tell it, so it drops only this seat
-        // (1448 C1). Only an own, same-account seat listed on that link learns this.
+        // (1448 C1). Only an own, same-account seat learns this: one listed on that link, or
+        // any seat when it is the account's own link, since a seat need not list there every
+        // machine the others do (a machine its owner removed here, `personalRemovalNotes`).
         const left = project.workspaceSettings?.coordinatorBinding?.formerLinks?.find(
           (entry) => entry.logicalProjectId === logicalProjectId,
         );
+        const listed = left?.members.some(
+          (member) =>
+            member.environmentId === caller.sourceEnvironmentId &&
+            member.projectId === forProjectId,
+        );
+        const accountLink =
+          typeof localCloudUserId === "string" &&
+          logicalProjectId === personalLinkIdForAccount(localCloudUserId);
         if (
           left !== undefined &&
           forProjectId !== undefined &&
-          left.members.some(
-            (member) =>
-              member.environmentId === caller.sourceEnvironmentId &&
-              member.projectId === forProjectId,
-          ) &&
+          (listed || accountLink) &&
           left.members.some(
             (member) =>
               member.environmentId === selfEnvironmentId && member.projectId === project.id,
           ) &&
-          personalSyncAccess(personalCaller, local, withIdentity(project, left)).allowed
+          personalSyncAccess(
+            personalCaller,
+            local,
+            listed
+              ? withIdentity(project, left)
+              : withCallerListed(withIdentity(project, left), caller.sourceEnvironmentId),
+          ).allowed
         )
           return yield* new HandoffRefusal({
             status: 409,
@@ -182,10 +202,14 @@ export const linkedCopyFor = (
       const access = personalSyncAccess(personalCaller, local, project);
       if (!access.allowed) {
         // A seat removed elsewhere still lists this machine: tell it, so it unlinks itself
-        // (1448 AC-07). Only an own, same-account machine learns this.
+        // (1448 AC-07). Only an own, same-account machine learns this. The time goes with it:
+        // the seat may be back on the link through another member since.
+        const removal =
+          access.reason === "not_member"
+            ? personalSeatRemoval(project, caller.sourceEnvironmentId, forProjectId)
+            : undefined;
         if (
-          access.reason === "not_member" &&
-          personalSeatRemoved(project, caller.sourceEnvironmentId, forProjectId) &&
+          removal !== undefined &&
           personalSyncAccess(
             personalCaller,
             local,
@@ -197,6 +221,7 @@ export const linkedCopyFor = (
             code: "fenced",
             message: PERSONAL_SEAT_REMOVED_MESSAGE,
             check: "project-link",
+            ...(removal.removedAt === undefined ? {} : { removedAt: removal.removedAt }),
           });
         return yield* refuse(
           403,
@@ -243,9 +268,13 @@ export const PERSONAL_SWITCH_OFF_MESSAGE =
  * leave, gives a peer that drives the pair nothing and takes nothing from it.
  * A failed settings read counts as off. Without the settings service (a test
  * of the route alone) nothing is refused here.
+ *
+ * It also refuses a machine the owner removed from this one while its seat is
+ * still on the link here (1448 AC-07, `personalRemovalNotes`).
  */
 export const personalSwitchGuard = (
   settings: Option.Option<ServerSettings.ServerSettingsService["Service"]>,
+  removals: Pick<PersonalRemovalNotes, "pending"> = noPersonalRemovalNotes,
 ) => {
   const off = Option.match(settings, {
     onNone: () => Effect.succeed(false),
@@ -255,16 +284,15 @@ export const personalSwitchGuard = (
         Effect.orElseSucceed(() => true),
       ),
   });
-  return (project: Project): Effect.Effect<Project, HandoffRefusal> =>
+  return (project: Project, caller: EnvironmentId): Effect.Effect<Project, HandoffRefusal> =>
     !isPersonalAssistantProject(project)
       ? Effect.succeed(project)
-      : off.pipe(
-          Effect.flatMap((isOff) =>
-            isOff
-              ? Effect.fail(refuse(409, "invalid", PERSONAL_SWITCH_OFF_MESSAGE))
-              : Effect.succeed(project),
-          ),
-        );
+      : Effect.gen(function* () {
+          if (yield* off) return yield* refuse(409, "invalid", PERSONAL_SWITCH_OFF_MESSAGE);
+          if (yield* removalPending(removals, caller))
+            return yield* refuse(403, "needs_grant", PERSONAL_SEAT_REMOVED_MESSAGE);
+          return project;
+        });
 };
 
 /** What a removed personal seat is told by a seat that still lists it (1448 AC-07). */
@@ -295,31 +323,31 @@ const withIdentity = (
   };
 };
 
-const personalSeatRemoved = (
+/**
+ * The removal of the caller's seat this copy remembers that keeps it out longest: one
+ * without a readable time, which no later switch ends (`removalStands` of the share
+ * rule), else the newest. Undefined when there is none, or when this copy linked the
+ * seat again after it (1448 D-08).
+ */
+const personalSeatRemoval = (
   project: Project,
   environmentId: EnvironmentId,
   forProjectId: ProjectId | undefined,
 ) => {
   const binding = project.workspaceSettings?.coordinatorBinding;
-  // A seat linked again after its removal is no longer removed (1448 D-08).
-  const relinkedAfter = (entry: {
-    readonly environmentId: EnvironmentId;
-    readonly projectId: ProjectId;
-    readonly removedAt?: string | undefined;
-  }) =>
-    (binding?.relinkedMembers ?? []).some(
-      (relinked) =>
-        relinked.environmentId === entry.environmentId &&
-        relinked.projectId === entry.projectId &&
-        (entry.removedAt === undefined ||
-          Date.parse(relinked.linkedAt) > Date.parse(entry.removedAt)),
+  const until = (entry: Parameters<typeof removalTime>[0]) => removalTime(entry) || Infinity;
+  return (binding?.removedMembers ?? [])
+    .filter(
+      (entry) =>
+        entry.environmentId === environmentId &&
+        (forProjectId === undefined || entry.projectId === forProjectId) &&
+        removalStands(entry, binding?.relinkedMembers ?? []),
+    )
+    .reduce<RemovedMember | undefined>(
+      (longest, entry) =>
+        longest === undefined || until(entry) > until(longest) ? entry : longest,
+      undefined,
     );
-  return (binding?.removedMembers ?? []).some(
-    (entry) =>
-      entry.environmentId === environmentId &&
-      (forProjectId === undefined || entry.projectId === forProjectId) &&
-      !relinkedAfter(entry),
-  );
 };
 
 /** `project` as if it still listed `environmentId`, to check the rest of the access rule. */
@@ -456,6 +484,7 @@ export const make = Effect.gen(function* () {
   const peers = yield* Effect.serviceOption(HandoffPeers);
   const switchGuard = personalSwitchGuard(
     yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
+    yield* personalRemovalNotes,
   );
   // Read from the stored link: this service runs below CloudLink in the server's layers.
   const readAccount = yield* connectAccountReaderStored;
@@ -493,7 +522,7 @@ export const make = Effect.gen(function* () {
         request.forProjectId,
       );
       if (Option.isSome(state)) yield* state.value.peerSeen(caller.sourceEnvironmentId);
-      return yield* switchGuard(project);
+      return yield* switchGuard(project, caller.sourceEnvironmentId);
     });
 
   const codeCopyFor = (

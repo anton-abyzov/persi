@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
+import { noteStopWork } from "./updateTimingRecord.ts";
 
 /**
  * Timing for one "Restart to update" press. The window makes a run id and
@@ -51,6 +52,7 @@ export function restartTraceFields(mark: DesktopRestartTraceMark) {
 
 const write = (mark: DesktopRestartTraceMark) => {
   const fields = restartTraceFields(mark);
+  if (mark.phase === "prepare") noteStopWork(mark.ms);
   return logInfo("restart to update step", fields).pipe(
     Effect.withSpan("desktop.updates.restartStep", {
       attributes: Object.fromEntries(

@@ -199,6 +199,26 @@ function continues(before: SheetTab, after: SheetTab): boolean {
 }
 
 /**
+ * Whether a workbook still holds at least half of what another had, in tabs of the same names.
+ * An empty one has nothing to be known by, so only another empty one continues it.
+ */
+export function sheetContinues(before: SheetDocument, after: SheetDocument): boolean {
+  const named = new Map(after.tabs.map((tab) => [tab.name.trim().toLowerCase(), tab]));
+  let held = 0;
+  let kept = 0;
+  for (const tab of before.tabs) {
+    const now = named.get(tab.name.trim().toLowerCase());
+    for (const [key, value] of Object.entries(tab.cells)) {
+      held += 1;
+      if (now !== undefined && same(value, now.cells[key])) kept += 1;
+    }
+  }
+  return held === 0
+    ? after.tabs.every((tab) => Object.keys(tab.cells).length === 0)
+    : kept * 2 >= held;
+}
+
+/**
  * Pair each tab of `after` with the tab of `before` it continues, by name, then by place.
  * `fromFile`: `after` is a file someone else wrote, where a tab in a removed tab's place may
  * be another tab altogether; an edit made here names the tab it renames.
@@ -263,6 +283,8 @@ export function writeSheetChange(
   origin: unknown,
   /** `after` is a file read from disk, not an edit made to `before`. */
   fromFile = false,
+  /** The id each tab of `after` has or is to get, by place, where that is known. */
+  tabIds?: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
   const { sheet, order, tabs } = roots(doc);
   const afterIds: string[] = [];
@@ -272,7 +294,13 @@ export function writeSheetChange(
       if (after.designSystem === undefined) sheet.delete("designSystem");
       else sheet.set("designSystem", after.designSystem);
     }
-    const matches = matchTabs(before, after, fromFile);
+    const matches =
+      tabIds === undefined
+        ? matchTabs(before, after, fromFile)
+        : tabIds.map((id) => {
+            const index = before?.tabIds.indexOf(id) ?? -1;
+            return index < 0 ? null : index;
+          });
     const kept = new Set(matches.filter((match): match is number => match !== null));
     const removed = new Set<string>();
     before?.tabIds.forEach((id, index) => {
@@ -295,7 +323,7 @@ export function writeSheetChange(
         if (target instanceof Y.Map) writeTab(target, before!.document.tabs[match], tab);
         return;
       }
-      const id = newTabId(doc, tabs, used);
+      const id = tabIds?.[index] ?? newTabId(doc, tabs, used);
       const target = new Y.Map<unknown>();
       tabs.set(id, target);
       writeTab(target, undefined, tab);
@@ -468,6 +496,24 @@ export function sheetYDocFrom(document: SheetDocument, origin: unknown = "seed")
   const doc = createSheetYDoc();
   writeSheetChange(doc, null, document, origin);
   return doc;
+}
+
+/**
+ * A document that reads as `current` does and carries none of the history of
+ * the one it takes the place of; tabs keep their ids. `saved` is written first
+ * and what differs in `current` on top, so the two are still told apart:
+ * `savedState` is the document as it was with only `saved` in it.
+ */
+export function restartSheetYDoc(
+  saved: SheetSnapshot,
+  current: SheetSnapshot,
+  origin: unknown,
+): { readonly doc: SheetYDoc; readonly savedState: Uint8Array } {
+  const doc = createSheetYDoc();
+  writeSheetChange(doc, null, saved.document, origin, false, saved.tabIds);
+  const savedState = encodeSheetState(doc);
+  writeSheetChange(doc, saved, current.document, origin, false, current.tabIds);
+  return { doc, savedState };
 }
 
 export const encodeSheetState = (doc: SheetYDoc): Uint8Array => Y.encodeStateAsUpdate(doc);

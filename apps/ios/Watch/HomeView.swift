@@ -8,6 +8,13 @@ struct HomeView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 8) {
+        if store.snapshot.sample == true {
+          Label(PhoneLinkCopy.sample, systemImage: "sparkles")
+            .font(.footnote)
+            .foregroundStyle(WatchTheme.warn)
+            .padding(.horizontal, 4)
+            .accessibilityIdentifier("sample-data")
+        }
         // Two equal buttons first (1742 AC-06): spoken turns, and live voice.
         talkButton
         liveButton

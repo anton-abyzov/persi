@@ -27,7 +27,19 @@ enum AppLaunch {
     #if SWC_WATCH
     WatchLink.shared.start(model: model)
     #endif
+    AppBootstrap.activeModelChanged = { show($0) }
     followSignIn(model)
+  }
+
+  /// Sample data opened or closed: the App Shortcuts and the Apple Watch
+  /// follow the model on screen. The engine holds, push registration and
+  /// sign-in stay with the app's own model.
+  static func show(_ model: AppModel) {
+    guard started, self.model !== model else { return }
+    self.model = model
+    #if SWC_WATCH
+    WatchLink.shared.use(model: model)
+    #endif
   }
 
   /// Registers for pushes each time Connect becomes signed in.

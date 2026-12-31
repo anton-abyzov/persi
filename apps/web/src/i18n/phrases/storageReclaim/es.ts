@@ -5,6 +5,8 @@ export const storageReclaimEs: PhraseCatalog = {
   "Could not be checked": "No se pudo comprobar",
   "Database copies made before updates": "Copias de la base de datos previas a actualizaciones",
   "Dependency installs in idle worktrees": "Dependencias instaladas en worktrees inactivos",
+  "Files of its own": "Archivos propios",
+  "In a machine's scratch folder": "En la carpeta temporal de un equipo",
   "Finished worktrees": "Worktrees terminados",
   "Holds media": "Contiene multimedia",
   "Holds {size}.": "Ocupa {size}.",
@@ -27,4 +29,11 @@ export const storageReclaimEs: PhraseCatalog = {
   "Unsaved Git work": "Trabajo de Git sin guardar",
   "What each kind of data holds and what can go now. Each button removes only what is safe at the moment you press it.":
     "Lo que ocupa cada tipo de datos y lo que se puede quitar ahora. Cada botón quita solo lo que es seguro en el momento en que lo pulsas.",
+  "Leftover worktree folders": "Carpetas de worktrees sobrantes",
+  "Unreal Engine build caches": "Cachés de compilación de Unreal Engine",
+  "A chat still records it": "Un chat aún la registra",
+  "No Git worktree left": "Ya no queda ningún worktree de Git",
+  "Unreal Engine rebuilds it; a rebuild can take hours":
+    "Unreal Engine la reconstruye; puede tardar horas",
+  "Nothing to decide on right now.": "Ahora no hay nada que decidir.",
 };

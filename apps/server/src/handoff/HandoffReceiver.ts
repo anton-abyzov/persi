@@ -182,6 +182,8 @@ export class HandoffRefusal extends Data.TaggedError("HandoffRefusal")<{
   readonly uncertain?: boolean | undefined;
   /** No answer at all: the route sends none of the refusal fields (1390 AC-36). */
   readonly inDoubt?: boolean | undefined;
+  /** For a removed personal seat: when it was removed, so it can tell an old removal (1448 AC-07). */
+  readonly removedAt?: string | undefined;
 }> {}
 
 /**
@@ -201,6 +203,7 @@ export const refusalAnswer = (
           code: error.code,
           ...(error.check === undefined ? {} : { check: error.check }),
           ...(error.uncertain === true ? { uncertain: true } : {}),
+          ...(error.removedAt === undefined ? {} : { removedAt: error.removedAt }),
         },
       };
 

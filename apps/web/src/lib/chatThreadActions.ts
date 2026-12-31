@@ -1,4 +1,5 @@
 import { scopeProjectRef } from "@specweave-studio/client-runtime/environment";
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import type {
   EnvironmentId,
   ModelSelection,
@@ -50,10 +51,11 @@ export function resolveNewThreadModelSelectionOverride(input: {
   readonly carrySourceDraftId: string | null;
   readonly destinationDraftId: string;
 }): ModelSelection | null {
-  return (
+  const selection =
     input.projectDefaultSelection ??
-    (input.carrySourceDraftId === input.destinationDraftId ? null : input.carrySelection)
-  );
+    (input.carrySourceDraftId === input.destinationDraftId ? null : input.carrySelection);
+  // A long-running level belongs to the thread that chose it; a new thread starts without it.
+  return selection === null ? null : withoutLongRunningEffort(selection);
 }
 
 export function hasExplicitComposerModelSelection(

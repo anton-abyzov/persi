@@ -96,6 +96,7 @@ export function SidebarThreadHeader({
             ref={searchInputRef}
             nativeInput
             type="search"
+            clearable={false}
             value={searchQuery}
             onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
             onKeyDown={onSearchKeyDown}

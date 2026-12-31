@@ -4,6 +4,7 @@ import {
   isScreenViewerNavigationAllowed,
   isScreenViewerRouteKept,
   placeViewerWindow,
+  screenViewerWindowTitle,
   screenViewerWindowUrl,
 } from "./screenViewerWindows.logic.ts";
 
@@ -12,6 +13,13 @@ describe("screen viewer window", () => {
     expect(screenViewerWindowUrl("studio://app/", "env one", "studio-mac & co")).toBe(
       "studio://app/#/screen/env%20one?name=studio-mac%20%26%20co",
     );
+  });
+
+  it("names itself after the machine in one bounded plain line", () => {
+    expect(screenViewerWindowTitle("studio-mac")).toBe("Screen of studio-mac");
+    expect(screenViewerWindowTitle("evil\u202e\nname")).toBe("Screen of evil name");
+    expect(screenViewerWindowTitle("x".repeat(500)).length).toBe("Screen of ".length + 120);
+    expect(screenViewerWindowTitle(undefined)).toBe("Screen of another machine");
   });
 
   it("follows no other address", () => {

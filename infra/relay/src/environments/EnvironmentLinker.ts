@@ -483,7 +483,9 @@ const make = Effect.gen(function* () {
           inheritHoldWebhooksWhileOffline,
         })
         .pipe(
-          // A link under another key landed after the read above: same refusal.
+          // A link under another key landed after the read above, or the
+          // account's deletion started: same refusal, which older machines can
+          // decode.
           Effect.catchTags({ EnvironmentLinkKeyConflict: () => refuseOtherKey }),
         );
       // Downgrading a managed link to publish-only must release the tunnel and

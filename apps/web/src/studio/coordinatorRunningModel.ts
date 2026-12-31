@@ -16,10 +16,13 @@ import {
   type ProviderFallbackRule,
 } from "@specweave-studio/shared/providerFallback";
 
+import { unpausedCoordinatorRuns } from "./coordinatorProgress";
+
 export type CoordinatorRunSummary = Pick<
   OrchestrationV2Run,
   "ordinal" | "providerInstanceId" | "modelSelection" | "status" | "queueHeld"
->;
+> &
+  Partial<Pick<OrchestrationV2Run, "completedAt" | "startedAt" | "userMessageId">>;
 
 export interface CoordinatorModelDisplay {
   /** The model the picker shows. */
@@ -84,16 +87,17 @@ export function coordinatorModelDisplay(input: {
    */
   readonly handPick?: { readonly selection: ModelSelection; readonly afterOrdinal: number } | null;
 }): CoordinatorModelDisplay {
-  const latest = newestRun(input.runs);
+  // Held queued runs and unheld queued runs paused behind a usage-limit stop have
+  // not been admitted and must not erase a fresh hand-pick or hide the stopped run.
+  const unpausedRuns = unpausedCoordinatorRuns(input.runs, {
+    latestFailureClass: input.latestFailureClass,
+  });
+  const latest = newestRun(unpausedRuns);
   // Match the shell identity: admitted work precedes queued next-message choices.
   // Once it is terminal, metadata is authoritative: Switch back changes the
   // thread selection without adding a run, so history must not undo that choice.
-  const ongoing = (input.runs ?? [])
-    .filter(
-      (run) =>
-        ["preparing", "queued", "starting", "running", "waiting"].includes(run.status) &&
-        run.queueHeld !== true,
-    )
+  const ongoing = unpausedRuns
+    .filter((run) => ["preparing", "queued", "starting", "running", "waiting"].includes(run.status))
     .toSorted(
       (a, b) =>
         Number(a.status === "queued") - Number(b.status === "queued") || b.ordinal - a.ordinal,

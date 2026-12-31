@@ -46,7 +46,7 @@ export function reportingDriver(
   if (storedDriver && storedDriver !== id) return storedDriver;
   if (instance) return instance.driver;
   if (id.startsWith("acpRegistry_")) return "acpRegistry";
-  return /^(claudeAgent|codex|grok|opencode|antigravity|muse)_\d+$/.exec(id)?.[1] ?? id;
+  return /^(claudeAgent|codex|cursor|grok|opencode|antigravity|muse)_\d+$/.exec(id)?.[1] ?? id;
 }
 
 export function recordedKind(
@@ -58,6 +58,9 @@ export function recordedKind(
   const driver = reportingDriver(instances, id, storedDriver);
   if (driver === "deepseek") return "deepseek";
   if (["claudeAgent", "codex", "grok", "opencode", "antigravity"].includes(driver)) return null;
+  // Cursor's account history already holds these turns, from every machine.
+  // Counting the recorded copies as well would double them.
+  if (driver === "cursor") return null;
   const config = instance?.config as { agentId?: string; commandPath?: string } | undefined;
   if (driver === "acpRegistry" || id.startsWith("acpRegistry_")) {
     if (

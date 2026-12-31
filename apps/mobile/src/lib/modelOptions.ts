@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import type { MenuAction } from "@react-native-menu/menu";
 import type {
   ModelCapabilities,
@@ -151,8 +152,9 @@ export function resolveNewTaskModelSelection(input: {
 }): ModelSelection | null {
   return (
     input.draftSelection ??
-    input.projectDefaultSelection ??
-    input.stickySelection ??
+    // Only the draft's own pick keeps a long-running effort.
+    (input.projectDefaultSelection && withoutLongRunningEffort(input.projectDefaultSelection)) ??
+    (input.stickySelection && withoutLongRunningEffort(input.stickySelection)) ??
     input.modelOptions.find((option) => option.isDefault && !option.isUnavailable)?.selection ??
     input.modelOptions.find((option) => !option.isUnavailable)?.selection ??
     null

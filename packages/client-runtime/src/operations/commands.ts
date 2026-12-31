@@ -288,6 +288,11 @@ export interface MoveThreadToProjectInput extends CommandMetadata {
   readonly start?: { readonly messageId: MessageId; readonly text: string };
   /** Where the moved thread is listed; omitted lists it only with its new project. */
   readonly listing?: ThreadListing;
+  /**
+   * Client-only hint that the source is a Scratch chat adopted in place; never sent on the wire.
+   * When true, confirmed move results update the thread's projectId in the shell immediately.
+   */
+  readonly keepsThread?: boolean;
 }
 
 export interface MergeThreadBackInput extends CommandMetadata {

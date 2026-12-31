@@ -25,15 +25,45 @@ final class WatchLink: NSObject {
   private var locked: LockedWatchPersi?
   private var bridge: WatchBridge?
   private var engine: (any AppEngine)?
+  private weak var model: AppModel?
   private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
   private let windDown = WatchDeadline()
   private var lockWatch: [any NSObjectProtocol] = []
-  /// How long the engine stays up for the watch after its last command
-  /// while the app is in the background.
-  private static let backgroundWindow: Duration = .seconds(25)
 
   func start(model: AppModel) {
     guard WCSession.isSupported(), bridge == nil else { return }
+    attach(model)
+    observeLocking()
+    WCSession.default.delegate = self
+    WCSession.default.activate()
+  }
+
+  /// Sample data opened or closed on the iPhone: the watch follows the model
+  /// on screen. A live conversation with the old one ends first.
+  func use(model: AppModel) {
+    guard let old = bridge, self.model !== model else { return }
+    live?.end()
+    // An open chat belongs to the old model: the watch leaves it.
+    old.leaveChat()
+    old.stopFollowing()
+    old.onPush = nil
+    locked?.onPush = nil
+    queuedContext?.cancel()
+    queuedContext = nil
+    deferredRefresh = false
+    // The other model's lists go out at once, never held back by the pace.
+    lastContext = nil
+    contextTime = nil
+    attach(model)
+    sendEverything()
+    // A reachable watch got the lists as a message. The lists kept for a
+    // sleeping or relaunched watch change too, or it would restore the old model's.
+    if let bridge { storeContext(bridge.snapshot(), immediate: true) }
+  }
+
+  /// The bridge, live voice and locked Persi for `model`.
+  private func attach(_ model: AppModel) {
+    self.model = model
     let bridge = WatchBridge(model: model)
     bridge.onPush = { [weak self] in self?.push($0) }
     bridge.transcriber = { audio, language, hints in await WatchTranscriber.transcribe(audio, language: language, hints: hints) }
@@ -52,6 +82,7 @@ final class WatchLink: NSObject {
     bridge.synthesizeReply = { [weak model] environment, words in
       guard let engine = model?.engine as? LiveEngine, !VoiceTalk.shared.isLocked() else { return nil }
       return try await ComputerVoiceSpeaker.audio(for: words, rpc: engine.voiceRpc(environment),
+                                                   allowed: { VoiceSettings.shared.readsWithElevenLabs },
                                                    unlocked: { !VoiceTalk.shared.isLocked() })
     }
     self.live = WatchLiveBridge(model: model)
@@ -60,6 +91,20 @@ final class WatchLink: NSObject {
       self.deferredRefresh = false
       self.sendEverything()
     }
+    let talk = VoiceTalk.shared
+    let locked = LockedWatchPersi(
+      isLocked: { talk.isLocked() },
+      enabled: { talk.settings.worksWhenLocked },
+      route: { await talk.lockedRouteWhenReady(model) },
+      released: { talk.lockedEnded(model, $0) }
+    )
+    locked.onPush = { [weak self] in self?.push($0) }
+    self.locked = locked
+    self.bridge = bridge
+    engine = model.engine
+  }
+
+  private func observeLocking() {
     // Locking: the watch's engine holds go before the full session's
     // logins become unreadable, and are not taken again until unlocked (1795 AC-04).
     lockWatch = [
@@ -81,19 +126,6 @@ final class WatchLink: NSObject {
         MainActor.assumeIsolated { EngineHolds.shared.protectedData(going: false) }
       },
     ]
-    let talk = VoiceTalk.shared
-    let locked = LockedWatchPersi(
-      isLocked: { talk.isLocked() },
-      enabled: { talk.settings.worksWhenLocked },
-      route: { await talk.lockedRouteWhenReady(model) },
-      released: { talk.lockedEnded(model, $0) }
-    )
-    locked.onPush = { [weak self] in self?.push($0) }
-    self.locked = locked
-    self.bridge = bridge
-    engine = model.engine
-    WCSession.default.delegate = self
-    WCSession.default.activate()
   }
 
   private func push(_ push: WatchPush) {
@@ -137,19 +169,15 @@ final class WatchLink: NSObject {
   private func storeContext(_ value: WatchSnapshot, immediate: Bool = false) {
     let session = WCSession.default
     guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
-    if lastContext == value {
+    guard let wait = WatchContextPace.wait(from: lastContext, to: value, elapsed: contextTime.map { .now - $0 }) else {
       queuedContext?.cancel()
       queuedContext = nil
       return
     }
-    if !immediate, let old = lastContext, let time = contextTime,
-       old.needsYou.map(\.target) == value.needsYou.map(\.target),
-       old.machinesOnline == value.machinesOnline, old.machinesTotal == value.machinesTotal,
-       old.signedOut == value.signedOut, old.isLoading == value.isLoading,
-       ContinuousClock.now < time + .seconds(30) {
+    if !immediate, wait > .zero {
       guard queuedContext == nil else { return }
       queuedContext = Task { [weak self] in
-        do { try await Task.sleep(until: time + .seconds(30), clock: .continuous) } catch { return }
+        do { try await Task.sleep(for: wait, clock: .continuous) } catch { return }
         guard !Task.isCancelled, let self, let bridge = self.bridge else { return }
         self.queuedContext = nil
         self.push(.snapshot(bridge.snapshot()))
@@ -215,7 +243,8 @@ final class WatchLink: NSObject {
       // machines stay parked; locked requests open only the voice-only connection.
       EngineHolds.shared.holdUnlocked("watch", locked: VoiceTalk.shared.isLocked())
     }
-    windDown.arm(after: Self.backgroundWindow) { [weak self] in
+    // The Watch spaces its later checks wider than this window.
+    windDown.arm(after: WatchReplyFallback.phoneWindow) { [weak self] in
       self?.endBackgroundWindow()
     }
   }

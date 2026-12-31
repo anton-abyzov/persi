@@ -76,4 +76,12 @@ import Testing
     #expect(out == messages)
     #expect(throws: LiveUnavailable.phoneIncompatible) { try WatchLiveWire.answer(after, number: 6) }
   }
+
+  @Test func theNotAllowedAnswerSurvivesBothWireVersions() throws {
+    for number in [nil, 3] as [Int?] {
+      let reply = try WatchLiveWire.reply(.failed(.needsConsent), number: number)
+      guard case let .failed(problem) = try WatchLiveWire.answer(reply, number: number) else { Issue.record("refusal missing"); return }
+      #expect(problem == .needsConsent)
+    }
+  }
 }

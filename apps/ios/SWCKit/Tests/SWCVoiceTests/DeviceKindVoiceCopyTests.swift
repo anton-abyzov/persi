@@ -37,6 +37,31 @@ import Testing
     #expect(!tablet.joined().contains("Watch") && !tablet.joined().contains("iPhone"))
   }
 
+  /// 2128: who receives what is said before the first use, on both kinds.
+  @Test func theConsentTextsNameBothServicesAndThisDevice() {
+    #expect(VoiceSettings.consentTitle == "Send your voice to OpenAI?")
+    for kind in DeviceKind.allCases {
+      let prompt = VoiceSettings.consentMessage(on: kind)
+      let live = VoiceSettings.liveSwitchLine(on: kind)
+      let reading = VoiceSettings.readingSwitchLine(on: kind)
+      let footer = VoiceSettings.replyVoiceFooter(on: kind)
+      for text in [prompt, live] {
+        #expect(text.contains("OpenAI") && text.contains("ElevenLabs"))
+        #expect(!text.lowercased().contains("built-in voice"), "It promises nothing about the voice used instead")
+      }
+      #expect(prompt.contains("this \(kind.noun)") && prompt.contains("Settings"))
+      #expect(reading.contains("ElevenLabs") && footer.contains(VoiceSettings.readingSwitchTitle))
+      #expect(footer.contains("Live voice and Transcribe with ElevenLabs") && !footer.contains("uses ElevenLabs only"), "Two other switches can reach ElevenLabs")
+      #expect(VoiceSettings.consentLine(on: kind).contains("unless Transcribe with ElevenLabs is on"))
+      for text in [prompt, live, reading, footer, VoiceSettings.consentLine(on: kind), VoiceSettings.consentTitle, VoiceSettings.readingSwitchTitle] {
+        #expect(!text.contains("CarPlay") && !text.contains("Studio") && !text.contains("\u{2014}"), "\(text)")
+        if kind == .tablet { #expect(!text.contains("Watch") && !text.contains("iPhone"), "\(text)") }
+      }
+    }
+    #expect(VoiceSettings.consentMessage(on: .phone).contains("Siri and your Apple Watch"))
+    #expect(VoiceSettings.readingSwitchLine(on: .phone).contains("your Apple Watch, project chats included"))
+  }
+
   @Test func lockedNoticesKeepTheIPhoneTextAndQuoteTheMac() {
     #expect(VoiceLockedPhone.unlockNotice(on: .phone) == VoiceLockedPhone.unlockNotice)
     #expect(VoiceLockedPhone.offNotice(on: .phone) == VoiceLockedPhone.offNotice)

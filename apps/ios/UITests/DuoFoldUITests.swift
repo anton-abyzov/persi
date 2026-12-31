@@ -95,7 +95,7 @@ final class DuoFoldUITests: SWCUITestCase {
       XCTAssertTrue(waitUntil {
         self.onScreen(step) && step.frame.minY >= done.frame.maxY &&
           self.sceneBounds.contains(step.frame) && step.label.contains("Running") &&
-          step.label.contains("Publish to npm with the next tag")
+          step.label.contains("Publish to the next channel")
       }, "The chosen checklist must stay readable after \(target)")
       attachScreenshot("Checklist after \(target)")
     }

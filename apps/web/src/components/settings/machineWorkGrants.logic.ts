@@ -250,12 +250,13 @@ export function accountLabel(account: StudioWorkGrantsSnapshot["accounts"][numbe
 }
 
 /**
- * Whether a non-active grant has lost the management key that would let the
- * sending machine mint a fresh worker grant: the owner must invite it again
- * from this machine ("Let another of your machines run work here" or Allow…).
+ * A missing session or a stopped grant without a renewing key needs explicit
+ * setup. Changing its policy alone cannot get work running again.
  */
 export function workGrantNeedsRejoin(grant: Pick<StudioWorkGrant, "status" | "renews">): boolean {
-  return grant.status !== "active" && grant.renews === false;
+  // Older servers report the presence of a management key as "renews" even
+  // after the session expired. A duration update cannot issue a new session.
+  return grant.status === "expired" || (grant.status === "revoked" && grant.renews === false);
 }
 
 /** The status line: active until a date, revoked with its grace, or lapsed. */
@@ -284,9 +285,9 @@ export function workGrantStatus(
       .join(" · ");
   const parts = [
     grant.status === "expired"
-      ? workGrantNeedsRejoin(grant)
-        ? tx("Expired: allow it again under Let another of your machines run work here")
-        : tx("Expired: that machine must allow workers here again")
+      ? tx("Expired. Choose Allow… on {machine}’s card to review a new grant.", {
+          machine: grant.machineLabel,
+        })
       : grant.endsAt
         ? tx("Active until {time}", { time: formatTime(grant.endsAt) })
         : // An owner's limit of "until stopped" is null; an older machine sends none.

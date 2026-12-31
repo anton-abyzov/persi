@@ -4,8 +4,9 @@ import {
   type EnvironmentId,
   type StorageReclaim,
   type StorageReclaimCategory,
-  type StorageReclaimCategoryKey,
   type StorageReclaimOffer,
+  type StorageReclaimOfferCategory,
+  type StorageReclaimRunCategory,
   type StorageReclaimRunInput,
   type StorageReclaimRunResult,
 } from "@specweave-studio/contracts";
@@ -21,24 +22,51 @@ import { useAtomCommand } from "../state/use-atom-command";
  * Each category's name. A `Record` over the contract's keys, so a category added on
  * the server is a type error here until it has words.
  */
-const CATEGORY_TITLES: Readonly<Record<StorageReclaimCategoryKey, string>> = {
+const CATEGORY_TITLES: Readonly<Record<StorageReclaimRunCategory, string>> = {
   worktrees: "Finished worktrees",
   dependencies: "Dependency installs in idle worktrees",
   backups: "Database copies made before updates",
   scratch: "Scratch folders",
+  "leftover-worktrees": "Leftover worktree folders",
+  "build-caches": "Unreal Engine build caches",
 };
 
-/** Why an offered scratch folder waits for a person, in plain words. */
+/** Why an offered folder waits for a person, in plain words. */
 const OFFER_REASONS: Readonly<Record<string, string>> = {
   media: "Holds media",
   large: "Large files",
   "git-work": "Unsaved Git work",
   "check-failed": "Could not be checked",
+  "own-files": "Files of its own",
+  "machine-scratch": "In a machine's scratch folder",
+  "open-chat": "A chat still records it",
+  "no-worktree": "No Git worktree left",
+  "slow-rebuild": "Unreal Engine rebuilds it; a rebuild can take hours",
 };
 
 /** The English name of a category; callers translate it with `tx`. */
-export function storageReclaimCategoryTitle(key: StorageReclaimCategoryKey): string {
+export function storageReclaimCategoryTitle(key: StorageReclaimRunCategory): string {
   return CATEGORY_TITLES[key];
+}
+
+/** Kinds of data that are only ever offered: no rule removes them, so they have no "safe" total. */
+const OFFER_ONLY: ReadonlySet<StorageReclaimRunCategory> = new Set([
+  "leftover-worktrees",
+  "build-caches",
+]);
+
+export function storageReclaimOfferOnly(key: StorageReclaimRunCategory): boolean {
+  return OFFER_ONLY.has(key);
+}
+
+/**
+ * Every row of the view: the categories, then the kinds of data that are only
+ * offered. A server from before those sends none.
+ */
+export function storageReclaimRows(
+  reclaim: Pick<StorageReclaim, "categories" | "offerCategories">,
+): ReadonlyArray<StorageReclaimCategory | StorageReclaimOfferCategory> {
+  return [...reclaim.categories, ...(reclaim.offerCategories ?? [])];
 }
 
 /**

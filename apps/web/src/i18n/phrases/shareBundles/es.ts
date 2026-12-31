@@ -254,4 +254,11 @@ export const shareBundlesEs = {
   "Undo the last change": "Deshacer el último cambio",
   "Turning Web links on also resumes paused links on this machine.":
     "Al activar los enlaces web, también se reanudan los enlaces en pausa de este equipo.",
+  "This bundle already has an active link. Revoke it in Sharing before creating another.":
+    "Este paquete ya tiene un enlace activo. Revócalo en Compartir antes de crear otro.",
+  "The download took too long. Try again later.":
+    "La descarga tardó demasiado. Vuelve a intentarlo más tarde.",
+  "Received from {host}": "Recibido de {host}",
+  "Another link to this bundle stays active. Revoke it too to stop all access.":
+    "Otro enlace a este paquete sigue activo. Revócalo también para cortar todo el acceso.",
 };

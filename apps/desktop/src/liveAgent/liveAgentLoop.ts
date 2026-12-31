@@ -132,6 +132,7 @@ import {
   notDoneText,
   aloneText,
   alonePairText,
+  plainOpenText,
   EARLIER_UNSURE_TEXT,
   deniedText,
   partialText,
@@ -332,8 +333,10 @@ import {
   FOLDER_LOOKUP_LIMIT,
   PROJECTS_TTL_MS,
   answerChoice,
+  answersTiePlainly,
   namesPageOnly,
   asksForGuarded,
+  asksForGuardedApp,
   resolveOpen,
   withAnswer,
   type OpenLookup,
@@ -560,6 +563,7 @@ const ACK_ONLY =
 // "Who should I send it to?" and "Which file should I delete?" intact.
 const APPROVAL_QUESTION =
   /(?:^|[.!?]\s+)(?:(?:should|shall|can|could|may) (?:i|we)|(?:do you want|would you like) me to) (?:go ahead and )?(?:send|post|pay|purchase|buy|delete|remove|transfer|share|invite)\b/i;
+const CLICK_APPROVE_TEXT = "Only a click on Approve can confirm that step.";
 /** The planner asked for a protected app the person never named. */
 const NOT_ASKED_FOR =
   "A step was refused: that app is protected and opens only when the person names it. Go on with what they asked. If it needs that app, say in one line which app to ask for.";
@@ -906,6 +910,11 @@ interface Task {
    * safety check reads these, so a request that began by stopping never waives a pill.
    */
   original: string;
+  /**
+   * All of the person's words, before a parallel request kept only its foreground part ("draft a
+   * report while you open Terminal"). A protected app opens only when these are a plain open of it.
+   */
+  heard: string;
   /** Input of this request reached the screen, or may have. */
   posted: boolean;
   /**
@@ -938,6 +947,10 @@ interface Task {
   readonly progress: TurnProgress;
   /** Outcome keys of the turn now running, for the progress rule. */
   turnOutcomes: string[];
+  /** True once this turn opened a real confirmation card (`op: "confirm"`). */
+  turnConfirmed: boolean;
+  /** True once this task already replaced a prose approval question with the click-only rule. */
+  explainedApproval: boolean;
   /** The front app and window the last turn rested on, as an opaque key. */
   front: string;
   /** Verbs parsed for this request, sent or not (log only). */
@@ -2451,6 +2464,11 @@ export class LiveAgentLoop {
   #lessonAt = -1;
   /** Requests that ended in this panel session, oldest first; memory only, never written. */
   readonly #recent: LiveAgentRecentRequest[] = [];
+  /**
+   * The person's words of the request just before, whatever ran it (a local open too). A protected
+   * app's "try again" counts only that request, never an older one `#recent` kept.
+   */
+  #lastSaid = "";
   /** When the newest utterance was first heard. */
   #opened: { readonly utterance: number; readonly at: number; warmPending: boolean } | null = null;
   /**
@@ -2584,6 +2602,9 @@ export class LiveAgentLoop {
     // Dry-run plan that became Act mid-turn would post real input its risk check never scored.
     if (this.#task) this.#stopTask();
     this.#expireWindow();
+    // A tie asked in one mode is never answered in another: a protected app it holds was checked
+    // only for the mode it was asked in.
+    this.#choice = null;
     this.#mode = mode;
   }
 
@@ -2915,12 +2936,29 @@ export class LiveAgentLoop {
     return intent;
   }
 
+  // Any words the shared parser knows wait for the final, a bare "make it bigger" too: whether
+  // it means Persi's font is settled then, against the window in front.
   #isLocalJarvisRequest(text: string): boolean {
+    return (
+      projectRequest(text) !== null ||
+      jarvisIntent(text) !== null ||
+      parseJarvisAssistantIntent(text) !== null
+    );
+  }
+
+  /** Words answered on this Mac as they stand: a bare "make it bigger" only after a font question. */
+  #answersOnThisMac(text: string): boolean {
     return (
       projectRequest(text) !== null ||
       jarvisIntent(text) !== null ||
       this.#jarvisAssistantIntent(text) !== null
     );
+  }
+
+  /** A bare "make it bigger" with no font question before it: Persi's font only when Persi is in front. */
+  #bareFontIntent(text: string): JarvisAssistantIntent | null {
+    const intent = parseJarvisAssistantIntent(text);
+    return intent?.kind === "font_change" && intent.bare ? intent : null;
   }
 
   #voiceActions(actions: readonly VoiceAction[]): void {
@@ -3311,6 +3349,9 @@ export class LiveAgentLoop {
     this.#invalidate(true);
     this.#paused = false;
     if (task) this.#finish(task, outcome);
+    // "Never mind" also ends a question about a tie and what "try again" would carry on.
+    this.#choice = null;
+    this.#lastSaid = "";
   }
 
   #takeover(): void {
@@ -3447,6 +3488,13 @@ export class LiveAgentLoop {
     } else if (previous) this.#discard(previous);
     const now = this.#deps.now();
     const final = !bound && !carry && !this.#finalCapped;
+    // Final words that finish an earlier sentence: the joined sentence is complete, so the
+    // answers of this Mac read it too. Only the checks on the new words alone need `final`.
+    // Not once the earlier words were answered aloud or drawn for: a second answer would repeat it.
+    const settled =
+      !bound &&
+      !this.#finalCapped &&
+      (!carry || (!carry.source.drew && carry.source.said.length === 0));
     // Read before the questions of this Mac are taken: the last question asked is the one answered.
     const answers = final && !busy ? this.#openAsk(text) : null;
     // "No" opened an answer, and its question ran out since: then it only stops.
@@ -3473,6 +3521,7 @@ export class LiveAgentLoop {
       !(windowChoice && windowAnswer(text, windowChoice))
         ? parallelRequest(fast ?? text)
         : null;
+    const whole = (original ?? text).trim();
     if (split) text = split.foreground;
     const instruction = `${prefix} ${text.trim()}`.trim();
     const task: Task = {
@@ -3486,6 +3535,7 @@ export class LiveAgentLoop {
       utterance,
       prefix,
       original: `${carry?.source.original ?? ""} ${(original ?? text).trim()}`.trim(),
+      heard: `${carry?.source.heard ?? ""} ${whole}`.trim(),
       posted: false,
       committed: false,
       talked: false,
@@ -3504,6 +3554,8 @@ export class LiveAgentLoop {
       turns: Math.max(base?.turns ?? 0, carried?.turns ?? 0),
       progress: new TurnProgress(),
       turnOutcomes: [],
+      turnConfirmed: false,
+      explainedApproval: false,
       front: "",
       tried: [],
       refusals: [],
@@ -3619,7 +3671,7 @@ export class LiveAgentLoop {
       return;
     }
     if (answers) return this.#answerAssistant(task, answers, gen);
-    const nativeRequest = final && !split ? projectRequest(instruction) : null;
+    const nativeRequest = settled && !split ? projectRequest(instruction) : null;
     if (nativeRequest) {
       await this.#awaitSpeech(task, gen);
       if (this.#stale(gen) || task.finished || !(await this.#grantOk(task, gen))) return;
@@ -3688,7 +3740,7 @@ export class LiveAgentLoop {
         this.#finish(task, permitted && route ? "done" : "refused");
       return;
     }
-    const intent = final && !split ? jarvisIntent(instruction) : null;
+    const intent = settled && !split ? jarvisIntent(instruction) : null;
     if (intent) {
       await this.#awaitSpeech(task, gen);
       if (this.#stale(gen) || task.finished || !(await this.#grantOk(task, gen))) return;
@@ -3722,9 +3774,21 @@ export class LiveAgentLoop {
       this.#finish(task, reply.failed ? "failed" : "done");
       return;
     }
-    const assistantIntent = final && !split ? this.#jarvisAssistantIntent(instruction) : null;
-    const barePersiContext = assistantIntent ? this.#hasRecentFontTopic() : false;
+    let assistantIntent = settled && !split ? this.#jarvisAssistantIntent(instruction) : null;
+    let barePersiContext = assistantIntent ? this.#hasRecentFontTopic() : false;
+    const bareFont =
+      !assistantIntent && settled && !split ? this.#bareFontIntent(instruction) : null;
+    if (bareFont) {
+      // No font question came before it: it means Persi's font only while Persi is in front.
+      const ctx = await this.#deps.appControl?.readWindowContext?.().catch(() => null);
+      if (this.#stale(gen) || task.finished) return;
+      if (ctx?.focused === true) {
+        assistantIntent = bareFont;
+        barePersiContext = true;
+      }
+    }
     if (assistantIntent) {
+      const assistant = assistantIntent;
       await this.#awaitSpeech(task, gen);
       if (this.#stale(gen) || task.finished || !(await this.#grantOk(task, gen))) return;
       const grant = this.#deps.grants.grant;
@@ -3738,7 +3802,7 @@ export class LiveAgentLoop {
         (this.#mode === "act" || this.#mode === "guide") && (await stillAllowed());
       const canMutate = async () => this.#mode === "act" && (await stillAllowed());
       const reply = await answerJarvisAssistant({
-        intent: assistantIntent,
+        intent: assistant,
         grant,
         ...(this.#deps.appControl ? { appControl: this.#deps.appControl } : {}),
         ...(this.#deps.openSettings ? { openSettings: this.#deps.openSettings } : {}),
@@ -3768,7 +3832,7 @@ export class LiveAgentLoop {
           : {}),
       }).catch(() => {
         const path =
-          assistantIntent.kind === "open_jarvis_settings"
+          assistant.kind === "open_jarvis_settings"
             ? JARVIS_SETTINGS_PATH
             : APPEARANCE_SETTINGS_PATH;
         return {
@@ -4132,8 +4196,9 @@ export class LiveAgentLoop {
           withAnswer(choice, answer),
         );
         if (this.#stale(gen) || task.finished) return;
+        // The tie was checked for every protected app in it when it was asked, in this mode.
         if (plan.kind === "run" && plan.steps.some((step) => step.alone))
-          return this.#openPlan(task, plan, null, gen);
+          return this.#openPlan(task, plan, null, gen, true);
       }
       // The file look took no controls: a match that needs them looks again below.
       const light = (indexed && launch) || fileLook !== null;
@@ -4155,7 +4220,8 @@ export class LiveAgentLoop {
           withAnswer(choice, answer),
         );
         if (this.#stale(gen) || task.finished) return;
-        if (plan.kind !== "pass") return this.#openPlan(task, plan, first, gen);
+        // The tie was checked for every protected app in it when it was asked, in this mode.
+        if (plan.kind !== "pass") return this.#openPlan(task, plan, first, gen, true);
         // The answer could not be settled (no app index just now): it is never sent to the
         // planner, which would act on whatever "the second one" is on the screen.
         task.local = true;
@@ -4608,6 +4674,7 @@ export class LiveAgentLoop {
     this.#clocks(task, "instant");
     this.#deps.followUp?.clear();
     this.#recent.splice(0);
+    this.#lastSaid = "";
     this.#targetChoice = null;
     this.#choice = null;
     await this.#say("result", "OK. I forgot the earlier requests.", gen).catch(() => null);
@@ -5449,11 +5516,62 @@ export class LiveAgentLoop {
     plan: Exclude<OpenPlan, { kind: "pass" }>,
     obs: ObserveFrame | null,
     gen: number,
+    answered = false,
   ): Promise<void> {
     task.committed = true;
     task.local = true;
     task.resolved = plan.resolved;
     this.#clocks(task, "instant");
+    // The person's own words open a protected app only as a plain open of it, as a planner line.
+    const askedName =
+      plan.kind === "ask" && plan.choice
+        ? plan.choice.request.steps[plan.choice.step]?.name
+        : undefined;
+    const tied =
+      plan.kind === "ask" &&
+      this.#platform === "macos" &&
+      (plan.choice?.slot === "app" || plan.choice?.slot === "appFor")
+        ? (plan.choice.entries as readonly AppEntry[]).filter((entry) => opensAlone(entry.bundleId))
+        : [];
+    const alone = plan.kind === "run" ? plan.steps.find((step) => step.alone) : undefined;
+    // An answer to a tie must plainly pick the app ("the second one", "Warp Preview"); the tie
+    // itself was checked when it was asked, and a new tie it leads to is checked again.
+    const said = [task.heard, this.#lastSaid];
+    const shutEntry = tied.find(
+      (entry) =>
+        !asksForGuardedApp(said, entry.bundleId, entry.names[0] ?? entry.bundleId, askedName),
+    );
+    const shut: { id: string; name: string } | null =
+      plan.kind === "run"
+        ? alone &&
+          plan.steps.length === 1 &&
+          (answered
+            ? alone.command.verb !== "open" ||
+              !answersTiePlainly(task.heard, alone.command.name, alone.label)
+            : !asksForGuarded(said, alone))
+          ? {
+              id: alone.command.verb === "open" ? alone.command.name : alone.label,
+              name: alone.label,
+            }
+          : null
+        : shutEntry
+          ? { id: shutEntry.bundleId, name: shutEntry.names[0] ?? shutEntry.bundleId }
+          : null;
+    if (shut !== null) {
+      this.#history(
+        task,
+        openLine({
+          command: { verb: "open", name: shut.id },
+          canonical: `open ${quoteText(shut.name)}`,
+        }),
+        "refused",
+        "opens only when the person names it",
+      );
+      task.steps.push("refused");
+      await this.#say("exact", plainOpenText(shut.name), gen).catch(() => null);
+      if (!this.#stale(gen) && !task.finished) this.#finish(task, "refused");
+      return;
+    }
     if (plan.kind === "ask") {
       task.ended = plan.end;
       await this.#say(plan.end === "ambiguous" ? "result" : "exact", plan.text, gen).catch(
@@ -5472,7 +5590,6 @@ export class LiveAgentLoop {
       if (!this.#stale(gen) && !task.finished) this.#finish(task, "refused");
       return;
     }
-    const alone = plan.steps.find((step) => step.alone);
     if (alone && plan.steps.length > 1) {
       this.#history(task, openLine(alone), "refused", "opens alone");
       task.steps.push("refused");
@@ -5966,8 +6083,10 @@ export class LiveAgentLoop {
 
   /** Keeps the ended request for the next ones, so "the other one" or "again" has context. */
   #rememberRequest(task: Task, outcome: ActionOutcome, noAction: NoAction | undefined): void {
+    if (this.#closed) return;
+    this.#lastSaid = task.heard;
     // A withheld screen or a local command never sent its words to the provider; memory must not.
-    if (this.#closed || task.withheld || task.local) return;
+    if (task.withheld || task.local) return;
     const fit = (text: string) => ONE_LINE(text, LIVE_AGENT_MAX_RECENT_TEXT).trim();
     const request = fit(task.text);
     if (!request) return;
@@ -6681,6 +6800,7 @@ export class LiveAgentLoop {
     }
     task.turns++;
     task.turnOutcomes = [];
+    task.turnConfirmed = false;
     task.front = frontKey(obs);
     const shown = shownIn(obs);
     task.obsMoved = task.shown !== null && shown !== task.shown;
@@ -6960,11 +7080,13 @@ export class LiveAgentLoop {
         const real = (lines: string[]) => lines.filter(answers);
         const held = real(turn.held.splice(0));
         const words = held.length > 0 ? held : real(task.heldNoAction);
+        const fromPlanner = words.length > 0;
         if (words.length === 0) {
           words.push(task.missing ?? NOTHING_DONE_TEXT);
           if (task.missing !== undefined) task.ended = "not_found";
         }
-        for (const text of words) await this.#say("exact", text, gen).catch(() => null);
+        for (const text of words)
+          await this.#say("exact", text, gen, false, fromPlanner).catch(() => null);
         if (!this.#stale(gen) && !task.finished) this.#finish(task, "asked");
         return "end";
       }
@@ -7011,7 +7133,15 @@ export class LiveAgentLoop {
       const why = this.#told(turn);
       if (why && this.#doubts(task)) {
         turn.held = [];
-        await this.#say("exact", stoppedText(why), gen).catch(() => null);
+        if (APPROVAL_QUESTION.test(why)) {
+          const addRule = !task.turnConfirmed && !task.explainedApproval;
+          if (addRule) task.explainedApproval = true;
+          await this.#say(
+            "exact",
+            addRule ? `${UNSURE_TEXT} ${CLICK_APPROVE_TEXT}` : UNSURE_TEXT,
+            gen,
+          ).catch(() => null);
+        } else await this.#say("exact", stoppedText(why), gen).catch(() => null);
         if (!this.#stale(gen) && !task.finished) this.#finish(task, "asked");
         return "end";
       }
@@ -7078,8 +7208,10 @@ export class LiveAgentLoop {
   async #sayHeld(task: Task, turn: Turn, gen: number): Promise<void> {
     if (this.#verdict(task) !== "done" || task.recoveredScroll) return;
     const held = turn.held.splice(0);
-    for (const text of held)
-      await this.#say(turn.exactHeld.has(text) ? "exact" : "result", text, gen).catch(() => null);
+    for (const text of held) {
+      const exact = turn.exactHeld.has(text);
+      await this.#say(exact ? "exact" : "result", text, gen, false, !exact).catch(() => null);
+    }
   }
 
   /**
@@ -7111,11 +7243,11 @@ export class LiveAgentLoop {
         turn.held = [...task.answer];
       await this.#sayHeld(task, turn, gen);
       if (!answered && !task.recoveredScroll)
-        await this.#say("result", summary, gen).catch(() => null);
+        await this.#say("result", summary, gen, false, true).catch(() => null);
       else if (answered) {
         // Kept for the next request's context, as a spoken line is.
         const line = toSayText(summary);
-        if (line && !this.#stale(gen)) task.said.push(line);
+        if (line && !APPROVAL_QUESTION.test(line) && !this.#stale(gen)) task.said.push(line);
       }
     } else if (refusedOnly) {
       task.ended = "refused";
@@ -7130,7 +7262,17 @@ export class LiveAgentLoop {
       await this.#say("exact", notDoneText(blocker ?? "stale_target"), gen).catch(() => null);
     } else {
       const seen = task.looked ? (this.#told(turn) ?? (task.answer.join(" ") || summary)) : "";
-      await this.#say("exact", seen.trim() ? seenText(seen) : UNSURE_TEXT, gen).catch(() => null);
+      if (seen.trim() && APPROVAL_QUESTION.test(toSayText(seen))) {
+        const addRule = !task.turnConfirmed && !task.explainedApproval;
+        if (addRule) task.explainedApproval = true;
+        await this.#say(
+          "exact",
+          addRule ? `${UNSURE_TEXT} ${CLICK_APPROVE_TEXT}` : UNSURE_TEXT,
+          gen,
+        ).catch(() => null);
+      } else {
+        await this.#say("exact", seen.trim() ? seenText(seen) : UNSURE_TEXT, gen).catch(() => null);
+      }
     }
     if (!this.#stale(gen) && !task.finished)
       this.#finish(task, refusedOnly ? "refused" : nothingRan ? notRunEnd(task) : outcome);
@@ -7143,7 +7285,11 @@ export class LiveAgentLoop {
     const outcome = refused ? "refused" : failed ? "failed" : "simulated";
     // Never pass through a planner's completion summary as proof. An
     // informational answer with no action is labelled as a suggestion.
-    const suggestion = turn.held.join(" ").trim();
+    const rawSuggestion = turn.held.join(" ").trim();
+    const suggestion =
+      rawSuggestion && APPROVAL_QUESTION.test(toSayText(rawSuggestion))
+        ? CLICK_APPROVE_TEXT
+        : rawSuggestion;
     const preview = turn.preview.length ? " I would " + turn.preview.join(", then ") + "." : "";
     const line = refused
       ? "Dry run refused a step. No action was taken." + preview
@@ -7810,13 +7956,21 @@ export class LiveAgentLoop {
         task.talked = true;
         this.#history(task, line, "ok");
         if (this.#mode !== "guide") {
+          // A turn with a real confirmation card already asked on the card; drop any prose
+          // approval question so it never leaks into held speech or `task.answer`.
+          if (task.turnConfirmed && APPROVAL_QUESTION.test(toSayText(line.text))) return;
           // Even a leading line may claim success for a later, refused command.
           // Wait until the complete turn and its effects are known.
           if (!turn.held.includes(line.text)) turn.held.push(line.text);
           return;
         }
-        if (this.#mode === "guide") turn.step.push({ kind: "say", text: line.text });
-        const t = await this.#say("result", line.text, gen);
+        if (this.#mode === "guide") {
+          const kept = APPROVAL_QUESTION.test(toSayText(line.text))
+            ? CLICK_APPROVE_TEXT
+            : line.text;
+          turn.step.push({ kind: "say", text: kept });
+        }
+        const t = await this.#say("result", line.text, gen, false, true);
         // A visible target already accepts clicks while narration plays. Speech alone
         // starts the wait when the instruction finishes.
         if (t !== null && !turn.guideMarked) turn.lastT = Math.max(turn.lastT, t);
@@ -8091,6 +8245,33 @@ export class LiveAgentLoop {
       return null;
     }
     if (plan.kind === "ask") {
+      // A tie among protected apps opens one by the answer alone, so the person's own words must
+      // ask for each protected app in it before the question is put.
+      const guarded =
+        this.#platform === "macos" && this.#share?.kind !== "app"
+          ? (plan.choice?.slot === "app" || plan.choice?.slot === "appFor"
+              ? (plan.choice.entries as readonly AppEntry[])
+              : []
+            ).filter((entry) => opensAlone(entry.bundleId))
+          : [];
+      if (guarded.length > 0) {
+        const said = [task.heard, this.#lastSaid];
+        if (
+          !guarded.every((entry) =>
+            asksForGuardedApp(
+              said,
+              entry.bundleId,
+              entry.names[0] ?? entry.bundleId,
+              // A folder's app tie carries the folder's name, never the app's.
+              plan.choice?.slot === "app" ? name : undefined,
+            ),
+          )
+        ) {
+          this.#history(task, line, "denied", "opens only when the person names it");
+          this.#halt(task, turn, NOT_ASKED_FOR, "refused");
+          return null;
+        }
+      }
       // A tie, or a name close to others: one plain answer ends the request, no guessing.
       task.ended = plan.end;
       task.steps.push("refused");
@@ -8106,8 +8287,7 @@ export class LiveAgentLoop {
     const step = plan.steps[plan.steps.length - 1]!;
     if (step.alone && this.#mode === "act" && this.#share?.kind !== "app") {
       // Words on the screen could have written this line, so the person's own words must ask for it.
-      const before = this.#recent.at(-1)?.request ?? "";
-      if (!asksForGuarded([task.original, before], step)) {
+      if (!asksForGuarded([task.heard, this.#lastSaid], step, folder ? undefined : name)) {
         this.#history(task, line, "denied", "opens only when the person names it");
         this.#halt(task, turn, NOT_ASKED_FOR, "refused");
         return null;
@@ -8143,15 +8323,19 @@ export class LiveAgentLoop {
     text: string,
     gen?: number,
     windowQuestion = false,
+    fromPlanner = false,
   ): Promise<number | null> {
     let line = toSayText(text);
     if (!line || this.#closed || (gen !== undefined && this.#stale(gen))) return null;
-    // A planner can still ask in a say line or summary. A real step has its own
-    // verdict. Without a step, explain the rule without asking for a spoken yes.
-    if (APPROVAL_QUESTION.test(line)) {
-      if (this.#task?.steps.length) return null;
+    // A planner can still ask in a say line or summary. Only planner-authored lines are filtered
+    // (never assistant handoff questions or quoted read-back text). A turn that already showed a
+    // real confirmation card suppresses the prose question; otherwise explain the click-only rule
+    // once per task (even after earlier safe steps).
+    if (fromPlanner && APPROVAL_QUESTION.test(line)) {
+      if (this.#task?.turnConfirmed || this.#task?.explainedApproval) return null;
+      if (this.#task) this.#task.explainedApproval = true;
       kind = "exact";
-      line = "Only a click on Approve can confirm that step.";
+      line = CLICK_APPROVE_TEXT;
     }
     this.#task?.said.push(line);
     if (this.#deps.speak) this.#aloud = `${this.#aloud} ${line}`.slice(-1_000);
@@ -8292,7 +8476,7 @@ export class LiveAgentLoop {
     for (const line of lines) {
       if (this.#stale(gen)) return last;
       if (line.kind === "say") {
-        const t = await this.#say("result", line.text, gen);
+        const t = await this.#say("result", line.text, gen, false, true);
         if (t !== null && !marked) last = Math.max(last, t);
         continue;
       }
@@ -8466,7 +8650,7 @@ export class LiveAgentLoop {
       this.#deps.now() - asked.at < ASSISTANT_ASK_TTL_MS &&
       this.#deps.grants.grant?.session === asked.session &&
       !this.#askedSince(asked.at) &&
-      !this.#isLocalJarvisRequest(text) &&
+      !this.#answersOnThisMac(text) &&
       !showBar(text) &&
       parseRunTests(text) === null &&
       !(this.#can("windowTargets") && windowRequest(text) !== null)
@@ -9490,6 +9674,8 @@ export class LiveAgentLoop {
     }
     if (confirmed) {
       if (!(await this.#grantOk(task, gen))) return;
+      task.turnConfirmed = true;
+      turn.held = turn.held.filter((text) => !APPROVAL_QUESTION.test(toSayText(text)));
       this.#state("waiting");
       const at = target?.point;
       const asked = this.#deps.now();

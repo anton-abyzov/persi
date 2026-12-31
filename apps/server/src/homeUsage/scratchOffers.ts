@@ -5,16 +5,27 @@
  * `scratch-offers.json` beside `home-usage.json`, and removed only when a
  * person asks for that one folder by name (Settings > Machines > Storage > Reclaim).
  *
- * A folder is offered when it holds media or evidence outside rebuildable
+ * Every old folder in a machine scratch root (`<home>/m4/scratch`) is offered
+ * (reason `machine-scratch`), whatever it holds: the automatic pass removes
+ * no whole folder there.
+ *
+ * Elsewhere a folder is offered when it holds media or evidence outside rebuildable
  * folders (`node_modules`, `DerivedData` and the rest of `isOpaqueFolder`),
  * more than 500 MB there or one file over 100 MB, a bare repository, or a Git
  * checkout with work that exists nowhere else: uncommitted, untracked or
  * ignored files (outside rebuildable folders), files Git is told not to
- * watch, a stash, commits on no remote (a remote that is a local folder in
+ * watch, a stash, commits on no remote from any branch, tag or other ref,
+ * its own or a submodule Git folder's (a remote that is a local folder in
  * the scratch folder, or gone, does not count), or linked worktrees outside
  * the folder. Every check fails closed: a walk that hits its limits, a read
  * that fails, a Git command that fails, times out or answers in a form not
  * understood, or a `.git` entry Git does not answer for, offers the folder.
+ *
+ * In the home's own scratch folder, where the automatic pass removes whole
+ * folders, `inspectScratchFolderForRemoval` also offers a folder holding
+ * anything outside Git checkouts besides package installs and empty folders
+ * (reason `own-files`): scripts, prompts, notes and config backups there may
+ * be the only copy.
  *
  * @module homeUsage/scratchOffers
  */
@@ -30,6 +41,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { contentOutsideInstalls } from "../rebuildableContent.ts";
 import { DAY_MS, isOpaqueFolder, SCRATCH_PRUNE_MIN_AGE_MS } from "../scratchPrune.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { decideScratchRetention } from "./scratchRetention.ts";
@@ -38,11 +50,23 @@ import type { WalkChild } from "./walkTree.ts";
 /** In the state folder, beside `home-usage.json`. */
 export const SCRATCH_OFFERS_FILE = "scratch-offers.json";
 
-export const ScratchOfferReason = Schema.Literals(["media", "large", "git-work", "check-failed"]);
+export const ScratchOfferReason = Schema.Literals([
+  "media",
+  "large",
+  "git-work",
+  "check-failed",
+  "machine-scratch",
+  "own-files",
+]);
 export type ScratchOfferReason = typeof ScratchOfferReason.Type;
+/**
+ * What `inspectScratchFolder` can find. `machine-scratch` comes from where the
+ * folder is, and `own-files` only from `inspectScratchFolderForRemoval`.
+ */
+export type ScratchInspectionReason = Exclude<ScratchOfferReason, "machine-scratch" | "own-files">;
 
 export const ScratchOffer = Schema.Struct({
-  /** The folder's real path, a direct child of the scratch folder. */
+  /** The folder's real path, a direct child of one of the scratch roots. */
   path: Schema.String,
   bytes: Schema.Number,
   newestMs: Schema.NullOr(Schema.Number),
@@ -66,6 +90,16 @@ export interface ScratchOffersRead {
 
 const decodeState = Schema.decodeUnknownOption(Schema.fromJsonString(ScratchOffersState));
 const encodeState = Schema.encodeSync(Schema.fromJsonString(ScratchOffersState));
+
+/**
+ * The detail of an old folder in a machine scratch root (`<home>/m4/scratch`)
+ * or another shared scratch folder, where the automatic pass removes no
+ * folder: its scripts, prompts, notes or config backups give the content
+ * checks no reason, yet may be the only copy. Without a machine name (the
+ * home's own scratch folder seen from a fleet install) the detail names none.
+ */
+export const machineScratchOfferDetail = (machine: string | null): string =>
+  `Old work in ${machine === null ? "a shared scratch folder" : `the ${machine} machine's scratch folder`}. It may hold the only copy of scripts, prompts, notes or config backups, so it is never removed automatically.`;
 
 /** Bytes outside rebuildable folders past which a folder is offered. */
 export const SCRATCH_OFFER_LARGE_BYTES = 500e6;
@@ -378,6 +412,50 @@ const worktreeElsewhere = Effect.fn("ScratchOffers.worktreeElsewhere")(function*
   return null;
 });
 
+/** Submodule Git folders checked per clone; more offers the folder. */
+const SUBMODULE_GIT_DIRS_MAX = 100;
+
+/**
+ * The Git folders of submodules under `<commonDir>/modules`, nested ones
+ * included. A submodule removed with `git submodule deinit` keeps its Git
+ * folder, and its commits, only there. Null when the folder cannot be read,
+ * holds something other than Git folders, or holds too many.
+ */
+async function submoduleGitDirs(commonDir: string): Promise<ReadonlyArray<string> | null> {
+  const found: Array<string> = [];
+  let visited = 0;
+  // A folder holding `HEAD` is a Git folder; its own `modules` is searched too.
+  const visit = async (dir: string): Promise<boolean> => {
+    visited += 1;
+    if (visited > SUBMODULE_GIT_DIRS_MAX) return false;
+    const entries = await NodeFS.promises.readdir(dir, { withFileTypes: true });
+    if (entries.some((entry) => entry.name === "HEAD")) {
+      found.push(dir);
+      const nested = entries.find((entry) => entry.name === "modules");
+      if (nested === undefined) return true;
+      return nested.isDirectory() && (await visit(NodePath.join(dir, nested.name)));
+    }
+    for (const entry of entries) {
+      if (entry.name === ".DS_Store" && entry.isFile()) continue;
+      if (!entry.isDirectory()) return false;
+      if (!(await visit(NodePath.join(dir, entry.name)))) return false;
+    }
+    return true;
+  };
+  const top = NodePath.join(commonDir, "modules");
+  try {
+    const stat = await NodeFS.promises.lstat(top);
+    if (!stat.isDirectory()) return null;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : null;
+  }
+  try {
+    return (await visit(top)) ? found : null;
+  } catch {
+    return null;
+  }
+}
+
 interface RepositoryCheck {
   readonly work: ReadonlyArray<string>;
   readonly failed: string | null;
@@ -494,18 +572,32 @@ const checkRepository = Effect.fn("ScratchOffers.checkRepository")(function* (
     const stash = yield* run("stash", ["stash", "list"]);
     if (stash === null || stash.exitCode !== 0) return failed("its stash could not be read");
     if (stash.stdoutTruncated || stash.stdout.trim() !== "") work.push("a stash");
-    const branches = yield* run("branches", [
-      "log",
-      "--branches",
-      "--not",
-      "--remotes",
-      "-1",
-      "--format=%H",
-    ]);
-    if (branches === null || branches.exitCode !== 0)
-      return failed("its branches could not be compared with the remotes");
-    if (branches.stdoutTruncated || branches.stdout.trim() !== "")
-      work.push("a branch with commits on no remote");
+    // Every ref counts, not only branches: a local tag, note or other ref
+    // can be the only thing that keeps a commit.
+    const refs = yield* run("refs", ["log", "--all", "--not", "--remotes", "-1", "--format=%H"]);
+    if (refs === null || refs.exitCode !== 0)
+      return failed("its branches and tags could not be compared with the remotes");
+    if (refs.stdoutTruncated || refs.stdout.trim() !== "")
+      work.push("a branch, tag or other ref with commits on no remote");
+    const modules = yield* Effect.promise(() => submoduleGitDirs(commonDirReal));
+    if (modules === null) return failed("its submodule Git folders could not be read");
+    for (const module of modules) {
+      const name = NodePath.relative(commonDirReal, module);
+      const moduleRefs = yield* run("submoduleRefs", [
+        "--git-dir",
+        module,
+        "log",
+        "--all",
+        "--not",
+        "--remotes",
+        "-1",
+        "--format=%H",
+      ]);
+      if (moduleRefs === null || moduleRefs.exitCode !== 0)
+        return failed(`its submodule Git folder ${name} could not be read`);
+      if (moduleRefs.stdoutTruncated || moduleRefs.stdout.trim() !== "")
+        work.push(`a submodule Git folder with commits on no remote (${name})`);
+    }
     // Linked worktrees outside this folder lose their Git folder with it.
     const worktrees = yield* run(
       "worktrees",
@@ -522,10 +614,15 @@ const checkRepository = Effect.fn("ScratchOffers.checkRepository")(function* (
 
 export interface ScratchInspection {
   /** Empty when the folder may be removed. */
-  readonly reasons: ReadonlyArray<ScratchOfferReason>;
+  readonly reasons: ReadonlyArray<ScratchInspectionReason>;
   readonly detail: string;
   /** Newest change the walk saw (outside rebuildable folders and `.git`). */
   readonly newestMs: number | null;
+  /**
+   * Real paths of the checkouts the Git checks ran on and found nothing in
+   * that exists only here. A `.git` anywhere else was never asked about.
+   */
+  readonly checkouts: ReadonlyArray<string>;
 }
 
 /** Decides whether `folder` is removed or offered. Never fails. */
@@ -533,7 +630,7 @@ export const inspectScratchFolder = Effect.fn("ScratchOffers.inspect")(function*
   git: GitVcsDriver.GitVcsDriver["Service"],
   folder: string,
 ) {
-  const reasons = new Set<ScratchOfferReason>();
+  const reasons = new Set<ScratchInspectionReason>();
   const details: Array<string> = [];
   const scanned = yield* Effect.tryPromise((signal) => scanFolder(folder, signal)).pipe(
     Effect.timeoutOption(SCAN_TIMEOUT),
@@ -550,6 +647,7 @@ export const inspectScratchFolder = Effect.fn("ScratchOffers.inspect")(function*
       reasons: ["check-failed"],
       detail: `${scanned}.`,
       newestMs: null,
+      checkouts: [],
     } satisfies ScratchInspection;
   const scan = scanned;
   if (scan.incomplete !== null) {
@@ -571,6 +669,7 @@ export const inspectScratchFolder = Effect.fn("ScratchOffers.inspect")(function*
   }
   const folderReal = yield* realOrNull(folder);
   const scratchRoot = yield* realOrNull(NodePath.dirname(folder));
+  const checkouts: Array<string> = [];
   for (const repository of scan.repositories) {
     const where = NodePath.relative(folder, repository.dir) || "The folder";
     if (repository.kind === "odd") {
@@ -597,13 +696,73 @@ export const inspectScratchFolder = Effect.fn("ScratchOffers.inspect")(function*
       reasons.add("git-work");
       details.push(`${where}: ${check.work.join(", ")}.`);
     }
+    if (check.failed === null && check.work.length === 0) {
+      const real = yield* realOrNull(repository.dir);
+      if (real !== null) checkouts.push(real);
+    }
   }
   return {
     reasons: [...reasons],
     detail: details.join(" "),
     newestMs: scan.newestMs,
+    checkouts,
   } satisfies ScratchInspection;
 });
+
+/** What the automatic pass reads before it removes a folder. */
+export interface ScratchPassInspection extends Omit<ScratchInspection, "reasons"> {
+  readonly reasons: ReadonlyArray<Exclude<ScratchOfferReason, "machine-scratch">>;
+}
+
+/**
+ * `inspectScratchFolder`, plus, when that finds no reason, a reason to keep
+ * `folder` when it holds anything besides package installs, empty folders and
+ * Git checkouts the Git checks above cover: outside a repository no ignore
+ * rule proves a file is generated, so it may be the only copy. A walk that
+ * cannot finish keeps the folder too. For the automatic pass in the home's
+ * own scratch folder, the only pass that removes whole folders. Never fails.
+ */
+export const inspectScratchFolderForRemoval = Effect.fn("ScratchOffers.inspectForRemoval")(
+  function* (git: GitVcsDriver.GitVcsDriver["Service"], folder: string) {
+    const inspection = yield* inspectScratchFolder(git, folder);
+    // Already offered for what it holds: the walk would add nothing that matters.
+    if (inspection.reasons.length > 0) return inspection satisfies ScratchPassInspection;
+    const own = yield* Effect.try(() =>
+      contentOutsideInstalls(folder, { verified: new Set(inspection.checkouts) }),
+    ).pipe(Effect.orElseSucceed(() => ({ text: "its contents could not be read", example: null })));
+    if (own === null) return inspection satisfies ScratchPassInspection;
+    return {
+      reasons: [own.example === null ? "check-failed" : "own-files"],
+      detail:
+        own.example === null
+          ? `Not fully checked for files of its own: ${own.text}.`
+          : `It holds files of its own that may be the only copy, such as ${own.example}, so it is never removed automatically.`,
+      newestMs: inspection.newestMs,
+      checkouts: inspection.checkouts,
+    } satisfies ScratchPassInspection;
+  },
+);
+
+/**
+ * The walk of `inspectScratchFolderForRemoval` alone, read again right
+ * before a removal: why `folder` keeps, or null. Only the checkouts that
+ * inspection verified (`checkouts`) are passed over, and only when nothing
+ * in them or their Git folders changed after `unchangedSince` (see
+ * `CheckedCheckouts`). Never fails.
+ */
+export const scratchOwnFilesNow = (
+  folder: string,
+  checks: { readonly checkouts: ReadonlyArray<string>; readonly unchangedSince: number },
+): Effect.Effect<string | null> =>
+  Effect.try(() =>
+    contentOutsideInstalls(folder, {
+      verified: new Set(checks.checkouts),
+      unchangedSince: checks.unchangedSince,
+    }),
+  ).pipe(
+    Effect.map((own) => (own === null ? null : `it now ${own.text}`)),
+    Effect.orElseSucceed(() => "its contents could not be read again"),
+  );
 
 /** The recorded offers; a missing or unreadable file reads as none. */
 export const readScratchOffers = Effect.fn("ScratchOffers.read")(function* (stateDir: string) {
@@ -643,7 +802,9 @@ export interface RemoveOfferedResult {
 /**
  * Removes one offered folder a person asked for. `requested` is only looked
  * up in the offers file; the path used is the file's. It must still be a real
- * folder directly in the scratch folder, unchanged since it was offered, and
+ * folder directly in one of the scratch roots given (the primary
+ * `scratchRoots` or one of `otherScratchRoots`, never any other parent),
+ * unchanged since it was offered, kept by no rule in `keepReason`, and
  * pass the automatic pass's guards again: no running process works in it,
  * nothing changed in it for a week, and (last, right before removal) no
  * thread, session, terminal or project owns it. The folder is measured again
@@ -661,11 +822,15 @@ export const removeOfferedScratch = Effect.fn("ScratchOffers.removeOffered")(fun
   readonly requested: string;
   /** The scratch folder's real path first, then any other spelling. */
   readonly scratchRoots: ReadonlyArray<string>;
+  /** The home's other scratch roots, each its real path first, then any other spelling. */
+  readonly otherScratchRoots?: ReadonlyArray<ReadonlyArray<string>>;
   readonly foldCase: boolean;
   readonly now: Effect.Effect<number>;
   readonly processCwds: Effect.Effect<ReadonlyArray<string> | null>;
-  /** Measures one direct child of the scratch folder again. */
-  readonly measureChild: (name: string) => Effect.Effect<WalkChild | null, E1>;
+  /** Measures one direct child of the scratch root `root` (a real path) again. */
+  readonly measureChild: (name: string, root: string) => Effect.Effect<WalkChild | null, E1>;
+  /** Why the folder must stay besides age, use and ownership, or null; read under the lease. */
+  readonly keepReason?: (path: string) => Effect.Effect<string | null>;
   readonly isOwned: (path: string) => Effect.Effect<boolean, E2>;
   /** Removes the folder; runs inside `lease`, so it must not take the lease itself. */
   readonly remove: (path: string) => Effect.Effect<void, E3>;
@@ -676,23 +841,29 @@ export const removeOfferedScratch = Effect.fn("ScratchOffers.removeOffered")(fun
     bytes,
     reason,
   });
-  const realRoot = input.scratchRoots[0];
-  if (realRoot === undefined) return refuse("the scratch folder is unknown");
+  const groups = [input.scratchRoots, ...(input.otherScratchRoots ?? [])].filter(
+    (group) => group.length > 0,
+  );
+  if (groups.length === 0) return refuse("the scratch folder is unknown");
   const { offers } = yield* readScratchOffers(input.stateDir);
   const offer = offers.find((entry) => entry.path === input.requested);
   if (offer === undefined) return refuse("it is not offered");
   const target = offer.path;
   const name = NodePath.basename(target);
+  // Its parent must be one of the scratch roots by real path, never any other folder.
+  const roots = groups.find((group) => group[0] === NodePath.dirname(target));
+  const realRoot = roots?.[0];
   if (
+    roots === undefined ||
+    realRoot === undefined ||
     name === "" ||
     name === "." ||
     name === ".." ||
-    NodePath.dirname(target) !== realRoot ||
     NodePath.join(realRoot, name) !== target
   )
     return refuse("it is not directly in the scratch folder", offer.bytes);
   // Measured outside the lease: the walk of a large folder can take minutes.
-  const fresh = yield* input.measureChild(name).pipe(Effect.orElseSucceed(() => null));
+  const fresh = yield* input.measureChild(name, realRoot).pipe(Effect.orElseSucceed(() => null));
   if (fresh === null || fresh.newestMs === null)
     return refuse("its contents could not be read again", offer.bytes);
   if (offer.newestMs === null || fresh.newestMs > offer.newestMs)
@@ -710,7 +881,7 @@ export const removeOfferedScratch = Effect.fn("ScratchOffers.removeOffered")(fun
       const cwds = yield* input.processCwds;
       if (cwds === null) return refuse("running processes' folders are unknown", offer.bytes);
       const [decision] = decideScratchRetention({
-        scratchRoots: input.scratchRoots,
+        scratchRoots: roots,
         children: [fresh],
         processCwds: cwds,
         afterDays: SCRATCH_PRUNE_MIN_AGE_MS / DAY_MS,
@@ -720,6 +891,8 @@ export const removeOfferedScratch = Effect.fn("ScratchOffers.removeOffered")(fun
       });
       if (decision === undefined || decision.action !== "remove")
         return refuse(decision?.reason ?? "it is gone", offer.bytes);
+      const keep = input.keepReason === undefined ? null : yield* input.keepReason(target);
+      if (keep !== null) return refuse(keep, offer.bytes);
       // Owners last, right before removal; an unreadable owner list keeps it.
       if (yield* input.isOwned(target).pipe(Effect.orElseSucceed(() => true)))
         return refuse("a thread, session, terminal or project uses it", offer.bytes);

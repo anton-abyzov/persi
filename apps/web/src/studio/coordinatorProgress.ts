@@ -14,7 +14,11 @@ type ProgressRun = {
   readonly ordinal: number;
   readonly status: string;
   readonly requestedAt: unknown;
+  readonly completedAt?: unknown;
+  readonly startedAt?: unknown;
+  readonly rootNodeId?: string | null | undefined;
   readonly userMessageId?: string | null;
+  readonly queueHeld?: boolean | null | undefined;
 };
 
 export type ProgressItem = {
@@ -22,7 +26,29 @@ export type ProgressItem = {
   readonly ordinal: number;
   readonly type: string;
   readonly status: string;
+  readonly nodeId?: string | null | undefined;
   readonly toolName?: string | null;
+  readonly failure?: { readonly class?: string | null | undefined } | null | undefined;
+};
+
+export type CoordinatorRunLike = {
+  readonly id?: string;
+  readonly ordinal?: number;
+  readonly status: string;
+  readonly completedAt?: unknown;
+  readonly startedAt?: unknown;
+  readonly rootNodeId?: string | null | undefined;
+  readonly userMessageId?: string | null | undefined;
+  readonly queueHeld?: boolean | null | undefined;
+};
+
+export type CoordinatorLimitItemLike = {
+  readonly runId: string | null;
+  readonly ordinal?: number;
+  readonly type: string;
+  readonly status: string;
+  readonly nodeId?: string | null | undefined;
+  readonly failure?: { readonly class?: string | null | undefined } | null | undefined;
 };
 
 export type CoordinatorProgress = {
@@ -37,6 +63,83 @@ export type CoordinatorProgress = {
 const ACTIVE = new Set(["queued", "preparing", "starting", "running", "waiting"]);
 const EXECUTING = new Set(["preparing", "starting", "running", "waiting"]);
 const ANSWER_LABEL = "Waiting for an answer";
+
+function latestExecutedCoordinatorRun<T extends CoordinatorRunLike>(
+  runs: ReadonlyArray<T>,
+): T | null {
+  let latest: T | null = null;
+  const endMs = (run: T) => {
+    if (run.completedAt === null || run.completedAt === undefined) return Number.POSITIVE_INFINITY;
+    return epochMillis(run.completedAt) ?? Number.POSITIVE_INFINITY;
+  };
+  for (const run of runs) {
+    if (run.status === "queued") continue;
+    if (run.status === "cancelled" && run.startedAt === null) continue;
+    if (latest === null) {
+      latest = run;
+      continue;
+    }
+    const left = endMs(run);
+    const right = endMs(latest);
+    if (left > right || (left === right && (run.ordinal ?? 0) >= (latest.ordinal ?? 0))) {
+      latest = run;
+    }
+  }
+  return latest;
+}
+
+function hasUsageLimitFailureItem(
+  run: CoordinatorRunLike,
+  turnItems: ReadonlyArray<CoordinatorLimitItemLike> | undefined,
+): boolean {
+  if (run.id === undefined || turnItems === undefined) return false;
+  let latest: CoordinatorLimitItemLike | null = null;
+  for (const item of turnItems) {
+    if (item.type !== "error" || item.status !== "failed" || item.runId !== run.id) continue;
+    if (
+      run.rootNodeId !== undefined &&
+      run.rootNodeId !== null &&
+      item.nodeId !== undefined &&
+      item.nodeId !== null &&
+      item.nodeId !== run.rootNodeId
+    )
+      continue;
+    if (latest === null || (item.ordinal ?? 0) >= (latest.ordinal ?? 0)) latest = item;
+  }
+  return latest?.failure?.class === "usage_limit";
+}
+
+/**
+ * Drops queued runs the server will not drain right now: any run explicitly
+ * held (`queueHeld`), plus any unheld queued run sitting behind a held queue
+ * or a usage-limit stop when nothing is executing (matching `startNextQueuedRun`).
+ * Server limit-continuation runs stay visible so their starting status reads live.
+ */
+export function unpausedCoordinatorRuns<T extends CoordinatorRunLike>(
+  runs: ReadonlyArray<T> | null | undefined,
+  options?: {
+    readonly latestFailureClass?: string | null | undefined;
+    readonly turnItems?: ReadonlyArray<CoordinatorLimitItemLike> | undefined;
+  },
+): ReadonlyArray<T> {
+  const list = runs ?? [];
+  if (list.length === 0) return list;
+  const hasExecuting = list.some((run) => EXECUTING.has(run.status));
+  const hasHeldQueue = list.some((run) => run.status === "queued" && run.queueHeld === true);
+  const latestExecuted = hasExecuting ? null : latestExecutedCoordinatorRun(list);
+  const blockedByLimit =
+    latestExecuted?.status === "failed" &&
+    (options?.latestFailureClass === "usage_limit" ||
+      (options?.latestFailureClass == null &&
+        hasUsageLimitFailureItem(latestExecuted, options?.turnItems)));
+  const queuePaused = !hasExecuting && (hasHeldQueue || blockedByLimit);
+  return list.filter((run) => {
+    if (run.status !== "queued") return true;
+    if (run.queueHeld === true) return false;
+    if (queuePaused && limitContinuationKind(run.userMessageId ?? "") === null) return false;
+    return true;
+  });
+}
 
 export function toolLabel(name: string): string {
   const tool = name.replace(/^mcp__.+?__/, "");
@@ -100,11 +203,19 @@ export function latestWorkStep(items: ReadonlyArray<ProgressItem>): string | nul
   );
 }
 
-export function coordinatorProgress(projection: {
-  readonly runs?: ReadonlyArray<ProgressRun>;
-  readonly turnItems?: ReadonlyArray<ProgressItem>;
-}): CoordinatorProgress | null {
-  const active = (projection.runs ?? [])
+export function coordinatorProgress(
+  projection: {
+    readonly runs?: ReadonlyArray<ProgressRun>;
+    readonly turnItems?: ReadonlyArray<ProgressItem>;
+  },
+  options?: {
+    readonly latestFailureClass?: string | null | undefined;
+  },
+): CoordinatorProgress | null {
+  const active = unpausedCoordinatorRuns(projection.runs, {
+    latestFailureClass: options?.latestFailureClass,
+    turnItems: projection.turnItems,
+  })
     .filter((run) => ACTIVE.has(run.status))
     .toSorted((left, right) => left.ordinal - right.ordinal);
   const run = active.find((candidate) => EXECUTING.has(candidate.status)) ?? active[0];

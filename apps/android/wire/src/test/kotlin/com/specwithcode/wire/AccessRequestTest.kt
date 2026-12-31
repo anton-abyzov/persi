@@ -163,6 +163,15 @@ class AccessRequestCopyTest {
         assertEquals("Claude wants to use something on your computer", AccessRequestCopy.headline(" Claude ", emptyList()))
     }
 
+    @Test fun signInIsForAnotherDevice() {
+        val site = listOf(AccessRequestCopy.SubjectName("sign-in", "app.squareup.com"))
+        assertTrue(AccessRequestCopy.isSignIn(site))
+        assertFalse(AccessRequestCopy.isSignIn(listOf(app)))
+        assertEquals("Claude needs you to sign in to app.squareup.com", AccessRequestCopy.headline("Claude", site))
+        assertEquals("You only", AccessRequestCopy.subjectTag(site.single()))
+        assertTrue(AccessRequestCopy.note(site).endsWith("Open this thread in Persi on a computer to sign in."))
+    }
+
     @Test fun tagIsAll() {
         assertEquals("All", AccessRequestCopy.subjectTag(app))
         assertEquals("All", AccessRequestCopy.subjectTag(iphone))

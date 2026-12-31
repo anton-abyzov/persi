@@ -36,7 +36,8 @@ export const FLEET_MANAGER_SUBJECT = "fleet-invitation";
  * type a code here, and the startup link still counts as owner, so this gives no
  * more than a shell already has. Only its own fleet key (a coordinator session from
  * its invitation, bound to its proof key; `auth session issue` mints neither), and only
- * to approve: never deny or remove.
+ * to approve: never deny or remove. Not a machine marked as someone else's: a device
+ * it approved would carry no mark and have all it is refused itself (1296).
  */
 const isFleetManager = (session: ApproverSession): boolean =>
   session.principal?.kind === "coordinator" &&
@@ -124,13 +125,18 @@ export const deviceApprover = (
   session: ApproverSession,
   isApproved: (key: string) => Effect.Effect<boolean>,
   startupLinkCounts: Effect.Effect<boolean> = Effect.succeed(true),
-  options: { readonly toApprove?: boolean } = {},
+  options: {
+    readonly toApprove?: boolean;
+    /** Whether the asking machine is the owner's own (`machineMayReceiveSecrets`); no when left out. */
+    readonly ownMachine?: Effect.Effect<boolean>;
+  } = {},
 ): Effect.Effect<DeviceApprover | null> =>
   Effect.gen(function* () {
     if (session.principal?.kind === "coordinator") {
       if (options.toApprove !== true || !isFleetManager(session)) return null;
       // The startup link counts only while no desktop app is set up here.
       if (!(yield* startupLinkCounts)) return null;
+      if (options.ownMachine === undefined || !(yield* options.ownMachine)) return null;
       return {
         kind: "fleet-manager",
         name: session.clientLabel?.trim().slice(0, 80) || "the machine that manages it",

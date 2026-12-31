@@ -1,4 +1,5 @@
 import { teamRulesHoldRefusal, teamRulesStricterMode } from "@specweave-studio/shared/teamRules";
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { wakeBeforeLaunch } from "../cloudEnvironments/launchWake.ts";
 import { currentTeamRules } from "../teamRules/TeamRules.ts";
 import * as DateTime from "effect/DateTime";
@@ -1198,7 +1199,9 @@ const make = Effect.gen(function* () {
         modelSelection === undefined &&
         /Pass modelSelection/u.test(attempt.failure.remoteMessage ?? "")
       ) {
-        const fallback = input.localProject?.defaultModelSelection ?? null;
+        const savedDefault = input.localProject?.defaultModelSelection ?? null;
+        // A saved default never carries a long-running effort to the worker it starts.
+        const fallback = savedDefault === null ? null : withoutLongRunningEffort(savedDefault);
         const translated =
           fallback === null
             ? undefined

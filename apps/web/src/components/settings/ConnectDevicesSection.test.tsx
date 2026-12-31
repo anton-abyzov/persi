@@ -2,7 +2,13 @@ import type { ConnectDevicesSnapshot } from "@specweave-studio/contracts/connect
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { approveOutcomeMessage, connectDeviceName, isCompleteApprovalCode, makeSeenNotices, takeUnseenNotices } from "../../studio/connectDevices.logic";
+import {
+  approveOutcomeMessage,
+  connectDeviceName,
+  isCompleteApprovalCode,
+  makeSeenNotices,
+  takeUnseenNotices,
+} from "../../studio/connectDevices.logic";
 import { ConnectDevicesList, type ConnectDevicesListActions } from "../devices/ConnectDeviceViews";
 
 const actions: ConnectDevicesListActions = {
@@ -87,7 +93,6 @@ describe("device approval copy", () => {
 });
 
 describe("Devices that can use this machine", () => {
-
   it("lists waiting devices apart from allowed ones, with one code box and IDs (1406)", () => {
     const twoPhones = snapshot({
       devices: [{ ...snapshot().devices[0]!, label: "iPhone", shortId: "ABCD" }],
@@ -117,6 +122,20 @@ describe("Devices that can use this machine", () => {
     expect(allowed).toBeGreaterThan(waiting);
     expect(html.indexOf("ID TSKR")).toBeLessThan(allowed);
     expect(html.indexOf("ID ABCD")).toBeGreaterThan(allowed);
+  });
+
+  it("lists approved devices with who approved them and a Remove button", () => {
+    const html = renderToStaticMarkup(
+      <ConnectDevicesList
+        snapshot={snapshot({ pending: [] })}
+        actions={actions}
+        allowedOpenAtStart
+      />,
+    );
+    expect(html).toContain("Anton&#x27;s MacBook");
+    expect(html).toMatch(/Approved .+ by this machine/);
+    expect(html).toContain(">Remove<");
+    expect(html).not.toContain("data-device-code-form");
   });
 
   it("flags devices the update kept until the owner confirms the list once", () => {
@@ -190,6 +209,21 @@ describe("New device approved notices on other devices", () => {
 });
 
 describe("approval notices when storage cannot save", () => {
+  it("shows each notice once per session when localStorage refuses to save", () => {
+    const storage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    const take = makeSeenNotices(() => storage);
+    const notice = { id: "n1", at: "2026-11-13T15:00:00.000Z", message: "New device approved" };
+    expect(take("env-1", [notice])).toEqual([notice]);
+    // The next poll returns the same notice: it is not shown again.
+    expect(take("env-1", [notice])).toEqual([]);
+    expect(take("env-2", [notice])).toEqual([notice]);
+  });
+
   it("keeps seen notices across reloads when storage works", () => {
     const saved = new Map<string, string>();
     const storage = {

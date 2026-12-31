@@ -28,22 +28,33 @@ describe("jarvisModelRoles", () => {
     expect(JARVIS_JOBS).toEqual(["plans", "hears", "speaks"]);
   });
 
-  it("marks GPT-6.1 Terra recommended for planning on the ChatGPT plan and on an OpenAI key", () => {
-    const plan = job({ provider: "codex-plan", model: "gpt-6.1-terra" }, "plans");
+  it("marks GPT-6.2 Sol recommended on the ChatGPT plan and GPT-6.1 Terra on an OpenAI key", () => {
+    const plan = job({ provider: "codex-plan", model: "gpt-6.2-sol" }, "plans");
     expect(plan).toMatchObject({
       payer: "chatgpt-plan",
       mark: "recommended",
-      value: "GPT-6.1 Terra",
+      value: "GPT-6.2 Sol",
+      why: "This job must see your screen and act. Does long tasks without waiting. Missed 3 of 20 test screens.",
     });
     const key = job({ provider: "openai", model: "gpt-6.1-terra", hasKey: true }, "plans");
     expect(key).toMatchObject({ payer: "openai-key", mark: "recommended" });
     expect(key.why).toBe("This job must see your screen and act. About 1.7 s a step in testing.");
   });
 
-  it("never marks another planner recommended and names the recommended one instead", () => {
+  it("never marks another planner recommended and backs the route's recommendation with its own recorded check", () => {
+    for (const model of ["gpt-6.1-terra", "gpt-6.3-astra", ""]) {
+      const row = job({ provider: "codex-plan", model }, "plans");
+      expect(row).toMatchObject({
+        payer: "chatgpt-plan",
+        mark: null,
+        why: "This job must see your screen and act. GPT-6.2 Sol is recommended for it. Does long tasks without waiting. Missed 3 of 20 test screens.",
+      });
+      expect(row.why).not.toContain("1.9 s");
+      expect(row.why).not.toContain("2.3 s");
+    }
+    expect(job({ provider: "codex-plan", model: "" }, "plans").value).toBe("Not chosen yet");
     for (const [patch, payer] of [
       [{ provider: "openai", model: "gpt-6.3-astra" }, "openai-key"],
-      [{ provider: "codex-plan", model: "gpt-6.2-sol" }, "chatgpt-plan"],
       [{ provider: "anthropic", model: "claude-sonnet-5-5" }, "anthropic-key"],
       [{ provider: "openai-compatible", model: "llava" }, "own-server"],
     ] as const) {

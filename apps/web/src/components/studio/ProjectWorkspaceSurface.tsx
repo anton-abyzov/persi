@@ -1,3 +1,4 @@
+import { withoutLongRunningEffort } from "@specweave-studio/shared/effortLevel";
 import { ProjectAgent } from "./ProjectAgent";
 import { showProjectAgentFallback } from "./ProjectAgent.logic";
 import { useHandsOnThisMac } from "../sidebar/useHandsOnThisMac";
@@ -253,7 +254,7 @@ import { usePublishSubagentPeek } from "../../studio/subagentPeekStore";
 import { useThreadSubagents } from "./shell/SubagentsChip";
 import { useOpenLink } from "../../browser/useOpenLink";
 import { ProjectWorkerPane } from "./ProjectWorkerPane";
-import { coordinatorProgress } from "../../studio/coordinatorProgress";
+import { coordinatorProgress, unpausedCoordinatorRuns } from "../../studio/coordinatorProgress";
 import { Tip } from "./shell/Tip";
 import { CoordinatorMachineTag } from "./CoordinatorMachineTag";
 import { CoordinatorTopBar, TopBarFold } from "./shell/CoordinatorTopBar";
@@ -467,6 +468,9 @@ export function ProjectWorkspaceSurface({
       mainCoordinatorId,
       !pageHidden,
       loadedProjects,
+      selected !== null || restoringThread,
+      // Once the project's read answers without a coordinator, nothing subscribes to wait for.
+      conversationCoordinatorId,
     );
   // "Open coordinator on X" only where X kept a conversation of its own.
   const checkouts = useMemo(
@@ -809,15 +813,25 @@ export function ProjectWorkspaceSurface({
     coordinatorRef?.environmentId ?? null,
     coordinatorRef?.threadId ?? null,
   );
+  const latestCoordinatorFailureClass = coordinator?.runtime?.lastErrorClass;
   // What the coordinator is doing this second; it answers a send before any reply is written.
+  const unpausedCoordinatorThreadRuns = unpausedCoordinatorRuns(
+    coordinatorThread?.projection.runs,
+    {
+      latestFailureClass: latestCoordinatorFailureClass,
+      turnItems: coordinatorThread?.projection.turnItems,
+    },
+  );
   const coordinatorWork = coordinatorThread
-    ? coordinatorProgress(coordinatorThread.projection)
+    ? coordinatorProgress(coordinatorThread.projection, {
+        latestFailureClass: latestCoordinatorFailureClass,
+      })
     : null;
   const coordinatorWorking = coordinatorWork !== null;
   // Read when a send's response lands, which can be after its whole turn ran.
-  const latestCoordinatorRuns = useLatestRef(coordinatorThread?.projection.runs);
+  const latestCoordinatorRuns = useLatestRef(unpausedCoordinatorThreadRuns);
   const latestCoordinatorWorking = useLatestRef(coordinatorWorking);
-  const latestRunOrdinal = latestOrdinal(coordinatorThread?.projection.runs);
+  const latestRunOrdinal = latestOrdinal(unpausedCoordinatorThreadRuns);
   const failedRunId = coordinatorFailure?.runId ?? null;
   const latestFailedRunId = useLatestRef(failedRunId);
   useEffect(() => {
@@ -2653,9 +2667,11 @@ export function ProjectWorkspaceSurface({
                           coordinator={mainCoordinatorId}
                           model={
                             threadTrack === undefined
-                              ? (project.defaultModelSelection ??
-                                trackSettings?.defaultModelSelection ??
-                                model)
+                              ? newThreadModel(
+                                  project.defaultModelSelection ??
+                                    trackSettings?.defaultModelSelection ??
+                                    model,
+                                )
                               : threadTrack
                           }
                           tracks={threadTrack !== undefined}
@@ -3152,4 +3168,9 @@ export function ProjectWorkspaceSurface({
       </div>
     </SidebarInset>
   );
+}
+
+/** The model a new thread here starts on: never another thread's or a default's long-running effort. */
+function newThreadModel(selection: ModelSelection | null | undefined): ModelSelection | null {
+  return selection ? withoutLongRunningEffort(selection) : null;
 }

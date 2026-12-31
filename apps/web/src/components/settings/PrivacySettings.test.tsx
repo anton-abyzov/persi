@@ -1,4 +1,5 @@
-import { beforeEach, expect, it, vi } from "vite-plus/test";
+import * as Option from "effect/Option";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { reactHookHarness as hooks } from "../../test/reactHookHarness";
 import { visitElements } from "../../test/reactElementTree";
 
@@ -6,13 +7,18 @@ const effects = vi.hoisted(() => [] as (() => void)[]);
 const state = vi.hoisted(() => ({
   environment: {
     environmentId: "host-a",
-    serverConfig: null as null | { observability: Record<string, unknown> },
+    serverConfig: null as null | {
+      observability: Record<string, unknown>;
+      environment?: Record<string, unknown>;
+    },
     connection: { phase: "connected" },
   },
   crashReportsEnabled: true,
   updateSettings: vi.fn(),
   allowed: true,
   traceRequest: vi.fn(() => "trace-query"),
+  traces: null as Record<string, unknown> | null,
+  refreshTraces: vi.fn(),
 }));
 
 vi.mock("react", async (original) => {
@@ -38,7 +44,16 @@ vi.mock("@specweave-studio/client-runtime/state/usage-access", () => ({
   resolveUsageAccess: () => ({ canReadDiagnostics: state.allowed, error: null }),
 }));
 vi.mock("../../state/query", () => ({
-  useEnvironmentQuery: () => ({ data: null, error: null, isPending: false, isSuccess: false }),
+  useEnvironmentQuery: (query: unknown) => {
+    const data = query === "trace-query" ? state.traces : null;
+    return {
+      data,
+      error: null,
+      isPending: false,
+      isSuccess: data !== null,
+      refresh: state.refreshTraces,
+    };
+  },
 }));
 vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: () => "session-query" },
@@ -59,6 +74,7 @@ vi.mock("./useScopedSettings", () => ({
 import {
   CrashReportsSettingRow,
   DiagnosticsReportPreview,
+  downloadPrivateDiagnosticsReport,
   PrivacySettingsPanel,
 } from "./PrivacySettings";
 import { Switch } from "../ui/switch";
@@ -96,12 +112,18 @@ const report: PrivateDiagnosticsReport = {
   },
   excluded: [],
 };
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 beforeEach(() => {
   hooks.reset();
   effects.length = 0;
   state.environment.environmentId = "host-a";
   state.allowed = true;
   state.traceRequest.mockClear();
+  state.traces = null;
+  state.refreshTraces.mockClear();
   state.environment.serverConfig = null;
   state.crashReportsEnabled = true;
   state.updateSettings.mockClear();
@@ -135,6 +157,14 @@ it("a new preview starts with consent unset", () => {
   expect(visitElements(tree, (node) => node.type === Button)!.props.disabled).toBe(true);
 });
 
+const baseObservability = {
+  logsDirectoryPath: "~/logs",
+  localTracingEnabled: true,
+  otlpTracesEnabled: false,
+  otlpMetricsEnabled: false,
+  otlpLogsEnabled: false,
+};
+
 function renderPage(runEffects = false) {
   hooks.beginRender();
   effects.length = 0;
@@ -160,6 +190,36 @@ it("does not request trace diagnostics until Preview is clicked", () => {
   });
   expect(visitElements(tree, (node) => node.type === DiagnosticsReportPreview)).toBeNull();
 });
+it("replaces the preview, and so its consent, on every request even when the report is the same", () => {
+  state.environment.serverConfig = {
+    observability: baseObservability,
+    environment: { serverVersion: "1.0.7", platform: { os: "darwin", arch: "arm64" } },
+  };
+  state.traces = { commonFailures: [], error: Option.none(), partialFailure: Option.none() };
+  const preview = () =>
+    visitElements(renderPage(), (node) => node.type === DiagnosticsReportPreview)!;
+  (previewButton(renderPage(true)).props.onClick as () => void)();
+  const first = preview();
+  (previewButton(renderPage()).props.onClick as () => void)();
+  const second = preview();
+  expect(state.refreshTraces).toHaveBeenCalledTimes(1);
+  expect(second.props.report).toEqual(first.props.report);
+  expect(second.key).not.toBe(first.key);
+});
+it("saves the same text the preview shows", async () => {
+  const link = { href: "", download: "", click: vi.fn() };
+  const blobs: Blob[] = [];
+  vi.stubGlobal("document", { createElement: () => link });
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    blobs.push(blob as Blob);
+    return "blob:report";
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  downloadPrivateDiagnosticsReport(report);
+  expect(link.click).toHaveBeenCalledTimes(1);
+  expect(link.href).toBe("blob:report");
+  expect(await blobs[0]!.text()).toBe(JSON.stringify(report, null, 2));
+});
 it("clears a pending preview when the environment changes, including switching back", () => {
   let tree = renderPage(true);
   (previewButton(tree).props.onClick as () => void)();
@@ -180,13 +240,6 @@ it("keeps Preview disabled and makes no diagnostic request without read permissi
   expect(state.traceRequest).not.toHaveBeenCalled();
 });
 
-const baseObservability = {
-  logsDirectoryPath: "~/logs",
-  localTracingEnabled: true,
-  otlpTracesEnabled: false,
-  otlpMetricsEnabled: false,
-  otlpLogsEnabled: false,
-};
 function crashRow(observability: Record<string, unknown> | undefined) {
   hooks.beginRender();
   const tree = CrashReportsSettingRow({ observability: observability as never });

@@ -98,6 +98,14 @@ function render(api: SystemFilesApi, extra: { canEdit?: boolean } = {}) {
 }
 
 describe("FilesBrowser", () => {
+  it("hides dot paths among the repository's source files", async () => {
+    const { api } = fakeFilesApi(FILES);
+    render(api);
+    await flush();
+    expect(row("src/theme.css")).not.toBeNull();
+    expect($('[data-path="src/.env.css"]')).toBeNull();
+  });
+
   it("previews markdown when a file is clicked, with its details and Go to", async () => {
     const { api } = fakeFilesApi(FILES);
     const { onGoToSection } = render(api);

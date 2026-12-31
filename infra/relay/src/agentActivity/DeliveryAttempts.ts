@@ -9,7 +9,8 @@ import * as Crypto from "effect/Crypto";
 import * as Schema from "effect/Schema";
 
 import * as RelayDb from "../db.ts";
-import { relayDeliveryAttempts } from "../persistence/schema.ts";
+import { accountNotDeleted } from "../persistence/accountNotDeleted.ts";
+import { relayAccountDeletions, relayDeliveryAttempts } from "../persistence/schema.ts";
 
 export class DeliveryAttemptRecordPersistenceError extends Schema.TaggedError<DeliveryAttemptRecordPersistenceError>()(
   "DeliveryAttemptRecordPersistenceError",
@@ -147,7 +148,13 @@ export function withThreadAlertClaim<A, E>(
     const createdAt = DateTime.formatIso(yield* DateTime.now);
     const claimed = yield* db
       .insert(relayDeliveryAttempts)
-      .values({ id, kind, userId, deviceId, environmentId, threadId, createdAt })
+      .select(
+        RelayDb.rowWhere(
+          relayDeliveryAttempts,
+          { id, kind, userId, deviceId, environmentId, threadId, createdAt },
+          accountNotDeleted(userId),
+        ),
+      )
       .onConflictDoUpdate({
         target: relayDeliveryAttempts.id,
         set: { createdAt },
@@ -197,7 +204,13 @@ export const make = Effect.gen(function* () {
       yield* Effect.gen(function* () {
         const id = yield* crypto.randomUUIDv4;
         const createdAt = DateTime.formatIso(yield* DateTime.now);
-        yield* db.insert(relayDeliveryAttempts).values(insertValues(input, id, createdAt));
+        yield* db.insert(relayDeliveryAttempts).select(
+          RelayDb.rowWhere(
+            relayDeliveryAttempts,
+            insertValues(input, id, createdAt),
+            accountNotDeleted(input.userId),
+          ),
+        );
       }).pipe(
         Effect.mapError(
           (cause) =>
@@ -228,7 +241,13 @@ export const make = Effect.gen(function* () {
         const createdAt = DateTime.formatIso(now);
         const inserted = yield* db
           .insert(relayDeliveryAttempts)
-          .values(insertValues(input, id, createdAt))
+          .select(
+            RelayDb.rowWhere(
+              relayDeliveryAttempts,
+              insertValues(input, id, createdAt),
+              accountNotDeleted(input.userId),
+            ),
+          )
           .onConflictDoNothing({ target: relayDeliveryAttempts.sourceJobId })
           .returning({ id: relayDeliveryAttempts.id });
         if (inserted.length > 0) {
@@ -247,8 +266,21 @@ export const make = Effect.gen(function* () {
           .where(eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId))
           .limit(1);
         const row = existing[0];
+        // No claim was taken. If the account was deleted the job is done and
+        // nothing is sent or stored; otherwise another worker holds the claim.
+        const unclaimed = Effect.gen(function* () {
+          const deleting =
+            input.userId === null
+              ? []
+              : yield* db
+                  .select({ userId: relayAccountDeletions.userId })
+                  .from(relayAccountDeletions)
+                  .where(eq(relayAccountDeletions.userId, input.userId))
+                  .limit(1);
+          return deleting.length > 0 ? ("completed" as const) : ("in_flight" as const);
+        });
         if (!row) {
-          return "in_flight";
+          return yield* unclaimed;
         }
         if (
           row.apnsStatus !== null ||
@@ -275,10 +307,11 @@ export const make = Effect.gen(function* () {
               isNull(relayDeliveryAttempts.apnsReason),
               isNull(relayDeliveryAttempts.apnsId),
               isNull(relayDeliveryAttempts.transportError),
+              accountNotDeleted(input.userId),
             ),
           )
           .returning({ id: relayDeliveryAttempts.id });
-        return reclaimed.length > 0 ? "claimed" : "in_flight";
+        return reclaimed.length > 0 ? "claimed" : yield* unclaimed;
       }).pipe(
         Effect.mapError(
           (cause) =>

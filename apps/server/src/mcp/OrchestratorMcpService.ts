@@ -1,4 +1,5 @@
 import { checkLocalNeeds, requiredNeeds } from "../fleet/thisMachinePlatform.ts";
+import { wakeModelPicker } from "../project/LaunchedWorkerWake.ts";
 import { launchTierModel } from "./launchTier.ts";
 import { mcpCallerProvenance } from "../orchestration-v2/CardAnswerGate.ts";
 import {
@@ -1261,6 +1262,7 @@ import {
   modelSelectionEffortValue,
   resolveEffort,
   withEffortSelection,
+  withoutLongRunningEffort,
 } from "@specweave-studio/shared/effortLevel";
 import { upgradeLegacyUltracodeEffort } from "@specweave-studio/shared/model";
 import {
@@ -1402,6 +1404,7 @@ const make = Effect.gen(function* () {
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
+  const wakeModel = yield* wakeModelPicker;
   // Read only to find where a review worker can load sw-review (reviewSkillHint.ts).
   const reviewSkillFs = yield* Effect.serviceOption(FileSystem.FileSystem);
   // An advisor call reads its thread's consults and starts one under that
@@ -2157,7 +2160,10 @@ const make = Effect.gen(function* () {
         );
       }
 
-      const inheritedSelection = input.parent.thread.modelSelection;
+      const parentSelection = input.parent.thread.modelSelection;
+      // A long-running effort stays with the thread that chose it: a child gets
+      // it only when the caller names it in target.effort or target.options.
+      const inheritedSelection = withoutLongRunningEffort(parentSelection);
       const requestedModel = input.target?.model;
       // A provider named without a model starts on its tier model.
       const tierModel =
@@ -2257,7 +2263,7 @@ const make = Effect.gen(function* () {
           ? ((limitFallbackPairing(
               input.parent.messages ?? [],
               input.parent.runs ?? [],
-              inheritedSelection,
+              parentSelection,
               input.parent.thread.launchFallbackFrom,
             )?.original as ModelSelection | undefined) ?? null)
           : null;
@@ -2898,6 +2904,32 @@ const make = Effect.gen(function* () {
       );
     });
 
+  /** Who reads a routine: the calling thread's project, or an MCP client without a thread. */
+  interface RoutineReader {
+    readonly projectId: ProjectId | undefined;
+    readonly remoteCoordinator: boolean;
+  }
+  const routineReader = (
+    scope: McpInvocationScope,
+    parent: { readonly thread: { readonly projectId: ProjectId } } | undefined,
+  ): RoutineReader => ({
+    projectId: parent?.thread.projectId,
+    remoteCoordinator: scope.client?.principal?.kind === "coordinator",
+  });
+
+  /**
+   * The rule for a personal assistant's chats (`assertPersonalThreadReadable`), for its
+   * routines: their prompts are as private, so another project's thread and another
+   * machine's coordinator never see them (1448 AC-01). Unreadable projects stay hidden.
+   */
+  const mayReadRoutinesOf = (caller: RoutineReader, projectId: ProjectId) =>
+    !caller.remoteCoordinator && (caller.projectId === undefined || caller.projectId === projectId)
+      ? Effect.succeed(true)
+      : projects.getById(projectId, { includeDeleted: true }).pipe(
+          Effect.map((found) => Option.isNone(found) || !isPersonalAssistantProject(found.value)),
+          Effect.orElseSucceed(() => false),
+        );
+
   /**
    * A scheduled task the caller may change: one whose runs execute at modes no
    * broader than the caller's own, so editing its prompt cannot run work above
@@ -3384,7 +3416,9 @@ const make = Effect.gen(function* () {
         const inherited =
           parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
         const modelSelection =
-          input.modelSelection ?? withoutRowClaudeFast(inherited, yield* loadProviders);
+          input.modelSelection ??
+          // Nor a long-running effort: each unattended run would use limits faster.
+          withoutLongRunningEffort(withoutRowClaudeFast(inherited, yield* loadProviders));
         const derivedTitle = input.prompt.split("\n")[0]?.trim() ?? "";
         const title =
           input.title ?? (derivedTitle.length > 0 ? derivedTitle.slice(0, 80) : "Scheduled task");
@@ -3429,7 +3463,12 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not schedule task: ${error.message}`),
             ),
           );
-        return yield* summarizeScheduledTask(scope, { parent, limits }, task);
+        return yield* summarizeScheduledTask(
+          scope,
+          // Someone else's machine that may keep routines here still gets no run URL (1296).
+          { parent, limits, underGrant: work?.grant.owner === "other" },
+          task,
+        );
       }),
     listScheduledTasks: (scope, input) =>
       Effect.gen(function* () {
@@ -3456,6 +3495,11 @@ const make = Effect.gen(function* () {
           (task) =>
             projectReachable(work, task.projectId).pipe(
               Effect.provideService(ProjectService.ProjectService, projects),
+              Effect.flatMap((reachable) =>
+                reachable
+                  ? mayReadRoutinesOf(routineReader(scope, parent), task.projectId)
+                  : Effect.succeed(false),
+              ),
             ),
         );
         // A personal assistant lists no routines of a project switched off for it (1687).
@@ -3606,7 +3650,12 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not update scheduled task: ${error.message}`),
             ),
           );
-        return yield* summarizeScheduledTask(scope, { parent, limits }, task);
+        return yield* summarizeScheduledTask(
+          scope,
+          // Someone else's machine that may keep routines here still gets no run URL (1296).
+          { parent, limits, underGrant: work?.grant.owner === "other" },
+          task,
+        );
       }),
     deleteScheduledTask: (scope, input) =>
       Effect.gen(function* () {
@@ -5182,6 +5231,10 @@ const make = Effect.gen(function* () {
           requestKey: key,
           operation: "thread-send",
         });
+        const nextTurnModelSelection =
+          mode === "steer" || mode === "restart"
+            ? undefined
+            : yield* wakeModel(target.thread.projectId, target.thread.id);
         const result = yield* threadManagement
           .sendToThread({
             projectId: target.thread.projectId,
@@ -5195,6 +5248,7 @@ const make = Effect.gen(function* () {
             messageId,
             text,
             attachments: [],
+            ...(nextTurnModelSelection === undefined ? {} : { nextTurnModelSelection }),
             mode,
             // The user's own words stay the user's; senderThreadId names who routed them.
             createdBy: forwarded === undefined ? "agent" : "user",

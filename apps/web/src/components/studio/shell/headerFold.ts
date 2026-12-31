@@ -39,15 +39,58 @@ export function headerRowFits(header: HTMLElement): boolean {
   return true;
 }
 
-/** Sets the least fold level at which the row fits, and returns it. */
-export function fitHeaderFold(header: HTMLElement): number {
-  let level = 0;
-  header.dataset.fold = "0";
-  while (level < HEADER_FOLD_LEVELS && !headerRowFits(header)) {
+/**
+ * The least level from 0 to `max` at which `fits` holds, set with `apply` and returned.
+ * Folding only makes room, so the levels that fit run from that least one up. The search
+ * starts at `current`, the level shown, and steps down or up from there. Every check
+ * after a change of level lays the page out again, and a project or thread switch
+ * usually keeps the level, so this costs two checks where counting up from 0 cost one
+ * per level.
+ */
+export function fitFoldLevel(
+  current: number,
+  max: number,
+  apply: (level: number) => void,
+  fits: () => boolean,
+): number {
+  let level = Math.min(max, Math.max(0, current));
+  apply(level);
+  if (fits()) {
+    while (level > 0) {
+      apply(level - 1);
+      if (!fits()) {
+        apply(level);
+        return level;
+      }
+      level -= 1;
+    }
+    return 0;
+  }
+  while (level < max) {
     level += 1;
-    header.dataset.fold = String(level);
+    apply(level);
+    if (fits()) break;
   }
   return level;
+}
+
+/** The level a `data-fold` value names: its last entry, or 0 when it names none. */
+export function shownFoldLevel(value: string | undefined): number {
+  const level = Number(value?.trim().split(/\s+/).at(-1));
+  return Number.isInteger(level) && level > 0 ? level : 0;
+}
+
+/** Sets the least fold level at which the row fits, and returns it. */
+export function fitHeaderFold(header: HTMLElement): number {
+  return fitFoldLevel(
+    shownFoldLevel(header.dataset.fold),
+    HEADER_FOLD_LEVELS,
+    (level) => {
+      const value = String(level);
+      if (header.dataset.fold !== value) header.dataset.fold = value;
+    },
+    () => headerRowFits(header),
+  );
 }
 
 const THREAD_HEADER_ITEMS =

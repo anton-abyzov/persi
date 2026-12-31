@@ -20,15 +20,28 @@ vi.mock("../../../studio/machineNickname", () => ({
 vi.mock("../../../studio/machineIdentity", () => ({
   useMachineIdentities: () => () => ({ color: "blue" }),
 }));
+const remotePlans = vi.hoisted(() => ({
+  /** Increment progress by "machine:project", then thread id. */
+  answers: new Map<string, ReadonlyMap<string, unknown>>(),
+  asked: new Map<string, readonly string[]>(),
+  // One object for every empty answer: a new one per render would never settle.
+  none: new Map<string, unknown>(),
+}));
 vi.mock("../../../studio/useThreadIncrementProgress", () => ({
+  useThreadIncrementProgress: (input: {
+    environmentId: string;
+    projectId: string;
+    threadIds: readonly string[];
+  }) => {
+    const key = `${input.environmentId}:${input.projectId}`;
+    remotePlans.asked.set(key, input.threadIds);
+    return remotePlans.answers.get(key) ?? remotePlans.none;
+  },
   useProjectThreadIncrementProgress: () => ({
     progress: new Map(),
     unplanned: new Set(),
     answered: false,
   }),
-}));
-vi.mock("../../sidebar/SidebarPlanProgress", () => ({
-  useSidebarThreadPlans: () => ({ plans: new Map(), loaders: null }),
 }));
 vi.mock("../../handoff/HandoffBadge", () => ({
   HandoffRowAction: () => null,
@@ -78,6 +91,8 @@ let root: Root;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   onToggleResolved.mockClear();
+  remotePlans.answers.clear();
+  remotePlans.asked.clear();
   localStorage.clear();
   container = document.createElement("div");
   document.body.append(container);
@@ -203,6 +218,57 @@ describe("a row's Resolve for a thread that runs on another machine", () => {
     await render(false, [remote, local], false, { canChangeThread });
     expect(action("remote").disabled).toBe(true);
     expect(action("local").disabled).toBe(false);
+  });
+});
+
+describe("increment progress of threads on other machines", () => {
+  const on = (environmentId: string, projectId: string, id: string) =>
+    ({ ...thread(id, `Work ${id}`), environmentId, projectId }) as EnvironmentThreadShell;
+  const progress = (threadId: string, incrementId: string, done: number, total: number) => ({
+    threadId,
+    incrementId,
+    binding: "claim",
+    boundTaskId: null,
+    title: null,
+    status: "active",
+    incrementPath: `/work/${incrementId}`,
+    specPath: null,
+    readable: true,
+    tasks: Array.from({ length: total }, (_, index) => ({
+      id: `T-${index + 1}`,
+      title: `Task ${index + 1}`,
+      status: index < done ? "done" : "planned",
+      criteria: [],
+      note: null,
+    })),
+    criteria: [],
+    verify: null,
+  });
+  const chip = (id: string) =>
+    container.querySelector<HTMLElement>(`[data-thread-id="${id}"] [data-plan-source]`);
+
+  it("reads them once per machine and project and shows each on its own row", () => {
+    remotePlans.answers.set("m4:aide", new Map([["a", progress("a", "0996-connect", 3, 5)]]));
+    // The same project id on a second machine is that machine's own read.
+    remotePlans.answers.set("m1:aide", new Map([["c", progress("c", "0997-voice", 1, 2)]]));
+    render(false, [
+      thread("local", "Local work"),
+      on("m4", "aide", "a"),
+      on("m4", "aide", "b"),
+      on("m1", "aide", "c"),
+    ]);
+
+    expect(Object.fromEntries(remotePlans.asked)).toEqual({
+      "m4:aide": ["a", "b"],
+      "m1:aide": ["c"],
+    });
+    expect(chip("a")?.dataset.planSource).toBe("increment");
+    expect(chip("a")?.dataset.planProgress).toBe("3/5");
+    expect(chip("a")?.textContent).toContain("0996");
+    expect(chip("c")?.dataset.planSource).toBe("increment");
+    expect(chip("c")?.dataset.planProgress).toBe("1/2");
+    expect(chip("b")).toBeNull();
+    expect(chip("local")).toBeNull();
   });
 });
 

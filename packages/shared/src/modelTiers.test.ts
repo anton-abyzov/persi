@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   effectiveFallbackOrder,
+  fallbackModelOrder,
   followNewestReleases,
   tierFallbackOrder,
   tierOfModel,
@@ -147,6 +148,27 @@ describe("tierFallbackOrder", () => {
       sel("codex", "gpt-6-astra"),
       sel("copilot-enterprise", "gpt-6-astra"),
     ]);
+  });
+});
+
+describe("fallbackModelOrder", () => {
+  it("leaves a long-running effort out of the saved fallback models", () => {
+    const persistent = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-6.3-astra",
+      options: [
+        { id: "reasoningEffort", value: "persistent" },
+        { id: "fastMode", value: true },
+      ],
+    };
+    const kept = { ...persistent, options: [{ id: "fastMode", value: true }] };
+    expect(
+      fallbackModelOrder({
+        providerLimitFallbackModels: [persistent],
+        providerLimitFallbackModelSelection: null,
+      }),
+    ).toEqual([kept]);
+    expect(fallbackModelOrder({ providerLimitFallbackModelSelection: persistent })).toEqual([kept]);
   });
 });
 

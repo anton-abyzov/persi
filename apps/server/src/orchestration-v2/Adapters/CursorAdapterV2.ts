@@ -44,6 +44,11 @@ import * as Stream from "effect/Stream";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
+import {
+  type AcpTurnUsageCounts,
+  addAcpTurnUsage,
+  normalizeAcpTurnTokenUsage,
+} from "../../provider/AcpTurnTokenUsage.ts";
 import { mcpToolPresentation } from "../../provider/McpToolPresentation.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import { CursorTransportFailure } from "../../provider/acp/CursorTransportFailure.ts";
@@ -943,6 +948,35 @@ interface ActiveCursorTextStream {
   nextSegment: number;
 }
 
+type CursorTurnUsage = NonNullable<
+  Extract<InteractionUpdate, { readonly type: "turn-ended" }>["usage"]
+>;
+
+/**
+ * Cursor's input count already contains its cache reads: recorded runs keep the
+ * same input while the cached part varies. The SDK's own `totalTokens` adds the
+ * cache a second time, so it is never read.
+ */
+function cursorTurnUsageCounts(usage: CursorTurnUsage): AcpTurnUsageCounts {
+  // A count that is not a whole number from zero up would make the stored usage unreadable.
+  const count = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0
+      ? Math.round(value)
+      : undefined;
+  const outputTokens = count(usage.outputTokens);
+  const reasoningTokens = count(usage.reasoningTokens);
+  return {
+    inputTokens: count(usage.inputTokens),
+    outputTokens,
+    cachedInputTokens: count(usage.cacheReadTokens),
+    cacheCreationTokens: count(usage.cacheWriteTokens),
+    reasoningTokens:
+      reasoningTokens === undefined || outputTokens === undefined
+        ? reasoningTokens
+        : Math.min(outputTokens, reasoningTokens),
+  };
+}
+
 interface ActiveCursorTurn {
   readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
   readonly run: CursorAgentSdk.CursorAgentSdkRun;
@@ -956,6 +990,10 @@ interface ActiveCursorTurn {
   readonly assistant: ActiveCursorTextStream;
   readonly assistantReply: CursorTransportFailure;
   readonly reasoning: ActiveCursorTextStream;
+  /** Sum of the usage Cursor reported so far; undefined until it reports any. */
+  usage: AcpTurnUsageCounts | undefined;
+  /** Cursor ended a turn without its usage, so the sum misses some of this run. */
+  usageMissing: boolean;
   interrupted: boolean;
   finalized: boolean;
 }
@@ -2033,8 +2071,16 @@ export function makeCursorAdapterV2(
               yield* completeReasoning(context);
               yield* handleToolUpdate(context, update);
               return;
-            case "step-completed":
             case "turn-ended":
+              if (update.usage === undefined) {
+                context.usageMissing = true;
+              } else {
+                context.usage = addAcpTurnUsage(context.usage, cursorTurnUsageCounts(update.usage));
+              }
+              yield* completeAssistant(context);
+              yield* completeReasoning(context);
+              return;
+            case "step-completed":
               yield* completeAssistant(context);
               yield* completeReasoning(context);
               return;
@@ -2072,6 +2118,23 @@ export function makeCursorAdapterV2(
           status: input.status,
           startedAt: input.context.startedAt,
           completedAt: input.completedAt,
+          ...(input.completedAt === null
+            ? {}
+            : {
+                turnTokenUsage:
+                  input.context.usage === undefined
+                    ? {
+                        usageScope: "main_agent" as const,
+                        usageStatus: "unavailable" as const,
+                        hasSubagents: input.context.subagents.size > 0,
+                      }
+                    : normalizeAcpTurnTokenUsage(
+                        input.context.usage,
+                        input.context.subagents.size > 0,
+                        input.status,
+                        !input.context.usageMissing,
+                      ),
+              }),
         });
 
         const finalizeTurn = Effect.fnUntraced(function* (input: {
@@ -2387,6 +2450,8 @@ export function makeCursorAdapterV2(
                 current: null,
                 nextSegment: 0,
               },
+              usage: undefined,
+              usageMissing: false,
               interrupted: false,
               finalized: false,
             };

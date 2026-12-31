@@ -16,7 +16,7 @@ import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { isThreadPageId } from "~/pinnedPages";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useFilesystemReadAccess } from "~/state/filesystem";
-import { useViewerOverlay, useViewerOverlayStore } from "~/viewerOverlayStore";
+import { useViewerOverlay } from "~/viewerOverlayStore";
 
 import { SharePageButton } from "../shareBundles/ShareDialog";
 import { InstallAsAppButton } from "../artifactApps/InstallAsAppButton";
@@ -177,6 +177,7 @@ function HtmlStageFrame(props: HtmlRenderFrameProps) {
   };
   const slots = useViewerOverlay({
     open: expanded,
+    collapseThreadOnOpen: true,
     title,
     kind: "Presentation",
     badge: null,
@@ -184,10 +185,7 @@ function HtmlStageFrame(props: HtmlRenderFrameProps) {
     onClose: close,
   });
   const { src, failed } = useHtmlRenderSrc(props.environmentId, attachmentId, title);
-  const open = () => {
-    useViewerOverlayStore.getState().setThreadCollapsed(true);
-    setExpanded(true);
-  };
+  const open = () => setExpanded(true);
   return (
     <section className="html-report-card" aria-label={title} data-html-render-stage="true">
       <header className="html-report-card-head">
@@ -355,6 +353,7 @@ function HtmlReportFrame(props: HtmlRenderFrameProps) {
   };
   const slots = useViewerOverlay({
     open: expanded,
+    collapseThreadOnOpen: true,
     title: props.htmlRender.title,
     kind: "Report",
     badge: null,
@@ -373,10 +372,7 @@ function HtmlReportFrame(props: HtmlRenderFrameProps) {
     },
     [mount],
   );
-  const open = () => {
-    useViewerOverlayStore.getState().setThreadCollapsed(true);
-    setExpanded(true);
-  };
+  const open = () => setExpanded(true);
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   useLayoutEffect(() => {
     const box = boxRef.current;

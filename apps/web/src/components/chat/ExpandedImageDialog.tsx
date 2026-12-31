@@ -1,6 +1,9 @@
+import { protectVideoSession } from "../media/protectVideoSession";
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import {
+  lazy,
+  Suspense,
   memo,
   useCallback,
   useEffect,
@@ -31,6 +34,7 @@ import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
 import { OpenMediaLink } from "../media/OpenMediaLink";
 import { MediaActions, type MediaActionSource, useMediaActions } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
+import type { VideoEdit } from "../media/videoEdits";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import {
@@ -49,9 +53,12 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   useKeepViewerFocus,
   useViewerContentKeys,
+  useViewerOverlayStore,
   useViewerOverlay,
   viewerExtensionBadge,
 } from "~/viewerOverlayStore";
+
+const VideoEditor = lazy(() => import("../media/VideoEditor"));
 
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
@@ -63,6 +70,8 @@ interface ExpandedImageDialogProps {
    * attachment, a page with no thread) it opens as a lightbox.
    */
   threadRef?: ScopedThreadRef | null | undefined;
+  /** A saved video edit to continue. Its thread may be archived or gone. */
+  savedEdit?: VideoEdit | undefined;
 }
 
 const EXPANDED_MEDIA_STATE_CLASS_NAME =
@@ -110,7 +119,17 @@ function MediaFilePath({ path }: { readonly path: string }) {
   );
 }
 
-function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
+function ExpandedVideo({
+  item,
+  editing,
+  savedEdit,
+  canRead = true,
+}: {
+  readonly item: ExpandedImageItem;
+  readonly savedEdit?: VideoEdit | undefined;
+  readonly editing?: boolean;
+  readonly canRead?: boolean;
+}) {
   const asset = item.actionsSource?.asset;
   const assetUrl = useAssetUrlState(asset?.environmentId ?? null, asset?.resource ?? null);
   const refreshAssetUrl = useAssetUrlRefresh(asset?.environmentId ?? null, asset?.resource ?? null);
@@ -119,6 +138,17 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
       ? assetUrl.url + (item.srcFragment ?? "")
       : null
     : item.src;
+  if (editing)
+    return (
+      <Suspense fallback="Opening editor…">
+        <VideoEditor
+          src={canRead ? (src?.split("#")[0] ?? null) : null}
+          name={item.name}
+          item={item}
+          savedEdit={savedEdit}
+        />
+      </Suspense>
+    );
   return (
     <MediaVideoPlayer
       src={src}
@@ -138,11 +168,19 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
 export const ExpandedImageDialog = memo(function ExpandedImageDialog(
   props: ExpandedImageDialogProps,
 ) {
-  return props.threadRef ? (
+  // A cut opened from the conversation should sit above a work in progress.
+  // Decide once on mount so this viewer never switches modes as notes change.
+  const [aboveEditor] = useState(
+    () =>
+      typeof document !== "undefined" &&
+      Boolean(document.querySelector?.("[data-viewer-overlay-content] [data-unsaved-video]")),
+  );
+  return props.savedEdit || (props.threadRef && !aboveEditor) ? (
     <ExpandedMediaOverlay
       preview={props.preview}
       onClose={props.onClose}
-      threadRef={props.threadRef}
+      threadRef={props.threadRef ?? null}
+      savedEdit={props.savedEdit}
     />
   ) : (
     <ExpandedMediaLightbox preview={props.preview} onClose={props.onClose} />
@@ -180,12 +218,15 @@ function ExpandedMediaOverlay({
   preview,
   onClose,
   threadRef,
+  savedEdit,
 }: {
   readonly preview: ExpandedImagePreview;
   readonly onClose: () => void;
-  readonly threadRef: ScopedThreadRef;
+  readonly threadRef: ScopedThreadRef | null;
+  readonly savedEdit?: VideoEdit | undefined;
 }) {
   const tx = useTx();
+  const [editing, setEditing] = useState(savedEdit !== undefined);
   const [imageOffset, setImageOffset] = useState(0);
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
@@ -215,7 +256,7 @@ function ExpandedMediaOverlay({
     setImageOffset((current) => current + by);
   };
   const onKeys = (event: globalThis.KeyboardEvent) => {
-    if (event.defaultPrevented || isContextMenuOpen()) return;
+    if (editing || event.defaultPrevented || isContextMenuOpen()) return;
     if (zoomableImageRef.current?.pan(event.key)) {
       event.preventDefault();
       return;
@@ -229,7 +270,7 @@ function ExpandedMediaOverlay({
   const noun = item.type === "video" ? "video" : "image";
   const unavailable = !canReadMedia || (source.src === null && source.asset === undefined);
   const path = source.reference?.kind === "file" ? source.reference.path : null;
-  const environmentId = source.asset?.environmentId ?? threadRef.environmentId;
+  const environmentId = source.asset?.environmentId ?? threadRef?.environmentId;
   const openFile = source.onOpenFile;
   const openOriginalLink =
     item.originalUrl && resolveExternalWebLinkHost(item.originalUrl) !== null ? (
@@ -261,7 +302,23 @@ function ExpandedMediaOverlay({
           />
         </Button>
       ) : null}
-      {imageCount > 1 ? (
+      {item.type === "video" && (editing || !unavailable) ? (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            if (!editing) {
+              setEditing(true);
+              return;
+            }
+            const { active } = useViewerOverlayStore.getState();
+            if (active) protectVideoSession(active.key, () => setEditing(false));
+          }}
+        >
+          {editing ? "Close editor" : "Edit video"}
+        </Button>
+      ) : null}
+      {!editing && imageCount > 1 ? (
         <>
           <span
             className="px-1 text-muted-foreground text-xs tabular-nums"
@@ -312,47 +369,50 @@ function ExpandedMediaOverlay({
       >
         <DownloadIcon aria-hidden />
       </Button>
-      <ViewerFileActions
-        environmentId={environmentId}
-        path={path}
-        name={name}
-        menuItems={
-          <>
-            {item.type !== "video" ? (
-              <MenuItem
-                disabled={unavailable}
-                onClick={() =>
-                  void runMediaAction(
-                    {
-                      progress: "Copying image…",
-                      done: "Image copied",
-                      failed: "Could not copy image",
-                    },
-                    copyImage,
-                  )
-                }
-              >
-                <ClipboardCopyIcon aria-hidden />
-                {tx("Copy image")}
-              </MenuItem>
-            ) : null}
-            {openFile ? (
-              <MenuItem
-                disabled={!canReadMedia}
-                onClick={() => {
-                  // Out of the overlay first, or the file opens in it as it closes.
-                  stepOutOfViewerOverlay();
-                  openFile();
-                  onClose();
-                }}
-              >
-                <FileSearchIcon aria-hidden />
-                {tx("Open in file viewer")}
-              </MenuItem>
-            ) : null}
-          </>
-        }
-      />
+      {environmentId ? (
+        <ViewerFileActions
+          environmentId={environmentId}
+          path={path}
+          name={name}
+          menuItems={
+            <>
+              {item.type !== "video" ? (
+                <MenuItem
+                  disabled={unavailable}
+                  onClick={() =>
+                    void runMediaAction(
+                      {
+                        progress: "Copying image…",
+                        done: "Image copied",
+                        failed: "Could not copy image",
+                      },
+                      copyImage,
+                    )
+                  }
+                >
+                  <ClipboardCopyIcon aria-hidden />
+                  {tx("Copy image")}
+                </MenuItem>
+              ) : null}
+              {openFile ? (
+                <MenuItem
+                  disabled={!canReadMedia}
+                  onClick={async () => {
+                    const left = stepOutOfViewerOverlay();
+                    // Wait only for a save: a keyboard pick counts as one while it is handled.
+                    if (left !== true && !(await left)) return;
+                    openFile();
+                    onClose();
+                  }}
+                >
+                  <FileSearchIcon aria-hidden />
+                  {tx("Open in file viewer")}
+                </MenuItem>
+              ) : null}
+            </>
+          }
+        />
+      ) : null}
     </>
   );
   return createPortal(
@@ -369,8 +429,18 @@ function ExpandedMediaOverlay({
       {slots.actions ? createPortal(actions, slots.actions) : null}
       <div className="artifact-viewer-stage" data-artifact-stage="true">
         {item.type === "video" ? (
-          <div className="viewer-media-video">
-            <ExpandedVideo key={index} item={item} />
+          <div className={editing ? "flex min-h-0 flex-1 flex-col" : "viewer-media-video"}>
+            <ExpandedVideo
+              key={JSON.stringify([
+                index,
+                item.name,
+                item.actionsSource?.asset?.resource ?? item.src,
+              ])}
+              item={item}
+              editing={editing}
+              savedEdit={savedEdit}
+              canRead={!unavailable}
+            />
           </div>
         ) : showingAccessibilityDetails && accessibilityDetails ? (
           <div className="m-auto flex min-h-0 w-full max-w-3xl flex-1 p-6">

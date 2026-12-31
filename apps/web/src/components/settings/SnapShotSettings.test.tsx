@@ -286,6 +286,26 @@ it("keeps older portal shortcuts editable without offering unsupported permissio
   ).toBe("Press shortcut…");
 });
 
+it("shows permission errors once in a toast and allows retrying", async () => {
+  usePortalShortcut(true);
+  bridge.setupSnapShot.mockRejectedValueOnce(new Error("The desktop service disconnected."));
+  button(await mount(), "Shortcut permissions").onClick();
+  await finish(bridge.setupSnapShot.mock.results[0]!.value.catch(() => undefined));
+  const tree = renderWithEffects();
+  expect(toastManager.add).toHaveBeenCalledExactlyOnceWith({
+    type: "error",
+    title: "Couldn't open shortcut permissions",
+    description: "The desktop service disconnected.",
+  });
+  expect(visitElements(tree, (element) => element.props.role === "alert")).toBeNull();
+  expect(state.shortcutRegistered).toBe(true);
+  button(renderWithEffects(), "Shortcut permissions").onClick();
+  await finish(bridge.setupSnapShot.mock.results[1]!.value);
+  renderWithEffects();
+  expect(bridge.setupSnapShot).toHaveBeenCalledTimes(2);
+  expect(toastManager.add).toHaveBeenCalledTimes(1);
+});
+
 it("keeps a failed preference unchanged and reports the save error in a toast", async () => {
   usePortalShortcut(true);
   const flash = (tree: ReturnType<typeof render>) => {

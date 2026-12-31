@@ -19,6 +19,10 @@ import type { BundleService } from "./BundleService.ts";
 
 const maxArchive = SHARE_BUNDLE_LIMITS.maxBytes + 64 * 1024 ** 2;
 const rangeBytes = 16 * 1024 ** 2;
+// Ten minutes until the size is known, then time for that size at 512 KiB/s on top.
+// A sender that trickles bytes is cut off after about two and a half hours at most.
+const firstLimit = 10 * 60_000;
+const slowestBytesPerMs = (512 * 1024) / 1000;
 const refusal = (
   message = "Persi could not receive this share.",
   code: ShareBundleError["code"] = "failed",
@@ -37,8 +41,28 @@ type Options = {
   client?: typeof publicHttpsGet;
   pause?: (seconds: number, signal: AbortSignal) => Promise<void>;
   temp?: string;
+  deadline?: (milliseconds: number) => AbortSignal;
   statfs?: (path: string) => Promise<{ bavail: number; bsize: number }>;
 };
+/** One deadline for the whole download: passcode, DNS, retries, waits and every range. */
+function timeLimit(cancelled: AbortSignal, deadline = AbortSignal.timeout) {
+  const started = performance.now();
+  let due = deadline(firstLimit);
+  let signal = AbortSignal.any([cancelled, due]);
+  return {
+    get signal() {
+      return signal;
+    },
+    get expired() {
+      return due.aborted && !cancelled.aborted;
+    },
+    extend(size: number) {
+      const left = firstLimit + size / slowestBytesPerMs - (performance.now() - started);
+      due = deadline(Math.max(0, Math.ceil(left)));
+      signal = AbortSignal.any([cancelled, due]);
+    },
+  };
+}
 async function retry<T>(
   work: (attempt: number) => Promise<T>,
   signal: AbortSignal,
@@ -84,7 +108,7 @@ async function download(
   link: string,
   passcode: string | undefined,
   path: string,
-  signal: AbortSignal,
+  time: ReturnType<typeof timeLimit>,
   clock: Clock.Clock,
   { client = publicHttpsGet, pause = wait, statfs = NodeFSP.statfs }: Options,
 ) {
@@ -96,7 +120,7 @@ async function download(
     const form = new URLSearchParams({ passcode }).toString();
     await retry(
       () =>
-        client(wrapper, { form }, signal, (status, headers) => {
+        client(wrapper, { form }, time.signal, (status, headers) => {
           // Only the explicit pre-hash refusal is safe to replay. A generic
           // gateway failure may have happened after a miss was recorded.
           if (status === 503 && headers["retry-after"] === "1") busy(1);
@@ -122,7 +146,7 @@ async function download(
           cookie = pair;
           return 0;
         }),
-      signal,
+      time.signal,
       pause,
       false,
     );
@@ -143,7 +167,7 @@ async function download(
               ...(etag ? { etag } : {}),
               ...(cookie ? { cookie } : {}),
             },
-            signal,
+            time.signal,
             (status, headers) => {
               if (status === 429) busy(retrySeconds(clock, headers["retry-after"]) ?? 15);
               if (status === 502 || status === 503 || status === 504) {
@@ -158,6 +182,9 @@ async function download(
                 (status === 200 || (status === 206 && headers.etag !== etag))
               )
                 throw changed();
+              // On every range, so that an error or sign-in page is never saved.
+              const type = headers["content-type"]?.split(";", 1)[0]!.trim().toLowerCase();
+              if (type !== "application/zip") throw refusal();
               if (status !== 206 || !headers.etag || !/^"[a-f0-9]{64}"$/.test(headers.etag))
                 throw refusal();
               const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(headers["content-range"] ?? "");
@@ -175,17 +202,18 @@ async function download(
             },
             attempt,
           ),
-        signal,
+        time.signal,
         pause,
         true,
       );
-      signal.throwIfAborted();
+      time.signal.throwIfAborted();
       if (!offset && total !== undefined) {
+        time.extend(total);
         const space = await statfs(path);
         if (space.bavail * space.bsize < total)
           throw refusal("Not enough space to receive this share.", "quota");
       }
-      await file.writeFile(bytes, { signal });
+      await file.writeFile(bytes, { signal: time.signal });
       offset += bytes.length;
       if (offset === total) break;
       if (!bytes.length || offset >= maxArchive) throw refusal();
@@ -222,12 +250,22 @@ export function receiveLink(
     const path = NodePath.join(dir, "bundle.zip");
     // Await the writer's close even on interruption, before removing the directory.
     yield* Effect.callback<void, ShareBundleError>((resume, signal) => {
-      const finished = download(input.link, input.passcode, path, signal, clock, options).then(
+      const time = timeLimit(signal, options.deadline);
+      const finished = download(input.link, input.passcode, path, time, clock, options).then(
         () => resume(Effect.void),
-        (error: unknown) => resume(Effect.fail(isShareError(error) ? error : refusal())),
+        (error: unknown) =>
+          resume(
+            Effect.fail(
+              isShareError(error)
+                ? error
+                : time.expired
+                  ? refusal("The download took too long. Try again later.")
+                  : refusal(),
+            ),
+          ),
       );
       return Effect.promise(() => finished);
     });
-    return yield* publish({ path });
+    return yield* publish({ path }, host);
   }).pipe(Effect.scoped);
 }

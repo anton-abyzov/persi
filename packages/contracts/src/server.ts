@@ -32,6 +32,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ServerProviderSkillCopy, ServerProviderSkillDiscovery } from "./skillDiscovery.ts";
 import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
 import { ServerSettings } from "./settings.ts";
+import { ReceivedStorageCleanupFreed } from "./storageCleanupPlan.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
   kind: Schema.Literal("keybindings.malformed-config"),
@@ -824,6 +825,12 @@ export const StorageHomeUsage = Schema.Struct({
   /** False when the walk stopped at its time or entry limit: sizes are lower bounds. */
   complete: Schema.Boolean,
   checkedAt: IsoDateTime,
+  /**
+   * What cleanup passes removed over the last 30 days, in apparent bytes, read
+   * when this measurement was published. Older servers never send it; one
+   * this build cannot read is null, and the measurement around it stays.
+   */
+  cleanupFreed: Schema.optionalKey(ReceivedStorageCleanupFreed),
 });
 export type StorageHomeUsage = typeof StorageHomeUsage.Type;
 

@@ -29,6 +29,7 @@ import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { quitApp as quitAppOnce } from "./lib/app-quit.ts";
+import { reportTiming } from "./release/update-timing.mjs";
 
 const arg = (name, fallback) => {
   const index = process.argv.indexOf(`--${name}`);
@@ -106,16 +107,25 @@ const until = async (what, timeoutMs, read) => {
 // Feed: what electron-updater's generic provider reads, the same manifest shape a release carries.
 let feed = { version: "0.0.0", file: null, signature: null };
 const sha512 = (file) => createHash("sha512").update(readFileSync(file)).digest("base64");
+// amd64 or arm64, from the candidate's name.
+const debArch = /-(arm64)\.deb$/u.exec(basename(candidateDeb))?.[1] ?? "amd64";
 const setFeed = (version, file, signature = null) => {
-  // Named as the candidate's release names its .deb: Persi-<v>-amd64.deb from the rename on,
-  // SpecWithCode-<v>-amd64.deb before it.
+  // Named as the candidate's release names its .deb: Persi-<v>-<arch>.deb from the rename on,
+  // SpecWithCode-<v>-<arch>.deb before it.
   const prefix = /^(Persi|SpecWithCode)-/u.exec(basename(candidateDeb))?.[1] ?? "SpecWithCode";
-  feed = { version, file, signature, name: `${prefix}-${version}-amd64.deb`, sha: sha512(file) };
+  feed = {
+    version,
+    file,
+    signature,
+    name: `${prefix}-${version}-${debArch}.deb`,
+    sha: sha512(file),
+  };
 };
 const server = createServer((request, response) => {
   const name = basename(new URL(request.url, "http://x").pathname);
   log(`feed ${request.method} ${name}`);
-  if (name === "latest-linux.yml") {
+  // The updater reads latest-linux.yml on x64 and latest-linux-arm64.yml on arm64.
+  if (name === "latest-linux.yml" || name === "latest-linux-arm64.yml") {
     response.end(
       [
         `version: ${feed.version}`,
@@ -510,12 +520,17 @@ const prove = async () => {
     setFeed(candidate, candidateDeb, signature);
     launch();
     const before = await waitForApp(previous);
+    const checkStarted = Date.now();
     await downloadOffered(candidate);
+    const downloadMs = Date.now() - checkStarted;
     const runs = throughHelper ? helperRuns() : pkexecRuns();
     const passwordRuns = pkexecRuns();
+    const installStarted = Date.now();
     await install();
     await until("dpkg to hold the candidate", 180_000, () => installedVersion() === candidate);
+    const onDiskMs = Date.now() - installStarted;
     const after = await waitForApp(candidate);
+    const upMs = Date.now() - installStarted;
     if (after.pid === before.pid) fail("The app did not restart into the candidate");
     if ((throughHelper ? helperRuns() : pkexecRuns()) <= runs)
       fail("The install never ran through pkexec");
@@ -530,6 +545,16 @@ const prove = async () => {
     );
     if (leftover.length > 0) fail(`The clean restart left its environment file: ${leftover}`);
     log("update: passed");
+    // Polled once a second, so each time is good to about a second.
+    reportTiming({
+      kind: `deb ${debArch}`,
+      runner: process.env.ImageOS || "linux",
+      from: previous,
+      to: candidate,
+      downloadMs,
+      onDiskMs,
+      upMs,
+    });
   } else {
     sudo("apt-get", "install", "-y", candidateDeb);
   }

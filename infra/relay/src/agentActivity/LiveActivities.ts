@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import { and, eq, sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
+import { accountNotDeleted } from "../persistence/accountNotDeleted.ts";
 import { relayLiveActivities, relayMobileDevices } from "../persistence/schema.ts";
 
 export class LiveActivityRegistrationPersistenceError extends Schema.TaggedError<LiveActivityRegistrationPersistenceError>()(
@@ -141,6 +142,8 @@ export const make = Effect.gen(function* () {
         const updatedAt = DateTime.formatIso(yield* DateTime.now);
         const registration = input.registration;
 
+        // A deleted account's late registration is not stored below, so it
+        // must not take the token from the account that uses the phone now.
         yield* db
           .update(relayLiveActivities)
           .set({
@@ -150,22 +153,33 @@ export const make = Effect.gen(function* () {
             endedAt: updatedAt,
             updatedAt,
           })
-          .where(eq(relayLiveActivities.activityPushToken, registration.activityPushToken));
+          .where(
+            and(
+              eq(relayLiveActivities.activityPushToken, registration.activityPushToken),
+              accountNotDeleted(input.userId),
+            ),
+          );
 
         yield* db
           .insert(relayLiveActivities)
-          .values({
-            userId: input.userId,
-            deviceId: registration.deviceId,
-            activityPushToken: registration.activityPushToken,
-            remoteStartQueuedAt: null,
-            remoteStartedAt: updatedAt,
-            endedAt: null,
-            lastAggregateJson: null,
-            lastLiveActivityDeliveryAt: null,
-            createdAt: updatedAt,
-            updatedAt,
-          })
+          .select(
+            RelayDb.rowWhere(
+              relayLiveActivities,
+              {
+                userId: input.userId,
+                deviceId: registration.deviceId,
+                activityPushToken: registration.activityPushToken,
+                remoteStartQueuedAt: null,
+                remoteStartedAt: updatedAt,
+                endedAt: null,
+                lastAggregateJson: null,
+                lastLiveActivityDeliveryAt: null,
+                createdAt: updatedAt,
+                updatedAt,
+              },
+              accountNotDeleted(input.userId),
+            ),
+          )
           .onConflictDoUpdate({
             target: [relayLiveActivities.userId, relayLiveActivities.deviceId],
             set: {
@@ -266,17 +280,23 @@ export const make = Effect.gen(function* () {
 
         yield* db
           .insert(relayLiveActivities)
-          .values({
-            userId: input.userId,
-            deviceId: input.deviceId,
-            remoteStartedAt: input.kind === "live_activity_start" ? input.deliveredAt : null,
-            remoteStartQueuedAt: null,
-            endedAt: input.kind === "live_activity_end" ? input.deliveredAt : null,
-            lastAggregateJson: aggregateJson,
-            lastLiveActivityDeliveryAt: input.deliveredAt,
-            createdAt: input.deliveredAt,
-            updatedAt: input.deliveredAt,
-          })
+          .select(
+            RelayDb.rowWhere(
+              relayLiveActivities,
+              {
+                userId: input.userId,
+                deviceId: input.deviceId,
+                remoteStartedAt: input.kind === "live_activity_start" ? input.deliveredAt : null,
+                remoteStartQueuedAt: null,
+                endedAt: input.kind === "live_activity_end" ? input.deliveredAt : null,
+                lastAggregateJson: aggregateJson,
+                lastLiveActivityDeliveryAt: input.deliveredAt,
+                createdAt: input.deliveredAt,
+                updatedAt: input.deliveredAt,
+              },
+              accountNotDeleted(input.userId),
+            ),
+          )
           .onConflictDoUpdate({
             target: [relayLiveActivities.userId, relayLiveActivities.deviceId],
             set: {
@@ -332,15 +352,21 @@ export const make = Effect.gen(function* () {
       });
       yield* db
         .insert(relayLiveActivities)
-        .values({
-          userId: input.userId,
-          deviceId: input.deviceId,
-          remoteStartQueuedAt: input.queuedAt,
-          remoteStartedAt: null,
-          endedAt: null,
-          createdAt: input.queuedAt,
-          updatedAt: input.queuedAt,
-        })
+        .select(
+          RelayDb.rowWhere(
+            relayLiveActivities,
+            {
+              userId: input.userId,
+              deviceId: input.deviceId,
+              remoteStartQueuedAt: input.queuedAt,
+              remoteStartedAt: null,
+              endedAt: null,
+              createdAt: input.queuedAt,
+              updatedAt: input.queuedAt,
+            },
+            accountNotDeleted(input.userId),
+          ),
+        )
         .onConflictDoUpdate({
           target: [relayLiveActivities.userId, relayLiveActivities.deviceId],
           set: {

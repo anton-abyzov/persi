@@ -7,7 +7,8 @@
  * `openLiveDatabaseReadOnly`, which cannot change it, its `-wal` or its `-shm`.
  * `reclaim` and `compact` are the exceptions: they write only once the service
  * is stopped and they hold an exclusive lock (see persistence/DatabaseReclaim.ts);
- * their `--dry-run` reads with the same read-only flags.
+ * their `--dry-run` reads with the same read-only flags. `compact-copy`
+ * (dbCompact.ts) refuses the live database: it reads a copy and writes a new file.
  */
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -27,6 +28,7 @@ import {
   snapshotLiveDatabase,
 } from "../persistence/liveDatabaseSnapshot.ts";
 import { baseDirFlag } from "./config.ts";
+import { compactCopyCommand } from "./dbCompact.ts";
 
 export class CliDatabaseError extends Schema.TaggedError<CliDatabaseError>()("CliDatabaseError", {
   reason: Schema.String,
@@ -337,5 +339,11 @@ export const dbCommand = Command.make("db").pipe(
   Command.withDescription(
     "Read the live database safely, or reclaim its space while stopped. Never open userdata/statev2.sqlite with sqlite3, Python or Node directly.",
   ),
-  Command.withSubcommands([snapshotCommand, queryCommand, reclaimCommand, compactCommand]),
+  Command.withSubcommands([
+    snapshotCommand,
+    queryCommand,
+    reclaimCommand,
+    compactCommand,
+    compactCopyCommand,
+  ]),
 );

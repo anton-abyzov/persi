@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Upload from "../../../assets/AttachmentUpload.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
+import { wakeModelPicker } from "../../../project/LaunchedWorkerWake.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { newCommandId, readThread, unavailable } from "../../threadAccess.ts";
 import { AttachmentToolkit } from "./tools.ts";
@@ -60,6 +61,11 @@ export const layer = McpToolAccess.toLayer(AttachmentToolkit, {
         );
         const commandId = yield* newCommandId();
         const messageId = MessageId.make(commandId);
+        const wakeModel = yield* wakeModelPicker;
+        const nextTurnModelSelection = yield* wakeModel(
+          projection.thread.projectId,
+          projection.thread.id,
+        );
         const result = yield* ThreadMessageIntake.sendToThread({
           projectId: projection.thread.projectId,
           threadId: projection.thread.id,
@@ -68,6 +74,7 @@ export const layer = McpToolAccess.toLayer(AttachmentToolkit, {
           ...(caller === undefined ? {} : { senderThreadId: caller.id }),
           text: input.message ?? "",
           attachments,
+          ...(nextTurnModelSelection === undefined ? {} : { nextTurnModelSelection }),
           mode: "auto",
           createdBy: "agent",
           creationSource: "mcp",

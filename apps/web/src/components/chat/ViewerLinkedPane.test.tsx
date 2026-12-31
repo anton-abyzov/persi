@@ -118,8 +118,11 @@ it("keeps Open in panel for a file opened from a thread", async () => {
   const open = Array.from(actions.querySelectorAll("button")).find(
     (button) => button.textContent === "Open in panel",
   );
-  await act(() => open!.click());
-  expect(state.openFile).toHaveBeenCalledWith(threadRef, "src/permissionWatcher.ts", undefined);
+  await act(async () => {
+    open!.click();
+    // Within the click: later, a panel opened from the keyboard reopens the viewer instead.
+    expect(state.openFile).toHaveBeenCalledWith(threadRef, "src/permissionWatcher.ts", undefined);
+  });
 });
 
 it("keeps a file opened from another machine off the thread's panel and links", async () => {

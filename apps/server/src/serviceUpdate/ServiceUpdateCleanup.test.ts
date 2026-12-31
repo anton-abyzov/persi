@@ -321,6 +321,115 @@ it.effect("ends stuck runs, cancels requests and effects, and stops orphaned ses
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("records the update as the cause on a force-ended run without a stop request", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const cleanup = yield* Cleanup.ServiceUpdateCleanup;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:update-cleanup-forced");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-update-cleanup-forced"),
+      threadId,
+      projectId,
+      title: "Forced end",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    // One run the forced end closed before its interrupt was written, one still running.
+    for (const [ordinal, status] of [
+      [1, "interrupted"],
+      [2, "running"],
+    ] as const) {
+      const runId = RunId.make(`run:forced-${status}`);
+      const nodeId = NodeId.make(`node:forced-${status}`);
+      yield* projections.apply({
+        id: EventId.make(`node:forced-${status}`),
+        type: "node.updated",
+        threadId,
+        runId,
+        nodeId,
+        occurredAt: now,
+        payload: {
+          id: nodeId,
+          threadId,
+          runId,
+          parentNodeId: null,
+          rootNodeId: nodeId,
+          kind: "root_turn",
+          status,
+          countsForRun: true,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt: now,
+          completedAt: status === "interrupted" ? now : null,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make(`run:forced-${status}`),
+        type: "run.updated",
+        threadId,
+        runId,
+        nodeId,
+        occurredAt: now,
+        payload: {
+          id: runId,
+          threadId,
+          ordinal,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId: ProviderThreadId.make("provider-thread:forced"),
+          userMessageId: MessageId.make(`message:forced-${status}`),
+          rootNodeId: nodeId,
+          activeAttemptId: null,
+          status,
+          requestedAt: now,
+          startedAt: now,
+          completedAt: status === "interrupted" ? now : null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+    }
+    const runs = ["run:forced-interrupted", "run:forced-running", "run:unknown"].map((runId) => ({
+      threadId,
+      runId,
+    }));
+    assert.equal(
+      yield* cleanup.markStoppedForUpdate({ nonce: "mark", reason: Preparation.STOP_REASON, runs }),
+      1,
+    );
+    const records = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["run_interrupt_request"],
+    });
+    assert.deepEqual(
+      records.turnItems.map((item) => [
+        item.runId,
+        item.type === "run_interrupt_request" ? item.cause : null,
+      ]),
+      [[RunId.make("run:forced-interrupted"), "service_update"]],
+    );
+    // A recorded request is kept as it is.
+    assert.equal(
+      yield* cleanup.markStoppedForUpdate({
+        nonce: "again",
+        reason: Preparation.STOP_REASON,
+        runs,
+      }),
+      0,
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("lists questions asked as a plain message for the orchestrator to dismiss", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

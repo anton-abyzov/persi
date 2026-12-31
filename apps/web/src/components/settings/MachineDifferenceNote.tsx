@@ -1,11 +1,16 @@
 import type { ModelSelection } from "@specweave-studio/contracts";
 
 import { useTx } from "../../i18n";
+import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import {
+  applyProviderInstanceSettings,
+  deriveProviderInstanceEntries,
+} from "../../providerInstances";
 import { Button } from "../ui/button";
 import { machineValueGroups, type MachineValue } from "./machineDifference.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useNamedEnvironments } from "./useNamedEnvironments";
-import { useRunScopedPlan } from "./useScopedSettings";
+import { useRunScopedPlan, useScopedSettings } from "./useScopedSettings";
 import { planScopedSettingsPatch } from "./scopedSettings";
 
 type ModelSettingKey = "defaultModelSelection" | "textGenerationModelSelection";
@@ -26,6 +31,7 @@ export function MachineDifferenceNote(props: {
   const { scope, search, targets, environments, environment, selectScope } = useSettingsScope();
   const { environments: named } = useNamedEnvironments();
   const run = useRunScopedPlan();
+  const settings = useScopedSettings();
   if (scope.kind !== "all") return null;
 
   const words = (environmentId: string, selection: ModelSelection | null | undefined) => {
@@ -55,20 +61,32 @@ export function MachineDifferenceNote(props: {
     .filter((entry) => !targets.some((target) => target.environmentId === entry.environmentId))
     .map((entry) => entry.label);
 
-  // A model goes to every machine only where its source is on and lists it.
+  // A model goes to every machine only where its source is installed, on, lists it
+  // (or the person added it there), and can do this job.
   const missingOn = (value: ModelSelection | null) =>
     value === null
       ? []
       : targets
           .filter((target) => {
             const machine = named.find((entry) => entry.environmentId === target.environmentId);
-            const provider = machine?.serverConfig?.providers.find(
-              (entry) => entry.instanceId === value.instanceId,
-            );
-            return (
-              !provider ||
-              provider.enabled === false ||
-              !provider.models.some((entry) => entry.slug === value.model)
+            const providers = machine?.serverConfig?.providers ?? [];
+            const source = applyProviderInstanceSettings(
+              deriveProviderInstanceEntries(providers),
+              target.settings,
+            ).find((entry) => entry.instanceId === value.instanceId);
+            if (!source?.enabled || !source.isAvailable) return true;
+            if (
+              props.settingKey === "textGenerationModelSelection" &&
+              source.snapshot.supportsTextGeneration === false
+            ) {
+              return true;
+            }
+            const added = getCustomModelOptionsByInstance(
+              { ...settings, ...target.settings },
+              providers,
+            ).get(value.instanceId);
+            return ![...source.models, ...(added ?? [])].some(
+              (entry) => entry.slug === value.model,
             );
           })
           .map((target) => target.label);

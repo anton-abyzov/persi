@@ -3805,6 +3805,53 @@ it.effect("stops resending a turn start once the run was stopped during the wait
   }),
 );
 
+it.effect("offers a start-only turn no second time once its deadline passed during the wait", () =>
+  Effect.gen(function* () {
+    const ingestionStarted = yield* Deferred.make<void>();
+    const attempts = yield* Ref.make(0);
+    const fiber = yield* Effect.forkChild(
+      captureRootRunTermination({
+        key: "transient-start:deadline",
+        // The first offer is in time; the resend would come seconds after the deadline (1427).
+        run: { startOnly: true, authorityEndsAt: 1_000 },
+        shouldFinalizeRun: () => Effect.succeed(true),
+        events: () =>
+          Stream.unwrap(
+            Deferred.succeed(ingestionStarted, undefined).pipe(Effect.as(Stream.never)),
+          ),
+        startTurn: (input) =>
+          Deferred.await(ingestionStarted).pipe(
+            Effect.andThen(Ref.update(attempts, (count) => count + 1)),
+            Effect.andThen(
+              Effect.fail(
+                new ProviderAdapterTurnStartError({
+                  driver,
+                  threadId: input.threadId,
+                  providerThreadId: input.providerThread.id,
+                  runId: input.runId,
+                  cause: new ProviderSetupError({
+                    instanceId: ProviderInstanceId.make("codex"),
+                    operation: "session",
+                    detail:
+                      "The native provider status check timed out. Refresh Providers on this machine and try again.",
+                  }),
+                }),
+              ),
+            ),
+          ),
+      }),
+    );
+    yield* TestClock.adjust("30 seconds");
+    const { observed, written } = yield* Fiber.join(fiber);
+    assert.equal(yield* Ref.get(attempts), 1);
+    assert.equal(observed[0], "run:failed");
+    const error = written.find((item) => item.type === "error");
+    // It ended on the deadline, not on the first offer's failed status check.
+    assert.isDefined(error);
+    assert.notInclude(error?.failure.message ?? "", "status check");
+  }),
+);
+
 it("treats only native status check denials as transient turn start failures", () => {
   const wrap = (detail: string) =>
     new ProviderAdapterTurnStartError({
@@ -3866,6 +3913,7 @@ function captureRootRunTermination(input: {
   ) => Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
   readonly startTurn?: ProviderAdapterV2SessionRuntime["startTurn"];
   readonly refreshAfterTurn?: Effect.Effect<void>;
+  readonly run?: Partial<OrchestrationV2Run>;
 }) {
   return Effect.gen(function* () {
     const ids = backgroundScenarioIds(input.key);
@@ -3988,6 +4036,7 @@ function captureRootRunTermination(input: {
           threadId: ids.threadId,
           ordinal: 1,
           providerInstanceId,
+          ...input.run,
         } as OrchestrationV2Run,
         rootNode: {
           id: ids.rootNodeId,

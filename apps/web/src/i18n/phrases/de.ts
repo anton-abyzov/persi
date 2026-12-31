@@ -1,3 +1,4 @@
+import { jarvisSettingsDe } from "./jarvisSettings/de";
 import { shareBundlesDe } from "./shareBundles/de";
 import type { PhraseCatalog } from "../phrases";
 import { sharedModelSetupDe } from "./sharedModelSetup/de";
@@ -28,6 +29,7 @@ import { guidedAddDe } from "./guidedAdd/de";
 import { newYearDe } from "./newYear/de";
 import { starNoticeDe } from "./starNotice/de";
 import { allowedDevicesDe } from "./allowedDevices/de";
+import { screenAccessDe } from "./screenAccess/de";
 import { phoneInstallsDe } from "./phoneInstalls/de";
 import { featureLoadDe } from "./featureLoad/de";
 import { connectAdminFiltersDe } from "./connectAdminFilters/de";
@@ -40,6 +42,7 @@ import { usageAccountsDe } from "./usageAccounts/de";
 
 /** German Settings titles and labels, informal "du", as in the message catalog. */
 export const de: PhraseCatalog = {
+  ...jarvisSettingsDe,
   ...shareBundlesDe,
   ...sharedModelSetupDe,
   ...projectModelsDe,
@@ -56,6 +59,7 @@ export const de: PhraseCatalog = {
   ...newYearDe,
   ...starNoticeDe,
   ...allowedDevicesDe,
+  ...screenAccessDe,
   ...phoneInstallsDe,
   ...featureLoadDe,
   ...connectAdminFiltersDe,
@@ -419,6 +423,7 @@ export const de: PhraseCatalog = {
   Worktrees: "Worktrees",
   "Your data": "Deine Daten",
   "specweave-studio.json is invalid": "specweave-studio.json ist ungültig",
+  "Clear search": "Suche löschen",
   "Clear settings search": "Einstellungssuche löschen",
   "No settings found": "Keine Einstellungen gefunden",
   "Settings search results": "Suchergebnisse in den Einstellungen",
@@ -491,8 +496,8 @@ export const de: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "Erstellt die Worktrees dieses Projekts vom neuesten passenden Branch auf origin statt vom lokalen Branch.",
   "Current version of the application.": "Aktuelle Version der Anwendung.",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Deleted folders are not copied anywhere.":
-    "Ordner im Arbeitsordner löschen, in denen sich so viele Tage nichts geändert hat, standardmäßig 14. Ordner, die ein Thread, Projekt, eine Agentensitzung, ein Terminal oder ein laufender Prozess nutzt, bleiben immer erhalten. Ein Ordner mit Medien, großen Dateien oder ungesicherter Git-Arbeit wird nie automatisch gelöscht. Er erscheint unter „Speicherplatz freigeben“, und du entscheidest. Gelöschte Ordner werden nirgendwohin kopiert.",
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Only a folder that holds nothing but dependency installs, or a clean, pushed Git clone with its installs and build output, is deleted. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder with files of its own, such as scripts, notes, media or unsaved Git work, is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    "Ordner im Arbeitsordner löschen, in denen sich so viele Tage nichts geändert hat, standardmäßig 14. Gelöscht wird nur ein Ordner, der nichts als installierte Abhängigkeiten enthält, oder ein sauberer, gepushter Git-Klon mit seinen Installationen und Build-Ausgaben. Ordner, die ein Thread, Projekt, eine Agentensitzung, ein Terminal oder ein laufender Prozess nutzt, bleiben immer erhalten. Ein Ordner mit eigenen Dateien, etwa Skripten, Notizen, Medien oder ungesicherter Git-Arbeit, wird nie automatisch gelöscht. Er erscheint unter „Speicherplatz freigeben“, und du entscheidest. Alte Ordner im eigenen Arbeitsordner eines Rechners werden ebenfalls nie automatisch gelöscht: Sie erscheinen dort auch. Gelöschte Ordner werden nirgendwohin kopiert.",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "Inaktive rotierte Logdateien nach so vielen Tagen löschen. Aktuelle Logs bleiben erhalten.",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":
@@ -1683,8 +1688,6 @@ export const de: PhraseCatalog = {
     "Die Zeile enthält die Persi-Adresse dieses Rechners, damit dein Hauptrechner ihn von überall erreicht. Sie aktualisiert sich selbst, sobald Connect hier verknüpft ist. Dein Hauptrechner muss nicht angemeldet sein.",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "Persi ist auf diesem Rechner verknüpft, du kannst die Zeile also jetzt erstellen. In diesem Fenster ist keine Anmeldung nötig.",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "Dein Hauptrechner kann dann hier Arbeit starten. Die Zeile enthält die Persi-Adresse dieses Rechners, seine Tailscale-Adresse oder beide, schalte hier also zuerst den Persi-Fernzugriff oder Tailscale ein. Danach erreichen die eigenen Schlüssel des Hauptrechners diesen Rechner; niemand muss angemeldet bleiben.",
   "Search fonts…": "Schriften suchen…",
   "No fonts found.": "Keine Schriften gefunden.",
   "Hidden account": "Ausgeblendetes Konto",
@@ -1829,11 +1832,6 @@ export const de: PhraseCatalog = {
   "Not allowed": "Nicht erlaubt",
   Revoked: "Widerrufen",
   Expired: "Abgelaufen",
-  "On {coordinatorLabel}: done": "Auf {coordinatorLabel}: erledigt",
-  "{coordinatorLabel} can run work here · {access} · until {date}":
-    "{coordinatorLabel} darf hier Arbeit ausführen · {access} · bis {date}",
-  "{coordinatorLabel} can run work here · {access}":
-    "{coordinatorLabel} darf hier Arbeit ausführen · {access}",
   "Open the installed desktop app to set this up.":
     "Öffne die installierte Desktop-App, um das einzurichten.",
   "Connect to {coordinatorLabel} first.": "Verbinde dich zuerst mit {coordinatorLabel}.",
@@ -2849,7 +2847,6 @@ export const de: PhraseCatalog = {
     "Private Rechner konnten nicht geprüft werden. Aktualisiere, um es erneut zu versuchen.",
   "Saved for the machine picker": "Für die Rechnerauswahl gespeichert",
   "Approve again": "Erneut freigeben",
-  "Connect machine": "Rechner verbinden",
   "Stop workers": "Worker stoppen",
   "Coordinators on this machine can no longer start threads on {label}. Workers already running there keep running.":
     "Koordinatoren auf diesem Rechner können keine Threads mehr auf {label} starten. Worker, die dort schon laufen, laufen weiter.",
@@ -2859,8 +2856,6 @@ export const de: PhraseCatalog = {
   "No other machines yet. Add another computer or a server you rent below.":
     "Noch keine weiteren Rechner. Füge unten einen anderen Computer oder einen gemieteten Server hinzu.",
   "Connect automatically": "Automatisch verbinden",
-  "Let agents on this machine start work on another computer.":
-    "Agents auf diesem Rechner erlauben, Arbeit auf einem anderen Computer zu starten.",
   "Connect command": "Verbindungsbefehl",
   "this machine's ID": "die ID dieses Rechners",
   "Without its window, run this command on that machine instead:":
@@ -3523,6 +3518,8 @@ export const de: PhraseCatalog = {
   "Open in panel": "Im Bereich öffnen",
   "Open in browser": "Im Browser öffnen",
   "{name} could not be loaded from the host.": "{name} konnte nicht vom Host geladen werden.",
+  "{name} could not be loaded yet. The machine is busy checking files.":
+    "{name} konnte noch nicht geladen werden. Der Rechner ist mit der Prüfung von Dateien beschäftigt.",
   Attachments: "Anhänge",
   "Artifacts in this thread": "Artefakte in diesem Thread",
   "Artifacts {span}": "Artefakte {span}",
@@ -4209,10 +4206,6 @@ export const de: PhraseCatalog = {
   "Each new thread gets its own branch and worktree, so parallel threads never share a checkout. Off: threads work in the project folder.":
     "Jeder neue Thread bekommt einen eigenen Branch und Worktree, sodass parallele Threads nie einen Checkout teilen. Aus: Threads arbeiten im Projektordner.",
   "Adding a machine to this one?": "Einen Rechner zu diesem hinzufügen?",
-  "Agents on {here} already start work on {machines}. A line made here lets the machine you pick start work on {here}. To add a new machine to {here} instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "Agents auf {here} starten bereits Arbeit auf {machines}. Eine hier erstellte Zeile erlaubt dem gewählten Rechner, Arbeit auf {here} zu starten. Um stattdessen einen neuen Rechner zu {here} hinzuzufügen, öffne Persi auf dem neuen Rechner, wähle dort „Einem deiner Rechner beitreten“ und füge dessen Zeile hier unter „Rechner hinzufügen“ ein.",
-  "Agents here already start work on {machines}. A line made here lets the machine you pick start work on this one. To add a new machine to this one instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "Agents auf diesem Rechner starten bereits Arbeit auf {machines}. Eine hier erstellte Zeile erlaubt dem gewählten Rechner, Arbeit auf diesem zu starten. Um stattdessen einen neuen Rechner zu diesem hinzuzufügen, öffne Persi auf dem neuen Rechner, wähle dort „Einem deiner Rechner beitreten“ und füge dessen Zeile hier unter „Rechner hinzufügen“ ein.",
   "{count} more": "{count} weitere",
   "The app updates when idle if enabled below, or the next time you quit it. The service updates once no session is working. With “Pause running work for updates” on, running work pauses for it after the wait below and continues after the update. Off means you install from here.":
     "Die App aktualisiert sich im Leerlauf, wenn das unten aktiviert ist, sonst beim nächsten Beenden. Der Dienst aktualisiert sich, sobald keine Sitzung arbeitet. Ist „Laufende Arbeit für Updates pausieren“ an, pausiert laufende Arbeit dafür nach der Wartezeit unten und läuft nach dem Update weiter. Aus bedeutet, dass du hier installierst.",
@@ -4266,8 +4259,6 @@ export const de: PhraseCatalog = {
   "{label} can start work on this {machine}": "{label} kann auf diesem {machine} Arbeit starten",
   "{count} of your machines can start work on this {machine}":
     "{count} deiner Rechner können auf diesem {machine} Arbeit starten",
-  "Pick it below and press Allow. Nothing to copy or paste.":
-    "Wähle ihn unten aus und drücke Erlauben. Nichts zu kopieren oder einzufügen.",
   "If this is your first machine, there is nothing to choose: continue.":
     "Wenn dies dein erster Rechner ist, gibt es nichts auszuwählen: mach weiter.",
   "Your phone: get Persi from the App Store or Google Play and sign in as {account}. This {machine} shows up there by itself, with every other computer on this account.":
@@ -4597,8 +4588,8 @@ export const de: PhraseCatalog = {
     "Der Ordner mit der abgelegten Datei wurde verwendet.",
   "This machine keeps its folders inside WSL. Type or paste the path instead.":
     "Dieser Rechner hält seine Ordner in WSL. Gib den Pfad ein oder füge ihn ein.",
-  "Shown on the device you are using. Your other computers show a badge.":
-    "Wird auf dem Gerät angezeigt, das du gerade verwendest. Deine anderen Computer zeigen ein Abzeichen.",
+  "Shown on the computer the thread belongs to while you are using it, otherwise on the device you used last. Your other computers show a badge.":
+    "Wird auf dem Computer angezeigt, zu dem der Thread gehört, solange du ihn benutzt, sonst auf dem Gerät, das du zuletzt verwendet hast. Deine anderen Computer zeigen ein Abzeichen.",
   "{count} more on {machine}, in use there": "{count} weitere auf {machine}, dort in Verwendung",
   "Agents found on {machine}": "Auf {machine} gefundene Agenten",
   "Looking for {agents}…": "Suche nach {agents}…",
@@ -4769,8 +4760,6 @@ export const de: PhraseCatalog = {
   "1 running thread stops at {time}": "1 laufender Thread stoppt um {time}",
   "Active until {time}": "Aktiv bis {time}",
   "Add {machineLabel}": "{machineLabel} hinzufügen",
-  "Added {machineLabel}. Choose Allow on this line after Refresh.":
-    "{machineLabel} hinzugefügt. Wähle nach dem Aktualisieren auf dieser Zeile „Erlauben“.",
   "After each turn, copies this machine's threads, existing ones too, to your other machines with the same project, so any of them can pick up. Uses a few more tokens.":
     "Kopiert nach jedem Turn die Threads dieses Rechners, auch bestehende, auf deine anderen Rechner mit demselben Projekt, damit jeder von ihnen weitermachen kann. Verbraucht etwas mehr Tokens.",
   "After you left with Away. Ask shows one button to bring it back.":
@@ -4779,8 +4768,6 @@ export const de: PhraseCatalog = {
     "Dieser Rechner hat noch nicht bestätigt, dass das Zuklappen nichts verschiebt. Ein anderer Rechner könnte einen Thread noch fortsetzen, wenn dieser hier nicht mehr antwortet. Diese Kopie pausiert, wenn das passieren kann.",
   "{machine} may still run an older version that continues a thread when this machine goes quiet. Until it confirms, such a thread pauses here. Update {machine} to end this.":
     "Auf {machine} läuft vielleicht noch eine ältere Version, die einen Thread fortsetzt, wenn dieser Rechner nicht mehr antwortet. Bis {machine} das bestätigt, pausiert ein solcher Thread hier. Aktualisiere {machine}, um das zu beenden.",
-  "Agents on {hereLabel} can start work on {thereLabel}":
-    "Agents auf {hereLabel} dürfen Arbeit auf {thereLabel} starten",
   "All sign-ins": "Alle Anmeldungen",
   "All sign-ins on this machine": "Alle Anmeldungen auf diesem Rechner",
   Allow: "Erlauben",
@@ -4808,8 +4795,6 @@ export const de: PhraseCatalog = {
     "Die Projekte dieses Rechners konnten nicht gelesen werden. Die Freigabe behält ihre Auswahl.",
   "Every other machine this app knows is already listed under Who can run work here in Settings > Machines. Change, revoke or restore it there.":
     "Jeder andere Rechner, den diese App kennt, steht schon unter „Wer hier Arbeit ausführen darf“ in Einstellungen > Rechner. Dort kannst du ihn ändern, widerrufen oder wiederherstellen.",
-  "Expired: that machine must allow workers here again":
-    "Abgelaufen: Dieser Rechner muss Worker von hier erneut erlauben",
   Filter: "Filter",
   "Filter: {label}": "Filter: {label}",
   "Its work may use any sign-in on this machine.":
@@ -5233,13 +5218,11 @@ export const de: PhraseCatalog = {
   "Stopped {date}.": "Am {date} gestoppt.",
   "Stopped.": "Gestoppt.",
   "{there} stopped it.": "{there} hat es gestoppt.",
-  "{there} has not allowed it yet.": "{there} hat es noch nicht erlaubt.",
   "Allow…": "Erlauben…",
   "Set up…": "Einrichten…",
   "Change…": "Ändern…",
   "Allow {there} to start work here for": "{there} erlauben, hier Arbeit zu starten, für",
   "More for {machine}": "Mehr für {machine}",
-  "Let {thereLabel} start work here": "{thereLabel} hier Arbeit starten lassen",
   "Allow {there} to start work here": "{there} erlauben, hier Arbeit zu starten",
   "Stop {there} starting work here": "{there} stoppen, hier Arbeit zu starten",
   "Allow {there} again to start work here": "{there} wieder erlauben, hier Arbeit zu starten",
@@ -5410,8 +5393,6 @@ export const de: PhraseCatalog = {
     "Jedes zeigt seinen eigenen Code. Gib den Code des Geräts ein, das du erlauben möchtest.",
   "Type the code shown on the device you want to allow":
     "Gib den Code ein, den das Gerät anzeigt, das du erlauben möchtest",
-  "Allowed {device}. It can now use {machine}.":
-    "{device} erlaubt. Es kann jetzt {machine} nutzen.",
   "ID {id}": "ID {id}",
   "Deny {device}": "{device} ablehnen",
   "Signed in to Persi as {account}": "Bei Persi als {account} angemeldet",
@@ -5423,8 +5404,6 @@ export const de: PhraseCatalog = {
     "Die ID dieses Geräts ist {id}. Der Rechner zeigt dieselbe ID daneben an.",
   "Open Persi on each machine below and type its code:":
     "Öffne Persi auf jedem Rechner unten und gib dessen Code ein:",
-  "This device connects on its own once a machine allows it.":
-    "Dieses Gerät verbindet sich von selbst, sobald ein Rechner es erlaubt.",
   "A phone": "Ein Telefon",
   "A tablet": "Ein Tablet",
   "Allow {coordinatorLabel} to run work on {hereLabel}?":
@@ -5460,8 +5439,6 @@ export const de: PhraseCatalog = {
     "Mit diesem Code wartet kein Gerät. Prüfe den Code auf dem Gerät, das Zugriff auf {machine} angefragt hat.",
   "No other devices yet. A phone or computer signed in to Persi asks here first, with a code.":
     "Noch keine anderen Geräte. Ein Telefon oder Computer, das bei Persi angemeldet ist, fragt zuerst hier an, mit einem Code.",
-  "Not sent on their own. Each secret transfer asks first, and that card appears on the machine that asks, not on this one.":
-    "Werden nicht von selbst gesendet. Jede Übertragung von Geheimnissen fragt vorher nach, und diese Karte erscheint auf dem anfragenden Rechner, nicht auf diesem.",
   "Open Persi on {machine} and type this code:":
     "Öffne Persi auf {machine} und gib diesen Code ein:",
   "Remove {device}?": "{device} entfernen?",
@@ -5474,8 +5451,6 @@ export const de: PhraseCatalog = {
   "The list is right": "Die Liste stimmt",
   "These devices were in use when {machine} updated, so they were kept. Remove any you do not know.":
     "Diese Geräte waren beim Update von {machine} in Gebrauch und wurden daher behalten. Entferne alle, die du nicht kennst.",
-  "This device connects on its own once {machine} allows it.":
-    "Dieses Gerät verbindet sich von selbst, sobald {machine} es erlaubt.",
   "This machine cannot check new devices yet. Open Persi on it and update.":
     "Dieser Rechner kann neue Geräte noch nicht prüfen. Öffne Persi darauf und aktualisiere.",
   "This machine does not ask before new devices connect yet. Update it to choose which devices can use it.":
@@ -6099,10 +6074,6 @@ export const de: PhraseCatalog = {
   "Only on {machine}": "Nur auf {machine}",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
     "{there} kann Arbeit auf {here} starten: Agents auf {there} dürfen Threads in den Projekten von {here} starten. Stoppen lehnt neue Arbeit sofort ab; Threads, die schon laufen, stoppen 2 Minuten später. {here} kann Arbeit auf {there} starten: Agents auf {here} dürfen dort Threads starten, bis zu dem Zugriff, der in dieser Zeile gewählt ist. Du kannst ihn auf beiden Rechnern wählen.",
-  "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
-    "Nur {machineLabel} kann das erlauben. Öffne auf {machineLabel} Einstellungen > Rechner und suche die Karte von {hereLabel}: Bietet sie „Verbinden“ an, verbinde zuerst, dann wähle „Erlauben…“.",
-  "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
-    "Noch nicht eingerichtet. Schritt 1: Füge {machineLabel} hinzu, damit der Server von {hereLabel} ihn erreicht. Schritt 2: Erlauben.",
   "Its app": "Seine App",
   "When that machine's app opens this one, it asks once for a code: the code shows there, and you type it here.":
     "Wenn die App dieses Rechners diesen hier öffnet, fragt sie einmal nach einem Code: Der Code erscheint dort, und du gibst ihn hier ein.",
@@ -6404,8 +6375,6 @@ export const de: PhraseCatalog = {
   "Stop {here}'s workers on {there}": "Worker von {here} auf {there} stoppen",
   "Address needs attention": "Adresse muss geprüft werden",
   "Let its app open this machine": "Der App dort erlauben, diesen Rechner zu öffnen",
-  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "Um die Projekte dieses Rechners von {machineLabel} aus zu öffnen, erstelle hier einen einmaligen Link und öffne ihn dort.",
   "Could not change access on {machine}.":
     "Der Zugriff auf {machine} konnte nicht geändert werden.",
   "{machine} did not allow workers from this machine.":
@@ -6431,4 +6400,26 @@ export const de: PhraseCatalog = {
   "That machine could not be reached.": "Jener Rechner war nicht erreichbar.",
   "A different Persi answers at that machine's address.":
     "Unter der Adresse jenes Rechners antwortet ein anderes Persi.",
+  "Remove dependencies and build output of idle worktrees":
+    "Abhängigkeiten und Build-Ausgabe ungenutzter Worktrees entfernen",
+  "After 3 days without use, removes build output from chat worktrees; dependencies and build output from worktrees no chat records and from worktrees in scratch folders; and dependencies from old chat folders without a worktree and, with Delete merged scratch clones on, from clones in each machine's scratch folder. An install or a build brings them back. Changed, new and tracked files are never touched. Turned off, the worktree rules still remove dependencies from chat worktrees after 3 days, and from finished worktrees no chat records.":
+    "Nach 3 Tagen ohne Nutzung werden entfernt: Build-Ausgabe aus Chat-Worktrees; Abhängigkeiten und Build-Ausgabe aus Worktrees, die kein Chat erfasst, und aus Worktrees in Arbeitsordnern; sowie Abhängigkeiten aus alten Chat-Ordnern ohne Worktree und, wenn „Delete merged scratch clones“ an ist, aus Klonen im Arbeitsordner jedes Rechners. Eine Installation oder ein Build holt sie zurück. Geänderte, neue und versionierte Dateien werden nie angetastet. Ausgeschaltet entfernen die Worktree-Regeln Abhängigkeiten aus Chat-Worktrees weiterhin nach 3 Tagen und aus abgeschlossenen Worktrees, die kein Chat erfasst.",
+  "Remove idle checks copies and old downloads":
+    "Ungenutzte Prüfkopien und alte Downloads entfernen",
+  "Checks copies after 14 idle days; old tool versions, update downloads and leftover review folders after 7 days.":
+    "Prüfkopien nach 14 ungenutzten Tagen; alte Werkzeugversionen, Update-Downloads und übrig gebliebene Review-Ordner nach 7 Tagen.",
+  "Cleanup removed nothing in the last 30 days.":
+    "Die Bereinigung hat in den letzten 30 Tagen nichts entfernt.",
+  "Cleanup removed 1 item in the last 30 days. Its size could not be measured.":
+    "Die Bereinigung hat in den letzten 30 Tagen 1 Element entfernt. Seine Größe konnte nicht gemessen werden.",
+  "Cleanup removed {count} items in the last 30 days. Their sizes could not be measured.":
+    "Die Bereinigung hat in den letzten 30 Tagen {count} Elemente entfernt. Ihre Größen konnten nicht gemessen werden.",
+  "Cleanup removed at least {size} in the last 30 days, {count} items. Some sizes could not be measured.":
+    "Die Bereinigung hat in den letzten 30 Tagen mindestens {size} entfernt, {count} Elemente. Einige Größen konnten nicht gemessen werden.",
+  "Cleanup removed {size} in the last 30 days, 1 item.":
+    "Die Bereinigung hat in den letzten 30 Tagen {size} entfernt, 1 Element.",
+  "Cleanup removed {size} in the last 30 days, {count} items.":
+    "Die Bereinigung hat in den letzten 30 Tagen {size} entfernt, {count} Elemente.",
+  "This is the apparent size: copies that share disk space count in full, so the disk gained less.":
+    "Das ist die scheinbare Größe: Kopien, die Speicherplatz teilen, zählen voll, die Festplatte hat also weniger gewonnen.",
 };

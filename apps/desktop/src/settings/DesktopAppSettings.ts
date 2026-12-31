@@ -56,6 +56,10 @@ export interface DesktopSettings {
   readonly updateChannelConfiguredByUser: boolean;
   /** How updates of the app and of the attached Studio service are applied. */
   readonly updatePreferences: DesktopUpdatePreferences;
+  // Differential app update downloads on macOS, which keep one base zip in
+  // electron-updater's cache (updates/macDifferentialBase.ts). Off brings back
+  // full downloads and no base.
+  readonly macDifferentialUpdates: boolean;
   // Was a "local" | "wsl" swap mode in an earlier iteration of the WSL
   // integration. We now run Windows and WSL backends side by side, so the
   // setting is just whether the WSL backend should be running alongside the
@@ -179,6 +183,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   updateChannel: "latest",
   updateChannelConfiguredByUser: false,
   updatePreferences: DEFAULT_UPDATE_PREFERENCES,
+  macDifferentialUpdates: true,
   wslBackendEnabled: false,
   wslDistro: null,
   wslOnly: false,
@@ -211,6 +216,7 @@ const DesktopSettingsDocument = Schema.Struct({
   tailscaleServePort: Schema.optionalKey(Schema.Number),
   updateChannel: Schema.optionalKey(DesktopUpdateChannelSchema),
   updateChannelConfiguredByUser: Schema.optionalKey(Schema.Boolean),
+  macDifferentialUpdates: Schema.optionalKey(Schema.Boolean),
   updatePreferences: Schema.optionalKey(
     Schema.Struct({
       checkAutomatically: Schema.optionalKey(Schema.Boolean),
@@ -499,6 +505,7 @@ function normalizeDesktopSettingsDocument(
         parsed.updatePreferences?.pauseWorkAfterMinutes,
       ),
     },
+    macDifferentialUpdates: parsed.macDifferentialUpdates !== false,
     wslBackendEnabled,
     wslDistro: normalizeWslDistro(parsed.wslDistro),
     wslOnly: parsed.wslOnly === true,
@@ -570,6 +577,9 @@ function toDesktopSettingsDocument(
       (defaults.updatePreferences.pauseWorkAfterMinutes ?? DEFAULT_PAUSE_WORK_AFTER_MINUTES)
   ) {
     document.updatePreferences = { ...settings.updatePreferences };
+  }
+  if (settings.macDifferentialUpdates !== defaults.macDifferentialUpdates) {
+    document.macDifferentialUpdates = settings.macDifferentialUpdates;
   }
   if (settings.wslBackendEnabled !== defaults.wslBackendEnabled) {
     document.wslBackendEnabled = settings.wslBackendEnabled;

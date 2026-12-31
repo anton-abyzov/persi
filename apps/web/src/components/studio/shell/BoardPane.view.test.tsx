@@ -27,7 +27,7 @@ const runtime = vi.hoisted(() => ({
     byIncrement: new Map<string, unknown[]>(),
     multiMachine: false,
     answered: true,
-    cut: false,
+    unreadResolved: 0,
     loaders: null,
   },
 }));
@@ -164,7 +164,7 @@ describe("BoardPane increment view", () => {
       byIncrement: new Map(),
       multiMachine: false,
       answered: true,
-      cut: false,
+      unreadResolved: 0,
       loaders: null,
     };
     calls.length = 0;
@@ -333,7 +333,7 @@ describe("BoardPane increment view", () => {
         byIncrement: new Map(),
         multiMachine: false,
         answered: false,
-        cut: false,
+        unreadResolved: 0,
         loaders: null,
       };
       await render({ initial: "0001-plan" });
@@ -346,7 +346,7 @@ describe("BoardPane increment view", () => {
         byIncrement: new Map([["0001-plan", [atWork]]]),
         multiMachine: false,
         answered: true,
-        cut: false,
+        unreadResolved: 0,
         loaders: null,
       };
       await render({ initial: "0001-plan" });

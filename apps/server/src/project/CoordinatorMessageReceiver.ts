@@ -111,6 +111,11 @@ import type { CoordinatorMessageRecord } from "./CoordinatorMessageStore.ts";
 import { WAKE_SETTLE, wakeModelPicker } from "./LaunchedWorkerWake.ts";
 import { mergeRepeat } from "./CoordinatorMessageMerge.ts";
 import { linkedCopyFor, selfMemberOf } from "./LinkedPeerRoute.ts";
+import {
+  revokedMessageRefusal,
+  ruledMessageRefusal,
+  ungrantedMessageRefusal,
+} from "./coordinatorMessageRefusals.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 /** What this release answers with. */
@@ -174,6 +179,8 @@ export class CoordinatorMessageReceiver extends Context.Service<
     readonly revoked: (sender: EnvironmentId) => Effect.Effect<HandoffRefusal>;
     /** The refusal the route answers a coordinator with no kept grant with, naming both machines. */
     readonly ungranted: (sender: EnvironmentId) => Effect.Effect<HandoffRefusal>;
+    /** The refusal the route answers a sender this machine's Team rules turn away with. */
+    readonly ruled: (sender: EnvironmentId, reason: string) => Effect.Effect<HandoffRefusal>;
   }
 >()("specweave-studio/project/CoordinatorMessageReceiver") {}
 
@@ -183,24 +190,6 @@ const refuse = (
   message: string,
   check?: HandoffRefusal["check"],
 ) => new HandoffRefusal({ status, code, message, ...(check === undefined ? {} : { check }) });
-
-/** The revoked refusal, for the route's early grant check too. */
-export const revokedMessageRefusal = (receiver: string, sender: string) =>
-  refuse(
-    403,
-    "needs_grant",
-    `${receiver} no longer takes messages from ${sender}. The user can allow it on ${receiver} in Settings > Machines.`,
-    "grant",
-  );
-
-/** The refusal for a sender this machine keeps no grant for. */
-export const ungrantedMessageRefusal = (receiver: string, sender: string) =>
-  refuse(
-    403,
-    "needs_grant",
-    `${receiver} takes messages only from machines it lets work here, and ${sender} has no grant on ${receiver}.`,
-    "grant",
-  );
 
 /**
  * Whether a grant may lead to work here: it allows at least one of this
@@ -1338,6 +1327,11 @@ export const make = Effect.gen(function* () {
       Effect.map((label) => ungrantedMessageRefusal(label(selfEnvironmentId), label(sender))),
     );
 
+  const ruled: CoordinatorMessageReceiver["Service"]["ruled"] = (sender, reason) =>
+    namer.pipe(
+      Effect.map((label) => ruledMessageRefusal(label(selfEnvironmentId), label(sender), reason)),
+    );
+
   const inspectAuthority = (
     caller: ReceiverCaller,
     request: CoordinatorMessageReceiptRequest,
@@ -1468,6 +1462,7 @@ export const make = Effect.gen(function* () {
     flush,
     revoked,
     ungranted,
+    ruled,
   });
 });
 

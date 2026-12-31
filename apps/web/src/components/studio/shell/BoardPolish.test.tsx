@@ -17,7 +17,7 @@ const runtime = vi.hoisted(() => ({
     byIncrement: new Map<string, unknown[]>(),
     multiMachine: false,
     answered: true,
-    cut: false,
+    unreadResolved: 0,
     loaders: null,
   },
 }));
@@ -155,7 +155,7 @@ describe("BoardPane polish and provenance", () => {
       byIncrement: new Map(),
       multiMachine: false,
       answered: true,
-      cut: false,
+      unreadResolved: 0,
       loaders: null,
     };
   });
@@ -213,7 +213,7 @@ describe("BoardPane polish and provenance", () => {
       ]),
       multiMachine: true,
       answered: true,
-      cut: false,
+      unreadResolved: 0,
       loaders: null,
     };
     await renderPane();

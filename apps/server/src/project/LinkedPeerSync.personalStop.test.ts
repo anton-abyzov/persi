@@ -41,6 +41,8 @@ type ExportCall = Omit<LinkedMemoryExportInput, "forProjectId"> & {
 };
 
 interface Hooks {
+  /** The machines the owner removed from this one whose removal is not finished. */
+  readonly removing?: () => ReadonlySet<EnvironmentId>;
   /** Runs before the peer answers a memory export, as the owner acting meanwhile. */
   readonly beforeExport?: (request: ExportCall) => Effect.Effect<void, unknown>;
 }
@@ -136,6 +138,7 @@ const tick = (seat: ShareSeat, all: ReadonlyArray<ShareSeat>, hooks: Hooks = {})
       ...personalPeerSyncDeps(seat.projects, seat.environment),
       personalReach: seat.engine.reach,
       personalSwitchOn: seat.engine.switchOn,
+      personalRemoving: Effect.sync(() => hooks.removing?.() ?? new Set<EnvironmentId>()),
       memory: seat.memory,
       plans: {
         exportLinked: ({ projectId }) =>
@@ -214,6 +217,25 @@ describe("LinkedPeerSync: a personal pass under way when Persi is turned off", (
       assert.strictEqual(desktop.identity()?.id, LINK);
       assert.lengthOf(merges, 0);
       assert.notInclude(Object.keys(yield* laptop.contents), "shared.md");
+    }),
+  );
+
+  it.effect("the owner removes the peer after the pages were read: none of them is sent", () =>
+    Effect.gen(function* () {
+      const { desktop, laptop, all } = yield* linked;
+      const removing = new Set<EnvironmentId>();
+      const merges = yield* tick(desktop, all, {
+        removing: () => removing,
+        beforeExport: (request) =>
+          request.digestOnly !== true
+            ? Effect.sync(() => removing.add(laptop.environmentId))
+            : Effect.void,
+      });
+      assert.strictEqual(removing.size, 1);
+      // The removal is not finished: the link still lists the peer.
+      assert.include(desktop.members(), laptop.environmentId);
+      assert.lengthOf(merges, 0);
+      assert.notInclude(Object.keys(yield* desktop.contents), "laptop.md");
     }),
   );
 

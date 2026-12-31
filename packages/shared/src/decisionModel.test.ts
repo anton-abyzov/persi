@@ -1,12 +1,24 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { readRoutingDecision, sureChoice } from "./decisionModel.ts";
+import {
+  DECISION_STATE_MAX_CHARS,
+  readRoutingDecision,
+  routingDecisionRequest,
+  sureChoice,
+} from "./decisionModel.ts";
 
 const choice = (picked: string, probabilities: Record<string, number>) => ({
   type: "choice" as const,
   choice: picked,
   confidence: probabilities[picked] ?? 0,
   probabilities,
+});
+
+describe("routingDecisionRequest", () => {
+  it("cuts a long brief to the state limit", () => {
+    const request = routingDecisionRequest({ text: "x".repeat(DECISION_STATE_MAX_CHARS + 50) });
+    expect(request.state).toHaveLength(DECISION_STATE_MAX_CHARS);
+  });
 });
 
 describe("sureChoice", () => {

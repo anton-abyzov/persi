@@ -1,4 +1,9 @@
 import {
+  LIVE_AGENT_PLAN_DEFAULT_MODEL,
+  planModelStepMs,
+  planModelTest,
+} from "@specweave-studio/shared/liveAgent/planStatus";
+import {
   LIVE_AGENT_CLOUD_SPEECH,
   LIVE_AGENT_CLOUD_SPEECH_USD_PER_MINUTE,
   LIVE_AGENT_LIVE_USD_PER_MINUTE,
@@ -153,16 +158,31 @@ export function jarvisModelRoles(
 ): readonly JarvisJobRow[] {
   const platform = options.platform ?? "macos";
   const onWindows = platform === "windows";
-  const recommendedModel = config.model === LIVE_AGENT_RECOMMENDED_MODEL;
+  const onPlan = config.provider === "codex-plan";
+  const recommendedId = onPlan ? LIVE_AGENT_PLAN_DEFAULT_MODEL : LIVE_AGENT_RECOMMENDED_MODEL;
+  const recommendedModel = config.model === recommendedId;
   // Marked only on the routes Persi tested it on; on a server of your own it is not the preset.
-  const recommended =
-    recommendedModel && (config.provider === "openai" || config.provider === "codex-plan");
-  const recommendedStepMs =
+  const recommended = recommendedModel && (onPlan || config.provider === "openai");
+  const planRecommendedNote = tx(planModelTest(LIVE_AGENT_PLAN_DEFAULT_MODEL).note);
+  const planRecommendedStepMs = planModelStepMs(LIVE_AGENT_PLAN_DEFAULT_MODEL);
+  const apiRecommendedStepMs =
     LIVE_AGENT_VISION_MODELS.find((m) => m.value === LIVE_AGENT_RECOMMENDED_MODEL)?.stepMs ?? null;
+  const stepMs = onPlan ? planRecommendedStepMs : apiRecommendedStepMs;
   const stepNote =
-    recommendedStepMs === null
-      ? ""
-      : ` ${tx(STEP_TIME_PHRASE, { seconds: stepSeconds(recommendedStepMs) })}`;
+    stepMs === null ? "" : ` ${tx(STEP_TIME_PHRASE, { seconds: stepSeconds(stepMs) })}`;
+  const plansWhy = onPlan
+    ? recommended
+      ? `${tx("This job must see your screen and act.")} ${planRecommendedNote}${stepNote}`
+      : `${tx("This job must see your screen and act. {model} is recommended for it.", {
+          model: friendlyModel(LIVE_AGENT_PLAN_DEFAULT_MODEL),
+        })} ${planRecommendedNote}${stepNote}`
+    : recommended
+      ? `${tx("This job must see your screen and act.")}${stepNote}`
+      : recommendedModel
+        ? tx("This job must see your screen and act.")
+        : `${tx("This job must see your screen and act. {model} is recommended for it.", {
+            model: friendlyModel(LIVE_AGENT_RECOMMENDED_MODEL),
+          })}${stepNote}`;
   const chosen = speechBackendOf(
     config,
     options.cloud ?? LIVE_AGENT_CLOUD_SPEECH,
@@ -192,13 +212,7 @@ export function jarvisModelRoles(
       value: options.planner ?? (config.model ? friendlyModel(config.model) : tx("Not chosen yet")),
       payer: PLANNER_PAYER[config.provider],
       mark: recommended ? "recommended" : null,
-      why: recommended
-        ? `${tx("This job must see your screen and act.")}${stepNote}`
-        : recommendedModel
-          ? tx("This job must see your screen and act.")
-          : `${tx("This job must see your screen and act. {model} is recommended for it.", {
-              model: friendlyModel(LIVE_AGENT_RECOMMENDED_MODEL),
-            })}${stepNote}`,
+      why: plansWhy,
     },
     {
       ...job("hears"),

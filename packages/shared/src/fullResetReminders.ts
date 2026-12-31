@@ -139,13 +139,13 @@ export function fullResetReminderText(
 ): FullResetReminderText {
   const { date, time } = dateTime(reminder.expiresAt, options?.timeZone);
   const when = reminder.stage === "24h" ? "in 1 day" : "in 2 days";
-  const where = options?.label ? `${options.label}: ` : "";
+  const lead = options?.label ? `${options.label}: it` : "It";
   const hint = fullResetHint(weekly, reminder.expiresAt, options?.timeZone);
   // A reminder that just said to keep the reset names the page without telling the owner to use it.
   const action = saysKeep(weekly, reminder.expiresAt) ? "You can use it" : "Use it";
   return {
     title: `A full reset expires ${when}`,
-    body: `${where}it expires ${date} at ${time}.${hint ? ` ${hint}` : ""} ${action} on the Usage page.`,
+    body: `${lead} expires ${date} at ${time}.${hint ? ` ${hint}` : ""} ${action} on the Usage page.`,
   };
 }
 

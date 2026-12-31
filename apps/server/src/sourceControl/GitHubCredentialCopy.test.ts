@@ -78,6 +78,7 @@ function makeSource(overrides: Partial<CopySourceDeps> = {}) {
   ];
   const deps: CopySourceDeps = {
     hostEnabled: true,
+    targetMayReceive: true,
     savedToken: async () => null,
     ghToken: async () => TOKEN,
     fetch: (async (_url: string, init?: RequestInit) => {
@@ -288,6 +289,29 @@ describe("copyCredential", () => {
     });
     await expect(copyCredential(deps, "env-ministorm")).rejects.toThrow("turned off");
     expect(sent).toHaveLength(0);
+  });
+
+  it("never sends the sign-in to a machine marked as someone else's", async () => {
+    const { deps, sent } = makeSource({ targetMayReceive: false });
+    const failure = await copyCredential(deps, "env-ministorm").catch((error: Error) => error);
+    expect((failure as Error).message).toContain("not known to be yours");
+    expect((failure as Error).message).not.toContain(TOKEN);
+    expect(sent).toHaveLength(0);
+    // Nor does the preview offer it, or read the sign-in to describe it.
+    let read = 0;
+    const offer = makeSource({
+      targetMayReceive: false,
+      ghToken: async () => {
+        read += 1;
+        return TOKEN;
+      },
+    });
+    expect(await previewCopy(offer.deps, "env-ministorm")).toMatchObject({
+      available: false,
+      login: null,
+      message: expect.stringContaining("not known to be yours"),
+    });
+    expect(read).toBe(0);
   });
 
   it("asks the destination to replace a token saved there only when told to", async () => {

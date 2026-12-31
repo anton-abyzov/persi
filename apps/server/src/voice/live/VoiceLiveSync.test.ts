@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  type AuthPrincipal,
   AuthSessionId,
   AuthStandardClientScopes,
   EnvironmentId,
@@ -14,12 +15,14 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as Auth from "../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../config.ts";
 import { newReceivingKey } from "../../fleet/fileTransfer/seal.ts";
+import * as WorkGrants from "../../fleet/WorkGrants.ts";
 import { DEFAULT_VOICE_LIVE_PREFERENCES, type VoiceLivePreferences } from "./liveBudget.ts";
 import { VoiceKeyStore } from "./VoiceKeyStore.ts";
 import {
   answerFor,
   lookForLocalEdits,
   routeLayer,
+  ownPeers,
   syncVoiceLive,
   VOICE_LIVE_SYNC_PATH,
   type VoiceSyncTarget,
@@ -138,6 +141,33 @@ describe("live voice sync between paired machines (1719)", () => {
       expect(answer.sealedKey).toBeDefined();
       expect(JSON.stringify(answer)).not.toContain(KEY_A);
       expect(answer.state.key).toEqual({ at: UNSTAMPED_AT, by: "env-m5", cleared: false });
+    }),
+  );
+
+  it.live("asks no machine marked as someone else's, nor any when the marks cannot be read", () =>
+    Effect.gen(function* () {
+      const peers = ["env-own", "env-guest", "env-new"].map((id) => ({
+        id,
+        url: `https://${id}.fixture.ts.net`,
+        environmentId: EnvironmentId.make(id),
+        managementToken: "fleet-management",
+      }));
+      const grants = {
+        enabled: true,
+        peekPolicy: (id: EnvironmentId) =>
+          Effect.succeed(
+            id === "env-new"
+              ? undefined
+              : ({ owner: id === "env-guest" ? "other" : "self" } as never),
+          ),
+      };
+      const asked = yield* ownPeers(grants, peers);
+      expect(asked.map((peer) => peer.id)).toEqual(["env-own", "env-new"]);
+      const unreadable = {
+        enabled: true,
+        peekPolicy: () => Effect.fail(new WorkGrants.WorkGrantsError({ reason: "storage" })),
+      };
+      expect(yield* ownPeers(unreadable, peers)).toEqual([]);
     }),
   );
 
@@ -274,11 +304,24 @@ describe("live voice sync between paired machines (1719)", () => {
 });
 
 describe("the voice live sync route", () => {
-  const TOKENS: Record<string, { subject: string; scopes: typeof AuthStandardClientScopes }> = {
-    "Bearer fleet": { subject: Auth.FLEET_INVITATION_SUBJECT, scopes: AuthStandardClientScopes },
+  const TOKENS: Record<
+    string,
+    { subject: string; scopes: typeof AuthStandardClientScopes; principal?: AuthPrincipal }
+  > = {
+    "Bearer fleet": {
+      subject: Auth.FLEET_INVITATION_SUBJECT,
+      scopes: AuthStandardClientScopes,
+      principal: { kind: "coordinator", environmentId: EnvironmentId.make("env-own") },
+    },
+    // Names no machine, so whose it is cannot be told.
+    "Bearer unnamed": {
+      subject: Auth.FLEET_INVITATION_SUBJECT,
+      scopes: AuthStandardClientScopes,
+    },
     "Bearer window": { subject: "browser", scopes: AuthStandardClientScopes },
   };
   const routes = routeLayer.pipe(
+    Layer.provideMerge(WorkGrants.layer),
     Layer.provideMerge(
       Layer.succeed(VoiceKeyStore, {
         get: Effect.succeed(Redacted.make(KEY_A)),
@@ -302,9 +345,11 @@ describe("the voice live sync route", () => {
                 subject: token.subject,
                 method: "bearer-access-token" as const,
                 scopes: token.scopes,
+                ...(token.principal === undefined ? {} : { principal: token.principal }),
               })
             : Effect.fail(new Auth.ServerAuthMissingCredentialError({}));
         },
+        listSessions: () => Effect.succeed([]),
       }),
     ),
   );
@@ -333,6 +378,7 @@ describe("the voice live sync route", () => {
           expect(body).toContain("sealedKey");
           expect(body).not.toContain(KEY_A);
           expect((yield* ask(handler, "window")).status).toBe(403);
+          expect((yield* ask(handler, "unnamed")).status).toBe(403);
           expect((yield* ask(handler, "nobody")).status).toBe(401);
         }),
       ({ dispose }) => Effect.promise(() => dispose()),

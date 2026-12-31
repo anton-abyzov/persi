@@ -1,3 +1,4 @@
+import { jarvisSettingsJa } from "./jarvisSettings/ja";
 import { shareBundlesJa } from "./shareBundles/ja";
 import type { PhraseCatalog } from "../phrases";
 import { sharedModelSetupJa } from "./sharedModelSetup/ja";
@@ -28,6 +29,7 @@ import { guidedAddJa } from "./guidedAdd/ja";
 import { newYearJa } from "./newYear/ja";
 import { starNoticeJa } from "./starNotice/ja";
 import { allowedDevicesJa } from "./allowedDevices/ja";
+import { screenAccessJa } from "./screenAccess/ja";
 import { phoneInstallsJa } from "./phoneInstalls/ja";
 import { featureLoadJa } from "./featureLoad/ja";
 import { connectAdminFiltersJa } from "./connectAdminFilters/ja";
@@ -40,6 +42,7 @@ import { usageAccountsJa } from "./usageAccounts/ja";
 
 /** Japanese Settings titles and labels. "スレッド" for thread, as in the message catalog. */
 export const ja: PhraseCatalog = {
+  ...jarvisSettingsJa,
   ...shareBundlesJa,
   ...sharedModelSetupJa,
   ...projectModelsJa,
@@ -56,6 +59,7 @@ export const ja: PhraseCatalog = {
   ...newYearJa,
   ...starNoticeJa,
   ...allowedDevicesJa,
+  ...screenAccessJa,
   ...phoneInstallsJa,
   ...featureLoadJa,
   ...connectAdminFiltersJa,
@@ -419,6 +423,7 @@ export const ja: PhraseCatalog = {
   Worktrees: "ワークツリー",
   "Your data": "あなたのデータ",
   "specweave-studio.json is invalid": "specweave-studio.json が無効です",
+  "Clear search": "検索をクリア",
   "Clear settings search": "設定の検索をクリア",
   "No settings found": "設定が見つかりません",
   "Settings search results": "設定の検索結果",
@@ -489,8 +494,8 @@ export const ja: PhraseCatalog = {
   "Creates this project's worktrees from the latest matching branch on origin instead of the local branch.":
     "このプロジェクトのワークツリーを、ローカルブランチではなく origin 上の一致する最新ブランチから作成します。",
   "Current version of the application.": "アプリケーションの現在のバージョンです。",
-  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder that holds media, large files or unsaved Git work is never deleted automatically. It is listed under Reclaim space for you to decide. Deleted folders are not copied anywhere.":
-    "作業用フォルダー内で、この日数のあいだ変更がないフォルダーを削除します。既定は 14 日です。スレッド、プロジェクト、エージェントセッション、ターミナル、実行中のプロセスが使っているフォルダーは常に残ります。メディア、大きなファイル、保存されていない Git の作業を含むフォルダーは自動では削除しません。「空き容量を増やす」に表示されるので、あなたが判断します。削除したフォルダーはどこにもコピーされません。",
+  "Delete folders in the scratch folder that nothing changed in for this many days, 14 by default. Only a folder that holds nothing but dependency installs, or a clean, pushed Git clone with its installs and build output, is deleted. Folders a thread, project, agent session, terminal or running process uses are always kept. A folder with files of its own, such as scripts, notes, media or unsaved Git work, is never deleted automatically. It is listed under Reclaim space for you to decide. Old folders in a machine's own scratch folder are never deleted automatically either: they are listed there too. Deleted folders are not copied anywhere.":
+    "作業用フォルダー内で、この日数のあいだ変更がないフォルダーを削除します。既定は 14 日です。削除するのは、インストールされた依存関係だけを含むフォルダーか、インストールとビルド出力を含む、変更がなくプッシュ済みの Git クローンだけです。スレッド、プロジェクト、エージェントセッション、ターミナル、実行中のプロセスが使っているフォルダーは常に残ります。スクリプト、メモ、メディア、保存されていない Git の作業など、独自のファイルを含むフォルダーは自動では削除しません。「空き容量を増やす」に表示されるので、あなたが判断します。各マシン自身の作業用フォルダー内の古いフォルダーも自動では削除せず、同じくそこに表示されます。削除したフォルダーはどこにもコピーされません。",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "非アクティブなローテーション済みログを、この日数が過ぎたら削除します。現在のログは残ります。",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":
@@ -1672,8 +1677,6 @@ export const ja: PhraseCatalog = {
     "この行にはこのマシンの Persi アドレスが含まれるため、メインマシンはどこからでもアクセスできます。ここで Connect をリンクすると自動で更新されます。メインマシンでのサインインは不要です。",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "このマシンでは Persi がリンク済みなので、今すぐ行を作成できます。このウィンドウでのサインインは不要です。",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "その後、メインマシンからここで作業を開始できます。この行にはこのマシンの Persi アドレス、Tailscale アドレス、またはその両方が含まれるため、先にここで Persi のリモートアクセスか Tailscale をオンにしてください。以降はメインマシン自身の鍵でこのマシンにアクセスでき、誰もサインインしたままでいる必要はありません。",
   "Search fonts…": "フォントを検索…",
   "No fonts found.": "フォントが見つかりません。",
   "Hidden account": "非表示のアカウント",
@@ -1819,11 +1822,6 @@ export const ja: PhraseCatalog = {
   "Not allowed": "許可されていません",
   Revoked: "取り消し済み",
   Expired: "期限切れ",
-  "On {coordinatorLabel}: done": "{coordinatorLabel} 側: 完了",
-  "{coordinatorLabel} can run work here · {access} · until {date}":
-    "{coordinatorLabel} はここで作業を実行できます · {access} · {date} まで",
-  "{coordinatorLabel} can run work here · {access}":
-    "{coordinatorLabel} はここで作業を実行できます · {access}",
   "Open the installed desktop app to set this up.":
     "設定するには、インストール済みのデスクトップアプリを開いてください。",
   "Connect to {coordinatorLabel} first.": "先に {coordinatorLabel} に接続してください。",
@@ -2836,7 +2834,6 @@ export const ja: PhraseCatalog = {
     "プライベートマシンを確認できませんでした。更新して再試行してください。",
   "Saved for the machine picker": "マシン選択用に保存済み",
   "Approve again": "もう一度承認",
-  "Connect machine": "マシンを接続",
   "Stop workers": "ワーカーを停止",
   "Coordinators on this machine can no longer start threads on {label}. Workers already running there keep running.":
     "このマシンのコーディネーターは {label} でスレッドを開始できなくなります。すでにそこで動いているワーカーは動き続けます。",
@@ -2846,8 +2843,6 @@ export const ja: PhraseCatalog = {
   "No other machines yet. Add another computer or a server you rent below.":
     "ほかのマシンはまだありません。下で別のコンピューターかレンタルサーバーを追加してください。",
   "Connect automatically": "自動で接続",
-  "Let agents on this machine start work on another computer.":
-    "このマシンのエージェントが別のコンピューターで作業を開始できるようにします。",
   "Connect command": "接続コマンド",
   "this machine's ID": "このマシンの ID",
   "Without its window, run this command on that machine instead:":
@@ -3507,6 +3502,8 @@ export const ja: PhraseCatalog = {
   "Open in panel": "パネルで開く",
   "Open in browser": "ブラウザーで開く",
   "{name} could not be loaded from the host.": "ホストから {name} を読み込めませんでした。",
+  "{name} could not be loaded yet. The machine is busy checking files.":
+    "{name} をまだ読み込めませんでした。マシンがファイルの確認で混み合っています。",
   Attachments: "添付ファイル",
   "Artifacts in this thread": "このスレッドの成果物",
   "Artifacts {span}": "成果物 {span}",
@@ -4188,10 +4185,6 @@ export const ja: PhraseCatalog = {
   "Each new thread gets its own branch and worktree, so parallel threads never share a checkout. Off: threads work in the project folder.":
     "新しいスレッドはそれぞれ専用のブランチと worktree を持つため、並行するスレッドがチェックアウトを共有することはありません。オフ：スレッドはプロジェクトフォルダで作業します。",
   "Adding a machine to this one?": "このマシンに別のマシンを追加しますか？",
-  "Agents on {here} already start work on {machines}. A line made here lets the machine you pick start work on {here}. To add a new machine to {here} instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "{here} のエージェントは、すでに {machines} で作業を開始できます。ここで作成した行を使うと、選んだマシンが {here} で作業を開始できるようになります。新しいマシンを {here} に追加する場合は、新しいマシンで Persi を開き、そこで「自分のマシンのいずれかに参加する」を選んで、その行をここの「マシンを追加」に貼り付けてください。",
-  "Agents here already start work on {machines}. A line made here lets the machine you pick start work on this one. To add a new machine to this one instead, open Persi on the new machine, choose Join one of your machines there and paste its line here under Add a machine.":
-    "このマシンのエージェントは、すでに {machines} で作業を開始できます。ここで作成した行を使うと、選んだマシンがこのマシンで作業を開始できるようになります。新しいマシンをこのマシンに追加する場合は、新しいマシンで Persi を開き、そこで「自分のマシンのいずれかに参加する」を選んで、その行をここの「マシンを追加」に貼り付けてください。",
   "{count} more": "ほか {count} 台",
   "The app updates when idle if enabled below, or the next time you quit it. The service updates once no session is working. With “Pause running work for updates” on, running work pauses for it after the wait below and continues after the update. Off means you install from here.":
     "下で有効にしていればアプリはアイドル時に更新され、そうでなければ次に終了したときに更新されます。サービスは作業中のセッションがないときに更新されます。「更新のために実行中の作業を一時停止」がオンなら、実行中の作業は下の待ち時間の後に一時停止し、更新後に再開します。「オフ」はここからインストールすることを意味します。",
@@ -4245,8 +4238,6 @@ export const ja: PhraseCatalog = {
   "{label} can start work on this {machine}": "{label} はこの{machine}で作業を開始できます",
   "{count} of your machines can start work on this {machine}":
     "あなたのマシン {count} 台がこの{machine}で作業を開始できます",
-  "Pick it below and press Allow. Nothing to copy or paste.":
-    "下から選んで「許可」を押してください。コピーも貼り付けも不要です。",
   "If this is your first machine, there is nothing to choose: continue.":
     "これが最初のマシンなら、選ぶものはありません。続けてください。",
   "Your phone: get Persi from the App Store or Google Play and sign in as {account}. This {machine} shows up there by itself, with every other computer on this account.":
@@ -4575,8 +4566,8 @@ export const ja: PhraseCatalog = {
     "ドロップしたファイルのあるフォルダを使用しました。",
   "This machine keeps its folders inside WSL. Type or paste the path instead.":
     "このマシンのフォルダは WSL 内にあります。パスを入力するか貼り付けてください。",
-  "Shown on the device you are using. Your other computers show a badge.":
-    "使用中のデバイスに表示されます。ほかのコンピューターにはバッジが表示されます。",
+  "Shown on the computer the thread belongs to while you are using it, otherwise on the device you used last. Your other computers show a badge.":
+    "スレッドが属するコンピューターを使用中はそこに表示され、それ以外は最後に使ったデバイスに表示されます。ほかのコンピューターにはバッジが表示されます。",
   "{count} more on {machine}, in use there": "{machine} にあと {count} 件、そちらで使用中",
   "Agents found on {machine}": "{machine} で見つかったエージェント",
   "Looking for {agents}…": "{agents} を探しています…",
@@ -4746,8 +4737,6 @@ export const ja: PhraseCatalog = {
   "1 running thread stops at {time}": "実行中のスレッド 1 件は {time} に停止します",
   "Active until {time}": "{time} まで有効",
   "Add {machineLabel}": "{machineLabel} を追加",
-  "Added {machineLabel}. Choose Allow on this line after Refresh.":
-    "{machineLabel} を追加しました。更新したあと、この行で「許可」を選んでください。",
   "After each turn, copies this machine's threads, existing ones too, to your other machines with the same project, so any of them can pick up. Uses a few more tokens.":
     "各ターンのあと、このマシンのスレッドを既存のものも含めて、同じプロジェクトを持つほかのマシンにコピーし、どのマシンでも続きを引き継げるようにします。トークンを少し多く使います。",
   "After you left with Away. Ask shows one button to bring it back.":
@@ -4756,8 +4745,6 @@ export const ja: PhraseCatalog = {
     "ふたを閉じても何も移動しないことを、このマシンはまだ確認していません。このマシンの応答が途絶えると、別のマシンがスレッドを続行する可能性があります。その可能性があるとき、このコピーは一時停止します。",
   "{machine} may still run an older version that continues a thread when this machine goes quiet. Until it confirms, such a thread pauses here. Update {machine} to end this.":
     "{machine} では、このマシンの応答が途絶えるとスレッドを続行する古いバージョンがまだ動いている可能性があります。{machine} が確認するまで、そのようなスレッドはここで一時停止します。これを解消するには {machine} を更新してください。",
-  "Agents on {hereLabel} can start work on {thereLabel}":
-    "{hereLabel} のエージェントは {thereLabel} で作業を開始できます",
   "All sign-ins": "すべてのサインイン",
   "All sign-ins on this machine": "このマシンのすべてのサインイン",
   Allow: "許可",
@@ -4785,8 +4772,6 @@ export const ja: PhraseCatalog = {
     "このマシンのプロジェクトを読み取れませんでした。許可の選択内容はそのまま残ります。",
   "Every other machine this app knows is already listed under Who can run work here in Settings > Machines. Change, revoke or restore it there.":
     "このアプリが把握しているほかのマシンは、すでに 設定 > マシン の「ここで作業を実行できるユーザー」に表示されています。変更、取り消し、復元はそこで行ってください。",
-  "Expired: that machine must allow workers here again":
-    "期限切れ: そのマシンでもう一度ワーカーを許可する必要があります",
   Filter: "フィルター",
   "Filter: {label}": "フィルター: {label}",
   "Its work may use any sign-in on this machine.":
@@ -5205,13 +5190,11 @@ export const ja: PhraseCatalog = {
   "Stopped {date}.": "{date} に停止しました。",
   "Stopped.": "停止しました。",
   "{there} stopped it.": "{there} が停止しました。",
-  "{there} has not allowed it yet.": "{there} はまだ許可していません。",
   "Allow…": "許可…",
   "Set up…": "設定…",
   "Change…": "変更…",
   "Allow {there} to start work here for": "{there} にここで作業の開始を許可する期間",
   "More for {machine}": "{machine} のその他",
-  "Let {thereLabel} start work here": "{thereLabel} にここで作業を開始させる",
   "Allow {there} to start work here": "{there} にここで作業の開始を許可",
   "Stop {there} starting work here": "{there} によるここでの作業開始を停止",
   "Allow {there} again to start work here": "{there} にここで作業の開始を再び許可",
@@ -5378,8 +5361,6 @@ export const ja: PhraseCatalog = {
   "Each one shows its own code. Type the code from the device you want to allow.":
     "デバイスごとに固有のコードが表示されます。許可するデバイスのコードを入力してください。",
   "Type the code shown on the device you want to allow": "許可するデバイスに表示されたコードを入力",
-  "Allowed {device}. It can now use {machine}.":
-    "{device} を許可しました。{machine} を使えるようになりました。",
   "ID {id}": "ID {id}",
   "Deny {device}": "{device} を拒否",
   "Signed in to Persi as {account}": "Persi に {account} としてサインイン",
@@ -5391,8 +5372,6 @@ export const ja: PhraseCatalog = {
     "このデバイスの ID は {id} です。マシン側でも同じ ID が横に表示されます。",
   "Open Persi on each machine below and type its code:":
     "下の各マシンで Persi を開き、それぞれのコードを入力してください:",
-  "This device connects on its own once a machine allows it.":
-    "いずれかのマシンが許可すると、このデバイスは自動で接続します。",
   "A phone": "スマートフォン",
   "A tablet": "タブレット",
   "Allow {coordinatorLabel} to run work on {hereLabel}?":
@@ -5429,8 +5408,6 @@ export const ja: PhraseCatalog = {
     "そのコードで待機中のデバイスはありません。{machine} の使用を求めたデバイスに表示されたコードを確認してください。",
   "No other devices yet. A phone or computer signed in to Persi asks here first, with a code.":
     "ほかのデバイスはまだありません。Persi にサインインしたスマートフォンやコンピューターは、まずここでコードを使って申請します。",
-  "Not sent on their own. Each secret transfer asks first, and that card appears on the machine that asks, not on this one.":
-    "自動では送信されません。シークレットの転送は毎回まず確認され、その確認カードはこのマシンではなく、要求したマシンに表示されます。",
   "Open Persi on {machine} and type this code:":
     "{machine} で Persi を開き、このコードを入力してください:",
   "Remove {device}?": "{device} を削除しますか？",
@@ -5443,8 +5420,6 @@ export const ja: PhraseCatalog = {
   "The list is right": "一覧は正しい",
   "These devices were in use when {machine} updated, so they were kept. Remove any you do not know.":
     "これらのデバイスは {machine} のアップデート時に使用中だったため、保持されました。心当たりのないものは削除してください。",
-  "This device connects on its own once {machine} allows it.":
-    "{machine} が許可すると、このデバイスは自動で接続します。",
   "This machine cannot check new devices yet. Open Persi on it and update.":
     "このマシンはまだ新しいデバイスを確認できません。このマシンで Persi を開いてアップデートしてください。",
   "This machine does not ask before new devices connect yet. Update it to choose which devices can use it.":
@@ -6063,10 +6038,6 @@ export const ja: PhraseCatalog = {
   "Only on {machine}": "{machine} のみ",
   "{there} can start work on {here}: agents on {there} may start threads in {here}'s projects. Stop refuses new work at once; threads it already runs stop 2 minutes later. {here} can start work on {there}: agents on {here} may start threads there, up to the access picked on that line. You can pick it on either machine.":
     "{there} は {here} で作業を開始できます: {there} のエージェントは {here} のプロジェクトでスレッドを開始できます。停止すると新しい作業はすぐに拒否され、実行中のスレッドは 2 分後に停止します。{here} は {there} で作業を開始できます: {here} のエージェントは その行で選んだアクセスの範囲で、そこでスレッドを開始できます。アクセスはどちらのマシンでも選べます。",
-  "Only {machineLabel} can allow this. On {machineLabel}, open Settings > Machines and find {hereLabel}'s card: if it offers Connect, connect first, then choose Allow… there.":
-    "許可できるのは {machineLabel} だけです。{machineLabel} で 設定 > マシン を開き、{hereLabel} のカードを探してください。「接続」が表示されていれば先に接続し、それから「許可…」を選んでください。",
-  "Not set up yet. Step 1: add {machineLabel} so {hereLabel}'s server can reach it. Step 2: Allow.":
-    "まだ設定されていません。手順 1: {hereLabel} のサーバーが届くように {machineLabel} を追加します。手順 2: 許可。",
   "Its app": "そのアプリ",
   "When that machine's app opens this one, it asks once for a code: the code shows there, and you type it here.":
     "そのマシンのアプリがこのマシンを開くとき、一度だけコードを求めます。コードはあちらに表示され、ここで入力します。",
@@ -6361,8 +6332,6 @@ export const ja: PhraseCatalog = {
   "Stop {here}'s workers on {there}": "{there} での {here} のワーカーを停止",
   "Address needs attention": "アドレスの確認が必要です",
   "Let its app open this machine": "相手のアプリでこのマシンを開けるようにする",
-  "To open this machine's projects from {machineLabel}, make a one-time link here and open it there.":
-    "{machineLabel} からこのマシンのプロジェクトを開くには、ここで 1 回限りのリンクを作成し、そちらで開いてください。",
   "Could not change access on {machine}.": "{machine} のアクセスを変更できませんでした。",
   "{machine} did not allow workers from this machine.":
     "{machine} はこのマシンからのワーカーを許可しませんでした。",
@@ -6386,4 +6355,26 @@ export const ja: PhraseCatalog = {
   "That machine could not be reached.": "そのマシンに接続できませんでした。",
   "A different Persi answers at that machine's address.":
     "そのマシンのアドレスで別の Persi が応答しています。",
+  "Remove dependencies and build output of idle worktrees":
+    "使われていない worktree の依存関係とビルド出力を削除",
+  "After 3 days without use, removes build output from chat worktrees; dependencies and build output from worktrees no chat records and from worktrees in scratch folders; and dependencies from old chat folders without a worktree and, with Delete merged scratch clones on, from clones in each machine's scratch folder. An install or a build brings them back. Changed, new and tracked files are never touched. Turned off, the worktree rules still remove dependencies from chat worktrees after 3 days, and from finished worktrees no chat records.":
+    "3 日間使われなかった後、チャットの worktree からビルド出力を、どのチャットも記録していない worktree と作業用フォルダー内の worktree から依存関係とビルド出力を、worktree のない古いチャットフォルダーと、「Delete merged scratch clones」がオンのときは各マシンの作業用フォルダー内のクローンから依存関係を削除します。インストールまたはビルドで元に戻ります。変更されたファイル、新しいファイル、追跡中のファイルには触れません。オフにしても、worktree のルールによりチャットの worktree の依存関係は 3 日後に削除され、どのチャットも記録していない完了済みの worktree からも削除されます。",
+  "Remove idle checks copies and old downloads":
+    "使われていないチェック用コピーと古いダウンロードを削除",
+  "Checks copies after 14 idle days; old tool versions, update downloads and leftover review folders after 7 days.":
+    "チェック用コピーは 14 日間使われなかった後、古いツールのバージョン、アップデートのダウンロード、残ったレビュー用フォルダーは 7 日後。",
+  "Cleanup removed nothing in the last 30 days.":
+    "過去 30 日間、クリーンアップで削除されたものはありません。",
+  "Cleanup removed 1 item in the last 30 days. Its size could not be measured.":
+    "過去 30 日間にクリーンアップで 1 件を削除しました。サイズは測定できませんでした。",
+  "Cleanup removed {count} items in the last 30 days. Their sizes could not be measured.":
+    "過去 30 日間にクリーンアップで {count} 件を削除しました。サイズは測定できませんでした。",
+  "Cleanup removed at least {size} in the last 30 days, {count} items. Some sizes could not be measured.":
+    "過去 30 日間にクリーンアップで少なくとも {size}（{count} 件）を削除しました。一部のサイズは測定できませんでした。",
+  "Cleanup removed {size} in the last 30 days, 1 item.":
+    "過去 30 日間にクリーンアップで {size}（1 件）を削除しました。",
+  "Cleanup removed {size} in the last 30 days, {count} items.":
+    "過去 30 日間にクリーンアップで {size}（{count} 件）を削除しました。",
+  "This is the apparent size: copies that share disk space count in full, so the disk gained less.":
+    "これは見かけのサイズです。ディスク領域を共有するコピーは全量で数えられるため、実際に空いた容量はもっと少なくなります。",
 };

@@ -95,7 +95,7 @@ export function ResetExpiryBannerView({
         ))}
       </ol>
       {model.laterNote ? <p className="text-muted-foreground">{model.laterNote}</p> : null}
-      <p data-testid="reset-expiry-plan">{model.plan}</p>
+      {model.plan ? <p data-testid="reset-expiry-plan">{model.plan}</p> : null}
       <p className="text-xs text-muted-foreground">
         Use reset always asks first. A reset is used without asking only if a limit rule is set to
         redeem resets.
@@ -156,13 +156,20 @@ export function ResetExpiryBanner({
     environmentId,
     input: first && "creditId" in input ? { ...input, creditId: first.creditId } : input,
   };
-  // The confirmation is frozen when it opens: the reset it names, the host it
+  // The confirmation is frozen when it opens: the resets on show, the host it
   // goes to and the request it sends. If any of that changes before Confirm, or
   // the reset expires, the dialog closes and the person has to look again.
   const [frozen, setFrozen] = useState<{
     readonly model: ResetBannerModel;
     readonly route: typeof route;
+    readonly shown: string;
   } | null>(null);
+  // Not the countdowns or the weekly use, which move while someone reads.
+  const shown = JSON.stringify([
+    route,
+    current?.rows.map((row) => [row.creditId, row.expiresAt]),
+    current?.confirm.banked,
+  ]);
   const [sent, setSent] = useState<{
     readonly before: ResetBannerModel["rows"];
     readonly exactId: string | null;
@@ -174,9 +181,7 @@ export function ResetExpiryBanner({
   const stale =
     confirming &&
     frozen !== null &&
-    (target === undefined ||
-      target.expiresAt <= clock ||
-      JSON.stringify(frozen.route) !== JSON.stringify(route));
+    (target === undefined || target.expiresAt <= clock || frozen.shown !== shown);
   useEffect(() => {
     if (!stale) return;
     setConfirming(false);
@@ -202,18 +207,18 @@ export function ResetExpiryBanner({
       confirmModel={frozen?.model ?? current}
       onConfirmingChange={(open) => {
         const allowed = open && readEnvironmentScope(environmentId, AuthProvidersManageScope);
-        setFrozen(allowed ? { model: current, route } : null);
+        setFrozen(allowed ? { model: current, route, shown } : null);
         setConfirming(allowed);
       }}
       onUse={() => {
         setFrozen(null);
-        // Between minute ticks the named reset may have just expired, or the
-        // route may have changed: send nothing then.
+        // Between minute ticks the named reset may have just expired, or what is
+        // on show may have changed: send nothing then.
         if (
           frozen === null ||
           target === undefined ||
           target.expiresAt <= Date.now() ||
-          JSON.stringify(frozen.route) !== JSON.stringify(route)
+          frozen.shown !== shown
         ) {
           setConfirming(false);
           return;

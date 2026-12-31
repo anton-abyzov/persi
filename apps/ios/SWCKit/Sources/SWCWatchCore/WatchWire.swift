@@ -76,8 +76,20 @@ public struct WatchSnapshot: Codable, Hashable, Sendable {
   /// older iPhone or before its computer listed them.
   public var voices: [WatchVoice]?
   public var voiceId: String?
+  /// The iPhone is showing sample data, and these lists come from it. Nil
+  /// from an older iPhone and for real data, so the watch says so only when true.
+  public var sample: Bool?
 
-  public init(machinesOnline: Int = 0, machinesTotal: Int = 0, isLoading: Bool = false, coordinators: [WatchCoordinator] = [], needsYou: [WatchThread] = [], recent: [WatchThread] = [], signedOut: Bool? = nil, voices: [WatchVoice]? = nil, voiceId: String? = nil) {
+  /// Whether these lists come from another model than `previous` did: the
+  /// iPhone opened or left sample data in between. A chat open on the watch
+  /// belongs to the old one and is left, even when the iPhone's word that it
+  /// closed never arrived (the watch was out of reach).
+  public func leavesOpenChat(after previous: WatchSnapshot) -> Bool {
+    (sample == true) != (previous.sample == true)
+  }
+
+  public init(machinesOnline: Int = 0, machinesTotal: Int = 0, isLoading: Bool = false, coordinators: [WatchCoordinator] = [], needsYou: [WatchThread] = [], recent: [WatchThread] = [], signedOut: Bool? = nil, voices: [WatchVoice]? = nil, voiceId: String? = nil, sample: Bool? = nil) {
+    self.sample = sample
     self.signedOut = signedOut
     self.voices = voices
     self.voiceId = voiceId
@@ -111,7 +123,7 @@ public struct WatchSnapshot: Codable, Hashable, Sendable {
 public struct WatchVoice: Codable, Hashable, Sendable, Identifiable {
   public var id: String
   public var name: String
-  /// "ElevenLabs" or "GPT-Live".
+  /// "ElevenLabs" or "GPT-Live" from a real computer; sample data has its own.
   public var provider: String
   public var detail: String?
 
@@ -120,6 +132,15 @@ public struct WatchVoice: Codable, Hashable, Sendable, Identifiable {
     self.name = String(name.prefix(WatchLimits.title))
     self.provider = provider
     self.detail = detail.map { String($0.prefix(60)) }
+  }
+
+  /// The providers the picker groups by: ElevenLabs, then GPT-Live, then any
+  /// other in the order the voices list it.
+  public static func providers(in voices: [WatchVoice]) -> [String] {
+    let listed = voices.map(\.provider)
+    var ordered = ["ElevenLabs", "GPT-Live"].filter { listed.contains($0) }
+    for provider in listed where !ordered.contains(provider) { ordered.append(provider) }
+    return ordered
   }
 }
 

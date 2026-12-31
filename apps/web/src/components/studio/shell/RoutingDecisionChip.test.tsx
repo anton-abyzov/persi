@@ -41,6 +41,23 @@ const decision: TaskRoutingDecision = {
 };
 
 describe("RoutingDecisionChip", () => {
+  it("names per-token API billing when the model has no billing of its own", () => {
+    const html = renderToStaticMarkup(
+      <RoutingDecisionChip routing={{ ...decision, billing: "api" }} entries={undefined} />,
+    );
+    expect(html).toContain("Billed per token (API)");
+  });
+
+  it("names OpenRouter billing from the detailed value", () => {
+    const html = renderToStaticMarkup(
+      <RoutingDecisionChip
+        routing={{ ...decision, billing: "api", modelBilling: "paid-router" }}
+        entries={undefined}
+      />,
+    );
+    expect(html).toContain("Billed per token (OpenRouter)");
+  });
+
   it("keeps project feedback disabled until the machine's settings load", () => {
     const feedbackButtons = (html: string) =>
       [...html.matchAll(/<button[^>]*>(Prefer|Avoid) this model<\/button>/g)].map((match) =>

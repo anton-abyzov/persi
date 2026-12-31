@@ -146,6 +146,13 @@ export function ScreenViewerNotice({
   );
 }
 
+const CLAIM_TONES = {
+  asking: "progress",
+  failed: "error",
+  not_confirmed: "security",
+  elsewhere: "neutral",
+} as const;
+
 /** Before a view starts: this window asks whether another already shows the machine. */
 export function ScreenViewerClaimView({
   claim,
@@ -153,7 +160,7 @@ export function ScreenViewerClaimView({
   onRetry,
   onClose,
 }: {
-  claim: "asking" | "failed" | "elsewhere";
+  claim: "asking" | "failed" | "elsewhere" | "not_confirmed";
   machine: string;
   onRetry: () => void;
   onClose: () => void;
@@ -181,7 +188,9 @@ export function ScreenViewerClaimView({
               ? { label: "Connecting", variant: "info" }
               : claim === "failed"
                 ? { label: "Not shown", variant: "error" }
-                : { label: "Open elsewhere", variant: "outline" }
+                : claim === "not_confirmed"
+                  ? { label: "Not shown", variant: "outline" }
+                  : { label: "Open elsewhere", variant: "outline" }
           }
         />
       </header>
@@ -189,19 +198,24 @@ export function ScreenViewerClaimView({
         <ScreenViewerStage>
           <ScreenViewerNotice
             {...(settled ? { ref: noticeRef } : {})}
-            tone={claim === "asking" ? "progress" : claim === "failed" ? "error" : "neutral"}
+            tone={CLAIM_TONES[claim]}
             {...(claim === "elsewhere" ? { icon: AppWindowIcon } : {})}
             detail={
               claim === "asking"
                 ? tx("Opening the screen of {machine}…", { machine })
                 : claim === "failed"
                   ? tx("Could not open the screen of {machine}. Try again.", { machine })
-                  : tx("The screen of {machine} is already open in another window.", { machine })
+                  : claim === "not_confirmed"
+                    ? tx(
+                        "Confirm with Touch ID or this Mac's password to open the screen of {machine}. Nothing was opened.",
+                        { machine },
+                      )
+                    : tx("The screen of {machine} is already open in another window.", { machine })
             }
             actions={
               claim === "asking" ? undefined : (
                 <>
-                  {claim === "failed" ? (
+                  {claim !== "elsewhere" ? (
                     <Button onClick={onRetry}>{tx("View again")}</Button>
                   ) : null}
                   <Button variant="outline" onClick={onClose}>

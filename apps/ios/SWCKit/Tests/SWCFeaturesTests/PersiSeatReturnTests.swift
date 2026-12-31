@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import SWCFeatures
 @testable import SWCSync
+import SWCTransport
 import SWCWire
 
 /// A linked Persi goes back to the machine chosen on this phone (1989). The
@@ -84,6 +85,23 @@ struct PersiSeatReturnTests {
     fleet.router.openExact(.aide(alpha))
     #expect(fleet.router.root == .aide(alpha))
     return fleet
+  }
+
+  /// 1707 AC-03: the ElevenLabs key goes to the machine Settings names, also
+  /// while live talk was moved to another of Persi's machines.
+  @Test func theReplyVoiceKeyGoesToPersisOwnMachineNotTheOnePickedForLiveTalk() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("machines-\(UUID().uuidString).json")
+    let live = AppModel(engine: LiveEngine(registry: MachineRegistry(fileURL: file), credentials: InMemoryCredentialStore()))
+    let own = try publish(Fleet(), seats: [alpha, bravo])
+    live.aide = own
+    let picked = try #require([alpha, bravo].first { $0 != own.ref })
+    let before = VoiceTalk.shared.voiceMachineId
+    defer { VoiceTalk.shared.voiceMachineId = before }
+    VoiceTalk.shared.voiceMachineId = picked.environmentId
+    let talk = try #require(VoiceTalk.machineRoute(live) as? MachineVoiceRpc)
+    #expect(talk.environmentId == picked.environmentId)
+    let reply = try #require(VoiceTalk.replyRoute(live) as? MachineVoiceRpc)
+    #expect(reply.environmentId == own.ref.environmentId)
   }
 
   @Test func theChosenMachineSleepsAndWakes() throws {
@@ -298,6 +316,11 @@ struct PersiSeatReturnTests {
     router.isAppActive = false
     try publish(fleet, seats: seats, offline: [alpha, bravo, zulu])
     #expect(router.root == .aide(alpha))
+    // A Watch, CarPlay or voice session keeps the machines connected there, so
+    // one of them can answer: the chat on screen stays where it is too.
+    try publish(fleet, seats: seats, offline: [alpha])
+    #expect(router.root == .aide(alpha))
+    #expect(router.landing(in: model) == .aide(alpha))
     // While another machine stood in, a return does not happen there either.
     router.isAppActive = true
     try publish(fleet, seats: seats, offline: [alpha])
@@ -309,5 +332,71 @@ struct PersiSeatReturnTests {
     router.isAppActive = true
     router.settleAideSeat(in: model)
     #expect(router.root == .aide(alpha))
+  }
+
+  /// The same beside an open thread, where the column draws the chat.
+  @Test func theChatBesideAThreadStaysInTheBackground() throws {
+    let seats = [alpha, bravo, zulu]
+    let fleet = try chosen(seats)
+    let router = fleet.router, model = fleet.model
+    router.push(.chat(.thread(ThreadRef(environmentId: alpha.environmentId, threadId: "topic"))))
+    router.chosenCoordinator = alpha
+    #expect(router.openThreadCoordinator(in: model) == .aide(alpha))
+
+    router.isAppActive = false
+    try publish(fleet, seats: seats, offline: [alpha])
+    #expect(router.openThreadCoordinator(in: model) == .aide(alpha))
+    // In front again: the machine that answers takes over.
+    router.isAppActive = true
+    router.settleAideSeat(in: model)
+    #expect(router.openThreadCoordinator(in: model) == .aide(bravo))
+  }
+
+  /// With no seat stored at the root (its thread was deleted, or the launch is
+  /// still loading), the seat on screen when the app left the front stays.
+  @Test(arguments: [false, true]) func aChatWithNoStoredSeatStaysInTheBackground(launching: Bool) throws {
+    let seats = [alpha, bravo, zulu]
+    let fleet = try chosen(seats)
+    let router = fleet.router, model = fleet.model
+    router.root = nil
+    if launching { router.pendingRestore = LastOpened(root: .aide(alpha), thread: nil) }
+    model.isLoading = launching
+    #expect(router.landing(in: model) == .aide(alpha))
+
+    router.setAppActive(false, in: model)
+    try publish(fleet, seats: seats, offline: [alpha])
+    model.isLoading = launching
+    #expect(router.landing(in: model) == .aide(alpha))
+    // The launch ends in the background: the restored chat is that seat too.
+    model.isLoading = false
+    #expect(router.applyRestore(in: model))
+    #expect(router.landing(in: model) == .aide(alpha))
+    // In front again: the machine that answers takes over.
+    router.setAppActive(true, in: model)
+    router.settleAideSeat(in: model)
+    #expect(router.root == .aide(bravo))
+  }
+
+  /// A launch that restores one of Persi's threads: nothing is pinned beside
+  /// it while the machines load, and the column still keeps its seat.
+  @Test func theColumnBesideALoadingThreadStaysInTheBackground() throws {
+    let seats = [alpha, bravo, zulu]
+    let fleet = try chosen(seats)
+    let router = fleet.router, model = fleet.model
+    let ref = ThreadRef(environmentId: alpha.environmentId, threadId: "topic")
+    model.machines = [MachineSummary(id: alpha.environmentId, label: "Alpha", status: .connected)]
+    model.recentThreads = [ThreadSummary(ref: ref, projectRef: alpha, title: "Topic", activity: .idle, updatedAt: Date(), machineLabel: "Alpha", machineOnline: true)]
+    router.root = .thread(ref)
+    router.chosenCoordinator = nil
+    model.isLoading = true
+    #expect(router.openThreadCoordinator(in: model) == .aide(alpha))
+
+    router.setAppActive(false, in: model)
+    try publish(fleet, seats: seats, offline: [alpha])
+    model.isLoading = true
+    #expect(router.landing(in: model) == .thread(ref))
+    #expect(router.openThreadCoordinator(in: model) == .aide(alpha))
+    router.setAppActive(true, in: model)
+    #expect(router.openThreadCoordinator(in: model) == .aide(bravo))
   }
 }

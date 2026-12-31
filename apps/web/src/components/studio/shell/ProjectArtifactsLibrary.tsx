@@ -83,6 +83,7 @@ import {
   type ArtifactColumnWidths,
   type ArtifactResizableColumn,
 } from "./artifactColumns";
+import { SearchClearButton } from "~/components/ui/search-clear";
 
 function SortHeader(props: {
   readonly column: ArtifactSortColumn;
@@ -697,6 +698,7 @@ export function ProjectArtifactsLibrary(props: {
               props.onQueryChange("");
             }}
           />
+          <SearchClearButton value={props.query} />
         </label>
         {share.header}
         {props.newMenu}
