@@ -454,6 +454,8 @@ describe("board health strip", () => {
     expect(BOARD_HEALTH_FILTERS).toEqual([
       "live",
       "needsYou",
+      "waitingThreads",
+      "stoppedThreads",
       "readyToPost",
       "ready",
       "blocked",
@@ -478,6 +480,15 @@ describe("board health strip", () => {
     expect(boardCardMatchesHealth(stalledCard, failed, "live", now)).toBe(false);
     expect(boardCardMatchesHealth(stalledCard, failed, "stalled", now)).toBe(true);
     expect(boardCardMatchesHealth(stalledCard, failed, "needsYou", now)).toBe(false);
+    // Waiting and Stopped follow the Threads pane's group; the tone "waiting" means Needs you.
+    const matched = (thread: { tone: string; paneGroup: string }, entry = liveCard) =>
+      BOARD_HEALTH_FILTERS.filter((id) => boardCardMatchesHealth(entry, [thread], id, now));
+    const waiting = { tone: "background", paneGroup: "Waiting" };
+    expect(matched({ tone: "idle", paneGroup: "Stopped" })).toContain("stoppedThreads");
+    expect(matched({ tone: "idle", paneGroup: "Stopped" })).not.toContain("live");
+    expect(matched(waiting)).toEqual(["live", "waitingThreads"]);
+    expect(matched({ tone: "waiting", paneGroup: "Needs you" })).not.toContain("waitingThreads");
+    expect(matched(waiting, doneCard)).toEqual([]);
     expect(boardCardMatchesHealth(reviewCard, [], "ready", now)).toBe(true);
     // Ready to close is an agent's job; a waiting thread moves the card to Needs you instead.
     expect(boardCardMatchesHealth(reviewCard, [], "needsYou", now)).toBe(false);
@@ -494,6 +505,8 @@ describe("board health strip", () => {
     expect(boardHealthOptions(all, threads, now)).toEqual([
       { id: "live", label: "Live", count: 1 },
       { id: "needsYou", label: "Needs you", count: 0 },
+      { id: "waitingThreads", label: "Waiting threads", count: 0 },
+      { id: "stoppedThreads", label: "Stopped threads", count: 0 },
       { id: "readyToPost", label: "Ready to post", count: 0 },
       { id: "ready", label: "Ready to close", count: 1 },
       { id: "blocked", label: "Blocked", count: 1 },

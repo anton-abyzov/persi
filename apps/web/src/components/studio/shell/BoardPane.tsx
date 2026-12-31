@@ -46,6 +46,7 @@ import { useLocalStorage } from "../../../hooks/useLocalStorage";
 import { useLifecycleNow } from "../../../hooks/useLifecycleNow";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useAtomCommand } from "../../../state/use-atom-command";
+import { boardThreadTotals } from "../../../studio/boardThreadTotals";
 import {
   BOARD_COLUMN_PAGE,
   BOARD_DONE_STEP,
@@ -97,7 +98,13 @@ import { BoardCard } from "./BoardCard";
 import { BoardGroupSection } from "./BoardGroupSection";
 import { BoardIncrementView, type BoardViewFile } from "./BoardIncrementView";
 import { BoardMachineLegend } from "./BoardMachineLegend";
-import { BoardHealthStrip, BoardKindStrip, BoardRoutineCard, BoardSummary } from "./BoardStrips";
+import {
+  BoardHealthStrip,
+  BoardKindStrip,
+  BoardRoutineCard,
+  BoardSummary,
+  BoardThreadSummary,
+} from "./BoardStrips";
 import { useBoardThreads } from "./BoardThreads";
 import { LibraryFileViewer } from "./LibraryFileViewer";
 import { ProjectPaneBar, type ProjectPaneBarProps } from "./ProjectPaneBar";
@@ -531,6 +538,14 @@ function BoardCards({
   const openCards = useMemo(
     () => (board?.cards ?? []).filter((card) => card.column !== "done"),
     [board],
+  );
+  const threadTotals = useMemo(
+    () =>
+      boardThreadTotals(
+        working.placements ?? [],
+        new Set(openCards.map((card) => card.incrementId)),
+      ),
+    [openCards, working.placements],
   );
   const openThreadIds = useMemo(
     () => reviewThreadIdsFor(openCards),
@@ -1235,6 +1250,20 @@ function BoardCards({
               routines={searchedAllRoutines.length}
               behind={board.behind}
               now={now}
+            />
+          ) : null}
+          {board !== null ? (
+            <BoardThreadSummary
+              totals={threadTotals}
+              // A search narrows the cards, also while its last reply is still on screen.
+              placed={
+                working.answered &&
+                (working.readable ?? false) &&
+                searched === "" &&
+                query.data === data
+              }
+              unreadResolved={working.unreadResolved ?? 0}
+              onOpenThreads={() => bar.onTabChange("threads")}
             />
           ) : null}
           {board !== null ? (

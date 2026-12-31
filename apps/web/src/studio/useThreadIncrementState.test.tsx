@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { RegistryContext } from "@effect/atom-react";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -28,7 +29,7 @@ const THREADS = ["worker"] as never;
 /** Mounts the hook on a query whose reads the test starts and answers. */
 async function mount() {
   const registry = AtomRegistry.make();
-  const query = Atom.make<AsyncResult.AsyncResult<{ threads: []; unplanned: string[] }>>(
+  const query = Atom.make<AsyncResult.AsyncResult<{ threads: []; unplanned: string[] }, string>>(
     AsyncResult.initial(true),
   );
   Object.assign(session, { canRead: true, access: "granted", query });
@@ -59,7 +60,18 @@ async function mount() {
       registry.set(query, AsyncResult.waiting(registry.get(query)));
       registry.set(query, AsyncResult.success({ threads: [], unplanned }));
     });
-  return { seen, render, poll };
+  /** A later read that fails; the query keeps the answer before it. */
+  const fail = () =>
+    act(async () => {
+      const before = registry.get(query);
+      registry.set(
+        query,
+        AsyncResult.fail("offline", { previousSuccess: AsyncResult.value(before).pipe(
+          Option.map((value) => AsyncResult.success(value)),
+        ) }),
+      );
+    });
+  return { seen, render, poll, fail };
 }
 
 it("does not answer an empty read while the session cannot say whether it may read", async () => {
@@ -76,7 +88,20 @@ it("answers an empty read once access is denied", async () => {
   await poll(["worker"]);
   Object.assign(session, { canRead: false, access: "denied" });
   await render();
-  expect(seen.at(-1)).toMatchObject({ answered: true, unplanned: new Set() });
+  // Answered, but nothing was read: "no increment" would be a guess.
+  expect(seen.at(-1)).toMatchObject({ answered: true, readable: false, unplanned: new Set() });
+});
+
+it("is readable only while the last read's answer stands", async () => {
+  const { seen, poll, fail } = await mount();
+  expect(seen.at(-1)).toMatchObject({ answered: false, readable: false });
+  await poll([]);
+  expect(seen.at(-1)).toMatchObject({ answered: true, readable: true });
+  // A failed read keeps the last answer on screen, which may be out of date.
+  await fail();
+  expect(seen.at(-1)).toMatchObject({ answered: true, readable: false });
+  await poll([]);
+  expect(seen.at(-1)).toMatchObject({ answered: true, readable: true });
 });
 
 it("renders its page for a new answer, not for a poll that says the same", async () => {

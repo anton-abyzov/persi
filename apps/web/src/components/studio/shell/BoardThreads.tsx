@@ -19,6 +19,7 @@ import {
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import {
   createThreadDependencyGraph,
+  createThreadStatusCache,
   classifyCanonicalThreadStatus,
   type CanonicalThreadState,
 } from "@specweave-studio/client-runtime/state/thread-status-engine";
@@ -31,11 +32,13 @@ import { loadPressedThread } from "../../../state/pressedThread";
 import { useMachineIdentities } from "../../../studio/machineIdentity";
 import { useMachineNicknames } from "../../../studio/machineNickname";
 import { boardThreadWait, type BoardWait } from "../../../studio/boardNeedsYou";
+import type { BoardThreadPlacement } from "../../../studio/boardThreadTotals";
 import { BOARD_CARD_THREADS, boardThreadOrder } from "../../../studio/projectBoardModel";
-import { threadAttentionNote } from "../../../studio/projectWorkspaceModel";
+import { threadAttentionNote, type ProjectThreadGroup } from "../../../studio/projectWorkspaceModel";
 import {
   THREAD_TONE_LABELS,
   attentionRootOf,
+  groupedThreadStatus,
   threadStatusWord,
   threadTone,
   type ThreadTone,
@@ -58,6 +61,11 @@ export interface BoardThread {
   readonly tone: ThreadTone;
   /** Canonical status from the shared engine. */
   readonly canonicalState?: CanonicalThreadState | undefined;
+  /**
+   * The heading the Threads pane lists it under. It can differ from the line's
+   * own words when the thread moved to a machine that is out of reach.
+   */
+  readonly paneGroup?: ProjectThreadGroup | undefined;
   /** Optional recorded open-reason or failure detail for hover tooltips. */
   readonly detail?: string | null | undefined;
   /** True when the Threads pane groups this thread in "Needs you". */
@@ -226,6 +234,10 @@ export function useBoardThreads(input: {
    * on: an empty card then means "not known yet", not "nobody is on it".
    */
   readonly answered: boolean;
+  /** Every page was really read, so a thread with no increment has none. */
+  readonly readable: boolean;
+  /** Every thread that is not archived: its Threads pane group and its increment. */
+  readonly placements: ReadonlyArray<BoardThreadPlacement>;
   /**
    * How many resolved threads a very long project leaves unread. Their lines
    * are missing from the cards; nothing else is decided by them.
@@ -284,6 +296,7 @@ export function useBoardThreads(input: {
     const entry = states.get(page.key);
     return entry?.idsKey === page.idsKey && entry.state.answered;
   });
+  const readable = pages.every((page) => states.get(page.key)?.state.readable === true);
   // A page being read again keeps its last answer for the threads it still holds.
   const links = useMemo(() => {
     const result = new Map<string, BoardThreadLink>();
@@ -312,6 +325,7 @@ export function useBoardThreads(input: {
       }),
     [dependencyGraph, threads, allShells, coordinatorIds, unreachable, now],
   );
+  const [paneStatus] = useState(createThreadStatusCache);
   const joined = useMemo(() => {
     const labels = new Map<string, string>();
     for (const environment of environments)
@@ -329,7 +343,15 @@ export function useBoardThreads(input: {
       threads.map((item) => [`${item.environmentId}\u0000${item.id}`, item]),
     );
     const grouped = new Map<string, BoardThread[]>();
+    const placements: BoardThreadPlacement[] = [];
     const machines = new Set<string>();
+    const paneContext = {
+      unreachable,
+      attention,
+      delegation: delegationMap,
+      dependencies,
+      nowMs: now,
+    };
     for (const thread of threads) {
       if (thread.archivedAt !== null) continue;
       const machine = threadLocation({
@@ -341,6 +363,8 @@ export function useBoardThreads(input: {
       });
       machines.add(machine.executionMachineId);
       const link = links.get(`${thread.environmentId}\u0000${thread.id}`);
+      const paneGroup = groupedThreadStatus(paneStatus, thread, paneContext).group;
+      placements.push({ group: paneGroup, incrementId: link?.incrementId ?? null });
       if (!link) continue;
       const incrementId = link.incrementId;
       const offline = machine.state === "unknown";
@@ -369,6 +393,7 @@ export function useBoardThreads(input: {
         thread,
         tone: threadTone(thread, offline, statusContext),
         canonicalState: canonical.state,
+        paneGroup,
         // An outdated delivery record rides along as a note, never as the state.
         detail: canonical.recordNote
           ? [canonical.detail, canonical.recordNote.text].filter(Boolean).join(" ")
@@ -395,6 +420,7 @@ export function useBoardThreads(input: {
     for (const [incrementId, held] of grouped) grouped.set(incrementId, boardThreadOrder(held));
     return {
       byIncrement: grouped,
+      placements,
       multiMachine: machines.size > 1 || (machineLabels?.size ?? 0) > 1,
     };
   }, [
@@ -409,11 +435,12 @@ export function useBoardThreads(input: {
     nickname,
     notes,
     now,
+    paneStatus,
     reachStates,
     threads,
     unreachable,
   ]);
-  return { ...joined, answered, unreadResolved, loaders };
+  return { ...joined, answered, readable, unreadResolved, loaders };
 }
 
 /** Where a thread runs, in its machine's color; "→ name" once it moved there. */

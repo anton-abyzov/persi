@@ -7,6 +7,7 @@ import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/st
 import { boardWorkKind } from "@specweave-studio/shared/specweaveIncrement";
 
 import { useTx } from "../../../i18n";
+import type { BoardThreadTotals } from "../../../studio/boardThreadTotals";
 import {
   BOARD_KIND_LABELS,
   boardBehindLine,
@@ -123,7 +124,7 @@ export function BoardRoutineCard(props: {
 
 /**
  * The Board's health strip: clickable filter pills with live counts for
- * Live, Needs you, Ready to post, Ready to close, Blocked, Needs fix,
+ * Live, Needs you, Waiting threads, Stopped threads, Ready to post, Ready to close, Blocked, Needs fix,
  * Stalled, and Not started open work.
  */
 export function BoardHealthStrip(props: {
@@ -206,5 +207,55 @@ export function BoardSummary(props: {
         </Tooltip>
       ) : null}
     </p>
+  );
+}
+
+/**
+ * The project's Waiting and Stopped threads, as the Threads pane counts them,
+ * and how many of them no open card shows. The filter pills count cards, so this
+ * line says "threads" and opens the Threads tab.
+ */
+export function BoardThreadSummary(props: {
+  readonly totals: BoardThreadTotals;
+  /** The links were really read and every open card is listed, so the off-card part is true. */
+  readonly placed: boolean;
+  readonly unreadResolved: number;
+  readonly onOpenThreads: () => void;
+}) {
+  const { waiting, stopped } = props.totals;
+  const unread = props.unreadResolved;
+  if (waiting.total + stopped.total + unread === 0) return null;
+  const none = waiting.noIncrement + stopped.noIncrement;
+  const other = waiting.onOtherIncrements + stopped.onOtherIncrements;
+  const offCard = props.placed ? none + other : 0;
+  const text = [
+    `Threads: ${waiting.total} waiting`,
+    `${stopped.total} stopped`,
+    ...(offCard > 0 ? [`${offCard} of them on no open card`] : []),
+    ...(unread > 0 ? [`${unread} resolved ${unread === 1 ? "thread" : "threads"} not read`] : []),
+  ].join(" · ");
+  const split =
+    offCard > 0
+      ? [
+          ...(none > 0 ? [`${none} with no increment`] : []),
+          ...(other > 0 ? [`${other} on a finished or unlisted increment`] : []),
+        ].join(", ")
+      : null;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            className="sws-board-thread-summary"
+            aria-label={`${text}${split ? ` (${split})` : ""}. Open the Threads tab`}
+            onClick={props.onOpenThreads}
+          />
+        }
+      >
+        {text}
+      </TooltipTrigger>
+      <TooltipPopup side="bottom">{split ?? "Open the Threads tab"}</TooltipPopup>
+    </Tooltip>
   );
 }

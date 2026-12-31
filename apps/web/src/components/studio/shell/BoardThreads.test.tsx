@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { EnvironmentId } from "@specweave-studio/contracts";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
+import { buildThreadDependencyGraph } from "@specweave-studio/client-runtime/state/thread-status-engine";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -9,12 +10,14 @@ const runtime = vi.hoisted(() => ({
   /** `${environmentId}:${threadId}` to increment id. */
   links: new Map<string, string>(),
   answered: true,
+  readable: true,
+  unreachable: new Set<string>(),
   reads: [] as string[][],
 }));
 const cache = new Map<string, unknown>();
 vi.mock("../../../studio/useThreadIncrementProgress", () => ({
   useThreadIncrementState: (input: { environmentId: string; threadIds: string[] }) => {
-    const key = `${input.environmentId}|${input.threadIds.join(",")}|${runtime.answered}`;
+    const key = `${input.environmentId}|${input.threadIds.join(",")}|${runtime.answered}|${runtime.readable}`;
     let state = cache.get(key);
     if (!state) {
       runtime.reads.push(input.threadIds);
@@ -23,7 +26,8 @@ vi.mock("../../../studio/useThreadIncrementProgress", () => ({
         const incrementId = runtime.links.get(`${input.environmentId}:${id}`);
         if (incrementId) progress.set(id, { incrementId });
       }
-      cache.set(key, (state = { progress, unplanned: new Set(), answered: runtime.answered }));
+      const { answered, readable } = runtime;
+      cache.set(key, (state = { progress, unplanned: new Set(), answered, readable }));
     }
     return state;
   },
@@ -35,10 +39,9 @@ const ENVIRONMENTS = {
   ],
 };
 vi.mock("../../../state/environments", () => ({ useEnvironments: () => ENVIRONMENTS }));
-const NONE = new Set<string>();
 const NO_NOTES = new Map();
 vi.mock("../../../studio/unreachableHosts", () => ({
-  useUnreachableHosts: () => NONE,
+  useUnreachableHosts: () => runtime.unreachable,
   useHostReachStates: () => NO_NOTES,
   useHostDownNotes: () => NO_NOTES,
 }));
@@ -47,6 +50,7 @@ vi.mock("../../../studio/machineNickname", () => ({ useMachineNicknames: () => n
 const identity = (id: string) => ({ color: id === "host" ? "violet" : "teal" });
 vi.mock("../../../studio/machineIdentity", () => ({ useMachineIdentities: () => identity }));
 
+const { buildThreadPaneGroups } = await import("../../../studio/shellModel");
 const { BOARD_THREAD_PAGES, BoardThreadLines, boardThreadPages, useBoardThreads } =
   await import("./BoardThreads");
 
@@ -98,6 +102,8 @@ describe("useBoardThreads", () => {
     root = createRoot(container);
     runtime.links = new Map();
     runtime.answered = true;
+    runtime.readable = true;
+    runtime.unreachable = new Set();
     runtime.reads = [];
     cache.clear();
   });
@@ -149,6 +155,69 @@ describe("useBoardThreads", () => {
     expect(seen.byIncrement.size).toBe(0);
     expect(seen.multiMachine).toBe(false);
     expect(seen.answered).toBe(false);
+  });
+
+  it("places every thread in its Threads pane group, with or without an increment", async () => {
+    const ended = (status: string) => ({
+      latestRun: { runId: "run", status, completedAt: "2026-11-14T08:30:00Z" },
+      runtime: { status, activeRunId: null },
+    });
+    const now = new Date().toISOString();
+    const running = { runtime: { status: "running", activityStartedAt: now, updatedAt: now } };
+    const threads = [
+      thread("working", "host", running),
+      thread("waits", "host", {
+        runtime: { status: "waiting", updatedAt: now },
+        activeWork: { kind: "wait", label: "Waiting", startedAt: now, waitThreadId: "working" },
+      }),
+      thread("cancelled", "host", ended("cancelled")),
+      thread("held", "host", { ...ended("completed"), heldQueuedCount: 1 }),
+      thread("resolved", "host", { ...ended("completed"), settledOverride: "settled" }),
+      // It runs on a machine out of reach, but the machine that serves it answers.
+      thread("moved", "host", {
+        ...ended("cancelled"),
+        source: { ownerMachineId: "host", executionMachineId: "rack" },
+      }),
+      thread("offline", "other", ended("cancelled")),
+    ];
+    const archived = thread("gone", "host", { archivedAt: "2026-11-14T09:30:00Z" });
+    runtime.unreachable = new Set(["rack", "other"]);
+    runtime.links = new Map([["host:moved", "0002-build"]]);
+    await act(async () => root.render(<Probe threads={[...threads, archived]} />));
+
+    const count = (group: string) => seen.placements.filter((item) => item.group === group).length;
+    const dependencies = buildThreadDependencyGraph({
+      roots: threads,
+      shells: threads,
+      unreachable: runtime.unreachable,
+    });
+    const pane = buildThreadPaneGroups(
+      threads,
+      "activity",
+      "",
+      undefined,
+      runtime.unreachable,
+      undefined,
+      undefined,
+      dependencies,
+    );
+    for (const { group, threads: listed } of pane)
+      expect([group, count(group)]).toEqual([group, listed.length]);
+    expect(seen.placements).toHaveLength(threads.length);
+    expect([count("Waiting"), count("Stopped"), count("Unknown")]).toEqual([1, 3, 1]);
+    // The cancelled thread has no increment: it is counted, and is on no card.
+    expect(seen.placements[2]).toEqual({ group: "Stopped", incrementId: null });
+    expect([...seen.byIncrement.keys()]).toEqual(["0002-build"]);
+    expect(seen.byIncrement.get("0002-build")![0]!.paneGroup).toBe("Stopped");
+  });
+
+  it("is readable only when every page was read", async () => {
+    const threads = [thread("a", "host"), thread("b", "other")];
+    await act(async () => root.render(<Probe threads={threads} />));
+    expect(seen.readable).toBe(true);
+    runtime.readable = false;
+    await act(async () => root.render(<Probe threads={[threads[0]!, thread("c", "other")]} />));
+    expect(seen).toMatchObject({ answered: true, readable: false });
   });
 
   it("reads a long project in pages that hold still when one thread changes", async () => {
