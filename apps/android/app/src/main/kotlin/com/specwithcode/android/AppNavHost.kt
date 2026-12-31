@@ -216,26 +216,26 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
             }
             app.consumeDeepLink()
         }
-        // The sign-in state the screens last saw; null until the first pass.
-        var lastSignedIn by remember { mutableStateOf<Boolean?>(null) }
-        LaunchedEffect(signIn.signedIn) {
-            val wasSignedIn = lastSignedIn
-            lastSignedIn = signIn.signedIn
-            val onWelcome = nav.currentDestination?.hasRoute<WelcomeRoute>() == true
-            if (signIn.signedIn && onWelcome) nav.goHome()
-            // Signing out with nothing paired: back to the start. Only on a real sign-out, so a
-            // pairing link that opened the app on a cold start is not sent back to Welcome.
-            if (wasSignedIn == true && !signIn.signedIn && !onWelcome && nav.currentDestination != null &&
-                !AppViewModel.startsAtHome(model.value, session.isSample, signedIn = false)
-            ) {
-                nav.navigate(WelcomeRoute) { popUpTo(nav.graph.id) { inclusive = true } }
-            }
-        }
         // The drawer's open projects and search, shared by the phone's drawer and the wide sidebar.
         val sidebar = rememberSidebarState()
         val host = remember(model) { RowActionHost(model.engine, app.viewModelScope) }
         val entry by nav.currentBackStackEntryAsState()
         val destination = entry?.destination
+        // Leaving the account with nothing paired: back to the start ([WelcomeReturn]). Asked again
+        // when the account's computers go, which the screens hear of apart from the sign-out, and
+        // when the screen on top changes, as a removed computer's screen closes to home meanwhile.
+        val welcomeReturn = androidx.compose.runtime.saveable.rememberSaveable(
+            saver = androidx.compose.runtime.saveable.listSaver(save = { it.saved() }, restore = { WelcomeReturn.restored(it) }),
+        ) { WelcomeReturn() }
+        val accountComputers = state.machines.filter { it.viaConnect }.map { it.id }.toSet()
+        LaunchedEffect(signIn.signedIn, accountComputers, state.machines.isEmpty(), state.isLoading, entry?.id) {
+            val onWelcome = nav.currentDestination?.hasRoute<WelcomeRoute>() == true
+            if (signIn.signedIn && onWelcome) nav.goHome()
+            val pairing = nav.currentDestination?.hasRoute<PairRoute>() == true
+            if (welcomeReturn.leaves(signIn.signedIn, state, session.isSample, onWelcome, pairing, startedAtHome = start == HomeRoute) && nav.currentDestination != null) {
+                nav.navigate(WelcomeRoute) { popUpTo(nav.graph.id) { inclusive = true } }
+            }
+        }
         // Navigation is for reading: going to another screen puts every software keyboard away, also
         // one the coordinator in the column holds, as the iPhone's `dismissKeyboards`.
         val navFocus = androidx.compose.ui.platform.LocalFocusManager.current
@@ -372,7 +372,9 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
             val stack = shownEntries.map { it.substringBefore('\t') to it.substringAfter('\t') }
             val closed = RemovedMachineScreens.closedEntries(closedEntries.toSet(), stack, removed)
             closedEntries = closed.toList()
-            if (RemovedMachineScreens.leaves(machineData, removed) || entry?.id in closed) nav.goHome()
+            // Not over Welcome, where the account's exit has just sent the screens ([WelcomeReturn]).
+            val onWelcome = nav.currentDestination?.hasRoute<WelcomeRoute>() == true
+            if ((RemovedMachineScreens.leaves(machineData, removed) || entry?.id in closed) && !onWelcome) nav.goHome()
         }
         val banner: (@Composable () -> Unit)? = if (!showsApproval && !showsRequests) null else {
             {

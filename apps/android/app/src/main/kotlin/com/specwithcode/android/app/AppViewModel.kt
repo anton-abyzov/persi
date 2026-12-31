@@ -101,6 +101,10 @@ class AppViewModel(
     val signIn: StateFlow<SignInState> = mutableSignIn.asStateFlow()
 
     init {
+        // Read before the drafts below start over and note the count themselves: a sign-out that
+        // lands in between is then still heard as one. Read after, it was missed, the drafts kept
+        // the older count and every later save was refused.
+        val forgetsSeen = draftStore?.forgets?.value
         // Drafts belong to the data they were written against: a new session starts them over.
         viewModelScope.launch { holder.session.collect { composerDrafts.reset(persist = !it.isSample) } }
         viewModelScope.launch {
@@ -122,8 +126,7 @@ class AppViewModel(
         // Every sign-out deletes the saved drafts (the app graph's onSignedOut), also one at launch
         // whose session ended before this screen saw it signed in: the drafts in memory go with them.
         draftStore?.let { store ->
-            val seen = store.forgets.value
-            viewModelScope.launch { store.forgets.collect { if (it != seen) forgetAccountDrafts() } }
+            viewModelScope.launch { store.forgets.collect { if (it != forgetsSeen) forgetAccountDrafts() } }
         }
         // A session that ends elsewhere (this phone removed on another one) updates the screens.
         viewModelScope.launch {
