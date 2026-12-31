@@ -73,6 +73,7 @@ private struct AideSeatWatcher: View {
 private struct AppScreens: View {
   let model: AppModel
   @State private var router: AppRouter
+  @State private var deviceChatPresented = false
   @State private var keyboardInset: CGFloat = 0
   @Environment(\.sampleData) private var sampleData
   @Environment(\.headerTopPadding) private var headerTopPadding
@@ -91,6 +92,8 @@ private struct AppScreens: View {
       WaitingDeviceLinks()
       screens
     }
+    .environment(\.showDeviceChat, sampleData.isActive ? nil : $deviceChatPresented)
+    .sheet(isPresented: $deviceChatPresented) { DeviceChatView() }
     .sheet(item: $router.sheet) { sheet in
       SheetHost(sheet: sheet)
         .environment(model)
@@ -173,6 +176,18 @@ private struct AppScreens: View {
   }
 }
 
+private extension View {
+  /// Offers local chat under a chat whose computers are all unreachable, in
+  /// the main stack on a phone and in the coordinator column on an iPad.
+  func offersDeviceChatOffline(_ model: AppModel, when shown: Bool = true) -> some View {
+    safeAreaInset(edge: .bottom) {
+      if shown && !model.isLoading && model.machines.allSatisfy({ !$0.status.isOnline && !$0.isSettling }) {
+        DeviceChatButton().padding(.horizontal).padding(.bottom, WeaveSpacing.s2)
+      }
+    }
+  }
+}
+
 /// Navigation beside or over the main stack: the open thread's coordinator or
 /// a native sidebar list in the persistent column, the phone drawer when it is
 /// modal. The coordinator keeps the main stack's navigator from the
@@ -187,6 +202,7 @@ private struct NavigationColumn: View {
       if let coordinator = router.besideCoordinator(in: model) {
         NavigationStack {
           ChatView(target: coordinator)
+            .offersDeviceChatOffline(model)
             .environment(\.isBesideCoordinator, true)
             .fillsDrawerWidth()
         }
@@ -206,6 +222,7 @@ private struct RootContent: View {
   @Environment(AppModel.self) private var model
   @Environment(AppRouter.self) private var router
   @Environment(\.isWideLayout) private var wide
+  @Environment(\.isNavigationSidebarVisible) private var columnVisible
 
   var body: some View {
     if router.showsSetup(in: model) {
@@ -213,10 +230,13 @@ private struct RootContent: View {
     } else if model.machines.isEmpty {
       LoadingView()
     } else if wide, router.showsThreadsBeside(in: model) {
+      // The column's coordinator carries the offer while the column is open.
       SidebarView()
+        .offersDeviceChatOffline(model, when: !columnVisible)
         .environment(\.isThreadsPane, true)
     } else if let target = router.landing(in: model) {
       ChatView(target: target)
+        .offersDeviceChatOffline(model, when: !columnVisible || router.besideCoordinator(in: model) == nil)
     } else if model.isLoading || model.machines.contains(where: \.isSettling) {
       // A machine still on its first attempt is connecting, not offline.
       LoadingView()
@@ -317,6 +337,7 @@ private struct OfflineMachinesView: View {
         if model.connect != nil, offline.contains(where: \.canRetryConnection) {
           WeaveButton("Reconnect", kind: .secondary, action: reconnect)
         }
+        DeviceChatButton().padding(.horizontal)
         WeaveButton("Machines", kind: .ghost) { router.push(.machines) }
       }
       .padding(.top, WeaveSpacing.s8 * 2)

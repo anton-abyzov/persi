@@ -10,6 +10,7 @@ struct MachinesView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: WeaveSpacing.s6) {
+        DeviceChatButton()
         if model.machines.isEmpty {
           EmptyState(
             systemName: "laptopcomputer",
