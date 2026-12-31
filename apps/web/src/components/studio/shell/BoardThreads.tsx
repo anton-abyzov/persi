@@ -299,7 +299,10 @@ export function useBoardThreads(input: {
     const entry = states.get(page.key);
     return entry?.idsKey === page.idsKey && entry.state.answered;
   });
-  const readable = pages.every((page) => states.get(page.key)?.state.readable === true);
+  const readable = pages.every((page) => {
+    const entry = states.get(page.key);
+    return entry?.idsKey === page.idsKey && entry.state.readable;
+  });
   // A page being read again keeps its last answer for the threads it still holds.
   const links = useMemo(() => {
     const result = new Map<string, BoardThreadLink>();
