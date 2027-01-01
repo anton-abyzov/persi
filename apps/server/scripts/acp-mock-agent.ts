@@ -110,6 +110,8 @@ const promptResponseText = process.env.STUDIO_ACP_PROMPT_RESPONSE_TEXT;
 const promptStopReason = process.env.STUDIO_ACP_PROMPT_STOP_REASON;
 const initialGrokReasoningEffort =
   process.env.STUDIO_ACP_INITIAL_GROK_REASONING_EFFORT?.trim() || undefined;
+// Lists Grok's models and efforts as config options, the way an ACP v2 Grok would.
+const grokConfigOptions = process.env.STUDIO_ACP_GROK_CONFIG_OPTIONS === "1";
 const promptDelayMs = Number(process.env.STUDIO_ACP_PROMPT_DELAY_MS ?? "0");
 const supportsSessionLifecycle = process.env.STUDIO_ACP_SESSION_LIFECYCLE === "1";
 const supportsAcpMcp = process.env.STUDIO_ACP_MCP_ACP === "1";
@@ -143,6 +145,7 @@ let currentModeId = antigravityProfile ? "default" : "ask";
 let currentModelId = antigravityProfile ? "gemini-test-low" : "default";
 let parameterizedModelPicker = false;
 let currentReasoning = "medium";
+let currentGrokEffort = "high";
 let currentContext = "272k";
 let currentFast = false;
 let authenticated = !requiresAuthentication;
@@ -214,6 +217,32 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
         currentValue: currentModeId,
         options: availableModes.map((mode) => ({ value: mode.id, name: mode.name })),
       },
+    ];
+  }
+  if (grokConfigOptions) {
+    const current = modelState().currentModelId;
+    const efforts = grokEffortsFor(current);
+    return [
+      {
+        configId: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: current,
+        options: grokAcpModels.map((model) => ({ value: model.modelId, name: model.name })),
+      },
+      ...(efforts.length === 0
+        ? []
+        : [
+            {
+              configId: "reasoning_effort",
+              name: "Reasoning Effort",
+              category: "thought_level" as const,
+              type: "select" as const,
+              currentValue: efforts.includes(currentGrokEffort) ? currentGrokEffort : "high",
+              options: efforts.map((effort) => ({ value: effort, name: effort })),
+            },
+          ]),
     ];
   }
   if (parameterizedModelPicker) {
@@ -440,8 +469,27 @@ const grokAcpModels: ReadonlyArray<AcpCompat.ModelInfo> = [
       ],
     },
   },
+  {
+    modelId: "grok-5-beta",
+    name: "Grok 5 Beta",
+    _meta: {
+      supportsReasoningEffort: true,
+      reasoningEffort: "medium",
+      reasoningEfforts: [
+        { id: "low", value: "low", label: "Low", default: false },
+        { id: "medium", value: "medium", label: "Medium", default: true },
+        { id: "high", value: "high", label: "High", default: false },
+        { id: "max", value: "max", label: "Max", default: false },
+      ],
+    },
+  },
   { modelId: "grok-mock-alt", name: "Grok Mock Alt" },
 ];
+
+function grokEffortsFor(modelId: string): ReadonlyArray<string> {
+  const efforts = grokAcpModels.find((model) => model.modelId === modelId)?._meta?.reasoningEfforts;
+  return Array.isArray(efforts) ? efforts.map((effort) => String(effort.value)) : [];
+}
 
 function modelState(): AcpCompat.SessionModelState {
   if (antigravityProfile) {
@@ -1097,6 +1145,9 @@ const program = Effect.gen(function* () {
       }
       if (request.configId === "model" && typeof request.value === "string") {
         currentModelId = request.value;
+      }
+      if (request.configId === "reasoning_effort" && typeof request.value === "string") {
+        currentGrokEffort = request.value;
       }
       if (request.configId === "reasoning" && typeof request.value === "string") {
         currentReasoning = request.value;

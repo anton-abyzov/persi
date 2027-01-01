@@ -5,6 +5,7 @@ import {
   xAiRateLimitedErrorCode,
 } from "../../provider/acp/XAiAcpExtension.ts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
+import { getModelSelectionStringOptionValue } from "@specweave-studio/shared/model";
 import { resolveSelfInvocation, type SelfInvocation } from "@specweave-studio/shared/nodeRuntime";
 import {
   defaultInstanceIdForDriver,
@@ -21,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { ChildProcessSpawner } from "effect/process";
+import type * as EffectAcpSchema from "@specweave-studio/effect-acp/compat";
 import * as EffectAcpErrors from "@specweave-studio/effect-acp/errors";
 
 import * as ServerConfig from "../../config.ts";
@@ -219,6 +221,40 @@ const registerGrokAskUserQuestionExtensions = ({
     { discard: true },
   );
 
+/** The stored option id for Grok's effort, from `buildGrokModelCapabilities`. */
+const GROK_REASONING_OPTION_ID = "reasoningEffort";
+
+const selectValues = (option: EffectAcpSchema.SessionConfigOption): ReadonlyArray<string> =>
+  option.type === "select"
+    ? option.options.flatMap((entry) =>
+        "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
+      )
+    : [];
+
+/** ACP v2 has no `session/set_model`: the model and its effort are two config options. */
+const setGrokModelByConfigOption = Effect.fnUntraced(function* (
+  runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
+  model: string,
+  meta: { readonly [key: string]: unknown } | null | undefined,
+) {
+  yield* runtime.setModel(model);
+  const effort = meta?.reasoningEffort;
+  if (typeof effort !== "string") return {};
+  // Read after the model is set: the efforts on offer are the new model's.
+  const option = (yield* runtime.getConfigOptions).find(
+    (candidate) => candidate.category === "thought_level",
+  );
+  if (option !== undefined && selectValues(option).includes(effort)) {
+    yield* runtime.setConfigOption(option.id, effort);
+  } else {
+    yield* Effect.logWarning("Grok does not offer the chosen reasoning effort", {
+      model,
+      reasoningEffort: effort,
+    });
+  }
+  return {};
+});
+
 /**
  * Grok's permission mode is fixed at launch. Explicit approval or sandbox
  * overrides launch it asking, so every mutating prompt reaches Studio's policy
@@ -260,21 +296,32 @@ export function makeGrokAcpAdapterFlavor(options: GrokAdapterV2Options): AcpAdap
     applyModelSelection: ({ runtime, startResult, modelSelection }) =>
       Effect.gen(function* () {
         const legacy = startResult.initializeResult.protocolVersion === 1;
-        const options = legacy ? [] : yield* runtime.getConfigOptions;
+        const options = yield* runtime.getConfigOptions;
         const configuredModel = options.find((option) => option.category === "model")?.currentValue;
         return yield* applyGrokAcpModelSelection({
           runtime: legacy
             ? runtime
-            : { setSessionModel: (model) => runtime.setModel(model).pipe(Effect.as({})) },
-          currentModelId: legacy
-            ? currentGrokModelIdFromSessionSetup(startResult.sessionSetupResult)
-            : typeof configuredModel === "string"
-              ? configuredModel
-              : undefined,
+            : {
+                setSessionModel: (model, meta) => setGrokModelByConfigOption(runtime, model, meta),
+              },
+          // A reloaded v1 session can come without models; its config options name the model.
+          currentModelId:
+            (legacy
+              ? currentGrokModelIdFromSessionSetup(startResult.sessionSetupResult)
+              : undefined) ?? (typeof configuredModel === "string" ? configuredModel : undefined),
+          // No current effort: Grok reports it in a later update, so the value held here can be
+          // stale. A chosen effort is always sent; the adapter skips unchanged selections itself.
           requestedModelId: resolveGrokAcpBaseModelId(modelSelection.model),
+          // Sent with the model, not as a config option: Grok calls the option
+          // `reasoning_effort`, and lists a new model's efforts only after the switch.
+          requestedReasoningEffort: getModelSelectionStringOptionValue(
+            modelSelection,
+            GROK_REASONING_OPTION_ID,
+          ),
           mapError: (cause) => cause,
         });
       }),
+    optionsAppliedWithModel: [GROK_REASONING_OPTION_ID],
     makeRuntime:
       options.makeRuntime ??
       (({ runtimePolicy, ...input }) =>

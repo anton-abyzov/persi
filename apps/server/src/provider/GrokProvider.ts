@@ -306,11 +306,15 @@ export function parseGrokModelsCliOutput(output: string): GrokModelsCliOutput {
   return { authenticated, models };
 }
 
+/**
+ * "grok-5-beta" reads "Grok 5 Beta", the way ACP names it. Other makers' models
+ * keep the plain slug words: this CLI lists those too, and they have their own style.
+ */
 function displayNameFromGrokModelSlug(slug: string): string {
-  return slug
-    .split(/[-_]/g)
-    .map((part) => (part.toLowerCase() === "grok" ? "Grok" : part))
-    .join(" ");
+  const words = slug.split(/[-_]/g);
+  return words[0]?.toLowerCase() === "grok"
+    ? words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ")
+    : words.join(" ");
 }
 
 const runGrokCliCommand = (

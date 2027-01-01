@@ -125,6 +125,18 @@ describe("model and provider names", () => {
       model: "Grok 5",
       full: "Grok Build · Grok 5",
     });
+    // Grok 5 Beta, from the host's catalogue and from the slug alone (2142).
+    const beta = {
+      driverKind: "grok",
+      displayName: "Grok Build",
+      models: [{ slug: "grok-5-beta", name: "Grok 5 Beta" }],
+    };
+    for (const entry of [beta, null])
+      expect(modelLabel(entry, "grok", "grok-5-beta")).toEqual({
+        provider: "Grok Build",
+        model: "Grok 5 Beta",
+        full: "Grok Build · Grok 5 Beta",
+      });
     // The built-in model, and an older host or CLI that still calls it "Grok Build":
     // never the same words twice (1639 AC-03).
     const grok = (name: string) => ({
