@@ -410,6 +410,39 @@ it("waits for nested work and retains the report across monitor acknowledgements
   assert.equal(progress.resultRun?.id, report.id);
 });
 
+it("treats an unfinished-work continuation run without a monitor notification as a work run (2143)", () => {
+  const { projection, run } = taskFixture();
+  const premature = { ...run, status: "completed" as const };
+  const continuationRunning = {
+    ...run,
+    id: RunId.make("run:unfinished-continue-2"),
+    ordinal: 2,
+    status: "running" as const,
+    userMessageId: MessageId.make("message:unfinished-continue:run:subagent-1"),
+    requestedAt: DateTime.add(childCreatedAt, { seconds: 10 }),
+    startedAt: DateTime.add(childCreatedAt, { seconds: 11 }),
+  };
+  const runningProgress = delegatedTaskProgress({
+    ...projection,
+    runs: [premature, continuationRunning],
+    messages: [{ runId: continuationRunning.id, notification: undefined }],
+  });
+  assert.equal(runningProgress.state, "working");
+
+  const continuationDone = {
+    ...continuationRunning,
+    status: "completed" as const,
+    completedAt: DateTime.add(childCreatedAt, { seconds: 30 }),
+  };
+  const completedProgress = delegatedTaskProgress({
+    ...projection,
+    runs: [premature, continuationDone],
+    messages: [{ runId: continuationDone.id, notification: undefined }],
+  });
+  assert.equal(completedProgress.state, "result_available");
+  assert.equal(completedProgress.resultRun?.id, continuationDone.id);
+});
+
 it("exposes the provider failure rather than a progress message from the failed run", () => {
   const { projection, run } = taskFixture();
   const failedRun = { ...run, status: "failed" as const };

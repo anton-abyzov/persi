@@ -519,21 +519,88 @@ describe("unfinishedWorkContinuation", () => {
       }),
     ).toBeNull();
 
-    // boundTaskId scopes increment continuation strictly to that bound task and respects external leases.
-    expect(
-      decideUnfinishedWorkContinuation({
-        thread: baseThread,
-        shell: baseShell,
-        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
-        messages: [personMessage("msg-1", "Finish T-01")],
-        subagents: [],
-        completedRunId: "run-1",
-        completedRunTurnItems: [{ type: "file_change" }],
-        completedAssistantText: "Finished T-01.",
-        defersToParent: false,
-        increment: activeIncrement({ boundTaskId: "T-01" }),
+    // Finishing T-01 (which sets boundTaskId to T-01) still continues remaining planned tasks (T-02).
+    const afterT01 = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMessage("msg-1", "Finish increment 2143")],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Finished T-01.",
+      defersToParent: false,
+      increment: activeIncrement({ boundTaskId: "T-01" }),
+    });
+    expect(afterT01?.kind).toBe("increment");
+    if (afterT01?.kind === "increment") {
+      expect(afterT01.remainingTaskIds).toEqual(["T-02"]);
+    }
+
+    // A lead with boundAt: null skips a task actively leased by another worker, while continuing unowned tasks.
+    const withLeasedSiblingTask = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMessage("msg-1", "Build increment 2143")],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Started.",
+      defersToParent: false,
+      increment: activeIncrement({
+        boundTaskId: null,
+        boundAt: null,
+        tasks: [
+          { id: "T-01", title: "Done", status: "done" },
+          { id: "T-02", title: "Planned", status: "planned" },
+          {
+            id: "T-03",
+            title: "Leased by worker",
+            status: "claimed",
+            leased: true,
+            changedAt: "2027-01-01T00:05:00Z",
+          },
+        ] as never,
       }),
-    ).toBeNull();
+    });
+    expect(withLeasedSiblingTask?.kind).toBe("increment");
+    if (withLeasedSiblingTask?.kind === "increment") {
+      expect(withLeasedSiblingTask.remainingTaskIds).toEqual(["T-02"]);
+    }
+
+    // A task held by this thread (boundTaskId + matching boundAt) still continues, while siblingClaimedTaskIds are excluded.
+    const ownLeasedTask = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMessage("msg-1", "Finish T-02")],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Paused.",
+      defersToParent: false,
+      siblingClaimedTaskIds: new Set(["T-03"]),
+      increment: activeIncrement({
+        boundTaskId: "T-02",
+        boundAt: "2027-01-01T00:05:00Z",
+        tasks: [
+          { id: "T-01", title: "Done", status: "done" },
+          {
+            id: "T-02",
+            title: "Own claimed task",
+            status: "claimed",
+            leased: true,
+            changedAt: "2027-01-01T00:05:00Z",
+          },
+          { id: "T-03", title: "Active sibling claim", status: "planned" },
+        ] as never,
+      }),
+    });
+    expect(ownLeasedTask?.kind).toBe("increment");
+    if (ownLeasedTask?.kind === "increment") {
+      expect(ownLeasedTask.remainingTaskIds).toEqual(["T-02"]);
+    }
 
     expect(
       decideUnfinishedWorkContinuation({
@@ -615,5 +682,200 @@ describe("unfinishedWorkContinuation", () => {
         "project-coordinator:p1",
       ),
     ).toBe(0);
+  });
+
+  it("honors Stop button, mid-run Stop steers, curly apostrophes, custom coordinators, and admission wait/ownership exclusions (2143 review)", () => {
+    // High #2: Person Stop button followed by a sibling FYI turn must stay stopped until a newer person message arrives.
+    const stopInterruptItem = {
+      type: "run_interrupt_request" as const,
+      runId: "run-1",
+      cause: "user_cancel",
+      message: "Run interrupted by user.",
+      createdAt: "2027-01-01T01:05:00Z",
+    };
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-fyi" },
+        ],
+        messages: [
+          {
+            ...personMessage("msg-1", "Build increment 2143"),
+            runId: "run-1",
+            createdAt: "2027-01-01T01:00:00Z",
+          },
+          {
+            ...fyiMessage("msg-fyi", "FYI: sibling finished."),
+            runId: "run-2",
+            createdAt: "2027-01-01T01:10:00Z",
+          },
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [],
+        allTurnItems: [stopInterruptItem],
+        completedAssistantText: "Noted.",
+        defersToParent: false,
+        increment: activeIncrement(),
+      }),
+    ).toBeNull();
+
+    // A newer person message after the Stop button re-enables continuation.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-resume" },
+        ],
+        messages: [
+          {
+            ...personMessage("msg-1", "Build increment 2143"),
+            runId: "run-1",
+            createdAt: "2027-01-01T01:00:00Z",
+          },
+          {
+            ...personMessage("msg-resume", "Resume now"),
+            runId: "run-2",
+            createdAt: "2027-01-01T01:15:00Z",
+          },
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        allTurnItems: [stopInterruptItem],
+        completedAssistantText: "Finished T-01.",
+        defersToParent: false,
+        increment: activeIncrement(),
+      })?.kind,
+    ).toBe("increment");
+
+    // High #3: Mid-run steering Stop message (shares runId without replacing userMessageId) prevents continuation.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [
+          {
+            ...personMessage("msg-1", "Build increment 2143"),
+            runId: "run-1",
+            createdAt: "2027-01-01T01:00:00Z",
+          },
+          {
+            ...personMessage("msg-steer-stop", "Stop after this task and leave the rest"),
+            runId: "run-1",
+            createdAt: "2027-01-01T01:02:00Z",
+          },
+        ],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Finished T-01; leaving the rest as requested.",
+        defersToParent: false,
+        increment: activeIncrement(),
+      }),
+    ).toBeNull();
+
+    // Medium #7: Admission path honors active PR watch and external ownership/wait exclusions.
+    expect(
+      detectUnfinishedWorkAdmission("CI isn't finished yet; Persi will wake me when it changes.")
+        .matched,
+    ).toBe(false);
+    expect(
+      detectUnfinishedWorkAdmission("Chapter 3 is still unfinished, another thread owns it.")
+        .matched,
+    ).toBe(false);
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: {
+          ...baseThread,
+          pullRequests: [
+            {
+              host: "github.com",
+              repository: "owner/repo",
+              number: 42,
+              url: "https://github.com/owner/repo/pull/42",
+              source: "manual",
+              linkedAt: "2027-01-01T00:00:00Z",
+              snapshot: {
+                state: "open",
+                title: "PR",
+                headBranch: "feat",
+                baseBranch: "main",
+                isDraft: false,
+                updatedAt: "2027-01-01T00:00:00Z",
+                syncedAt: "2027-01-01T00:00:00Z",
+                mergedAt: null,
+              },
+              watch: {
+                startedAt: "2027-01-01T00:00:00Z",
+                headSha: null,
+                failedChecks: [],
+                passed: false,
+                passedChecks: [],
+                remarksThrough: "2027-01-01T00:00:00Z",
+                remarkIds: [],
+                conflicting: false,
+                wakes: 0,
+              },
+              stack: null,
+            },
+          ],
+        },
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", "Ship it")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [],
+        completedAssistantText: "The PR review remains unfinished.",
+        defersToParent: false,
+      }),
+    ).toBeNull();
+
+    // Medium #8: Open reportedBlocker under a custom coordinatorThreadId stops continuation.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: {
+          ...baseShell,
+          lineage: { parentThreadId: "custom-coord-1", relationshipToParent: "subagent" },
+          reportedBlocker: "Publish this post to X now?",
+        },
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", "Work on campaign")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [],
+        completedAssistantText: "The full campaign remains unfinished.",
+        defersToParent: false,
+        coordinatorThreadId: "custom-coord-1",
+      }),
+    ).toBeNull();
+
+    // Medium #9: Curly apostrophes, Stop phrasing, and non-stop technical commands.
+    for (const stopText of [
+      "Let's stop here for today",
+      "Let’s stop here for today",
+      "No, stop",
+      "Don’t continue",
+    ]) {
+      expect(isUserStopOrPauseRequest(personMessage("msg-s", stopText)), stopText).toBe(true);
+    }
+    expect(
+      isUserStopOrPauseRequest(
+        personMessage("msg-tech", "Stop the dev server and then finish the tests"),
+      ),
+    ).toBe(false);
+    expect(
+      detectUnfinishedWorkAdmission(
+        "No, the full revised video isn’t ready yet. I’m not blocked; I stopped early.",
+      ).matched,
+    ).toBe(true);
   });
 });

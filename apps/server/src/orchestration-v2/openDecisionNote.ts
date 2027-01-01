@@ -13,11 +13,16 @@ type DecisionThread = ReportingThread & Pick<OrchestrationV2ThreadShell, "report
  * coordinator. Its parent settles what it asks, so its blocker is never a
  * decision the person owes and never outlives the next message.
  */
-export function reportGoesToParentAgent(thread: ReportingThread): boolean {
+export function reportGoesToParentAgent(
+  thread: ReportingThread,
+  coordinatorThreadId?: string | null,
+): boolean {
   if (thread.lineage?.relationshipToParent !== "subagent") return false;
   if (thread.creationSource === "provider") return true;
   const parent = thread.lineage.parentThreadId;
-  return typeof parent === "string" && !parent.startsWith("project-coordinator:");
+  if (typeof parent !== "string") return false;
+  if (coordinatorThreadId != null && parent === coordinatorThreadId) return false;
+  return !parent.startsWith("project-coordinator:");
 }
 
 /**
@@ -26,11 +31,14 @@ export function reportGoesToParentAgent(thread: ReportingThread): boolean {
  * goes to a parent agent (a provider's own subagent, or a child of a thread
  * that is not a project coordinator), which settles it instead of the person.
  */
-export function openDecisionOf(thread: DecisionThread | null | undefined): string | null {
+export function openDecisionOf(
+  thread: DecisionThread | null | undefined,
+  coordinatorThreadId?: string | null,
+): string | null {
   const blocker = thread?.reportedBlocker?.trim();
   if (!thread || !blocker || isNoBlockerText(blocker) || reportWaitReason(blocker) !== null)
     return null;
-  return reportGoesToParentAgent(thread) ? null : blocker;
+  return reportGoesToParentAgent(thread, coordinatorThreadId) ? null : blocker;
 }
 
 /**
@@ -58,8 +66,12 @@ const COMMAND_LINE = /^\s*[/$]/u;
  * provider carries the note; the stored message keeps its words.
  */
 /** Whether a turn of this thread with this text could get the note at all. */
-export function canCarryOpenDecisionNote(thread: ReportingThread, text: string): boolean {
-  return !reportGoesToParentAgent(thread) && !COMMAND_LINE.test(text);
+export function canCarryOpenDecisionNote(
+  thread: ReportingThread,
+  text: string,
+  coordinatorThreadId?: string | null,
+): boolean {
+  return !reportGoesToParentAgent(thread, coordinatorThreadId) && !COMMAND_LINE.test(text);
 }
 
 /** A topic an open decision links, as the decision names it. */

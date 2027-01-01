@@ -30,6 +30,16 @@ describe("openDecisionOf", () => {
         creationSource: "mcp",
       }),
     ).toBe(ask);
+    expect(
+      openDecisionOf(
+        {
+          reportedBlocker: ask,
+          lineage: lineage("custom-coordinator-1"),
+          creationSource: "mcp",
+        },
+        "custom-coordinator-1",
+      ),
+    ).toBe(ask);
   });
 
   it("is nothing for a wait, an empty blocker, a sole no-blocker statement, or a report an agent reads", () => {

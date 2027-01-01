@@ -475,7 +475,7 @@ describe("an input-needed card says which thread asks what (1772)", () => {
     expect(state.close).toHaveBeenCalledWith("toast-1");
   });
 
-  it("does not re-pop Input needed when a later run carries the same unresolved blocker, and alerts again after resolution (2143)", async () => {
+  it("keeps the Input needed toast alive across side turns without re-popping, alerts on A -> B -> A, and withdraws once resolved (2143)", async () => {
     const inputNeededCalls = () =>
       state.add.mock.calls.filter(([toast]) => toast.title === "Input needed");
 
@@ -485,54 +485,78 @@ describe("an input-needed card says which thread asks what (1772)", () => {
     state.revision = "2026-09-13T09:01:00.000Z";
     await render();
     expect(inputNeededCalls()).toHaveLength(1);
+    expect(state.close).not.toHaveBeenCalled();
 
-    // Side turn runs while carrying the same blocker, then completes as run-18.
+    // Side turn runs while carrying the same blocker, then completes as run-18:
+    // the existing toast must stay open (never withdrawn) and must not re-pop.
     state.idle = false;
     state.completedAt = null;
     state.runId = "run-18";
     state.revision = "2026-09-13T09:02:00.000Z";
     await render();
+    expect(state.close).not.toHaveBeenCalled();
+
     state.idle = true;
     state.completedAt = "2026-09-13T09:03:00.000Z";
     state.revision = "2026-09-13T09:03:00.000Z";
     await render();
     expect(inputNeededCalls()).toHaveLength(1);
+    expect(state.close).not.toHaveBeenCalled();
 
-    // A genuinely different blocker wording in a later run still alerts.
+    // Automatic continuation (e.g. usage-limit recovery moving latestUserAuthoredMessageAt)
+    // does not re-pop an unchanged blocker.
+    state.latestUserAuthoredMessageAt = "2026-09-13T09:03:30.000Z";
+    state.idle = false;
+    state.completedAt = null;
+    state.runId = "run-18b";
+    state.revision = "2026-09-13T09:03:30.000Z";
+    await render();
+    expect(state.close).not.toHaveBeenCalled();
+    state.idle = true;
+    state.completedAt = "2026-09-13T09:03:45.000Z";
+    state.revision = "2026-09-13T09:03:45.000Z";
+    await render();
+    expect(inputNeededCalls()).toHaveLength(1);
+
+    // Changing blocker A -> B -> A withdraws A, alerts on B, then alerts again on the second A.
     state.runId = "run-19";
     state.blocker = 'Say "publish YouTube" to post the video.';
     state.revision = "2026-09-13T09:04:00.000Z";
     await render();
+    expect(state.close).toHaveBeenCalledWith("toast-1");
     expect(inputNeededCalls()).toHaveLength(2);
 
-    // Once resolved, re-raising the identical blocker starts a fresh episode and alerts again.
-    state.blocker = null;
     state.runId = "run-20";
+    state.blocker = 'Say "publish X" to post the draft.';
     state.revision = "2026-09-13T09:05:00.000Z";
-    await render();
-
-    state.blocker = 'Say "publish YouTube" to post the video.';
-    state.runId = "run-21";
-    state.revision = "2026-09-13T09:06:00.000Z";
     await render();
     expect(inputNeededCalls()).toHaveLength(3);
 
-    // A newer person reply (latestUserAuthoredMessageAt moves) starts a fresh episode even if
-    // the agent re-reports the identical blocker without an intermediate null observation.
-    state.latestUserAuthoredMessageAt = "2026-09-13T09:07:00.000Z";
+    // Resolving the blocker while a side turn is running still withdraws the carried toast.
+    state.close.mockClear();
     state.idle = false;
     state.completedAt = null;
-    state.runId = "run-22";
+    state.runId = "run-21";
+    state.revision = "2026-09-13T09:06:00.000Z";
+    await render();
+    expect(state.close).not.toHaveBeenCalled();
+
+    state.blocker = null;
+    state.idle = true;
+    state.completedAt = "2026-09-13T09:07:00.000Z";
     state.revision = "2026-09-13T09:07:00.000Z";
     await render();
-    state.idle = true;
-    state.completedAt = "2026-09-13T09:08:00.000Z";
+    expect(state.close).toHaveBeenCalledWith("toast-1");
+
+    // Re-raising the identical blocker after resolution starts a fresh episode and alerts again.
+    state.blocker = 'Say "publish X" to post the draft.';
+    state.runId = "run-22";
     state.revision = "2026-09-13T09:08:00.000Z";
     await render();
     expect(inputNeededCalls()).toHaveLength(4);
   });
 
-  it("does not storm Input needed on cold start for a pre-existing blocker or its side turn (2143)", async () => {
+  it("alerts once on cold start for a blocker raised while closed, and keeps it quiet across side turns (2143)", async () => {
     const inputNeededCalls = () =>
       state.add.mock.calls.filter(([toast]) => toast.title === "Input needed");
 
@@ -540,25 +564,28 @@ describe("an input-needed card says which thread asks what (1772)", () => {
     state.runId = "run-17";
     state.revision = "2026-09-13T09:01:00.000Z";
     await render();
-    expect(inputNeededCalls()).toHaveLength(0);
+    expect(inputNeededCalls()).toHaveLength(1);
 
-    // Side turn runs and completes carrying the same pre-existing blocker: still no toast.
+    // Side turn runs and completes carrying the same pre-existing blocker: toast stays open, no second toast.
     state.idle = false;
     state.runId = "run-18";
     state.revision = "2026-09-13T09:02:00.000Z";
     await render();
+    expect(state.close).not.toHaveBeenCalled();
+
     state.idle = true;
     state.completedAt = "2026-09-13T09:03:00.000Z";
     state.revision = "2026-09-13T09:03:00.000Z";
     await render();
-    expect(inputNeededCalls()).toHaveLength(0);
+    expect(inputNeededCalls()).toHaveLength(1);
+    expect(state.close).not.toHaveBeenCalled();
 
     // A genuinely new blocker wording after cold start alerts once.
     state.blocker = 'Say "publish LinkedIn" to post the draft.';
     state.runId = "run-19";
     state.revision = "2026-09-13T09:04:00.000Z";
     await render();
-    expect(inputNeededCalls()).toHaveLength(1);
+    expect(inputNeededCalls()).toHaveLength(2);
   });
 });
 

@@ -39,15 +39,15 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   // New spend, billing, and payment flows (USD and non-USD).
   /\b(?:new spend|spend(?:ing)?\s+money|payment|billing|purchase|checkout|check out|subscription|invoice|budget|credit cost|credits|paid plan|upgrade plan)\b|[$€£¥]\s*\d|\b\d+(?:[.,]\d+)?\s*(?:usd|eur|gbp|dollars?|euros?|pounds?)\b|\bcosts?\s+(?:[$€£¥]|\d)/i,
   /\bcharge\s+(?:the\s+|my\s+|a\s+)?(?:card|account|[$€£¥]|\d)/i,
-  // Public posts, messages, emails, and DMs to people (including @handles and bare publish/post asks).
-  /\b(?:public posts?|social(?: media)? posts?|send(?:ing)?\s+(?:an?\s+|the\s+|these\s+|those\s+|this\s+|out\s+)?(?:emails?|mails?|messages?|dms?|slacks?|replies|reply|outreach))\b/i,
-  /\b(?:post|publish|tweet|share|send|reply|schedule|upload)\b[^.!?\n]{0,60}\b(?:publicly|public|social|twitter|instagram|tiktok|linkedin|threads|reddit|facebook|youtube|telegram|discord|slack|emails?|mails?|dms?)\b/i,
-  /\b(?:post|publish|tweet|reply|comment|broadcast|go live)\b[^.!?\n]{0,80}(?:@[a-z0-9_.-]{2,}|\b(?:this|the|that|these|those|one|my|our)\s+(?:one\s+)?(?:post|tweet|thread|reel|video|short|article|announcement|release\s+post|blog\s+post)\b|\b(?:publish|post)\s+now\b)/i,
-  /\b(?:post|publish|tweet)\s+(?:to|on)\s+x\b/i,
+  // Public posts, announcements, newsletters, messages, emails, and DMs to people.
+  /\b(?:public posts?|social(?: media)? posts?|send(?:ing)?\s+(?:an?\s+|the\s+|these\s+|those\s+|this\s+|out\s+)?(?:emails?|mails?|messages?|dms?|slacks?|replies|reply|outreach|newsletters?|announcements?))\b/i,
+  /\b(?:post(?:ing)?|publish(?:ing)?|tweet(?:ing)?|shar(?:e|ing)|send(?:ing)?|reply(?:ing)?|schedul(?:e|ing)|upload(?:ing)?|broadcast(?:ing)?|go(?:ing)?\s+live|put(?:ting)?\s+live)\b[^.!?\n]{0,60}\b(?:publicly|public|social|twitter|instagram|tiktok|linkedin|threads|reddit|facebook|youtube|telegram|discord|slack|emails?|mails?|dms?|subscribers?|mailing\s+lists?)\b/i,
+  /\b(?:post(?:ing)?|publish(?:ing)?|ship(?:ping)?|tweet(?:ing)?|reply(?:ing)?|comment(?:ing)?|broadcast(?:ing)?|send(?:ing)?|go(?:ing)?\s+live|put(?:ting)?\s+live)\b[^.!?\n]{0,80}(?:@[a-z0-9_.-]{2,}|\b(?:this|the|that|these|those|one|my|our|launch)\s+(?:one\s+|launch\s+)?(?:post|tweet|thread|reel|video|short|article|announcement|newsletter|press\s+release|release\s+post|blog\s+post)\b|\b(?:publish|post)\s+now\b|\bto\s+subscribers\b)/i,
+  /\b(?:post(?:ing)?|publish(?:ing)?|tweet(?:ing)?)\s+(?:to|on)\s+x\b/i,
   // Data, schema, and ORM migrations or destructive production DB changes.
   /\b(?:(?:data|schema|database|db|sql|prisma|drizzle|alembic|knex|typeorm|flyway|liquibase)\s+migrations?|(?:run|apply|execute|push)\s+(?:the\s+|pending\s+|new\s+|all\s+)?migrations?|prod(?:uction)?\s+(?:db|database|data)|drop table|truncate|alter table)\b/i,
-  // Discarding unique or unsaved work and irreversible Git operations.
-  /\b(?:unsaved\s+(?:work|changes|edits?|files?|documents?|docs?|presentations?|decks?|slides?|drafts?|buffers?|tabs?|notes?|projects?)|exists nowhere else|no other copy|only copy|unbacked[- ]?up|cannot be recovered|irreversible|permanent(?:ly)?\s+delete|force[- ]?push|push(?:ing)?\s+(?:to\s+)?(?:origin\s+)?(?:main|master)|reset\s+--hard|git\s+branch\s+-D|git\s+clean\s+-[a-z]*f|git\s+checkout\s+--\s+\.|discard(?:ing)?\s+(?:unique|uncommitted|unsaved|local)\s+work)\b/i,
+  // Discarding unique, uncommitted, or unsaved work and irreversible Git operations.
+  /\b(?:unsaved\s+(?:work|changes|edits?|files?|documents?|docs?|presentations?|decks?|slides?|drafts?|buffers?|tabs?|notes?|projects?)|uncommitted\s+(?:changes?|work|edits?|files?)|exists nowhere else|no other copy|only copy|unbacked[- ]?up|cannot be recovered|irreversible|permanent(?:ly)?\s+delete|force[- ]?push|push(?:ing)?\s+(?:to\s+)?(?:origin\s+)?(?:main|master)|reset\s+--hard|git\s+branch\s+-D|git\s+clean\s+-[a-z]*f|git\s+checkout\s+--\s+\.|discard(?:ing)?\s+(?:the\s+|these\s+|those\s+|any\s+)?(?:unique|uncommitted|unsaved|local)\s+(?:work|changes?|edits?|files?|commits?))\b/i,
   /\b(?:git(?:\s+(?:-C|--git-dir|--work-tree)\s+\S+)*\s+)?push(?:ing)?\b[^\n]{0,80}(?:--force(?:-with-lease)?\b|\s-[a-z]*f[a-z]*\b|--delete\b|\s-[a-z]*d[a-z]*\b|--mirror\b|--prune\b|\s\+\S+|\s:\S+|\b(?:main|master)\b)/i,
   // Deleting or shutting down cloud resources, accounts, domains, or OAuth apps.
   /\b(?:cloud project|billing account|oauth app)s?\b/i,
@@ -80,23 +80,23 @@ const AGENT_WRITTEN_GATE =
   /\b(?:(?:the|delegated|coordinator(?:'s)?|worker)\s+brief\s+(?:forbids|prohibits|blocks|stops|forbade|prohibited|has\s+(?:a\s+)?hard\s+stop|says\s+(?:not\s+to|to\s+(?:stop|halt|block|wait|avoid|preserve|keep\b[^.!?\n]{0,40}\bout))|requires\s+(?:stopping|halting|waiting|approval|confirmation))|blocked at gate \d+|gate \d+\b[^.!?\n]{0,60}\b(?:block|stop|fail|wait|preserve|occup)|hard stop\b[^.!?\n]{0,60}\b(?:brief|gate|window|script|check))\b/i;
 
 const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
-  /\b(?:merge|ship)\b[^.!?\n]{0,60}\b(?:pr|pull request|it|now|this\s+(?:pr|branch|change|fix))\b/i,
+  /\b(?:merge\s+and\s+ship|merge\b[^.!?\n]{0,60}\b(?:pr|pull request|it|now|this\s+(?:pr|branch|change|fix))|ship\b[^.!?\n]{0,40}\b(?:pr|pull request|this\s+(?:pr|branch|change|fix|commit)|the\s+(?:pr|branch|change|fix|commit)|it\s+now))\b/i,
   /\b(?:(?:code|pr|pull request|adversarial|cross[- ]?family|independent|final|another|second|third|fourth|fifth|\d+(?:st|nd|rd|th)|one\s+more|extra|confirmation)\s+review|re-?review|review\s+(?:round|cap|pass)|round\s+\d+\b[^.!?\n]{0,30}\breview|run\s+(?:a\s+|the\s+|another\s+|one\s+more\s+)?review)\b/i,
-  /\b(?:re-?scan|re-?run|retry|run|execute)\b[^.!?\n]{0,60}\b(?:tests?|suite|checks?|ci|lint|build(?:\s+and\s+test)?|typecheck|skills?|verification|verify|pass|preflight)\b/i,
+  /\b(?:re-?scan|re-?run|retry|run|execute)\b[^.!?\n]{0,60}\b(?:tests?|suite|checks?|ci|lint|build(?:\s+and\s+test)?|typecheck|skills?|verification|verify|pass|preflight|npm\s+test|pnpm\s+test|vitest|pytest)\b/i,
   /\b(?:git\s+(?:commit|push|branch|checkout|rebase|tag|config)|commit\b[^.!?\n]{0,40}\b(?:changes|files|work|branch)|create\s+(?:a\s+)?branch|push\s+(?:the\s+)?branch|open\s+(?:a\s+)?(?:pr|pull request)|author\s+email)\b/i,
   /\binstall(?:ing)?\b[^.!?\n]{0,60}\b(?:locked\s+)?(?:dependencies|deps|packages|node_modules|lockfile)\b/i,
   /\b(?:start|begin|continue|resume|proceed with|close|complete|finish)\b[^.!?\n]{0,60}\b(?:planned work|the plan|the task|the increment|increment\s+\d{4}|\d{4}-[a-z0-9-]+|the implementation|next task|next step)\b|\b(?:close|complete)\s+(?:increment|\d{4})\b/i,
 ];
 
 const BINARY_APPROVAL_OPTION_LABEL =
-  /^(?:yes|no|ok(?:ay)?|proceed|continue|go\s+ahead|approve|allow|authorize|confirm|accept|start|resume|retry|re-?run|re-?scan|run(?:\s+it|\s+(?:the\s+)?(?:tests?|suite|checks?|build|review|another|one\s+more|extra|round|verification|preflight))?|merge(?:\s+(?:it|now|this|the\s+pr|and\s+ship))?|ship(?:\s+(?:it|now))?|commit(?:\s+(?:and\s+push|now|changes))?|push(?:\s+(?:it|now|the\s+branch))?|close(?:\s+(?:it|now|the\s+increment))?|complete(?:\s+(?:it|now|the\s+increment))?|install(?:\s+(?:deps|dependencies|now))?|stop|cancel|abort|decline|deny|reject|skip(?:\s+(?:it|this|review|for\s+now))?|hold(?:\s+(?:off|on|for\s+now))?|wait(?:\s+(?:for\s+me|for\s+now|first))?|pause(?:\s+(?:for\s+now|here))?|defer|later|not\s+now|do\s+not\b.*|don't\b.*|leave\s+(?:it|them)(?:\s+alone)?|keep\s+(?:it|them|both(?:\s+copies)?|as\s+is|unchanged)|never\s*mind)(?:\s*[,.:!—–-].*)?$/i;
+  /^(?:yes|no|ok(?:ay)?|proceed|continue|go\s+ahead|approve|allow|authorize|confirm|accept|start|resume|retry|re-?run|re-?scan|run|merge|ship|commit|push|close|complete|install|delete|remove|clean\s*up|update|follow|stop|cancel|abort|decline|deny|reject|skip|hold|wait|pause|defer|later|not\s+now|do\s+not|don't|leave\s+(?:it|them|open|as\s+is)|keep\s+(?:it|them|open|both|as\s+is|unchanged)|never\s*mind)\b/i;
 
 const DELETE_VERB = /\b(?:delete|remove|clean ?up|prune|purge)\b/i;
 const VERIFIED_DUPLICATE =
   /\b(?:matching checksum|same checksum|verified (?:backup|copy)|second copy|duplicate (?:files?|backups?|copies)|already backed up|identical copy)\b/i;
 
-const MARKDOWN_LINK = /!?\[[^\]\n]{1,240}\]\([^)\n]+\)/gu;
-const INLINE_CODE_SPAN = /`[^`\n]+`/gu;
+const MARKDOWN_LINK = /!?\[([^\]\n]{1,240})\]\([^)\n]+\)/gu;
+const INLINE_CODE_SPAN = /`([^`\n]+)`/gu;
 const FENCED_CODE_BLOCK = /```[\s\S]*?```/gu;
 
 function normalizeSegment(part: string): string {
@@ -104,16 +104,30 @@ function normalizeSegment(part: string): string {
 }
 
 /**
- * Removes Markdown link captions (e.g. `[Open full-size preview](...)`) and
- * code spans before evaluating refusal patterns so UI link labels inside a
- * legitimate question never trigger `ordinary_computer_use` or process refusals.
+ * Strips full Markdown links (e.g. `[Open full-size preview](...)`) and inline
+ * code spans for `ordinary_computer_use` checks so UI link captions never
+ * trigger window/app-open refusals.
  */
-function stripLinksAndCode(text: string): string {
+function stripLinksAndCodeForWindowChecks(text: string): string {
   return normalizeSegment(
     text
       .replaceAll(FENCED_CODE_BLOCK, " ")
       .replaceAll(MARKDOWN_LINK, " ")
       .replaceAll(INLINE_CODE_SPAN, " "),
+  );
+}
+
+/**
+ * Unwraps Markdown link URLs and backtick delimiters while preserving their
+ * visible text (`[PR #2282](url)` -> `PR #2282`, `` `npm test` `` -> `npm test`)
+ * so linked PRs and quoted test commands remain detectable by process rules.
+ */
+function unwrapLinksAndInlineCode(text: string): string {
+  return normalizeSegment(
+    text
+      .replaceAll(FENCED_CODE_BLOCK, " ")
+      .replaceAll(MARKDOWN_LINK, "$1")
+      .replaceAll(INLINE_CODE_SPAN, "$1"),
   );
 }
 
@@ -136,7 +150,7 @@ function hasMustAskSignal(text: string): boolean {
 function hasSubstantiveAlternativeOptions(options: AskUserQuestionLike["options"]): boolean {
   let substantiveCount = 0;
   for (const option of options) {
-    const label = stripLinksAndCode(option.label)
+    const label = unwrapLinksAndInlineCode(option.label)
       .replace(/\s*\([^)]*\)\s*$/u, "")
       .trim();
     if (label.length > 0 && !BINARY_APPROVAL_OPTION_LABEL.test(label)) {
@@ -158,17 +172,27 @@ function refusalMessage(
 }
 
 function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAskRefusal | null {
-  const questionOnly = stripLinksAndCode(question.question);
+  const questionForWindowChecks = stripLinksAndCodeForWindowChecks(question.question);
+  const combinedForWindowChecks = normalizeText([
+    question.header ? stripLinksAndCodeForWindowChecks(question.header) : undefined,
+    questionForWindowChecks,
+    ...question.options.flatMap((option) => [
+      stripLinksAndCodeForWindowChecks(option.label),
+      option.description ? stripLinksAndCodeForWindowChecks(option.description) : undefined,
+    ]),
+  ]);
+
+  const questionOnly = unwrapLinksAndInlineCode(question.question);
   const questionText = normalizeText([
-    question.header ? stripLinksAndCode(question.header) : undefined,
+    question.header ? unwrapLinksAndInlineCode(question.header) : undefined,
     questionOnly,
   ]);
   const combinedQuestionText = normalizeText([
-    question.header ? stripLinksAndCode(question.header) : undefined,
+    question.header ? unwrapLinksAndInlineCode(question.header) : undefined,
     questionOnly,
     ...question.options.flatMap((option) => [
-      stripLinksAndCode(option.label),
-      option.description ? stripLinksAndCode(option.description) : undefined,
+      unwrapLinksAndInlineCode(option.label),
+      option.description ? unwrapLinksAndInlineCode(option.description) : undefined,
     ]),
   ]);
 
@@ -178,13 +202,15 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
 
   const hasFraming =
     PERMISSION_FRAMING.test(questionOnly) || IMPERATIVE_PROCESS_START.test(questionOnly);
+  const hasRealAlternatives = hasSubstantiveAlternativeOptions(question.options);
 
   if (
     hasFraming &&
-    !PRODUCT_WINDOW_BEHAVIOR_QUESTION.test(questionOnly) &&
-    (ORDINARY_WINDOW_ACTION.test(questionOnly) ||
-      ORDINARY_WINDOW_BLOCKER.test(combinedQuestionText) ||
-      ORDINARY_OPEN_OR_SWITCH.test(questionOnly))
+    !hasRealAlternatives &&
+    !PRODUCT_WINDOW_BEHAVIOR_QUESTION.test(questionForWindowChecks) &&
+    (ORDINARY_WINDOW_ACTION.test(questionForWindowChecks) ||
+      ORDINARY_WINDOW_BLOCKER.test(combinedForWindowChecks) ||
+      ORDINARY_OPEN_OR_SWITCH.test(questionForWindowChecks))
   ) {
     return refusalMessage(
       "ordinary_computer_use",
@@ -212,7 +238,7 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
 
   if (
     hasFraming &&
-    !hasSubstantiveAlternativeOptions(question.options) &&
+    !hasRealAlternatives &&
     PROCESS_STEP_TARGETS.some((pattern) => pattern.test(questionText))
   ) {
     return refusalMessage(

@@ -7,10 +7,13 @@ import {
   EventId,
   MessageId,
   type ModelSelection,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -40,7 +43,9 @@ import * as ProjectStore from "./ProjectStore.ts";
 import type { ProviderAdapterV2Shape } from "./ProviderAdapter.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { delegatedTaskProgress } from "./SubagentProjection.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import { unfinishedWorkMessageIdFor } from "./unfinishedWorkContinuation.ts";
 
 const layerPlatformTest = Layer.mergeAll(
   Layer.mock(StudioCapacity.Capacity)({ assertNativeStart: () => Effect.void }),
@@ -279,4 +284,281 @@ it.effect(
       }),
     ).pipe(Effect.provide(layerTest)),
   3000,
+);
+
+it.effect(
+  "unfinished-work continuation dispatches a non-monitor work run, reads only the final assistant message, and never supersedes pending message questions in SQL (2143)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const projectId = ProjectId.make("terminal-reactor-project");
+        const now = yield* DateTime.now;
+
+        // 1. Thread A: premature-stop admission triggers continuation without monitor notification.
+        const worker = ThreadId.make("unfinished-worker-A");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create:worker-A"),
+          threadId: worker,
+          projectId,
+          createdBy: "user",
+          creationSource: "web",
+          title: "Video factory",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: NodeOs.tmpdir(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("msg:worker-A:1"),
+          threadId: worker,
+          messageId: MessageId.make("msg:worker-A:1"),
+          createdBy: "user",
+          creationSource: "web",
+          text: "YES!",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const beforeWorker = yield* orchestrator.getThreadProjection(worker);
+        const run1 = beforeWorker.runs[0]!;
+        const afterSeq = yield* sink.latestSequence();
+        const continuationCreated = yield* sink
+          .stream({ afterSequence: afterSeq, eventType: "run.created" })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.threadId === worker &&
+                stored.event.type === "run.created" &&
+                stored.event.payload.userMessageId ===
+                  MessageId.make(unfinishedWorkMessageIdFor(run1.id)),
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+        yield* sink.write({
+          commandId: CommandId.make("complete:worker-A:1"),
+          events: [
+            {
+              id: EventId.make("item:worker-A:1"),
+              type: "turn-item.updated",
+              threadId: worker,
+              runId: run1.id,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("item:worker-A:1"),
+                threadId: worker,
+                runId: run1.id,
+                nodeId: run1.rootNodeId ?? NodeId.make("root:worker-A"),
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                type: "assistant_message",
+                messageId: MessageId.make("assistant:worker-A:1"),
+                text: "The full six-chapter revision remains unfinished, and publication is on hold. All decisions resolved.",
+                streaming: false,
+                updatedAt: now,
+              },
+            },
+            {
+              id: EventId.make("complete:worker-A:1"),
+              type: "run.updated",
+              threadId: worker,
+              runId: run1.id,
+              occurredAt: now,
+              payload: { ...run1, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* Fiber.join(continuationCreated);
+        const afterWorker = yield* orchestrator.getThreadProjection(worker);
+        assert.equal(afterWorker.runs.length, 2);
+        const run2 = afterWorker.runs[1]!;
+        const continuationMessage = afterWorker.messages.find(
+          (message) => message.id === MessageId.make(unfinishedWorkMessageIdFor(run1.id)),
+        );
+        assert.isDefined(continuationMessage);
+        // High #1: continuation message must NOT carry a monitor notification, so delegatedTaskProgress
+        // treats run 2 as an active work run and selects run 2 as the result once it finishes.
+        assert.isUndefined(continuationMessage?.notification);
+        assert.equal(delegatedTaskProgress(afterWorker).state, "working");
+
+        const finishedAt = DateTime.add(now, { seconds: 10 });
+        yield* sink.write({
+          commandId: CommandId.make("complete:worker-A:2"),
+          events: [
+            {
+              id: EventId.make("complete:worker-A:2"),
+              type: "run.updated",
+              threadId: worker,
+              runId: run2.id,
+              occurredAt: finishedAt,
+              payload: { ...run2, status: "completed", startedAt: now, completedAt: finishedAt },
+            },
+          ],
+        });
+        const doneWorker = yield* orchestrator.getThreadProjection(worker);
+        const progress = delegatedTaskProgress(doneWorker);
+        assert.equal(progress.state, "result_available");
+        assert.equal(progress.resultRun?.id, run2.id);
+
+        // 2. Thread B: earlier progress note + final finished reply must NOT auto-continue (High #4).
+        const finished = ThreadId.make("finished-worker-B");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create:worker-B"),
+          threadId: finished,
+          projectId,
+          createdBy: "user",
+          creationSource: "web",
+          title: "Progress then done",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: NodeOs.tmpdir(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("msg:worker-B:1"),
+          threadId: finished,
+          messageId: MessageId.make("msg:worker-B:1"),
+          createdBy: "user",
+          creationSource: "web",
+          text: "Finish the chapters",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const beforeFinished = yield* orchestrator.getThreadProjection(finished);
+        const bRun1 = beforeFinished.runs[0]!;
+        const checkedWorkerB = yield* Deferred.make<void>();
+        const origGetThreadRecords = projections.getThreadRecords;
+        const recordsSpy = vi
+          .spyOn(projections, "getThreadRecords")
+          .mockImplementation((tid, fields, filter) =>
+            origGetThreadRecords(tid, fields, filter).pipe(
+              Effect.tap(() =>
+                tid === finished && filter?.turnItemRunIds !== undefined
+                  ? Deferred.succeed(checkedWorkerB, undefined)
+                  : Effect.void,
+              ),
+            ),
+          );
+        yield* Effect.addFinalizer(() => Effect.sync(() => recordsSpy.mockRestore()));
+        yield* sink.write({
+          commandId: CommandId.make("complete:worker-B:1"),
+          events: [
+            {
+              id: EventId.make("item:worker-B:1"),
+              type: "turn-item.updated",
+              threadId: finished,
+              runId: bRun1.id,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("item:worker-B:1"),
+                threadId: finished,
+                runId: bRun1.id,
+                nodeId: bRun1.rootNodeId ?? NodeId.make("root:worker-B"),
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                type: "assistant_message",
+                messageId: MessageId.make("assistant:worker-B:1"),
+                text: "The build is not finished yet, checking again.",
+                streaming: false,
+                updatedAt: now,
+              },
+            },
+            {
+              id: EventId.make("item:worker-B:2"),
+              type: "turn-item.updated",
+              threadId: finished,
+              runId: bRun1.id,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("item:worker-B:2"),
+                threadId: finished,
+                runId: bRun1.id,
+                nodeId: bRun1.rootNodeId ?? NodeId.make("root:worker-B"),
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                type: "assistant_message",
+                messageId: MessageId.make("assistant:worker-B:2"),
+                text: "All six chapters are done.",
+                streaming: false,
+                updatedAt: now,
+              },
+            },
+            {
+              id: EventId.make("complete:worker-B:1"),
+              type: "run.updated",
+              threadId: finished,
+              runId: bRun1.id,
+              occurredAt: now,
+              payload: { ...bRun1, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        // Wait deterministically until unfinished-work continuation runs its Pass 2 read for Worker B.
+        yield* Deferred.await(checkedWorkerB);
+        yield* Effect.yieldNow;
+        const afterFinished = yield* orchestrator.getThreadProjection(finished);
+        assert.equal(afterFinished.runs.length, 1);
+
+        // 3. AC-02 SQL verification: an unfinished-work continuation run never supersedes a pending
+        // message-mode user_input_request in ProjectionStore.getThreadShell.
+        const reqId = RuntimeRequestId.make("ask-user:pending-2143");
+        const reqNodeId = run1.rootNodeId ?? NodeId.make("node:ask-user:pending-2143");
+        yield* sink.write({
+          commandId: CommandId.make("record:pending-card:worker-A"),
+          events: [
+            {
+              id: EventId.make("req:worker-A:1"),
+              type: "runtime-request.updated",
+              threadId: worker,
+              runId: run1.id,
+              occurredAt: now,
+              payload: {
+                id: reqId,
+                nodeId: reqNodeId,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input",
+                status: "pending",
+                responseCapability: { type: "message" },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+          ],
+        });
+        const shellAfterContinue = yield* projections.getThreadShell(worker);
+        assert.equal(shellAfterContinue?.pendingRuntimeRequest?.id, reqId);
+      }),
+    ).pipe(Effect.provide(layerTest)),
+  10000,
 );

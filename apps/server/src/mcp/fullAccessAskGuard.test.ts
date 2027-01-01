@@ -214,6 +214,16 @@ describe("fullAccessAskRefusal", () => {
       ["git push origin main", "May I run git push origin main?"],
       ["git branch -D", "Can I run git branch -D old-work?"],
       ["user-set limit", "You asked me to stop before pushing this branch. Should I push now?"],
+      [
+        "posting reel to Instagram needs OK",
+        "Posting the reel to Instagram needs your OK. The final review passed.",
+      ],
+      [
+        "discarding uncommitted changes needs OK",
+        "Discarding the uncommitted changes in the old worktree needs your OK before I close increment 2143.",
+      ],
+      ["ship launch announcement", "Ready to ship the launch announcement now?"],
+      ["ship newsletter to subscribers", "Should I ship the newsletter to subscribers now?"],
     ] as const) {
       expect(ask(question), label).toBeNull();
     }
@@ -361,6 +371,33 @@ describe("fullAccessAskRefusal", () => {
         header: "Build target",
       }),
     ).toBeNull();
+    expect(
+      ask(
+        "How should we open file previews: in a side panel or a new tab?",
+        [{ label: "Side panel" }, { label: "New tab" }],
+        { header: "Preview layout" },
+      ),
+    ).toBeNull();
+
+    // Descriptive binary labels on routine process approvals remain refused (High #8).
+    expect(
+      ask("May I merge this green PR?", [{ label: "Merge PR #2282" }, { label: "Leave it open" }], {
+        header: "Merge",
+      })?.category,
+    ).toBe("process_step_approval");
+    expect(
+      ask(
+        "Ready to close increment 2143?",
+        [{ label: "Close increment 2143" }, { label: "Keep it open" }],
+        { header: "Close" },
+      )?.category,
+    ).toBe("process_step_approval");
+
+    // Markdown links and inline code around routine process targets remain refused (Medium #11).
+    expect(
+      ask("Should I merge [PR #2282](https://github.com/anton-abyzov/persi/pull/2282)?")?.category,
+    ).toBe("process_step_approval");
+    expect(ask("Can I run `npm test` now?")?.category).toBe("process_step_approval");
     expect(
       ask(
         "Where should we run the verification suite?",

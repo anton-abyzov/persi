@@ -328,8 +328,12 @@ interface NotificationState {
   readonly atWork: boolean;
   /** The project's coordinator when the thread was judged. */
   readonly coordinatorThreadId: string | null;
-  /** Scope of an observed or carried reportedBlocker episode (includes latestUserAuthoredMessageAt). */
+  /** Scope of an observed or carried reportedBlocker episode for this thread. */
   readonly messageBlockerScope: string | null;
+  /** Trimmed blocker text carried by the active message-blocker episode. */
+  readonly carriedMessageBlocker: string | null;
+  /** Delivery key of the active or carried message-blocker alert, kept across side turns. */
+  readonly carriedMessageDeliveryKey: string | null;
 }
 
 /** What one pass over a machine's threads leaves for the next; threads by their place. */
@@ -509,7 +513,13 @@ function EnvironmentNotifications({
     const next = new Map<ThreadId, NotificationState>();
     const keep = (place: number, state: NotificationState) => {
       next.set(state.raw.id, state);
-      if (state.actions.length > 0 || state.raw.pendingRuntimeRequest !== null) raising.add(place);
+      if (
+        state.actions.length > 0 ||
+        state.raw.pendingRuntimeRequest !== null ||
+        state.carriedMessageDeliveryKey !== null
+      ) {
+        raising.add(place);
+      }
     };
     // Made when a changed thread asks for another one: most updates look nobody up.
     let places = kept?.places;
@@ -572,27 +582,33 @@ function EnvironmentNotifications({
         thread.projectId,
         thread.id,
         "message",
-        thread.latestUserAuthoredMessageAt ?? "",
       ]);
-      // A carried reportedBlocker remains open while a later agent side turn runs;
-      // clearing/resolving the blocker, a newer person reply (moving latestUserAuthoredMessageAt),
-      // or settling/archiving the thread ends its episode.
+      // A carried reportedBlocker remains open while a later agent side turn or automatic
+      // recovery runs; clearing/resolving it, changing its text, or settling/archiving ends it.
+      const trimmedMessageBlocker = thread.reportedBlocker?.trim() ?? "";
       const hasCarriedMessageBlocker =
         !isNestedSubagent &&
         thread.archivedAt === null &&
         thread.deletedAt == null &&
         thread.settledOverride !== "settled" &&
-        Boolean(thread.reportedBlocker?.trim()) &&
-        !isNoBlockerText(thread.reportedBlocker ?? "") &&
-        reportWaitReason(thread.reportedBlocker ?? "") === null;
+        trimmedMessageBlocker.length > 0 &&
+        !isNoBlockerText(trimmedMessageBlocker) &&
+        reportWaitReason(trimmedMessageBlocker) === null;
+      const normalizedMessageBlocker = hasCarriedMessageBlocker ? trimmedMessageBlocker : null;
       const hasObservedMessageAction = observedActions.some(
         (action) => action.reason === "message",
       );
+      const sameCarriedMessageBlocker =
+        hasCarriedMessageBlocker &&
+        prior?.messageBlockerScope === messageBlockerScope &&
+        prior.carriedMessageBlocker === normalizedMessageBlocker;
       const nextMessageBlockerScope = hasObservedMessageAction
         ? messageBlockerScope
-        : hasCarriedMessageBlocker && prior?.messageBlockerScope === messageBlockerScope
+        : sameCarriedMessageBlocker
           ? messageBlockerScope
           : null;
+      const nextCarriedMessageBlocker =
+        nextMessageBlockerScope !== null ? normalizedMessageBlocker : null;
       // Baseline absence must end persisted episodes too, including after every client restarted.
       if (trackBaselineAbsence) {
         for (const reason of ["plan", "held"] as const) {
@@ -618,17 +634,20 @@ function EnvironmentNotifications({
         endedEpisodes.push({ scope: prior.messageBlockerScope, revision: observation.revision });
       }
       const episodeIds = new Map<string, Promise<string | null>>();
+      let observedMessageDeliveryKey: string | null = null;
       const actions = observedActions.map((action) => {
         if (action.reason === "message") {
           const deliveryKey = `${messageBlockerScope}:${action.requestId ?? ""}`;
-          const witnessedStart =
-            prior !== undefined &&
-            (prior.messageBlockerScope !== messageBlockerScope ||
-              prior.raw.reportedBlocker !== rawThread.reportedBlocker);
-          episodeIds.set(
-            deliveryKey,
-            observeNotificationEpisode(messageBlockerScope, true, action.revision, witnessedStart),
-          );
+          observedMessageDeliveryKey = deliveryKey;
+          const blockerChanged =
+            prior?.carriedMessageBlocker != null &&
+            prior.carriedMessageBlocker !== normalizedMessageBlocker;
+          const episodePromise = blockerChanged
+            ? observeNotificationEpisode(messageBlockerScope, false, action.revision, false).then(
+                () => observeNotificationEpisode(messageBlockerScope, true, action.revision, true),
+              )
+            : observeNotificationEpisode(messageBlockerScope, true, action.revision, true);
+          episodeIds.set(deliveryKey, episodePromise);
           return { action, deliveryKey };
         }
         if (action.reason !== "plan" && action.reason !== "held")
@@ -675,6 +694,9 @@ function EnvironmentNotifications({
             ? prior.stalled
             : null
         : null;
+      const nextCarriedMessageDeliveryKey =
+        observedMessageDeliveryKey ??
+        (sameCarriedMessageBlocker ? (prior?.carriedMessageDeliveryKey ?? null) : null);
       keep(place, {
         raw: rawThread,
         observedMinute: nowMinute,
@@ -686,25 +708,25 @@ function EnvironmentNotifications({
         atWork: health !== null,
         coordinatorThreadId,
         messageBlockerScope: nextMessageBlockerScope,
+        carriedMessageBlocker: nextCarriedMessageBlocker,
+        carriedMessageDeliveryKey: nextCarriedMessageDeliveryKey,
       });
       if (prior?.attention && prior.attention !== attention) onWithdraw(prior.alertTag, null);
       const priorAlertTag = prior?.alertTag ?? alertTag;
+      const withdrawnDeliveryKeys = new Set<string>();
       for (const previousAction of prior?.actions ?? []) {
         if (
           previousAction.deliveryKey !== null &&
           !actions.some((candidate) => candidate.deliveryKey === previousAction.deliveryKey)
-        )
-          onWithdraw(priorAlertTag, previousAction.deliveryKey);
-        if (
-          previousAction.action.reason === "message" &&
-          (!hasCarriedMessageBlocker ||
-            (prior?.messageBlockerScope != null &&
-              prior.messageBlockerScope !== nextMessageBlockerScope))
         ) {
-          endedEpisodes.push({
-            scope: prior?.messageBlockerScope ?? messageBlockerScope,
-            revision: thread.updatedAt,
-          });
+          const keepCarriedMessageToast =
+            previousAction.action.reason === "message" &&
+            sameCarriedMessageBlocker &&
+            previousAction.deliveryKey === nextCarriedMessageDeliveryKey;
+          if (!keepCarriedMessageToast) {
+            withdrawnDeliveryKeys.add(previousAction.deliveryKey);
+            onWithdraw(priorAlertTag, previousAction.deliveryKey);
+          }
         }
         if (
           (previousAction.action.reason === "plan" || previousAction.action.reason === "held") &&
@@ -723,6 +745,13 @@ function EnvironmentNotifications({
           ]);
           endedEpisodes.push({ scope, revision: thread.updatedAt });
         }
+      }
+      if (
+        prior?.carriedMessageDeliveryKey != null &&
+        prior.carriedMessageDeliveryKey !== nextCarriedMessageDeliveryKey &&
+        !withdrawnDeliveryKeys.has(prior.carriedMessageDeliveryKey)
+      ) {
+        onWithdraw(priorAlertTag, prior.carriedMessageDeliveryKey);
       }
       if (thread.archivedAt !== null || thread.deletedAt != null) continue;
       const candidates: Array<{
@@ -1355,10 +1384,18 @@ function EnvironmentNotifications({
       if (priorState.alertTag === `${environmentId}:${id}`) {
         onWithdraw(priorState.alertTag);
       } else {
+        const withdrawn = new Set<string>();
         for (const previousAction of priorState.actions) {
           if (previousAction.deliveryKey !== null) {
+            withdrawn.add(previousAction.deliveryKey);
             onWithdraw(priorState.alertTag, previousAction.deliveryKey);
           }
+        }
+        if (
+          priorState.carriedMessageDeliveryKey !== null &&
+          !withdrawn.has(priorState.carriedMessageDeliveryKey)
+        ) {
+          onWithdraw(priorState.alertTag, priorState.carriedMessageDeliveryKey);
         }
       }
     }

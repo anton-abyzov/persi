@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import {
   isPersonAnswer,
   type CardAnswerProvenance,
@@ -18,6 +19,7 @@ import { takesRecommendedOptions } from "../provider/RuntimeInstructions.ts";
 import { messageSentByPerson } from "./messageSenderNote.ts";
 import { openDecisionOf, sentFromPersonsPhone } from "./openDecisionNote.ts";
 import { questionAnswerRequestId } from "./questionAnswerText.ts";
+import { isPersonStopRequest } from "./systemInterruptReasons.ts";
 
 /**
  * Maximum automatic unfinished-work continuations allowed after a genuine
@@ -38,8 +40,15 @@ const WORK_PROGRESS_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
 
 const INCREMENT_ID_PATTERN = /^\d{4,}[a-z]?-[a-z0-9]+(?:-[a-z0-9]+)*$/iu;
 
-const USER_STOP_OR_PAUSE_REQUEST =
-  /^\s*(?:(?:ok(?:ay)?|thanks|thank\s+you|got\s+it|alright|all\s+right|great|cool|understood|noted|sure|hey|hi)\s*[,!.:—–-]*\s*)*(?:please\s+)?(?:stop|pause|halt|cancel|abort|hold\s+(?:off|on|for\s+now)|wait\s+(?:for\s+me|before)|do\s+not\s+(?:continue|proceed|run|edit|build|make\s+changes)|don't\s+(?:continue|proceed|run|edit|build|make\s+changes))\b/iu;
+function normalizeApostrophes(text: string): string {
+  return text.replaceAll(/[\u2018\u2019]/gu, "'");
+}
+
+const STOP_LEADING_FILLER =
+  /^\s*(?:(?:ok(?:ay)?|no|nope|nah|thanks|thank\s+you|got\s+it|alright|all\s+right|great|cool|understood|noted|sure|hey|hi)\s*[,!.:—–-]*\s*)*(?:(?:please|let's|lets)\s+)*/iu;
+
+const USER_STOP_CORE =
+  /^(?:(?:stop|pause|halt)(?:\s*$|\s*[.!?,;—–-]|\s+(?:here|now|for\s+(?:now|today)|working|editing|continuing|there|after\s+this\b|before\b|and\s+(?:leave|summarize|report|wait|hold|stop|pause|don't|do\s+not))\b)|(?:cancel|abort)(?:\s*$|\s*[.!?,;—–-]|\s+(?:this|the\s+(?:task|work|increment|run|plan|rest)|for\s+now)\b)|hold\s+(?:off|on|for\s+now)\b|wait\s+(?:for\s+me|before)\b|do\s+not\s+(?:continue|proceed|run|edit|build|make\s+changes)\b|don't\s+(?:continue|proceed|run|edit|build|make\s+changes)\b|leave\s+the\s+rest\b)/iu;
 
 const PERSON_CONTINUE_IMPERATIVE =
   /\b(?:continue|keep\s+going|proceed|resume|finish|complete|implement|build|fix|ship|merge|go\s+ahead|carry\s+on|do\s+it|get\s+it\s+done)\b/iu;
@@ -49,6 +58,9 @@ const EXPLICIT_PREMATURE_STOP =
 
 const EXPLICIT_UNFINISHED_DELIVERABLE =
   /(?<!\b(?:nothing|none|no\s+(?:work|tasks?|items?|chapters?|sections?|parts?|steps?|files?|deliverables?|edits?|changes?|revisions?))\s+)\b(?:remains?\s+(?:unfinished|incomplete)|is\s+(?:still\s+)?unfinished|isn't\s+(?:ready|finished|done|complete)\s+yet|is\s+not\s+(?:ready|finished|done|complete)\s+yet|still\s+unfinished)\b/iu;
+
+const EXTERNAL_OWNERSHIP_OR_WAIT =
+  /\b(?:another\s+(?:thread|worker|agent|lane|session)\s+(?:owns?|handles?|is\s+(?:handling|working\s+on|running))|owned\s+by\s+another|handled\s+by\s+another|delegated\s+to\s+another|assigned\s+to\s+another|persi\s+will\s+wake|will\s+wake\s+(?:me|this\s+thread)|waiting\s+(?:on|for)\s+(?:ci|checks?|review|merge|the\s+pr|another\s+(?:thread|worker|agent)))\b/iu;
 
 const PUBLICATION_HOLD_PATTERN =
   /\b(?:publication\s+is\s+on\s+hold|remains?\s+unpublished|hold\s+publication|do\s+not\s+publish|don't\s+publish|unpublished)\b/iu;
@@ -76,16 +88,33 @@ export function isUnfinishedWorkContinuationMessageId(
   );
 }
 
+function timestampMs(value: unknown): number | null {
+  if (value == null) return null;
+  if (DateTime.isDateTime(value)) return DateTime.toEpochMillis(value);
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
 type MessageProvenanceSlice = Pick<
   OrchestrationV2ConversationMessage,
   "id" | "createdBy" | "creationSource" | "scheduledTaskId" | "senderThreadId" | "peerMessage"
 > & {
+  readonly runId?: string | null | undefined;
+  readonly createdAt?: unknown;
   readonly text?: string | undefined;
   readonly attachments?: ReadonlyArray<unknown>;
 };
 
-type QuestionCardTurnItemSlice = Pick<OrchestrationV2TurnItem, "type"> & {
-  readonly requestId?: string | undefined;
+type ControlTurnItemSlice = Pick<OrchestrationV2TurnItem, "type"> & {
+  readonly runId?: string | null | undefined;
+  readonly createdAt?: unknown;
+  readonly requestId?: string | null | undefined;
+  readonly cause?: string | null | undefined;
+  readonly message?: string | null | undefined;
   readonly questionAnswer?:
     | {
         readonly answeredBy?: CardAnswerProvenance | undefined;
@@ -102,7 +131,7 @@ type QuestionCardTurnItemSlice = Pick<OrchestrationV2TurnItem, "type"> & {
  */
 export function isGenuinePersonMessage(
   message: MessageProvenanceSlice | undefined,
-  turnItems?: ReadonlyArray<QuestionCardTurnItemSlice>,
+  turnItems?: ReadonlyArray<ControlTurnItemSlice>,
 ): boolean {
   if (message === undefined || !messageSentByPerson(message)) return false;
   const answerRequestId = questionAnswerRequestId(String(message.id));
@@ -127,7 +156,7 @@ export function isGenuinePersonMessage(
  */
 export function resetsUnfinishedWorkCap(
   message: MessageProvenanceSlice | undefined,
-  turnItems?: ReadonlyArray<QuestionCardTurnItemSlice>,
+  turnItems?: ReadonlyArray<ControlTurnItemSlice>,
   coordinatorThreadId?: string | null,
 ): boolean {
   if (isGenuinePersonMessage(message, turnItems)) return true;
@@ -148,11 +177,13 @@ export function resetsUnfinishedWorkCap(
 
 export function isUserStopOrPauseRequest(
   message: MessageProvenanceSlice | undefined,
-  turnItems?: ReadonlyArray<QuestionCardTurnItemSlice>,
+  turnItems?: ReadonlyArray<ControlTurnItemSlice>,
 ): boolean {
   if (!isGenuinePersonMessage(message, turnItems)) return false;
-  const text = message?.text?.trim() ?? "";
-  return text.length > 0 && USER_STOP_OR_PAUSE_REQUEST.test(text);
+  const text = normalizeApostrophes(message?.text?.trim() ?? "");
+  if (text.length === 0) return false;
+  const stripped = text.replace(STOP_LEADING_FILLER, "");
+  return stripped.length > 0 && USER_STOP_CORE.test(stripped);
 }
 
 /**
@@ -163,10 +194,10 @@ export function isUserStopOrPauseRequest(
  */
 export function isPersonSideQuestion(
   message: MessageProvenanceSlice | undefined,
-  turnItems?: ReadonlyArray<QuestionCardTurnItemSlice>,
+  turnItems?: ReadonlyArray<ControlTurnItemSlice>,
 ): boolean {
   if (!isGenuinePersonMessage(message, turnItems)) return false;
-  const text = message?.text?.trim() ?? "";
+  const text = normalizeApostrophes(message?.text?.trim() ?? "");
   if (text.length === 0 || !text.endsWith("?")) return false;
   return !PERSON_CONTINUE_IMPERATIVE.test(text);
 }
@@ -180,23 +211,103 @@ export interface UnfinishedWorkRunSlice {
   readonly queueHeld?: boolean | undefined;
 }
 
+/**
+ * Returns the most recent genuine person message across all conversation
+ * messages, including mid-run steering messages (which share a run's `runId`
+ * without replacing `run.userMessageId`).
+ */
 export function latestGenuinePersonMessage(
-  runs: ReadonlyArray<Pick<UnfinishedWorkRunSlice, "ordinal" | "userMessageId">>,
+  runs: ReadonlyArray<Pick<UnfinishedWorkRunSlice, "id" | "ordinal" | "userMessageId">>,
   messages: ReadonlyArray<MessageProvenanceSlice>,
-  turnItems?: ReadonlyArray<QuestionCardTurnItemSlice>,
+  turnItems?: ReadonlyArray<ControlTurnItemSlice>,
 ): MessageProvenanceSlice | undefined {
-  const messageById = new Map<string, MessageProvenanceSlice>();
-  for (const message of messages) {
-    messageById.set(String(message.id), message);
+  const runOrdinalById = new Map<string, number>();
+  const runOrdinalByUserMessageId = new Map<string, number>();
+  for (const run of runs) {
+    runOrdinalById.set(String(run.id), run.ordinal);
+    runOrdinalByUserMessageId.set(String(run.userMessageId), run.ordinal);
   }
-  const ordered = runs.toSorted((left, right) => right.ordinal - left.ordinal);
-  for (const run of ordered) {
-    const userMessage = messageById.get(String(run.userMessageId));
-    if (isGenuinePersonMessage(userMessage, turnItems)) {
-      return userMessage;
+  let best:
+    | {
+        readonly message: MessageProvenanceSlice;
+        readonly ts: number | null;
+        readonly ordinal: number;
+        readonly index: number;
+      }
+    | undefined;
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]!;
+    if (!isGenuinePersonMessage(message, turnItems)) continue;
+    const ts = timestampMs(message.createdAt);
+    const ordinal =
+      message.runId != null
+        ? (runOrdinalById.get(String(message.runId)) ?? -1)
+        : (runOrdinalByUserMessageId.get(String(message.id)) ?? -1);
+    if (best === undefined) {
+      best = { message, ts, ordinal, index };
+      continue;
+    }
+    const newer =
+      ts !== null && best.ts !== null && ts !== best.ts
+        ? ts > best.ts
+        : ordinal !== best.ordinal
+          ? ordinal > best.ordinal
+          : index > best.index;
+    if (newer) {
+      best = { message, ts, ordinal, index };
     }
   }
-  return undefined;
+  return best?.message;
+}
+
+/**
+ * True when a person pressed Stop (`run_interrupt_request` matching
+ * `isPersonStopRequest`) and has not sent a newer genuine person message since.
+ * Inter-thread FYI turns do not clear a person's Stop.
+ */
+export function hasUnresolvedPersonStopButton(
+  runs: ReadonlyArray<Pick<UnfinishedWorkRunSlice, "id" | "ordinal" | "userMessageId">>,
+  messages: ReadonlyArray<MessageProvenanceSlice>,
+  turnItems?: ReadonlyArray<ControlTurnItemSlice>,
+): boolean {
+  if (!turnItems || turnItems.length === 0) return false;
+  const runOrdinalById = new Map<string, number>();
+  const runOrdinalByUserMessageId = new Map<string, number>();
+  for (const run of runs) {
+    runOrdinalById.set(String(run.id), run.ordinal);
+    runOrdinalByUserMessageId.set(String(run.userMessageId), run.ordinal);
+  }
+  let latestStop: { readonly ts: number | null; readonly ordinal: number } | undefined;
+  for (const item of turnItems) {
+    if (item.type !== "run_interrupt_request") continue;
+    if (!isPersonStopRequest({ cause: item.cause ?? undefined, message: item.message ?? "" }))
+      continue;
+    const ts = timestampMs(item.createdAt);
+    const ordinal = item.runId != null ? (runOrdinalById.get(String(item.runId)) ?? -1) : -1;
+    if (latestStop === undefined) {
+      latestStop = { ts, ordinal };
+      continue;
+    }
+    const newer =
+      ts !== null && latestStop.ts !== null && ts !== latestStop.ts
+        ? ts > latestStop.ts
+        : ordinal > latestStop.ordinal;
+    if (newer) {
+      latestStop = { ts, ordinal };
+    }
+  }
+  if (latestStop === undefined) return false;
+  const latestPerson = latestGenuinePersonMessage(runs, messages, turnItems);
+  if (latestPerson === undefined) return true;
+  const personTs = timestampMs(latestPerson.createdAt);
+  if (latestStop.ts !== null && personTs !== null) {
+    return latestStop.ts >= personTs;
+  }
+  const personOrdinal =
+    latestPerson.runId != null
+      ? (runOrdinalById.get(String(latestPerson.runId)) ?? -1)
+      : (runOrdinalByUserMessageId.get(String(latestPerson.id)) ?? -1);
+  return latestStop.ordinal >= personOrdinal;
 }
 
 export function unfinishedWorkWakeAlreadySentForRun(
@@ -212,25 +323,40 @@ export function unfinishedWorkWakeAlreadySentForRun(
 
 /**
  * Counts consecutive unfinished-work auto-continuations since the most recent
- * genuine person message or direct project-coordinator assignment. Inter-thread
- * FYI messages, peer messages, routines, and server recovery wakes do not reset
- * this counter.
+ * genuine person message (including mid-run steers) or direct
+ * project-coordinator assignment. Inter-thread FYI messages, peer messages,
+ * routines, and server recovery wakes do not reset this counter.
  */
 export function unfinishedWorkContinuationsSinceLastPersonTurn(
-  runs: ReadonlyArray<Pick<UnfinishedWorkRunSlice, "ordinal" | "userMessageId" | "startMessageId">>,
+  runs: ReadonlyArray<
+    Pick<UnfinishedWorkRunSlice, "ordinal" | "userMessageId" | "startMessageId"> & {
+      readonly id?: string | undefined;
+    }
+  >,
   messages: ReadonlyArray<MessageProvenanceSlice>,
-  turnItems?: ReadonlyArray<QuestionCardTurnItemSlice>,
+  turnItems?: ReadonlyArray<ControlTurnItemSlice>,
   coordinatorThreadId?: string | null,
 ): number {
   const messageById = new Map<string, MessageProvenanceSlice>();
+  const messagesByRunId = new Map<string, MessageProvenanceSlice[]>();
   for (const message of messages) {
     messageById.set(String(message.id), message);
+    if (message.runId != null) {
+      const key = String(message.runId);
+      const list = messagesByRunId.get(key);
+      if (list) list.push(message);
+      else messagesByRunId.set(key, [message]);
+    }
   }
   const ordered = runs.toSorted((left, right) => right.ordinal - left.ordinal);
   let count = 0;
   for (const run of ordered) {
     const userMessage = messageById.get(String(run.userMessageId));
     if (resetsUnfinishedWorkCap(userMessage, turnItems, coordinatorThreadId)) {
+      break;
+    }
+    const runMessages = run.id !== undefined ? (messagesByRunId.get(String(run.id)) ?? []) : [];
+    if (runMessages.some((msg) => resetsUnfinishedWorkCap(msg, turnItems, coordinatorThreadId))) {
       break;
     }
     if (
@@ -277,10 +403,19 @@ export interface UnfinishedWorkShellSlice {
   readonly lastErrorClass?: string | null | undefined;
 }
 
+export function hasActiveOpenPullRequestWatch(
+  pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined,
+): boolean {
+  return visibleThreadPullRequests(pullRequests ?? []).some(
+    (link) => link.watch !== undefined && link.snapshot?.state === "open",
+  );
+}
+
 export function unfinishedWorkThreadEligible(input: {
   readonly thread: UnfinishedWorkThreadSlice;
   readonly shell: UnfinishedWorkShellSlice | null;
   readonly runs: ReadonlyArray<UnfinishedWorkRunSlice>;
+  readonly messages?: ReadonlyArray<MessageProvenanceSlice> | undefined;
   readonly subagents: ReadonlyArray<Pick<OrchestrationV2Subagent, "status">>;
   readonly completedRunId: string;
   readonly defersToParent: boolean;
@@ -290,11 +425,12 @@ export function unfinishedWorkThreadEligible(input: {
   readonly hasHeldQueuedRuns?: boolean | undefined;
   readonly triggerMessage?: MessageProvenanceSlice | undefined;
   readonly lastPersonMessage?: MessageProvenanceSlice | undefined;
-  readonly turnItems?: ReadonlyArray<QuestionCardTurnItemSlice> | undefined;
+  readonly turnItems?: ReadonlyArray<ControlTurnItemSlice> | undefined;
 }): boolean {
   const { thread, shell, runs, subagents, completedRunId, defersToParent } = input;
   if (defersToParent) return false;
   if (input.projectPaused || input.projectArchived || input.hasHeldQueuedRuns) return false;
+  if (hasActiveOpenPullRequestWatch(thread.pullRequests)) return false;
   if (
     !takesRecommendedOptions({
       runtimeMode: thread.runtimeMode,
@@ -340,7 +476,7 @@ export function unfinishedWorkThreadEligible(input: {
   if (shell !== null) {
     if (shell.pendingRuntimeRequest !== null) return false;
     if (shell.hasActionableProposedPlan) return false;
-    if (openDecisionOf(shell as never) !== null) return false;
+    if (openDecisionOf(shell as never, input.coordinatorThreadId) !== null) return false;
     if (shell.reportedWait?.trim()) return false;
     if (shell.reportedBlocker?.trim() && reportWaitReason(shell.reportedBlocker) !== null) {
       return false;
@@ -351,30 +487,23 @@ export function unfinishedWorkThreadEligible(input: {
   }
   if (
     isUserStopOrPauseRequest(input.triggerMessage, input.turnItems) ||
-    isUserStopOrPauseRequest(input.lastPersonMessage, input.turnItems)
+    isUserStopOrPauseRequest(input.lastPersonMessage, input.turnItems) ||
+    hasUnresolvedPersonStopButton(runs, input.messages ?? [], input.turnItems)
   ) {
     return false;
   }
   return true;
 }
 
-export function hasActiveOpenPullRequestWatch(
-  pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined,
-): boolean {
-  return visibleThreadPullRequests(pullRequests ?? []).some(
-    (link) => link.watch !== undefined && link.snapshot?.state === "open",
-  );
-}
-
 /**
  * Remaining incomplete tasks on a manually bound active SpecWeave increment
- * owned by this thread, or empty when increment continuation does not apply.
- * When `increment.boundTaskId` is set, only that bound task is eligible.
+ * owned by this thread, excluding any task actively leased by another worker.
  */
 export function incrementRemainingTasksForContinuation(input: {
   readonly increment: ThreadIncrementProgress | undefined;
   readonly pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
   readonly siblingOwnsIncrement?: boolean | undefined;
+  readonly siblingClaimedTaskIds?: ReadonlySet<string> | undefined;
 }): ReadonlyArray<{ readonly id: string; readonly title: string; readonly status: string }> {
   const { increment } = input;
   if (increment === undefined) return [];
@@ -384,13 +513,8 @@ export function incrementRemainingTasksForContinuation(input: {
   if (increment.binding !== "manual") return [];
   if (!INCREMENT_ID_PATTERN.test(increment.incrementId)) return [];
   if (!increment.readable || increment.tasks.length === 0) return [];
-  const scopedTasks =
-    increment.boundTaskId != null
-      ? increment.tasks.filter((task) => task.id === increment.boundTaskId)
-      : increment.tasks;
-  if (scopedTasks.length === 0) return [];
-  if (scopedTasks.some((task) => task.status === "blocked")) return [];
-  return scopedTasks
+  if (increment.tasks.some((task) => task.status === "blocked")) return [];
+  return increment.tasks
     .filter((task) => {
       if (
         task.status !== "planned" &&
@@ -400,14 +524,18 @@ export function incrementRemainingTasksForContinuation(input: {
       ) {
         return false;
       }
-      if (
-        task.status === "claimed" &&
-        task.leased === true &&
-        increment.boundAt != null &&
-        task.changedAt != null &&
-        task.changedAt !== increment.boundAt
-      ) {
+      if (input.siblingClaimedTaskIds?.has(task.id) === true) {
         return false;
+      }
+      if (task.status === "claimed" && task.leased === true) {
+        const heldByThisThread =
+          increment.boundTaskId === task.id &&
+          increment.boundAt != null &&
+          task.changedAt != null &&
+          task.changedAt === increment.boundAt;
+        if (!heldByThisThread) {
+          return false;
+        }
       }
       return true;
     })
@@ -420,7 +548,7 @@ export interface UnfinishedWorkAdmission {
 }
 
 function stripNonProseForAdmission(text: string): string {
-  return text
+  return normalizeApostrophes(text)
     .replaceAll(FENCED_CODE_BLOCK, " ")
     .replace(RECOMMENDED_FOLLOWUPS_SECTION, "")
     .replaceAll(BLOCKQUOTE_LINE, " ")
@@ -435,7 +563,7 @@ function stripNonProseForAdmission(text: string): string {
  * unfinished work instead of finishing it (e.g., Video Factory runs 172 and
  * 174). Excludes finished deliverables waiting only on publication, negated
  * statements ("nothing remains unfinished", "no chapter remains unfinished"),
- * code blocks, blockquotes, quoted excerpts, and external waits.
+ * external ownership/waits, code blocks, blockquotes, and quoted excerpts.
  */
 export function detectUnfinishedWorkAdmission(
   assistantText: string | null | undefined,
@@ -444,7 +572,7 @@ export function detectUnfinishedWorkAdmission(
   if (cleaned.length === 0) {
     return { matched: false, preservesPublicationHold: false };
   }
-  if (reportWaitReason(cleaned) !== null) {
+  if (reportWaitReason(cleaned) !== null || EXTERNAL_OWNERSHIP_OR_WAIT.test(cleaned)) {
     return { matched: false, preservesPublicationHold: false };
   }
   const matched =
@@ -532,7 +660,7 @@ export function decideUnfinishedWorkContinuation(input: {
   readonly subagents: ReadonlyArray<Pick<OrchestrationV2Subagent, "status">>;
   readonly completedRunId: string;
   readonly completedRunTurnItems: ReadonlyArray<Pick<OrchestrationV2TurnItem, "type">>;
-  readonly allTurnItems?: ReadonlyArray<QuestionCardTurnItemSlice> | undefined;
+  readonly allTurnItems?: ReadonlyArray<ControlTurnItemSlice> | undefined;
   readonly completedAssistantText: string | null | undefined;
   readonly previousAssistantText?: string | null | undefined;
   readonly defersToParent: boolean;
@@ -542,6 +670,7 @@ export function decideUnfinishedWorkContinuation(input: {
   readonly hasHeldQueuedRuns?: boolean | undefined;
   readonly increment?: ThreadIncrementProgress | undefined;
   readonly siblingOwnsIncrement?: boolean | undefined;
+  readonly siblingClaimedTaskIds?: ReadonlySet<string> | undefined;
   readonly maxContinuations?: number | undefined;
 }): UnfinishedWorkContinuationDecision | null {
   const completedRun = input.runs.find((run) => run.id === input.completedRunId);
@@ -559,6 +688,7 @@ export function decideUnfinishedWorkContinuation(input: {
       thread: input.thread,
       shell: input.shell,
       runs: input.runs,
+      messages: input.messages,
       subagents: input.subagents,
       completedRunId: input.completedRunId,
       defersToParent: input.defersToParent,
@@ -607,6 +737,7 @@ export function decideUnfinishedWorkContinuation(input: {
         increment: input.increment,
         pullRequests: input.thread.pullRequests,
         siblingOwnsIncrement: input.siblingOwnsIncrement,
+        siblingClaimedTaskIds: input.siblingClaimedTaskIds,
       });
   if (remainingTasks.length > 0 && input.increment !== undefined) {
     const remainingTaskIds = remainingTasks.map((task) => task.id);
