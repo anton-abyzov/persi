@@ -57,6 +57,13 @@ describe("ThreadModelBadge", () => {
   const parts = (root: Element) =>
     [...root.querySelectorAll("[data-row-part]")].map((part) => part.getAttribute("data-row-part"));
 
+  it("names Grok 5 Beta beside its harness, with the Grok mark", () => {
+    const root = render({ instanceId: "grok", model: "grok-5-beta" });
+    expect(root.querySelector(".sws-model-provider")?.textContent).toBe("Grok Build");
+    expect(root.querySelector(".sws-model-name")?.textContent).toBe("Grok 5 Beta");
+    expect(root.querySelector('.sws-model-mark [data-provider-logo="grok"]')).not.toBeNull();
+  });
+
   it("keeps a fallback to the running model and its glyph, with no visible home pick", () => {
     for (const current of [
       { instanceId: "codex", model: "gpt-6.1-sol" },

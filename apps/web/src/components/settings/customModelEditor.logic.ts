@@ -50,6 +50,9 @@ const EFFORT_CHOICES = [
   { id: "xhigh", label: "Extra High" },
 ] as const;
 
+/** Grok 5 tops out at Max, earlier Grok models at Extra High; the user keeps what theirs takes. */
+const GROK_EFFORT_CHOICES = [...EFFORT_CHOICES, { id: "max", label: "Max" }] as const;
+
 /**
  * Option ids each adapter actually reads off a turn's model selection, with
  * the usual choices pre-filled. Anything else the user types is stored
@@ -98,7 +101,7 @@ export const DESCRIPTOR_PRESETS_BY_KIND: Partial<
     { id: "thinking", label: "Thinking", type: "boolean" },
   ],
   [ProviderDriverKind.make("grok")]: [
-    { id: "reasoningEffort", label: "Reasoning", type: "select", choices: EFFORT_CHOICES },
+    { id: "reasoningEffort", label: "Reasoning", type: "select", choices: GROK_EFFORT_CHOICES },
   ],
   [ProviderDriverKind.make("pi")]: [
     {

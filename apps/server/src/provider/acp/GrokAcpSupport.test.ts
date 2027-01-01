@@ -247,6 +247,55 @@ describe("applyGrokAcpModelSelection", () => {
     }),
   );
 
+  const refusingEffort = () => {
+    const calls: Array<{ readonly modelId: string; readonly effort: unknown }> = [];
+    const setSessionModel = (
+      modelId: string,
+      meta?: { readonly [key: string]: unknown } | null,
+    ) =>
+      Effect.suspend(() => {
+        calls.push({ modelId, effort: meta?.reasoningEffort });
+        return meta?.reasoningEffort === undefined
+          ? Effect.succeed({})
+          : Effect.fail(EffectAcpErrors.AcpRequestError.invalidParams("no max effort"));
+      });
+    return { calls, runtime: { setSessionModel } };
+  };
+
+  it.effect("switches the model without an effort the model refuses", () =>
+    Effect.gen(function* () {
+      const { calls, runtime } = refusingEffort();
+      const result = yield* applyGrokAcpModelSelection({
+        runtime,
+        currentModelId: "grok-5-beta",
+        requestedModelId: "grok-4.5",
+        requestedReasoningEffort: "max",
+        mapError: (cause) => cause.message,
+      });
+      expect(calls).toEqual([
+        { modelId: "grok-4.5", effort: "max" },
+        { modelId: "grok-4.5", effort: undefined },
+      ]);
+      expect(result).toBe("grok-4.5");
+    }),
+  );
+
+  it.effect("keeps the running model when it refuses a new effort", () =>
+    Effect.gen(function* () {
+      const { calls, runtime } = refusingEffort();
+      const result = yield* applyGrokAcpModelSelection({
+        runtime,
+        currentModelId: "grok-4.5",
+        currentReasoningEffort: "high",
+        requestedModelId: "grok-4.5",
+        requestedReasoningEffort: "max",
+        mapError: (cause) => cause.message,
+      });
+      expect(calls).toEqual([{ modelId: "grok-4.5", effort: "max" }]);
+      expect(result).toBe("grok-4.5");
+    }),
+  );
+
   it.effect("propagates session/set_model failures via mapError", () =>
     Effect.gen(function* () {
       const failure = EffectAcpErrors.AcpRequestError.invalidParams("session id not known");

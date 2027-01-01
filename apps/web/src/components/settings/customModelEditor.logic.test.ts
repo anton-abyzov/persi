@@ -217,6 +217,30 @@ describe("customModelEditor.logic", () => {
     },
   );
 
+  it("offers Max for Grok, and copies a discovered menu without adding Extra High", () => {
+    const grok = ProviderDriverKind.make("grok");
+    expect(DESCRIPTOR_PRESETS_BY_KIND[grok]?.[0]?.choices?.map((choice) => choice.id)).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    const grok5 = createModelCapabilities({
+      optionDescriptors: [
+        {
+          id: "reasoningEffort",
+          label: "Reasoning",
+          type: "select",
+          options: ["low", "medium", "high", "max"].map((id) => ({ id, label: id })),
+        },
+      ],
+    });
+    expect(
+      descriptorsFromCapabilities(grok5, grok)[0]?.choices.map((choice) => choice.id),
+    ).toEqual(["low", "medium", "high", "max"]);
+  });
+
   it("rejects duplicate ids, blank ids, and selects without choices", () => {
     const select = (id: string, choices: Array<{ id: string }>) => ({
       key: id,

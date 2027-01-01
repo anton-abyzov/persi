@@ -4,8 +4,37 @@ import * as NodeReadline from "node:readline";
 
 const sessionId = "grok-text-session";
 let currentModelId = "grok-mock-default";
-const models = ["grok-mock-default", "grok-mock-alt"];
+let currentEffort = "high";
+const efforts = {
+  "grok-mock-default": [],
+  "grok-mock-alt": [],
+  "grok-4.6": ["low", "medium", "high", "xhigh"],
+  "grok-5-beta": ["low", "medium", "high", "max"],
+};
+const models = Object.keys(efforts);
 const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const configOptions = () => [
+  {
+    id: "model",
+    name: "Model",
+    category: "model",
+    type: "select",
+    currentValue: currentModelId,
+    options: models.map((value) => ({ value, name: value })),
+  },
+  ...(efforts[currentModelId].length === 0
+    ? []
+    : [
+        {
+          id: "reasoning_effort",
+          name: "Reasoning Effort",
+          category: "thought_level",
+          type: "select",
+          currentValue: currentEffort,
+          options: efforts[currentModelId].map((value) => ({ value, name: value })),
+        },
+      ]),
+];
 let pendingPromptId;
 const finishPrompt = (id) => {
   write({
@@ -52,9 +81,10 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
           currentModelId,
           availableModels: models.map((modelId) => ({ modelId, name: modelId })),
         },
+        configOptions: configOptions(),
       };
       break;
-    case "session/set_model":
+    case "session/set_model": {
       if (!models.includes(request.params.modelId)) {
         write({
           jsonrpc: "2.0",
@@ -63,9 +93,33 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
         });
         continue;
       }
+      const effort = request.params._meta?.reasoningEffort;
+      if (effort !== undefined && !efforts[request.params.modelId].includes(effort)) {
+        write({
+          jsonrpc: "2.0",
+          id: request.id,
+          error: {
+            code: -32602,
+            message: "Invalid params",
+            data: `model '${request.params.modelId}' has no ${effort} effort`,
+          },
+        });
+        continue;
+      }
       currentModelId = request.params.modelId;
-      result = {};
-      break;
+      if (effort !== undefined) currentEffort = effort;
+      // Grok answers first and lists the new model's options in a later update.
+      write({ jsonrpc: "2.0", id: request.id, result: {} });
+      write({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "config_option_update", configOptions: configOptions() },
+        },
+      });
+      continue;
+    }
     case "session/prompt":
       if (process.env.STUDIO_ACP_REQUEST_PERMISSION_DURING_PROMPT === "1") {
         pendingPromptId = request.id;

@@ -350,6 +350,8 @@ export interface AcpAdapterV2Flavor {
     readonly startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult;
     readonly modelSelection: ModelSelection;
   }) => Effect.Effect<string | undefined, EffectAcpErrors.AcpError>;
+  /** Option ids `applyModelSelection` already applied, so they are not set again as config options. */
+  readonly optionsAppliedWithModel?: ReadonlyArray<string>;
   /** Native session mode to select for a runtime policy (e.g. Antigravity `yolo`). */
   readonly sessionModeForPolicy?: (
     policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
@@ -7217,9 +7219,17 @@ export function makeAcpAdapterV2(
               };
             });
           }
+          const appliedOptions = flavor.optionsAppliedWithModel;
           yield* configureAcpOptions(
             runtime,
-            modelSelection,
+            appliedOptions === undefined || modelSelection.options === undefined
+              ? modelSelection
+              : {
+                  ...modelSelection,
+                  options: modelSelection.options.filter(
+                    (option) => !appliedOptions.includes(option.id),
+                  ),
+                },
             runtimePolicy,
             driver,
             startResult.sessionId,

@@ -272,7 +272,24 @@ export function applyGrokAcpModelSelection<E>(input: {
   // provided at all, we also send no meta, but we only reach this call when the model itself
   // changed - an omitted reasoning preference must not be treated as an explicit clear of the
   // CLI-advertised default (e.g. Extra High) on same-model reselections.
-  return input.runtime
-    .setSessionModel(targetModelId, reasoningMeta)
-    .pipe(Effect.mapError(input.mapError), Effect.as(targetModelId));
+  const applied = input.runtime.setSessionModel(targetModelId, reasoningMeta);
+  // Grok refuses the whole request when the model lacks the effort ("model 'grok-4.5' has no max
+  // effort"). A stale effort must not stop the chat, so the model is applied without it.
+  const withEffortFallback =
+    reasoningMeta === undefined
+      ? applied
+      : applied.pipe(
+          Effect.catchTag("AcpRequestError", (error) =>
+            Effect.logWarning("Grok refused the chosen reasoning effort", {
+              model: targetModelId,
+              reasoningEffort,
+              detail: error.message,
+            }).pipe(
+              Effect.andThen(
+                modelChanged ? input.runtime.setSessionModel(targetModelId) : Effect.succeed({}),
+              ),
+            ),
+          ),
+        );
+  return withEffortFallback.pipe(Effect.mapError(input.mapError), Effect.as(targetModelId));
 }

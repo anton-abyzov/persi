@@ -55,6 +55,21 @@ describe("parseGrokModelsCliOutput", () => {
     expect(parseGrokModelsCliOutput(LOGGED_OUT_MODELS_OUTPUT).authenticated).toBe(false);
   });
 
+  it("names Grok 5 Beta as Grok does and leaves every other name alone", () => {
+    const names = (slugs: ReadonlyArray<string>) =>
+      parseGrokModelsCliOutput(slugs.map((slug) => `  - ${slug}`).join("\n")).models.map(
+        (model) => model.name,
+      );
+    expect(names(["grok-5-beta", "grok-5-fast", "grok-5-mini"])).toEqual([
+      "Grok 5 Beta",
+      "Grok 5 Fast",
+      "Grok 5 Mini",
+    ]);
+    expect(
+      names(["grok-4.7", "grok-4.5", "grok-build", "composer-2.5", "gpt-5.4-mini", "auto-smart"]),
+    ).toEqual(["Grok 4.7", "Grok 4.5", "Default", "composer 2.5", "gpt 5.4 mini", "auto smart"]);
+  });
+
   it("returns unknown auth for unrecognized output", () => {
     expect(parseGrokModelsCliOutput("grok 9.9.9\n").authenticated).toBeNull();
   });
@@ -448,11 +463,48 @@ it.layer(NodeServices.layer)("checkGrokProviderStatus", (it) => {
         label: "Grok account",
       });
       // The mock agent advertises grok-4.6 with reasoning options in initialize._meta.
-      expect(snapshot.models.map((model) => model.slug)).toEqual(["grok-4.6", "grok-mock-alt"]);
+      expect(snapshot.models.map((model) => model.slug)).toEqual([
+        "grok-4.6",
+        "grok-5-beta",
+        "grok-mock-alt",
+      ]);
       expect(snapshot.models[0]?.isDefault).toBe(true);
       expect(
         snapshot.models[0]?.capabilities?.optionDescriptors?.map((option) => option.id) ?? [],
       ).toEqual(["reasoningEffort"]);
+    }),
+  );
+
+  it.effect("shows Grok 5 Beta with its four efforts when the account lists it", () =>
+    Effect.gen(function* () {
+      const snapshot = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const grokPath = yield* writeFakeGrokCli({
+            modelsOutput: LOGGED_IN_MODELS_OUTPUT,
+            acp: true,
+          });
+          return yield* checkGrokProviderStatus(
+            decodeGrokSettings({ enabled: true, binaryPath: grokPath }),
+            { ...process.env, XAI_API_KEY: "" },
+          );
+        }),
+      );
+
+      expect(snapshot.displayName).toBe("Grok Build");
+      const model = snapshot.models.find((candidate) => candidate.slug === "grok-5-beta");
+      expect(model?.name).toBe("Grok 5 Beta");
+      const [effort] = model?.capabilities?.optionDescriptors ?? [];
+      expect(effort).toMatchObject({
+        id: "reasoningEffort",
+        type: "select",
+        currentValue: "medium",
+      });
+      expect(effort?.type === "select" ? effort.options.map((option) => option.id) : []).toEqual([
+        "low",
+        "medium",
+        "high",
+        "max",
+      ]);
     }),
   );
 
@@ -474,7 +526,11 @@ it.layer(NodeServices.layer)("checkGrokProviderStatus", (it) => {
       expect(snapshot.status).toBe("error");
       expect(snapshot.auth.status).toBe("unauthenticated");
       expect(snapshot.message).toContain("grok login");
-      expect(snapshot.models.map((model) => model.slug)).toEqual(["grok-4.6", "grok-mock-alt"]);
+      expect(snapshot.models.map((model) => model.slug)).toEqual([
+        "grok-4.6",
+        "grok-5-beta",
+        "grok-mock-alt",
+      ]);
     }),
   );
 
