@@ -190,6 +190,13 @@ class MachineConnection(
         if (active) restartLocked()
     }
 
+    /** An online hint can end a wait, but must not cancel a handshake or replace a live socket. */
+    fun machineIsOnline() = synchronized(lock) {
+        if (!active || !record.enabled || _socket.value != null || (loop != null && !backingOff)) return
+        if ((_status.value.lastError as? TransportException.Connect)?.error?.isDeviceRemoved == true) return
+        reconnect()
+    }
+
     /** The network path changed: skip the rest of the backoff. */
     fun networkChanged() = synchronized(lock) {
         val state = _status.value.state
