@@ -220,7 +220,7 @@ describe("Grok reasoning effort", () => {
           // Grok 5 Beta has no Extra High.
           select("grok-5-beta", "xhigh"),
         ]),
-        [["model=grok-5-beta", "reasoning_effort=max"], ["model=grok-5-beta"]],
+        [["model=grok-5-beta", "reasoning_effort=max"], []],
       );
     }),
   );
