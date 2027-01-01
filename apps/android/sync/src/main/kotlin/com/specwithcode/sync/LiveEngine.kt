@@ -360,7 +360,7 @@ class LiveEngine(
             // Names and colours saved on the phone are read before any machine connects: its first
             // answer builds on them, as on iPhone. Nothing suspends between adding and seeding.
             val savedNicknames = fleetCache?.let { cache ->
-                runCatching { withContext(Dispatchers.IO) { records.associate { it.environmentId to cache.cached(it.environmentId).nicknames } } }.getOrNull()
+                withContext(Dispatchers.IO) { cache.savedNicknames() }
             } ?: emptyMap()
             for (record in records) {
                 addMachine(record)

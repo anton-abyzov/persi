@@ -92,6 +92,9 @@ public actor FleetCache {
 
   // MARK: Last seen and thread lists
 
+  /// Read names before connecting without decoding each machine's thread list.
+  func savedNicknames() -> [String: [String: MachineNicknameEntry]] { load().nicknames ?? [:] }
+
   public func cached(_ environmentId: String) -> Cached {
     let snapshot = (try? Data(contentsOf: shellURL(environmentId))).flatMap { try? WireCoding.decoder.decode(ShellSnapshot.self, from: $0) }
     let state = load()
