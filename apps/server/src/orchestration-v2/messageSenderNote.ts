@@ -15,6 +15,12 @@ type SenderFields = Pick<
   "createdBy" | "creationSource" | "scheduledTaskId" | "senderThreadId" | "peerMessage"
 > & { readonly attachments?: ReadonlyArray<unknown> };
 
+export interface MessageSenderNoteContext {
+  readonly parentThreadId?: string | null | undefined;
+  readonly hasPriorTurn?: boolean | undefined;
+  readonly isCoordinator?: boolean | undefined;
+}
+
 /**
  * A bare `/compact` without attachments, in any case: the app compacts the
  * conversation itself (RunExecutionService) instead of sending a turn, so a
@@ -84,13 +90,22 @@ function startsWithKnownCommand(text: string, known: KnownProviderCommands | und
   return skill !== undefined && known.skills.has(skill);
 }
 
-function senderNote(message: SenderFields): string | undefined {
+const FYI_CONTINUE_HINT =
+  " If this is an FYI or status update and you still have unfinished, unblocked work in this thread, acknowledge briefly and continue that work instead of ending idle.";
+
+function senderNote(message: SenderFields, context?: MessageSenderNoteContext): string | undefined {
+  const appendFyiHint =
+    context?.hasPriorTurn === true &&
+    context.isCoordinator !== true &&
+    ((message.senderThreadId !== undefined && message.senderThreadId !== context.parentThreadId) ||
+      (message.peerMessage !== undefined && message.peerMessage.direction === "incoming"));
+  const suffix = appendFyiHint ? FYI_CONTINUE_HINT : "";
   // An agent's message, or one it forwarded under the person's name.
   if (message.senderThreadId !== undefined) {
-    return `[Persi: the agent in thread ${JSON.stringify(message.senderThreadId)} sent this message, not the person using this chat.]`;
+    return `[Persi: the agent in thread ${JSON.stringify(message.senderThreadId)} sent this message, not the person using this chat.${suffix}]`;
   }
   if (message.peerMessage !== undefined && message.peerMessage.direction === "incoming") {
-    return `[Persi: the coordinator on linked machine ${JSON.stringify(message.peerMessage.fromEnvironmentId)} sent this message, not the person using this chat.]`;
+    return `[Persi: the coordinator on linked machine ${JSON.stringify(message.peerMessage.fromEnvironmentId)} sent this message, not the person using this chat.${suffix}]`;
   }
   if (message.scheduledTaskId !== undefined) {
     return `[Persi: routine ${JSON.stringify(message.scheduledTaskId)} sent this prompt on its schedule, not the person using this chat.]`;
@@ -114,8 +129,9 @@ export function withMessageSenderNote(
   message: SenderFields,
   text: string,
   known?: KnownProviderCommands,
+  context?: MessageSenderNoteContext,
 ): string {
-  const note = senderNote(message);
+  const note = senderNote(message, context);
   // Codex and OpenCode read a command only from a message without attachments.
   const bare = (message.attachments?.length ?? 0) === 0;
   if (

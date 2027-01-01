@@ -64,6 +64,10 @@ describe("asking the user on a Full access thread (2027)", () => {
     expect(RULE).toContain("never a question or a blocker");
     expect(RULE).toContain("**Recommended follow-ups:**");
     expect(RULE).toContain("finish every other part first, then ask once");
+
+    expect(RULE).toContain(
+      "Do not stop after a partial milestone, status reply, FYI wake or resolved decision while assigned unblocked work remains",
+    );
   });
 
   it("keeps every approval the user holds", () => {
@@ -79,8 +83,8 @@ describe("asking the user on a Full access thread (2027)", () => {
       "Stop and a declined request stay final",
     ])
       expect(RULE).toContain(held);
-    // Every agent on Full access pays for it on every turn (2060 added ordinary computer use + brief gates).
-    expect(RULE.length).toBeLessThanOrEqual(2_700);
+    // Every agent on Full access pays for it on every turn (2060 added ordinary computer use + brief gates; 2143 added anti-premature-stop).
+    expect(RULE.length).toBeLessThanOrEqual(2_800);
   });
 
   it("does ordinary computer use without asking and forbids unrequested agent-written stop gates (2060)", () => {

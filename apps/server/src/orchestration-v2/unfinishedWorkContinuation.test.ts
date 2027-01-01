@@ -1,0 +1,619 @@
+import {
+  MessageId,
+  ThreadId,
+  type ThreadIncrementProgress,
+  type ThreadPullRequestLink,
+} from "@specweave-studio/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { defersPullRequestWatchToParent } from "./pullRequestWatchPolicy.ts";
+import {
+  decideUnfinishedWorkContinuation,
+  detectUnfinishedWorkAdmission,
+  isGenuinePersonMessage,
+  isUserStopOrPauseRequest,
+  resetsUnfinishedWorkCap,
+  unfinishedWorkContinuationsSinceLastPersonTurn,
+  unfinishedWorkMessageIdFor,
+} from "./unfinishedWorkContinuation.ts";
+
+const baseThread = {
+  id: "thread:delegated-task:video-factory",
+  archivedAt: null,
+  deletedAt: null,
+  settledAt: null,
+  settledOverride: null,
+  runtimeMode: "full-access" as const,
+  interactionMode: "default" as const,
+  pullRequests: [] as ThreadPullRequestLink[],
+};
+
+const baseShell = {
+  lineage: {
+    parentThreadId: "project-coordinator:p1",
+    relationshipToParent: "subagent" as const,
+  },
+  creationSource: "mcp" as const,
+  pendingRuntimeRequest: null,
+  hasActionableProposedPlan: false,
+  reportedBlocker: null,
+  reportedWait: null,
+  pendingBackgroundTasks: [],
+  heldQueuedCount: 0,
+  lastErrorClass: null,
+};
+
+const personMessage = (id: string, text = "YES!") => ({
+  id: MessageId.make(id),
+  createdBy: "user" as const,
+  creationSource: "web" as const,
+  text,
+});
+
+const fyiMessage = (id: string, text = "Live Processes published.") => ({
+  id: MessageId.make(id),
+  createdBy: "agent" as const,
+  creationSource: "mcp" as const,
+  senderThreadId: ThreadId.make("thread:other-worker"),
+  text,
+});
+
+const activeIncrement = (
+  overrides: Partial<ThreadIncrementProgress> = {},
+): ThreadIncrementProgress =>
+  ({
+    incrementId: "2143-prevent-premature-unblocked-stops",
+    binding: "manual",
+    status: "active",
+    readable: true,
+    criteria: [{ id: "AC-01" }],
+    tasks: [
+      { id: "T-01", title: "Done task", status: "done" },
+      { id: "T-02", title: "Remaining task", status: "planned" },
+    ],
+    ...overrides,
+  }) as unknown as ThreadIncrementProgress;
+
+describe("unfinishedWorkContinuation", () => {
+  it("continues Video Factory run 172 (six-chapter unfinished with publication held) while preserving the publication hold", () => {
+    const text =
+      "These are private previews. The full six-chapter revision remains unfinished, and publication is on hold. All decisions resolved.";
+    const decision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-172", ordinal: 172, status: "completed", userMessageId: "msg-yes" }],
+      messages: [personMessage("msg-yes", "YES!")],
+      subagents: [],
+      completedRunId: "run-172",
+      completedRunTurnItems: [{ type: "command_execution" }],
+      completedAssistantText: text,
+      defersToParent: false,
+      coordinatorThreadId: "project-coordinator:p1",
+    });
+
+    expect(decision).not.toBeNull();
+    expect(decision?.kind).toBe("admission");
+    expect(decision?.preservesPublicationHold).toBe(true);
+    expect(decision?.prompt).toContain("keep publication and external posting on hold");
+  });
+
+  it("continues Video Factory run 174 when the worker admits stopping prematurely after a status question", () => {
+    const text =
+      "No, the full revised video isn't ready yet. I'm not blocked. I stopped prematurely after producing the two new walkthroughs. No further permission is needed to continue editing.";
+    const decision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-174", ordinal: 174, status: "completed", userMessageId: "msg-why" }],
+      messages: [personMessage("msg-why", "Why did you stop? Is the video ready?")],
+      subagents: [],
+      completedRunId: "run-174",
+      completedRunTurnItems: [],
+      completedAssistantText: text,
+      defersToParent: false,
+    });
+
+    expect(decision?.kind).toBe("admission");
+    expect(decision?.prompt).toContain("Continue executing and completing the remaining work");
+  });
+
+  it("does not false-trigger on finished deliverables waiting only on publication, negated statements, or code blocks", () => {
+    for (const text of [
+      "The full six-chapter video is ready. Publication is on hold pending your go-ahead.",
+      "Noted. The Live Processes campaign is complete. The separate six-chapter Persi film remains unpublished.",
+      "All checks pass. Nothing remains unfinished.",
+      "Finished.\n\n```ts\nconst msg = 'The build remains unfinished';\n```",
+      "Done.\n\n**Recommended follow-ups:**\n- Clean up temp files (remains unfinished only as optional cleanup).",
+      "Waiting for CI on #1440.",
+    ]) {
+      expect(detectUnfinishedWorkAdmission(text).matched).toBe(false);
+    }
+  });
+
+  it("continues manually bound active SpecWeave increments with remaining tasks and excludes name-only, review-only, sibling-owned, blocked, and PR-watched work", () => {
+    const baseInput = {
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMessage("msg-1", "Build increment 2143")],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" as const }],
+      completedAssistantText: "Finished T-01.",
+      defersToParent: false,
+      increment: activeIncrement(),
+    };
+
+    const continued = decideUnfinishedWorkContinuation(baseInput);
+    expect(continued?.kind).toBe("increment");
+    if (continued?.kind === "increment") {
+      expect(continued.remainingTaskIds).toEqual(["T-02"]);
+    }
+
+    // Name-only binding excluded
+    expect(
+      decideUnfinishedWorkContinuation({
+        ...baseInput,
+        increment: activeIncrement({ binding: "name" as never }),
+      }),
+    ).toBeNull();
+
+    // Sibling-owned increment excluded
+    expect(
+      decideUnfinishedWorkContinuation({
+        ...baseInput,
+        siblingOwnsIncrement: true,
+      }),
+    ).toBeNull();
+
+    // Review-only thread excluded
+    expect(
+      decideUnfinishedWorkContinuation({
+        ...baseInput,
+        thread: { ...baseThread, routing: { taskClass: "review" } },
+      }),
+    ).toBeNull();
+
+    // Nested worker subagent (defersToParent: true) excluded
+    expect(
+      decideUnfinishedWorkContinuation({
+        ...baseInput,
+        defersToParent: true,
+      }),
+    ).toBeNull();
+
+    // Blocked task excluded
+    expect(
+      decideUnfinishedWorkContinuation({
+        ...baseInput,
+        increment: activeIncrement({
+          tasks: [
+            { id: "T-01", title: "Blocked", status: "blocked" },
+            { id: "T-02", title: "Planned", status: "planned" },
+          ] as never,
+        }),
+      }),
+    ).toBeNull();
+
+    // Active open PR watch excluded
+    expect(
+      decideUnfinishedWorkContinuation({
+        ...baseInput,
+        thread: {
+          ...baseThread,
+          pullRequests: [
+            {
+              host: "github.com",
+              repository: "owner/repo",
+              number: 42,
+              url: "https://github.com/owner/repo/pull/42",
+              source: "manual",
+              linkedAt: "2027-01-01T00:00:00Z",
+              snapshot: {
+                state: "open",
+                title: "PR",
+                headBranch: "feat",
+                baseBranch: "main",
+                isDraft: false,
+                updatedAt: "2027-01-01T00:00:00Z",
+                syncedAt: "2027-01-01T00:00:00Z",
+                mergedAt: null,
+              },
+              watch: {
+                startedAt: "2027-01-01T00:00:00Z",
+                headSha: null,
+                failedChecks: [],
+                passed: false,
+                passedChecks: [],
+                remarksThrough: "2027-01-01T00:00:00Z",
+                remarkIds: [],
+                conflicting: false,
+                wakes: 0,
+              },
+              stack: null,
+            },
+          ],
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it("honors Stop requests, open decisions, pending cards, non-full-access modes, plan mode, and caps continuations per genuine person turn", () => {
+    const admission = "The full six-chapter revision remains unfinished.";
+
+    // Person Stop request
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-stop" }],
+        messages: [personMessage("msg-stop", "Stop for now and summarize.")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [],
+        completedAssistantText: admission,
+        defersToParent: false,
+      }),
+    ).toBeNull();
+
+    // Open reported blocker
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: { ...baseShell, reportedBlocker: "Publish to YouTube now?" },
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [],
+        completedAssistantText: admission,
+        defersToParent: false,
+      }),
+    ).toBeNull();
+
+    // Pending runtime request card
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: { ...baseShell, pendingRuntimeRequest: { id: "ask-user:1" } },
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [],
+        completedAssistantText: admission,
+        defersToParent: false,
+      }),
+    ).toBeNull();
+
+    // Supervised mode or plan mode
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: { ...baseThread, runtimeMode: "approval-required" },
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [],
+        completedAssistantText: admission,
+        defersToParent: false,
+      }),
+    ).toBeNull();
+
+    // Cap enforcement: FYI messages never reset the cap, whereas Telegram / card answer / person message do
+    const runsAtCap = [
+      { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+      {
+        id: "run-2",
+        ordinal: 2,
+        status: "completed",
+        userMessageId: unfinishedWorkMessageIdFor("run-1"),
+      },
+      {
+        id: "run-3",
+        ordinal: 3,
+        status: "completed",
+        userMessageId: unfinishedWorkMessageIdFor("run-2"),
+      },
+      { id: "run-4", ordinal: 4, status: "completed", userMessageId: "msg-fyi" },
+    ];
+    const msgsAtCap = [personMessage("msg-1"), fyiMessage("msg-fyi")];
+    expect(unfinishedWorkContinuationsSinceLastPersonTurn(runsAtCap, msgsAtCap)).toBe(2);
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: runsAtCap,
+        messages: msgsAtCap,
+        subagents: [],
+        completedRunId: "run-4",
+        completedRunTurnItems: [{ type: "command_execution" }],
+        completedAssistantText: admission,
+        defersToParent: false,
+      }),
+    ).toBeNull();
+
+    // Telegram person message resets cap
+    const runsAfterTelegram = [
+      ...runsAtCap,
+      { id: "run-5", ordinal: 5, status: "completed", userMessageId: "telegram-message:123" },
+    ];
+    const msgsAfterTelegram = [
+      ...msgsAtCap,
+      {
+        id: MessageId.make("telegram-message:123"),
+        createdBy: "user" as const,
+        creationSource: "server" as const,
+        text: "Keep going",
+      },
+    ];
+    expect(
+      unfinishedWorkContinuationsSinceLastPersonTurn(runsAfterTelegram, msgsAfterTelegram),
+    ).toBe(0);
+  });
+
+  it("distinguishes person-answered question cards from agent-answered cards and server recovery wakes", () => {
+    const personCardMsg = {
+      id: MessageId.make("async-answer:req-person"),
+      createdBy: "user" as const,
+      creationSource: "server" as const,
+      text: "Approved",
+    };
+    const agentCardMsg = {
+      id: MessageId.make("async-answer:req-agent"),
+      createdBy: "user" as const,
+      creationSource: "server" as const,
+      text: "Auto-answered by coordinator",
+    };
+    const serverRecoveryMsg = {
+      id: MessageId.make("message:restart-continue:run-1"),
+      createdBy: "user" as const,
+      creationSource: "server" as const,
+      text: "Continue after server restart",
+    };
+    const turnItems = [
+      {
+        type: "user_input_request" as const,
+        requestId: "req-person",
+        questionAnswer: {
+          answeredBy: { presence: "person" as const, route: "own-app" as const },
+        },
+      },
+      {
+        type: "user_input_request" as const,
+        requestId: "req-agent",
+        questionAnswer: {
+          answeredBy: { presence: "person" as const, route: "own-app" as const },
+          answeredByThreadId: "project-coordinator:p1",
+        },
+      },
+    ];
+
+    expect(isGenuinePersonMessage(personCardMsg, turnItems)).toBe(true);
+    expect(isGenuinePersonMessage(agentCardMsg, turnItems)).toBe(false);
+    expect(isGenuinePersonMessage(serverRecoveryMsg, turnItems)).toBe(false);
+
+    const baseRuns = [
+      { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+      {
+        id: "run-2",
+        ordinal: 2,
+        status: "completed",
+        userMessageId: unfinishedWorkMessageIdFor("run-1"),
+      },
+      {
+        id: "run-3",
+        ordinal: 3,
+        status: "completed",
+        userMessageId: unfinishedWorkMessageIdFor("run-2"),
+      },
+    ];
+
+    // Agent-answered card and server recovery do NOT reset the continuation cap
+    expect(
+      unfinishedWorkContinuationsSinceLastPersonTurn(
+        [
+          ...baseRuns,
+          { id: "run-4", ordinal: 4, status: "completed", userMessageId: String(agentCardMsg.id) },
+          {
+            id: "run-5",
+            ordinal: 5,
+            status: "completed",
+            userMessageId: String(serverRecoveryMsg.id),
+          },
+        ],
+        [personMessage("msg-1"), agentCardMsg, serverRecoveryMsg],
+        turnItems,
+      ),
+    ).toBe(2);
+
+    // Person-answered card DOES reset the continuation cap
+    expect(
+      unfinishedWorkContinuationsSinceLastPersonTurn(
+        [
+          ...baseRuns,
+          { id: "run-4", ordinal: 4, status: "completed", userMessageId: String(personCardMsg.id) },
+        ],
+        [personMessage("msg-1"), personCardMsg],
+        turnItems,
+      ),
+    ).toBe(0);
+  });
+
+  it("stops immediately when an automatic continuation stagnates with zero work progress", () => {
+    const admission = "The full six-chapter revision remains unfinished.";
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          {
+            id: "run-2",
+            ordinal: 2,
+            status: "completed",
+            userMessageId: unfinishedWorkMessageIdFor("run-1"),
+          },
+        ],
+        messages: [personMessage("msg-1")],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "assistant_message" }],
+        completedAssistantText: admission,
+        defersToParent: false,
+      }),
+    ).toBeNull();
+  });
+
+  it("handles exact Video Factory lineage, quoted/blockquoted/negated exclusions, Stop-then-FYI, boundTaskId, side-questions, and coordinator cap reset", () => {
+    // Exact Video Factory coordinator-delegated lineage does NOT defer to parent.
+    expect(
+      defersPullRequestWatchToParent({
+        projectId: "aed6d625-728f-47fa-a2be-fca0b276b965",
+        lineage: {
+          parentThreadId: "project-coordinator:aed6d625-728f-47fa-a2be-fca0b276b965",
+          relationshipToParent: "subagent",
+        },
+      }),
+    ).toBe(false);
+
+    // Blockquotes, inline code, double/smart quotes, and broadened negations never trigger admission.
+    for (const text of [
+      "> The full six-chapter revision remains unfinished\n\nFixed in this commit.",
+      'In run 172 the worker wrote "The full six-chapter revision remains unfinished."',
+      "Reviewing the incident: “I stopped prematurely” was the exact phrase.",
+      "The regex matches `stopped prematurely` in unit tests.",
+      "No chapter remains unfinished.",
+      "No deliverables remain incomplete.",
+    ]) {
+      expect(detectUnfinishedWorkAdmission(text).matched, text).toBe(false);
+    }
+
+    // Polite stop prefixes match Stop/Pause.
+    for (const text of [
+      "ok, stop for now",
+      "Thanks, please pause here.",
+      "Got it — hold off for now.",
+    ]) {
+      expect(isUserStopOrPauseRequest(personMessage("msg-s", text)), text).toBe(true);
+    }
+
+    // Stop-then-FYI: a later inter-thread FYI wake must NOT override an earlier person Stop.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-stop" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-fyi" },
+        ],
+        messages: [
+          personMessage("msg-stop", "ok, stop for now"),
+          fyiMessage("msg-fyi", "FYI: sibling finished."),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [],
+        completedAssistantText: "Noted. The full six-chapter revision remains unfinished.",
+        defersToParent: false,
+      }),
+    ).toBeNull();
+
+    // boundTaskId scopes increment continuation strictly to that bound task and respects external leases.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", "Finish T-01")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Finished T-01.",
+        defersToParent: false,
+        increment: activeIncrement({ boundTaskId: "T-01" }),
+      }),
+    ).toBeNull();
+
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", "Finish T-02")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Paused.",
+        defersToParent: false,
+        increment: activeIncrement({
+          boundTaskId: "T-02",
+          boundAt: "2027-01-01T00:00:00Z",
+          tasks: [
+            { id: "T-01", title: "Done", status: "done" },
+            {
+              id: "T-02",
+              title: "Claimed elsewhere",
+              status: "claimed",
+              leased: true,
+              changedAt: "2027-01-01T00:05:00Z",
+            },
+          ] as never,
+        }),
+      }),
+    ).toBeNull();
+
+    // Person side-question without an admission does not hijack an increment thread.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-q" }],
+        messages: [personMessage("msg-q", "Why did you choose SQLite here?")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [],
+        completedAssistantText: "Because it runs embedded with zero daemon setup.",
+        defersToParent: false,
+        increment: activeIncrement(),
+      }),
+    ).toBeNull();
+
+    // Direct project-coordinator assignment resets the cap, while peer/sibling/scheduled wakes do not.
+    const coordMsg = {
+      id: MessageId.make("msg-coord"),
+      createdBy: "agent" as const,
+      creationSource: "mcp" as const,
+      senderThreadId: ThreadId.make("project-coordinator:p1"),
+      text: "Continue chapter 3 edits.",
+    };
+    const peerCoordMsg = {
+      ...coordMsg,
+      id: MessageId.make("msg-peer"),
+      peerMessage: {
+        messageId: "pm-1",
+        fromEnvironmentId: "env-1" as never,
+        kind: "finding" as const,
+        direction: "incoming" as const,
+      },
+    };
+    expect(resetsUnfinishedWorkCap(coordMsg, [], "project-coordinator:p1")).toBe(true);
+    expect(resetsUnfinishedWorkCap(peerCoordMsg, [], "project-coordinator:p1")).toBe(false);
+    expect(resetsUnfinishedWorkCap(fyiMessage("msg-sib"), [], "project-coordinator:p1")).toBe(
+      false,
+    );
+    expect(
+      unfinishedWorkContinuationsSinceLastPersonTurn(
+        [
+          { ordinal: 1, userMessageId: "msg-1" },
+          { ordinal: 2, userMessageId: unfinishedWorkMessageIdFor("run-1") },
+          { ordinal: 3, userMessageId: unfinishedWorkMessageIdFor("run-2") },
+          { ordinal: 4, userMessageId: "msg-coord" },
+        ],
+        [personMessage("msg-1"), coordMsg],
+        [],
+        "project-coordinator:p1",
+      ),
+    ).toBe(0);
+  });
+});

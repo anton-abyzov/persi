@@ -3360,7 +3360,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   answers: {
                     window_perm: {
                       answers: [
-                        "This thread has Full access: do ordinary computer use (minimize, move, resize or restore windows including Finder, switch apps, open files and players) without asking the user, then put windows back and never close unsaved work. Only ask for protected system prompts, passwords, System Settings, macOS permissions, or unsaved work.",
+                        "[Refused by Persi policy — NOT a user answer or approval] This thread has Full access: do ordinary computer use (minimize, move, resize or restore windows including Finder, switch apps, open files and players) without asking the user, then put windows back and never close unsaved work. Only ask for protected system prompts, passwords, System Settings, macOS permissions, or unsaved work.",
                       ],
                     },
                   },

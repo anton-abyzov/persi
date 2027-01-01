@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { fullAccessAskRefusal } from "./fullAccessAskGuard.ts";
+import { FULL_ACCESS_POLICY_REFUSAL_PREFIX, fullAccessAskRefusal } from "./fullAccessAskGuard.ts";
 
 const ask = (
   question: string,
@@ -29,16 +29,16 @@ const ask = (
 describe("fullAccessAskRefusal", () => {
   it("refuses ordinary window and computer-use permission cards on Full access", () => {
     // Exact December 26, 2026 m3 snow-check prompt that triggered this work.
-    expect(
-      ask(
-        "Do you authorize me to temporarily minimize and restore ordinary windows on m3 so I can proceed independently with the recording checks?",
-        [
-          { label: "Authorize minimize/restore", description: "Restore windows afterward." },
-          { label: "Do not touch windows" },
-        ],
-        { header: "Window management" },
-      )?.category,
-    ).toBe("ordinary_computer_use");
+    const snowRefusal = ask(
+      "Do you authorize me to temporarily minimize and restore ordinary windows on m3 so I can proceed independently with the recording checks?",
+      [
+        { label: "Authorize minimize/restore", description: "Restore windows afterward." },
+        { label: "Do not touch windows" },
+      ],
+      { header: "Window management" },
+    );
+    expect(snowRefusal?.category).toBe("ordinary_computer_use");
+    expect(snowRefusal?.message.startsWith(FULL_ACCESS_POLICY_REFUSAL_PREFIX)).toBe(true);
 
     // December 23, 2026 m4 Finder worktrees card.
     expect(
@@ -54,6 +54,9 @@ describe("fullAccessAskRefusal", () => {
       category: "ordinary_computer_use",
     });
     expect(ask("Should I switch to Finder and move the preview window aside?"))?.toMatchObject({
+      category: "ordinary_computer_use",
+    });
+    expect(ask("Should I open the preview window to inspect the recording?"))?.toMatchObject({
       category: "ordinary_computer_use",
     });
   });
@@ -86,17 +89,24 @@ describe("fullAccessAskRefusal", () => {
   it("refuses routine process-step approval cards on Full access", () => {
     for (const question of [
       "May I merge this green PR now that required checks passed?",
+      "Merge and ship now?",
       "Should I start another adversarial review round?",
+      "Should I run a 4th review round before merging?",
+      "Should I run an extra review round on this PR?",
       "May I run a code review before merging?",
       "May I rescan our 63 live vskill and specweave skills?",
       "May I use m3 to run the checks, including installing the project's own locked dependencies?",
+      "Can I run the preflight build and test suite now?",
       "Can I commit these changes and push the branch to open a pull request?",
       "May I run git push -u origin feature-branch?",
       "Should I update the author email in git config for this commit?",
       "Should I continue with the next task in the increment?",
+      "Ready to close increment 1608?",
       "Run the test suite again after this fix?",
     ]) {
-      expect(ask(question), question)?.toMatchObject({ category: "process_step_approval" });
+      const refusal = ask(question);
+      expect(refusal, question)?.toMatchObject({ category: "process_step_approval" });
+      expect(refusal?.message.startsWith(FULL_ACCESS_POLICY_REFUSAL_PREFIX), question).toBe(true);
     }
   });
 
@@ -128,6 +138,22 @@ describe("fullAccessAskRefusal", () => {
       ["new spend USD", "May I run the full verification suite? It costs $45 in credits."],
       ["new spend EUR", "May I run the full verification suite? It costs €45."],
       ["public post", "May I merge the PR and publish this video to Instagram and LinkedIn now?"],
+      [
+        "R346 @handle public post with Markdown preview link",
+        "Should I publish this announcement as @persidev? [Open full-size preview](file:///tmp/preview.png)",
+      ],
+      [
+        "R346 bare publish post with See full-size preview link",
+        "Ready to publish this post now? [See full-size preview](https://example.com/preview.png)",
+      ],
+      [
+        "R444 diagnostic browser pairing",
+        "Should I start diagnostic pairing with Chrome to continue the check?",
+      ],
+      [
+        "R445 temporary browser session",
+        "Should I open a temporary session in Chrome to inspect the account?",
+      ],
       ["singular email", "Should I merge the PR and send this email to the client now?"],
       ["plural emails", "Should I merge the PR and send these emails to customers?"],
       ["data migration", "May I merge the PR and run the production database migration?"],
@@ -191,6 +217,35 @@ describe("fullAccessAskRefusal", () => {
     ] as const) {
       expect(ask(question), label).toBeNull();
     }
+
+    // Markdown link captions inside a legitimate question must not trigger ordinary_computer_use.
+    expect(
+      ask(
+        "Which thumbnail direction do you prefer for the launch reel? [Open full-size preview](file:///tmp/thumb.png)",
+        [{ label: "Variant A" }, { label: "Variant B" }],
+        { header: "Thumbnail" },
+      ),
+    ).toBeNull();
+
+    // Mixed card combining a routine process question with a protected question must be preserved.
+    expect(
+      fullAccessAskRefusal({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        questions: [
+          {
+            header: "Tests",
+            question: "Should I run the preflight build and test suite now?",
+            options: [{ label: "Proceed" }, { label: "Stop" }],
+          },
+          {
+            header: "Publish",
+            question: "Should I publish this post as @persidev?",
+            options: [{ label: "Publish now" }, { label: "Hold" }],
+          },
+        ],
+      }),
+    ).toBeNull();
   });
 
   it("does not wrongly refuse legitimate product, UX, architecture, or multi-question cards", () => {
@@ -281,6 +336,36 @@ describe("fullAccessAskRefusal", () => {
           { label: "TTL only", description: "Expire after 5 minutes." },
         ],
         { header: "Caching" },
+      ),
+    ).toBeNull();
+
+    // Legitimate questions mentioning a delegated/worker brief without a brief gate or prohibition are allowed.
+    expect(
+      ask(
+        "The delegated brief omits the hero headline copy. Which headline should we use?",
+        [{ label: "Build faster" }, { label: "Ship specs automatically" }],
+        { header: "Hero copy" },
+      ),
+    ).toBeNull();
+    expect(
+      ask(
+        "Should we rename the worker brief field in the settings dialog?",
+        [{ label: "Keep worker brief" }, { label: "Rename to task brief" }],
+        { header: "Settings label" },
+      ),
+    ).toBeNull();
+
+    // Genuine substantive multi-option choices (not yes/no routine permission asks) are allowed.
+    expect(
+      ask("Should we run the build on Linux or macOS?", [{ label: "Linux" }, { label: "macOS" }], {
+        header: "Build target",
+      }),
+    ).toBeNull();
+    expect(
+      ask(
+        "Where should we run the verification suite?",
+        [{ label: "Staging cluster" }, { label: "Local Docker" }],
+        { header: "Verification environment" },
       ),
     ).toBeNull();
   });

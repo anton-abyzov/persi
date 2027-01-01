@@ -74,6 +74,27 @@ describe("withOpenDecisionNote", () => {
       expect(withOpenDecisionNote({ text, openDecision: ask, sentByPerson: true })).toBe(text);
     }
   });
+
+  it("tells non-user wakes not to repeat an unchanged Blockers paragraph", () => {
+    const note = withOpenDecisionNote({
+      text: "Child finished.",
+      openDecision: ask,
+      sentByPerson: false,
+    });
+    expect(note).toContain("do not repeat an unchanged **Blockers:** paragraph");
+    expect(note).toContain("finish any remaining unblocked work in this thread");
+    expect(note).toContain("All decisions resolved.");
+  });
+
+  it("reminds person-triggered turns to omit unchanged Blockers on side notes and finish unblocked work once settled", () => {
+    const note = withOpenDecisionNote({
+      text: "Also check this Colab link.",
+      openDecision: ask,
+      sentByPerson: true,
+    });
+    expect(note).toContain("omit **Blockers:** if the user only sent an unrelated side note");
+    expect(note).toContain("finish any remaining unblocked work in this thread");
+  });
 });
 
 // A coordinator passed on a worker's card; the worker's card was answered and

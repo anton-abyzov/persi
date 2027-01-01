@@ -1889,6 +1889,11 @@ export const layer: Layer.Layer<
         messageSentByPerson(message)
           ? undefined
           : yield* knownProviderCommands(run.providerInstanceId),
+        {
+          parentThreadId: projection.thread.lineage.parentThreadId,
+          hasPriorTurn: run.ordinal > 1,
+          isCoordinator: resolvedRuntimePolicy.isCoordinator,
+        },
       );
       // An answer to a question reads, for the agent, with the questions it
       // answers. Cleanup's dependency note is told until a start carries it.

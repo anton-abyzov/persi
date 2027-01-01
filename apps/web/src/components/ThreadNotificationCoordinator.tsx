@@ -10,6 +10,7 @@ import {
   reportsToParentAgent,
   subagentQuestionWait,
 } from "@specweave-studio/client-runtime/state/projectAttention";
+import { isNoBlockerText, reportWaitReason } from "@specweave-studio/shared/reportDocument";
 import {
   classifyProjectActions,
   projectActionIsCurrent,
@@ -327,6 +328,8 @@ interface NotificationState {
   readonly atWork: boolean;
   /** The project's coordinator when the thread was judged. */
   readonly coordinatorThreadId: string | null;
+  /** Scope of an observed or carried reportedBlocker episode (includes latestUserAuthoredMessageAt). */
+  readonly messageBlockerScope: string | null;
 }
 
 /** What one pass over a machine's threads leaves for the next; threads by their place. */
@@ -564,6 +567,32 @@ function EnvironmentNotifications({
       const observedActions = classifyProjectActions(observation).filter(
         (action) => action.reason !== "limit",
       );
+      const messageBlockerScope = JSON.stringify([
+        environmentId,
+        thread.projectId,
+        thread.id,
+        "message",
+        thread.latestUserAuthoredMessageAt ?? "",
+      ]);
+      // A carried reportedBlocker remains open while a later agent side turn runs;
+      // clearing/resolving the blocker, a newer person reply (moving latestUserAuthoredMessageAt),
+      // or settling/archiving the thread ends its episode.
+      const hasCarriedMessageBlocker =
+        !isNestedSubagent &&
+        thread.archivedAt === null &&
+        thread.deletedAt == null &&
+        thread.settledOverride !== "settled" &&
+        Boolean(thread.reportedBlocker?.trim()) &&
+        !isNoBlockerText(thread.reportedBlocker ?? "") &&
+        reportWaitReason(thread.reportedBlocker ?? "") === null;
+      const hasObservedMessageAction = observedActions.some(
+        (action) => action.reason === "message",
+      );
+      const nextMessageBlockerScope = hasObservedMessageAction
+        ? messageBlockerScope
+        : hasCarriedMessageBlocker && prior?.messageBlockerScope === messageBlockerScope
+          ? messageBlockerScope
+          : null;
       // Baseline absence must end persisted episodes too, including after every client restarted.
       if (trackBaselineAbsence) {
         for (const reason of ["plan", "held"] as const) {
@@ -581,9 +610,27 @@ function EnvironmentNotifications({
             endedEpisodes.push({ scope, revision: observation.revision });
           }
         }
+        if ((!prior || prior.raw !== rawThread) && !hasCarriedMessageBlocker) {
+          endedEpisodes.push({ scope: messageBlockerScope, revision: observation.revision });
+        }
+      }
+      if (prior?.messageBlockerScope && prior.messageBlockerScope !== nextMessageBlockerScope) {
+        endedEpisodes.push({ scope: prior.messageBlockerScope, revision: observation.revision });
       }
       const episodeIds = new Map<string, Promise<string | null>>();
       const actions = observedActions.map((action) => {
+        if (action.reason === "message") {
+          const deliveryKey = `${messageBlockerScope}:${action.requestId ?? ""}`;
+          const witnessedStart =
+            prior !== undefined &&
+            (prior.messageBlockerScope !== messageBlockerScope ||
+              prior.raw.reportedBlocker !== rawThread.reportedBlocker);
+          episodeIds.set(
+            deliveryKey,
+            observeNotificationEpisode(messageBlockerScope, true, action.revision, witnessedStart),
+          );
+          return { action, deliveryKey };
+        }
         if (action.reason !== "plan" && action.reason !== "held")
           return { action, deliveryKey: action.key };
         const existing = prior?.actions.find(
@@ -638,6 +685,7 @@ function EnvironmentNotifications({
         stalled,
         atWork: health !== null,
         coordinatorThreadId,
+        messageBlockerScope: nextMessageBlockerScope,
       });
       if (prior?.attention && prior.attention !== attention) onWithdraw(prior.alertTag, null);
       const priorAlertTag = prior?.alertTag ?? alertTag;
@@ -647,6 +695,17 @@ function EnvironmentNotifications({
           !actions.some((candidate) => candidate.deliveryKey === previousAction.deliveryKey)
         )
           onWithdraw(priorAlertTag, previousAction.deliveryKey);
+        if (
+          previousAction.action.reason === "message" &&
+          (!hasCarriedMessageBlocker ||
+            (prior?.messageBlockerScope != null &&
+              prior.messageBlockerScope !== nextMessageBlockerScope))
+        ) {
+          endedEpisodes.push({
+            scope: prior?.messageBlockerScope ?? messageBlockerScope,
+            revision: thread.updatedAt,
+          });
+        }
         if (
           (previousAction.action.reason === "plan" || previousAction.action.reason === "held") &&
           !actions.some(
@@ -712,13 +771,14 @@ function EnvironmentNotifications({
             : identity;
           if (deliveryIdentity == null) return;
           const dedupeIdentity =
-            kind === "action" &&
-            action !== undefined &&
-            action.requestId !== undefined &&
-            (action.reason === "input" ||
-              action.reason === "approval" ||
-              action.reason === "signin")
-              ? `${action.reason}:${runtimeRequestFamilyId(action.requestId)}`
+            kind === "action" && action !== undefined && action.requestId !== undefined
+              ? action.reason === "input" ||
+                action.reason === "approval" ||
+                action.reason === "signin"
+                ? `${action.reason}:${runtimeRequestFamilyId(action.requestId)}`
+                : action.reason === "message"
+                  ? `message:${deliveryIdentity}:${action.requestId}`
+                  : deliveryIdentity
               : deliveryIdentity;
           const eventKey = JSON.stringify([
             environmentId,

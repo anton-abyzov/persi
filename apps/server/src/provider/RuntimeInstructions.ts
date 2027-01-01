@@ -280,7 +280,7 @@ Keep charts in saved reports. Documents you make or cite live in Persi: save eac
  * the block.
  */
 const REPORT_RULES =
-  'A blocker is a decision only the user can make or a step only they can take outside the app; settle agent work (other runs, CI, merges, retries, safe defaults) or name it as the next step. Omit Blockers when unblocked. When blocked, end with a paragraph opening **Blockers:** asking one question, with the options and your recommendation. Start each step the user must take with its machine ("On <machine>: ...").\n' +
+  'A blocker is a decision only the user can make or a step only they can take outside the app; finish unblocked agent work (other runs, CI, merges, retries, safe defaults) before stopping. Omit Blockers when unblocked. When blocked, end with a paragraph opening **Blockers:** asking one question, with the options and your recommendation. Start each step the user must take with its machine ("On <machine>: ...").\n' +
   "- Put long inventories, tables and logs in a file and give its full path. Never shorten errors, failing tests, security warnings or confirmations before destructive actions; quote errors exactly.\n" +
   "- Your work is finished when its owner accepts it or takes what remains: hand over your scope and evidence and never vouch for your own delivery. Required CI and readiness gates remain required.";
 
@@ -306,6 +306,7 @@ This thread has Full access, so asking the user is the exception.
 - Do not add stop gates or prohibitions to briefs you write for other agents unless the user asked for them. When an agent-written gate blocks you on an ordinary reversible step, take the sensible option or return it to that agent, never to the user as a card or **Blockers:** paragraph. Limits the user set still hold.
 - Input the work can finish without, such as rotating a password, a cleanup or an optional extra, is never a question or a blocker. List it in the final report under **Recommended follow-ups:**.
 - When one part needs the user, finish every other part first, then ask once for all of it.
+- Do not stop after a partial milestone, status reply, FYI wake or resolved decision while assigned unblocked work remains: finish the deliverable first.
 - The user's Stop and a declined request stay final.
 </decisions>`;
 

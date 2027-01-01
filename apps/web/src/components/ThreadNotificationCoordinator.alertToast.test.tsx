@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   present: true,
   extraThreads: [] as unknown[],
   blocker: null as string | null,
+  latestUserAuthoredMessageAt: null as string | null,
 
   active: { environmentId: "env-1", threadId: "other-thread" },
   focused: true,
@@ -122,6 +123,9 @@ function mockThreadShell() {
           : null,
     latestVisibleMessage: null,
     latestUserMessageAt: null,
+    latestUserAuthoredMessageAt: state.latestUserAuthoredMessageAt
+      ? DateTime.makeUnsafe(state.latestUserAuthoredMessageAt)
+      : null,
     reportedBlocker: state.blocker,
     hasActionableProposedPlan: state.plan,
     heldQueuedCount: state.held,
@@ -293,6 +297,7 @@ beforeEach(() => {
     present: true,
     extraThreads: [],
     blocker: null,
+    latestUserAuthoredMessageAt: null,
     active: { environmentId: "env-1", threadId: "other-thread" },
     focused: true,
     visible: "visible",
@@ -468,6 +473,92 @@ describe("an input-needed card says which thread asks what (1772)", () => {
     state.blocker = null;
     await render();
     expect(state.close).toHaveBeenCalledWith("toast-1");
+  });
+
+  it("does not re-pop Input needed when a later run carries the same unresolved blocker, and alerts again after resolution (2143)", async () => {
+    const inputNeededCalls = () =>
+      state.add.mock.calls.filter(([toast]) => toast.title === "Input needed");
+
+    await render();
+    state.blocker = 'Say "publish X" to post the draft.';
+    state.runId = "run-17";
+    state.revision = "2026-09-13T09:01:00.000Z";
+    await render();
+    expect(inputNeededCalls()).toHaveLength(1);
+
+    // Side turn runs while carrying the same blocker, then completes as run-18.
+    state.idle = false;
+    state.completedAt = null;
+    state.runId = "run-18";
+    state.revision = "2026-09-13T09:02:00.000Z";
+    await render();
+    state.idle = true;
+    state.completedAt = "2026-09-13T09:03:00.000Z";
+    state.revision = "2026-09-13T09:03:00.000Z";
+    await render();
+    expect(inputNeededCalls()).toHaveLength(1);
+
+    // A genuinely different blocker wording in a later run still alerts.
+    state.runId = "run-19";
+    state.blocker = 'Say "publish YouTube" to post the video.';
+    state.revision = "2026-09-13T09:04:00.000Z";
+    await render();
+    expect(inputNeededCalls()).toHaveLength(2);
+
+    // Once resolved, re-raising the identical blocker starts a fresh episode and alerts again.
+    state.blocker = null;
+    state.runId = "run-20";
+    state.revision = "2026-09-13T09:05:00.000Z";
+    await render();
+
+    state.blocker = 'Say "publish YouTube" to post the video.';
+    state.runId = "run-21";
+    state.revision = "2026-09-13T09:06:00.000Z";
+    await render();
+    expect(inputNeededCalls()).toHaveLength(3);
+
+    // A newer person reply (latestUserAuthoredMessageAt moves) starts a fresh episode even if
+    // the agent re-reports the identical blocker without an intermediate null observation.
+    state.latestUserAuthoredMessageAt = "2026-09-13T09:07:00.000Z";
+    state.idle = false;
+    state.completedAt = null;
+    state.runId = "run-22";
+    state.revision = "2026-09-13T09:07:00.000Z";
+    await render();
+    state.idle = true;
+    state.completedAt = "2026-09-13T09:08:00.000Z";
+    state.revision = "2026-09-13T09:08:00.000Z";
+    await render();
+    expect(inputNeededCalls()).toHaveLength(4);
+  });
+
+  it("does not storm Input needed on cold start for a pre-existing blocker or its side turn (2143)", async () => {
+    const inputNeededCalls = () =>
+      state.add.mock.calls.filter(([toast]) => toast.title === "Input needed");
+
+    state.blocker = 'Say "publish X" to post the draft.';
+    state.runId = "run-17";
+    state.revision = "2026-09-13T09:01:00.000Z";
+    await render();
+    expect(inputNeededCalls()).toHaveLength(0);
+
+    // Side turn runs and completes carrying the same pre-existing blocker: still no toast.
+    state.idle = false;
+    state.runId = "run-18";
+    state.revision = "2026-09-13T09:02:00.000Z";
+    await render();
+    state.idle = true;
+    state.completedAt = "2026-09-13T09:03:00.000Z";
+    state.revision = "2026-09-13T09:03:00.000Z";
+    await render();
+    expect(inputNeededCalls()).toHaveLength(0);
+
+    // A genuinely new blocker wording after cold start alerts once.
+    state.blocker = 'Say "publish LinkedIn" to post the draft.';
+    state.runId = "run-19";
+    state.revision = "2026-09-13T09:04:00.000Z";
+    await render();
+    expect(inputNeededCalls()).toHaveLength(1);
   });
 });
 

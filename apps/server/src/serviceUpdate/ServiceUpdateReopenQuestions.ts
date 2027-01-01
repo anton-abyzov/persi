@@ -63,6 +63,7 @@ import {
  */
 import {
   CommandId,
+  isUnreadablePagePaymentCard,
   NodeId,
   RuntimeRequestId,
   ThreadId,
@@ -232,6 +233,13 @@ export const captureOpenRequests = (input: {
             ? undefined
             : found?.nodes.find((candidate) => candidate.id === request.nodeId);
         const described = ClosedQuestions.describeClosedRequest({ kind: row.kind as never }, item);
+        if (
+          row.kind === "user_input" &&
+          described.questions !== undefined &&
+          isUnreadablePagePaymentCard(row.runtime_request_id, described.questions)
+        ) {
+          continue;
+        }
         const askedAt = row.runtime_request_id.startsWith("update-reopen")
           ? originalAskedAt(
               row.runtime_request_id,
@@ -550,6 +558,12 @@ export const makeReopener = Effect.gen(function* () {
         })
       )
         return { type: "skipped", reason: "request-superseded" } as const;
+      if (
+        !ClosedQuestions.isApprovalKind(entry.kind) &&
+        entry.questions !== undefined &&
+        isUnreadablePagePaymentCard(entry.requestId, entry.questions)
+      )
+        return { type: "skipped", reason: "unreadable-page-payment-card" } as const;
 
       // A turn not known when it was recorded (its thread could not be read):
       // the thread's latest turn asks again.
