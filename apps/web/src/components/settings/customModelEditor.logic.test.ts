@@ -226,7 +226,7 @@ describe("customModelEditor.logic", () => {
       "xhigh",
       "max",
     ]);
-    const grok5 = createModelCapabilities({
+    const grok5: ModelCapabilities = {
       optionDescriptors: [
         {
           id: "reasoningEffort",
@@ -235,7 +235,7 @@ describe("customModelEditor.logic", () => {
           options: ["low", "medium", "high", "max"].map((id) => ({ id, label: id })),
         },
       ],
-    });
+    };
     expect(
       descriptorsFromCapabilities(grok5, grok)[0]?.choices.map((choice) => choice.id),
     ).toEqual(["low", "medium", "high", "max"]);
