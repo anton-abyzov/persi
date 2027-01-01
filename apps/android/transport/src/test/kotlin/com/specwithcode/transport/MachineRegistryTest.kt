@@ -72,6 +72,42 @@ class MachineRegistryTest {
     }
 
     @Test
+    fun rediscoveringAnUnchangedFleetDoesNotRewriteIt() = runBlocking {
+        val dir = Files.createTempDirectory("registry").toFile()
+        try {
+            val file = File(dir, "machines.json")
+            val registry = MachineRegistry(file)
+            val tunnel = route("https://tunnel.example.com")
+            val paired = registry.recordPairing("m1", "Local", route("https://direct.example.com"))
+            repeat(22) { registry.recordConnect("m$it", "Mac $it", tunnel) }
+            registry.setEnabled(false, "m0")
+            registry.setLastShellSequence(42, "m0")
+            val reopened = MachineRegistry(file)
+            val marker = 1_000_000_000L
+            var writes = 0
+            repeat(22) {
+                assertTrue(file.setLastModified(marker))
+                reopened.recordConnect("m$it", "Mac $it", tunnel)
+                if (file.lastModified() != marker) writes++
+            }
+            assertEquals(0, writes)
+            assertEquals(paired.copy(connectRoute = tunnel), reopened.machine("m1"))
+
+            reopened.recordConnect("m0", "Office", tunnel)
+            assertEquals("Office", MachineRegistry(file).machine("m0")?.label)
+            val moved = route("https://moved.example.com")
+            reopened.recordConnect("m0", "Office", moved)
+            val saved = MachineRegistry(file).machine("m0")!!
+            assertEquals("Office", saved.label)
+            assertEquals(moved, saved.connectRoute)
+            assertEquals(false, saved.enabled)
+            assertEquals(42, saved.lastShellSequence)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun persistsAtomicallyAndReadsOldRecords() = runBlocking {
         val dir = Files.createTempDirectory("registry").toFile()
         try {

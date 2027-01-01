@@ -191,9 +191,11 @@ public actor MachineRegistry {
 
   /// Merge account discovery atomically. Never overwrite a concurrent local pause.
   public func recordConnect(environmentId: String, label: String, route: MachineRoute) throws -> MachineRecord {
-    var record = machine(environmentId) ?? MachineRecord(environmentId: environmentId, label: label, routes: [])
+    let current = machine(environmentId)
+    var record = current ?? MachineRecord(environmentId: environmentId, label: label, routes: [])
     record.connectRoute = route
     if record.routes.isEmpty, !label.isEmpty { record.label = label }
+    guard record != current else { return record }
     try upsert(record)
     return record
   }
