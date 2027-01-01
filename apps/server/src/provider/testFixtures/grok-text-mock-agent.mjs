@@ -76,7 +76,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       break;
     case "session/load":
       sessionId = request.params.sessionId;
-      // Falls through: a loaded session answers like a new one.
+    // Falls through: a loaded session answers like a new one.
     case "session/new":
       result = {
         sessionId,
