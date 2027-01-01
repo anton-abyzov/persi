@@ -2,11 +2,11 @@
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
-const sessionId = "grok-text-session";
+let sessionId = `grok-text-session-${process.pid}`;
 let currentModelId = "grok-mock-default";
 let currentEffort = "high";
 const efforts = {
-  "grok-mock-default": [],
+  "grok-mock-default": ["low", "medium", "high"],
   "grok-mock-alt": [],
   "grok-4.6": ["low", "medium", "high", "xhigh"],
   "grok-5-beta": ["low", "medium", "high", "max"],
@@ -71,9 +71,12 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       result = {
         protocolVersion: 1,
         agentInfo: { name: "grok", version: "mock" },
-        agentCapabilities: {},
+        agentCapabilities: { loadSession: true },
       };
       break;
+    case "session/load":
+      sessionId = request.params.sessionId;
+      // Falls through: a loaded session answers like a new one.
     case "session/new":
       result = {
         sessionId,
@@ -108,8 +111,10 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       }
       currentModelId = request.params.modelId;
       if (effort !== undefined) currentEffort = effort;
+      else if (!efforts[currentModelId].includes(currentEffort)) currentEffort = "high";
       // Grok answers first and lists the new model's options in a later update.
       write({ jsonrpc: "2.0", id: request.id, result: {} });
+      if (process.env.STUDIO_ACP_HOLD_CONFIG_UPDATES === "1") continue;
       write({
         jsonrpc: "2.0",
         method: "session/update",

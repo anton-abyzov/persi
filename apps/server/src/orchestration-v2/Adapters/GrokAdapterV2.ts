@@ -298,22 +298,19 @@ export function makeGrokAcpAdapterFlavor(options: GrokAdapterV2Options): AcpAdap
         const legacy = startResult.initializeResult.protocolVersion === 1;
         const options = yield* runtime.getConfigOptions;
         const configuredModel = options.find((option) => option.category === "model")?.currentValue;
-        const configuredEffort = options.find(
-          (option) => option.category === "thought_level",
-        )?.currentValue;
         return yield* applyGrokAcpModelSelection({
           runtime: legacy
             ? runtime
             : {
                 setSessionModel: (model, meta) => setGrokModelByConfigOption(runtime, model, meta),
               },
-          currentModelId: legacy
-            ? currentGrokModelIdFromSessionSetup(startResult.sessionSetupResult)
-            : typeof configuredModel === "string"
-              ? configuredModel
-              : undefined,
-          currentReasoningEffort:
-            typeof configuredEffort === "string" ? configuredEffort : undefined,
+          // A reloaded v1 session can come without models; its config options name the model.
+          currentModelId:
+            (legacy
+              ? currentGrokModelIdFromSessionSetup(startResult.sessionSetupResult)
+              : undefined) ?? (typeof configuredModel === "string" ? configuredModel : undefined),
+          // No current effort: Grok reports it in a later update, so the value held here can be
+          // stale. A chosen effort is always sent; the adapter skips unchanged selections itself.
           requestedModelId: resolveGrokAcpBaseModelId(modelSelection.model),
           // Sent with the model, not as a config option: Grok calls the option
           // `reasoning_effort`, and lists a new model's efforts only after the switch.

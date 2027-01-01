@@ -274,22 +274,24 @@ export function applyGrokAcpModelSelection<E>(input: {
   // CLI-advertised default (e.g. Extra High) on same-model reselections.
   const applied = input.runtime.setSessionModel(targetModelId, reasoningMeta);
   // Grok refuses the whole request when the model lacks the effort ("model 'grok-4.5' has no max
-  // effort"). A stale effort must not stop the chat, so the model is applied without it.
+  // effort"). A stale effort must not stop the chat, so the model is applied without it. Any other
+  // failure refuses that request too, and still reaches the caller.
   const withEffortFallback =
     reasoningMeta === undefined
       ? applied
       : applied.pipe(
-          Effect.catchTag("AcpRequestError", (error) =>
-            Effect.logWarning("Grok refused the chosen reasoning effort", {
-              model: targetModelId,
-              reasoningEffort,
-              detail: error.message,
-            }).pipe(
-              Effect.andThen(
-                modelChanged ? input.runtime.setSessionModel(targetModelId) : Effect.succeed({}),
+          Effect.catchTags({
+            AcpRequestError: (error) =>
+              input.runtime.setSessionModel(targetModelId).pipe(
+                Effect.tap(() =>
+                  Effect.logWarning("Grok refused the chosen reasoning effort", {
+                    model: targetModelId,
+                    reasoningEffort,
+                    detail: error.data ?? error.message,
+                  }),
+                ),
               ),
-            ),
-          ),
+          }),
         );
   return withEffortFallback.pipe(Effect.mapError(input.mapError), Effect.as(targetModelId));
 }

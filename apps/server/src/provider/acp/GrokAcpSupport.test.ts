@@ -249,10 +249,7 @@ describe("applyGrokAcpModelSelection", () => {
 
   const refusingEffort = () => {
     const calls: Array<{ readonly modelId: string; readonly effort: unknown }> = [];
-    const setSessionModel = (
-      modelId: string,
-      meta?: { readonly [key: string]: unknown } | null,
-    ) =>
+    const setSessionModel = (modelId: string, meta?: { readonly [key: string]: unknown } | null) =>
       Effect.suspend(() => {
         calls.push({ modelId, effort: meta?.reasoningEffort });
         return meta?.reasoningEffort === undefined
@@ -280,6 +277,24 @@ describe("applyGrokAcpModelSelection", () => {
     }),
   );
 
+  it.effect("reports a failure that is not about the effort", () =>
+    Effect.gen(function* () {
+      const failure = EffectAcpErrors.AcpRequestError.invalidParams("session id not known");
+      const { runtime, modelCalls } = makeRecordingRuntime(failure);
+      const error = yield* Effect.flip(
+        applyGrokAcpModelSelection({
+          runtime,
+          currentModelId: "grok-4.6",
+          requestedModelId: "grok-4.6",
+          requestedReasoningEffort: "low",
+          mapError: (cause) => cause.message,
+        }),
+      );
+      expect(error).toBe(failure.message);
+      expect(modelCalls).toHaveLength(2);
+    }),
+  );
+
   it.effect("keeps the running model when it refuses a new effort", () =>
     Effect.gen(function* () {
       const { calls, runtime } = refusingEffort();
@@ -291,7 +306,10 @@ describe("applyGrokAcpModelSelection", () => {
         requestedReasoningEffort: "max",
         mapError: (cause) => cause.message,
       });
-      expect(calls).toEqual([{ modelId: "grok-4.5", effort: "max" }]);
+      expect(calls).toEqual([
+        { modelId: "grok-4.5", effort: "max" },
+        { modelId: "grok-4.5", effort: undefined },
+      ]);
       expect(result).toBe("grok-4.5");
     }),
   );

@@ -236,9 +236,9 @@ describe("customModelEditor.logic", () => {
         },
       ],
     };
-    expect(
-      descriptorsFromCapabilities(grok5, grok)[0]?.choices.map((choice) => choice.id),
-    ).toEqual(["low", "medium", "high", "max"]);
+    expect(descriptorsFromCapabilities(grok5, grok)[0]?.choices.map((choice) => choice.id)).toEqual(
+      ["low", "medium", "high", "max"],
+    );
   });
 
   it("rejects duplicate ids, blank ids, and selects without choices", () => {

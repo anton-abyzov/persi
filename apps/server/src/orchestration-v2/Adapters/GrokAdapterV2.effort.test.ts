@@ -17,6 +17,7 @@ import {
   RunId,
   ThreadId,
 } from "@specweave-studio/contracts";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { resolveSelfInvocation } from "@specweave-studio/shared/nodeRuntime";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
@@ -40,6 +41,11 @@ const AGENTS = {
     scriptPath: NodePath.join(here, "../../provider/testFixtures/grok-text-mock-agent.mjs"),
     env: {},
   },
+  /** v1 before its option update has arrived. */
+  v1Late: {
+    scriptPath: NodePath.join(here, "../../provider/testFixtures/grok-text-mock-agent.mjs"),
+    env: { STUDIO_ACP_HOLD_CONFIG_UPDATES: "1" },
+  },
   v2: {
     scriptPath: NodePath.join(here, "../../../scripts/acp-mock-agent.ts"),
     env: { STUDIO_ACP_GROK_CONFIG_OPTIONS: "1" },
@@ -54,6 +60,7 @@ const layerTest = Layer.mergeAll(
   ),
 );
 
+const decodeGrokSettings = Schema.decodeSync(GrokSettings);
 const instanceId = ProviderInstanceId.make("grok");
 const select = (model: string, reasoningEffort?: string): ModelSelection => ({
   instanceId,
@@ -70,6 +77,8 @@ const select = (model: string, reasoningEffort?: string): ModelSelection => ({
 const settingsPerTurn = (
   agent: keyof typeof AGENTS,
   selections: readonly [ModelSelection, ...Array<ModelSelection>],
+  /** Reopen the chat in a new process before the first message, as after a restart. */
+  reopen = false,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -88,9 +97,9 @@ const settingsPerTurn = (
     const threadId = ThreadId.make(`grok-effort-${agent}`);
     const adapter = makeGrokAdapterV2({
       instanceId,
-      settings: Schema.decodeSync(GrokSettings)({ binaryPath }),
+      settings: decodeGrokSettings({ binaryPath }),
       environment: process.env,
-      hostPlatform: process.platform,
+      hostPlatform: yield* HostProcessPlatform,
       childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
       crypto: yield* Crypto.Crypto,
       fileSystem,
@@ -103,17 +112,27 @@ const settingsPerTurn = (
       interactionMode: "default",
       cwd: process.cwd(),
     });
-    const runtime = yield* adapter.openSession({
+    const open = (name: string) =>
+      adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make(`grok-effort-${agent}-${name}`),
+        modelSelection: selections[0],
+        runtimePolicy,
+      });
+    const first = yield* open("first");
+    const opened = yield* first.ensureThread({
       threadId,
-      providerSessionId: ProviderSessionId.make(`grok-effort-${agent}`),
       modelSelection: selections[0],
       runtimePolicy,
     });
-    const providerThread = yield* runtime.ensureThread({
-      threadId,
-      modelSelection: selections[0],
-      runtimePolicy,
-    });
+    const runtime = reopen ? yield* open("second") : first;
+    const providerThread = reopen
+      ? yield* runtime.resumeThread({
+          providerThread: opened,
+          modelSelection: selections[0],
+          runtimePolicy,
+        })
+      : opened;
     for (const [index, modelSelection] of selections.entries()) {
       const ordinal = index + 1;
       const now = yield* DateTime.now;
@@ -175,6 +194,7 @@ const settingsPerTurn = (
         settings.push(`${params.modelId} ${params._meta?.reasoningEffort ?? "-"}`);
       if (method === "session/set_config_option" && params.configId !== "mode")
         settings.push(`${params.configId}=${params.value}`);
+      if (method === "session/load") settings.push("load");
       if (method === "session/prompt") {
         turns.push(settings);
         settings = [];
@@ -195,6 +215,34 @@ describe("Grok reasoning effort", () => {
         ]),
         [["grok-5-beta max"], ["grok-5-beta low"], ["grok-4.6 xhigh"], ["grok-5-beta max"]],
       );
+    }),
+  );
+
+  it.effect("is sent again even when Grok's option update is late", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(
+        yield* settingsPerTurn("v1Late", [
+          select("grok-4.6", "high"),
+          select("grok-4.6", "low"),
+          select("grok-4.6", "high"),
+        ]),
+        [["grok-4.6 high"], ["grok-4.6 low"], ["grok-4.6 high"]],
+      );
+    }),
+  );
+
+  it.effect("applies to the CLI's own default model", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* settingsPerTurn("v1", [select("grok-build", "low")]), [
+        ["grok-mock-default low"],
+      ]);
+    }),
+  );
+
+  it.effect("is set again on a chat reloaded after a restart", () =>
+    Effect.gen(function* () {
+      const [turn] = yield* settingsPerTurn("v1", [select("grok-5-beta", "max")], true);
+      assert.deepEqual(turn?.slice(turn.indexOf("load")), ["load", "grok-5-beta max"]);
     }),
   );
 
