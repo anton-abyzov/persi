@@ -29,7 +29,6 @@ import {
   isAdditiveTaskAssignmentText,
   isExplicitLiftPublicationHoldText,
   isExplicitResumeOrWidenText,
-  isHarmlessPostAssignmentFollowup,
   isLimitedNonIncrementDirectiveText,
   isNewWorkAssignmentText,
   isPlanOrDocOnlyEditText,
@@ -439,7 +438,6 @@ function resolveActiveStopOrScopeLimit(
   };
   let personStop: ActiveStopState | null = null;
   let otherStop: ActiveStopState | null = null;
-  let seenWorkAssignment = false;
   for (const message of orderedMessages) {
     const isPerson = isGenuinePersonMessage(message, turnItems);
     const text = normalizeApostrophes(message.text?.trim() ?? "");
@@ -469,27 +467,9 @@ function resolveActiveStopOrScopeLimit(
       }
       continue;
     }
-    const isWorkOrResume =
-      isExplicitResumeOrWidenDirective(message) || isNewWorkAssignmentDirective(message);
-    if (isWorkOrResume) {
-      seenWorkAssignment = true;
-    }
     if (isPerson) {
       personStop = advanceStopState(personStop, message);
       otherStop = advanceStopState(otherStop, message);
-      if (seenWorkAssignment && !isWorkOrResume && text.length > 0 && personStop === null) {
-        const isRecognizedFollowup =
-          questionAnswerRequestId(text) !== null ||
-          isSideQuestionText(text) ||
-          isReadOnlyOrReviewRequestText(text) ||
-          stripPublicationHoldClauses(text).hasPublicationHold ||
-          isExplicitLiftPublicationHoldText(text) ||
-          extractExcludedIncrementTaskKeys(text).size > 0 ||
-          isHarmlessPostAssignmentFollowup(text);
-        if (!isRecognizedFollowup) {
-          personStop = { scopedTaskKeys: new Set(), readOnly: false, incrementBlockedOnly: true };
-        }
-      }
     } else {
       otherStop = advanceStopState(otherStop, message);
     }
@@ -1299,18 +1279,22 @@ export function decideUnfinishedWorkContinuation(input: {
   const completedRunHasWorkProgress = input.completedRunTurnItems.some((item) =>
     WORK_PROGRESS_TURN_ITEM_TYPES.has(item.type),
   );
-  const triggerIsWorkOrResumeDirective =
-    isExplicitResumeOrWidenDirective(triggerMessage) ||
-    isNewWorkAssignmentDirective(triggerMessage) ||
-    isUnfinishedWorkContinuationMessageId(triggerMessage?.id);
+  const latestAuthorityMessage = lastPersonMessage ?? triggerMessage;
+  const latestIsWorkOrResumeDirective =
+    isExplicitResumeOrWidenDirective(latestAuthorityMessage) ||
+    isNewWorkAssignmentDirective(latestAuthorityMessage) ||
+    isUnfinishedWorkContinuationMessageId(triggerMessage?.id) ||
+    (typeof latestAuthorityMessage?.text === "string" &&
+      questionAnswerRequestId(latestAuthorityMessage.text) !== null);
   const nonDirectiveWithoutWorkProgress =
-    !completedRunHasWorkProgress && !triggerIsWorkOrResumeDirective;
+    !completedRunHasWorkProgress && !latestIsWorkOrResumeDirective;
   const admission = detectUnfinishedWorkAdmission(input.completedAssistantText, {
     requireExplicitPrematureStop: readOnlyOrSideQuestion,
   });
   const skipIncrementForTurn =
     blocksIncrementFromPriorStop ||
-    (!admission.matched && (readOnlyOrSideQuestion || nonDirectiveWithoutWorkProgress));
+    nonDirectiveWithoutWorkProgress ||
+    (!admission.matched && readOnlyOrSideQuestion);
   const remainingTasks = skipIncrementForTurn
     ? []
     : incrementRemainingTasksForContinuation({
@@ -1342,7 +1326,7 @@ export function decideUnfinishedWorkContinuation(input: {
     };
   }
 
-  if (admission.matched) {
+  if (admission.matched && (!nonDirectiveWithoutWorkProgress || explicitPrematureStop)) {
     const preservesPublicationHold =
       userSetPublicationHold ||
       admission.preservesPublicationHold ||

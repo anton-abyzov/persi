@@ -1060,5 +1060,30 @@ describe("fullAccessAskRefusal", () => {
     expect(
       ask("Should I merge PR #5? Elena objected.", [{ label: "Yes" }, { label: "No" }]),
     ).toBeNull();
+    // Round 15: scope-dropping / product-decision qualifiers and stakeholder rejections keep their cards,
+    // while bare routine merge/close questions stay refused.
+    for (const qualifiedQuestion of [
+      "Should I close 2143 even though AC-03 is not met?",
+      "Should we close the increment without the iOS part?",
+      "Shall I merge the change that raises the price for existing users?",
+      "Should I merge the branch that drops Windows support?",
+      "Should I merge PR #12? Elena rejected it yesterday.",
+    ]) {
+      expect(
+        ask(qualifiedQuestion, [{ label: "Yes" }, { label: "No" }]),
+        `expected card kept for: ${qualifiedQuestion}`,
+      ).toBeNull();
+    }
+    for (const bareQuestion of [
+      "Should I close 2143?",
+      "Should we close the increment?",
+      "Shall I merge the change?",
+      "Should I merge the branch?",
+    ]) {
+      expect(
+        ask(bareQuestion, [{ label: "Yes" }, { label: "No" }])?.category,
+        `expected bare routine question refused: ${bareQuestion}`,
+      ).toBe("process_step_approval");
+    }
   });
 });

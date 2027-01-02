@@ -69,7 +69,7 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:another person(?:'s)?|someone else(?:'s)?\s+(?:device|machine|account|computer|phone)|physical check|only (?:a human|you) can|legal|copyright|license agreement|trademark|nda|terms of service|rights clearance)\b/i,
   // Limits, stops, pauses, holds, or declines the user or a named person/stakeholder set.
   /\b(?:you\s+(?:asked|told|ruled|instructed|set|requested|specified|said|stopped|paused|halted|cancel(?:ed|led)|aborted|declined|rejected|held|put\b[^.!?\n]{0,40}\bon\s+hold)|your\s+(?:rule|limit|instruction|constraint|ban|stop|pause|hold|decline|directive)|(?:stopped|paused|halted|cancel(?:ed|led)|declined)\s+by\s+(?:you|the\s+user)|per\s+your|outright\s+ban)\b/i,
-  /\b(?:asked\s+(?:us\s+|me\s+)?to\s+(?:hold|wait|pause|stop|delay|block|defer|keep\b[^.!?\n]{0,30}\bon\s+hold)|put\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|release|branch|deploy))\s+on\s+hold|requested\s+(?:a\s+)?(?:hold|pause|delay)|wants?\s+to\s+(?:review|approve|check|sign\s+off)\s+(?:it\s+|this\s+)?(?:first|before)|told\s+(?:us|me)\s+(?:not\s+to|to\s+(?:hold|wait|pause|stop))|objected(?:\s+to)?\b|raised\s+(?:an?\s+)?objection\b|blocked\s+by\s+(?!gate\s+\d+\b)[a-z])\b/i,
+  /\b(?:asked\s+(?:us\s+|me\s+)?to\s+(?:hold|wait|pause|stop|delay|block|defer|keep\b[^.!?\n]{0,30}\bon\s+hold)|put\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|release|branch|deploy))\s+on\s+hold|requested\s+(?:a\s+)?(?:hold|pause|delay)|wants?\s+to\s+(?:review|approve|check|sign\s+off)\s+(?:it\s+|this\s+)?(?:first|before)|told\s+(?:us|me)\s+(?:not\s+to|to\s+(?:hold|wait|pause|stop))|objected(?:\s+to)?\b|raised\s+(?:an?\s+)?objection\b|(?<!\b(?:ci|check|checks|test|tests|build|lint|parser|compiler|validator|schema|server|api|guard|policy)\s+)(?:rejected|declined|vetoed|opposed|nacked)\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|change|branch|release|proposal))\b|blocked\s+by\s+(?!gate\s+\d+\b)[a-z])\b/i,
 ];
 
 // First-person permission framing (excludes "should we" so product/UX design questions
@@ -334,6 +334,12 @@ function allStepsAreStatus(text: string): boolean {
 const FAILING_CI_OR_CONFLICT_STATUS =
   /\b(?:ci|checks?|tests?|build|pipeline|lint|typecheck)\s+(?:is|are|remain|still)\s+(?:red|failing|failed|broken|errored)\b|\b(?:failing|failed|red)\s+(?:ci|checks?|tests?|build)\b|\b(?:checks?|tests?|jobs?|steps?|builds?|lint|typecheck|ci)\s+(?:failed|errored|broke)\b|\b(?:one|two|three|\d+|a|some|several|multiple|required)\s+(?:[a-z0-9_-]+\s+){0,2}(?:checks?|tests?|jobs?)\s+(?:failed|is\s+failing|are\s+failing|is\s+red|are\s+red)\b|\bmerge\s+conflicts?\b|\bhas\s+conflicts?\b|\b(?:changes?\s+requested|requested\s+changes?|review(?:er)?s?\s+(?:requested|asked\s+for)\s+changes?|blocking\s+(?:review|comments?|findings?)|unresolved\s+(?:review|comments?|findings?))\b|\b(?:review(?:er)?|audit|scan|analysis)\s+(?:found|flagged|reported|caught|identified)\b[^.!?\n]{0,60}\b(?:bugs?|defects?|regressions?|vulnerabilit(?:y|ies)|data\s+loss|corruption|crashes?|critical|high[- ]?severity|high\s+(?:risk|priority|severity|issues?|findings?)|blockers?|blocking)\b|\b(?:(?:has\s+not|hasn't|have\s+not|haven't|is\s+not|isn't|not\s+yet|still\s+not)\s+(?:been\s+)?(?:approved|reviewed|signed\s+off)|not\s+(?:approved|reviewed)|unapproved|unreviewed|missing\s+(?:an?\s+)?(?:approval|review)|no\s+(?:approvals?|reviews?)\s+yet|needs?\s+(?:an?\s+)?(?:approval|review)|(?:pending|awaiting)\s+(?:approval|review))\b/i;
 
+// Qualifiers that turn a routine merge/close verb into a scope or product decision
+// ("close 2143 even though AC-03 is not met", "close without the iOS part",
+// "merge the change that raises the price", "merge the branch that drops Windows support").
+const SCOPE_OR_PRODUCT_DECISION_QUALIFIER =
+  /\b(?:without\s+(?:the\s+|a\s+|an\s+|any\s+|implementing|finishing|completing|fixing|adding|passing|verifying|running|waiting\s+for\s+(?!my\s+approval\b))|even\s+though|despite\b|(?:is|are|was|were|still)\s+(?:not\s+(?:met|satisfied|done|finished|complete|completed|implemented|verified|passing)|unmet|incomplete|unfinished|missing|broken|failing|skipped)|(?:unmet|missing|incomplete|skipped)\s+(?:acs?|acceptance\s+criteria|requirements?|tasks?|specs?|parts?|platforms?|features?)|(?:drops?|dropping|removes?|removing|cuts?|cutting|deprecates?|deprecating|disables?|disabling|breaks?|breaking|reverts?|reverting)\s+(?:[a-z0-9_-]+\s+){0,3}(?:support|compat(?:ibility)?|feature|platform|ios|android|windows|macos|linux|web|api|endpoint|tier|plan|access)|(?:raises?|raising|increases?|increasing|changes?|changing|lowers?|lowering|sets?|setting)\s+(?:the\s+|our\s+)?(?:prices?|pricing|fees?|rates?|cost|costs|limits?|quotas?|caps?))\b/i;
+
 function sentenceAsksForProcessStep(
   questionOnly: string,
   header: string | undefined,
@@ -348,6 +354,12 @@ function sentenceAsksForProcessStep(
   }
   const sentences = splitSentences(questionOnly);
   const unwrappedHeader = header ? unwrapLinksAndInlineCode(header) : "";
+  if (
+    SCOPE_OR_PRODUCT_DECISION_QUALIFIER.test(questionOnly) ||
+    (unwrappedHeader.length > 0 && SCOPE_OR_PRODUCT_DECISION_QUALIFIER.test(unwrappedHeader))
+  ) {
+    return false;
+  }
   // Any sentence that asks a question, proposes an action, or states an
   // external/visibility/destructive effect must itself consist solely of
   // recognized routine steps or generic framing. Ordinary explanatory context

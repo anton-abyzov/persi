@@ -871,4 +871,136 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
     // "The work is not complete." IS detected as an unfinished-work admission.
     expect(detectUnfinishedWorkAdmission("The work is not complete.").matched).toBe(true);
   });
+
+  it("blocks admissions on non-directive zero-progress turns, recognizes per-task review gates and external waits, and keeps ordinary steering active (review round 15)", () => {
+    // 1. Unlisted or natural stop/defer/takeover follow-ups with zero work progress never trigger an admission continuation.
+    for (const stopFollowup of [
+      "Leave the film unfinished for now",
+      "Let's revisit this next week",
+      "I'd rather you didn't continue",
+      "We're not doing this any more",
+      "I will finish it",
+      "Enough, thanks",
+      "Let's circle back after the board meeting",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", "Implement the film export", {
+              createdAt: "2027-01-01T10:00:00.000Z",
+            }),
+            personMessage("msg-2", stopFollowup, { createdAt: "2027-01-01T10:05:00.000Z" }),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: "Understood. The film remains unfinished.",
+          defersToParent: false,
+        }),
+        `expected no admission continuation after: ${stopFollowup}`,
+      ).toBeNull();
+    }
+
+    // 2. Per-task review/approval gates set by the person stop before the next task.
+    for (const gatedPrompt of [
+      "Implement increment 2143. Return to me after each task for approval.",
+      "Implement increment 2143 one task at a time, and check with me between tasks.",
+      "Implement increment 2143. After T-01 show me the result and wait.",
+      "Implement increment 2143, pausing after each task so I can review.",
+      "Start with T-01 of increment 2143 and let me see it before the next one.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", gatedPrompt)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "T-01 is done and tests pass.",
+          defersToParent: false,
+          increment: threeTaskIncrement(),
+        }),
+        `expected per-task gate to stop before T-02: ${gatedPrompt}`,
+      ).toBeNull();
+    }
+
+    // Negated per-task gates ("Do not pause after each task") still continue.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [
+          personMessage("msg-1", "Implement increment 2143. Do not pause after each task."),
+        ],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "T-01 is done and tests pass.",
+        defersToParent: false,
+        increment: threeTaskIncrement(),
+      })?.kind,
+    ).toBe("increment");
+
+    // 3. Stated external waits and vendor outages suppress increment continuation (and paragraph breaks stay intact for reportWaitReason).
+    for (const waitReply of [
+      "T-01 is done. T-02 is blocked by the vendor outage (HTTP 503).",
+      "T-01 is done.\n\nWaiting for Elena to send the logo.",
+      "T-01 is done in your repo.\n\nWaiting on build 44.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", "Implement increment 2143.")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: waitReply,
+          defersToParent: false,
+          increment: threeTaskIncrement(),
+        }),
+        `expected external wait/outage reply to suppress increment continuation: ${waitReply}`,
+      ).toBeNull();
+    }
+
+    // 4. Ordinary steering follow-ups do not set a sticky stop when the turn makes real work progress.
+    for (const steeringFollowup of [
+      "Also rename the button to Save",
+      "The header looks wrong on mobile",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Implement increment 2143.", {
+            createdAt: "2027-01-01T10:00:00.000Z",
+          }),
+          personMessage("msg-2", steeringFollowup, { createdAt: "2027-01-01T10:05:00.000Z" }),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Updated that and tests pass.",
+        defersToParent: false,
+        increment: threeTaskIncrement(),
+      });
+      expect(decision?.kind, `expected increment continuation after: ${steeringFollowup}`).toBe(
+        "increment",
+      );
+    }
+  });
 });
