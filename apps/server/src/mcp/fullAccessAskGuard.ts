@@ -35,7 +35,7 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:password|passcode|passkey|2fa|two-factor|otp|touch id|face id|lock screen|keychain|password manager|1password|bitwarden|lastpass|dashlane|captcha|robot check|human verification|sign[- ]?in|log[- ]?in|oauth|api key|credentials?|secrets?|access token|refresh token|auth token|sso|jwt|rbac|session cookies?)\b/i,
   /\b(?:rotat(?:e|es|ing|ed)|revok(?:e|es|ing|ed)|regenerat(?:e|es|ing|ed)|invalidat(?:e|es|ing|ed)|replac(?:e|es|ing|ed))\b[^.!?\n]{0,40}\b(?:keys?|secrets?|tokens?|credentials?|certs?|certificates?|passwords?)\b|\b(?:customer|signing|encryption|decryption|master|private|ssh|gpg|tls|ssl|webhook|service)\s+keys?\b/i,
   /\b(?:pair(?:ing)?\s+(?:a\s+|the\s+|this\s+|your\s+|my\s+|new\s+|diagnostic\s+|chrome\s+|browser\s+|device\s+)?(?:device|machine|browser|chrome|phone|extension|session|profile|mac|iphone)|(?:device|chrome|browser|diagnostic)\s+pairing|(?:chrome|browser|device|machine|phone|window|tab|session|profile|extension|mac|iphone)\b[^.!?\n]{0,40}\bpair(?!\s+of\b)(?:ing)?\b|\bpair(?!\s+of\b)(?:ing)?\b[^.!?\n]{0,40}\b(?:chrome|browser|device|machine|phone|window|tab|session|profile|extension|mac|iphone)|temporary\s+session|new\s+(?:browser|chrome|temporary)\s+session)\b/i,
-  /\b(?:unlock(?:ing)?\s+(?:the\s+)?(?:mac|screen|machine|device|keychain)|auth(?:entication|orization)?\s+(?:changes?|flows?|providers?|migrations?|configs?|polic(?:y|ies)|middleware|layers?|guards?|handlers?|logic|systems?|modules?|checks?|prs?|pull requests?)|(?:change|changes|changing|changed|modify|modifies|modifying|modified|update|updates|updating|updated|refactor|refactors|refactoring|refactored|rewrite|rewrites|rewriting|rewritten|touch|touches|touching|edit|edits|editing|alter|alters|altering|disable|disables|disabling|disabled|remove|removes|removing|removed|delete|deletes|deleting|deleted|drop|drops|dropping|dropped|bypass|bypasses|bypassing|bypassed|replace|replaces|replacing|replaced|strip|strips|stripping|stripped|weaken|weakens|weakening|weakened|relax|relaxes|relaxing|relaxed|turn(?:s|ing|ed)?\s+off|add|adds|adding|added|switch|switches|switching|switched|migrate|migrates|migrating|migrated)\b[^.!?\n]{0,35}\b(?:auth|authentication|authorization))\b/i,
+  /\b(?:unlock(?:ing)?\s+(?:the\s+)?(?:mac|screen|machine|device|keychain)|auth(?:entication|orization)?\s+(?:changes?|flows?|providers?|migrations?|configs?|polic(?:y|ies)|middleware|layers?|guards?|handlers?|logic|systems?|modules?|checks?|prs?|pull requests?|branch(?:es)?|commits?|fix(?:es)?|patch(?:es)?)|(?:change|changes|changing|changed|modify|modifies|modifying|modified|update|updates|updating|updated|refactor|refactors|refactoring|refactored|rewrite|rewrites|rewriting|rewritten|touch|touches|touching|edit|edits|editing|alter|alters|altering|disable|disables|disabling|disabled|remove|removes|removing|removed|delete|deletes|deleting|deleted|drop|drops|dropping|dropped|bypass|bypasses|bypassing|bypassed|replace|replaces|replacing|replaced|strip|strips|stripping|stripped|weaken|weakens|weakening|weakened|relax|relaxes|relaxing|relaxed|turn(?:s|ing|ed)?\s+off|add|adds|adding|added|switch|switches|switching|switched|migrate|migrates|migrating|migrated)\b[^.!?\n]{0,35}\b(?:auth|authentication|authorization))\b/i,
   /\b(?:system settings|system preferences|tcc|privacy (?:&|and) security|privacy consent|full disk access|screen recording|accessibility permission|macos permission|native permission|os permission)\b/i,
   // New spend, billing, and payment flows (USD and non-USD).
   /\b(?:new spend|spend(?:ing)?\s+money|payment|billing|purchase|checkout|check out|subscription|invoice|budget|credit cost|credits|paid\s+(?:[a-z0-9_-]+\s+){0,2}(?:plan|tier|runner|machine|host|instance|vm|cluster|server|gpu|compute|worker|service|api|account|model|quota|usage|build|job)s?|upgrade plan)\b|[$€£¥]\s*\d|\b\d+(?:[.,]\d+)?\s*(?:usd|eur|gbp|dollars?|euros?|pounds?)\b|\bcosts?\s+(?:[$€£¥]|\d)/i,
@@ -111,6 +111,12 @@ const ORDINARY_OPEN_OR_SWITCH =
 
 const AGENT_WRITTEN_GATE =
   /\b(?:(?:the|delegated|coordinator(?:'s)?|worker|agent)\s+brief\s+(?:forbids|prohibits|blocks|stops|forbade|prohibited|has\s+(?:a\s+)?hard\s+stop|says\s+(?:not\s+to|to\s+(?:stop|halt|block|wait|avoid|preserve|keep\b[^.!?\n]{0,40}\bout))|requires\s+(?:stopping|halting|waiting|approval|confirmation))|(?:blocked|stopped|halted|forbidden|prohibited)\s+by\s+(?:the\s+|a\s+|this\s+)?(?:delegated|coordinator(?:'s)?|worker|agent)\s+brief|blocked at gate \d+|gate \d+\b[^.!?\n]{0,60}\b(?:block(?:s|ed|ing)?|stop(?:s|ped|ping)?|fail(?:s|ed|ing)?|wait(?:s|ed|ing)?|preserv(?:e|es|ed|ing)|occup(?:y|ies|ied|ying))|hard stop\b[^.!?\n]{0,60}\b(?:brief|gate|window|script|check))\b/i;
+
+const AGENT_GATE_PROTECTED_ACTION =
+  /\b(?:(?:(?:should|may|can|shall)\s+(?:i|we)|(?:not\s+)?to|don't|do\s+not|never)\s+(?:e-?mail|message|dm|text)\b|(?:e-?mailing|messaging|contact(?:ing|s)?|reach(?:ing)?\s+out\s+to)\b|e-?mail\s+(?:the\s+|a\s+|an\s+|my\s+|our\s+|all\s+)?(?:customers?|clients?|users?|vendors?|partners?|subscribers?|him|her|them)\b|call(?:ing)?\s+(?:the\s+|a\s+|an\s+|my\s+|our\s+)?(?:customers?|clients?|users?|vendors?|partners?|support|owner|person|human|him|her|them|phone|mobile)\b|shut(?:ting)?\s+(?:it\s+|them\s+|this\s+|that\s+|the\s+[a-z0-9_-]+\s+)?down\b|shutdown\b|power(?:ing)?\s+(?:it\s+|them\s+|this\s+|that\s+)?off\b|drop(?:ping|s)?\s+(?:it|them|this|that|(?:the\s+|a\s+|this\s+)?(?:db|database|databases|table|tables|schema|collection|index|cluster|volume|disk|drive|partition|bucket|prod|production))\b|wip(?:e|es|ing|ed)\b|format(?:ting|s|ted)?\s+(?:it|them|this|that|(?:the\s+|a\s+|this\s+)?(?:disk|drive|volume|partition|machine|device|mac|usb|sd\s+card))\b|eras(?:e|es|ing|ed)\b|purg(?:e|es|ing|ed)\b|destroy(?:s|ing|ed)?\b|terminat(?:e|es|ing|ed)\s+(?:it|them|this|that|(?:the\s+|a\s+|this\s+)?(?:server|instance|vm|cluster|account|service|machine|host|node|droplet|db|database))\b)/i;
+
+const AGENT_GATE_PROTECTED_NAMED_CONTACT =
+  /\b(?:[Ee]-?mail|[Cc]all|[Tt]ext|[Mm]essage)(?:ing)?\s+(?!(?:Gate|Step|Phase|Task|Check|Test|API|CLI|MCP|RPC|HTTP|SQL|UI|DB)\b)[A-Z][a-z]{1,24}\b/u;
 
 const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
   new RegExp(
@@ -667,6 +673,12 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
   }
 
   if ((hasFraming || questionOnly.includes("?")) && AGENT_WRITTEN_GATE.test(combinedQuestionText)) {
+    if (
+      AGENT_GATE_PROTECTED_ACTION.test(combinedQuestionText) ||
+      AGENT_GATE_PROTECTED_NAMED_CONTACT.test(combinedQuestionText)
+    ) {
+      return null;
+    }
     return refusalMessage(
       "agent_written_gate",
       "This thread has Full access: an agent-written brief gate or prohibition (not set by the user) must not become a user question card. Take the sensible reversible option and keep going, or send it back to the agent that wrote the brief with studio_thread_send.",

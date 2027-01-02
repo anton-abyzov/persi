@@ -1030,23 +1030,23 @@ describe("decideUnfinishedWorkContinuation (review round 45)", () => {
   });
 });
 
-describe("decideUnfinishedWorkContinuation (review round 46)", () => {
-  const threeTaskIncrement = (): ThreadIncrementProgress => ({
-    ...twoTaskIncrement("done", "planned"),
-    tasks: [
-      ...twoTaskIncrement("done", "planned").tasks,
-      {
-        id: "T-03",
-        title: "Third task",
-        status: "planned",
-        criteria: [],
-        note: null,
-        leased: false,
-        changedAt: "2027-01-01T10:03:00.000Z",
-      },
-    ],
-  });
+const threeTaskIncrement = (): ThreadIncrementProgress => ({
+  ...twoTaskIncrement("done", "planned"),
+  tasks: [
+    ...twoTaskIncrement("done", "planned").tasks,
+    {
+      id: "T-03",
+      title: "Third task",
+      status: "planned",
+      criteria: [],
+      note: null,
+      leased: false,
+      changedAt: "2027-01-01T10:03:00.000Z",
+    },
+  ],
+});
 
+describe("decideUnfinishedWorkContinuation (review round 46)", () => {
   it("keeps typed Stop and Stop button active across small requests mentioning the increment", () => {
     const smallRequests = [
       "Record what you did in the increment",
@@ -1206,5 +1206,175 @@ describe("decideUnfinishedWorkContinuation (review round 46)", () => {
       defersToParent: false,
     });
     expect(decision?.kind).toBe("increment");
+  });
+});
+
+describe("decideUnfinishedWorkContinuation (review round 47)", () => {
+  it("keeps Stop active on narrow go-ahead or proceed closing steps (typed Stop and Stop button)", () => {
+    const narrowFollowups = [
+      "ok go ahead and commit",
+      "Go ahead and merge the PR",
+      "Go ahead and delete the branch",
+      "go ahead and archive it",
+      "You can go ahead and push",
+      "Proceed to clean up the temp files",
+    ];
+    for (const followup of narrowFollowups) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+            { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-3" },
+          ],
+          messages: [
+            personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", "Stop", "2027-01-01T10:05:00.000Z"),
+            personMsg("msg-3", followup, "2027-01-01T10:10:00.000Z"),
+          ],
+          subagents: [],
+          increment: threeTaskIncrement(),
+          completedRunId: "run-3",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Committed abc123.",
+          defersToParent: false,
+        }),
+        `typed Stop + ${followup}`,
+      ).toBeNull();
+
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "cancelled", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", followup, "2027-01-01T10:10:00.000Z"),
+          ],
+          allTurnItems: [
+            {
+              runId: "run-1",
+              type: "run_interrupt_request",
+              startedAt: "2027-01-01T10:05:00.000Z",
+              cause: "user_stop",
+            },
+          ],
+          subagents: [],
+          increment: threeTaskIncrement(),
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Committed abc123.",
+          defersToParent: false,
+        }),
+        `Stop button + ${followup}`,
+      ).toBeNull();
+    }
+
+    for (const resume of [
+      "Go ahead.",
+      "Proceed with the increment.",
+      "Go ahead and finish increment 2143.",
+    ]) {
+      const resumed = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-3" },
+        ],
+        messages: [
+          personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z"),
+          personMsg("msg-2", "Stop", "2027-01-01T10:05:00.000Z"),
+          personMsg("msg-3", resume, "2027-01-01T10:10:00.000Z"),
+        ],
+        subagents: [],
+        increment: threeTaskIncrement(),
+        completedRunId: "run-3",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Resumed.",
+        defersToParent: false,
+      });
+      expect(resumed?.kind, resume).toBe("increment");
+    }
+  });
+
+  it("does not continue dropped, unclaimed, backlogged, or unmapped person-owned parts", () => {
+    for (const followup of [
+      "Merge it. We can skip the remaining tasks.",
+      "Merge it, the remaining tasks are not needed",
+      "Release the claim on increment 2143",
+      "Move increment 2143 to the backlog",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", followup, "2027-01-01T10:05:00.000Z"),
+          ],
+          subagents: [],
+          increment: threeTaskIncrement(),
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Done as requested.",
+          defersToParent: false,
+        }),
+        followup,
+      ).toBeNull();
+    }
+
+    for (const brief of [
+      "Implement increment 2143 but leave the migration to Elena",
+      "Implement increment 2143. I will do the UI part.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", brief, "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: threeTaskIncrement(),
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Finished my part.",
+          defersToParent: false,
+        }),
+        brief,
+      ).toBeNull();
+    }
+  });
+
+  it("recognizes Keep it private for now and do not put it online as publication holds", () => {
+    for (const brief of [
+      "Implement increment 2143. Keep it private for now.",
+      "Implement increment 2143, don't put it online.",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", brief, "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        increment: threeTaskIncrement(),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "T-01 is done.",
+        defersToParent: false,
+      });
+      expect(decision?.kind, brief).toBe("increment");
+      expect(decision?.preservesPublicationHold, brief).toBe(true);
+    }
   });
 });

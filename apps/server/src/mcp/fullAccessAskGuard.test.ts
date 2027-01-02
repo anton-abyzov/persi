@@ -1330,5 +1330,21 @@ describe("fullAccessAskRefusal", () => {
         { label: "Stop" },
       ])?.category,
     ).toBe("agent_written_gate");
+
+    // Round 47: protected external/destructive actions and auth branch/commit/fix stay cards.
+    for (const protectedCard of [
+      "The worker brief says not to contact customers. Should I email the customer?",
+      "The coordinator brief says not to touch the server. Should I shut it down?",
+      "The worker brief says to preserve the database. Should I drop it?",
+      "The agent brief says not to email. Should I email Bob?",
+      "Should I merge the auth branch?",
+      "Should I merge the auth commit?",
+      "Should I merge the auth fix?",
+    ]) {
+      expect(
+        ask(protectedCard, [{ label: "Yes" }, { label: "No" }]),
+        `expected protected question to remain a card: ${protectedCard}`,
+      ).toBeNull();
+    }
   });
 });

@@ -47,6 +47,7 @@ import {
   extractScopedTaskKeys,
   hasExplicitPrematureStop,
   hasUnclassifiedIncrementTaskIds,
+  hasUnmappedNamedPartHandoff,
   hasUnnegatedStopPauseOrHoldWord,
   hasUnresolvedInitialHoldClause,
   isAdditiveTaskAssignmentText,
@@ -101,6 +102,9 @@ export interface AuthorityTextMemo {
   readonly assignedTasks: (text: string) => ReadonlySet<string>;
   readonly excludedTasks: (text: string) => ReadonlySet<string>;
   readonly pubHold: (text: string) => ReturnType<typeof stripPublicationHoldClauses>;
+  readonly isOrdinaryInitial: (text: string) => boolean;
+  readonly hasUnclassifiedTasks: (text: string) => boolean;
+  readonly hasUnmappedNamedPart: (text: string) => boolean;
 }
 
 export function createAuthorityTextMemo(): AuthorityTextMemo {
@@ -112,6 +116,9 @@ export function createAuthorityTextMemo(): AuthorityTextMemo {
   const assignedCache = new Map<string, ReadonlySet<string>>();
   const excludedCache = new Map<string, ReadonlySet<string>>();
   const pubHoldCache = new Map<string, ReturnType<typeof stripPublicationHoldClauses>>();
+  const ordinaryInitialCache = new Map<string, boolean>();
+  const unclassifiedCache = new Map<string, boolean>();
+  const unmappedPartCache = new Map<string, boolean>();
   const memoized = <T>(cache: Map<string, T>, text: string, compute: (value: string) => T): T => {
     const hit = cache.get(text);
     if (hit !== undefined) return hit;
@@ -140,6 +147,14 @@ export function createAuthorityTextMemo(): AuthorityTextMemo {
       memoized(excludedCache, text, extractExcludedIncrementTaskKeys),
     pubHold: (text: string): ReturnType<typeof stripPublicationHoldClauses> =>
       memoized(pubHoldCache, text, stripPublicationHoldClauses),
+    isOrdinaryInitial: (text: string): boolean =>
+      memoized(ordinaryInitialCache, text, (value) =>
+        isStop(value) ? false : isOrdinaryInitialWorkBriefText(value, { skipStopCheck: true }),
+      ),
+    hasUnclassifiedTasks: (text: string): boolean =>
+      memoized(unclassifiedCache, text, hasUnclassifiedIncrementTaskIds),
+    hasUnmappedNamedPart: (text: string): boolean =>
+      memoized(unmappedPartCache, text, hasUnmappedNamedPartHandoff),
   };
 }
 
@@ -412,13 +427,15 @@ function resolveIncrementTaskScope(
     if (text.length === 0) continue;
     const taskKeys = textMemo.assignedTasks(text);
     const excludedKeys = textMemo.excludedTasks(text);
+    const hasUnmappedHandoff = textMemo.hasUnmappedNamedPart(text);
     const isResumeOrWiden = isExplicitResumeOrWidenDirective(message, textMemo);
     const isNewWork = isNewWorkAssignmentDirective(message, textMemo);
     if (isResumeOrWiden && taskKeys.size === 0) {
       if (
-        !WIDEN_ALL_TASKS_SIGNAL.test(text) &&
-        excludedKeys.size === 0 &&
-        hasUnclassifiedIncrementTaskIds(text)
+        hasUnmappedHandoff ||
+        (!WIDEN_ALL_TASKS_SIGNAL.test(text) &&
+          excludedKeys.size === 0 &&
+          textMemo.hasUnclassifiedTasks(text))
       ) {
         unclassifiedTaskScope = true;
         continue;
@@ -433,6 +450,10 @@ function resolveIncrementTaskScope(
       continue;
     }
     if (taskKeys.size > 0 && !isSideQuestionText(text)) {
+      if (hasUnmappedHandoff) {
+        unclassifiedTaskScope = true;
+        continue;
+      }
       unclassifiedTaskScope = false;
       if (isAdditiveTaskAssignmentText(text)) {
         if (assigned !== null) {
@@ -446,11 +467,11 @@ function resolveIncrementTaskScope(
       continue;
     }
     if (
-      (isNewWork || isOrdinaryInitialWorkBriefText(text)) &&
+      (isNewWork || textMemo.isOrdinaryInitial(text)) &&
       taskKeys.size === 0 &&
       messageTextTargetsIncrementOrTasks(text, incrementId)
     ) {
-      if (excludedKeys.size === 0 && hasUnclassifiedIncrementTaskIds(text)) {
+      if (hasUnmappedHandoff || (excludedKeys.size === 0 && textMemo.hasUnclassifiedTasks(text))) {
         unclassifiedTaskScope = true;
         continue;
       }
@@ -463,6 +484,9 @@ function resolveIncrementTaskScope(
         unclassifiedTaskScope = false;
         continue;
       }
+    }
+    if (hasUnmappedHandoff) {
+      unclassifiedTaskScope = true;
     }
     for (const key of excludedKeys) excluded.add(key);
   }
@@ -1053,7 +1077,7 @@ export function decideUnfinishedWorkContinuation(input: {
     !hasLaterAuthorityFollowup &&
     !blocksIncrementFromPriorStop &&
     !readOnlyOrSideQuestion &&
-    isOrdinaryInitialWorkBriefText(latestAuthorityText);
+    authorityMemo.isOrdinaryInitial(latestAuthorityText);
   const initialBriefAllowsAdmission = initialBriefOrdinaryWork;
   const initialBriefHasAssignmentHeader =
     initialBriefOrdinaryWork && initialAssignmentHeader.test(latestAuthorityText);
@@ -1066,12 +1090,12 @@ export function decideUnfinishedWorkContinuation(input: {
     (msg) =>
       isExplicitResumeOrWidenDirective(msg, authorityMemo) ||
       isNewWorkAssignmentDirective(msg, authorityMemo) ||
-      (isOrdinaryInitialWorkBriefText(msg.text ?? "") &&
+      (authorityMemo.isOrdinaryInitial(msg.text ?? "") &&
         initialAssignmentHeader.test(msg.text ?? "")),
   );
   const hasPriorWorkAuthority =
     hasPriorPositiveWorkAuthority ||
-    priorAuthorityMessages.some((msg) => isOrdinaryInitialWorkBriefText(msg.text ?? ""));
+    priorAuthorityMessages.some((msg) => authorityMemo.isOrdinaryInitial(msg.text ?? ""));
   const latestIsPureAckFollowup =
     hasPriorWorkAuthority &&
     !blocksIncrementFromPriorStop &&
