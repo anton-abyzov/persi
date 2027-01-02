@@ -103,7 +103,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-
   # A signed bundle for Google Play, only from a manual run on main. The upload key lives in the
   # android-release environment's secrets, not the repository's, so a workflow changed on a branch
   # never reaches it; restrict that environment to main (and add required reviewers) in the
@@ -183,13 +182,19 @@ jobs:
           retention-days: 30
 
   smoke:
-    name: Smoke test on emulator (API ${{ matrix.api-level }})
+    name: Emulator tests (API ${{ matrix.api-level }}, part ${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         api-level: [34, 35]
+        # Part 1 runs the tests in scripts/slow-smoke-tests.txt and part 0 every other test, new ones
+        # included. The list makes both parts take about as long, counting 3 s to start each test. The
+        # test runner's own shards go by a hash of the name, which left one part twice as long.
+        part: [0, 1]
+    env:
+      FILTER: ${{ matrix.part == 1 && 'class' || 'notClass' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -239,15 +244,51 @@ jobs:
           # waits for both, and has Android stop such an app instead of asking. The last lines say who had focus.
           script: |
             ./scripts/ready-test-phone.sh
-            ./gradlew --console=plain :app:connectedDebugAndroidTest; code=$?; timeout 30 adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'; timeout 30 adb shell dumpsys activity lastanr | head -n 20; exit $code
+            ./gradlew --console=plain :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.${{ env.FILTER }}=$(paste -sd, scripts/slow-smoke-tests.txt)"; code=$?; timeout 30 adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'; timeout 30 adb shell dumpsys activity lastanr | head -n 20; exit $code
 
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-smoke-api-${{ matrix.api-level }}
+          name: android-smoke-api-${{ matrix.api-level }}-part-${{ matrix.part }}
           path: |
             apps/android/app/build/outputs/androidTest-results/
             apps/android/app/build/reports/androidTests/
           if-no-files-found: ignore
+          # A second attempt replaces the first one's results.
+          overwrite: true
           retention-days: 14
+
+  # The check's name from before the split. It needs every part to pass, on both Android versions, and
+  # then compares the parts' own results with the sources, so a test that no part ran fails here.
+  smoke-result:
+    name: Smoke test on emulator (API ${{ matrix.api-level }})
+    needs: smoke
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [34, 35]
+    steps:
+      - name: Every part passed
+        if: needs.smoke.result != 'success'
+        working-directory: .
+        run: |
+          echo "::error::An emulator part failed, was cancelled or did not run."
+          exit 1
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the parts' results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: android-smoke-api-${{ matrix.api-level }}-part-*
+          path: apps/android/build/smoke-parts
+
+      - name: Every emulator test ran once and passed
+        run: node scripts/check-smoke-parts.mjs app/src/androidTest build/smoke-parts

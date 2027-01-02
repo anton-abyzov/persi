@@ -69,7 +69,7 @@ Instrumented tests run through the AndroidX Test Orchestrator with `clearPackage
 
 ### CI and Play listing
 
-`.github/workflows/android.yml` runs `test`, `:app:lintDebug`, `:app:assembleDebug` and `:app:bundleRelease` on Ubuntu with JDK 21, then the smoke UI test on API 34 and 35 x86_64 emulators. That bundle is unsigned; a signed one comes only from a manual run on `main` in the protected `android-release` environment, and nothing is uploaded. The Play listing (text, screenshots, feature graphic), the data safety answers and the account-deletion note are in `play/listing/en-US/`, and the release steps only the owner can take in `docs/RELEASE.md`.
+`.github/workflows/android.yml` runs `test`, `:app:lintDebug`, `:app:assembleDebug` and `:app:bundleRelease` on Ubuntu with JDK 21, then the emulator tests on API 34 and 35 x86_64 emulators, in two parts for each: the slow tests listed in `scripts/slow-smoke-tests.txt`, and every other test. `scripts/check-smoke-parts.mjs` compares the parts' results with the test sources, so a test that no part ran fails the check. That bundle is unsigned; a signed one comes only from a manual run on `main` in the protected `android-release` environment, and nothing is uploaded. The Play listing (text, screenshots, feature graphic), the data safety answers and the account-deletion note are in `play/listing/en-US/`, and the release steps only the owner can take in `docs/RELEASE.md`.
 
 ## Layout
 
