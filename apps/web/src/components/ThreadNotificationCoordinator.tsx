@@ -582,6 +582,7 @@ function EnvironmentNotifications({
         thread.projectId,
         thread.id,
         "message",
+        thread.latestUserAuthoredMessageAt ?? "",
       ]);
       // A carried reportedBlocker remains open while a later agent side turn or automatic
       // recovery runs; clearing/resolving it, changing its text, or settling/archiving ends it.
@@ -639,15 +640,16 @@ function EnvironmentNotifications({
         if (action.reason === "message") {
           const deliveryKey = `${messageBlockerScope}:${action.requestId ?? ""}`;
           observedMessageDeliveryKey = deliveryKey;
-          const blockerChanged =
-            prior?.carriedMessageBlocker != null &&
-            prior.carriedMessageBlocker !== normalizedMessageBlocker;
-          const episodePromise = blockerChanged
-            ? observeNotificationEpisode(messageBlockerScope, false, action.revision, false).then(
-                () => observeNotificationEpisode(messageBlockerScope, true, action.revision, true),
-              )
-            : observeNotificationEpisode(messageBlockerScope, true, action.revision, true);
-          episodeIds.set(deliveryKey, episodePromise);
+          episodeIds.set(
+            deliveryKey,
+            observeNotificationEpisode(
+              messageBlockerScope,
+              true,
+              action.revision,
+              true,
+              normalizedMessageBlocker ?? undefined,
+            ),
+          );
           return { action, deliveryKey };
         }
         if (action.reason !== "plan" && action.reason !== "held")
@@ -773,7 +775,8 @@ function EnvironmentNotifications({
           candidates.push({ kind: "operational", identity: attention, soundChanged: true });
         else if (
           completion !== null &&
-          (prior.completion === null || completion > prior.completion)
+          (prior.completion === null || completion > prior.completion) &&
+          !hasCarriedMessageBlocker
         )
           candidates.push({ kind: "completion", identity: completion, soundChanged: true });
         else if (stalled !== null && stalled !== prior.stalled && health?.state === "stalled")

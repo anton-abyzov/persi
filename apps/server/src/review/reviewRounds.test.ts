@@ -323,6 +323,19 @@ describe("messageFromPerson", () => {
     expect(messageFromPerson({ ...typed, delegatedCompletion: {} as never })).toBe(false);
     expect(messageFromPerson({ ...typed, peerMessage: {} as never })).toBe(false);
     expect(messageFromPerson({ ...typed, notification: {} as never })).toBe(false);
+    expect(
+      messageFromPerson({
+        ...typed,
+        id: "message:unfinished-continue:run-1",
+        createdBy: "agent",
+      }),
+    ).toBe(false);
+    expect(
+      messageFromPerson({
+        ...typed,
+        id: "message:unfinished-continue:run-1",
+      }),
+    ).toBe(false);
     expect(messageFromPerson({ role: "assistant" })).toBe(false);
   });
 });

@@ -224,6 +224,22 @@ describe("fullAccessAskRefusal", () => {
       ],
       ["ship launch announcement", "Ready to ship the launch announcement now?"],
       ["ship newsletter to subscribers", "Should I ship the newsletter to subscribers now?"],
+      [
+        "posting to Hacker News after review passed",
+        "Posting to Hacker News needs your OK. The final review passed.",
+      ],
+      [
+        "publishing package to npm after review passed",
+        "Publishing v2.1 to npm needs your approval. The final review passed.",
+      ],
+      [
+        "posting reply to person after review passed",
+        "Posting the reply to Maria needs your OK. The final review passed.",
+      ],
+      [
+        "deleting worktree with unmerged commits before closing increment",
+        "Deleting the old worktree with unmerged commits needs your OK before I close increment 2143.",
+      ],
     ] as const) {
       expect(ask(question), label).toBeNull();
     }
@@ -405,6 +421,57 @@ describe("fullAccessAskRefusal", () => {
         { header: "Verification environment" },
       ),
     ).toBeNull();
+
+    // Round 2 High #4: Two distinct affirmative options starting with the same verb are real alternatives.
+    expect(
+      ask(
+        "How should we ship this change: behind a flag or to everyone?",
+        [{ label: "Ship behind a flag" }, { label: "Ship to everyone" }],
+        { header: "Rollout" },
+      ),
+    ).toBeNull();
+    expect(
+      ask(
+        "How should we close the task when its PR merges?",
+        [{ label: "Close automatically" }, { label: "Close after a manual check" }],
+        { header: "Task closure" },
+      ),
+    ).toBeNull();
+    expect(
+      ask(
+        "Should we run CI checks on every push or nightly?",
+        [{ label: "Run on every push" }, { label: "Run nightly" }],
+        { header: "CI schedule" },
+      ),
+    ).toBeNull();
+    expect(
+      ask(
+        "How should we hide the app when its last window closes?",
+        [{ label: "Close to the tray" }, { label: "Close and quit" }],
+        { header: "Window behavior" },
+      ),
+    ).toBeNull();
+
+    // Round 2 Medium #4 & Lows #2-#4: Routine commits/merges/ships and affirmative-vs-defer pairs stay refused.
+    expect(ask("Should I commit the uncommitted changes and push the branch?")?.category).toBe(
+      "process_step_approval",
+    );
+    expect(ask("Should I merge the PR and ship the thread list fix now?")?.category).toBe(
+      "process_step_approval",
+    );
+    expect(ask("Ready to ship it?")?.category).toBe("process_step_approval");
+    expect(
+      ask("May I merge this green PR?", [{ label: "Squash and merge" }, { label: "Not yet" }], {
+        header: "Merge",
+      })?.category,
+    ).toBe("process_step_approval");
+    expect(
+      ask(
+        "Should I run another review round?",
+        [{ label: "One more round" }, { label: "Good enough" }],
+        { header: "Review" },
+      )?.category,
+    ).toBe("process_step_approval");
   });
 
   it("does not refuse anything in Plan mode or lower permission modes", () => {

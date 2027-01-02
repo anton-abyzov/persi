@@ -309,8 +309,10 @@ import { defersPullRequestWatchToParent } from "./pullRequestWatchPolicy.ts";
 import {
   MAX_UNFINISHED_WORK_CONTINUATIONS,
   decideUnfinishedWorkContinuation,
+  isEligibleIncrementOwnerSibling,
   isUnfinishedWorkContinuationMessageId,
   latestGenuinePersonMessage,
+  resolveSiblingIncrementOwnership,
   unfinishedWorkCommandIdFor,
   unfinishedWorkContinuationsSinceLastPersonTurn,
   unfinishedWorkMessageIdFor,
@@ -15166,7 +15168,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       (entry) => entry.threadId === threadId,
                     );
                     let siblingOwnsIncrement = false;
-                    const siblingClaimedTaskIds = new Set<string>();
+                    let siblingClaimedTaskIds: ReadonlySet<string> = new Set<string>();
                     if (
                       increment !== undefined &&
                       increment.binding === "manual" &&
@@ -15174,15 +15176,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ) {
                       const shellSnapshot = yield* projectionStore.getShellSnapshot();
                       const openSiblings = shellSnapshot.threads
-                        .filter(
-                          (candidate) =>
-                            candidate.projectId === records.thread.projectId &&
-                            candidate.id !== threadId &&
-                            candidate.archivedAt === null &&
-                            candidate.deletedAt == null &&
-                            candidate.settledOverride !== "settled" &&
-                            (candidate.settledOverride === "active" ||
-                              candidate.settledAt === null),
+                        .filter((candidate) =>
+                          isEligibleIncrementOwnerSibling(
+                            candidate,
+                            records.thread.projectId,
+                            threadId,
+                          ),
                         )
                         .toSorted(
                           (left, right) =>
@@ -15203,28 +15202,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                             threadIds: openSiblingIds,
                           })
                           .pipe(Effect.catchCause(() => Effect.succeed(null)));
-                        for (const entry of siblingSnapshot?.threads ?? []) {
-                          if (
-                            entry.threadId === threadId ||
-                            entry.incrementId !== increment.incrementId
-                          ) {
-                            continue;
-                          }
-                          if (
-                            entry.binding === "manual" ||
-                            (entry.binding === "claim" && entry.boundTaskId == null)
-                          ) {
-                            siblingOwnsIncrement = true;
-                            break;
-                          }
-                          if (
-                            entry.binding === "claim" &&
-                            entry.boundTaskId != null &&
-                            activeSiblingIds.has(entry.threadId)
-                          ) {
-                            siblingClaimedTaskIds.add(entry.boundTaskId);
-                          }
-                        }
+                        const ownership = resolveSiblingIncrementOwnership({
+                          selfThreadId: threadId,
+                          incrementId: increment.incrementId,
+                          activeSiblingIds,
+                          siblingEntries: siblingSnapshot?.threads ?? [],
+                        });
+                        siblingOwnsIncrement = ownership.siblingOwnsIncrement;
+                        siblingClaimedTaskIds = ownership.siblingClaimedTaskIds;
                       }
                     }
                     const completedRunTurnItems = recentTurnItems.filter(

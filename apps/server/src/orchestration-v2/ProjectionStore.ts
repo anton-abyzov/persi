@@ -113,7 +113,7 @@ import {
   pendingRequestPrompt,
   pendingRequestUnreadablePage,
 } from "./pendingQuestionPrompt.ts";
-import { reportGoesToParentAgent } from "./openDecisionNote.ts";
+import { reportGoesToParentAgent, sentFromPersonsPhone } from "./openDecisionNote.ts";
 import {
   REPORT_BLOCKER_CARRY_SINCE,
   reportedBlockerState,
@@ -2059,7 +2059,13 @@ export function threadShellFromProjection(
     latestVisibleMessage: null,
     latestUserMessageAt: latestUserMessage?.updatedAt ?? null,
     latestUserAuthoredMessageAt:
-      userMessages.find((message) => message.createdBy === "user")?.updatedAt ?? null,
+      userMessages.find(
+        (message) =>
+          message.createdBy === "user" &&
+          (message.creationSource !== "server" ||
+            sentFromPersonsPhone(String(message.id)) ||
+            String(message.id).startsWith("async-answer:")),
+      )?.updatedAt ?? null,
     hasActionableProposedPlan: projection.plans.some(
       (plan) => plan.kind === "proposed_plan" && plan.status === "active",
     ),
@@ -7355,6 +7361,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE message.thread_id = t.thread_id
                   AND message.role = 'user'
                   AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                  AND (
+                    COALESCE(json_extract(message.payload_json, '$.creationSource'), '') != 'server'
+                    OR message.message_id LIKE 'telegram-message:%'
+                    OR message.message_id LIKE 'async-answer:%'
+                  )
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_authored_message_at,
@@ -7725,6 +7736,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id AND message.role = 'user'
                   AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                  AND (
+                    COALESCE(json_extract(message.payload_json, '$.creationSource'), '') != 'server'
+                    OR message.message_id LIKE 'telegram-message:%'
+                    OR message.message_id LIKE 'async-answer:%'
+                  )
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_authored_message_at,

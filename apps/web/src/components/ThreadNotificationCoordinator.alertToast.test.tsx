@@ -503,20 +503,21 @@ describe("an input-needed card says which thread asks what (1772)", () => {
     expect(inputNeededCalls()).toHaveLength(1);
     expect(state.close).not.toHaveBeenCalled();
 
-    // Automatic continuation (e.g. usage-limit recovery moving latestUserAuthoredMessageAt)
-    // does not re-pop an unchanged blocker.
+    // A person's own reply (moving latestUserAuthoredMessageAt, e.g. from phone or web)
+    // withdraws the desktop toast while the agent works, and re-alerts if the agent asks again.
     state.latestUserAuthoredMessageAt = "2026-09-13T09:03:30.000Z";
     state.idle = false;
     state.completedAt = null;
     state.runId = "run-18b";
     state.revision = "2026-09-13T09:03:30.000Z";
     await render();
-    expect(state.close).not.toHaveBeenCalled();
+    expect(state.close).toHaveBeenCalledWith("toast-1");
+    state.close.mockClear();
     state.idle = true;
     state.completedAt = "2026-09-13T09:03:45.000Z";
     state.revision = "2026-09-13T09:03:45.000Z";
     await render();
-    expect(inputNeededCalls()).toHaveLength(1);
+    expect(inputNeededCalls()).toHaveLength(2);
 
     // Changing blocker A -> B -> A withdraws A, alerts on B, then alerts again on the second A.
     state.runId = "run-19";
@@ -524,13 +525,13 @@ describe("an input-needed card says which thread asks what (1772)", () => {
     state.revision = "2026-09-13T09:04:00.000Z";
     await render();
     expect(state.close).toHaveBeenCalledWith("toast-1");
-    expect(inputNeededCalls()).toHaveLength(2);
+    expect(inputNeededCalls()).toHaveLength(3);
 
     state.runId = "run-20";
     state.blocker = 'Say "publish X" to post the draft.';
     state.revision = "2026-09-13T09:05:00.000Z";
     await render();
-    expect(inputNeededCalls()).toHaveLength(3);
+    expect(inputNeededCalls()).toHaveLength(4);
 
     // Resolving the blocker while a side turn is running still withdraws the carried toast.
     state.close.mockClear();
@@ -553,7 +554,7 @@ describe("an input-needed card says which thread asks what (1772)", () => {
     state.runId = "run-22";
     state.revision = "2026-09-13T09:08:00.000Z";
     await render();
-    expect(inputNeededCalls()).toHaveLength(4);
+    expect(inputNeededCalls()).toHaveLength(5);
   });
 
   it("alerts once on cold start for a blocker raised while closed, and keeps it quiet across side turns (2143)", async () => {
@@ -586,6 +587,51 @@ describe("an input-needed card says which thread asks what (1772)", () => {
     state.revision = "2026-09-13T09:04:00.000Z";
     await render();
     expect(inputNeededCalls()).toHaveLength(2);
+  });
+
+  it("does not overwrite an open Input needed system notification with Finished when a side turn completes (2143)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-13T09:05:00.000Z"));
+    try {
+      state.mode = "notifications-and-sound";
+      state.focused = false;
+      state.visible = "hidden";
+      state.level = "all";
+
+      await render();
+      state.blocker = 'Say "publish X" to post the draft.';
+      state.runId = "run-17";
+      state.revision = "2026-09-13T09:01:00.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(1);
+      expect(state.notification.mock.calls[0]?.[1]?.body).toContain(
+        'Say "publish X" to post the draft.',
+      );
+
+      // A side turn starts and completes while the same blocker stays open:
+      // no "Finished" system notification may replace the open "Input needed" notification.
+      state.idle = false;
+      state.completedAt = null;
+      state.runId = "run-18";
+      state.revision = "2026-09-13T09:02:00.000Z";
+      await render();
+
+      state.completedAt = "2026-09-13T09:03:00.000Z";
+      state.revision = "2026-09-13T09:03:00.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(1);
+
+      // Once the blocker clears and a later turn completes, "Finished" alerts normally.
+      state.blocker = null;
+      state.runId = "run-19";
+      state.completedAt = "2026-09-13T09:04:00.000Z";
+      state.revision = "2026-09-13T09:04:00.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(2);
+      expect(state.notification.mock.calls[1]?.[1]?.body).toBe("Finished");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

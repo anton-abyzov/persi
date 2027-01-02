@@ -558,6 +558,73 @@ it.effect(
         });
         const shellAfterContinue = yield* projections.getThreadShell(worker);
         assert.equal(shellAfterContinue?.pendingRuntimeRequest?.id, reqId);
+
+        // 4. SQL projection: latestUserAuthoredMessageAt advances on web/Telegram person messages
+        // and ignores server automatic continuations (e.g. usage-limit recovery with createdBy: "user").
+        const beforeAutoAt = shellAfterContinue?.latestUserAuthoredMessageAt ?? null;
+        assert.isNotNull(beforeAutoAt);
+        const autoAt = DateTime.add(finishedAt, { seconds: 10 });
+        yield* sink.write({
+          commandId: CommandId.make("record:auto-recovery:worker-A"),
+          events: [
+            {
+              id: EventId.make("msg:auto-recovery:worker-A"),
+              type: "message.updated",
+              threadId: worker,
+              occurredAt: autoAt,
+              payload: {
+                id: MessageId.make("limit-resume:worker-A:1"),
+                threadId: worker,
+                runId: null,
+                nodeId: null,
+                role: "user",
+                text: "Continue where you left off.",
+                attachments: [],
+                streaming: false,
+                createdBy: "user",
+                creationSource: "server",
+                createdAt: autoAt,
+                updatedAt: autoAt,
+              },
+            },
+          ],
+        });
+        const shellAfterAuto = yield* projections.getThreadShell(worker);
+        assert.equal(
+          DateTime.formatIso(shellAfterAuto!.latestUserAuthoredMessageAt!),
+          DateTime.formatIso(beforeAutoAt!),
+        );
+        const telegramAt = DateTime.add(finishedAt, { seconds: 20 });
+        yield* sink.write({
+          commandId: CommandId.make("record:telegram-msg:worker-A"),
+          events: [
+            {
+              id: EventId.make("msg:telegram:worker-A"),
+              type: "message.updated",
+              threadId: worker,
+              occurredAt: telegramAt,
+              payload: {
+                id: MessageId.make("telegram-message:chat-1:42"),
+                threadId: worker,
+                runId: null,
+                nodeId: null,
+                role: "user",
+                text: "Fix the title first",
+                attachments: [],
+                streaming: false,
+                createdBy: "user",
+                creationSource: "server",
+                createdAt: telegramAt,
+                updatedAt: telegramAt,
+              },
+            },
+          ],
+        });
+        const shellAfterTelegram = yield* projections.getThreadShell(worker);
+        assert.equal(
+          DateTime.formatIso(shellAfterTelegram!.latestUserAuthoredMessageAt!),
+          DateTime.formatIso(telegramAt),
+        );
       }),
     ).pipe(Effect.provide(layerTest)),
   10000,

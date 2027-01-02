@@ -39,15 +39,19 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   // New spend, billing, and payment flows (USD and non-USD).
   /\b(?:new spend|spend(?:ing)?\s+money|payment|billing|purchase|checkout|check out|subscription|invoice|budget|credit cost|credits|paid plan|upgrade plan)\b|[$€£¥]\s*\d|\b\d+(?:[.,]\d+)?\s*(?:usd|eur|gbp|dollars?|euros?|pounds?)\b|\bcosts?\s+(?:[$€£¥]|\d)/i,
   /\bcharge\s+(?:the\s+|my\s+|a\s+)?(?:card|account|[$€£¥]|\d)/i,
-  // Public posts, announcements, newsletters, messages, emails, and DMs to people.
+  // Public posts, package publishing, announcements, newsletters, messages, emails, and replies to people.
   /\b(?:public posts?|social(?: media)? posts?|send(?:ing)?\s+(?:an?\s+|the\s+|these\s+|those\s+|this\s+|out\s+)?(?:emails?|mails?|messages?|dms?|slacks?|replies|reply|outreach|newsletters?|announcements?))\b/i,
+  /\b(?:post(?:ing)?|publish(?:ing)?)\s+(?:(?:v?\d[\w.-]*|this|the|that|a|an|my|our|it)\s+){0,4}(?:to|on)\s+(?!this\s+thread\b|the\s+thread\b)[a-z0-9@]/i,
+  /\b(?:post(?:ing)?|send(?:ing)?)\s+(?:a\s+|the\s+|this\s+|that\s+|my\s+|our\s+)?(?:reply|comment|message|dm|email|mail|note|outreach|response)\s+to\s+(?!the\s+(?:coordinator|parent|worker|thread|agent)\b|another\s+(?:thread|agent)\b)/i,
   /\b(?:post(?:ing)?|publish(?:ing)?|tweet(?:ing)?|shar(?:e|ing)|send(?:ing)?|reply(?:ing)?|schedul(?:e|ing)|upload(?:ing)?|broadcast(?:ing)?|go(?:ing)?\s+live|put(?:ting)?\s+live)\b[^.!?\n]{0,60}\b(?:publicly|public|social|twitter|instagram|tiktok|linkedin|threads|reddit|facebook|youtube|telegram|discord|slack|emails?|mails?|dms?|subscribers?|mailing\s+lists?)\b/i,
-  /\b(?:post(?:ing)?|publish(?:ing)?|ship(?:ping)?|tweet(?:ing)?|reply(?:ing)?|comment(?:ing)?|broadcast(?:ing)?|send(?:ing)?|go(?:ing)?\s+live|put(?:ting)?\s+live)\b[^.!?\n]{0,80}(?:@[a-z0-9_.-]{2,}|\b(?:this|the|that|these|those|one|my|our|launch)\s+(?:one\s+|launch\s+)?(?:post|tweet|thread|reel|video|short|article|announcement|newsletter|press\s+release|release\s+post|blog\s+post)\b|\b(?:publish|post)\s+now\b|\bto\s+subscribers\b)/i,
-  /\b(?:post(?:ing)?|publish(?:ing)?|tweet(?:ing)?)\s+(?:to|on)\s+x\b/i,
+  /\b(?:post(?:ing)?|publish(?:ing)?|tweet(?:ing)?|reply(?:ing)?|comment(?:ing)?|broadcast(?:ing)?|send(?:ing)?|go(?:ing)?\s+live|put(?:ting)?\s+live)\b[^.!?\n]{0,80}(?:@[a-z0-9_.-]{2,}|\b(?:this|the|that|these|those|one|my|our|launch)\s+(?:one\s+|launch\s+)?(?:post|tweet|thread|reel|video|short|article|announcement|newsletter|press\s+release|release\s+post|blog\s+post)\b|\b(?:publish|post)\s+now\b|\bto\s+subscribers\b)/i,
+  /\bship(?:ping)?\b[^.!?\n]{0,60}(?:@[a-z0-9_.-]{2,}|\b(?:publicly|to\s+subscribers|announcement|newsletter|press\s+release|release\s+post|blog\s+post)\b)/i,
   // Data, schema, and ORM migrations or destructive production DB changes.
   /\b(?:(?:data|schema|database|db|sql|prisma|drizzle|alembic|knex|typeorm|flyway|liquibase)\s+migrations?|(?:run|apply|execute|push)\s+(?:the\s+|pending\s+|new\s+|all\s+)?migrations?|prod(?:uction)?\s+(?:db|database|data)|drop table|truncate|alter table)\b/i,
-  // Discarding unique, uncommitted, or unsaved work and irreversible Git operations.
-  /\b(?:unsaved\s+(?:work|changes|edits?|files?|documents?|docs?|presentations?|decks?|slides?|drafts?|buffers?|tabs?|notes?|projects?)|uncommitted\s+(?:changes?|work|edits?|files?)|exists nowhere else|no other copy|only copy|unbacked[- ]?up|cannot be recovered|irreversible|permanent(?:ly)?\s+delete|force[- ]?push|push(?:ing)?\s+(?:to\s+)?(?:origin\s+)?(?:main|master)|reset\s+--hard|git\s+branch\s+-D|git\s+clean\s+-[a-z]*f|git\s+checkout\s+--\s+\.|discard(?:ing)?\s+(?:the\s+|these\s+|those\s+|any\s+)?(?:unique|uncommitted|unsaved|local)\s+(?:work|changes?|edits?|files?|commits?))\b/i,
+  // Discarding unique, uncommitted, unmerged, or unsaved work and irreversible Git operations.
+  /\b(?:unsaved\s+(?:work|changes|edits?|files?|documents?|docs?|presentations?|decks?|slides?|drafts?|buffers?|tabs?|notes?|projects?)|exists nowhere else|no other copy|only copy|unbacked[- ]?up|cannot be recovered|irreversible|permanent(?:ly)?\s+delete|force[- ]?push|push(?:ing)?\s+(?:to\s+)?(?:origin\s+)?(?:main|master)|reset\s+--hard|git\s+branch\s+-D|git\s+clean\s+-[a-z]*f|git\s+checkout\s+--\s+\.)\b/i,
+  /\b(?:discard(?:ing)?|delete|deleting|remove|removing|drop(?:ping)?|reset(?:ting)?|wipe|wiping|clean(?:ing)?|overwrite|overwriting|destroy(?:ing)?|prune|pruning|lose|losing)\b[^.!?\n]{0,60}\b(?:unique|uncommitted|unmerged|unsaved|local[- ]only)\s+(?:work|changes?|edits?|files?|commits?|branches?)\b/i,
+  /\b(?:uncommitted|unmerged|unsaved)\s+(?:work|changes?|edits?|files?|commits?|branches?)\b[^.!?\n]{0,60}\b(?:discard|delete|remove|drop|reset|wipe|clean|overwrite|destroy|prune|lost|lose)\b/i,
   /\b(?:git(?:\s+(?:-C|--git-dir|--work-tree)\s+\S+)*\s+)?push(?:ing)?\b[^\n]{0,80}(?:--force(?:-with-lease)?\b|\s-[a-z]*f[a-z]*\b|--delete\b|\s-[a-z]*d[a-z]*\b|--mirror\b|--prune\b|\s\+\S+|\s:\S+|\b(?:main|master)\b)/i,
   // Deleting or shutting down cloud resources, accounts, domains, or OAuth apps.
   /\b(?:cloud project|billing account|oauth app)s?\b/i,
@@ -80,16 +84,24 @@ const AGENT_WRITTEN_GATE =
   /\b(?:(?:the|delegated|coordinator(?:'s)?|worker)\s+brief\s+(?:forbids|prohibits|blocks|stops|forbade|prohibited|has\s+(?:a\s+)?hard\s+stop|says\s+(?:not\s+to|to\s+(?:stop|halt|block|wait|avoid|preserve|keep\b[^.!?\n]{0,40}\bout))|requires\s+(?:stopping|halting|waiting|approval|confirmation))|blocked at gate \d+|gate \d+\b[^.!?\n]{0,60}\b(?:block|stop|fail|wait|preserve|occup)|hard stop\b[^.!?\n]{0,60}\b(?:brief|gate|window|script|check))\b/i;
 
 const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
-  /\b(?:merge\s+and\s+ship|merge\b[^.!?\n]{0,60}\b(?:pr|pull request|it|now|this\s+(?:pr|branch|change|fix))|ship\b[^.!?\n]{0,40}\b(?:pr|pull request|this\s+(?:pr|branch|change|fix|commit)|the\s+(?:pr|branch|change|fix|commit)|it\s+now))\b/i,
-  /\b(?:(?:code|pr|pull request|adversarial|cross[- ]?family|independent|final|another|second|third|fourth|fifth|\d+(?:st|nd|rd|th)|one\s+more|extra|confirmation)\s+review|re-?review|review\s+(?:round|cap|pass)|round\s+\d+\b[^.!?\n]{0,30}\breview|run\s+(?:a\s+|the\s+|another\s+|one\s+more\s+)?review)\b/i,
+  /\b(?:merge\s+and\s+ship|merge\b[^.!?\n]{0,60}\b(?:pr|pull request|it|now|this\s+(?:pr|branch|change|fix))|ship\b[^.!?\n]{0,40}\b(?:pr|pull request|this\s+(?:pr|branch|change|fix|commit)|the\s+(?:pr|branch|change|fix|commit)|it(?:\s+now)?(?=\s*[?!.]|\s*$)))\b/i,
+  /\b(?:(?:code|pr|pull request|adversarial|cross[- ]?family|independent|final|another|second|third|fourth|fifth|\d+(?:st|nd|rd|th)|one\s+more|extra|confirmation)\s+review(?!\s+(?:passed|succeeded|finished|completed|is\s+green)\b)|re-?review|review\s+(?:round|cap|pass)|round\s+\d+\b[^.!?\n]{0,30}\breview|run\s+(?:a\s+|the\s+|another\s+|one\s+more\s+)?review)\b/i,
   /\b(?:re-?scan|re-?run|retry|run|execute)\b[^.!?\n]{0,60}\b(?:tests?|suite|checks?|ci|lint|build(?:\s+and\s+test)?|typecheck|skills?|verification|verify|pass|preflight|npm\s+test|pnpm\s+test|vitest|pytest)\b/i,
   /\b(?:git\s+(?:commit|push|branch|checkout|rebase|tag|config)|commit\b[^.!?\n]{0,40}\b(?:changes|files|work|branch)|create\s+(?:a\s+)?branch|push\s+(?:the\s+)?branch|open\s+(?:a\s+)?(?:pr|pull request)|author\s+email)\b/i,
   /\binstall(?:ing)?\b[^.!?\n]{0,60}\b(?:locked\s+)?(?:dependencies|deps|packages|node_modules|lockfile)\b/i,
   /\b(?:start|begin|continue|resume|proceed with|close|complete|finish)\b[^.!?\n]{0,60}\b(?:planned work|the plan|the task|the increment|increment\s+\d{4}|\d{4}-[a-z0-9-]+|the implementation|next task|next step)\b|\b(?:close|complete)\s+(?:increment|\d{4})\b/i,
 ];
 
-const BINARY_APPROVAL_OPTION_LABEL =
-  /^(?:yes|no|ok(?:ay)?|proceed|continue|go\s+ahead|approve|allow|authorize|confirm|accept|start|resume|retry|re-?run|re-?scan|run|merge|ship|commit|push|close|complete|install|delete|remove|clean\s*up|update|follow|stop|cancel|abort|decline|deny|reject|skip|hold|wait|pause|defer|later|not\s+now|do\s+not|don't|leave\s+(?:it|them|open|as\s+is)|keep\s+(?:it|them|open|both|as\s+is|unchanged)|never\s*mind)\b/i;
+/**
+ * Decline, defer, or status-quo labels in a binary confirmation card.
+ * Two or more non-negative options (e.g. "Ship behind a flag" vs "Ship to
+ * everyone", or "Close to the tray" vs "Close and quit") are real alternatives
+ * and stay a card; one affirmative action paired with negative/defer options
+ * (e.g. "Merge PR #2282" vs "Leave it open", "Squash and merge" vs "Not yet",
+ * "One more round" vs "Good enough") is a binary routine approval.
+ */
+const NEGATIVE_OR_DEFER_OPTION_LABEL =
+  /^(?:no|nope|nah|stop|cancel|abort|decline|deny|reject|skip|hold|wait|pause|defer|later|not\s+(?:now|yet)|good\s+enough|do\s+not|don't|leave\s+(?:it|them|open|as\s+is)|keep\s+(?:it|them|open|both|as\s+is|unchanged)|never\s*mind)\b/i;
 
 const DELETE_VERB = /\b(?:delete|remove|clean ?up|prune|purge)\b/i;
 const VERIFIED_DUPLICATE =
@@ -148,17 +160,32 @@ function hasMustAskSignal(text: string): boolean {
 }
 
 function hasSubstantiveAlternativeOptions(options: AskUserQuestionLike["options"]): boolean {
-  let substantiveCount = 0;
+  let affirmativeCount = 0;
   for (const option of options) {
     const label = unwrapLinksAndInlineCode(option.label)
       .replace(/\s*\([^)]*\)\s*$/u, "")
       .trim();
-    if (label.length > 0 && !BINARY_APPROVAL_OPTION_LABEL.test(label)) {
-      substantiveCount += 1;
-      if (substantiveCount >= 2) return true;
+    if (label.length > 0 && !NEGATIVE_OR_DEFER_OPTION_LABEL.test(label)) {
+      affirmativeCount += 1;
+      if (affirmativeCount >= 2) return true;
     }
   }
   return false;
+}
+
+function splitSentences(text: string): ReadonlyArray<string> {
+  return text
+    .split(/(?<=[.!?])\s+|\n+/u)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 0);
+}
+
+function sentenceAsksForProcessStep(text: string): boolean {
+  return splitSentences(text).some(
+    (sentence) =>
+      (PERMISSION_FRAMING.test(sentence) || IMPERATIVE_PROCESS_START.test(sentence)) &&
+      PROCESS_STEP_TARGETS.some((pattern) => pattern.test(sentence)),
+  );
 }
 
 function refusalMessage(
@@ -183,10 +210,6 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
   ]);
 
   const questionOnly = unwrapLinksAndInlineCode(question.question);
-  const questionText = normalizeText([
-    question.header ? unwrapLinksAndInlineCode(question.header) : undefined,
-    questionOnly,
-  ]);
   const combinedQuestionText = normalizeText([
     question.header ? unwrapLinksAndInlineCode(question.header) : undefined,
     questionOnly,
@@ -236,11 +259,7 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
     );
   }
 
-  if (
-    hasFraming &&
-    !hasRealAlternatives &&
-    PROCESS_STEP_TARGETS.some((pattern) => pattern.test(questionText))
-  ) {
+  if (!hasRealAlternatives && sentenceAsksForProcessStep(questionOnly)) {
     return refusalMessage(
       "process_step_approval",
       "This thread has Full access: do not ask the user to approve routine process steps (merging a green PR, reviews or re-reviews, rescans, tests, scoped Git work, locked dependency installs, or starting, continuing, retrying or closing assigned work). Take the recommended option and keep going.",

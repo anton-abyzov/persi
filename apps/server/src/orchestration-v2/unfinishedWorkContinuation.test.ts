@@ -10,9 +10,11 @@ import { defersPullRequestWatchToParent } from "./pullRequestWatchPolicy.ts";
 import {
   decideUnfinishedWorkContinuation,
   detectUnfinishedWorkAdmission,
+  isEligibleIncrementOwnerSibling,
   isGenuinePersonMessage,
   isUserStopOrPauseRequest,
   resetsUnfinishedWorkCap,
+  resolveSiblingIncrementOwnership,
   unfinishedWorkContinuationsSinceLastPersonTurn,
   unfinishedWorkMessageIdFor,
 } from "./unfinishedWorkContinuation.ts";
@@ -691,7 +693,9 @@ describe("unfinishedWorkContinuation", () => {
       runId: "run-1",
       cause: "user_cancel",
       message: "Run interrupted by user.",
-      createdAt: "2027-01-01T01:05:00Z",
+      startedAt: "2027-01-01T01:05:00Z",
+      completedAt: "2027-01-01T01:05:00Z",
+      updatedAt: "2027-01-01T01:05:00Z",
     };
     expect(
       decideUnfinishedWorkContinuation({
@@ -858,24 +862,240 @@ describe("unfinishedWorkContinuation", () => {
       }),
     ).toBeNull();
 
-    // Medium #9: Curly apostrophes, Stop phrasing, and non-stop technical commands.
+    // Round 2 High #1: Ordinary typed Stops recognized; technical stop-then-continue commands stay allowed.
     for (const stopText of [
       "Let's stop here for today",
       "Let’s stop here for today",
       "No, stop",
       "Don’t continue",
+      "Stop this",
+      "Stop it",
+      "Stop everything",
+      "Stop all work",
+      "Stop what you're doing",
+      "Stop after T-01",
+      "Pause the increment",
+      "Cancel it",
+      "Abort everything",
+      "Stop, don't continue",
     ]) {
       expect(isUserStopOrPauseRequest(personMessage("msg-s", stopText)), stopText).toBe(true);
     }
-    expect(
-      isUserStopOrPauseRequest(
-        personMessage("msg-tech", "Stop the dev server and then finish the tests"),
-      ),
-    ).toBe(false);
+    for (const nonStopText of [
+      "Stop the dev server and then finish the tests",
+      "Stop the preview server",
+      "Cancel the old CI run and re-run it",
+      "Stop asking and finish it",
+    ]) {
+      expect(isUserStopOrPauseRequest(personMessage("msg-tech", nonStopText)), nonStopText).toBe(
+        false,
+      );
+    }
     expect(
       detectUnfinishedWorkAdmission(
         "No, the full revised video isn’t ready yet. I’m not blocked; I stopped early.",
       ).matched,
     ).toBe(true);
+
+    // Round 2 Low #1: Active CI / build wait is not an unfinished-work admission.
+    expect(
+      detectUnfinishedWorkAdmission("The PR is not ready yet; CI is still running.").matched,
+    ).toBe(false);
+
+    // Round 2 Medium #2: Real turn item timestamps (completedAt/updatedAt, no createdAt) honor Stop
+    // even when a person queued a message, pressed Stop, deleted the queued message, and an FYI arrived.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-fyi" },
+        ],
+        messages: [
+          {
+            ...personMessage("msg-1", "Build increment 2143"),
+            runId: "run-1",
+            createdAt: "2027-01-01T01:00:00Z",
+          },
+          {
+            ...personMessage("msg-queued-deleted", "Follow up"),
+            runId: null,
+            createdAt: "2027-01-01T01:02:00Z",
+          },
+          {
+            ...fyiMessage("msg-fyi", "FYI: sibling finished."),
+            runId: "run-2",
+            createdAt: "2027-01-01T01:10:00Z",
+          },
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [],
+        allTurnItems: [
+          {
+            type: "run_interrupt_request" as const,
+            runId: "run-1",
+            cause: "user_cancel",
+            message: "Run interrupted by user.",
+            startedAt: "2027-01-01T01:05:00Z",
+            completedAt: "2027-01-01T01:05:00Z",
+            updatedAt: "2027-01-01T01:05:00Z",
+          },
+        ],
+        completedAssistantText: "Noted.",
+        defersToParent: false,
+        increment: activeIncrement(),
+      }),
+    ).toBeNull();
+
+    // Round 2 Medium #3: A coordinator's new assignment clears a delegated_cancel Stop,
+    // while a person's own Stop stays final even after a coordinator message.
+    const delegatedCancelItem = {
+      type: "run_interrupt_request" as const,
+      runId: "run-1",
+      cause: "delegated_cancel",
+      message: "Cancelled by coordinator.",
+      startedAt: "2027-01-01T01:05:00Z",
+      completedAt: "2027-01-01T01:05:00Z",
+      updatedAt: "2027-01-01T01:05:00Z",
+    };
+    const coordReassign = {
+      id: MessageId.make("msg-coord-reassign"),
+      createdBy: "agent" as const,
+      creationSource: "mcp" as const,
+      senderThreadId: ThreadId.make("project-coordinator:p1"),
+      runId: "run-2",
+      createdAt: "2027-01-01T01:10:00Z",
+      text: "New assignment: finish T-02.",
+    };
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-coord-reassign" },
+        ],
+        messages: [
+          {
+            ...personMessage("msg-1", "Build increment 2143"),
+            runId: "run-1",
+            createdAt: "2027-01-01T01:00:00Z",
+          },
+          coordReassign,
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        allTurnItems: [delegatedCancelItem],
+        completedAssistantText: "Partial progress on T-02.",
+        defersToParent: false,
+        coordinatorThreadId: "project-coordinator:p1",
+        increment: activeIncrement(),
+      })?.kind,
+    ).toBe("increment");
+
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-coord-reassign" },
+        ],
+        messages: [
+          {
+            ...personMessage("msg-1", "Build increment 2143"),
+            runId: "run-1",
+            createdAt: "2027-01-01T01:00:00Z",
+          },
+          coordReassign,
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        allTurnItems: [stopInterruptItem],
+        completedAssistantText: "Partial progress on T-02.",
+        defersToParent: false,
+        coordinatorThreadId: "project-coordinator:p1",
+        increment: activeIncrement(),
+      }),
+    ).toBeNull();
+
+    // Round 2 High #2: An idle finished delegated child (binding="claim", boundTaskId=null)
+    // and review children never block the parent's increment continuation, while an active
+    // non-review whole-increment claim sibling does block it.
+    const baseSiblingShell = {
+      id: "child-1",
+      projectId: "proj-1",
+      archivedAt: null,
+      deletedAt: null,
+      settledAt: null,
+      settledOverride: null,
+      activeRunId: null,
+    };
+    expect(isEligibleIncrementOwnerSibling(baseSiblingShell, "proj-1", "parent-1")).toBe(true);
+    expect(
+      isEligibleIncrementOwnerSibling(
+        { ...baseSiblingShell, routing: { taskClass: "review", reviewFamily: "claude" } },
+        "proj-1",
+        "parent-1",
+      ),
+    ).toBe(false);
+    expect(
+      isEligibleIncrementOwnerSibling(
+        { ...baseSiblingShell, reviewOf: { head: "abc" } },
+        "proj-1",
+        "parent-1",
+      ),
+    ).toBe(false);
+
+    const idleChildOwnership = resolveSiblingIncrementOwnership({
+      selfThreadId: "parent-1",
+      incrementId: "2143-prevent-premature-unblocked-stops",
+      activeSiblingIds: new Set(),
+      siblingEntries: [
+        {
+          threadId: ThreadId.make("child-1"),
+          incrementId: "2143-prevent-premature-unblocked-stops",
+          binding: "claim",
+          boundTaskId: null,
+        },
+      ],
+    });
+    expect(idleChildOwnership.siblingOwnsIncrement).toBe(false);
+    expect(idleChildOwnership.siblingClaimedTaskIds.size).toBe(0);
+
+    const activeChildOwnership = resolveSiblingIncrementOwnership({
+      selfThreadId: "parent-1",
+      incrementId: "2143-prevent-premature-unblocked-stops",
+      activeSiblingIds: new Set(["child-1"]),
+      siblingEntries: [
+        {
+          threadId: ThreadId.make("child-1"),
+          incrementId: "2143-prevent-premature-unblocked-stops",
+          binding: "claim",
+          boundTaskId: null,
+        },
+      ],
+    });
+    expect(activeChildOwnership.siblingOwnsIncrement).toBe(true);
+
+    const activeTaskChildOwnership = resolveSiblingIncrementOwnership({
+      selfThreadId: "parent-1",
+      incrementId: "2143-prevent-premature-unblocked-stops",
+      activeSiblingIds: new Set(["child-2"]),
+      siblingEntries: [
+        {
+          threadId: ThreadId.make("child-2"),
+          incrementId: "2143-prevent-premature-unblocked-stops",
+          binding: "claim",
+          boundTaskId: "T-03",
+        },
+      ],
+    });
+    expect(activeTaskChildOwnership.siblingOwnsIncrement).toBe(false);
+    expect(activeTaskChildOwnership.siblingClaimedTaskIds.has("T-03")).toBe(true);
   });
 });
