@@ -45,6 +45,7 @@ import {
 import * as ProviderEventLoggers from "../ProviderEventLoggers.ts";
 import * as ModelManifest from "../ModelManifest.ts";
 import * as IdAllocator from "../../orchestration-v2/IdAllocator.ts";
+import { unwrapAgentSandboxCommand } from "../AgentSandbox.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 
 const hostPlatform = HostProcessPlatform.defaultValue();
@@ -288,9 +289,10 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         return yield* Effect.die("Unexpected process pipeline.");
       const handle = yield* spawner.spawn(command);
       const environment = command.options.env ?? {};
+      const unwrapped = unwrapAgentSandboxCommand(command.command, command.args);
       launches.push({
-        command: command.command,
-        args: command.args,
+        command: unwrapped.command,
+        args: unwrapped.args,
         cwd: command.options.cwd,
         extendEnv: command.options.extendEnv,
         stdin: command.options.stdin,

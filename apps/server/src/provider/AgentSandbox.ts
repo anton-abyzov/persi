@@ -545,6 +545,77 @@ export function wrapCommandWithAgentSandboxSync(input: {
   };
 }
 
+/**
+ * Detects when an OS sandbox wrapper (`sandbox-exec` on macOS or `bwrap` on Linux)
+ * spawned successfully but immediately failed to `execvp` the wrapped target command
+ * with `ENOENT` ("No such file or directory").
+ */
+export function isAgentSandboxMissingCommandExit(input: {
+  readonly sandboxKind: AgentSandboxKind;
+  readonly targetCommand: string;
+  readonly exitCode?: number | null | undefined;
+  readonly stderr: string;
+}): boolean {
+  const firstLine = input.stderr
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (firstLine === undefined) return false;
+  if (input.sandboxKind === "macos-seatbelt") {
+    if (input.exitCode !== undefined && input.exitCode !== null && input.exitCode !== 71) {
+      return false;
+    }
+    return (
+      firstLine ===
+      `sandbox-exec: execvp() of '${input.targetCommand}' failed: No such file or directory`
+    );
+  }
+  if (input.sandboxKind === "linux-bwrap") {
+    if (
+      input.exitCode !== undefined &&
+      input.exitCode !== null &&
+      input.exitCode !== 1 &&
+      input.exitCode !== 127
+    ) {
+      return false;
+    }
+    return firstLine === `bwrap: execvp ${input.targetCommand}: No such file or directory`;
+  }
+  return false;
+}
+
+/**
+ * Unwraps an OS sandbox wrapper (`sandbox-exec` or `bwrap`) back to its inner
+ * target command and arguments for inspection.
+ */
+export function unwrapAgentSandboxCommand(
+  command: string,
+  args: ReadonlyArray<string>,
+): {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly sandboxKind: AgentSandboxKind;
+} {
+  if (command === MACOS_SANDBOX_EXEC && args[0] === "-p" && args.length >= 3) {
+    return {
+      command: args[2]!,
+      args: args.slice(3),
+      sandboxKind: "macos-seatbelt",
+    };
+  }
+  if ((LINUX_BWRAP_CANDIDATES as ReadonlyArray<string>).includes(command)) {
+    const separatorIndex = args.indexOf("--");
+    if (separatorIndex >= 0 && separatorIndex + 1 < args.length) {
+      return {
+        command: args[separatorIndex + 1]!,
+        args: args.slice(separatorIndex + 2),
+        sandboxKind: "linux-bwrap",
+      };
+    }
+  }
+  return { command, args, sandboxKind: "none" };
+}
+
 /** Adds the sandbox-active marker to a child process environment when wrapped. */
 export function withAgentSandboxEnv(
   env: NodeJS.ProcessEnv | undefined,

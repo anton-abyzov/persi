@@ -38,7 +38,12 @@ import {
 import { agentWorkCgroup } from "../../resourceTelemetry/agentWorkCgroup.ts";
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./AcpStderr.ts";
 import { normalizeAcpTerminalAuthMethod } from "./AcpTerminalAuthentication.ts";
-import { withAgentSandboxEnv, wrapCommandWithAgentSandbox } from "../AgentSandbox.ts";
+import {
+  isAgentSandboxMissingCommandExit,
+  withAgentSandboxEnv,
+  wrapCommandWithAgentSandbox,
+  type AgentSandboxKind,
+} from "../AgentSandbox.ts";
 import { headlessChildProcessEnvironment } from "../RuntimeInstructions.ts";
 import { windowsSystem32Path } from "../../process/windowsSystemTools.ts";
 import {
@@ -1513,27 +1518,70 @@ export const make = (
       }
     });
 
+    let sandboxWrapperInfo:
+      | { readonly sandboxKind: AgentSandboxKind; readonly targetCommand: string }
+      | undefined;
+
     const enrichProcessExitWithStderr = (
       error: EffectAcpErrors.AcpError,
     ): Effect.Effect<EffectAcpErrors.AcpError> =>
-      error._tag !== "AcpProcessExitedError" || (error.stderr?.trim().length ?? 0) > 0
-        ? Effect.succeed(error)
-        : Deferred.await(stderrDrained).pipe(
+      Effect.gen(function* () {
+        const checkSandboxMissingCommand =
+          sandboxWrapperInfo !== undefined &&
+          (error._tag === "AcpProcessExitedError" || error._tag === "AcpTransportError") &&
+          (yield* Ref.get(initializeStateRef))._tag !== "Started";
+        const needsStderrEnrichment =
+          error._tag === "AcpProcessExitedError" && (error.stderr?.trim().length ?? 0) === 0;
+        if (!checkSandboxMissingCommand && !needsStderrEnrichment) {
+          return error;
+        }
+        if (error._tag === "AcpProcessExitedError") {
+          yield* Deferred.await(stderrDrained).pipe(
             Effect.timeout("250 millis"),
+            withWallClock,
             Effect.ignore,
-            Effect.andThen(Ref.get(stderrTailRef)),
-            Effect.map((tail) => {
-              const stderr = sanitizeAcpStderrExcerpt(tail);
-              return stderr.length === 0
-                ? error
-                : new EffectAcpErrors.AcpProcessExitedError({
-                    ...(error.code !== undefined ? { code: error.code } : {}),
-                    ...(error.pid !== undefined ? { pid: error.pid } : {}),
-                    stderr,
-                    ...(error.cause !== undefined ? { cause: error.cause } : {}),
-                  });
-            }),
           );
+        }
+        const rawTail = yield* Ref.get(stderrTailRef);
+        if (checkSandboxMissingCommand && sandboxWrapperInfo !== undefined) {
+          const stderrForCheck =
+            rawTail.trim().length > 0
+              ? rawTail
+              : error._tag === "AcpProcessExitedError"
+                ? (error.stderr ?? "")
+                : "";
+          if (
+            isAgentSandboxMissingCommandExit({
+              sandboxKind: sandboxWrapperInfo.sandboxKind,
+              targetCommand: sandboxWrapperInfo.targetCommand,
+              exitCode: error._tag === "AcpProcessExitedError" ? error.code : undefined,
+              stderr: stderrForCheck,
+            })
+          ) {
+            return new EffectAcpErrors.AcpSpawnError({
+              command: options.spawn.command,
+              cause: PlatformError.systemError({
+                _tag: "NotFound",
+                module: "ChildProcess",
+                method: "spawn",
+                description: "Sandboxed ACP command was not found",
+              }),
+            });
+          }
+        }
+        if (!needsStderrEnrichment) {
+          return error;
+        }
+        const stderr = sanitizeAcpStderrExcerpt(rawTail);
+        return stderr.length === 0
+          ? error
+          : new EffectAcpErrors.AcpProcessExitedError({
+              ...(error.code !== undefined ? { code: error.code } : {}),
+              ...(error.pid !== undefined ? { pid: error.pid } : {}),
+              stderr,
+              ...(error.cause !== undefined ? { cause: error.cause } : {}),
+            });
+      });
 
     const recordTermination = Effect.fn("AcpSessionRuntime.recordTermination")(function* (
       error: EffectAcpErrors.AcpError,
@@ -1681,6 +1729,12 @@ export const make = (
       shell: containedSpawnCommand.shell,
       ...(geminiHome ? { allowDirectories: [geminiHome] } : {}),
     });
+    if (sandboxedSpawnCommand.sandboxKind !== "none" && !containedSpawnCommand.shell) {
+      sandboxWrapperInfo = {
+        sandboxKind: sandboxedSpawnCommand.sandboxKind,
+        targetCommand: containedSpawnCommand.command,
+      };
+    }
     const sandboxedSpawnEnv = withAgentSandboxEnv(
       spawnEnvironment,
       sandboxedSpawnCommand.sandboxKind,

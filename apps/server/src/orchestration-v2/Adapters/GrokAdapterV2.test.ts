@@ -32,6 +32,7 @@ import { ProviderAdapterV2RuntimePolicy } from "../ProviderAdapter.ts";
 import * as RuntimePolicy from "../RuntimePolicy.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { acpPermissionDisposition } from "../../provider/acp/AcpClientPolicy.ts";
+import { unwrapAgentSandboxCommand } from "../../provider/AgentSandbox.ts";
 import {
   AcpProviderCapabilitiesV2,
   acpCompletedTurnShouldTerminalizeTool,
@@ -310,7 +311,8 @@ describe("Grok launch permission mode", () => {
     Effect.gen(function* () {
       const launches: Array<ReadonlyArray<string>> = [];
       const childProcessSpawner = ChildProcessSpawner.make((command) => {
-        if (command._tag === "StandardCommand") launches.push(command.args);
+        if (command._tag === "StandardCommand")
+          launches.push(unwrapAgentSandboxCommand(command.command, command.args).args);
         return Effect.fail(
           PlatformError.systemError({
             _tag: "NotFound",
