@@ -5,6 +5,7 @@ import {
   McpCapabilityUnavailableError,
   OrchestratorMcpFailure,
   PreviewAutomationUnavailableError,
+  type ProjectId,
   type ProviderInstanceId,
   type RuntimeMode,
   type ThreadId,
@@ -50,6 +51,12 @@ export interface McpClientCaller {
   readonly label: string;
   /** Read only, or the most the threads it starts or changes may run with. */
   readonly access: AuthMcpClientAccess;
+  /** True for static MCP client tokens (not OAuth approvals or fleet coordinator grants). */
+  readonly staticToken?: boolean;
+  /** Optional project allowlist enforced on static MCP client tokens. */
+  readonly projectIds?: ReadonlyArray<ProjectId>;
+  /** Explicit fleet permission for static MCP client tokens (false by default). */
+  readonly allowFleet?: boolean;
   /**
    * The coordinator epoch the calling machine names for each linked project
    * it coordinates, from its request. A worker machine that saw a newer

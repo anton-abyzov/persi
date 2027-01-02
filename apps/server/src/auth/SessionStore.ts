@@ -12,6 +12,7 @@ import {
   type AuthClientSession,
   type AuthEnvironmentScope,
   type ClientSurface,
+  ProjectId,
   RuntimeMode,
   type ServerAuthSessionMethod,
 } from "@specweave-studio/contracts";
@@ -85,6 +86,12 @@ export interface VerifiedSession {
   readonly proofKeyThumbprint?: string;
   /** The most an MCP client approved through OAuth may hand to the threads it drives. */
   readonly runtimeModeCeiling?: RuntimeMode;
+  /** Whether an `mcp-client` session was minted as a static token or through OAuth. */
+  readonly mcpTokenSource?: "static" | "oauth";
+  /** Optional project allowlist enforced on static MCP client tokens. */
+  readonly projectIds?: ReadonlyArray<ProjectId>;
+  /** Explicit fleet permission for static MCP client tokens (disabled by default). */
+  readonly allowFleet?: boolean;
   /** The approved device this session was minted for (1327), from its signed claims. */
   readonly boundDevice?: SessionDeviceBinding;
 }
@@ -497,6 +504,9 @@ export class SessionStore extends Context.Service<
       readonly client?: AuthClientMetadata;
       readonly proofKeyThumbprint?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
+      readonly mcpTokenSource?: "static" | "oauth";
+      readonly projectIds?: ReadonlyArray<ProjectId>;
+      readonly allowFleet?: boolean;
       /** Signed into the token, so the device gate does not depend on any list to find it. */
       readonly boundDevice?: SessionDeviceBinding;
       /**
@@ -606,6 +616,9 @@ const SessionClaims = Schema.Struct({
   method: Schema.Literals(["browser-session-cookie", "bearer-access-token", "dpop-access-token"]),
   jkt: Schema.optionalKey(Schema.String),
   rtc: Schema.optionalKey(RuntimeMode),
+  src: Schema.optionalKey(Schema.Literals(["static", "oauth"])),
+  prj: Schema.optionalKey(Schema.Array(ProjectId)),
+  flt: Schema.optionalKey(Schema.Boolean),
   dev: Schema.optionalKey(DeviceBindingClaim),
   iat: Schema.Number,
   exp: Schema.Number,
@@ -963,6 +976,9 @@ export const make = Effect.gen(function* () {
         method: input?.method ?? "browser-session-cookie",
         ...(input?.proofKeyThumbprint ? { jkt: input.proofKeyThumbprint } : {}),
         ...(input?.runtimeModeCeiling ? { rtc: input.runtimeModeCeiling } : {}),
+        ...(input?.mcpTokenSource ? { src: input.mcpTokenSource } : {}),
+        ...(input?.projectIds && input.projectIds.length > 0 ? { prj: input.projectIds } : {}),
+        ...(input?.allowFleet !== undefined ? { flt: input.allowFleet } : {}),
         ...(input?.boundDevice
           ? { dev: { k: input.boundDevice.key, a: input.boundDevice.approval } }
           : {}),
@@ -1181,6 +1197,9 @@ export const make = Effect.gen(function* () {
         scopes: claims.scopes,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
         ...(claims.rtc ? { runtimeModeCeiling: claims.rtc } : {}),
+        ...(claims.src ? { mcpTokenSource: claims.src } : {}),
+        ...(claims.prj && claims.prj.length > 0 ? { projectIds: claims.prj } : {}),
+        ...(claims.flt !== undefined ? { allowFleet: claims.flt } : {}),
         ...deviceBindingOfClaim(claims.dev),
       } satisfies VerifiedSession;
     },

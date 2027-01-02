@@ -24,6 +24,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { guardCliCallers } from "./McpCliAccess.ts";
+import { guardStaticTokenCallers } from "./McpStaticTokenAccess.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./OrchestratorMcpService.ts";
 import { recordToolCall } from "./RunToolLog.ts";
@@ -560,11 +561,17 @@ export const toLayer = <Tools extends Record<string, Tool.Any>, EX = never, RX =
           ? checkedHandlers<Toolkit.HandlersFrom<Tools>>(yield* build)
           : checked!;
         return markFinalRefusals(
-          guardCliCallers(
-            guardSingleHopCallers(
-              toolkit,
-              guardAdvisorCallers(toolkit, handlers, threads),
-              threads,
+          guardStaticTokenCallers(
+            guardCliCallers(
+              guardSingleHopCallers(
+                toolkit,
+                guardAdvisorCallers(toolkit, handlers, threads),
+                threads,
+              ),
+              {
+                threads,
+                scheduledTasks,
+              },
             ),
             {
               threads,
@@ -621,19 +628,28 @@ export const toWorkerLayer = <Tools extends Record<string, Tool.Any>, EX = never
         const projects = yield* ProjectService.ProjectService;
         const declarations = Effect.isEffect(build) ? yield* build : build;
         const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
-        const handlers = guardCliCallers(
-          guardSingleHopCallers(
-            toolkit,
-            guardAdvisorCallers(
+        const scheduledTasks = yield* Effect.serviceOption(
+          ScheduledTaskService.ScheduledTaskService,
+        );
+        const handlers = guardStaticTokenCallers(
+          guardCliCallers(
+            guardSingleHopCallers(
               toolkit,
-              checkedHandlers<Toolkit.HandlersFrom<Tools>>(declarations),
+              guardAdvisorCallers(
+                toolkit,
+                checkedHandlers<Toolkit.HandlersFrom<Tools>>(declarations),
+                threads,
+              ),
               threads,
             ),
-            threads,
+            {
+              threads,
+              scheduledTasks,
+            },
           ),
           {
             threads,
-            scheduledTasks: yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService),
+            scheduledTasks,
           },
         );
         const guard = refuseCoordinatorCaller(projects);

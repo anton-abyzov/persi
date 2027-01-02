@@ -6,6 +6,7 @@ import {
   AuthSessionId,
   AUTH_MCP_CLIENT_TOKEN_MAX_TTL_SECONDS,
   EnvironmentId,
+  ProjectId,
   AuthStandardClientScopes,
 } from "@specweave-studio/contracts";
 import * as Console from "effect/Console";
@@ -503,6 +504,8 @@ export function formatIssuedMcpClientToken(
         tokenType: issued.tokenType,
         label: issued.label,
         access: issued.access,
+        ...(issued.projectIds !== undefined ? { projectIds: issued.projectIds } : {}),
+        allowFleet: issued.allowFleet,
         expiresAt,
       },
       null,
@@ -513,9 +516,11 @@ export function formatIssuedMcpClientToken(
     [
       `Issued MCP client token ${issued.sessionId} for ${issued.label}.`,
       `Access: ${issued.access}`,
+      `Projects: ${issued.projectIds !== undefined ? issued.projectIds.join(", ") : "all projects"}`,
+      `Fleet: ${issued.allowFleet ? "enabled" : "disabled"}`,
       `Expires: ${expiresAt}`,
       "",
-      `Authorization: Bearer ${issued.token}`,
+      `Authorization: ${issued.tokenType} ${issued.token}`,
       "",
       "Send that header to this machine's /mcp URL. The token is shown only now; store it",
       `in the client's secret settings. Revoke it with \`auth mcp-token revoke ${issued.sessionId}\`.`,
@@ -557,6 +562,16 @@ const mcpTokenCreateCommand = Command.make("create", {
     Flag.withDescription("Lifetime, for example `7d` or `30d` (the default). At most 90 days."),
     Flag.optional,
   ),
+  project: Flag.String("project").pipe(
+    Flag.withDescription(
+      "Restrict the token to one or more project IDs (repeat `--project <id>`).",
+    ),
+    Flag.atLeast(0),
+  ),
+  allowFleet: Flag.Boolean("allow-fleet").pipe(
+    Flag.withDescription("Explicitly allow fleet / cross-machine tools (disabled by default)."),
+    Flag.withDefault(false),
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -571,12 +586,16 @@ const mcpTokenCreateCommand = Command.make("create", {
         });
       }
       const ttl = yield* mcpTokenTtlSeconds(flags.ttl);
+      const projectIds =
+        flags.project.length > 0 ? flags.project.map((id) => ProjectId.make(id.trim())) : undefined;
       return yield* runWithEnvironmentAuth(
         flags,
         (environmentAuth) =>
           EnvironmentAuth.mintStaticMcpClientToken(environmentAuth, {
             label: flags.label,
             access: flags.access,
+            ...(projectIds !== undefined ? { projectIds } : {}),
+            allowFleet: flags.allowFleet,
             ...(ttl.ttlSeconds === undefined ? {} : { ttl: Duration.seconds(ttl.ttlSeconds) }),
           }).pipe(
             Effect.flatMap((issued) =>
@@ -587,7 +606,13 @@ const mcpTokenCreateCommand = Command.make("create", {
           callLive(access, "issue an MCP client token", (client, headers) =>
             client.auth.mcpClientToken({
               headers,
-              payload: { label: flags.label, access: flags.access, ...ttl },
+              payload: {
+                label: flags.label,
+                access: flags.access,
+                ...(projectIds !== undefined ? { projectIds } : {}),
+                allowFleet: flags.allowFleet,
+                ...ttl,
+              },
             }),
           ).pipe(
             Effect.flatMap((issued) =>

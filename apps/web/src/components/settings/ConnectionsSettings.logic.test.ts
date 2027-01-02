@@ -1,9 +1,13 @@
+import { AuthSessionId, ProjectId } from "@specweave-studio/contracts";
 import type { AdvertisedEndpoint, DesktopWslState } from "@specweave-studio/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   applyWslEnableSelection,
   canDisableTailscaleHttpsEndpoint,
+  buildStaticMcpTokenReissuePayload,
   canRevokeOtherClients,
+  formatStaticMcpTokenNoticeReason,
+  formatStaticMcpTokenScopeBadges,
   isQrShareableEndpoint,
   isWslSettingsRowVisible,
   resolveTailscaleHttpsRowState,
@@ -463,5 +467,69 @@ describe("revokeClientNotice", () => {
       description: "Removed on this Mac. Removal on your other Macs is pending and will retry.",
     });
   });
+});
 
+describe("static MCP token notices and reissue helpers (2154 T-03)", () => {
+  it("explains every notice reason plainly", () => {
+    expect(formatStaticMcpTokenNoticeReason("fleet_disabled_by_default")).toContain("Fleet");
+    expect(formatStaticMcpTokenNoticeReason("connect_dpop_required")).toContain("DPoP");
+    expect(formatStaticMcpTokenNoticeReason("revoked")).toContain("revoked");
+  });
+
+  it("builds a one-click reissue payload preserving scope and downgrading unbound Connect full-access to auto", () => {
+    const sid = AuthSessionId.make("sess-old");
+    const projA = ProjectId.make("proj-a");
+
+    expect(
+      buildStaticMcpTokenReissuePayload({
+        sessionId: sid,
+        label: "remote-bot",
+        access: "full-access",
+        projectIds: [projA],
+        allowFleet: false,
+        reasons: ["fleet_disabled_by_default", "connect_dpop_required"],
+      }),
+    ).toEqual({
+      label: "remote-bot",
+      access: "auto",
+      projectIds: [projA],
+      allowFleet: false,
+      replacesSessionId: sid,
+    });
+
+    expect(
+      buildStaticMcpTokenReissuePayload({
+        sessionId: sid,
+        label: "revoked-bot",
+        access: "read-only",
+        allowFleet: true,
+        reasons: ["revoked"],
+      }),
+    ).toEqual({
+      label: "revoked-bot",
+      access: "read-only",
+      allowFleet: true,
+      replacesSessionId: sid,
+    });
+  });
+
+  it("formats concise scope badges for static MCP tokens", () => {
+    expect(formatStaticMcpTokenScopeBadges(undefined)).toEqual([]);
+    expect(
+      formatStaticMcpTokenScopeBadges({
+        staticToken: true,
+        access: "auto",
+        projectIds: [ProjectId.make("p1")],
+        allowFleet: false,
+      }),
+    ).toEqual(["Static MCP", "auto", "1 project", "Fleet off"]);
+    expect(
+      formatStaticMcpTokenScopeBadges({
+        staticToken: true,
+        access: "full-access",
+        allowFleet: true,
+        narrowedReasons: ["connect_dpop_required"],
+      }),
+    ).toEqual(["Static MCP", "full-access", "All projects", "Fleet on", "Narrowed"]);
+  });
 });
