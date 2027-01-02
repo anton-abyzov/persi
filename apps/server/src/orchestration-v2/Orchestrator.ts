@@ -2024,7 +2024,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const decodePersistedHeldContinuationsJson = Schema.decodeUnknownOption(
     Schema.fromJsonString(Schema.Array(Schema.Unknown)),
   );
-  const encodePersistedHeldContinuationsJson = Schema.encodeSync(
+  const encodePersistedHeldContinuationsJson = Schema.encodeEffect(
     Schema.fromJsonString(Schema.Array(PersistedHeldUnfinishedContinuationRecord)),
   );
   const HELD_UNFINISHED_CONTINUATION_MAX_AGE_MS = 24 * 60 * 60_000;
@@ -2087,7 +2087,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       yield* fileSystem.makeDirectory(path.dirname(heldContinuationsFilePath), { recursive: true });
       const tmpPath = `${heldContinuationsFilePath}.tmp-${process.pid}-${yield* Clock.currentTimeMillis}`;
-      const serialized = encodePersistedHeldContinuationsJson(
+      const serialized = yield* encodePersistedHeldContinuationsJson(
         entries.map((entry) => ({
           threadId: entry.threadId,
           completedRunId: entry.completedRunId,
