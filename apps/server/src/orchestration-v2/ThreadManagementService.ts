@@ -522,15 +522,28 @@ const make = Effect.gen(function* () {
           runIds: [command.limitRecovery.runId],
         });
         const stop = runs[0]?.completedAt;
-        const affinity = yield* availability.value.bind(
+        const bound = yield* availability.value.bind(
           thread.providerInstanceId,
           command.limitRecoveryPolicyArm
             ? stop
               ? DateTime.toEpochMillis(stop)
               : -Infinity
             : undefined,
+          !command.limitRecoveryPolicyArm,
         );
-        if (affinity)
+        const affinity =
+          command.limitRecoveryExpectedPool &&
+          bound?.quotaPoolId !== command.limitRecoveryExpectedPool
+            ? null
+            : bound;
+        if (affinity === null && !command.limitRecoveryPolicyArm && command.limitRecovery.checkNow)
+          return yield* new Orchestrator.OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "Could not verify the current account. Check the provider sign-in and try again.",
+          });
+        if (affinity !== undefined)
           return yield* orchestrator.dispatch({ ...command, limitRecoveryAffinity: affinity });
       }
       return yield* orchestrator.dispatch(yield* withSenderRun(command));

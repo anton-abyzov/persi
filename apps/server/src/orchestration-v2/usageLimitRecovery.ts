@@ -443,6 +443,7 @@ export function updateLimitRecovery(
   if (update === null) return null;
   const same =
     previous?.runId === update.runId && previous.resetAt === update.resetAt ? previous : null;
+  const armedAffinity = affinity ?? same?.armedAffinity;
   return {
     ...update,
     autoResume: update.autoResume ?? same?.autoResume ?? false,
@@ -454,17 +455,14 @@ export function updateLimitRecovery(
           availability: {
             ...same.availability,
             status: "unknown" as const,
-            reason: "choice-updated",
+            reason:
+              update.autoResume === undefined && same.availability.reason === "unbound"
+                ? "unbound"
+                : "choice-updated",
           },
         }
       : {}),
-    ...(update.autoResume === true
-      ? affinity
-        ? { armedAffinity: affinity }
-        : {}
-      : same?.armedAffinity
-        ? { armedAffinity: same.armedAffinity }
-        : {}),
+    ...(armedAffinity ? { armedAffinity } : {}),
     // Turning the resume off ends the person's arm with it.
     explicitArm:
       update.autoResume === true
@@ -489,15 +487,30 @@ export function threadWithLimitRecovery<
   commandId: OrchestrationV2ServerCommand["commandId"],
   now: DateTime.Utc,
   policyArm = false,
-  affinity?: NonNullable<OrchestrationV2LimitRecovery["armedAffinity"]>,
+  affinity?: NonNullable<OrchestrationV2LimitRecovery["armedAffinity"]> | null,
 ): T {
-  const limitRecovery = updateLimitRecovery(
+  let limitRecovery = updateLimitRecovery(
     thread.limitRecovery,
     update,
     commandId,
     policyArm,
-    affinity,
+    affinity ?? undefined,
   );
+  if (affinity === null && limitRecovery?.autoResume && !limitRecovery.armedAffinity) {
+    // A failed native bind must never look like a provider whose reset
+    // alone permits a resume. Request a fresh check on the next sweep.
+    const at = DateTime.formatIso(now);
+    limitRecovery = {
+      ...limitRecovery,
+      availability: {
+        status: "unknown",
+        reason: "stale",
+        checkedAt: at,
+        retryAt: at,
+        threadUpdatedAt: at,
+      },
+    };
+  }
   return {
     ...thread,
     limitRecovery,

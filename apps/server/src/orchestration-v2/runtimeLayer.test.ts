@@ -5245,6 +5245,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "early",
     "policy-queue",
     "policy-after-reset",
+    "unbound-after-reset",
     "no-reset",
     "expired-reset",
     "cancel-race",

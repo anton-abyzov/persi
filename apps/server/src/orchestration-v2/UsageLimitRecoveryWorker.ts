@@ -837,6 +837,7 @@ export const makeSweep = Effect.gen(function* () {
         ? { writeCount, snooze: preferences.snoozeLimitedThreads, readAtMs: nowMs }
         : null,
     );
+    const prepared = new Map<string, string | undefined>();
     for (const candidate of candidates) {
       yield* Effect.gen(function* () {
         let thread = candidate;
@@ -876,6 +877,21 @@ export const makeSweep = Effect.gen(function* () {
         const armOrRearm = arm?.type === "thread.metadata.update" ? arm : rearm;
         if (armOrRearm) {
           if ((yield* Ref.get(refused)).has(armOrRearm.commandId)) return;
+          // Warm a stale profile once before the initial policy bind. An
+          // already unbound arm goes through the timestamp checks below.
+          if (
+            armOrRearm.type === "thread.metadata.update" &&
+            armOrRearm.limitRecovery?.autoResume &&
+            Option.isSome(registry) &&
+            !prepared.has(thread.providerInstanceId)
+          ) {
+            const oldPool = yield* Availability.refreshStaleIdentity(
+              registry.value,
+              thread.providerInstanceId,
+              true,
+            );
+            prepared.set(thread.providerInstanceId, oldPool);
+          }
           yield* admission.withLock(
             shell.projectId,
             Effect.gen(function* () {
@@ -927,7 +943,12 @@ export const makeSweep = Effect.gen(function* () {
                   // an arm; it is armed once it is back there.
                   const ranOn = yield* stoppedOn(current);
                   if (ranOn !== undefined && ranOn !== current.providerInstanceId) return;
-                  yield* send({ ...freshArm, ...(yield* armWindows(current)) });
+                  const expectedPool = prepared.get(current.providerInstanceId);
+                  yield* send({
+                    ...freshArm,
+                    ...(expectedPool ? { limitRecoveryExpectedPool: expectedPool } : {}),
+                    ...(yield* armWindows(current)),
+                  });
                 }),
               );
             }),

@@ -4277,7 +4277,12 @@ export type OrchestrationV2ServerCommand =
       readonly continuesInWorktree?: true;
       /** Observed by the server on the stopped run's provider, never supplied by a client. */
       readonly limitSpentWindows?: { readonly runId: RunId; readonly ids: ReadonlyArray<string> };
-      readonly limitRecoveryAffinity?: NonNullable<OrchestrationV2LimitAvailability["affinity"]>;
+      /** Pool seen by the worker before refreshing stale identity outside the lock. */
+      readonly limitRecoveryExpectedPool?: string;
+      /** Null means a native check is required but the binding is not yet available. */
+      readonly limitRecoveryAffinity?: NonNullable<
+        OrchestrationV2LimitAvailability["affinity"]
+      > | null;
       readonly limitAvailability?: {
         readonly runId: RunId;
         readonly requestId: CommandId | undefined;

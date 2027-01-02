@@ -42,6 +42,7 @@ import {
   applyLimitObservation,
   hasFreshLimitPermission,
   limitChainSuffix,
+  limitRearmDelayMs,
   updateLimitRecovery,
 } from "./usageLimitRecovery.ts";
 
@@ -477,6 +478,28 @@ it("requires fresh proof and preserves cancellation, snooze, CAS and repeated-fa
   );
   assert.equal(updated?.autoResume, true);
   assert.equal(updated?.availability?.status, "unknown");
+  const rearmed = updateLimitRecovery(
+    permitted.limitRecovery,
+    { runId: thread.latestRunId!, resetAt, autoResume: true },
+    CommandId.make("stale-rearm"),
+  );
+  assert.deepEqual(rearmed?.armedAffinity, permitted.limitRecovery.armedAffinity);
+  assert.isUndefined(rearmed?.availability);
+  const retry = {
+    ...permitted,
+    latestRunCompletedAt: DateTime.makeUnsafe(0),
+    limitRecovery: {
+      ...permitted.limitRecovery,
+      requestId: CommandId.make(`limit-arm:x${limitChainSuffix(1, 0)}`),
+    },
+  };
+  const due = limitRearmDelayMs(1);
+  retry.limitRecovery.availability = {
+    ...observation,
+    checkedAt: DateTime.formatIso(DateTime.makeUnsafe(due - 1)),
+  };
+  assert.isNull(limitRecoveryCommand(retry, true, due - 1));
+  assert.equal(limitRecoveryCommand(retry, true, due)?.type, "message.dispatch");
   assert.isNull(
     applyLimitObservation(
       { ...thread, deletedAt: null },
@@ -509,6 +532,7 @@ it.effect("freezes identity at arm time and refuses an account change before the
         refreshInstance: () =>
           Effect.sync(() => {
             probes++;
+            current = snapshot(0);
             return [current];
           }),
       }),
@@ -534,6 +558,21 @@ it.effect("freezes identity at arm time and refuses an account change before the
       assert.equal(probes, 0);
       current = { ...current, checkedAt: "1969-12-31T23:00:00.000Z" };
       assert.isNull(yield* service.bind(id));
+      assert.equal(probes, 0);
+      assert.deepEqual(yield* service.bind(id, undefined, true), bound);
+      assert.equal(probes, 1);
+      current = { ...current, checkedAt: "1969-12-31T23:00:00.000Z" };
+      yield* Availability.refreshStaleIdentity(yield* Providers.ProviderRegistry, id, true);
+      assert.deepEqual(yield* service.bind(id, -1000), bound);
+      assert.equal(probes, 2);
+      current = {
+        ...current,
+        usageLimits: {
+          ...current.usageLimits!,
+          accountChangedAt: DateTime.formatIso(DateTime.makeUnsafe(0)),
+        },
+      };
+      assert.isNull(yield* service.bind(id, -1000));
     }).pipe(Effect.provide(Layer.provideMerge(Availability.layer, deps)));
   }),
 );
@@ -542,10 +581,13 @@ it.effect("captures the server identity for both user and policy arms", () =>
   Effect.gen(function* () {
     const sent: OrchestrationV2ServerCommand[] = [];
     const bound: string[] = [];
+    let missing = false;
     const deps = Layer.mergeAll(
       Layer.mock(Availability.UsageLimitAvailability)({
-        bind: (instanceId) =>
+        bind: (instanceId, stop, refresh) =>
           Effect.sync(() => {
+            assert.equal(refresh, stop === undefined);
+            if (missing) return null;
             bound.push(instanceId);
             return candidate().limitRecovery!.armedAffinity!;
           }),
@@ -577,8 +619,24 @@ it.effect("captures the server identity for both user and policy arms", () =>
         commandId: CommandId.make("policy-choice"),
         limitRecoveryPolicyArm: true,
       });
-    }).pipe(Effect.provide(ThreadManagement.layer), Effect.provide(deps));
-    assert.deepEqual(bound, [id, id]);
+      yield* service.dispatch({
+        ...command,
+        commandId: CommandId.make("switched-while-refreshing"),
+        limitRecoveryExpectedPool: "prior-pool",
+        limitRecoveryPolicyArm: true,
+      });
+      assert.isNull(sent[2]?.type === "thread.metadata.update" && sent[2].limitRecoveryAffinity);
+      missing = true;
+      const failed = yield* Effect.exit(
+        service.dispatch({
+          ...command,
+          limitRecovery: { ...command.limitRecovery, checkNow: true },
+        }),
+      );
+      assert.equal(failed._tag, "Failure");
+      assert.lengthOf(sent, 3);
+    }).pipe(Effect.provide(Layer.provideMerge(ThreadManagement.layer, deps)));
+    assert.deepEqual(bound, [id, id, id]);
     assert.deepEqual(
       sent[0]?.type === "thread.metadata.update" && sent[0].limitRecoveryAffinity,
       candidate().limitRecovery!.armedAffinity,

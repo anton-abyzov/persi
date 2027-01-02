@@ -26,6 +26,7 @@ export const verifyNativeRecovery = (
     | "early"
     | "policy-queue"
     | "policy-after-reset"
+    | "unbound-after-reset"
     | "no-reset"
     | "expired-reset"
     | "cancel-race"
@@ -151,7 +152,8 @@ export const verifyNativeRecovery = (
         },
       ],
     });
-    const policy = scenario === "policy-queue" || scenario === "policy-after-reset";
+    const unbound = scenario === "unbound-after-reset";
+    const policy = scenario === "policy-queue" || scenario === "policy-after-reset" || unbound;
     if (scenario === "policy-queue") {
       yield* orchestrator.dispatch({
         type: "message.dispatch",
@@ -173,11 +175,13 @@ export const verifyNativeRecovery = (
       commandId: CommandId.make(`arm:${threadId}`),
       threadId,
       limitRecovery: { runId: run.id, resetAt, autoResume: true },
-      limitRecoveryAffinity: {
-        instanceId: modelSelection.instanceId,
-        continuationKey: "opaque",
-        quotaPoolId: `codex:sha256:${"a".repeat(64)}`,
-      },
+      limitRecoveryAffinity: unbound
+        ? null
+        : {
+            instanceId: modelSelection.instanceId,
+            continuationKey: "opaque",
+            quotaPoolId: `codex:sha256:${"a".repeat(64)}`,
+          },
     });
     const candidate = (yield* projections.getLimitRecoveryCandidates({
       now,
@@ -186,7 +190,24 @@ export const verifyNativeRecovery = (
     })).find((thread) => thread.id === threadId)!;
     assert.isDefined(candidate);
     assert.isNull(limitRecoveryCommand(candidate, false, DateTime.toEpochMillis(now)));
-    yield* TestClock.adjust(scenario === "policy-after-reset" ? "8 days" : "1 second");
+    yield* TestClock.adjust(scenario === "policy-after-reset" || unbound ? "8 days" : "1 second");
+    if (unbound) {
+      const at = DateTime.toEpochMillis(yield* DateTime.now);
+      assert.isNull(limitRecoveryCommand(candidate, true, at));
+      // Simulate an outdated sender relying on the reset alone.
+      const plain = limitRecoveryCommand(
+        {
+          ...candidate,
+          limitRecovery: { ...candidate.limitRecovery!, availability: undefined },
+        },
+        true,
+        at,
+      );
+      assert.equal(plain?.type, "message.dispatch");
+      yield* orchestrator.dispatch(plain!);
+      assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
+      return;
+    }
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     if (scenario === "cancel-race")
       yield* orchestrator.dispatch({
@@ -222,6 +243,10 @@ export const verifyNativeRecovery = (
       assert.isNull(limitRecoveryCommand(checked, false, Date.parse(checkedAt)));
       return;
     }
+    assert.equal(
+      checked.limitRecovery?.availability?.threadUpdatedAt,
+      DateTime.formatIso(checked.updatedAt),
+    );
     const command = limitRecoveryCommand(checked, false, Date.parse(checkedAt));
     assert.isNotNull(command);
     if (scenario === "stale") yield* TestClock.adjust("61 seconds");

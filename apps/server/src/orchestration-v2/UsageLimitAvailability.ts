@@ -34,7 +34,10 @@ export class UsageLimitAvailability extends Context.Service<
     readonly bind: (
       id: ProviderInstanceId,
       policyStopMs?: number,
-    ) => Effect.Effect<NonNullable<OrchestrationV2LimitAvailability["affinity"]> | null>;
+      refreshStale?: boolean,
+    ) => Effect.Effect<
+      NonNullable<OrchestrationV2LimitAvailability["affinity"]> | null | undefined
+    >;
     readonly check: (thread: Projections.ProjectionLimitRecoveryCandidate) => Effect.Effect<Result>;
   }
 >()("specweave-studio/orchestration-v2/UsageLimitAvailability") {}
@@ -44,6 +47,33 @@ const pool = (provider: ServerProvider | undefined) => {
   const id = provider?.usageLimits?.quotaPoolId;
   return id && /^codex:sha256:[a-f0-9]{64}$/.test(id) ? id : undefined;
 };
+
+const identityFresh = (provider: ServerProvider | undefined, now: number) =>
+  nativeSnapshotAuthorized(provider, now) &&
+  freshObservation(provider?.usageLimits?.quotaPoolObservedAt, now) &&
+  !!pool(provider);
+
+/** Refresh before admission, never while holding project or settings locks. */
+export const refreshStaleIdentity = (
+  providers: Providers.ProviderRegistry["Service"],
+  id: ProviderInstanceId,
+  policy = false,
+) =>
+  Effect.gen(function* () {
+    const provider = (yield* providers.getProviders).find((p) => p.instanceId === id);
+    // Without even a cached pool, leave the stop to the timestamp-checked
+    // retry. A manual confirmation can choose the current profile.
+    if (
+      provider?.driver !== "codex" ||
+      (policy && !pool(provider)) ||
+      identityFresh(provider, yield* Clock.currentTimeMillis)
+    )
+      return;
+    yield* providers
+      .refreshInstance(id, { fresh: true })
+      .pipe(Effect.timeoutOption("20 seconds"), Effect.ignoreCause);
+    return pool(provider);
+  });
 
 export const layer = Layer.effect(
   UsageLimitAvailability,
@@ -56,21 +86,23 @@ export const layer = Layer.effect(
     // One bounded metadata probe per profile per minute, including repeated manual clicks.
     // Durable retryAt below also preserves automatic backoff across server restarts.
     const lastChecks = new Map<ProviderInstanceId, number>();
-    const bind = (id: ProviderInstanceId, policyStopMs?: number) =>
+    const bind = (id: ProviderInstanceId, policyStopMs?: number, refreshStale = false) =>
       Effect.gen(function* () {
+        if (refreshStale) yield* refreshStaleIdentity(providers, id);
         const instance = yield* instances.getInstance(id);
+        // Undefined means a provider without native checks. Null means a
+        // Codex stop that still requires proof, even after its reset.
+        if (instance && instance.driverKind !== "codex") return undefined;
         const current = (yield* providers.getProviders).find((p) => p.instanceId === id);
         const now = yield* Clock.currentTimeMillis;
         const quotaPoolId = pool(current);
         if (
           !instance?.enabled ||
-          instance.driverKind !== "codex" ||
           !quotaPoolId ||
           (policyStopMs !== undefined &&
             (!Number.isFinite(policyStopMs) ||
               Date.parse(current?.usageLimits?.accountChangedAt ?? "") >= policyStopMs)) ||
-          !nativeSnapshotAuthorized(current, now) ||
-          !freshObservation(current?.usageLimits?.quotaPoolObservedAt, now)
+          !identityFresh(current, now)
         )
           return null;
         return {
