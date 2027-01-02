@@ -9,7 +9,7 @@ import {
 const search = { project: "specweave", machine: "m4", checkout: "m4:p1" };
 
 describe("settingsPageScope", () => {
-  it("makes App and Agents pages global", () => {
+  it("makes App, Routines and Mods pages global", () => {
     for (const page of [
       "general",
       "appearance",
@@ -17,13 +17,30 @@ describe("settingsPageScope", () => {
       "snap-shot",
       "privacy",
       "archived",
-      "agents",
       "scheduled-tasks",
       "mods",
     ]) {
       expect(settingsPageScope(`/settings/${page}`)).toBe("global");
       expect(effectiveSettingsSearch(`/settings/${page}`, search)).toEqual({});
     }
+  });
+
+  it("lets Instructions apply to all machines or one picked machine while ignoring project scope", () => {
+    expect(settingsPageScope("/settings/agents")).toBe("machine");
+    expect(settingsPageScopeOptions("/settings/agents")).toEqual({
+      singleMachine: false,
+      wording: "applying",
+    });
+    expect(effectiveSettingsSearch("/settings/agents", search)).toEqual({ machine: "m4" });
+    expect(effectiveSettingsSearch("/settings/agents", { project: "specweave" })).toEqual({});
+    expect(effectiveSettingsSearch("/settings/agents", {})).toEqual({});
+    expect(settingsSearchAfterScopeChange("/settings/agents", search, { machine: "m5" })).toEqual({
+      project: "specweave",
+      machine: "m5",
+    });
+    expect(settingsSearchAfterScopeChange("/settings/agents", search, {})).toEqual({
+      project: "specweave",
+    });
   });
 
   it("lets Models > Defaults apply to all machines or one picked machine (1709)", () => {
@@ -100,5 +117,4 @@ describe("settingsPageScope", () => {
     // The project and a picked machine both stay in the URL.
     expect(effectiveSettingsSearch("/settings/skills", search)).toEqual(search);
   });
-
 });

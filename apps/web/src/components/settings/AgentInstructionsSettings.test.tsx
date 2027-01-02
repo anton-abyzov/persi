@@ -4,7 +4,7 @@ import {
   LEGACY_DEFAULT_AGENT_INSTRUCTIONS,
   ProjectId,
 } from "@specweave-studio/contracts";
-import { act, type ReactNode } from "react";
+import { StrictMode, act, type ReactNode } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   responseStyle: "concise" as "concise" | "detailed",
   mixedWorkflow: false,
   update: vi.fn<(patch: ScopedSettingsPatch) => void>(),
+  confirm: vi.fn<(message: string, options?: unknown) => Promise<boolean> | undefined>(),
 }));
 
 function environments() {
@@ -48,6 +49,9 @@ function targets() {
   }));
 }
 
+vi.mock("../../confirmDialog", () => ({
+  requestConfirmDialog: (...args: [string, unknown?]) => state.confirm(...args),
+}));
 vi.mock("./SettingsScopeContext", () => ({
   useSettingsScope: () => ({ targets: targets(), connectedEnvironments: environments() }),
 }));
@@ -80,8 +84,18 @@ vi.mock("./settingsLayout", () => ({
       {children}
     </div>
   ),
-  SettingResetButton: ({ label, onClick }: { label: string; onClick: () => void }) => (
-    <button onClick={onClick}>Reset {label}</button>
+  SettingResetButton: ({
+    label,
+    disabled,
+    onClick,
+  }: {
+    label: string;
+    disabled?: boolean;
+    onClick: () => void;
+  }) => (
+    <button disabled={disabled} onClick={onClick}>
+      Reset {label}
+    </button>
   ),
 }));
 vi.mock("../ui/textarea", () => ({ Textarea: "textarea" }));
@@ -110,9 +124,17 @@ vi.mock("../ui/select", () => ({
 import { AgentInstructionsSettings } from "./AgentInstructionsSettings";
 
 let renderer: ReactTestRenderer | null = null;
-function render() {
+function render(strict = false) {
   act(() => {
-    renderer = create(<AgentInstructionsSettings />);
+    renderer = create(
+      strict ? (
+        <StrictMode>
+          <AgentInstructionsSettings />
+        </StrictMode>
+      ) : (
+        <AgentInstructionsSettings />
+      ),
+    );
   });
 }
 function editor() {
@@ -121,8 +143,8 @@ function editor() {
 function edit(value: string) {
   act(() => editor().props.onChange({ target: { value } }));
 }
-function blur() {
-  act(() => editor().props.onBlur());
+function blur(event: { relatedTarget?: unknown } = {}) {
+  act(() => editor().props.onBlur(event));
 }
 /** Both pickers render as selects; tell them apart by the options they offer. */
 function picker(option: string) {
@@ -132,6 +154,11 @@ function picker(option: string) {
 }
 function previews() {
   return renderer!.root.findAllByType("pre").map((item) => item.children.join(""));
+}
+function resetButton(labelFragment: string) {
+  return renderer!.root
+    .findAllByType("button")
+    .find((button) => button.children.join("").includes(labelFragment));
 }
 
 beforeEach(() => {
@@ -144,6 +171,8 @@ beforeEach(() => {
   state.responseStyle = "concise";
   state.mixedWorkflow = false;
   state.update.mockReset();
+  state.confirm.mockReset();
+  state.confirm.mockResolvedValue(true);
 });
 afterEach(() => {
   act(() => renderer?.unmount());
@@ -177,10 +206,101 @@ describe("agent instruction settings", () => {
     expect(previews()[1]).toContain("Second project rule.");
   });
 
-  it("disables instruction editing without settings write permission", () => {
+  it("does not wipe mixed global instructions when an accidental edit is cleared back to empty", () => {
+    state.project = false;
+    render();
+    expect(editor().props.value).toBe("");
+    edit("accidental");
+    edit("   ");
+    blur();
+    expect(state.update).not.toHaveBeenCalled();
+    expect(previews()[0]).toContain("Use headless browsers.");
+    expect(previews()[1]).toContain("Save verification evidence.");
+  });
+
+  it("edits a single machine's global instructions directly without mixed state", () => {
+    state.project = false;
+    state.globalRules = ["Only on m4."];
+    state.projectRules = ["Project addition."];
+    render();
+    expect(editor().props.value).toBe("Only on m4.");
+    expect(previews()).toHaveLength(1);
+    expect(previews()[0]).toContain("Only on m4.");
+    expect(previews()[0]).not.toContain("Project addition.");
+    edit("Only on m4, revised.");
+    blur();
+    expect(state.update).toHaveBeenCalledExactlyOnceWith({
+      agentInstructions: "Only on m4, revised.",
+    });
+  });
+
+  it("asks before resetting mixed instructions across multiple machines and preserves values on cancel", async () => {
+    state.project = false;
+    state.confirm.mockResolvedValueOnce(false);
+    render(true);
+    const button = resetButton("agent instructions");
+    expect(button).toBeDefined();
+    await act(async () => {
+      await button!.props.onClick();
+    });
+    expect(state.confirm).toHaveBeenCalledTimes(1);
+    expect(state.update).not.toHaveBeenCalled();
+    expect(previews()[0]).toContain("Use headless browsers.");
+    expect(previews()[1]).toContain("Save verification evidence.");
+
+    state.confirm.mockResolvedValueOnce(true);
+    await act(async () => {
+      await button!.props.onClick();
+    });
+    expect(state.confirm).toHaveBeenCalledTimes(2);
+    expect(state.update).toHaveBeenCalledExactlyOnceWith({ agentInstructions: "" });
+  });
+
+  it("does not blur-save an unsaved draft or queue duplicate dialogs when clicking Reset", async () => {
+    state.project = false;
+    let resolveConfirm!: (value: boolean) => void;
+    state.confirm.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveConfirm = resolve;
+        }),
+    );
+    render(true);
+    edit("unsaved draft");
+
+    const button = resetButton("agent instructions")!;
+    const wrapper = renderer!.root.find(
+      (node) => node.type === "span" && typeof node.props.onMouseDown === "function",
+    );
+    const preventDefault = vi.fn();
+    act(() => {
+      wrapper.props.onMouseDown({ preventDefault });
+    });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+
+    let firstClick!: Promise<void>;
+    let secondClick!: Promise<void>;
+    act(() => {
+      firstClick = Promise.resolve(button.props.onClick());
+      secondClick = Promise.resolve(button.props.onClick());
+    });
+    // Modal stealing focus from the textarea while confirmation is open must not blur-save the draft.
+    blur();
+    expect(state.confirm).toHaveBeenCalledTimes(1);
+    expect(state.update).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveConfirm(false);
+      await Promise.all([firstClick, secondClick]);
+    });
+    expect(state.update).not.toHaveBeenCalled();
+  });
+
+  it("disables instruction editing and hides reset without settings write permission", () => {
     state.canWrite = false;
     render();
     expect(editor().props.disabled).toBe(true);
+    expect(resetButton("agent instructions")).toBeUndefined();
     edit("Unwritable rule.");
     blur();
     expect(state.update).not.toHaveBeenCalled();
@@ -204,12 +324,9 @@ describe("agent instruction settings", () => {
     state.responseStyle = "detailed";
     render();
     expect(picker("detailed").props.value).toBe("detailed");
-    act(() =>
-      renderer!.root
-        .findAllByType("button")
-        .find((button) => button.children.join("").includes("response style"))!
-        .props.onClick(),
-    );
+    act(() => {
+      resetButton("response style")!.props.onClick();
+    });
     expect(state.update).toHaveBeenCalledExactlyOnceWith({ responseStyle: "concise" });
   });
 

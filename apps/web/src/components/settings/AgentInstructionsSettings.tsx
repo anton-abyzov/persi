@@ -1,5 +1,5 @@
 import { useTx } from "../../i18n";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   AGENT_INSTRUCTIONS_MAX_LENGTH,
   ClaudeWorkflowMode,
@@ -7,6 +7,7 @@ import {
   ResponseStyle,
 } from "@specweave-studio/contracts";
 
+import { requestConfirmDialog } from "../../confirmDialog";
 import { RESPONSE_STYLE_LABELS } from "../../responseStyle";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { CharacterCount } from "../ui/character-count";
@@ -160,12 +161,53 @@ function InstructionEditor({
   const initial = mixed ? "" : (previews[0]?.editableInstructions ?? "");
   const [draft, setDraft] = useState(initial);
   const [hasDraft, setHasDraft] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
   const edited = useRef(false);
+  const mounted = useRef(true);
+  const resetting = useRef(false);
+  const resetContainerRef = useRef<HTMLSpanElement | null>(null);
   const canWrite = useScopedSettingsWriteAllowed();
   const update = useUpdateScopedSettings();
   const label = project ? "Project instructions" : "Global instructions";
   // A project adds to the global rules; both start empty, so reset clears either.
   const resetValue = project ? "" : DEFAULT_SERVER_SETTINGS.agentInstructions;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const handleReset = async () => {
+    if (!canWrite || resetting.current) return;
+    resetting.current = true;
+    try {
+      if (mixed && previews.length > 1) {
+        setIsResetting(true);
+        const message = project
+          ? `Clear different project instructions on ${previews.length} targets?`
+          : `Clear different global instructions on ${previews.length} environments?`;
+        const confirmed =
+          (await requestConfirmDialog(message, {
+            variant: "destructive",
+            confirmLabel: "Clear all",
+          })) ??
+          (typeof window !== "undefined" && typeof window.confirm === "function"
+            ? window.confirm(message)
+            : false);
+        if (!confirmed || !mounted.current) return;
+      }
+      update({ agentInstructions: resetValue });
+      setDraft(resetValue);
+      setHasDraft(false);
+      edited.current = false;
+    } finally {
+      resetting.current = false;
+      if (mounted.current) setIsResetting(false);
+    }
+  };
+
   return (
     <SettingsSection title="Agent instructions">
       <SettingsRow
@@ -184,16 +226,18 @@ function InstructionEditor({
         }
         mixed={mixed}
         resetAction={
-          mixed || initial !== resetValue ? (
-            <SettingResetButton
-              label={tx("agent instructions")}
-              onClick={() => {
-                update({ agentInstructions: resetValue });
-                setDraft(resetValue);
-                setHasDraft(false);
-                edited.current = false;
-              }}
-            />
+          canWrite && (mixed || initial !== resetValue) ? (
+            <span
+              ref={resetContainerRef}
+              className="inline-flex"
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              <SettingResetButton
+                label={tx("agent instructions")}
+                disabled={isResetting}
+                onClick={() => void handleReset()}
+              />
+            </span>
           ) : null
         }
       >
@@ -213,12 +257,23 @@ function InstructionEditor({
                   : tx("Add your working preferences and shared rules.")
             }
             onChange={(event) => {
-              edited.current = true;
-              setHasDraft(true);
-              setDraft(event.target.value);
+              const value = event.target.value;
+              const nextEdited = !mixed || value.trim().length > 0;
+              edited.current = nextEdited;
+              setHasDraft(nextEdited);
+              setDraft(value);
             }}
-            onBlur={() => {
-              if (canWrite && edited.current && (mixed || draft.trim() !== initial))
+            onBlur={(event) => {
+              const related = event?.relatedTarget;
+              if (
+                resetting.current ||
+                (typeof Node !== "undefined" &&
+                  related instanceof Node &&
+                  resetContainerRef.current?.contains(related))
+              ) {
+                return;
+              }
+              if (canWrite && edited.current && draft.trim() !== initial)
                 update({ agentInstructions: draft.trim() });
               edited.current = false;
             }}
