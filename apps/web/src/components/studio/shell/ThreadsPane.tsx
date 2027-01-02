@@ -1099,7 +1099,15 @@ export function ThreadsPane(props: {
               type="button"
               className="sws-threads-ask"
               data-waiting-elsewhere={waitingElsewhere.count}
-              onClick={clearFilters}
+              onClick={() => {
+                // Show all accounts for every request, including ones hidden by Find.
+                clearFilters();
+                findDictation.cancel();
+                setQuery("");
+                setUnplannedOnly(false);
+                setGroupFolded("Needs you", false);
+                if (viewMode !== "list") setViewMode("list");
+              }}
             >
               <span className="sws-dot" data-tone="waiting" aria-hidden />
               {say(waitingElsewhere.text)} · {say("Show all")}

@@ -126,6 +126,7 @@ const render = (
       | "onOpen"
       | "allShells"
       | "query"
+      | "onQueryChange"
     >
   > = {},
 ) =>
@@ -145,7 +146,7 @@ const render = (
         findOpen
         onFindOpenChange={vi.fn()}
         query={access.query ?? ""}
-        onQueryChange={vi.fn()}
+        onQueryChange={access.onQueryChange ?? vi.fn()}
         starters={starters ? <p>First ideas</p> : undefined}
         bar={{
           tab: "threads",
@@ -613,6 +614,34 @@ describe("waiting threads a machine filter hides", () => {
 
     await act(async () => elsewhere.click());
     expect(needsYou().sort()).toEqual(["limited", "q1", "q2"]);
+    expect(container.querySelector("[data-waiting-elsewhere]")).toBeNull();
+  });
+
+  it("shows every counted request when a search and a machine filter overlap", async () => {
+    localStorage.setItem(
+      "studio:project-threads-machine:v1",
+      JSON.stringify({ "host:aide": "host" }),
+    );
+    localStorage.setItem("studio:project-threads-folded:v1", JSON.stringify(["Needs you"]));
+    let query = "Stopped";
+    const draw = () =>
+      render(false, threads, false, {
+        machineLabels: labels,
+        attention,
+        query,
+        onQueryChange: (value) => {
+          query = value;
+        },
+      });
+    await draw();
+    const shown = () => container.querySelectorAll("[data-attention]").length;
+    const reveal = container.querySelector<HTMLButtonElement>("[data-waiting-elsewhere]")!;
+    expect(shown()).toBe(1);
+    expect(Number(reveal.dataset.waitingElsewhere)).toBe(attention.count - shown());
+
+    await act(async () => reveal.click());
+    await draw();
+    expect(shown()).toBe(attention.count);
     expect(container.querySelector("[data-waiting-elsewhere]")).toBeNull();
   });
 
