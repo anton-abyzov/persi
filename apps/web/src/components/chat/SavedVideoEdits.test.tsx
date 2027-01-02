@@ -12,7 +12,7 @@ import { useMediaPreviews } from "./useMediaPreviews";
 import { SavedVideoEdits } from "../media/SavedVideoEdits";
 import { editVideo, resumeVideoEdit } from "../media/protectVideoSession";
 import {
-  draftEditKeys,
+  attachedVideoKeys,
   interruptedVideoEdits,
   openVideoEdit,
   savedVideoEdits,
@@ -526,18 +526,18 @@ it("closes an editor with nothing in it when another edit opens", async () => {
 
 it("finds the edit of an unsent video again once the message is sent", async () => {
   const environmentId = "env" as EnvironmentId;
-  const video = { id: "draft", name: "clip.mp4", mimeType: "video/mp4", sizeBytes: 4 };
+  const video = { name: "clip.mp4", mimeType: "video/mp4", sizeBytes: 4 };
   const unsent: ExpandedImageItem = {
     ...{ name: video.name, type: "video", src: null },
     file: new File(["clip"], video.name, { type: video.mimeType }),
-    editKeys: draftEditKeys(video, { environmentId, attachmentId: "pending" }),
+    editKeys: attachedVideoKeys("draft"),
   };
   await act(async () => editVideo(unsent));
   await inEditor();
   await type("Cut the start");
   await saved();
   await click("Close");
-  const sent = { ...video, type: "file", id: "thread-sent" } as ChatFileAttachment;
+  const sent: ChatFileAttachment = { ...video, type: "file", id: "sent", draftFileId: "draft" };
   await act(async () => editVideo(buildAttachmentVideoPreview(environmentId, sent)!.images[0]!));
   await inEditor();
   expect(note()!.value).toBe("Cut the start");

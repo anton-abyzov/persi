@@ -21,7 +21,7 @@ import {
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import type { MediaActionSource } from "../media/MediaActions";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
-import { draftEditKeys, unsentEditKey } from "../media/videoEdits";
+import { attachedVideoKeys } from "../media/videoEdits";
 
 export interface ExpandedImageItem {
   /** A loadable URL, or null when the dialog must mint one from `asset` first. */
@@ -36,8 +36,6 @@ export interface ExpandedImageItem {
   actionsSource?: MediaActionSource;
   /** Names a video whose address does not, so its saved edit is found again. */
   editKeys?: ReadonlyArray<string>;
-  /** What named a sent video before it was sent, for an edit made then. */
-  unsentKey?: string;
   /** An unsent video itself, for an editor that outlives the preview and its `src`. */
   file?: Blob;
 }
@@ -169,7 +167,10 @@ export function buildAttachmentVideoPreview(
           src,
           ...(asset ? { asset } : {}),
         },
-        unsentKey: unsentEditKey(attachment),
+        editKeys: attachedVideoKeys(attachment.draftFileId, {
+          environmentId,
+          attachmentId: attachment.id,
+        }),
       },
     ],
     index: 0,
@@ -202,8 +203,8 @@ export function buildExpandedImagePreview(
           name: selected.name,
           type: "video",
           file: selected.file,
-          editKeys: draftEditKeys(
-            selected,
+          editKeys: attachedVideoKeys(
+            selected.id,
             uploadedAttachmentId && uploadEnvironmentId
               ? { environmentId: uploadEnvironmentId, attachmentId: uploadedAttachmentId }
               : undefined,

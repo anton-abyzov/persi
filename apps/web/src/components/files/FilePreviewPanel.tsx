@@ -1123,7 +1123,11 @@ export default function FilePreviewPanel({
               name={attachment.name}
               mimeType={attachment.mimeType}
               sizeBytes={attachment.sizeBytes}
-              asset={{ environmentId, attachmentId: attachment.id }}
+              asset={{
+                environmentId,
+                attachmentId: attachment.id,
+                draftFileId: attachment.draftFileId,
+              }}
               htmlRender={attachment.htmlRender === true}
             />
           ) : relativePath && isVideo && absolutePath ? (

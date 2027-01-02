@@ -29,7 +29,7 @@ import { formatAttachmentUploadProgress } from "../../../lib/attachmentUploadSta
 import { prepareImageForAttachment } from "../../../lib/imageCompression";
 import { ExpandedImageDialog } from "../../chat/ExpandedImageDialog";
 import { buildExpandedImagePreview } from "../../chat/ExpandedImagePreview";
-import { draftEditKeys } from "../../media/videoEdits";
+import { attachedVideoKeys } from "../../media/videoEdits";
 import {
   classifyComposerAttachmentFile,
   composerAttachmentLimitMessage,
@@ -507,8 +507,8 @@ export function CoordinatorAttachmentStrip(props: {
               mimeType={filePreview.mimeType}
               sizeBytes={filePreview.sizeBytes}
               file={filePreview.file}
-              editKeys={draftEditKeys(
-                filePreview,
+              editKeys={attachedVideoKeys(
+                filePreview.id,
                 fileUpload?.status === "ready" ? fileUpload : undefined,
               )}
               origin="Draft"

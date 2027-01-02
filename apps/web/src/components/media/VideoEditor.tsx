@@ -124,7 +124,6 @@ export default function VideoEditor(props: {
   const item = props.item ?? { src, name, type: "video" as const };
   // As text, so the same video named by a new object is still the same.
   const sources = JSON.stringify(savedEdit?.sources ?? videoEditSources(item));
-  const unsentKey = props.item?.unsentKey;
   const [opened, setOpened] = useState<OpenEdit | null>(() =>
     canKeepVideoEdits() ? null : { handle: unsavedVideoEdit(), urls: new Map() },
   );
@@ -136,7 +135,7 @@ export default function VideoEditor(props: {
     let gone = false;
     let edit: OpenEdit | null = null;
     quiet.current = false;
-    void openVideoEdit(JSON.parse(sources) as string[], unsentKey).then((handle) => {
+    void openVideoEdit(JSON.parse(sources) as string[]).then((handle) => {
       if (gone) {
         void handle.close();
         return;
@@ -188,7 +187,7 @@ export default function VideoEditor(props: {
           });
       });
     };
-  }, [sources, unsentKey, generation, name]);
+  }, [sources, generation, name]);
   if (!opened) return "Opening editor…";
   return (
     <VideoEditorSession

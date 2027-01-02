@@ -21,7 +21,7 @@ import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import type { ExpandedImageItem } from "~/components/chat/ExpandedImagePreview";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { editVideo, hasVideoEditor } from "~/components/media/protectVideoSession";
-import { unsentEditKey } from "~/components/media/videoEdits";
+import { attachedVideoKeys } from "~/components/media/videoEdits";
 import { MorphIcon } from "~/components/MorphIcon";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { toastManager } from "~/components/ui/toast";
@@ -80,7 +80,12 @@ export function AttachmentFilePreview(props: {
   file?: Blob | null;
   /** Names an unsent video `file`, so its edit is found again once it is sent. */
   editKeys?: ReadonlyArray<string>;
-  asset?: { environmentId: EnvironmentId; attachmentId: string };
+  asset?: {
+    environmentId: EnvironmentId;
+    attachmentId: string;
+    /** Names a sent video as it was before, for an edit made then. */
+    draftFileId?: string | undefined;
+  };
   /** An agent's HTML render, shown in the app theme. */
   htmlRender?: boolean;
   /** First crumb: where the file comes from. */
@@ -248,7 +253,7 @@ export function AttachmentFilePreview(props: {
     })();
   };
 
-  const { asset, editKeys, file, name, sizeBytes } = props;
+  const { asset, editKeys, file, name } = props;
   const source: Partial<ExpandedImageItem> | null = file
     ? editKeys
       ? { file, editKeys }
@@ -261,7 +266,7 @@ export function AttachmentFilePreview(props: {
             src: null,
             asset: { environmentId: asset.environmentId, resource },
           },
-          unsentKey: unsentEditKey({ name, sizeBytes }),
+          editKeys: attachedVideoKeys(asset.draftFileId, asset),
         }
       : null;
   const video: ExpandedImageItem | null =

@@ -3,7 +3,7 @@ import type { ChatAttachment, EnvironmentId } from "@specweave-studio/contracts"
 import { formatAttachmentSize } from "@specweave-studio/client-runtime/state/attachments";
 import { FileTextIcon } from "lucide-react";
 import { useAssetUrlState } from "../../assets/assetUrls";
-import { isImageAttachment } from "../../types";
+import { isFileAttachment, isImageAttachment } from "../../types";
 import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { AttachmentFilePreview } from "../files/AttachmentFilePreview";
@@ -151,7 +151,11 @@ export function ProjectWorkspaceAttachments({
               name={openFile.name}
               mimeType={openFile.mimeType}
               sizeBytes={openFile.sizeBytes}
-              asset={{ environmentId, attachmentId: openFile.id }}
+              asset={{
+                environmentId,
+                attachmentId: openFile.id,
+                draftFileId: isFileAttachment(openFile) ? openFile.draftFileId : undefined,
+              }}
               origin="Coordinator attachment"
               onClose={close}
             />

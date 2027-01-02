@@ -251,29 +251,23 @@ it("holds the page while a write or an export is under way", async () => {
 
 it("gives the edit of an unsent video to the message it is sent with", async () => {
   const app = await startApp();
-  const file = { name: "clip.mp4", sizeBytes: 4 };
-  // Two different files can share a name and a size, so their edits stay apart.
-  for (const id of ["a", "b"]) {
-    const upload = { environmentId: "env", attachmentId: "pending-" + id };
-    const draft = await app.openVideoEdit(app.draftEditKeys({ ...file, id }, upload));
-    expect(draft.restored).toBeNull();
-    draft.save(content({ brief: id }), new Map());
-    await draft.close();
-  }
-  const open = async (attachmentId: string, named = file) => {
-    const sources = [app.attachmentEditKey("env", attachmentId)];
-    const edit = await app.openVideoEdit(sources, app.unsentEditKey(named));
+  const open = async (draftFileId?: string, attachmentId?: string, brief?: string) => {
+    const uploaded = attachmentId ? { environmentId: "env", attachmentId } : undefined;
+    const edit = await app.openVideoEdit(app.attachedVideoKeys(draftFileId, uploaded));
+    if (brief) edit.save(content({ brief }), new Map());
     await edit.close();
     return edit.restored?.brief;
   };
-  expect(await open("other", { ...file, sizeBytes: 5 })).toBeUndefined();
-  // After a reload a draft is known by its upload alone.
-  expect(await open("pending-b")).toBe("b");
-  // Sending gives a file a new id. Each takes over one edit, the latest first.
-  expect(await open("sent-1")).toBe("b");
-  expect(await open("sent-1")).toBe("b");
-  expect(await open("sent-2")).toBe("a");
-  expect(await open("sent-3")).toBeUndefined();
+  // The first is edited before its upload is done.
+  expect(await open("a", undefined, "first")).toBeUndefined();
+  expect(await open("b", "pending-b", "second")).toBeUndefined();
+  expect(await open("a", "pending-a")).toBe("first");
+  // Sending gives each file a new id, whichever goes first.
+  expect(await open("a", "sent-1")).toBe("first");
+  expect(await open("b", "sent-2")).toBe("second");
+  // From then on that id is enough. A file sent from elsewhere has no edit.
+  expect(await open(undefined, "sent-1")).toBe("first");
+  expect(await open(undefined, "sent-3")).toBeUndefined();
 });
 
 it("removes an edit and its files only when it is deleted", async () => {
