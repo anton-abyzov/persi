@@ -1051,4 +1051,99 @@ describe("unfinishedWorkContinuation regressions", () => {
     }
     expect(detectUnfinishedWorkAdmission("No work remains on T-04.").matched).toBe(false);
   });
+
+  it("keeps Stop across read-only task-list/self-resume replies, preserves before-you-start briefs, and treats did/is/has build questions as side questions (review round 7)", () => {
+    const stopButtonItem = {
+      type: "run_interrupt_request" as const,
+      runId: "run-1",
+      cause: "user_stop",
+      completedAt: "2027-01-01T10:02:00.000Z",
+      message: "Stopped by user",
+    };
+    for (const postStop of [
+      "List all tasks and their status.",
+      "Show me the remaining tasks.",
+      "Thanks, all tasks look good so far.",
+      "I will resume this myself on my laptop.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            {
+              ...personMessage("msg-1", "Implement increment 2143", {
+                createdAt: "2027-01-01T10:00:00.000Z",
+              }),
+              runId: "run-1",
+            },
+            {
+              ...personMessage("msg-2", postStop, { createdAt: "2027-01-01T10:05:00.000Z" }),
+              runId: "run-2",
+            },
+          ],
+          allTurnItems: [stopButtonItem],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: "T-01 is done; T-02 is planned.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected Stop button to stay active after: ${postStop}`,
+      ).toBeNull();
+    }
+
+    // Ordinary "before you start / make changes" briefs and "Nothing else needs to change" are not Stops.
+    for (const brief of [
+      "Implement increment 2143. Read AGENTS.md before you start.",
+      "Run the focused tests before you make changes to the store.",
+      "Implement T-01 and T-02. Nothing else needs to change.",
+    ]) {
+      expect(isUserStopOrPauseRequest(personMessage("msg-brief", brief)), brief).toBe(false);
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", brief)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Finished T-01.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        })?.kind,
+        `expected continuation for brief: ${brief}`,
+      ).toBe("increment");
+    }
+
+    // Status questions containing noun forms like "build", "fix", or "merge" stay side questions.
+    for (const question of [
+      "Did the build pass?",
+      "Is the fix merged?",
+      "Has the merge completed?",
+      "Why did the build fail?",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", question)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [],
+          completedAssistantText: "Yes, the build passed.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected side question not to start increment work: ${question}`,
+      ).toBeNull();
+    }
+  });
 });

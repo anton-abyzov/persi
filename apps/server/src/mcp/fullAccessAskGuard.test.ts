@@ -735,6 +735,21 @@ describe("fullAccessAskRefusal", () => {
         "Should we run the build on the paid Mac runner?",
         [{ label: "Yes" }, { label: "No" }],
       ],
+      [
+        "merge branch dropping users table",
+        "Ready to merge the branch that drops the users table?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "merge change removing user accounts",
+        "Should I merge this change that removes user accounts?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "merge fix making profiles public",
+        "Should I merge this fix that makes every profile public?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
     ];
     for (const [label, question, options, header] of mustAskCards) {
       expect(ask(question, options, header ? { header } : undefined), label).toBeNull();

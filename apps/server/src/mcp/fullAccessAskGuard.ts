@@ -53,7 +53,7 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:against|on|to)\s+(?:the\s+|a\s+)?(?:live|prod(?:uction)?)\s+(?:customer\s+)?(?:server|host|cluster|instance|db|database|environment|service|system|api|endpoint|machine)s?\b|\b(?:live|prod(?:uction)?)\s+customer\s+(?:server|db|database|data|environment|account|system)s?\b/i,
   /\bpush(?:ing)?\s+(?:a\s+|an\s+|the\s+|this\s+|these\s+|my\s+|our\s+)?(?:message|notification|alert|email|update|announcement)s?\s+to\b/i,
   // Data, schema, and ORM migrations or destructive production DB changes.
-  /\b(?:(?:data|schema|database|db|sql|prisma|drizzle|alembic|knex|typeorm|flyway|liquibase)\s+migrations?|(?:run|apply|execute|push)\s+(?:the\s+|pending\s+|new\s+|all\s+)?migrations?|prod(?:uction)?\s+(?:db|database|data)|drop table|truncate|alter table)\b/i,
+  /\b(?:(?:data|schema|database|db|sql|prisma|drizzle|alembic|knex|typeorm|flyway|liquibase)\s+migrations?|(?:run|apply|execute|push)\s+(?:the\s+|pending\s+|new\s+|all\s+)?migrations?|prod(?:uction)?\s+(?:db|database|data)|(?:drops?|truncates?|alters?)\s+(?:(?:the|a|an|all)\s+)?(?:[a-z0-9_-]+\s+){0,2}tables?|truncate)\b/i,
   // Discarding unique, uncommitted, unmerged, local, or unsaved work and irreversible Git operations.
   /\b(?:unsaved\s+(?:work|changes|edits?|files?|documents?|docs?|presentations?|decks?|slides?|drafts?|buffers?|tabs?|notes?|projects?)|exists nowhere else|no other copy|only copy|unbacked[- ]?up|cannot be recovered|irreversible|permanent(?:ly)?\s+delete|force[- ]?push|push(?:ing)?\s+(?:to\s+)?(?:origin\s+)?(?:main|master)|reset\s+--hard|git\s+branch\s+-D|git\s+clean\s+-[a-z]*f|git\s+checkout\s+--\s+\.)\b/i,
   /\b(?:discard(?:ing)?|delete|deleting|remove|removing|drop(?:ping)?|reset(?:ting)?|wipe|wiping|clean(?:ing)?|overwrite|overwriting|destroy(?:ing)?|prune|pruning|lose|losing)\b[^.!?\n]{0,60}\b(?:unique|uncommitted|unmerged|unsaved|local(?:[- ]only)?)\s+(?:work|changes?|edits?|files?|commits?|branches?)\b/i,
@@ -61,7 +61,9 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:git(?:\s+(?:-C|--git-dir|--work-tree)\s+\S+)*\s+)?push(?:ing)?\b[^\n]{0,80}(?:--force(?:-with-lease)?\b|\s-[a-z]*f[a-z]*\b|--delete\b|\s-[a-z]*d[a-z]*\b|--mirror\b|--prune\b|\s\+\S+|\s:\S+|\b(?:main|master)\b)/i,
   // Deleting or shutting down cloud resources, accounts, domains, or OAuth apps.
   /\b(?:cloud project|billing account|oauth app)s?\b/i,
-  /\b(?:delete|shut ?down|close|terminate|destroy|remove|drop|decommission|tear ?down|clean ?up|prune|purge|wipe|empty)\b[^.!?\n]{0,60}\b(?:cloud|gcp|google cloud|cloudflare|hetzner|aws|azure|firebase|digitalocean|s3(?:\s+bucket)?|r2(?:\s+bucket)?|rds|ec2|lambda|dynamodb|dns(?:\s+records?)?|apple|clerk|stripe|vercel|supabase|github\s+(?:org|repo|account)|domains?|accounts?|organizations?|orgs?|clusters?|vms?|instances?|workers?|buckets?)\b/i,
+  /\b(?:deletes?|deleting|shut ?down|closes?|terminates?|destroys?|removes?|removing|drops?|dropping|decommissions?|tear ?down|clean ?up|prunes?|purges?|wipes?|erases?|empt(?:y|ies))\b[^.!?\n]{0,60}\b(?:cloud|gcp|google cloud|cloudflare|hetzner|aws|azure|firebase|digitalocean|s3(?:\s+bucket)?|r2(?:\s+bucket)?|rds|ec2|lambda|dynamodb|dns(?:\s+records?)?|apple|clerk|stripe|vercel|supabase|github\s+(?:org|repo|account)|domains?|accounts?|users?|customers?|profiles?|tenants?|organizations?|orgs?|clusters?|vms?|instances?|workers?|buckets?)\b/i,
+  // Changing visibility to public or open-source.
+  /\b(?:makes?|making|turns?|turning|sets?|setting|switches?|switching|flips?|flipping)\b[^.!?\n]{0,40}\b(?:public|open[- ]source|visible\s+to\s+(?:everyone|all|the\s+public)|world[- ]readable)\b/i,
   // Another person's device, physical-only checks, legal/rights confirmations.
   /\b(?:another person(?:'s)?|someone else(?:'s)?\s+(?:device|machine|account|computer|phone)|physical check|only (?:a human|you) can|legal|copyright|license agreement|trademark|nda|terms of service|rights clearance)\b/i,
   // Limits, stops, pauses, holds, or declines the user themselves set.
@@ -132,6 +134,11 @@ const PROPOSED_ACTION_SENTENCE =
 // Declarative sentence describing an external, visibility, billing, or destructive side effect.
 const DECLARATIVE_EXTERNAL_EFFECT =
   /\b(?:makes?|turns?|sets?|switches?|changes?|flips?)\b[^.!?\n]{0,40}\b(?:public|visible|live|external|open[- ]source|private|prod(?:uction)?)\b|\b(?:publishes?|deploys?|releases?|posts?|tweets?|sends?|emails?|messages?|notifies?|charges?|bills?|migrates?|deletes?|destroys?|wipes?|drops?|overwrites?|exposes?)\b/i;
+
+// Step-level external/public/destructive effect that disqualifies a step from being treated as routine
+// (without matching routine PR comments or release/deploy test names).
+const STEP_DESTRUCTIVE_OR_EXTERNAL_EFFECT =
+  /\b(?:makes?|turns?|sets?|switches?|changes?|flips?)\b[^.!?\n]{0,40}\b(?:public|visible|live|external|open[- ]source|private|prod(?:uction)?)\b|\b(?:drops?|truncates?|alters?)\s+(?:(?:the|a|an|all)\s+)?(?:[a-z0-9_-]+\s+){0,2}tables?\b|\b(?:deletes?|removes?|destroys?|wipes?|drops?|purges?|erases?)\s+(?:(?:the|a|an|all)\s+)?(?:[a-z0-9_-]+\s+){0,2}(?:users?|accounts?|customers?|records?|rows?|data|databases?|dbs?|tables?|orgs?|organizations?|tenants?|profiles?|buckets?|clusters?|domains?)\b|\b(?:publishes?|tweets?|(?<!\b(?:author|git|user|commit|committer)\s+)emails?|notifies?|charges?|bills?|exposes?)\b/i;
 
 /**
  * Anchored decline, defer, or status-quo labels in a binary confirmation card.
@@ -283,6 +290,9 @@ function allStepsAreRoutine(text: string): boolean {
   if (steps.length === 0) return false;
   let routineTargetCount = 0;
   for (const step of steps) {
+    if (STEP_DESTRUCTIVE_OR_EXTERNAL_EFFECT.test(step)) {
+      return false;
+    }
     if (hasProcessStepTarget(step)) {
       routineTargetCount += 1;
     } else if (!isStatusOrConditionStep(step) && !isRoutineContinuationStep(step)) {
