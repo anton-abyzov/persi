@@ -9,6 +9,7 @@ import {
   STUDIO_MCP_BEARER_ENV,
   STUDIO_MCP_URL_ENV,
   STUDIO_PI_ADVISOR_GUIDANCE_ENV,
+  STUDIO_PI_AGENT_INSTRUCTIONS_ENV,
   STUDIO_PI_COORDINATOR_ENV,
   STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV,
   STUDIO_PI_RESPONSE_STYLE_ENV,
@@ -182,6 +183,29 @@ describe("pi Studio MCP injection", () => {
     assert.isUndefined(launch({ advisorGuidance: "Consult before done.", withMcp: false }));
     assert.isUndefined(launch({ withMcp: true }));
     assert.isUndefined(launch({ advisorGuidance: "  ", withMcp: true }));
+  });
+
+  it("passes agentInstructions to the Studio extension even without MCP and never from parent env", () => {
+    const launch = (input: { agentInstructions?: string; withMcp: boolean }) =>
+      buildPiRpcLaunch({
+        launchArgs: [],
+        environment: { [STUDIO_PI_AGENT_INSTRUCTIONS_ENV]: "inherited rule" },
+        mcpSession: input.withMcp ? mcpSession : undefined,
+        extensionPath: "/tmp/cache/pi-studio-mcp-extension.ts",
+        ...(input.agentInstructions === undefined
+          ? {}
+          : { agentInstructions: input.agentInstructions }),
+      }).env[STUDIO_PI_AGENT_INSTRUCTIONS_ENV];
+    assert.equal(
+      launch({ agentInstructions: "  Global compute rule  ", withMcp: true }),
+      "Global compute rule",
+    );
+    assert.equal(
+      launch({ agentInstructions: "Global compute rule", withMcp: false }),
+      "Global compute rule",
+    );
+    assert.isUndefined(launch({ withMcp: true }));
+    assert.isUndefined(launch({ agentInstructions: "  \n ", withMcp: false }));
   });
 
   it("forces tools and user extensions off for unattended text generation", () => {

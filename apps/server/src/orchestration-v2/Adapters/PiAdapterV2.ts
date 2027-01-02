@@ -105,6 +105,7 @@ import {
   resolvePiLaunchArgs,
 } from "./piStudioMcpInjection.ts";
 import {
+  PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX,
   PI_FILE_CHANGE_TOOLS,
   PI_FULL_ACCESS_DECISIONS_ARGUMENT,
 } from "./piStudioMcpExtensionSource.ts";
@@ -368,6 +369,12 @@ function piPromptRules(policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy): 
   return takesRecommendedOptions(policy) ? `${style} ${PI_FULL_ACCESS_DECISIONS_ARGUMENT}` : style;
 }
 
+function normalizedPiAgentInstructions(
+  policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+): string {
+  return policy.agentInstructions?.trim() ?? "";
+}
+
 /**
  * The Studio bridge confirms tool calls as `Allow <tool>?`. Edits surface as
  * file-change approvals so clients render them like other providers' edits;
@@ -455,6 +462,7 @@ export function makePiAdapterV2(
         responseStyle: input.runtimePolicy.responseStyle,
         fullAccessDecisions: takesRecommendedOptions(input.runtimePolicy),
         responseStyleCommand,
+        agentInstructions: input.runtimePolicy.agentInstructions,
         advisorGuidance: input.runtimePolicy.advisorGuidance,
         isCoordinator: input.runtimePolicy.isCoordinator,
       });
@@ -548,6 +556,10 @@ export function makePiAdapterV2(
       let baselineThinking: string | null = null;
       /** The style and asking rule Pi's process runs with; null while a change is unconfirmed. */
       let appliedPromptRules: string | null = piPromptRules(input.runtimePolicy);
+      /** The trimmed agent instructions Pi's process runs with; null while a change is unconfirmed. */
+      let appliedAgentInstructions: string | null = normalizedPiAgentInstructions(
+        input.runtimePolicy,
+      );
       /** Context window of the model Pi currently runs, from get_state and set_model. */
       let contextWindow: number | null = null;
       const modelContextWindows = new Map<string, number>();
@@ -2064,7 +2076,10 @@ export function makePiAdapterV2(
         policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
       ) {
         const rules = piPromptRules(policy);
-        if (rules === appliedPromptRules) return;
+        const agentInstructions = normalizedPiAgentInstructions(policy);
+        const rulesChanged = rules !== appliedPromptRules;
+        const instructionsChanged = agentInstructions !== appliedAgentInstructions;
+        if (!rulesChanged && !instructionsChanged) return;
         const available = recordField(yield* request({ type: "get_commands" }), "commands");
         if (
           !Array.isArray(available) ||
@@ -2076,12 +2091,17 @@ export function makePiAdapterV2(
         ) {
           return yield* protocolError("Pi cannot change its reply style: extension not loaded");
         }
+        const args = instructionsChanged
+          ? `${rules} ${PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX}${encodeURIComponent(agentInstructions)}`
+          : rules;
         appliedPromptRules = null;
+        if (instructionsChanged) appliedAgentInstructions = null;
         yield* request({
           type: "prompt",
-          message: `/${responseStyleCommand} ${rules}`,
+          message: `/${responseStyleCommand} ${args}`,
         });
         appliedPromptRules = rules;
+        appliedAgentInstructions = agentInstructions;
       });
 
       const registerThread = Effect.fnUntraced(function* (

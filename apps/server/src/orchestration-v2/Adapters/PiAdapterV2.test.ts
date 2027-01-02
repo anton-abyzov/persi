@@ -47,7 +47,9 @@ import { handoffBudget } from "../ContextHandoffBudget.ts";
 import { makePiAdapterV2, PI_PROVIDER } from "./PiAdapterV2.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./PiRpc.ts";
 import {
+  PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX,
   PI_FULL_ACCESS_DECISIONS_ARGUMENT,
+  STUDIO_PI_AGENT_INSTRUCTIONS_ENV,
   STUDIO_PI_FULL_ACCESS_DECISIONS_ENV,
   STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV,
   STUDIO_PI_RESPONSE_STYLE_ENV,
@@ -568,6 +570,93 @@ describe("PiAdapterV2", () => {
       assert.deepEqual(yield* turn(8, "detailed", "plan"), ["Turn 8"]);
       fake.queueCommands(styleCommand);
       assert.deepEqual(yield* turn(9, "detailed"), [set("detailed"), "Turn 9"]);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("delivers initial agentInstructions at open and updates them on resumed turns", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const adapter = yield* makeAdapter(fake);
+      const initialPolicy = ProviderAdapterV2RuntimePolicy.make({
+        ...runtimePolicy,
+        agentInstructions: "Global rule v1",
+      });
+      const runtime = yield* adapter.openSession({
+        threadId: THREAD_ID,
+        providerSessionId: SESSION_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy: initialPolicy,
+      });
+      const emitted = yield* Queue.unbounded<ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(emitted, event)),
+        Effect.forkScoped,
+      );
+      const takeEvent = (predicate: (event: ProviderAdapterV2Event) => boolean) =>
+        Effect.gen(function* () {
+          while (true) {
+            const event = yield* Queue.take(emitted);
+            if (predicate(event)) return event;
+          }
+        });
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy: initialPolicy,
+      });
+      assert.strictEqual(fake.lastSpawn().env[STUDIO_PI_AGENT_INSTRUCTIONS_ENV], "Global rule v1");
+      yield* fake.takeRequest("get_commands");
+      const command = fake.lastSpawn().env[STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV];
+      const styleCommand = {
+        commands: [{ name: command, source: "extension" }],
+      };
+      const prompts = () =>
+        fake
+          .allRequests()
+          .filter(({ type }) => type === "prompt")
+          .map(({ message }) => message);
+      const turn = (ordinal: number, agentInstructions?: string) =>
+        Effect.gen(function* () {
+          const before = prompts().length;
+          yield* startTurn(
+            runtime,
+            providerThread,
+            "default",
+            [],
+            `Turn ${ordinal}`,
+            undefined,
+            ordinal,
+            THREAD_ID,
+            ProviderAdapterV2RuntimePolicy.make({
+              ...runtimePolicy,
+              ...(agentInstructions === undefined ? {} : { agentInstructions }),
+            }),
+          );
+          while (prompts().at(-1) !== `Turn ${ordinal}`) yield* fake.takeRequest("prompt");
+          yield* fake.emit({ type: "agent_start" });
+          yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
+          yield* fake.emit({ type: "agent_settled" });
+          yield* takeEvent((event) => event.type === "turn.terminal");
+          return prompts().slice(before);
+        });
+
+      // Unchanged instructions on Turn 1 need no update command.
+      assert.deepEqual(yield* turn(1, "Global rule v1"), ["Turn 1"]);
+      // Resumed Turn 2 with updated global instructions pushes the encoded update before prompting.
+      const updated = "Global rule v2\nColab first";
+      fake.queueCommands(styleCommand);
+      assert.deepEqual(yield* turn(2, updated), [
+        `/${command} concise ${PI_FULL_ACCESS_DECISIONS_ARGUMENT} ${PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX}${encodeURIComponent(updated)}`,
+        "Turn 2",
+      ]);
+      // Turn 3 with unchanged instructions sends no update command.
+      assert.deepEqual(yield* turn(3, updated), ["Turn 3"]);
+      // Turn 4 clearing instructions sends empty instructions token.
+      fake.queueCommands(styleCommand);
+      assert.deepEqual(yield* turn(4, undefined), [
+        `/${command} concise ${PI_FULL_ACCESS_DECISIONS_ARGUMENT} ${PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX}`,
+        "Turn 4",
+      ]);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

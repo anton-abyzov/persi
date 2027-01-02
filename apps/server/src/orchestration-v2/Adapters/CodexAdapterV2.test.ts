@@ -622,6 +622,80 @@ describe("CodexAdapterV2 runtime policy", () => {
   );
 
   it.effect(
+    "carries agentInstructions in additionalContext both with and without Studio MCP across turns",
+    () =>
+      Effect.gen(function* () {
+        const build = (input: {
+          readonly hasStudioMcp: boolean;
+          readonly agentInstructions?: string;
+          readonly responseStyle?: "concise" | "detailed";
+        }) =>
+          CodexAdapterV2.buildCodexTurnStartParams({
+            nativeThreadId: "native-agent-instructions",
+            codexInput: [{ type: "text", text: "check instructions" }],
+            runtimePolicy: {
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: null,
+              ...(input.responseStyle === undefined ? {} : { responseStyle: input.responseStyle }),
+              ...(input.agentInstructions === undefined
+                ? {}
+                : { agentInstructions: input.agentInstructions }),
+            },
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-5.4",
+            },
+            hasStudioMcp: input.hasStudioMcp,
+          });
+
+        for (const hasStudioMcp of [true, false]) {
+          const initial = yield* build({
+            hasStudioMcp,
+            responseStyle: "concise",
+            agentInstructions: "  Global rule v1  ",
+          });
+          assert.equal(
+            initial.additionalContext?.studio_code_agent_instructions?.value,
+            "Global rule v1",
+          );
+          assert.equal(
+            initial.additionalContext?.studio_code_agent_instructions?.kind,
+            "application",
+          );
+
+          const resumed = yield* build({
+            hasStudioMcp,
+            responseStyle: "concise",
+            agentInstructions: "Global rule v2",
+          });
+          assert.equal(
+            resumed.additionalContext?.studio_code_agent_instructions?.value,
+            "Global rule v2",
+          );
+
+          const blank = yield* build({
+            hasStudioMcp,
+            responseStyle: "concise",
+            agentInstructions: "   ",
+          });
+          assert.isUndefined(blank.additionalContext?.studio_code_agent_instructions);
+        }
+
+        // Non-MCP turn with agentInstructions alone still sends them.
+        const instructionsOnly = yield* build({
+          hasStudioMcp: false,
+          agentInstructions: "Only global rule",
+        });
+        assert.equal(
+          instructionsOnly.additionalContext?.studio_code_agent_instructions?.value,
+          "Only global rule",
+        );
+        assert.isUndefined(instructionsOnly.additionalContext?.studio_code_runtime);
+      }),
+  );
+
+  it.effect(
     "adds Studio plan-mode developer instructions when the Studio MCP server is attached",
     () =>
       Effect.gen(function* () {

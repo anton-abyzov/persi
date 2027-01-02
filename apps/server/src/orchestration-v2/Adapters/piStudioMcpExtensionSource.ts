@@ -29,6 +29,10 @@ export const STUDIO_PI_RESPONSE_STYLE_ENV = "STUDIO_PI_RESPONSE_STYLE";
 export const STUDIO_PI_FULL_ACCESS_DECISIONS_ENV = "STUDIO_PI_FULL_ACCESS_DECISIONS";
 /** Follows the style in the command below while the thread takes recommended options. */
 export const PI_FULL_ACCESS_DECISIONS_ARGUMENT = "take-recommended";
+/** Global/project and service instructions resolved for this session/turn. */
+export const STUDIO_PI_AGENT_INSTRUCTIONS_ENV = "STUDIO_PI_AGENT_INSTRUCTIONS";
+/** Optional URI-encoded instructions token passed to the session command when instructions change. */
+export const PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX = "instructions:";
 /**
  * Name of the extension command that gives the running process another response
  * style or asking rule. The adapter sends it between turns, before a prompt that
@@ -65,6 +69,8 @@ const COORDINATOR_ENV = ${JSON.stringify(STUDIO_PI_COORDINATOR_ENV)};
 const RESPONSE_STYLE_ENV = ${JSON.stringify(STUDIO_PI_RESPONSE_STYLE_ENV)};
 const FULL_ACCESS_DECISIONS_ENV = ${JSON.stringify(STUDIO_PI_FULL_ACCESS_DECISIONS_ENV)};
 const FULL_ACCESS_DECISIONS_ARGUMENT = ${JSON.stringify(PI_FULL_ACCESS_DECISIONS_ARGUMENT)};
+const AGENT_INSTRUCTIONS_ENV = ${JSON.stringify(STUDIO_PI_AGENT_INSTRUCTIONS_ENV)};
+const AGENT_INSTRUCTIONS_ARGUMENT_PREFIX = ${JSON.stringify(PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX)};
 const RESPONSE_STYLE_COMMAND_ENV = ${JSON.stringify(STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV)};
 const ADVISOR_GUIDANCE_ENV = ${JSON.stringify(STUDIO_PI_ADVISOR_GUIDANCE_ENV)};
 const CONCISE_RESPONSE_STYLE = ${JSON.stringify(STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS)};
@@ -104,6 +110,11 @@ function runtimeMode(): RuntimeMode {
     value === "full-access"
     ? value
     : "full-access";
+}
+
+function agentInstructions(): Array<string> {
+  const text = env(AGENT_INSTRUCTIONS_ENV)?.trim() ?? "";
+  return text.length === 0 ? [] : ["<agent_instructions>\\n" + text + "\\n</agent_instructions>"];
 }
 
 function advisorInstructions(): Array<string> {
@@ -312,11 +323,25 @@ export default async function studioMcpExtension(pi: ExtensionAPI) {
   const responseStyleCommand = env(RESPONSE_STYLE_COMMAND_ENV);
   if (responseStyleCommand !== undefined) {
     pi.registerCommand(responseStyleCommand, {
-      description: "Set by Persi when the thread's reply style or asking rule changes.",
+      description: "Set by Persi when the thread's reply style, asking rule, or instructions change.",
       handler: async (args) => {
-        const [style = "", decisions] = args.trim().split(" ");
+        const tokens = args.trim().split(" ").filter(Boolean);
+        const style = tokens[0] ?? "";
         process.env[RESPONSE_STYLE_ENV] = style;
-        process.env[FULL_ACCESS_DECISIONS_ENV] = decisions === FULL_ACCESS_DECISIONS_ARGUMENT ? "1" : "";
+        let fullAccess = false;
+        for (const token of tokens.slice(1)) {
+          if (token === FULL_ACCESS_DECISIONS_ARGUMENT) {
+            fullAccess = true;
+          } else if (token.startsWith(AGENT_INSTRUCTIONS_ARGUMENT_PREFIX)) {
+            const encoded = token.slice(AGENT_INSTRUCTIONS_ARGUMENT_PREFIX.length);
+            try {
+              process.env[AGENT_INSTRUCTIONS_ENV] = encoded.length === 0 ? "" : decodeURIComponent(encoded);
+            } catch {
+              process.env[AGENT_INSTRUCTIONS_ENV] = encoded;
+            }
+          }
+        }
+        process.env[FULL_ACCESS_DECISIONS_ENV] = fullAccess ? "1" : "";
       },
     });
   }
@@ -332,6 +357,7 @@ export default async function studioMcpExtension(pi: ExtensionAPI) {
   pi.on("before_agent_start", (event) => ({
     systemPrompt: [
       event.systemPrompt,
+      ...agentInstructions(),
       responseStyleInstructions(),
       ...(env(FULL_ACCESS_DECISIONS_ENV) === "1" ? [FULL_ACCESS_DECISIONS] : []),
       MEDIA_INSTRUCTIONS,

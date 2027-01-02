@@ -11,6 +11,7 @@ import {
   STUDIO_MCP_BEARER_ENV,
   STUDIO_MCP_URL_ENV,
   STUDIO_PI_ADVISOR_GUIDANCE_ENV,
+  STUDIO_PI_AGENT_INSTRUCTIONS_ENV,
   STUDIO_PI_COORDINATOR_ENV,
   STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV,
   STUDIO_PI_RESPONSE_STYLE_ENV,
@@ -281,8 +282,10 @@ export function buildPiRpcLaunch(input: {
   readonly responseStyle?: ResponseStyle | undefined;
   /** `takesRecommendedOptions` for the session; absent adds nothing. */
   readonly fullAccessDecisions?: boolean | undefined;
-  /** Name of the command that changes the style and asking rule later, known to this session only. */
+  /** Name of the command that changes the style, asking rule, or instructions later, known to this session only. */
   readonly responseStyleCommand?: string | undefined;
+  /** `runtimePolicy.agentInstructions`; global, project, and service instructions for this session. */
+  readonly agentInstructions?: string | undefined;
   /** `runtimePolicy.advisorGuidance`; reaches Pi only with the studio-code server. */
   readonly advisorGuidance?: string | undefined;
   readonly isCoordinator?: boolean | undefined;
@@ -324,6 +327,8 @@ export function buildPiRpcLaunch(input: {
   // An inherited value would tell an advisor-off thread or an advisor child to consult.
   delete environment[STUDIO_PI_ADVISOR_GUIDANCE_ENV];
   const advisorGuidance = input.advisorGuidance?.trim() ?? "";
+  delete environment[STUDIO_PI_AGENT_INSTRUCTIONS_ENV];
+  const agentInstructions = input.agentInstructions?.trim() ?? "";
   // The role belongs to this thread, never to the parent process.
   delete environment[STUDIO_PI_COORDINATOR_ENV];
   delete environment[STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV];
@@ -347,6 +352,9 @@ export function buildPiRpcLaunch(input: {
         : {}),
       ...(hasStudioExtension && input.responseStyleCommand !== undefined
         ? { [STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV]: input.responseStyleCommand }
+        : {}),
+      ...(hasStudioExtension && agentInstructions.length > 0
+        ? { [STUDIO_PI_AGENT_INSTRUCTIONS_ENV]: agentInstructions }
         : {}),
       ...(hasStudioExtension && input.isCoordinator === true
         ? { [STUDIO_PI_COORDINATOR_ENV]: "1" }

@@ -10,10 +10,12 @@ import {
 import { STUDIO_CODE_ORCHESTRATION_INSTRUCTIONS } from "../../provider/StudioOrchestrationInstructions.ts";
 import { ADVISOR_GUIDANCE } from "@specweave-studio/shared/advisor";
 import {
+  PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX,
   PI_STUDIO_MCP_EXTENSION_SOURCE,
   STUDIO_MCP_BEARER_ENV,
   STUDIO_MCP_URL_ENV,
   STUDIO_PI_ADVISOR_GUIDANCE_ENV,
+  STUDIO_PI_AGENT_INSTRUCTIONS_ENV,
   STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV,
   STUDIO_PI_RESPONSE_STYLE_ENV,
   PI_FULL_ACCESS_DECISIONS_ARGUMENT,
@@ -113,6 +115,39 @@ describe("Pi response style", () => {
     await set("concise");
     assert.include(prompt(), STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS);
     assert.notInclude(prompt(), "<decisions>");
+  });
+
+  it("injects agentInstructions with and without MCP and updates them mid-session", async () => {
+    const handlers = await loadHandlers({
+      [STUDIO_PI_RESPONSE_STYLE_ENV]: "concise",
+      [STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV]: "set-style",
+      [STUDIO_PI_AGENT_INSTRUCTIONS_ENV]: "Initial global rule",
+    });
+    const hook = handlers.get("before_agent_start") as unknown as (event: {
+      systemPrompt: string;
+    }) => { systemPrompt: string };
+    const set = handlers.get("/set-style") as unknown as (args: string) => Promise<void>;
+    const prompt = () => hook({ systemPrompt: "PI_BASE" }).systemPrompt;
+
+    assert.include(prompt(), "<agent_instructions>\nInitial global rule\n</agent_instructions>");
+
+    // Style-only update preserves existing agentInstructions.
+    await set("detailed");
+    assert.include(prompt(), "<agent_instructions>\nInitial global rule\n</agent_instructions>");
+    assert.include(prompt(), STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS);
+
+    // Multiline and unicode instruction update replaces prior value cleanly.
+    const updated = "Line 1: Colab first\nLine 2: Higgsfield ≥ 50 credits";
+    await set(
+      `concise ${PI_FULL_ACCESS_DECISIONS_ARGUMENT} ${PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX}${encodeURIComponent(updated)}`,
+    );
+    assert.include(prompt(), `<agent_instructions>\n${updated}\n</agent_instructions>`);
+    assert.notInclude(prompt(), "Initial global rule");
+    assert.include(prompt(), "<decisions>");
+
+    // Empty instructions token clears the block.
+    await set(`concise ${PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX}`);
+    assert.notInclude(prompt(), "<agent_instructions>");
   });
 });
 
