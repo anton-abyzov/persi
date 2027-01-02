@@ -1149,11 +1149,23 @@ describe("fullAccessAskRefusal", () => {
         [{ label: "Yes" }, { label: "No" }],
       ],
       ["Switch to your Chrome window so I can pair?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should I resume the task Elena paused?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should I resume the task paused by Elena?", [{ label: "Yes" }, { label: "No" }]],
+      [
+        "Should I delete the recordings? The verified copy is on a failing disk.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
     ] as const) {
       expect(ask(q, [...opts]), `expected card kept for: ${q}`).toBeNull();
     }
     expect(
       ask("Ready to merge PR #2283 (CI green)?", [{ label: "Yes" }, { label: "No" }])?.category,
+    ).toBe("process_step_approval");
+    expect(
+      ask("The review cap is reached. Should I run another round?", [
+        { label: "Yes" },
+        { label: "No" },
+      ])?.category,
     ).toBe("process_step_approval");
   });
 });

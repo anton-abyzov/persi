@@ -523,10 +523,7 @@ function resolveActiveStopOrScopeLimit(
     }
     const isWorkOrResume =
       isExplicitResumeOrWidenDirective(message) || isNewWorkAssignmentDirective(message);
-    if (isWorkOrResume) {
-      seenWorkAssignment = true;
-    }
-    if (seenWorkAssignment && !isWorkOrResume && hasUnnegatedStopPauseOrHoldWord(text)) {
+    if (seenWorkAssignment && hasUnnegatedStopPauseOrHoldWord(text)) {
       const fallbackStop: ActiveStopState = {
         scopedTaskKeys: extractScopedTaskKeys(text),
         readOnly: false,
@@ -538,6 +535,9 @@ function resolveActiveStopOrScopeLimit(
         otherStop = fallbackStop;
       }
       continue;
+    }
+    if (isWorkOrResume) {
+      seenWorkAssignment = true;
     }
     if (isPerson) {
       personStop = advanceStopState(personStop, message);
@@ -1401,7 +1401,8 @@ export function decideUnfinishedWorkContinuation(input: {
     !blocksIncrementFromPriorStop &&
     latestAuthorityMessage !== undefined &&
     (isSteeringFollowupText(latestAuthorityText) ||
-      extractExcludedIncrementTaskKeys(latestAuthorityText).size > 0);
+      extractExcludedIncrementTaskKeys(latestAuthorityText).size > 0 ||
+      extractAssignedIncrementTaskKeys(latestAuthorityText).size > 0);
   if (
     !explicitPrematureStop &&
     !latestIsWorkOrResumeDirective &&
@@ -1416,7 +1417,6 @@ export function decideUnfinishedWorkContinuation(input: {
   // continuation): tool progress alone (e.g. committing WIP) must not restart the
   // increment unless that follow-up is a recognized resume/work/steering directive.
   const hasLaterAuthorityFollowup =
-    orderedAuthority.length > 1 &&
     latestAuthorityMessage !== undefined &&
     isStopAuthorityMessage(
       latestAuthorityMessage,

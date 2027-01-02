@@ -70,7 +70,8 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:another person(?:'s)?|someone else(?:'s)?\s+(?:device|machine|account|computer|phone)|(?:on|using|against)\s+(?:your|my|the\s+user(?:'s)?|a\s+physical|the\s+physical)\s+(?:iphone|phone|ipad|android(?:\s+phone|\s+device)?|mobile\s+device|physical\s+device|apple\s+watch)|physical check|only (?:a human|you) can|legal|copyright|license agreement|trademark|nda|terms of service|rights clearance)\b/i,
   // Limits, stops, pauses, holds, or declines the user or a named person/stakeholder set.
   /\b(?:you\s+(?:asked|told|ruled|instructed|set|requested|specified|said|stopped|paused|halted|cancel(?:ed|led)|aborted|declined|rejected|held|put\b[^.!?\n]{0,40}\bon\s+hold)|your\s+(?:rule|limit|instruction|constraint|ban|stop|pause|hold|decline|directive)|(?:stopped|paused|halted|cancel(?:ed|led)|declined)\s+by\s+(?:you|the\s+user)|per\s+your|outright\s+ban)\b/i,
-  /\b(?:asked\s+(?:us\s+|me\s+)?to\s+(?:hold|wait|pause|stop|delay|block|defer|keep\b[^.!?\n]{0,30}\bon\s+hold)|put\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|release|branch|deploy))\s+on\s+hold|requested\s+(?:a\s+)?(?:hold|pause|delay)|wants?\s+to\s+(?:review|approve|check|sign\s+off)\s+(?:it\s+|this\s+)?(?:first|before)|wants?\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|release|branch|deploy|change)|us|me)\s+(?:held|paused|delayed|blocked|deferred|kept\s+on\s+hold|on\s+hold|to\s+(?:hold|wait|pause|delay|defer))|held\s+until\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next\s+week|after\b|[a-z]+)|(?:hold|wait|pause|delay|defer)\s+(?:it\s+|this\s+|that\s+)?until\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next\s+week)\b|(?:told\s+(?:us|me)|said)\s+(?:not\s+to|to\s+(?:hold|wait|pause|stop|delay|defer))|objected(?:\s+to)?\b|raised\s+(?:an?\s+)?objection\b|(?<!\b(?:ci|check|checks|test|tests|build|lint|parser|compiler|validator|schema|server|api|guard|policy)\s+)(?:rejected|declined|vetoed|opposed|nacked)\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|change|branch|release|proposal))\b|blocked\s+by\s+(?!gate\s+\d+\b)[a-z])\b/i,
+  /\b(?:asked\s+(?:us\s+|me\s+)?to\s+(?:hold|wait|pause|stop|delay|block|defer|keep\b[^.!?\n]{0,30}\bon\s+hold)|put\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|release|branch|deploy))\s+on\s+hold|requested\s+(?:a\s+)?(?:hold|pause|delay)|wants?\s+to\s+(?:review|approve|check|sign\s+off)\s+(?:it\s+|this\s+)?(?:first|before)|wants?\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|release|branch|deploy|change)|us|me)\s+(?:held|paused|delayed|blocked|deferred|kept\s+on\s+hold|on\s+hold|to\s+(?:hold|wait|pause|delay|defer))|held\s+until\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next\s+week|after\b|[a-z]+)|(?:hold|wait|pause|delay|defer)\s+(?:it\s+|this\s+|that\s+)?until\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next\s+week)\b|(?:told\s+(?:us|me)|said)\s+(?:not\s+to|to\s+(?:hold|wait|pause|stop|delay|defer))|objected(?:\s+to)?\b|raised\s+(?:an?\s+)?objection\b|(?<!\b(?:ci|check|checks|test|tests|build|lint|parser|compiler|validator|schema|server|api|guard|policy)\s+)(?:rejected|declined|vetoed|opposed|nacked)\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|change|branch|release|proposal))\b|blocked\s+by\s+(?!gate\s+\d+\b)[a-z]|(?:paused|stopped|halted|held|cancelled|canceled|aborted|parked|frozen)\s+by\s+(?!(?:ci|pr|git|persi|studio|agent|worker|system|server|app|job|build|test|task|run|pipeline|check|checks|queue|script|timeout|rate\s+limit|policy|guard|auto)\b)[a-z]+)\b/i,
+  /\b(?!(?:I|You|We|They|It|This|That|The|A|An|CI|PR|Git|Persi|Studio|Agent|Worker|System|Server|App|Job|Build|Test|Task|Run|Pipeline|Check|Checks|Queue|Script|Watch|Watcher|Timer|Cron|Auto|Release)\b)[A-Z][a-z]{1,24}\s+(?:paused|stopped|halted|held|cancelled|canceled|aborted|parked|froze|blocked)\b/u,
 ];
 
 // First-person permission framing (excludes "should we" so product/UX design questions
@@ -202,7 +203,9 @@ const UNVERIFIED_DUPLICATE = new RegExp(
     "haven't\\s+checked\\s+(?:the\\s+)?checksum|have\\s+not\\s+checked\\s+(?:the\\s+)?checksum|",
     "not\\s+sure\\s+if\\s+(?:they(?:'re|\\s+are)|it(?:'s|\\s+is))\\s+(?:identical|backed\\s+up|duplicate)|",
     "(?:only\\s+(?:some|a\\s+few|part|one|\\d+)|(?:one|some|part|half|several)\\s+(?:of\\s+(?:them|the\\s+[a-z0-9_-]+)\\s+)?(?:is|are|has|have))",
-    "[^.!?\\n]{0,35}\\b(?:duplicate|backed\\s+up|verified\\s+(?:backup|copy)))\\b",
+    "[^.!?\\n]{0,35}\\b(?:duplicate|backed\\s+up|verified\\s+(?:backup|copy))|",
+    "(?:failing|failed|dying|corrupt(?:ed)?|damaged|degraded|broken|unreadable|unhealthy|flaky|offline|disconnected|unmounted|suspect|missing|incomplete)\\s+(?:disk|drive|volume|ssd|hdd|nas|storage|raid|backup|copy|media|card|sd\\s+card)|",
+    "(?:backup|copy|disk|drive|volume|ssd|hdd|nas|storage)\\s+(?:is|may\\s+be|might\\s+be|looks?|seems?)\\s+(?:failing|failed|dying|corrupt(?:ed)?|damaged|degraded|broken|unreadable|unhealthy|flaky|offline|disconnected|unmounted|suspect|incomplete))\\b",
   ].join(""),
   "i",
 );
@@ -367,6 +370,8 @@ function isStatusOrConditionStep(step: string): boolean {
 }
 
 const BARE_SHIP_STEP = /^ship(?:\s+it)?(?:\s+now)?$/iu;
+const BARE_EXTRA_ROUND_STEP =
+  /^(?:run|do|start|trigger)\s+(?:another|one\s+more|an?\s+extra|a\s+(?:second|third|fourth|fifth|\d+(?:st|nd|rd|th)))\s+round$/iu;
 const ROUTINE_PR_MERGE_STEP =
   /\b(?:merge|squash)\b[^.!?\n]{0,60}\b(?:pr|pull\s+request|branch|fix|change|commit)\b|\bmerge\s+(?:it|now)\b/i;
 
@@ -389,12 +394,16 @@ function allStepsAreRoutine(text: string, combinedQuestionText?: string): boolea
   const allowBareShipWithPrMerge =
     steps.some((step) => ROUTINE_PR_MERGE_STEP.test(step)) &&
     !PUBLIC_SHIP_CONTEXT.test(combinedQuestionText ?? text);
+  const allowBareRoundWithReviewContext = /\breview\b/i.test(combinedQuestionText ?? text);
   let routineTargetCount = 0;
   for (const step of steps) {
     if (STEP_DESTRUCTIVE_OR_EXTERNAL_EFFECT.test(step)) {
       return false;
     }
-    if (hasProcessStepTarget(step)) {
+    if (
+      hasProcessStepTarget(step) ||
+      (allowBareRoundWithReviewContext && BARE_EXTRA_ROUND_STEP.test(stripLeadingStepFraming(step)))
+    ) {
       routineTargetCount += 1;
     } else if (
       !isStatusOrConditionStep(step) &&
@@ -423,7 +432,7 @@ const SCOPE_OR_PRODUCT_DECISION_QUALIFIER =
 
 const KNOWN_HARMLESS_RERUN_CONTEXT = new RegExp(
   [
-    "^(?:(?:the\\s+)?(?:review\\s+)?cap\\s+of\\s+\\d+\\s+(?:is|was|has\\s+been)\\s+reached|",
+    "^(?:(?:the\\s+)?(?:review\\s+)?cap(?:\\s+of\\s+\\d+)?\\s+(?:is|was|has\\s+been)\\s+reached|",
     "round\\s+(?:one|two|three|four|five|\\d+)\\s+found\\s+(?:a\\s+|an\\s+|one\\s+|two\\s+|three\\s+|\\d+\\s+)?",
     "(?:minor\\s+|medium\\s+|low\\s+)?(?:issues?|findings?|nits?)|",
     "(?:one|a|\\d+)\\s+tests?\\s+(?:failed|errored)\\s+(?:from|due\\s+to|with)\\s+(?:a\\s+)?(?:timeout|flake|flaky)|",
