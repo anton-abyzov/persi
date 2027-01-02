@@ -7,6 +7,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  NodeId,
   ThreadId,
   TurnItemId,
 } from "@specweave-studio/contracts";
@@ -22,6 +23,7 @@ import * as Hold from "../serviceUpdate/ServiceUpdateHold.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { unfinishedWorkMessageIdFor } from "./unfinishedWorkContinuation.ts";
 import type { ProviderAdapterV2Shape } from "./ProviderAdapter.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -48,13 +50,20 @@ const layerHold = Layer.effect(
       agentStatePath: "/nonexistent/specweave-studio-test/updates/state.json",
     });
     const skippedWhileHeld = yield* Deferred.make<void>();
+    const continuationHeld = yield* Deferred.make<void>();
+    let heldChecksAfterRunEnded = 0;
     return {
       ...hold,
       skippedWhileHeld,
+      continuationHeld,
       isHeld: hold.isHeld.pipe(
-        Effect.tap((held) =>
-          held && runEnded.value ? Deferred.succeed(skippedWhileHeld, undefined) : Effect.void,
-        ),
+        Effect.tap((held) => {
+          if (!held || !runEnded.value) return Effect.void;
+          heldChecksAfterRunEnded += 1;
+          return heldChecksAfterRunEnded === 1
+            ? Deferred.succeed(skippedWhileHeld, undefined)
+            : Deferred.succeed(continuationHeld, undefined);
+        }),
       ),
     };
   }),
@@ -209,4 +218,114 @@ it.effect(
       assert.equal(queued.queueHeld, true);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   30_000,
+);
+
+it.effect(
+  "defers unfinished-work continuation during an update hold and runs it once released",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const hold = yield* Hold.ServiceUpdateHold;
+      runEnded.value = false;
+      const threadId = ThreadId.make("thread:unfinished-after-hold");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-unfinished-after-hold"),
+        threadId,
+        projectId,
+        title: "Unfinished work across update hold",
+        modelSelection: { instanceId, model: "gpt-5.1-codex" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("message:unfinished-after-hold:0"),
+        threadId,
+        messageId: MessageId.make("message:unfinished-after-hold:0"),
+        createdBy: "user",
+        creationSource: "web",
+        text: "Finish all chapters",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const initial = yield* orchestrator.getThreadProjection(threadId);
+      const ended = initial.runs[0]!;
+      const expectedMessageId = unfinishedWorkMessageIdFor(ended.id);
+      yield* hold.acquire({ draining: true });
+      const continued = yield* sink
+        .stream({ afterSequence: yield* sink.latestSequence(), eventType: "run.created" })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.threadId === threadId &&
+              stored.event.type === "run.created" &&
+              String(stored.event.payload.userMessageId) === expectedMessageId,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      runEnded.value = true;
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        commandId: CommandId.make("complete:unfinished-after-hold"),
+        events: [
+          {
+            id: EventId.make("item:unfinished-after-hold:1"),
+            type: "turn-item.updated" as const,
+            threadId,
+            runId: ended.id,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:unfinished-after-hold:1"),
+              threadId,
+              runId: ended.id,
+              nodeId: ended.rootNodeId ?? NodeId.make("root:unfinished-after-hold"),
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed" as const,
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "assistant_message" as const,
+              messageId: MessageId.make("assistant:unfinished-after-hold:1"),
+              text: "I stopped prematurely; chapters 3-6 remain unfinished.",
+              streaming: false,
+            },
+          },
+          {
+            id: EventId.make("completed:unfinished-after-hold"),
+            type: "run.updated" as const,
+            threadId,
+            runId: ended.id,
+            occurredAt: now,
+            payload: { ...ended, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* Deferred.await(
+        (hold as unknown as { readonly continuationHeld: Deferred.Deferred<void> })
+          .continuationHeld,
+      );
+      yield* Effect.yieldNow;
+      const whileHeld = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(whileHeld.runs.length, 1);
+
+      yield* hold.release("cancelled");
+      yield* Fiber.join(continued);
+      const afterRelease = yield* orchestrator.getThreadProjection(threadId);
+      assert.isTrue(
+        afterRelease.runs.some((run) => String(run.userMessageId) === expectedMessageId),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );

@@ -693,6 +693,11 @@ describe("fullAccessAskRefusal", () => {
         "Should I merge and ship v2.1 to npm?",
         [{ label: "Proceed" }, { label: "Not yet" }],
       ],
+      [
+        "pairing your phone stays a card",
+        "Can I open a window to pair your phone?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
     ];
     for (const [label, question, options, header] of mustAskCards) {
       expect(ask(question, options, header ? { header } : undefined), label).toBeNull();
@@ -873,6 +878,26 @@ describe("fullAccessAskRefusal", () => {
         [{ label: "Proceed" }, { label: "Not yet" }],
       ],
       ["ship PR number", "Should I ship PR #12?", [{ label: "Proceed" }, { label: "Not yet" }]],
+      [
+        "merge PR with explanatory context sentence",
+        "Should I merge PR #2283? CI is green and the reviewer approved it.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "review round with cap context sentence",
+        "Should I run another review round? The cap of 3 is reached.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "third review round with findings context sentence",
+        "Should I run the third review round? Round two found two medium issues.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "re-run test suite with timeout context sentence",
+        "Can I re-run the test suite? One test failed from a timeout.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
     ];
     for (const [label, question, options, header] of mustRefuseRoutine) {
       expect(ask(question, options, header ? { header } : undefined)?.category, label).toBe(

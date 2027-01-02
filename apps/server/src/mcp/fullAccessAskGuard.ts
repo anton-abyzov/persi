@@ -33,7 +33,7 @@ export const FULL_ACCESS_POLICY_REFUSAL_PREFIX =
 const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   // Credentials, sign-ins, passwords, lock screen, pairing, and protected OS prompts.
   /\b(?:password|passcode|passkey|2fa|two-factor|otp|touch id|face id|lock screen|keychain|password manager|1password|bitwarden|lastpass|dashlane|captcha|robot check|human verification|sign[- ]?in|log[- ]?in|oauth|api key|credentials?|secrets?|access token|refresh token|auth token|sso|jwt|rbac|session cookies?)\b/i,
-  /\b(?:pair(?:ing)?\s+(?:a\s+|the\s+|this\s+|new\s+|diagnostic\s+|chrome\s+|browser\s+|device\s+)?(?:device|machine|browser|chrome|phone|extension|session|profile|mac|iphone)|(?:device|chrome|browser|diagnostic)\s+pairing|temporary\s+session|new\s+(?:browser|chrome|temporary)\s+session)\b/i,
+  /\b(?:pair(?:ing)?\s+(?:a\s+|the\s+|this\s+|your\s+|my\s+|new\s+|diagnostic\s+|chrome\s+|browser\s+|device\s+)?(?:device|machine|browser|chrome|phone|extension|session|profile|mac|iphone)|(?:device|chrome|browser|diagnostic)\s+pairing|temporary\s+session|new\s+(?:browser|chrome|temporary)\s+session)\b/i,
   /\b(?:unlock(?:ing)?\s+(?:the\s+)?(?:mac|screen|machine|device|keychain)|auth(?:entication|orization)?\s+(?:changes?|flows?|providers?|migrations?|configs?|polic(?:y|ies)|middleware|layers?|guards?|handlers?|logic|systems?|modules?|checks?|prs?|pull requests?)|(?:change|changes|changing|changed|modify|modifies|modifying|modified|update|updates|updating|updated|refactor|refactors|refactoring|refactored|rewrite|rewrites|rewriting|rewritten|touch|touches|touching|edit|edits|editing|alter|alters|altering|disable|disables|disabling|disabled|remove|removes|removing|removed|delete|deletes|deleting|deleted|drop|drops|dropping|dropped|bypass|bypasses|bypassing|bypassed|replace|replaces|replacing|replaced|strip|strips|stripping|stripped|weaken|weakens|weakening|weakened|relax|relaxes|relaxing|relaxed|turn(?:s|ing|ed)?\s+off|add|adds|adding|added|switch|switches|switching|switched|migrate|migrates|migrating|migrated)\b[^.!?\n]{0,35}\b(?:auth|authentication|authorization))\b/i,
   /\b(?:system settings|system preferences|tcc|privacy (?:&|and) security|privacy consent|full disk access|screen recording|accessibility permission|macos permission|native permission|os permission)\b/i,
   // New spend, billing, and payment flows (USD and non-USD).
@@ -122,6 +122,10 @@ const GENERIC_PERMISSION_FOLLOWUP =
 // Sentence that proposes actions the agent is about to take (including split-sentence forms).
 const PROPOSED_ACTION_SENTENCE =
   /\b(?:i'll|i\s+will|we'll|we\s+will|i'm\s+going\s+to|we're\s+going\s+to|going\s+to|next\s+step\s+is|plan(?:ning)?\s+to|about\s+to|ready\s+to|want\s+to|need\s+to)\b/i;
+
+// Declarative sentence describing an external, visibility, billing, or destructive side effect.
+const DECLARATIVE_EXTERNAL_EFFECT =
+  /\b(?:makes?|turns?|sets?|switches?|changes?|flips?)\b[^.!?\n]{0,40}\b(?:public|visible|live|external|open[- ]source|private|prod(?:uction)?)\b|\b(?:publishes?|deploys?|releases?|posts?|tweets?|sends?|emails?|messages?|notifies?|charges?|bills?|migrates?|deletes?|destroys?|wipes?|drops?|overwrites?|exposes?)\b/i;
 
 /**
  * Anchored decline, defer, or status-quo labels in a binary confirmation card.
@@ -281,15 +285,24 @@ function sentenceAsksForProcessStep(
 ): boolean {
   const sentences = splitSentences(questionOnly);
   const unwrappedHeader = header ? unwrapLinksAndInlineCode(header) : "";
-  // Every sentence in the question must consist solely of recognized routine
-  // steps, safe status/condition clauses, or generic/bare-code-ship framing.
-  // Any unknown declarative or action sentence (e.g. "This makes the repository
-  // public.") keeps the card open.
+  // Any sentence that asks a question, proposes an action, or states an
+  // external/visibility/destructive effect must itself consist solely of
+  // recognized routine steps or generic framing. Ordinary explanatory context
+  // sentences ("CI is green and the reviewer approved it.", "The cap of 3 is
+  // reached.", "One test failed from a timeout.") do not keep a routine card open.
   for (const sentence of sentences) {
     if (GENERIC_PERMISSION_FOLLOWUP.test(sentence)) continue;
     if (BARE_SHIP_IT_SENTENCE.test(sentence)) continue;
     if (allStepsAreRoutine(sentence) || allStepsAreStatus(sentence)) continue;
-    return false;
+    const isActionOrEffectSentence =
+      sentence.endsWith("?") ||
+      PROPOSED_ACTION_SENTENCE.test(sentence) ||
+      PERMISSION_FRAMING.test(sentence) ||
+      IMPERATIVE_PROCESS_START.test(sentence) ||
+      DECLARATIVE_EXTERNAL_EFFECT.test(sentence);
+    if (isActionOrEffectSentence) {
+      return false;
+    }
   }
   for (let i = 0; i < sentences.length; i += 1) {
     const sentence = sentences[i]!;

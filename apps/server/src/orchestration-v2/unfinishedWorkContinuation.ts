@@ -52,12 +52,17 @@ const STOP_LEADING_FILLER =
 
 const USER_STOP_LEADING_VERB = /^(?:stop|pause|halt|cancel|abort)\b/iu;
 
-const USER_STOP_PHRASE =
-  /^(?:hold\s+(?:off|on|for\s+now)\b|wait\s+(?:for\s+(?:me|my\s+\w+)|before|until\s+i\b)\b|do\s+not\s+(?:continue|proceed|run|edit|build|implement|start|begin|touch|modify|change|write\s+(?:any\s+)?code|make\s+changes)\b|don't\s+(?:continue|proceed|run|edit|build|implement|start|begin|touch|modify|change|write\s+(?:any\s+)?code|make\s+changes)\b|leave\s+the\s+rest\b)/iu;
+// Negated continuation or whole-work verbs (excluding scoped technical constraints like
+// "don't change the public API", "do not touch the billing module", or "don't proceed past failing tests").
+const NEGATED_STOP_OR_WHOLE_WORK =
+  /\b(?:do\s+not|don't|never)\s+(?:(?:continue|proceed|go\s+on)(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before|with\s+(?:the\s+rest|t-\d+|task\s+\d+|it|this|more|further))\b))|(?:implement|start|begin|touch|edit|modify|change|write|make\s+changes|work\s+on|run|build)(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before)\b|\s+(?:the\s+code|any\s+code|anything(?:\s+(?:else|further))?|any\s+files?|the\s+rest|it|this|more|further|t-\d+|task\s+\d+|the\s+next\s+task)(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before)\b)))))/iu;
 
-// Mid-message stop, wait, or explicit scope limits anywhere in a person's message.
+const USER_STOP_PHRASE =
+  /^(?:hold\s+(?:off|on|for\s+now)\b|put\s+(?:this|it|the\s+(?:work|task|increment|pr))\s+on\s+hold\b|wait\s+(?:for\s+(?:me|my\s+\w+)|before|until\s+i\b)\b|leave\s+the\s+rest\b|i(?:'d|\s+would)\s+like\s+you\s+to\s+(?:stop|pause|halt|wait)\b|you\s+should\s+(?:stop|pause|halt|wait)(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|working|for\s+(?:now|today))\b)))/iu;
+
+// Mid-message stop, wait, or explicit scope limits anywhere in a stop-authority message.
 const MID_MESSAGE_STOP_OR_SCOPE_LIMIT =
-  /(?:(?:^|[.,!?;—–-]\s*|\b(?:and|then)\s+)(?:(?:stop|pause|halt|cancel|abort)(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|there|for\s+(?:now|today)|after\s+(?:that|this|t-\d+)|before\b)))|wait\s+(?:for\s+(?:me|my\s+\w+)|before\b|until\s+i\b|here|a\s+(?:sec|second|min|minute|moment))\b|hold\s+(?:off|on)\b)|\b(?:do\s+not|don't|never)\s+(?:continue|proceed|go\s+on|implement|start|begin|touch|edit|modify|change|write\s+(?:any\s+)?code|make\s+changes|work\s+on)\b|\b(?:that(?:'s|\s+is)\s+enough|enough\s+for\s+(?:now|today)|done\s+for\s+(?:now|today)|call\s+it\s+a\s+day|leave\s+the\s+rest(?:\s+for\s+(?:now|later|tomorrow))?)\b|\b(?:(?:do|implement|finish|complete|work\s+on)\s+t-\d+\s+only|only\s+(?:do|implement|finish|complete|work\s+on)\s+t-\d+|just\s+(?:write|draft|make|update|show|outline)\s+(?:the\s+)?plan\b|plan\s+only\b|for\s+my\s+review\s+before\b))/iu;
+  /(?:(?:^|[.,!?;—–-]\s*|\b(?:and|then)\s+)(?:(?:stop|pause|halt|cancel|abort)(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|there|working|work\b|for\s+(?:now|today)|after\s+(?:that|this|t-\d+)|before\b)))|wait\s+(?:for\s+(?:me|my\s+\w+)|before\b|until\s+i\b|here|a\s+(?:sec|second|min|minute|moment))\b|hold\s+(?:off|on)\b|put\s+(?:this|it|the\s+(?:work|task|increment|pr))\s+on\s+hold\b)|\bi(?:'d|\s+would)\s+like\s+you\s+to\s+(?:stop|pause|halt|wait)\b|\byou\s+should\s+(?:stop|pause|halt|wait)(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|working|for\s+(?:now|today))\b))|\b(?:that(?:'s|\s+is)\s+enough|enough\s+for\s+(?:now|today)|done\s+for\s+(?:now|today)|call\s+it\s+a\s+day|leave\s+the\s+rest(?:\s+for\s+(?:now|later|tomorrow))?)\b|\b(?:(?:do|implement|finish|complete|work\s+on)\s+t-\d+\s+only|only\s+(?:do|implement|finish|complete|work\s+on)\s+t-\d+|just\s+(?:write|draft|make|update|show|outline)\s+(?:the\s+)?plan\b|plan\s+only\b|for\s+my\s+review\s+before\b))/iu;
 
 // Any deferral, check-with-me, or negative continuation phrase keeps Stop final.
 const STOP_DEFER_OR_CHECK_WITH_PERSON =
@@ -211,11 +216,32 @@ export function resetsUnfinishedWorkCap(
   return sender.startsWith("project-coordinator:");
 }
 
+/**
+ * Messages with authority to stop or pause this thread: genuine person messages,
+ * direct project-coordinator directives, and person messages forwarded under
+ * `createdBy: "user"` via `studio_thread_send`.
+ */
+function isStopAuthorityMessage(
+  message: MessageProvenanceSlice | undefined,
+  turnItems?: ReadonlyArray<ControlTurnItemSlice>,
+  coordinatorThreadId?: string | null,
+): boolean {
+  if (resetsUnfinishedWorkCap(message, turnItems, coordinatorThreadId)) return true;
+  return (
+    message !== undefined &&
+    message.createdBy === "user" &&
+    message.scheduledTaskId == null &&
+    message.peerMessage == null &&
+    message.senderThreadId != null
+  );
+}
+
 export function isUserStopOrPauseRequest(
   message: MessageProvenanceSlice | undefined,
   turnItems?: ReadonlyArray<ControlTurnItemSlice>,
+  coordinatorThreadId?: string | null,
 ): boolean {
-  if (!isGenuinePersonMessage(message, turnItems)) return false;
+  if (!isStopAuthorityMessage(message, turnItems, coordinatorThreadId)) return false;
   const text = normalizeApostrophes(message?.text?.trim() ?? "");
   if (text.length === 0) return false;
   if (STANDALONE_WAIT_OR_STOP.test(text)) return true;
@@ -223,7 +249,7 @@ export function isUserStopOrPauseRequest(
   if (stripped.length === 0) return false;
   if (USER_STOP_PHRASE.test(stripped)) return true;
   if (!USER_STOP_LEADING_VERB.test(stripped)) {
-    return MID_MESSAGE_STOP_OR_SCOPE_LIMIT.test(text);
+    return NEGATED_STOP_OR_WHOLE_WORK.test(text) || MID_MESSAGE_STOP_OR_SCOPE_LIMIT.test(text);
   }
   if (STOP_DEFER_OR_CHECK_WITH_PERSON.test(stripped)) return true;
   const technicalMatch = TECHNICAL_STOP_OBJECT.exec(stripped);
@@ -319,6 +345,22 @@ export function latestGenuinePersonMessage(
 ): MessageProvenanceSlice | undefined {
   return latestMatchingMessage(runs, messages, (message) =>
     isGenuinePersonMessage(message, turnItems),
+  );
+}
+
+/**
+ * Returns the most recent message with authority to stop or pause this thread
+ * (genuine person messages, direct coordinator directives, and person messages
+ * forwarded via `studio_thread_send`).
+ */
+export function latestStopAuthorityMessage(
+  runs: ReadonlyArray<Pick<UnfinishedWorkRunSlice, "id" | "ordinal" | "userMessageId">>,
+  messages: ReadonlyArray<MessageProvenanceSlice>,
+  turnItems?: ReadonlyArray<ControlTurnItemSlice>,
+  coordinatorThreadId?: string | null,
+): MessageProvenanceSlice | undefined {
+  return latestMatchingMessage(runs, messages, (message) =>
+    isStopAuthorityMessage(message, turnItems, coordinatorThreadId),
   );
 }
 
@@ -536,7 +578,7 @@ export function hasActiveOpenPullRequestWatch(
   pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined,
 ): boolean {
   return visibleThreadPullRequests(pullRequests ?? []).some(
-    (link) => link.watch !== undefined && link.snapshot?.state === "open",
+    (link) => link.watch !== undefined && (link.snapshot == null || link.snapshot.state === "open"),
   );
 }
 
@@ -615,8 +657,8 @@ export function unfinishedWorkThreadEligible(input: {
     if (shell.lastErrorClass != null) return false;
   }
   if (
-    isUserStopOrPauseRequest(input.triggerMessage, input.turnItems) ||
-    isUserStopOrPauseRequest(input.lastPersonMessage, input.turnItems) ||
+    isUserStopOrPauseRequest(input.triggerMessage, input.turnItems, input.coordinatorThreadId) ||
+    isUserStopOrPauseRequest(input.lastPersonMessage, input.turnItems, input.coordinatorThreadId) ||
     hasUnresolvedPersonStopButton(
       runs,
       input.messages ?? [],
@@ -788,6 +830,16 @@ const SENTENCE_PRIOR_NEGATOR =
 const PAST_FIX_OR_UI_STATE_SENTENCE =
   /(?:^\s*(?:fixed|resolved|repaired|tested|added\s+(?:a\s+)?test|handles?|shows?|displays?|when\b)|\b(?:bug\s+where|issue\s+where|case\s+where|spinner|toast|banner|badge|label)\b[^.!?\n]{0,60}\b(?:when|while|if)\b)/iu;
 
+const USER_ONLY_DEPENDENCY_SENTENCE =
+  /\b(?:needs?|requires?|waiting\s+(?:on|for)|blocked\s+(?:on|by))\s+(?:your|the\s+user(?:'s)?|a\s+human|manual)\b/iu;
+
+function replyStatesExternalWaitOrOwnership(assistantText: string | null | undefined): boolean {
+  const cleaned = stripNonProseForAdmission(assistantText ?? "");
+  if (cleaned.length === 0) return false;
+  if (EXPLICIT_PREMATURE_STOP.test(cleaned)) return false;
+  return reportWaitReason(cleaned) !== null || EXTERNAL_OWNERSHIP_OR_WAIT.test(cleaned);
+}
+
 function hasUnnegatedUnfinishedSentence(cleaned: string): boolean {
   const sentences = cleaned
     .split(/(?<=[.!?])\s+|\n+/u)
@@ -796,6 +848,7 @@ function hasUnnegatedUnfinishedSentence(cleaned: string): boolean {
   for (const sentence of sentences) {
     if (sentence.endsWith("?")) continue;
     if (PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence)) continue;
+    if (USER_ONLY_DEPENDENCY_SENTENCE.test(sentence)) continue;
     const match = EXPLICIT_UNFINISHED_DELIVERABLE.exec(sentence);
     if (match === null) continue;
     const prefix = sentence.slice(0, match.index);
@@ -921,10 +974,11 @@ export function decideUnfinishedWorkContinuation(input: {
   const triggerMessage = input.messages.find(
     (message) => String(message.id) === String(completedRun.userMessageId),
   );
-  const lastPersonMessage = latestGenuinePersonMessage(
+  const lastPersonMessage = latestStopAuthorityMessage(
     input.runs,
     input.messages,
     input.allTurnItems,
+    input.coordinatorThreadId,
   );
   if (
     !unfinishedWorkThreadEligible({
@@ -971,6 +1025,9 @@ export function decideUnfinishedWorkContinuation(input: {
     return null;
   }
 
+  if (replyStatesExternalWaitOrOwnership(input.completedAssistantText)) {
+    return null;
+  }
   const admission = detectUnfinishedWorkAdmission(input.completedAssistantText);
   const skipIncrementForSideQuestion =
     !admission.matched && isPersonSideQuestion(triggerMessage, input.allTurnItems);
