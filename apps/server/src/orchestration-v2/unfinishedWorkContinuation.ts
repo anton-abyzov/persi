@@ -62,7 +62,7 @@ const EXPLICIT_PREMATURE_STOP =
   /\b(?:stopped\s+prematurely|no\s+(?:further\s+)?permission\s+is\s+needed\s+to\s+continue|(?:i'?m|i\s+am)\s+not\s+blocked\b[^.!?\n]{0,90}\b(?:continue|continuing|editing|working|unfinished|ready|finish|remaining|stopped))\b/iu;
 
 const EXPLICIT_UNFINISHED_DELIVERABLE =
-  /(?<!\b(?:nothing|none|no\s+(?:work|tasks?|items?|chapters?|sections?|parts?|steps?|files?|deliverables?|edits?|changes?|revisions?))\s+)\b(?:remains?\s+(?:unfinished|incomplete)|(?:is|are)\s+(?:still\s+)?unfinished|(?:isn't|aren't)\s+(?:yet\s+)?(?:ready|finished|done|complete)(?:\s+yet)?(?<=\byet\b|\byet\s+(?:ready|finished|done|complete))|(?:is|are)\s+not\s+(?:yet\s+(?:ready|finished|done|complete)|(?:ready|finished|done|complete)\s+yet)|(?:i|we)\s+(?:have\s+not|haven't)\s+(?:finished|completed|done)\b[^.!?\n]{0,60}\byet|(?<!\bno\s+)work\s+remains(?:\s+(?:on|for|in|to\s+be\s+done))?|still\s+unfinished)\b/iu;
+  /(?<!\b(?:nothing|none|no\s+(?:work|tasks?|items?|chapters?|sections?|parts?|steps?|files?|deliverables?|edits?|changes?|revisions?))\s+)\b(?:remains?\s+(?:unfinished|incomplete)|(?:is|are)\s+(?:still\s+)?(?:unfinished|incomplete)|(?:isn't|aren't)\s+(?:yet\s+)?(?:ready|finished|done|complete)(?:\s+yet)?(?<=\byet\b|\byet\s+(?:ready|finished|done|complete))|(?:is|are)\s+not\s+(?:yet\s+(?:ready|finished|done|complete)|(?:ready|finished|done|complete)\s+yet)|(?:i|we)\s+(?:have\s+not|haven't)\s+(?:finished|completed|done)\b[^.!?\n]{0,60}(?:\byet\b|\b(?:the|this|that|these|those|all|my|our)\s+(?:work|tasks?|tests?|checks?|changes?|edits?|implementation|feature|fix|migration|refactor|video|film|chapters?|sections?|deliverables?|build|verification)\b)|(?<!\bno\s+)work\s+remains(?:\s+(?:on|for|in|to\s+be\s+done))?|still\s+(?:unfinished|incomplete))\b/iu;
 
 const EXTERNAL_OWNERSHIP_OR_WAIT =
   /\b(?:another\s+(?:thread|worker|agent|lane|session)\s+(?:owns?|handles?|is\s+(?:handling|working\s+on|running))|owned\s+by\s+another|handled\s+by\s+another|delegated\s+to\s+another|assigned\s+to\s+another|persi\s+will\s+wake|will\s+wake\s+(?:me|this\s+thread)|waiting\s+(?:on|for)\s+(?:ci|checks?|review|merge|the\s+pr|another\s+(?:thread|worker|agent))|(?:ci|checks?|pipeline)\s+(?:is|are)\s+(?:still\s+)?(?:running|in\s+progress|pending|queued))\b/iu;
@@ -951,7 +951,7 @@ export function isEligibleIncrementOwnerSibling(
 /**
  * Classifies sibling ownership of an increment:
  * - Review children are ignored (filtered by `isEligibleIncrementOwnerSibling`).
- * - A non-review sibling with `binding === "manual"` owns the increment.
+ * - An active non-review sibling with `binding === "manual"` owns the increment (idle manual siblings do not deadlock each other).
  * - A `binding === "claim"` sibling with `boundTaskId == null` (e.g. a delegated
  *   helper child) only blocks while actively running (`activeSiblingIds.has`),
  *   so an idle finished child never shuts off its parent's continuation.
@@ -976,10 +976,8 @@ export function resolveSiblingIncrementOwnership(input: {
       continue;
     }
     if (
-      entry.binding === "manual" ||
-      (entry.binding === "claim" &&
-        entry.boundTaskId == null &&
-        input.activeSiblingIds.has(entry.threadId))
+      input.activeSiblingIds.has(entry.threadId) &&
+      (entry.binding === "manual" || (entry.binding === "claim" && entry.boundTaskId == null))
     ) {
       siblingOwnsIncrement = true;
       break;

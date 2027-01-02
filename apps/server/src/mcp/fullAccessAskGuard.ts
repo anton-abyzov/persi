@@ -315,7 +315,7 @@ function allStepsAreStatus(text: string): boolean {
 }
 
 const FAILING_CI_OR_CONFLICT_STATUS =
-  /\b(?:ci|checks?|tests?|build|pipeline|lint|typecheck)\s+(?:is|are|remain|still)\s+(?:red|failing|failed|broken|errored)\b|\b(?:failing|failed|red)\s+(?:ci|checks?|tests?|build)\b|\bmerge\s+conflicts?\b|\bhas\s+conflicts?\b/i;
+  /\b(?:ci|checks?|tests?|build|pipeline|lint|typecheck)\s+(?:is|are|remain|still)\s+(?:red|failing|failed|broken|errored)\b|\b(?:failing|failed|red)\s+(?:ci|checks?|tests?|build)\b|\b(?:checks?|tests?|jobs?|steps?|builds?|lint|typecheck|ci)\s+(?:failed|errored|broke)\b|\b(?:one|two|three|\d+|a|some|several|multiple|required)\s+(?:[a-z0-9_-]+\s+){0,2}(?:checks?|tests?|jobs?)\s+(?:failed|is\s+failing|are\s+failing|is\s+red|are\s+red)\b|\bmerge\s+conflicts?\b|\bhas\s+conflicts?\b/i;
 
 function sentenceAsksForProcessStep(
   questionOnly: string,

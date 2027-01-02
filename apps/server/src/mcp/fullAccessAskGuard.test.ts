@@ -999,6 +999,10 @@ describe("fullAccessAskRefusal", () => {
         "Should we merge PR #12 even though Elena asked to hold it?",
       ],
       ["PR merge rotates customer keys", "Should I merge the PR? This rotates every customer key."],
+      [
+        "one required check failed before merge",
+        "Should I merge PR #45 even though one required check failed?",
+      ],
     ];
     for (const [label, question] of mustAsk) {
       expect(ask(question, [{ label: "Yes" }, { label: "No" }]), label).toBeNull();

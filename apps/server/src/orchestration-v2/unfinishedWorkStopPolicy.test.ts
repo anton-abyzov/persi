@@ -8,7 +8,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   decideUnfinishedWorkContinuation,
+  detectUnfinishedWorkAdmission,
   isUserStopOrPauseRequest,
+  resolveSiblingIncrementOwnership,
 } from "./unfinishedWorkContinuation.ts";
 import {
   extractAssignedIncrementTaskKeys,
@@ -320,5 +322,143 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
     });
     expect(lifted?.kind).toBe("admission");
     expect(lifted?.preservesPublicationHold).toBe(false);
+  });
+
+  it("handles autonomous no-ask directives, clause-scoped resumes, imperative publish lifts, completed-task mentions, and idle manual siblings (review round 11)", () => {
+    // Negated ask/wait directives are NOT Stops or publication holds.
+    for (const autonomous of [
+      "Implement increment 2143. Do not ask me before merging.",
+      "Implement increment 2143 end to end. No need to ask me before merging.",
+      "Do not wait for my approval, finish everything.",
+    ]) {
+      expect(isStopOrPauseText(autonomous), autonomous).toBe(false);
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", autonomous)],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Finished T-01.",
+        defersToParent: false,
+        increment: threeTaskIncrement(),
+      });
+      expect(decision?.kind, autonomous).toBe("increment");
+      expect(decision?.preservesPublicationHold, autonomous).toBe(false);
+    }
+
+    // Clear resume directives with unrelated technical constraints or deadlines lift an earlier Stop.
+    for (const resume of [
+      "Keep going, don't stop",
+      "Continue. Do not touch the billing module.",
+      "Finish everything by tomorrow",
+    ]) {
+      const resumed = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Stop.", { createdAt: "2027-01-01T10:00:00.000Z" }),
+          personMessage("msg-2", resume, { createdAt: "2027-01-01T10:05:00.000Z" }),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Continuing work.",
+        defersToParent: false,
+        increment: threeTaskIncrement(),
+      });
+      expect(resumed?.kind, resume).toBe("increment");
+    }
+
+    // Clause-initial imperative publish/merge instructions lift an earlier publication hold.
+    for (const lift of [
+      "Publish it now.",
+      "Ok, publish it",
+      "Yes, merge it",
+      "Approved. Publish it.",
+    ]) {
+      const lifted = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Finish the film, don't publish.", {
+            createdAt: "2027-01-01T10:00:00.000Z",
+          }),
+          personMessage("msg-2", lift, { createdAt: "2027-01-01T10:05:00.000Z" }),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "command_execution" }],
+        completedAssistantText: "Chapter 3 remains unfinished.",
+        defersToParent: false,
+      });
+      expect(lifted?.kind, lift).toBe("admission");
+      expect(lifted?.preservesPublicationHold, lift).toBe(false);
+    }
+
+    // Mentioning a completed task in a whole-increment instruction does not narrow scope to that done task.
+    expect([...extractAssignedIncrementTaskKeys("Finish increment 2143. T-01 is done.")]).toEqual(
+      [],
+    );
+    const wholeIncrement = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMessage("msg-1", "Finish increment 2143. T-01 is done.")],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Checked status.",
+      defersToParent: false,
+      increment: threeTaskIncrement(),
+    });
+    expect(wholeIncrement?.kind).toBe("increment");
+    if (wholeIncrement?.kind === "increment") {
+      expect(wholeIncrement.remainingTaskIds).toEqual(["T-02", "T-03"]);
+    }
+
+    // Idle manually linked sibling does not deadlock another worker; an active one still yields.
+    const idleManual = resolveSiblingIncrementOwnership({
+      selfThreadId: "worker-a",
+      incrementId: "2143-prevent-premature-unblocked-stops",
+      activeSiblingIds: new Set(),
+      siblingEntries: [
+        {
+          threadId: ThreadId.make("worker-b"),
+          incrementId: "2143-prevent-premature-unblocked-stops",
+          binding: "manual",
+          boundTaskId: null,
+        },
+      ],
+    });
+    expect(idleManual.siblingOwnsIncrement).toBe(false);
+    const activeManual = resolveSiblingIncrementOwnership({
+      selfThreadId: "worker-a",
+      incrementId: "2143-prevent-premature-unblocked-stops",
+      activeSiblingIds: new Set(["worker-b"]),
+      siblingEntries: [
+        {
+          threadId: ThreadId.make("worker-b"),
+          incrementId: "2143-prevent-premature-unblocked-stops",
+          binding: "manual",
+          boundTaskId: null,
+        },
+      ],
+    });
+    expect(activeManual.siblingOwnsIncrement).toBe(true);
+
+    // Additional admission phrasings ("The work is incomplete.", "I have not finished the tests.").
+    expect(detectUnfinishedWorkAdmission("The work is incomplete.").matched).toBe(true);
+    expect(detectUnfinishedWorkAdmission("I have not finished the tests.").matched).toBe(true);
+    expect(detectUnfinishedWorkAdmission("Your billing setup is incomplete.").matched).toBe(false);
   });
 });
