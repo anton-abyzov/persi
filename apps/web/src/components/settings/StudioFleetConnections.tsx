@@ -426,7 +426,7 @@ export function StudioFleetConnections({
         }));
     } catch (failure) {
       report(
-        (onLine ? extendRefusal(failure, machine.label, txNow) : null) ?? actionError(failure),
+        (onLine ? extendRefusal(failure, txNow) : null) ?? actionError(failure),
       );
     } finally {
       operation.finish();

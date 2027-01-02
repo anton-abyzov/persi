@@ -663,6 +663,7 @@ export function OutgoingAccessControls({
             slow={slow}
             changedAt={changedAt}
             error={access.error}
+            needsCode={view.needsCode && !access.pairingCode.trim()}
             onConfirm={() => {
               pressed.current = "extend";
               access.onConfirm();

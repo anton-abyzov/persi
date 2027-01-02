@@ -27,6 +27,7 @@ export function ExtendAccessPopover({
   slow,
   changedAt,
   error,
+  needsCode = false,
   onConfirm,
 }: {
   /** The grant as last answered. */
@@ -43,6 +44,8 @@ export function ExtendAccessPopover({
   readonly changedAt: number | null;
   /** Why the last change from this line did not take. */
   readonly error: string | null;
+  /** The change needs a code made on the other machine, and none is pasted. */
+  readonly needsCode?: boolean;
   readonly onConfirm: () => void;
 }) {
   const tx = useTx();
@@ -55,6 +58,9 @@ export function ExtendAccessPopover({
   // turned down sent nothing and must not read as done.
   const pressed = useRef(false);
   const before = useRef<Pick<StudioFleetWorkers, "expiresAt"> | null>(null);
+  // The last change known when this popup began to follow one. A later one is the success:
+  // an error can belong to another page or to the access notice, and never reach this line.
+  const since = useRef(changedAt);
   useEffect(() => {
     if (!working) {
       setWaited(false);
@@ -75,19 +81,21 @@ export function ExtendAccessPopover({
 
   const phase = extendPhase({
     sent,
+    succeeded: changedAt !== null && changedAt !== since.current,
     working,
     waited,
     slow,
-    error,
     sinceChange: changedAt === null ? null : now - changedAt,
   });
   const explanation = extendExplanation(
-    { here, there, access: workers.access, expiresAt: workers.expiresAt, locale },
+    { here, there, access: workers.access, expiresAt: workers.expiresAt, locale, needsCode },
     tx,
   );
   const send = () => {
     pressed.current = true;
     before.current = { expiresAt: workers.expiresAt };
+    since.current = changedAt;
+    setSent(false);
     onConfirm();
   };
   const result =
@@ -107,6 +115,7 @@ export function ExtendAccessPopover({
           // A popup opened on a change already under way follows it to its answer.
           pressed.current = false;
           before.current = null;
+          since.current = changedAt;
           setSent(working);
           setNow(Date.now());
         }
@@ -138,9 +147,13 @@ export function ExtendAccessPopover({
                   {line}
                 </p>
               ))}
-              {phase === "failed" && error ? (
+              {phase === "failed" ? (
                 <p role="alert" className="text-destructive-foreground">
-                  {tx(error)}
+                  {error
+                    ? tx(error)
+                    : tx(
+                        "That change did not go through. Refresh Machines and check this line before trying again.",
+                      )}
                 </p>
               ) : null}
               <div className="flex justify-end pt-1">
@@ -167,9 +180,7 @@ export function ExtendAccessPopover({
                   : tx("This access changed less than a minute ago.")}
               </p>
               <p className="text-muted-foreground">
-                {tx("{there} takes one change a minute, so there is nothing more to send now.", {
-                  there,
-                })}
+                {tx("Access can change once a minute, so there is nothing more to send now.")}
               </p>
               <div className="flex justify-end pt-1">{close}</div>
             </>
@@ -179,7 +190,7 @@ export function ExtendAccessPopover({
               {phase === "waiting" ? (
                 <p className="text-muted-foreground">
                   {tx(
-                    "Still waiting for {there}. On a slow connection this can take up to a minute. You can close this: the line shows the result.",
+                    "Still waiting for {there}. On a slow connection this can take more than a minute. You can close this: the line shows the result.",
                     { there },
                   )}
                 </p>

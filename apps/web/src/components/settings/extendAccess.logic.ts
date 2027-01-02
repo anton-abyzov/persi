@@ -6,8 +6,8 @@ import type { TranslatePhrase } from "../../i18n";
 import { accessLabel } from "../../studio/fleetWorkers";
 
 /**
- * The other machine refuses a second change within this long of the last one, so a
- * window that just extended offers no second send.
+ * This machine's server sends one change a minute to a machine, so a window that just
+ * extended offers no second send.
  */
 export const EXTEND_COOLDOWN_MS = 60_000;
 /** A press normally answers in under a second; past this the popup says it is still waiting. */
@@ -29,20 +29,20 @@ export type ExtendPhase =
 
 /** Which of its faces the popup shows. Pure, so every face is covered without a browser. */
 export function extendPhase(input: {
-  /** The primary button was pressed while this popup was open. */
+  /** A change was followed by this popup: pressed here, or already under way when it opened. */
   readonly sent: boolean;
+  /** A change went through since then. Only that reads as done: an answer can be lost. */
+  readonly succeeded: boolean;
   /** The change is under way, from here or from the access notice. */
   readonly working: boolean;
   readonly waited: boolean;
   /** The action passed its deadline with no answer. */
   readonly slow: boolean;
-  readonly error: string | null;
   /** Milliseconds since the last successful change, null with none known. */
   readonly sinceChange: number | null;
 }): ExtendPhase {
   if (input.working) return input.slow ? "unconfirmed" : input.waited ? "waiting" : "working";
-  if (input.sent) return input.error ? "failed" : "done";
-  if (input.error) return "failed";
+  if (input.sent) return input.succeeded ? "done" : "failed";
   return input.sinceChange !== null && input.sinceChange < EXTEND_COOLDOWN_MS
     ? "recent"
     : "explain";
@@ -73,6 +73,8 @@ export function extendExplanation(
     readonly access: StudioFleetWorkerAccess | null;
     readonly expiresAt: string | null;
     readonly locale: string | undefined;
+    /** This machine has no working key there, so the change needs a code made there. */
+    readonly needsCode?: boolean;
   },
   tx: TranslatePhrase,
 ): { readonly title: string; readonly lines: ReadonlyArray<string> } {
@@ -95,9 +97,14 @@ export function extendExplanation(
         "Extend starts a new term now. {there} sets its length, normally 30 days. It replaces the time left and does not add to it.",
         { there },
       ),
-      tx("Nobody has to approve it on {there}, and work already running there continues.", {
-        there,
-      }),
+      input.needsCode
+        ? tx(
+            "{here} has no working key on {there}, so this needs a one-time code made on {there}. Paste it under this line first. Work already running there continues.",
+            { here, there },
+          )
+        : tx("Nobody has to approve it on {there}, and work already running there continues.", {
+            there,
+          }),
       tx(
         "{here} does not renew this access by itself, so it ends unless you extend it. Screen sharing and remote unlock have their own dates and do not change.",
         { here },
@@ -137,12 +144,11 @@ export function extendResult(
 const RATE_LIMITED = /^Wait a minute before allowing workers/u;
 
 /** The rate limit in words that do not read as a failure to extend; null for any other refusal. */
-export function extendRefusal(error: unknown, there: string, tx: TranslatePhrase): string | null {
+export function extendRefusal(error: unknown, tx: TranslatePhrase): string | null {
   const message = error instanceof Error ? error.message : String(error);
   return RATE_LIMITED.test(message)
     ? tx(
-        "This access changed less than a minute ago, so {there} did not take another change. Check the end date on this line and try again in a minute if it is still the old one.",
-        { there },
+        "This access changed less than a minute ago, so this change was not sent. Check the end date on this line and try again in a minute if it is still the old one.",
       )
     : null;
 }

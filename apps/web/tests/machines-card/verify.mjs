@@ -762,7 +762,7 @@ const PRESSES = {
     check(
       `${name}: 2156 AC-04 limit is not a failure to extend`,
       (await failed.getByRole("alert").innerText()).startsWith(
-        "This access changed less than a minute ago, so Garden Mac did not take another change.",
+        "This access changed less than a minute ago, so this change was not sent.",
       ),
       await failed.innerText(),
     );
@@ -795,12 +795,13 @@ const PRESSES = {
       { call: "allowWorkers", input: { id: "garden-mac", access: "auto" } },
     ]);
     equal(`${name}: AC-07 level in force`, await level(card).innerText(), "Auto");
-    // 2156: the press says what Extend does first; nothing is sent until it is confirmed.
+    // 2156: the press opens a popup and sends nothing. The level changed a moment ago, so it
+    // says that and offers no second send.
     await action(card, "extend").press("Enter");
-    await extendPopup(page, "explain").waitFor();
+    await extendPopup(page, "recent").waitFor();
     equal(`${name}: 2156 Extend sends nothing by itself`, (await written(page)).length, 1);
     await page.keyboard.press("Escape");
-    await extendPopup(page, "explain").waitFor({ state: "detached" });
+    await extendPopup(page, "recent").waitFor({ state: "detached" });
     check(`${name}: Extend keeps the focus`, await focused(action(card, "extend")));
   },
   "d-renewable": async (given) => {

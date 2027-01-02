@@ -59,6 +59,9 @@ vi.mock("react", async (importOriginal) => {
     ...actual,
     useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
     useState: reactHookHarness.useState,
+    useRef: reactHookHarness.useRef,
+    // The page counts as mounted: its own line says why a change did not take.
+    useEffect: () => undefined,
     useMemo: <T,>(factory: () => T) => factory(),
   };
 });

@@ -74,7 +74,7 @@ can start work on Studio Mac".
   **Extend** to see what it does, then **Extend now**. It starts a new term from that moment at the
   same access. Studio Mac sets the length, normally 30 days. The new term replaces the time left and
   does not add to it. Nobody has to approve it on Studio Mac, and work already running there
-  continues. The result shows the new end and the one it replaced. Studio Mac takes one change a
+  continues. The result shows the new end and the one it replaced. Access can change once a
   minute. Screen sharing and remote unlock have their own dates and do not change.
 - **When it cannot be renewed from Work Laptop**, ask Studio Mac. See the next section.
 
