@@ -189,9 +189,9 @@ jobs:
       fail-fast: false
       matrix:
         api-level: [34, 35]
-        # Part 1 runs the tests in scripts/slow-smoke-tests.txt, about half of the time. Part 0 runs
-        # every other test, new ones included. The test runner's own shards go by a hash of the name,
-        # which left one part twice as long as the other.
+        # Part 1 runs the tests in scripts/slow-smoke-tests.txt and part 0 every other test, new ones
+        # included. The list makes both parts take about as long, counting 3 s to start each test. The
+        # test runner's own shards go by a hash of the name, which left one part twice as long.
         part: [0, 1]
     env:
       FILTER: ${{ matrix.part == 1 && 'class' || 'notClass' }}
