@@ -185,6 +185,25 @@ class ConnectDevicesTest {
         Unit
     }
 
+    @Test fun approvalOnTheNextTicketConnectsOnceWithoutAManualReconnect() = runBlocking {
+        val acceptedTicket = directTicket
+        directTicket = { json("""{"refusal":"device_not_approved","approvalCode":"TEST23","code":"auth_invalid","reason":"invalid_credential"}""", 401) }
+        val connection = connection(withConnect = false)
+        try {
+            connection.setActive(true)
+            withTimeout(10_000) { connection.status.first { it.lastError is TransportException.AwaitingApproval } }
+            assertTrue(peers.isEmpty())
+            directTicket = acceptedTicket
+            val connected = connection.await(MachineConnection.State.CONNECTED)
+            assertEquals(directBase, connected.route?.httpBase)
+            assertNull(connected.lastError)
+            assertEquals(1, peers.size)
+            assertTrue(sleeps.isNotEmpty() && sleeps.all { it == 4_000L })
+        } finally {
+            connection.close()
+        }
+    }
+
     @Test fun aWaitingPhoneRetriesSoonAndKeepsItsCodeInTheBackground() = runBlocking {
         directTicket = { json("""{"code":"auth_invalid","reason":"invalid_credential","refusal":"device_not_approved","approvalCode":"BWQ35F"}""", 401) }
         val connection = connection(withConnect = false)
