@@ -330,7 +330,8 @@ public final class LiveEngine: AppEngine {
     // Re-read the registry after the Keychain suspension so machines removed
     // during bootstrap (from pre-hydrated UI or Connect sign-out) never return.
     let currentRecords = await registry.all()
-    let liveIds = Set(currentRecords.map(\.environmentId)).subtracting(removedMachineIds)
+    let currentByEnv = Dictionary(uniqueKeysWithValues: currentRecords.map { ($0.environmentId, $0) })
+    let liveIds = Set(currentByEnv.keys).subtracting(removedMachineIds)
     for env in Array(machines.keys) where !liveIds.contains(env) {
       if let stale = machines[env], !stale.connectionStarted {
         machines.removeValue(forKey: env)
@@ -341,15 +342,16 @@ public final class LiveEngine: AppEngine {
 
     for (record, credential) in resolved {
       let env = record.environmentId
-      guard liveIds.contains(env) else { continue }
+      guard liveIds.contains(env), let currentRecord = currentByEnv[env] else { continue }
       if let existing = machines[env] {
-        // Always apply the authoritative record, permissions, and expiry even if
-        // `setActive(true)` already started dialing before bootstrap finished.
+        // Always apply the latest registry record (preserving pauses or edits made
+        // during bootstrap) plus permissions and expiry, even if `setActive(true)`
+        // already started dialing before bootstrap finished.
         let alreadyStarted = existing.connectionStarted
-        existing.record = record
+        existing.record = currentRecord
         existing.permissions = credential?.permissions
         existing.tokenDaysLeft = credential?.daysLeft()
-        existing.answered = existing.answered || !record.enabled
+        existing.answered = existing.answered || !currentRecord.enabled
         for controller in controllers.values where controller.environmentId == env {
           refreshMeta(controller)
         }
@@ -357,17 +359,17 @@ public final class LiveEngine: AppEngine {
           existing.connectionStarted = true
           let connection = existing.connection
           Task {
-            await connection.update(record)
+            await connection.update(currentRecord)
             if !alreadyStarted {
               await connection.setActive(true)
             }
           }
         } else if alreadyStarted {
           let connection = existing.connection
-          Task { await connection.update(record) }
+          Task { await connection.update(currentRecord) }
         }
       } else {
-        addMachine(record, credential: credential)
+        addMachine(currentRecord, credential: credential)
       }
     }
 
