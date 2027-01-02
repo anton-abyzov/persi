@@ -17,6 +17,7 @@ import {
   isAgentProtectedPath,
   makeAgentPathGuard,
   claudeSettingSourcesHaveExcludedCommands,
+  resolveClaudeUserSettingsPaths,
   withClaudeAgentSecretDenySettings,
   type AgentPathOps,
 } from "./AgentProtectedPaths.ts";
@@ -399,6 +400,39 @@ describe("AgentProtectedPaths", () => {
             cwd: repoDir,
             homeDir,
           }),
+        );
+
+        // CLAUDE_CONFIG_DIR (absolute and relative to cwd) is inspected for "user" source.
+        const customConfigDir = path.join(root, "claude-acct-2");
+        NodeFS.mkdirSync(customConfigDir, { recursive: true });
+        NodeFS.writeFileSync(
+          path.join(customConfigDir, "settings.json"),
+          JSON.stringify({ sandbox: { excludedCommands: ["git"] } }),
+          "utf8",
+        );
+        assert.isTrue(
+          claudeSettingSourcesHaveExcludedCommands({
+            settingSources: ["user"],
+            cwd: repoDir,
+            homeDir,
+            claudeConfigDir: customConfigDir,
+          }),
+        );
+        assert.isTrue(
+          claudeSettingSourcesHaveExcludedCommands({
+            settingSources: ["user"],
+            cwd: repoDir,
+            homeDir,
+            claudeConfigDir: "../claude-acct-2",
+          }),
+        );
+        assert.include(
+          resolveClaudeUserSettingsPaths({
+            claudeConfigDir: "../claude-acct-2",
+            cwd: repoDir,
+            homeDir,
+          }),
+          path.join(customConfigDir, "settings.json"),
         );
 
         // Malformed JSON in user settings -> fails closed (true).

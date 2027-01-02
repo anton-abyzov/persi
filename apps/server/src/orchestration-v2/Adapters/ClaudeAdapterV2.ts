@@ -192,6 +192,7 @@ import {
 import {
   claudeAgentSecretDenyForConfig,
   claudeSettingSourcesHaveExcludedCommands,
+  resolveClaudeUserSettingsPaths,
   resolveAgentProtectedPathsSync,
   withClaudeAgentSecretDenySettings,
   type ClaudeAgentSecretDeny,
@@ -968,25 +969,31 @@ export const layerQueryRunner: Layer.Layer<
             settingSources: input.options.settingSources,
             cwd: input.options.cwd,
             homeDir: input.options.env?.HOME ?? process.env.HOME,
+            claudeConfigDir: input.options.env?.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR,
           });
         const protectedPaths =
           Option.isSome(serverConfigOpt) && !claudeOwnMacosSandbox
             ? resolveAgentProtectedPathsSync(serverConfigOpt.value)
             : undefined;
-        // When Persi keeps its outer macOS Seatbelt active (e.g. excludedCommands present in
-        // settingSources), disable Claude's nested sandbox-exec so macOS does not fail with exit 71.
+        // When Persi keeps its outer macOS Seatbelt active, disable Claude's nested
+        // sandbox-exec (even if enabled via user/project settings.json) so macOS does
+        // not fail with nested sandbox exit 71.
         const effectiveDelivery: typeof delivery =
           protectedPaths !== undefined &&
           HostProcessPlatform.defaultValue() === "darwin" &&
-          claudeSandboxSettings?.enabled === true &&
-          typeof delivery.settings === "object" &&
-          delivery.settings !== null
+          (typeof delivery.settings === "object" && delivery.settings !== null
+            ? true
+            : delivery.settings === undefined)
             ? {
                 ...delivery,
                 settings: {
-                  ...delivery.settings,
+                  ...(typeof delivery.settings === "object" && delivery.settings !== null
+                    ? delivery.settings
+                    : {}),
                   sandbox: {
-                    ...delivery.settings.sandbox,
+                    ...(typeof delivery.settings === "object" && delivery.settings !== null
+                      ? delivery.settings.sandbox
+                      : undefined),
                     enabled: false,
                   },
                 },
@@ -1523,7 +1530,11 @@ export function makeClaudeQueryOptions(input: {
           ...(input.cwd
             ? [`${input.cwd}/.claude/settings.json`, `${input.cwd}/.claude/settings.local.json`]
             : []),
-          ...(input.environment?.HOME ? [`${input.environment.HOME}/.claude/settings.json`] : []),
+          ...resolveClaudeUserSettingsPaths({
+            claudeConfigDir: input.environment?.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR,
+            cwd: input.cwd ?? undefined,
+            homeDir: input.environment?.HOME ?? process.env.HOME,
+          }),
         ]);
   const userSettingsOnly = input.noShell === true || input.untrustedCheckout === true;
   const options: ClaudeAgentSdkQueryOptions = {

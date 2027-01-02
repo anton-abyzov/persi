@@ -515,17 +515,54 @@ export function withClaudeAgentSecretDenySettings(
  * existing settings file cannot be read or parsed, so Persi keeps its outer
  * macOS Seatbelt active rather than trusting an unsandboxed command escape.
  */
+/**
+ * Resolves the user-level Claude Code `settings.json` path(s) for a session,
+ * honoring `CLAUDE_CONFIG_DIR` (resolved relative to `cwd` when not absolute)
+ * as well as the fallback `$HOME/.claude/settings.json`.
+ */
+export function resolveClaudeUserSettingsPaths(input: {
+  readonly claudeConfigDir?: string | undefined;
+  readonly cwd?: string | undefined;
+  readonly homeDir?: string | undefined;
+}): ReadonlyArray<string> {
+  const paths: Array<string> = [];
+  const rawConfigDir = input.claudeConfigDir?.trim();
+  const cwd = input.cwd?.trim();
+  if (rawConfigDir) {
+    const resolvedDir = NodePath.isAbsolute(rawConfigDir)
+      ? rawConfigDir
+      : cwd
+        ? NodePath.resolve(cwd, rawConfigDir)
+        : NodePath.resolve(rawConfigDir);
+    paths.push(NodePath.join(resolvedDir, "settings.json"));
+  }
+  const home = input.homeDir?.trim();
+  if (home) {
+    const homeSettings = NodePath.join(home, ".claude", "settings.json");
+    if (!paths.includes(homeSettings)) {
+      paths.push(homeSettings);
+    }
+  }
+  return paths;
+}
+
 export function claudeSettingSourcesHaveExcludedCommands(input: {
   readonly settingSources?: ReadonlyArray<string> | undefined;
   readonly cwd?: string | undefined;
   readonly homeDir?: string | undefined;
+  readonly claudeConfigDir?: string | undefined;
 }): boolean {
   const sources = new Set(input.settingSources ?? ["user", "project", "local"]);
   const candidateFiles: Array<string> = [];
-  const home = input.homeDir?.trim();
   const cwd = input.cwd?.trim();
-  if (sources.has("user") && home) {
-    candidateFiles.push(NodePath.join(home, ".claude", "settings.json"));
+  if (sources.has("user")) {
+    candidateFiles.push(
+      ...resolveClaudeUserSettingsPaths({
+        claudeConfigDir: input.claudeConfigDir,
+        cwd,
+        homeDir: input.homeDir,
+      }),
+    );
   }
   if (sources.has("project") && cwd) {
     candidateFiles.push(NodePath.join(cwd, ".claude", "settings.json"));

@@ -24,7 +24,11 @@ import {
   describeProjectEnvironmentProblem,
   type ProjectEnvironmentProblem,
 } from "./ProjectEnvironmentPaths.ts";
-import { makeEnvironmentRuntime, originUrlOfGitConfig } from "./ProjectEnvironmentRuntime.ts";
+import {
+  makeEnvironmentRuntime,
+  originUrlOfGitConfig,
+  resolvePolicyProjectAdditionalDirectories,
+} from "./ProjectEnvironmentRuntime.ts";
 import { managedRepositoryFolder } from "./DeclaredRepositories.ts";
 import { resolveRunFolder } from "./ProjectRunFolder.ts";
 import * as ServerConfig from "../config.ts";
@@ -1284,3 +1288,76 @@ it.layer(NodeServices.layer)("logical coordinator runtime fence", (it) => {
       }),
   );
 });
+
+it.effect(
+  "resolvePolicyProjectAdditionalDirectories omits workspaceRoot for standard worktrees and matches approved/leftProject grants",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const projectId = ProjectId.make("p-policy");
+
+      // Standard worktree with empty environment and no managed clone/manifest: no workspaceRoot widening.
+      const standard = yield* resolvePolicyProjectAdditionalDirectories({
+        fs: Option.some(fs),
+        path: Option.some(path),
+        baseDir: undefined,
+        project: {
+          projectId,
+          workspaceRoot: "/projects/main",
+          workspaceSettings: {
+            ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+            environment: { additionalFolders: [], repositories: [] },
+          },
+        },
+        cwd: "/worktrees/feature-1",
+        leftProject: null,
+        missingProjectFolder: false,
+      });
+      assert.deepEqual(standard, []);
+
+      // Worktree on a project with approved additionalFolders includes workspaceRoot + additionalFolders.
+      const withApproved = yield* resolvePolicyProjectAdditionalDirectories({
+        fs: Option.some(fs),
+        path: Option.some(path),
+        baseDir: undefined,
+        project: {
+          projectId,
+          workspaceRoot: "/projects/main",
+          workspaceSettings: {
+            ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+            environment: { additionalFolders: ["/shared/docs"], repositories: [] },
+          },
+        },
+        cwd: "/worktrees/feature-1",
+        leftProject: null,
+        missingProjectFolder: false,
+      });
+      assert.deepEqual(withApproved, ["/projects/main", "/shared/docs"]);
+
+      // leftProject worktree retaining an approved folder keeps old workspaceRoot + kept folder only.
+      const leftKept = yield* resolvePolicyProjectAdditionalDirectories({
+        fs: Option.some(fs),
+        path: Option.some(path),
+        baseDir: undefined,
+        project: {
+          projectId,
+          workspaceRoot: "/projects/old",
+          workspaceSettings: {
+            ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+            environment: {
+              additionalFolders: ["/shared/kept", "/shared/newer"],
+              repositories: [],
+            },
+          },
+        },
+        cwd: "/worktrees/left-1",
+        leftProject: {
+          additionalFolders: ["/shared/kept"],
+          repositoryIds: [],
+        },
+        missingProjectFolder: false,
+      });
+      assert.deepEqual(leftKept, ["/projects/old", "/shared/kept"]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
