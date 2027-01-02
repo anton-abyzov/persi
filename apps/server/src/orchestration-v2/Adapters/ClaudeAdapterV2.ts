@@ -1708,7 +1708,10 @@ export function claudeMcpQueryOverrides(input: {
         timeout: CLAUDE_STUDIO_MCP_TOOL_TIMEOUT_MS,
       },
     },
-    mcpEnvironment: { [CLAUDE_STUDIO_MCP_AUTHORIZATION_ENV]: session.authorizationHeader },
+    mcpEnvironment: {
+      [CLAUDE_STUDIO_MCP_AUTHORIZATION_ENV]: session.authorizationHeader,
+      ...McpProviderSession.threadCliCredentialEnvironment(session),
+    },
   };
 }
 

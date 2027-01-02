@@ -12,6 +12,7 @@ import * as EffectAcpErrors from "@specweave-studio/effect-acp/errors";
 import type * as EffectAcpSchema from "@specweave-studio/effect-acp/compat";
 import * as NodeBuffer from "node:buffer";
 import { withOwnAccountHome } from "../../accountHome.ts";
+import { THREAD_CLI_MCP_ENV_PREFIX } from "../../mcp/McpProviderSession.ts";
 import { ProviderProcessSupervisor } from "../../process/ProviderProcessSupervisor.ts";
 import { headlessChildProcessEnvironment } from "../RuntimeInstructions.ts";
 import {
@@ -185,6 +186,8 @@ const isThreadScopedVariable = (name: string): boolean => {
   const upper = name.toUpperCase();
   return (
     upper.startsWith("STUDIO_ACP_MCP_") ||
+    upper.startsWith(THREAD_CLI_MCP_ENV_PREFIX) ||
+    upper === "SPECWITHCODE_STUDIO_MCP_AUTHORIZATION" ||
     upper === "SPECWEAVE_STUDIO_THREAD_ID" ||
     upper === "SPECWEAVE_AGENT_SCOPE"
   );

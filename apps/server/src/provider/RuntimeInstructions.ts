@@ -11,6 +11,10 @@ import { ACCOUNT_HOME_MARKER_ENV, MAIN_ACCOUNT_ID } from "@specweave-studio/shar
 import type * as Redacted from "effect/Redacted";
 import { currentCliName } from "../cli/cliName.ts";
 import { inheritedAccountHomeEnvironment } from "../accountHome.ts";
+import {
+  type McpProviderSessionConfig,
+  threadCliCredentialEnvironment,
+} from "../mcp/McpProviderSession.ts";
 import { processOwnerEnvironment } from "../processOwner.ts";
 import { withGitHubSpawnEnvironment } from "../sourceControl/gitHubSpawnEnvironment.ts";
 
@@ -143,12 +147,19 @@ export function codexShellEnvironmentArgs(identity: SpecweaveAgentIdentity): str
  */
 export function codexThreadShellEnvironmentConfig(
   identity: SpecweaveAgentIdentity,
+  /**
+   * The thread's own MCP credential, for `specweave-studio` calls from its
+   * shell. It rides only on this per-thread config, sent over the
+   * app-server's stdin; codexShellEnvironmentArgs puts its values on the
+   * command line, so it never carries one.
+   */
+  credential?: Pick<McpProviderSessionConfig, "endpoint" | "cliAuthorizationHeader">,
 ): Readonly<Record<string, string>> {
   return Object.fromEntries(
-    Object.entries(specweaveAgentEnvironment(identity)).map(([name, value]) => [
-      `shell_environment_policy.set.${name}`,
-      value,
-    ]),
+    Object.entries({
+      ...specweaveAgentEnvironment(identity),
+      ...threadCliCredentialEnvironment(credential),
+    }).map(([name, value]) => [`shell_environment_policy.set.${name}`, value]),
   );
 }
 

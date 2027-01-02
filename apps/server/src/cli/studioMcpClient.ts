@@ -8,13 +8,18 @@
  * `/mcp` endpoint. Nothing is re-implemented here: a verb maps its flags to
  * one tool's arguments, so the tool's own checks, limits and refusals apply.
  *
- * `/mcp` admits MCP client sign-ins, not the local CLI credential. For the app
- * on this machine the CLI asks the running service for an MCP client token
- * through the route `auth mcp-token create` uses, and keeps it owner-only in
- * the home's secrets folder until it expires or is refused. It shows in
- * `auth mcp-token list` as "Persi CLI" and is revoked there. For
- * another machine the caller passes `--url` and `--token` (or the
- * `SPECWITHCODE_MCP_URL` and `SPECWITHCODE_MCP_TOKEN` variables).
+ * `/mcp` admits MCP client sign-ins, not the local CLI credential. Inside a
+ * thread the CLI presents that thread's own credential, which the app puts in
+ * the thread's shell environment: the server treats every call as that thread's,
+ * under its access rules and its current modes, and the CLI mints nothing. A thread shell
+ * without one is refused rather than given a token of the CLI's own. For the
+ * owner outside a thread the CLI asks the running service for an MCP client
+ * token through the route `auth mcp-token create` uses, at `auto` unless
+ * `--access` names another level (full access only when asked for), and
+ * keeps it owner-only in the home's secrets folder until it expires or is
+ * refused. It shows in `auth mcp-token list` as "Persi CLI" and is
+ * revoked there. For another machine the caller passes `--url` and `--token`
+ * (or the `SPECWITHCODE_MCP_URL` and `SPECWITHCODE_MCP_TOKEN` variables).
  *
  * @module studioMcpClient
  */
@@ -31,6 +36,10 @@ import { FetchHttpClient } from "effect/http";
 
 import { crossMachineCliName, currentCliName } from "./cliName.ts";
 import { writeFileStringAtomically } from "../atomicWrite.ts";
+import {
+  THREAD_CLI_MCP_AUTHORIZATION_ENV,
+  THREAD_CLI_MCP_URL_ENV,
+} from "../mcp/McpProviderSession.ts";
 import { isConnectionRefused, responsePayloads } from "../mcp/AcpMcpStdioBridge.ts";
 import { baseDirFlag, resolveCliAuthConfig } from "./config.ts";
 import {
@@ -47,6 +56,8 @@ export const CLI_MCP_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 const CLI_MCP_TOKEN_MARGIN_MS = 5 * 60 * 1000;
 export const CLI_MCP_TOKEN_LABEL = "Persi CLI";
 export const CLI_MCP_TOKEN_FILE = "cli-mcp-client.json";
+/** What the CLI mints for the owner when `--access` is left out: never full access. */
+export const CLI_MCP_DEFAULT_ACCESS: AuthMcpClientAccess = "auto";
 
 export class StudioMcpError extends Schema.TaggedError<StudioMcpError>()("StudioMcpError", {
   kind: Schema.Literals(["not_running", "unauthorized", "transport", "protocol", "tool", "usage"]),
@@ -384,7 +395,7 @@ export const studioMcpFlags = {
   ),
   access: Flag.Literals("access", AuthMcpClientAccess.literals).pipe(
     Flag.withDescription(
-      "The most this call may do on this machine: read-only, or run threads up to this permission mode. Default: full-access.",
+      "The most this call may do on this machine: read-only, or run threads up to this permission mode. Default: auto; full-access only when named. Inside a thread the thread's own credential and current mode apply, and this flag is refused.",
     ),
     Flag.optional,
   ),
@@ -407,6 +418,112 @@ const nonEmpty = (value: Option.Option<string>) =>
     Option.map(value, (text) => text.trim()),
     (text) => text.length > 0,
   );
+
+/**
+ * The variables that tell a thread's shell apart and carry its CLI
+ * credential, the `SPECWITHCODE_THREAD_MCP_*` pair. ACP agents also carry
+ * `STUDIO_ACP_MCP_*`, the agent's own MCP credential: it marks the shell as a
+ * thread's but is never presented, since only the CLI credential is held to
+ * the thread's project.
+ */
+export interface ThreadCredentialEnvironment {
+  readonly threadId: string | undefined;
+  readonly url: string | undefined;
+  readonly authorization: string | undefined;
+}
+
+const threadCredentialEnvironment = Config.all({
+  threadId: Config.String("SPECWEAVE_STUDIO_THREAD_ID").pipe(Config.option),
+  url: Config.String(THREAD_CLI_MCP_URL_ENV).pipe(Config.option),
+  authorization: Config.String(THREAD_CLI_MCP_AUTHORIZATION_ENV).pipe(Config.option),
+  acpUrl: Config.String("STUDIO_ACP_MCP_ENDPOINT").pipe(Config.option),
+  acpAuthorization: Config.String("STUDIO_ACP_MCP_AUTHORIZATION").pipe(Config.option),
+});
+
+const presentText = (value: Option.Option<string>): string | undefined =>
+  Option.getOrUndefined(nonEmpty(value));
+
+/** The thread variables as read; ACP's own pair only marks the shell as a thread's. */
+export const threadCredentialFromVariables = (variables: {
+  readonly threadId: Option.Option<string>;
+  readonly url: Option.Option<string>;
+  readonly authorization: Option.Option<string>;
+  readonly acpUrl: Option.Option<string>;
+  readonly acpAuthorization: Option.Option<string>;
+}): ThreadCredentialEnvironment => ({
+  threadId:
+    presentText(variables.threadId) ??
+    (presentText(variables.acpAuthorization) === undefined &&
+    presentText(variables.acpUrl) === undefined
+      ? undefined
+      : "acp-session"),
+  url: presentText(variables.url),
+  authorization: presentText(variables.authorization),
+});
+
+/**
+ * How a call that names no `--url` or `--token` authenticates: with the
+ * thread's own credential, refused, or with a token minted for the owner.
+ * Pure, so the choice is tested without a running app or a home.
+ */
+export type LocalCredentialChoice =
+  | { readonly kind: "thread"; readonly target: StudioMcpTarget }
+  | { readonly kind: "refuse"; readonly reason: string }
+  | { readonly kind: "mint"; readonly access: AuthMcpClientAccess };
+
+export const chooseLocalCredential = (input: {
+  readonly access: Option.Option<AuthMcpClientAccess>;
+  readonly thread: ThreadCredentialEnvironment;
+}): LocalCredentialChoice => {
+  const { thread } = input;
+  const inThread =
+    thread.threadId !== undefined || thread.url !== undefined || thread.authorization !== undefined;
+  if (!inThread) {
+    return {
+      kind: "mint",
+      access: Option.getOrElse(input.access, () => CLI_MCP_DEFAULT_ACCESS),
+    };
+  }
+  if (Option.isSome(input.access)) {
+    return {
+      kind: "refuse",
+      reason:
+        "--access does not apply inside a Persi thread: calls from here use the thread's own credential, under that thread's access rules and its current permission mode. Leave --access out, or run the command outside the thread.",
+    };
+  }
+  if (thread.url === undefined || thread.authorization === undefined) {
+    return {
+      kind: "refuse",
+      reason:
+        "This thread's shell has no Persi credential, so the CLI will not act for it. Use the studio-code tools in the thread, or restart the thread's session so its shell receives one.",
+    };
+  }
+  const authorization = /^bearer\s/i.test(thread.authorization)
+    ? thread.authorization
+    : `Bearer ${thread.authorization}`;
+  return {
+    kind: "thread",
+    target: { endpoint: mcpEndpointUrl(thread.url), authorization },
+  };
+};
+
+/**
+ * Whether this process runs in a thread's shell, by any of the variables the
+ * app gives one. Commands that act with the owner's own local credential
+ * (minting tokens, applying a machine manifest) refuse there: a thread acts
+ * only through its CLI credential.
+ */
+export const insideThreadShell: Effect.Effect<boolean> = threadCredentialEnvironment.pipe(
+  Effect.map((variables) => threadCredentialFromVariables(variables)),
+  Effect.map(
+    (thread) =>
+      thread.threadId !== undefined || thread.url !== undefined || thread.authorization !== undefined,
+  ),
+  Effect.orElseSucceed(() => false),
+);
+
+export const OWNER_ONLY_IN_THREAD_REASON =
+  "acts with the owner's own credential for the whole machine, so it does not run from a Persi thread's shell. Run it from your own terminal.";
 
 interface ResolvedTarget {
   readonly target: StudioMcpTarget;
@@ -439,6 +556,29 @@ export const resolveStudioMcpTarget = Effect.fn("cli.studioMcp.resolveTarget")(f
     } satisfies ResolvedTarget;
   }
 
+  // A thread's shell never reaches the secrets folder or the mint route.
+  const threadVariables = yield* threadCredentialEnvironment.pipe(
+    Effect.orElseSucceed(() => ({
+      threadId: Option.none<string>(),
+      url: Option.none<string>(),
+      authorization: Option.none<string>(),
+      acpUrl: Option.none<string>(),
+      acpAuthorization: Option.none<string>(),
+    })),
+  );
+  const choice = Option.isSome(token)
+    ? undefined
+    : chooseLocalCredential({
+        access: flags.access,
+        thread: threadCredentialFromVariables(threadVariables),
+      });
+  if (choice?.kind === "refuse") {
+    return yield* new StudioMcpError({ kind: "usage", reason: choice.reason });
+  }
+  if (choice?.kind === "thread") {
+    return { target: choice.target } satisfies ResolvedTarget;
+  }
+
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const logLevel = yield* GlobalFlag.LogLevel;
@@ -459,7 +599,7 @@ export const resolveStudioMcpTarget = Effect.fn("cli.studioMcp.resolveTarget")(f
       target: { endpoint, authorization: `Bearer ${token.value}` },
     } satisfies ResolvedTarget;
   }
-  const access = Option.getOrElse(flags.access, () => "full-access" as const);
+  const access = choice?.kind === "mint" ? choice.access : CLI_MCP_DEFAULT_ACCESS;
   const environmentId = yield* fs.readFileString(config.environmentIdPath).pipe(
     Effect.map((text) => text.trim()),
     Effect.orElseSucceed(() => ""),

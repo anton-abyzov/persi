@@ -1668,7 +1668,7 @@ export function codexThreadRuntimeParams(input: {
       // The shared app-server's own `-c` identity names the thread that opened it.
       ...(input.threadId === null
         ? {}
-        : codexThreadShellEnvironmentConfig({ threadId: input.threadId, tool: "codex" })),
+        : codexThreadShellEnvironmentConfig({ threadId: input.threadId, tool: "codex" }, mcpSession)),
       ...(mcpSession === undefined
         ? {}
         : {

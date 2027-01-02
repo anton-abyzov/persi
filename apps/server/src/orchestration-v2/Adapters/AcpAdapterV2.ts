@@ -871,6 +871,9 @@ function acpMcpContext(
       ...(session.credentialFile === undefined
         ? {}
         : { STUDIO_ACP_MCP_CREDENTIAL_FILE: session.credentialFile }),
+      // The thread's CLI credential for `specweave-studio` calls from its
+      // shell and terminals; the STUDIO_ACP_MCP_* pair above is the agent's own.
+      ...McpProviderSession.threadCliCredentialEnvironment(session),
       STUDIO_ACP_MCP_NODE: self.command,
       ...(self.entrypoint === undefined ? {} : { STUDIO_ACP_MCP_ENTRYPOINT: self.entrypoint }),
     },
@@ -892,7 +895,7 @@ function acpAgentEnvironment(
 }
 
 /** Commands an agent runs through terminal/create work for the same thread. */
-function acpTerminalEnvironment(
+export function acpTerminalEnvironment(
   threadId: ThreadId | null,
   self: SelfInvocation,
   flavor: Pick<AcpAdapterV2Flavor, "driver" | "specweaveTool">,

@@ -55,6 +55,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProcessRunner from "../processRunner.ts";
 import { advertisedJsonSchema, compactJsonSchema } from "./advertisedJsonSchema.ts";
 import * as ConnectDeviceTrust from "../fleet/ConnectDeviceTrust.ts";
+import { cliRefusal } from "./McpCliAccess.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import { toolMeta } from "./McpToolMeta.ts";
@@ -813,6 +814,18 @@ const previewSnapshotFailure = <E>(cause: Cause.Cause<E>) => {
   }).pipe(Effect.as(result));
 };
 
+/** What a hand-registered tool answers a thread's CLI credential, which never reaches it. */
+const cliCredentialRefusalResult = (name: string) => {
+  const refusal = cliRefusal(`${name} is not one of the tools it may call.`);
+  return new McpSchema.CallToolResult({
+    isError: true,
+    structuredContent: { code: refusal.code, message: refusal.message },
+    content: [
+      { type: "text", text: JSON.stringify({ code: refusal.code, message: refusal.message }) },
+    ],
+  });
+};
+
 const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot")(function* () {
   const server = yield* McpServer.McpServer;
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
@@ -846,6 +859,9 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
           fiber.context,
           McpInvocationContext.McpInvocationContext,
         );
+        if (McpInvocationContext.isCliCredential(invocation)) {
+          return Effect.succeed(cliCredentialRefusalResult(tool.name));
+        }
         return built.handle("preview_snapshot", payload).pipe(
           Stream.unwrap,
           Stream.run(Sink.last()),
@@ -1033,6 +1049,10 @@ const registerImageTool = <T extends Tool.Any, E, R>(
             fiber.context,
             McpInvocationContext.McpInvocationContext,
           );
+          // Registered by hand, so McpCliAccess's default-deny is applied here.
+          if (McpInvocationContext.isCliCredential(invocation)) {
+            return Effect.succeed(cliCredentialRefusalResult(tool.name));
+          }
           return provide(handle(payload as Tool.Parameters<T>)).pipe(
             Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
             Effect.matchCauseEffect({

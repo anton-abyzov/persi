@@ -209,6 +209,7 @@ import { checkAllowedFor, isModelPinned } from "../scheduledTasks/ScheduledTaskC
 import { providerUsageSummary } from "../usage/providerUsageSummary.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { teamRulesForThread } from "../teamRules/TeamRules.ts";
+import { redactCliCredentials } from "./McpCliAccess.ts";
 import {
   clientRuntimeModeCeiling,
   type McpInvocationScope,
@@ -1136,7 +1137,13 @@ function jsonText(value: unknown): string {
   }
 }
 
+/** What a thread read shows of an item, with thread CLI credentials redacted. */
 function turnItemText(item: OrchestrationV2TurnItem): string | null {
+  const text = turnItemFullText(item);
+  return text === null ? null : redactCliCredentials(text);
+}
+
+function turnItemFullText(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "notification":
       return [item.summary, item.detail].filter((part) => part !== undefined).join("\n");

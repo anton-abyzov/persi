@@ -55,6 +55,11 @@ import {
   DurationFromString,
   resolveCliAuthConfig,
 } from "./config.ts";
+import {
+  insideThreadShell,
+  OWNER_ONLY_IN_THREAD_REASON,
+  StudioMcpError,
+} from "./studioMcpClient.ts";
 
 /**
  * Runs a command against this home's auth store. While a service runs from the
@@ -559,6 +564,12 @@ const mcpTokenCreateCommand = Command.make("create", {
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
+      if (yield* insideThreadShell) {
+        return yield* new StudioMcpError({
+          kind: "usage",
+          reason: `Minting an MCP client token ${OWNER_ONLY_IN_THREAD_REASON}`,
+        });
+      }
       const ttl = yield* mcpTokenTtlSeconds(flags.ttl);
       return yield* runWithEnvironmentAuth(
         flags,

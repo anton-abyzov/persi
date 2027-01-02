@@ -32,6 +32,7 @@ import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskServ
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 
 const ThreadOrganizeTool = Tool.make("studio_thread_organize", {
   description:
@@ -357,7 +358,38 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+/**
+ * A CLI credential for a thread whose shell the app cannot reach: Cursor and
+ * OpenCode 2 run every thread's shell in one shared process, so no variable
+ * there can name one thread. The value passes through the agent's context
+ * and transcript, so it lasts minutes and reaches only the thread's project.
+ */
+export const CliCredentialTool = Tool.make("studio_cli_credential", {
+  description:
+    "Only when this thread's shell has no SPECWITHCODE_THREAD_MCP_AUTHORIZATION (Cursor and OpenCode 2 threads) and a `specweave-studio` command is needed: returns a CLI credential for this thread. It reaches only this thread's project on this machine, at this thread's current permission mode, and expires after 15 minutes. Prefix that one command with both variables, for example `SPECWITHCODE_THREAD_MCP_URL=... SPECWITHCODE_THREAD_MCP_AUTHORIZATION=... specweave-studio thread list`; never write them to a file or repeat them in a reply. Prefer the studio-code tools themselves.",
+  // No `parameters`: Tool.make defaults to Tool.EmptyParams.
+  success: Schema.Struct({
+    env: Schema.Struct({
+      SPECWITHCODE_THREAD_MCP_URL: Schema.String,
+      SPECWITHCODE_THREAD_MCP_AUTHORIZATION: Schema.String,
+    }),
+    expiresAt: Schema.String,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    McpSessionRegistry.McpSessionRegistry,
+  ],
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false);
+
 export const ThreadToolkit = Toolkit.make(
+  CliCredentialTool,
   ScheduledTaskRunTool,
   ThreadSearchTool,
   ThreadForkTool,

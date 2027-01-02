@@ -44,6 +44,21 @@ export interface McpIssuedCredential {
   readonly config: McpProviderSession.McpProviderSessionConfig;
 }
 
+/** A short-lived CLI credential handed to a thread whose shell the app cannot reach. */
+export interface McpCliTicket {
+  readonly endpoint: string;
+  readonly authorizationHeader: string;
+  readonly expiresAtMs: number;
+}
+
+/** How long a CLI ticket lasts. */
+export const CLI_TICKET_TTL_MS = 15 * 60 * 1000;
+/** What a thread's CLI credential may use: thread and worktree tools, never preview, devices or pull requests. */
+const CLI_CREDENTIAL_CAPABILITIES: ReadonlyArray<McpInvocationContext.McpCapability> = [
+  "orchestration",
+  "worktree",
+];
+
 export interface McpSessionRegistryShape {
   /**
    * Issues the thread's credential for a provider instance. The token is
@@ -57,6 +72,15 @@ export interface McpSessionRegistryShape {
   readonly resolve: (
     rawToken: string,
   ) => Effect.Effect<McpInvocationContext.McpThreadInvocationScope | undefined>;
+  /**
+   * A CLI credential for the thread of a live native credential, lasting
+   * CLI_TICKET_TTL_MS: for Cursor and OpenCode 2, whose shells run in a
+   * process shared by every thread, so nothing per-thread reaches them.
+   * Undefined for a scope that is not a live native thread credential.
+   */
+  readonly issueCliTicket: (
+    scope: McpInvocationContext.McpInvocationScope,
+  ) => Effect.Effect<McpCliTicket | undefined>;
   /**
    * Records a sign of life for every credential bound to `threadId`. Provider
    * turns call this so that a session which is plainly alive keeps its
@@ -158,7 +182,17 @@ interface CredentialRecord {
   readonly tokenHash: string;
   readonly scope: McpInvocationContext.McpThreadInvocationScope;
   readonly lastAlive: AliveMark;
+  /** Wall time a CLI ticket stops being honored; absent for every other credential. */
+  readonly expiresAtMs?: number;
 }
+
+/**
+ * CLI credentials are never stored: the stored record has no class, so one
+ * restored after a restart would come back as the agent's own credential.
+ * They are registered again with the thread's next issue.
+ */
+const isStoredRecord = (record: CredentialRecord): boolean =>
+  record.scope.thread.credential === undefined;
 
 interface RegistryState {
   readonly records: ReadonlyMap<string, CredentialRecord>;
@@ -326,10 +360,17 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     ? `http://${getHttpMcpEndpointHost(httpServer.address.address)}:${httpServer.address.port}/mcp`
     : "http://127.0.0.1/mcp";
 
-  const deriveToken = (threadId: string, providerInstanceId: string, generation: number) =>
+  const deriveToken = (
+    threadId: string,
+    providerInstanceId: string,
+    generation: number,
+    credentialClass?: "cli",
+  ) =>
     NodeCrypto.createHmac("sha256", derivationKey)
       .update(
-        `${TOKEN_DERIVATION_LABEL}\0${environmentId}\0${threadId}\0${providerInstanceId}\0${generation}`,
+        `${TOKEN_DERIVATION_LABEL}\0${environmentId}\0${threadId}\0${providerInstanceId}\0${generation}${
+          credentialClass === undefined ? "" : `\0${credentialClass}`
+        }`,
       )
       .digest("base64url");
 
@@ -458,7 +499,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       ? Effect.void
       : Effect.gen(function* () {
           const current = yield* SynchronizedRef.get(state);
-          const records = Array.from(current.records.values());
+          const records = Array.from(current.records.values()).filter(isStoredRecord);
           const encoded = yield* encodePersistedState({
             version: 1,
             environmentId,
@@ -593,6 +634,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     Effect.suspend(() => {
       if (revocationPending) return persistRevocation;
       for (const tokenHash of tokenHashes) {
+        if (cliTokenHashes.has(tokenHash)) continue;
         const persistedAt = persistedAliveAt.get(tokenHash);
         if (persistedAt === undefined || elapsedMs(persistedAt, now) >= livenessPersistIntervalMs) {
           return persist;
@@ -647,6 +689,11 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
    * failed revocation left on disk cannot be kept alive indefinitely.
    */
   const isAlive = (record: CredentialRecord, now: AliveMark) => {
+    if (record.expiresAtMs !== undefined && now.wallMs >= record.expiresAtMs) return false;
+    // A CLI credential lives exactly as long as the agent credential it was
+    // issued beside (pruneDead drops it with that one), so a shell keeps it
+    // for as long as the agent keeps working, and never longer.
+    if (!isStoredRecord(record)) return true;
     if (elapsedMs(record.lastAlive, now) > livenessWindowMs) return false;
     const storedAliveAt = persistedAliveAt.get(record.tokenHash);
     return (
@@ -660,13 +707,76 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   // from the same update on, and every caller that finds an unstored drop
   // stores it like a revocation, so a restart cannot bring it back either.
   const pruneDead = (current: RegistryState, now: AliveMark): RegistryState => {
-    const records = new Map(
-      Array.from(current.records).filter(([, record]) => isAlive(record, now)),
+    const alive = Array.from(current.records).filter(([, record]) => isAlive(record, now));
+    const liveSessions = new Set(
+      alive
+        .filter(([, record]) => isStoredRecord(record))
+        .map(([, record]) => record.scope.thread.providerSessionId),
     );
-    return records.size === current.records.size
-      ? current
-      : { ...current, records, dropCount: current.dropCount + 1 };
+    const records = new Map(
+      alive.filter(
+        ([, record]) =>
+          isStoredRecord(record) || liveSessions.has(record.scope.thread.providerSessionId),
+      ),
+    );
+    if (records.size === current.records.size) return current;
+    // Only a stored record's drop needs storing; a CLI record was never stored.
+    const droppedStored = Array.from(current.records).some(
+      ([tokenHash, record]) => !records.has(tokenHash) && isStoredRecord(record),
+    );
+    return { ...current, records, dropCount: current.dropCount + (droppedStored ? 1 : 0) };
   };
+
+  /** Hashes of CLI credentials, whose sign of life is never stored. */
+  const cliTokenHashes = new Set<string>();
+
+  const cliScopeOf = (
+    scope: McpInvocationContext.McpThreadInvocationScope,
+    issuedAt: number,
+  ): McpInvocationContext.McpThreadInvocationScope => ({
+    ...scope,
+    // Its own namespace: a CLI call and the agent reusing a clientRequestId never collide.
+    requestNamespace: `${scope.thread.providerSessionId}:cli`,
+    thread: { ...scope.thread, credential: "cli" },
+    capabilities: new Set(
+      CLI_CREDENTIAL_CAPABILITIES.filter((capability) => scope.capabilities.has(capability)),
+    ),
+    issuedAt,
+  });
+
+  const issueCliTicket: McpSessionRegistryShape["issueCliTicket"] = Effect.fn(
+    "McpSessionRegistry.issueCliTicket",
+  )(function* (caller) {
+    if (caller.thread === undefined || caller.thread.credential !== undefined) return undefined;
+    const thread = caller.thread;
+    const alive = yield* currentAliveMark;
+    const rawToken = bytesToHex(yield* crypto.randomBytes(32).pipe(Effect.orDie));
+    const tokenHash = yield* hashToken(rawToken);
+    const expiresAtMs = alive.wallMs + CLI_TICKET_TTL_MS;
+    const issued = yield* SynchronizedRef.modify(state, (current) => {
+      const live = pruneDead(current, alive);
+      // Only for the credential the provider session holds right now.
+      const native = Array.from(live.records.values()).find(
+        (record) =>
+          isStoredRecord(record) &&
+          record.scope.thread.threadId === thread.threadId &&
+          record.scope.thread.providerSessionId === thread.providerSessionId &&
+          record.scope.thread.providerInstanceId === thread.providerInstanceId,
+      );
+      if (native === undefined) return [false, live] as const;
+      const records = new Map(live.records);
+      records.set(tokenHash, {
+        tokenHash,
+        scope: cliScopeOf(native.scope, alive.wallMs),
+        lastAlive: alive,
+        expiresAtMs,
+      });
+      return [true, { ...live, records }] as const;
+    });
+    if (!issued) return undefined;
+    cliTokenHashes.add(tokenHash);
+    return { endpoint, authorizationHeader: `Bearer ${rawToken}`, expiresAtMs };
+  });
 
   const issue: McpSessionRegistryShape["issue"] = Effect.fn("McpSessionRegistry.issue")(
     function* (request) {
@@ -687,7 +797,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       "pull-requests",
       ...(request.capabilities ?? (browserToolsAvailable ? (["preview"] as const) : [])),
     ]);
-    const { rawToken, scope, reduced } = yield* SynchronizedRef.modifyEffect(state, (current) =>
+    const { rawToken, cliToken, scope, reduced } = yield* SynchronizedRef.modifyEffect(state, (current) =>
       Effect.gen(function* () {
         const generation = current.generations.get(threadId) ?? 0;
         const rawToken = deriveToken(threadId, providerInstanceId, generation);
@@ -708,6 +818,17 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           issuedAt: existing?.scope.issuedAt ?? issuedAt,
         };
         records.set(tokenHash, { tokenHash, scope, lastAlive: issuedAlive });
+        // The thread's CLI credential: its own token, rotating with the same
+        // generation and revoked with the same provider session.
+        const cliToken = deriveToken(threadId, providerInstanceId, generation, "cli");
+        const cliTokenHash = yield* hashToken(cliToken);
+        const existingCli = records.get(cliTokenHash);
+        records.set(cliTokenHash, {
+          tokenHash: cliTokenHash,
+          scope: cliScopeOf(scope, existingCli?.scope.issuedAt ?? scope.issuedAt),
+          lastAlive: issuedAlive,
+        });
+        cliTokenHashes.add(cliTokenHash);
         // Dropping a dead record takes authority away too, so it is stored the same way.
         const reduced =
           hasUnstoredDrop(live) ||
@@ -717,7 +838,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
               (capability) => !capabilities.has(capability),
             ));
         return [
-          { rawToken, scope, reduced },
+          { rawToken, cliToken, scope, reduced },
           { ...live, records },
         ] as const;
       }),
@@ -734,6 +855,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         providerInstanceId: scope.thread.providerInstanceId,
         endpoint,
         authorizationHeader,
+        cliAuthorizationHeader: `Bearer ${cliToken}`,
         ...(credentialFile === undefined ? {} : { credentialFile }),
         browserToolsAvailable: scope.capabilities.has("preview"),
         capabilities: scope.capabilities,
@@ -935,6 +1057,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   return McpSessionRegistry.of({
     issue,
     resolve,
+    issueCliTicket,
     touch,
     revokeProviderSession: Effect.fn("McpSessionRegistry.revokeProviderSession")(
       function* (providerSessionId) {

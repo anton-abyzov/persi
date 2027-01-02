@@ -7,6 +7,7 @@ import {
 } from "@specweave-studio/shared/openModelPresets";
 import { setWindowsPath } from "@specweave-studio/shared/shell";
 
+import { THREAD_CLI_MCP_ENV_PREFIX } from "../mcp/McpProviderSession.ts";
 import { expandHomePath } from "../pathExpansion.ts";
 
 // Only Codex/Claude consumer launch boundaries use native sanitization.
@@ -200,6 +201,8 @@ export const isThreadScopedVariable = (name: string): boolean => {
   const upper = name.toUpperCase();
   return (
     upper.startsWith("STUDIO_ACP_MCP_") ||
+    upper.startsWith(THREAD_CLI_MCP_ENV_PREFIX) ||
+    upper === "SPECWITHCODE_STUDIO_MCP_AUTHORIZATION" ||
     upper === "SPECWEAVE_STUDIO_THREAD_ID" ||
     upper === "SPECWEAVE_AGENT_SCOPE"
   );
