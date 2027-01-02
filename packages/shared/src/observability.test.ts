@@ -308,7 +308,7 @@ describe("failed span text", () => {
           close: () => Effect.void,
         },
       });
-      const result = yield* Effect.fail(new Error(hugeMessage)).pipe(
+      const result = yield* Effect.die(new Error(hugeMessage)).pipe(
         Effect.withSpan("relay.connection.attempt"),
         Effect.provideService(Tracer.Tracer, tracer),
         Effect.exit,
