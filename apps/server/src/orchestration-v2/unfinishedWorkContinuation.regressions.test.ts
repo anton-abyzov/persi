@@ -38,11 +38,12 @@ const baseShell = {
   lastErrorClass: null,
 };
 
-const personMessage = (id: string, text = "YES!") => ({
+const personMessage = (id: string, text = "YES!", extra: { readonly createdAt?: string } = {}) => ({
   id: MessageId.make(id),
   createdBy: "user" as const,
   creationSource: "web" as const,
   text,
+  ...extra,
 });
 
 const activeIncrement = (
@@ -626,7 +627,7 @@ describe("unfinishedWorkContinuation regressions", () => {
             id: MessageId.make("msg-2"),
             createdBy: "agent",
             creationSource: "server",
-            senderThreadId: "project-coordinator:proj-1",
+            senderThreadId: ThreadId.make("project-coordinator:proj-1"),
             createdAt: "2027-01-01T10:05:00.000Z",
             text: "Continue with the remaining tasks",
           },

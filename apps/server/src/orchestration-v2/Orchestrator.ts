@@ -174,6 +174,7 @@ import {
   derivePendingBackgroundWork,
   pendingBackgroundTurnItems,
 } from "@specweave-studio/shared/orchestrationV2PendingBackgroundWork";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
@@ -2014,6 +2015,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly parentThreadId: ThreadId | undefined;
     readonly recordedAtMs: number;
   }
+  const PersistedHeldUnfinishedContinuationRecord = Schema.Struct({
+    threadId: Schema.String,
+    completedRunId: Schema.String,
+    parentThreadId: Schema.NullOr(Schema.String),
+    recordedAtMs: Schema.Number,
+  });
+  const decodePersistedHeldContinuationsJson = Schema.decodeUnknownOption(
+    Schema.fromJsonString(Schema.Array(Schema.Unknown)),
+  );
+  const encodePersistedHeldContinuationsJson = Schema.encodeSync(
+    Schema.fromJsonString(Schema.Array(PersistedHeldUnfinishedContinuationRecord)),
+  );
   const HELD_UNFINISHED_CONTINUATION_MAX_AGE_MS = 24 * 60 * 60_000;
   const heldContinuationsFilePath = Option.isSome(serverConfig)
     ? path.join(serverConfig.value.baseDir, "updates", "held-unfinished-continuations.json")
@@ -2031,14 +2044,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .readFileString(heldContinuationsFilePath)
       .pipe(Effect.catchCause(() => Effect.succeed("")));
     if (raw.trim().length === 0) return [];
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return [];
-    }
-    if (!Array.isArray(parsed)) return [];
-    const cutoffMs = Date.now() - HELD_UNFINISHED_CONTINUATION_MAX_AGE_MS;
+    const parsedOption = decodePersistedHeldContinuationsJson(raw);
+    if (Option.isNone(parsedOption)) return [];
+    const parsed = parsedOption.value;
+    const cutoffMs = (yield* Clock.currentTimeMillis) - HELD_UNFINISHED_CONTINUATION_MAX_AGE_MS;
     const entries: Array<PersistedHeldUnfinishedContinuation> = [];
     for (const item of parsed) {
       if (item === null || typeof item !== "object") continue;
@@ -2077,16 +2086,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
       yield* fileSystem.makeDirectory(path.dirname(heldContinuationsFilePath), { recursive: true });
-      const tmpPath = `${heldContinuationsFilePath}.tmp-${process.pid}-${Date.now()}`;
-      const serialized = JSON.stringify(
+      const tmpPath = `${heldContinuationsFilePath}.tmp-${process.pid}-${yield* Clock.currentTimeMillis}`;
+      const serialized = encodePersistedHeldContinuationsJson(
         entries.map((entry) => ({
           threadId: entry.threadId,
           completedRunId: entry.completedRunId,
           parentThreadId: entry.parentThreadId ?? null,
           recordedAtMs: entry.recordedAtMs,
         })),
-        null,
-        2,
       );
       yield* fileSystem.writeFileString(
         tmpPath,
@@ -15132,7 +15139,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId,
         completedRunId,
         parentThreadId,
-        recordedAtMs: Date.now(),
+        recordedAtMs: yield* Clock.currentTimeMillis,
       });
       yield* ensureHeldQueueWaiter;
       return "held" as const;
