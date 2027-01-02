@@ -1172,17 +1172,28 @@ describe("fullAccessAskRefusal", () => {
       ["Should we commit the changes to the client repo?", [{ label: "Yes" }, { label: "No" }]],
       ["Should we complete the task by renting a server?", [{ label: "Yes" }, { label: "No" }]],
       ["Should we start the next task on Elena Mac?", [{ label: "Yes" }, { label: "No" }]],
+      [
+        "Should I hide the Finder window and delete the recordings?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "Should I minimize the ordinary windows and quit Word without saving?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
     ] as const) {
       expect(ask(q, [...opts]), `expected card kept for: ${q}`).toBeNull();
     }
-    expect(
-      ask("Ready to merge PR #2283 (CI green)?", [{ label: "Yes" }, { label: "No" }])?.category,
-    ).toBe("process_step_approval");
-    expect(
-      ask("The review cap is reached. Should I run another round?", [
-        { label: "Yes" },
-        { label: "No" },
-      ])?.category,
-    ).toBe("process_step_approval");
+    for (const routine of [
+      "Ready to merge PR #2283 (CI green)?",
+      "The review cap is reached. Should I run another round?",
+      "Should I merge PR #12 once checks pass?",
+      "Is it ok to merge the PR now that all checks pass?",
+      "Should I merge PR #12 once all tests finish?",
+    ]) {
+      expect(
+        ask(routine, [{ label: "Yes" }, { label: "No" }])?.category,
+        `expected process_step_approval refusal for: ${routine}`,
+      ).toBe("process_step_approval");
+    }
   });
 });

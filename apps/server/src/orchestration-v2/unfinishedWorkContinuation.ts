@@ -21,7 +21,7 @@ import { boardStatus } from "../project/IncrementCopies.ts";
 import { takesRecommendedOptions } from "../provider/RuntimeInstructions.ts";
 import { messageSentByPerson } from "./messageSenderNote.ts";
 import { openDecisionOf, sentFromPersonsPhone } from "./openDecisionNote.ts";
-import { questionAnswerRequestId } from "./questionAnswerText.ts";
+import { questionAnswerRequestId, withLiveCardAnswerMessages } from "./questionAnswerText.ts";
 import { isPersonStopRequest } from "./systemInterruptReasons.ts";
 import {
   detectUnfinishedWorkAdmission,
@@ -122,16 +122,21 @@ type MessageProvenanceSlice = Pick<
 
 type ControlTurnItemSlice = Pick<OrchestrationV2TurnItem, "type"> & {
   readonly runId?: string | null | undefined;
+  readonly status?: string | undefined;
   readonly startedAt?: unknown;
   readonly completedAt?: unknown;
   readonly updatedAt?: unknown;
   readonly requestId?: string | null | undefined;
   readonly cause?: string | null | undefined;
   readonly message?: string | null | undefined;
+  readonly answeredBy?: CardAnswerProvenance | undefined;
   readonly questionAnswer?:
     | {
+        readonly requestId?: string | null | undefined;
+        readonly answers?: Readonly<Record<string, unknown>> | undefined;
         readonly answeredBy?: CardAnswerProvenance | undefined;
         readonly answeredByThreadId?: string | undefined;
+        readonly answeredInChat?: boolean | undefined;
       }
     | undefined;
 };
@@ -150,13 +155,17 @@ export function isGenuinePersonMessage(
   const answerRequestId = questionAnswerRequestId(String(message.id));
   if (answerRequestId !== null) {
     const card = (turnItems ?? []).find(
-      (item) => item.type === "user_input_request" && item.requestId === answerRequestId,
+      (item) =>
+        item.type === "user_input_request" &&
+        (item.requestId ?? item.questionAnswer?.requestId) === answerRequestId,
     );
-    return (
-      card?.questionAnswer !== undefined &&
-      card.questionAnswer.answeredByThreadId === undefined &&
-      isPersonAnswer(card.questionAnswer.answeredBy)
-    );
+    if (card?.questionAnswer !== undefined) {
+      return (
+        card.questionAnswer.answeredByThreadId === undefined &&
+        isPersonAnswer(card.questionAnswer.answeredBy ?? card.answeredBy)
+      );
+    }
+    return card?.status === "cancelled" && isPersonAnswer(card.answeredBy);
   }
   return message.creationSource !== "server" || sentFromPersonsPhone(String(message.id));
 }
@@ -353,7 +362,7 @@ export function latestGenuinePersonMessage(
   messages: ReadonlyArray<MessageProvenanceSlice>,
   turnItems?: ReadonlyArray<ControlTurnItemSlice>,
 ): MessageProvenanceSlice | undefined {
-  return latestMatchingMessage(runs, messages, (message) =>
+  return latestMatchingMessage(runs, withLiveCardAnswerMessages(messages, turnItems), (message) =>
     isGenuinePersonMessage(message, turnItems),
   );
 }
@@ -370,7 +379,7 @@ export function latestStopAuthorityMessage(
   coordinatorThreadId?: string | null,
 ): MessageProvenanceSlice | undefined {
   const initialId = initialAssignmentMessageId(runs, messages);
-  return latestMatchingMessage(runs, messages, (message) =>
+  return latestMatchingMessage(runs, withLiveCardAnswerMessages(messages, turnItems), (message) =>
     isStopAuthorityMessage(message, turnItems, coordinatorThreadId, initialId),
   );
 }
@@ -417,7 +426,7 @@ function orderedStopAuthorityMessages(
     readonly index: number;
   }> = [];
   const combined: Array<MessageProvenanceSlice | undefined> = [
-    ...messages,
+    ...withLiveCardAnswerMessages(messages, turnItems),
     ...(extraMessages ?? []),
   ];
   for (let index = 0; index < combined.length; index += 1) {
@@ -508,7 +517,14 @@ function resolveActiveStopOrScopeLimit(
     const message = orderedMessages[index]!;
     const isPerson = isGenuinePersonMessage(message, turnItems);
     const text = normalizeApostrophes(message.text?.trim() ?? "");
-    if (isUserStopOrPauseRequest(message, turnItems, coordinatorThreadId, initialAssignmentId)) {
+    const isDecliningCardAnswer =
+      questionAnswerRequestId(String(message.id)) !== null &&
+      !isAffirmativeOrChoiceCardAnswerText(text) &&
+      extractAssignedIncrementTaskKeys(text).size === 0;
+    if (
+      isUserStopOrPauseRequest(message, turnItems, coordinatorThreadId, initialAssignmentId) ||
+      isDecliningCardAnswer
+    ) {
       const nextState: ActiveStopState = {
         scopedTaskKeys: extractScopedTaskKeys(text),
         readOnly: isReadOnlyLimitText(text),
@@ -735,20 +751,22 @@ function resolvePersonStopButtonState(
       startedRunOrdinalByUserMessageId.set(userMessageId, run.ordinal);
     }
   }
-  const activeResumerMessages = messages.filter((message) => {
-    if (message.runId != null && unstartedRunIds.has(String(message.runId))) {
-      return false;
-    }
-    const id = String(message.id);
-    if (
-      message.runId == null &&
-      unstartedUserMessageIds.has(id) &&
-      !startedRunOrdinalByUserMessageId.has(id)
-    ) {
-      return false;
-    }
-    return true;
-  });
+  const activeResumerMessages = withLiveCardAnswerMessages(messages, turnItems).filter(
+    (message) => {
+      if (message.runId != null && unstartedRunIds.has(String(message.runId))) {
+        return false;
+      }
+      const id = String(message.id);
+      if (
+        message.runId == null &&
+        unstartedUserMessageIds.has(id) &&
+        !startedRunOrdinalByUserMessageId.has(id)
+      ) {
+        return false;
+      }
+      return true;
+    },
+  );
   type StopMarker = { readonly ts: number | null; readonly ordinal: number };
   const keepNewer = (current: StopMarker | undefined, candidate: StopMarker): StopMarker => {
     if (current === undefined) return candidate;
@@ -887,7 +905,7 @@ export function unfinishedWorkContinuationsSinceLastPersonTurn(
 ): number {
   const messageById = new Map<string, MessageProvenanceSlice>();
   const messagesByRunId = new Map<string, MessageProvenanceSlice[]>();
-  for (const message of messages) {
+  for (const message of withLiveCardAnswerMessages(messages, turnItems)) {
     messageById.set(String(message.id), message);
     if (message.runId != null) {
       const key = String(message.runId);
@@ -1333,8 +1351,11 @@ export function decideUnfinishedWorkContinuation(input: {
     if (latestRunOrdinal !== -1 && latestRunOrdinal !== completedRun.ordinal) {
       return latestRunOrdinal > completedRun.ordinal;
     }
-    const triggerIdx = triggerMessage ? input.messages.indexOf(triggerMessage) : -1;
-    const latestIdx = input.messages.indexOf(latestAuthorityMessage);
+    const allMessages = withLiveCardAnswerMessages(input.messages, input.allTurnItems);
+    const triggerIdx = triggerMessage ? allMessages.indexOf(triggerMessage) : -1;
+    const latestIdx = allMessages.findIndex(
+      (msg) => String(msg.id) === String(latestAuthorityMessage.id),
+    );
     return triggerIdx !== -1 && latestIdx > triggerIdx;
   })();
   const continuationTriggerWithoutNewerAuthority =

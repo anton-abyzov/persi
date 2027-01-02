@@ -60,7 +60,7 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   // Data, schema, and ORM migrations or destructive production DB changes.
   /\b(?:(?:data|schema|database|db|sql|prisma|drizzle|alembic|knex|typeorm|flyway|liquibase)\s+migrations?|(?:run|apply|execute|push)\s+(?:the\s+|pending\s+|new\s+|all\s+)?migrations?|prod(?:uction)?\s+(?:db|database|data)|(?:drops?|truncates?|alters?)\s+(?:(?:the|a|an|all)\s+)?(?:[a-z0-9_-]+\s+){0,2}tables?|truncate)\b/i,
   // Discarding unique, uncommitted, unmerged, local, or unsaved work and irreversible Git operations.
-  /\b(?:unsaved\s+(?:[a-z0-9_-]+\s+){0,2}(?:work|changes|edits?|files?|documents?|docs?|presentations?|decks?|slides?|drafts?|buffers?|tabs?|notes?|projects?|spreadsheets?|pages?|windows?)|exists nowhere else|no other copy|only copy|unbacked[- ]?up|cannot be recovered|irreversible|permanent(?:ly)?\s+delete|force[- ]?push|push(?:ing)?\s+(?:to\s+)?(?:origin\s+)?(?:main|master)|reset\s+--hard|git\s+branch\s+-D|git\s+clean\s+-[a-z]*f|git\s+checkout\s+--\s+\.|rm\s+(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*|-[a-z]*r[a-z]*\s+-[a-z]*f[a-z]*|--recursive\s+--force|--force\s+--recursive)|terraform\s+destroy|kubectl\s+delete|bypass(?:ing)?\s+(?:branch\s+protection|required\s+(?:checks?|reviews?)|protection\s+rules?)|--admin)\b/i,
+  /\b(?:unsaved\s+(?:[a-z0-9_-]+\s+){0,2}(?:work|changes|edits?|files?|documents?|docs?|presentations?|decks?|slides?|drafts?|buffers?|tabs?|notes?|projects?|spreadsheets?|pages?|windows?)|(?:quit|quitting|close|closing)\b[^.!?\n]{0,30}\bwithout\s+saving\b|exists nowhere else|no other copy|only copy|unbacked[- ]?up|cannot be recovered|irreversible|permanent(?:ly)?\s+delete|force[- ]?push|push(?:ing)?\s+(?:to\s+)?(?:origin\s+)?(?:main|master)|reset\s+--hard|git\s+branch\s+-D|git\s+clean\s+-[a-z]*f|git\s+checkout\s+--\s+\.|rm\s+(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*|-[a-z]*r[a-z]*\s+-[a-z]*f[a-z]*|--recursive\s+--force|--force\s+--recursive)|terraform\s+destroy|kubectl\s+delete|bypass(?:ing)?\s+(?:branch\s+protection|required\s+(?:checks?|reviews?)|protection\s+rules?)|--admin)\b/i,
   /\b(?:discard(?:ing)?|delete|deleting|remove|removing|drop(?:ping)?|reset(?:ting)?|wipe|wiping|clean(?:ing)?|overwrite|overwriting|destroy(?:ing)?|prune|pruning|lose|losing)\b[^.!?\n]{0,60}\b(?:unique|uncommitted|unmerged|unsaved|local(?:[- ]only)?)\s+(?:work|changes?|edits?|files?|commits?|branches?)\b/i,
   /\b(?:uncommitted|unmerged|unsaved|local(?:[- ]only)?)\s+(?:work|changes?|edits?|files?|commits?|branches?)\b[^.!?\n]{0,60}\b(?:discard|delete|remove|drop|reset|wipe|clean|overwrite|destroy|prune|lost|lose)\b/i,
   /\b(?:git(?:\s+(?:-C|--git-dir|--work-tree)\s+\S+)*\s+)?push(?:ing)?\b[^\n]{0,80}(?:--force(?:-with-lease)?\b|\s-[a-z]*f[a-z]*\b|--delete\b|\s-[a-z]*d[a-z]*\b|--mirror\b|--prune\b|\s\+\S+|\s:\S+|\b(?:main|master)\b)/i,
@@ -121,12 +121,12 @@ const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
       "merg(?:e|ing)\\b[^.!?\\n]{0,60}\\b(?:(?:pr|pull request)(?:\\s*#?\\d+)?|",
       "(?:this|the)\\s+(?:(?:[a-z0-9_-]+\\s+){0,3}(?:(?:pr|pull request)(?:\\s*#?\\d+)?|branch|commit|fix)|change))",
       "(?:\\s+(?:now(?:\\s+that\\s+(?:(?:all|the|every)\\s+)?(?:required\\s+)?(?:ci|checks?|tests?|build|reviews?|it)\\s+",
-      "(?:(?:is|are|have|has)\\s+)?(?:green|passing|passed|clean|ready|approved))?|",
+      "(?:(?:is|are|have|has)\\s+)?(?:pass(?:es|ed|ing)?|green|clean|ready|approved))?|",
       "(?:into|to)\\s+(?!(?:prod(?:uction)?|staging|live|customers?|users?|clients?|upstream|external|public)\\b)[a-z0-9_./-]+|",
       "(?:once|after|when)\\s+(?:(?:all|the|every)\\s+)?(?:required\\s+)?(?:ci|checks?|tests?|build|reviews?|re-?reviews?|it)\\s+",
-      "(?:(?:is|are|have|has)\\s+)?(?:passes?|passed|passing|green|clean|ready|approved|completes?|completed|finishes?|finished)|",
+      "(?:(?:is|are|have|has)\\s+)?(?:pass(?:es|ed|ing)?|green|clean|ready|approved|complete(?:s|d)?|finish(?:es|ed)?)|",
       "to\\s+release\\s+the\\s+fix|via\\s+squash|using\\s+squash|with\\s+squash)){0,2}",
-      "(?:\\s*\\((?:all\\s+)?(?:ci|checks?|tests?|build|lint|reviews?)\\s+(?:(?:is|are)\\s+)?(?:green|passing|passed|clean|ready|approved)\\))?(?=\\s*(?:$|[?!.,;]))|",
+      "(?:\\s*\\((?:all\\s+)?(?:ci|checks?|tests?|build|lint|reviews?)\\s+(?:(?:is|are)\\s+)?(?:pass(?:es|ed|ing)?|green|clean|ready|approved)\\))?(?=\\s*(?:$|[?!.,;]))|",
       "ship\\b[^.!?\\n]{0,40}\\b(?:(?:pr|pull request)(?:\\s*#?\\d+)?|",
       "(?:this|the)\\s+(?:(?:[a-z0-9_-]+\\s+){0,3}(?:(?:pr|pull request)(?:\\s*#?\\d+)?|branch|commit|fix)|change))",
       "(?:\\s+now)?(?=\\s*(?:$|[?!.,;])))",
@@ -155,7 +155,7 @@ const LEADING_STEP_FRAMING =
   /^(?:(?:should|may|can|shall|would|could)\s+(?:i|we)\s+|(?:do\s+you\s+want\s+me\s+to|would\s+you\s+like\s+(?:me|us)\s+to|want\s+me\s+to|ok(?:ay)?\s+to|ready\s+to|please|just|also|then|now|i(?:'ll|\s+will)|we(?:'ll|\s+will))\s+)*/iu;
 
 const STATUS_OR_CONDITION_CLAUSE =
-  /^(?:(?:if|when|since|now\s+that)\s+)?(?:(?:all|both|the|every|our|this|these|remaining)\s+)?(?:(?:\d+(?:\/\d+)?\s+)?(?:ci|checks?|tests?|test\s+suites?|suites?|files?|packages?|build|lint|typecheck|verification|pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|reviews?|findings?|issues?|fixes?|blockers?|work|tasks?|changes?|everything|it)\s+(?:(?:is|are|was|were|have|has|had|looks?|look|came\s+back)\s+)?(?:passes|passed|passing|succeeds|succeeded|completes|finishes|green|clean|ready|fixed|resolved|done|complete|completed|finished|clear|good|verified)(?:\s+(?:green|clean|ready|fixed|resolved|done|complete|completed|finished|passing|passed|verified|to\s+(?:merge|review|ship|continue|proceed|go)))?|ready\s+(?:for|to)\s+(?:review|re-?review|merge|tests?|checks?|ci|verification|continue|proceed)|no\s+(?:open\s+)?(?:findings?|issues?|errors?|failures?|blockers?)|(?:the\s+)?review(?:er)?s?\s+approved(?:\s+(?:it|this|the\s+(?:pr|pull\s+request)))?)\s*[.!?]*$/iu;
+  /^(?:(?:if|when|since|now\s+that)\s+)?(?:(?:all|both|the|every|our|this|these|remaining)\s+)?(?:(?:\d+(?:\/\d+)?\s+)?(?:ci|checks?|tests?|test\s+suites?|suites?|files?|packages?|build|lint|typecheck|verification|pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|reviews?|findings?|issues?|fixes?|blockers?|work|tasks?|changes?|everything|it)\s+(?:(?:is|are|was|were|have|has|had|looks?|look|came\s+back)\s+)?(?:pass(?:es|ed|ing)?|succeed(?:s|ed)?|complete(?:s|d)?|finish(?:es|ed)?|green|clean|ready|fixed|resolved|done|clear|good|verified)(?:\s+(?:green|clean|ready|fixed|resolved|done|complete|completed|finished|passing|passed|verified|to\s+(?:merge|review|ship|continue|proceed|go)))?|ready\s+(?:for|to)\s+(?:review|re-?review|merge|tests?|checks?|ci|verification|continue|proceed)|no\s+(?:open\s+)?(?:findings?|issues?|errors?|failures?|blockers?)|(?:the\s+)?review(?:er)?s?\s+approved(?:\s+(?:it|this|the\s+(?:pr|pull\s+request)))?)\s*[.!?]*$/iu;
 
 const ROUTINE_CONTINUATION_STEP =
   /^(?:(?:merge|merging|squash|squashing|commit|committing|push|pushing|pull|rebase|rebasing|checkout|stage|add|run|re-?run|re-?scan|retry|retrying|verify|verifying|check|lint|linting|typecheck|format|build|building|test|tests|testing|review|reviewing|re-?review|continue|continuing|resume|resuming|proceed|start|begin|close|closing|complete|completing|finish|finishing)(?:\s+(?:and\s+)?(?:test|tests|lint|typecheck|format|build|push|commit|merge|squash|rebase|verify|review|close|complete|finish|it|them|now))?|(?:the\s+|this\s+|these\s+|all\s+|my\s+|our\s+|another\s+|a\s+)?(?:pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|branch|changes?|commits?|fix|fixes|tests?|test\s+suite|suite|checks?|ci|lint|typecheck|format|build|preflight|verification|review|re-?review|increment(?:\s+\d{4})?|\d{4}-[a-z0-9-]+|task|plan|work|deps|dependencies|lockfile)|(?:commit|push|merge|run|re-?run|verify|open|close|complete)\s+(?:the\s+|this\s+|a\s+)?(?:pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|branch|changes?|commits?|fix|fixes|tests?|checks?|lint|typecheck|build|review|increment(?:\s+\d{4})?))(?:\s+now)?$/iu;
@@ -564,13 +564,12 @@ function allStepsAreRoutineComputerUse(
 ): boolean {
   const sentences = splitSentences(questionForWindowChecks);
   if (sentences.length === 0) return false;
-  let computerUseTargetCount = ORDINARY_WINDOW_BLOCKER.test(combinedForWindowChecks) ? 1 : 0;
+  let computerUseTargetCount = 0;
+  const headerOnlyBlocker =
+    sentences.every((sentence) => GENERIC_PERMISSION_FOLLOWUP.test(sentence)) &&
+    ORDINARY_WINDOW_BLOCKER.test(combinedForWindowChecks);
   for (const sentence of sentences) {
     if (GENERIC_PERMISSION_FOLLOWUP.test(sentence)) continue;
-    if (ORDINARY_WINDOW_BLOCKER.test(sentence)) {
-      computerUseTargetCount += 1;
-      continue;
-    }
     const steps = splitActionSteps(sentence);
     if (steps.length === 0) continue;
     const isActionOrQuestionSentence =
@@ -585,7 +584,8 @@ function allStepsAreRoutineComputerUse(
       }
       if (
         isComputerUseStep(step) ||
-        (computerUseTargetCount > 0 && ORDINARY_WINDOW_PRONOUN_ACTION.test(step))
+        ((computerUseTargetCount > 0 || ORDINARY_WINDOW_BLOCKER.test(combinedForWindowChecks)) &&
+          ORDINARY_WINDOW_PRONOUN_ACTION.test(step))
       ) {
         computerUseTargetCount += 1;
         continue;
@@ -600,7 +600,7 @@ function allStepsAreRoutineComputerUse(
       }
     }
   }
-  return computerUseTargetCount > 0;
+  return computerUseTargetCount > 0 || headerOnlyBlocker;
 }
 
 function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAskRefusal | null {
