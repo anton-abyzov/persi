@@ -387,6 +387,20 @@ export function compactTraceAttributes(
   return Object.fromEntries(entries);
 }
 
+/**
+ * Failed spans are always written (they bypass sampling), so their cause and
+ * status text is the one part of a record with no size limit from sampling. A
+ * single error carrying a large message (for example a relay failure that
+ * echoes a whole response) otherwise writes hundreds of kilobytes per span.
+ * Keep the head, where the error name, message and top frames are.
+ */
+export const TRACE_FAILURE_TEXT_MAX_LENGTH = 8_000;
+
+export function truncateTraceFailureText(text: string): string {
+  if (text.length <= TRACE_FAILURE_TEXT_MAX_LENGTH) return text;
+  return `${text.slice(0, TRACE_FAILURE_TEXT_MAX_LENGTH)}…[truncated ${text.length - TRACE_FAILURE_TEXT_MAX_LENGTH} chars]`;
+}
+
 function formatTraceExit(exit: Exit.Exit<unknown, unknown>): EffectTraceRecord["exit"] {
   if (ExitRuntime.isSuccess(exit)) {
     return { _tag: "Success" };
@@ -394,12 +408,12 @@ function formatTraceExit(exit: Exit.Exit<unknown, unknown>): EffectTraceRecord["
   if (Cause.hasInterruptsOnly(exit.cause)) {
     return {
       _tag: "Interrupted",
-      cause: Cause.pretty(exit.cause),
+      cause: truncateTraceFailureText(Cause.pretty(exit.cause)),
     };
   }
   return {
     _tag: "Failure",
-    cause: Cause.pretty(exit.cause),
+    cause: truncateTraceFailureText(Cause.pretty(exit.cause)),
   };
 }
 
@@ -477,7 +491,9 @@ function spanToTraceRecord(span: SerializableSpan): EffectTraceRecord {
       compactTraceAttributes(Object.fromEntries(span.attributes)),
     ),
     events: span.events.map(([name, startTime, attributes]) => ({
-      name,
+      // Logger.tracerLogger uses the log message as the event name, so a
+      // logged error can carry its whole text here.
+      name: truncateTraceFailureText(name),
       timeUnixNano: String(startTime),
       attributes: truncateTraceAttributes(compactTraceAttributes(attributes)),
     })),
@@ -844,13 +860,13 @@ function decodeStatus(input: OtlpSpanStatus): OtlpTraceRecord["status"] {
 
   return {
     code,
-    ...(message ? { message } : {}),
+    ...(message ? { message: truncateTraceFailureText(message) } : {}),
   };
 }
 
 function decodeEvents(input: ReadonlyArray<OtlpSpanEvent>): ReadonlyArray<TraceRecordEvent> {
   return input.map((current) => ({
-    name: current.name,
+    name: truncateTraceFailureText(current.name),
     timeUnixNano: current.timeUnixNano,
     attributes: decodeAttributes(current.attributes),
   }));

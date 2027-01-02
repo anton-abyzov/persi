@@ -28,6 +28,7 @@ import {
   type EffectTraceRecord,
   type TraceRecord,
   OtlpHeadersFromString,
+  TRACE_FAILURE_TEXT_MAX_LENGTH,
   TRACE_SAMPLING_SUMMARY_SPAN,
   truncateTraceAttributes,
 } from "./observability.ts";
@@ -180,6 +181,149 @@ describe("decodeOtlpTraceRecords", () => {
     assert.equal(record?.attributes["payload"], clamped);
     assert.equal(record?.events[0]?.attributes["effect.cause"], clamped);
   });
+});
+
+describe("failed span text", () => {
+  // A synthetic relay failure the size of the ones seen on an installed app:
+  // one exception message of about 456 KB.
+  const hugeMessage = `relay refused: ${"r".repeat(456 * 1024)}`;
+
+  it("caps the OTLP status message of a failed renderer span", () => {
+    const [record] = decodeOtlpTraceRecords({
+      resourceSpans: [
+        {
+          resource: { attributes: [], droppedAttributesCount: 0 },
+          scopeSpans: [
+            {
+              scope: { name: "effect" },
+              spans: [
+                {
+                  traceId: "11111111111111111111111111111111",
+                  spanId: "2222222222222222",
+                  parentSpanId: undefined,
+                  name: "relay.connection.attempt",
+                  kind: 1,
+                  startTimeUnixNano: "1000000",
+                  endTimeUnixNano: "2000000",
+                  attributes: [],
+                  droppedAttributesCount: 0,
+                  events: [],
+                  droppedEventsCount: 0,
+                  status: { code: 2, message: hugeMessage },
+                  links: [],
+                  droppedLinksCount: 0,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const message = record?.type === "otlp-span" ? record.status?.message : undefined;
+    assert.isDefined(message);
+    assert.isTrue(message!.startsWith("relay refused: rrr"));
+    assert.isTrue(message!.length < TRACE_FAILURE_TEXT_MAX_LENGTH + 40);
+    assert.match(message!, new RegExp(`…\\[truncated ${hugeMessage.length - TRACE_FAILURE_TEXT_MAX_LENGTH} chars\\]$`));
+    // The failed span is still kept whatever its name's sampling count is.
+    assert.isTrue(isTraceRecordAlwaysKept(record!, DEFAULT_TRACE_SAMPLING.slowMs));
+  });
+
+  it("keeps a short OTLP status message unchanged", () => {
+    const [record] = decodeOtlpTraceRecords({
+      resourceSpans: [
+        {
+          resource: { attributes: [], droppedAttributesCount: 0 },
+          scopeSpans: [
+            {
+              scope: { name: "effect" },
+              spans: [
+                {
+                  traceId: "11111111111111111111111111111111",
+                  spanId: "3333333333333333",
+                  parentSpanId: undefined,
+                  name: "relay.connection.attempt",
+                  kind: 1,
+                  startTimeUnixNano: "1000000",
+                  endTimeUnixNano: "2000000",
+                  attributes: [],
+                  droppedAttributesCount: 0,
+                  events: [],
+                  droppedEventsCount: 0,
+                  status: { code: 2, message: "relay refused" },
+                  links: [],
+                  droppedLinksCount: 0,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    assert.equal(record?.type === "otlp-span" ? record.status?.message : undefined, "relay refused");
+  });
+
+  it.effect("caps a logged error used as a span event name", () =>
+    Effect.gen(function* () {
+      const records: Array<EffectTraceRecord> = [];
+      const tracer = yield* makeLocalFileTracer({
+        filePath: "unused",
+        maxBytes: 1024,
+        maxFiles: 1,
+        batchWindowMs: 10_000,
+        sink: {
+          filePath: "unused",
+          push: (record) => {
+            if (record.type === "effect-span") records.push(record);
+          },
+          flush: Effect.void,
+          close: () => Effect.void,
+        },
+      });
+      yield* Effect.logWarning(hugeMessage).pipe(
+        Effect.withSpan("relay.connection.attempt"),
+        Effect.provideService(Tracer.Tracer, tracer),
+        Effect.provide(Logger.layer([Logger.tracerLogger], { mergeWithExisting: false })),
+      );
+      const name = records[0]?.events[0]?.name ?? "";
+      assert.isTrue(name.startsWith("relay refused: rrr"));
+      assert.match(name, /…\[truncated \d+ chars\]$/);
+      assert.isBelow(JSON.stringify(records[0]).length, 16 * 1024);
+    }),
+  );
+
+  it.effect("caps the cause of a failed server span and still writes the record", () =>
+    Effect.gen(function* () {
+      const records: Array<EffectTraceRecord> = [];
+      const tracer = yield* makeLocalFileTracer({
+        filePath: "unused",
+        maxBytes: 1024,
+        maxFiles: 1,
+        batchWindowMs: 10_000,
+        sink: {
+          filePath: "unused",
+          push: (record) => {
+            if (record.type === "effect-span") records.push(record);
+          },
+          flush: Effect.void,
+          close: () => Effect.void,
+        },
+      });
+      const result = yield* Effect.die(new Error(hugeMessage)).pipe(
+        Effect.withSpan("relay.connection.attempt"),
+        Effect.provideService(Tracer.Tracer, tracer),
+        Effect.exit,
+      );
+      assert.isTrue(Exit.isFailure(result));
+      assert.equal(records.length, 1);
+      const exit = records[0]!.exit;
+      assert.equal(exit._tag, "Failure");
+      const cause = exit._tag === "Failure" ? exit.cause : "";
+      assert.include(cause, "relay refused: rrr");
+      assert.isTrue(cause.length < TRACE_FAILURE_TEXT_MAX_LENGTH + 40);
+      assert.match(cause, /…\[truncated \d+ chars\]$/);
+      assert.isBelow(JSON.stringify(records[0]).length, 16 * 1024);
+    }),
+  );
 });
 
 describe("observability", () => {
