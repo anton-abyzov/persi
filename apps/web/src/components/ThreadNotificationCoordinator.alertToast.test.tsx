@@ -842,6 +842,41 @@ describe("an input-needed card says which thread asks what (1772)", () => {
       vi.useRealTimers();
     }
   });
+
+  it("alerts immediately when a new blocker arrives after the limit notice on the same limited run (2143)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-13T09:05:00.000Z"));
+    try {
+      state.mode = "notifications-and-sound";
+      state.inApp = true;
+      state.inputAlerts = true;
+      state.focused = false;
+      state.visible = "hidden";
+      state.level = "coordinator";
+
+      await render();
+      // First transition to limited without a blocker -> Usage limit reached notice fires.
+      state.idle = false;
+      state.limited = true;
+      state.blocker = null;
+      state.runId = "run-26";
+      state.revision = "2026-09-13T09:01:00.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(1);
+      expect(state.notification.mock.calls[0]?.[1]?.body).toBe("Usage limit reached");
+
+      // A new blocker arrives on the same limited run -> must alert with the question text.
+      state.blocker = 'Say "publish X" to post the draft.';
+      state.revision = "2026-09-13T09:01:30.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(2);
+      expect(state.notification.mock.calls[1]?.[1]?.body).toContain(
+        'Say "publish X" to post the draft.',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 // 1936: a toast says where it comes from and stays off the subagent on screen.

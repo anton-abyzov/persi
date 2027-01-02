@@ -71,7 +71,7 @@ const NON_STOP_ILL_CLAUSE =
 
 // Trailing stop, defer, or handoff clause after a technical-stop or habit prefix keeps Stop final.
 const TRAILING_STOP_OR_HANDOFF =
-  /(?:(?<!\b(?:don't|do\s+not)\s+)\b(?:stop|pause|halt|cancel|abort)\b|\b(?:wait|leave|hold\s+off)\b|(?:(?:that(?:'s|\s+is)|it(?:'s|\s+is)|we(?:'ve|\s+have)\s+had)\s+enough\b|(?:^|[.!?;,])\s*enough(?:\s+for\s+(?:now|today)|\s+already)?(?=\s*(?:$|[.!?])))|\b(?:don't|do\s+not)(?!\s+(?:stop|pause|halt|wait|ask)\b)|\bi(?:'ll|\s+will)\b|\bi(?:'ve|\s+have)?\s+got\s+(?:it|this)\s+from\s+here\b|\b(?:we(?:'re|\s+are)|i(?:'m|\s+am)|that(?:'s|\s+is)|all)\s+done\b|\bdone\s+for\s+(?:now|today)\b)/iu;
+  /(?:(?<!\b(?:don't|do\s+not)\s+)\b(?:stop|pause|halt|cancel|abort)\b|\b(?:wait|leave|hold\s+off)\b|\benough\b(?!\s+(?:information|info|context|data|details?|evidence|coverage|tests?|memory|disk|space|time|budget|headroom|margin|signal|proof|to\s+(?:continue|proceed|finish|fix|start|run|build|ship|merge|decide))\b)|\b(?:don't|do\s+not)(?!\s+(?:stop|pause|halt|wait|ask)\b)|\bi(?:'ll|\s+will)\b|\bi(?:'ve|\s+have)?\s+got\s+(?:it|this)\s+from\s+here\b|\b(?:we(?:'re|\s+are)|i(?:'m|\s+am)|that(?:'s|\s+is)|all)\s+done\b|\bdone\s+for\s+(?:now|today)\b)/iu;
 
 function hasTrailingStopOrHandoff(tail: string): boolean {
   return TRAILING_STOP_OR_HANDOFF.test(tail.replace(NON_STOP_ILL_CLAUSE, " "));

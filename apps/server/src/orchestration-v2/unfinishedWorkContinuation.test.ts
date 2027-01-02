@@ -1142,6 +1142,8 @@ describe("unfinishedWorkContinuation", () => {
       "Stop the dev server, I'll do the rest.",
       "Stop asking, I'll decide.",
       "Stop the dev server. I'll test it myself.",
+      "Stop asking. I've had enough.",
+      "Stop asking, enough for now, thanks.",
     ];
     for (const phrase of mustStopPhrases) {
       expect(

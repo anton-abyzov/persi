@@ -579,10 +579,21 @@ function EnvironmentNotifications({
       // settings, focused windows with in-app news off, delegated workers, and
       // failed threads still alert on the open question.
       const windowFocused = document.visibilityState === "visible" && document.hasFocus();
+      const currentLimitAttention =
+        !isNestedSubagent && status === "limited"
+          ? `${thread.latestRun?.runId ?? ""}:limited`
+          : null;
+      const currentReportedBlocker = thread.reportedBlocker?.trim() ?? "";
+      const priorReportedBlocker = prior?.raw.reportedBlocker?.trim() ?? "";
+      const blockerArrivedAfterLimitNotice =
+        currentLimitAttention !== null &&
+        prior?.attention === currentLimitAttention &&
+        currentReportedBlocker.length > 0 &&
+        currentReportedBlocker !== priorReportedBlocker;
       const limitNoticeWillSend =
         prior !== undefined &&
-        !isNestedSubagent &&
-        status === "limited" &&
+        currentLimitAttention !== null &&
+        !blockerArrivedAfterLimitNotice &&
         (windowFocused
           ? latest.current.inAppNotificationsEnabled
           : hasDesktopNotifications(latest.current.mode)) &&

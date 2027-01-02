@@ -668,6 +668,21 @@ describe("fullAccessAskRefusal", () => {
         "Should I ship the pricing change?",
         [{ label: "Proceed" }, { label: "Not yet" }],
       ],
+      [
+        "push changes to production",
+        "Should I push these changes to production?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "push message to all users about changes",
+        "Should I push a message to all users about these changes?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "merge and ship v2.1 to npm",
+        "Should I merge and ship v2.1 to npm?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
     ];
     for (const [label, question, options, header] of mustAskCards) {
       expect(ask(question, options, header ? { header } : undefined), label).toBeNull();
@@ -830,6 +845,16 @@ describe("fullAccessAskRefusal", () => {
       [
         "findings fixed status sentence then another review",
         "Both findings are fixed and ready to review. Should I run another review?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "all checks have passed then merge PR",
+        "All checks have passed. Should I merge PR #12?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "counted tests passed then merge PR",
+        "All 708 tests passed. Should I merge PR #12?",
         [{ label: "Proceed" }, { label: "Not yet" }],
       ],
     ];
