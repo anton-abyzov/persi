@@ -128,23 +128,36 @@ export const machineAccessEs: PhraseCatalog = {
   "Allow agent work separately. A new key can clear existing limits.":
     "Autoriza el trabajo de los agentes por separado. Una clave nueva puede quitar los límites existentes.",
   "Ends {date}. It does not renew by itself.": "Termina el {date}. No se renueva por sí solo.",
-  "Agents on {here} can start work on {there} with {level}.": "Los agentes de {here} pueden empezar trabajo en {there} con {level}.",
-  "Agents on {here} can start work on {there}.": "Los agentes de {here} pueden empezar trabajo en {there}.",
+  "Agents on {here} can start work on {there} with {level}.":
+    "Los agentes de {here} pueden empezar trabajo en {there} con {level}.",
+  "Agents on {here} can start work on {there}.":
+    "Los agentes de {here} pueden empezar trabajo en {there}.",
   "This access ends {date}.": "Este acceso termina el {date}.",
-  "Extend starts a new term now. {there} sets its length, normally 30 days. It replaces the time left and does not add to it.": "Prolongar inicia ahora un plazo nuevo. {there} fija su duración, normalmente 30 días. Sustituye el tiempo restante y no se suma a él.",
-  "Nobody has to approve it on {there}, and work already running there continues.": "Nadie tiene que aprobarlo en {there}, y el trabajo que ya está en marcha allí continúa.",
-  "{here} does not renew this access by itself, so it ends unless you extend it. Screen sharing and remote unlock have their own dates and do not change.": "{here} no renueva este acceso por sí solo, así que termina si no lo prolongas. Compartir pantalla y el desbloqueo remoto tienen sus propias fechas y no cambian.",
-  "Extended. {here} can start work on {there} until {date}.": "Prolongado. {here} puede empezar trabajo en {there} hasta el {date}.",
-  "Extended. {here} can start work on {there}.": "Prolongado. {here} puede empezar trabajo en {there}.",
+  "Extend starts a new term now. {there} sets its length, normally 30 days. It replaces the time left and does not add to it.":
+    "Prolongar inicia ahora un plazo nuevo. {there} fija su duración, normalmente 30 días. Sustituye el tiempo restante y no se suma a él.",
+  "Nobody has to approve it on {there}, and work already running there continues.":
+    "Nadie tiene que aprobarlo en {there}, y el trabajo que ya está en marcha allí continúa.",
+  "{here} does not renew this access by itself, so it ends unless you extend it. Screen sharing and remote unlock have their own dates and do not change.":
+    "{here} no renueva este acceso por sí solo, así que termina si no lo prolongas. Compartir pantalla y el desbloqueo remoto tienen sus propias fechas y no cambian.",
+  "Extended. {here} can start work on {there} until {date}.":
+    "Prolongado. {here} puede empezar trabajo en {there} hasta el {date}.",
+  "Extended. {here} can start work on {there}.":
+    "Prolongado. {here} puede empezar trabajo en {there}.",
   "Before this it ended {date}.": "Antes terminaba el {date}.",
-  "This access changed less than a minute ago, so this change was not sent. Check the end date on this line and try again in a minute if it is still the old one.": "Este acceso cambió hace menos de un minuto, así que este cambio no se envió. Revisa la fecha de fin en esta línea y vuelve a intentarlo en un minuto si sigue siendo la anterior.",
+  "This access changed less than a minute ago, so this change was not sent. Check the end date on this line and try again in a minute if it is still the old one.":
+    "Este acceso cambió hace menos de un minuto, así que este cambio no se envió. Revisa la fecha de fin en esta línea y vuelve a intentarlo en un minuto si sigue siendo la anterior.",
   "Extended {here}'s access to {there}": "Acceso de {here} a {there} prolongado",
   "Extend now": "Prolongar ahora",
-  "This access changed less than a minute ago. It ends {date}.": "Este acceso cambió hace menos de un minuto. Termina el {date}.",
+  "This access changed less than a minute ago. It ends {date}.":
+    "Este acceso cambió hace menos de un minuto. Termina el {date}.",
   "This access changed less than a minute ago.": "Este acceso cambió hace menos de un minuto.",
-  "Access can change once a minute, so there is nothing more to send now.": "El acceso puede cambiar una vez por minuto, así que ahora no hay nada más que enviar.",
+  "Access can change once a minute, so there is nothing more to send now.":
+    "El acceso puede cambiar una vez por minuto, así que ahora no hay nada más que enviar.",
   "Asking {there} for a new term…": "Pidiendo a {there} un plazo nuevo…",
-  "Still waiting for {there}. On a slow connection this can take more than a minute. You can close this: the line shows the result.": "Seguimos esperando a {there}. Con una conexión lenta puede tardar más de un minuto. Puedes cerrar esto: la línea muestra el resultado.",
-  "{here} has no working key on {there}, so this needs a one-time code made on {there}. Paste it under this line first. Work already running there continues.": "{here} no tiene una clave que funcione en {there}, así que hace falta un código de un solo uso creado en {there}. Pégalo primero debajo de esta línea. El trabajo que ya está en marcha allí continúa.",
-  "That change did not go through. Refresh Machines and check this line before trying again.": "Ese cambio no se aplicó. Actualiza Equipos y revisa esta línea antes de volver a intentarlo.",
+  "Still waiting for {there}. On a slow connection this can take more than a minute. You can close this: the line shows the result.":
+    "Seguimos esperando a {there}. Con una conexión lenta puede tardar más de un minuto. Puedes cerrar esto: la línea muestra el resultado.",
+  "{here} has no working key on {there}, so this needs a one-time code made on {there}. Paste it under this line first. Work already running there continues.":
+    "{here} no tiene una clave que funcione en {there}, así que hace falta un código de un solo uso creado en {there}. Pégalo primero debajo de esta línea. El trabajo que ya está en marcha allí continúa.",
+  "That change did not go through. Refresh Machines and check this line before trying again.":
+    "Ese cambio no se aplicó. Actualiza Equipos y revisa esta línea antes de volver a intentarlo.",
 };

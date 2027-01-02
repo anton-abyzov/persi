@@ -125,7 +125,12 @@ const SCENES = {
     : {
         "x-renewal-failed": { query: "renewal-failed", readiness: null },
         "i-refusing": { query: "refusing", open: "card", readiness: "missing" },
-        "y-extend": { query: "aging", open: "card", readiness: "missing", themes: ["light", "dark"] },
+        "y-extend": {
+          query: "aging",
+          open: "card",
+          readiness: "missing",
+          themes: ["light", "dark"],
+        },
         "y-extend-held": { query: "aging-held", open: "card", readiness: "missing" },
         "y-extend-refused": { query: "aging-refused", open: "card", readiness: "missing" },
         "y-extend-limited": { query: "aging-limited", open: "card", readiness: "missing" },
@@ -672,7 +677,11 @@ const PRESSES = {
       said.includes("Extended. Studio Mac can start work on Garden Mac until January 26, 2027"),
       said,
     );
-    check(`${name}: 2156 AC-03 old end`, said.includes("Before this it ended January 8, 2027"), said);
+    check(
+      `${name}: 2156 AC-03 old end`,
+      said.includes("Before this it ended January 8, 2027"),
+      said,
+    );
     equal(`${name}: 2156 one change sent`, await written(page), [EXTENDS]);
     equal(
       `${name}: 2156 AC-06 the line's new end`,

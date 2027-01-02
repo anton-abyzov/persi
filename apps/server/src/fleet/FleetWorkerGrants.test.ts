@@ -55,7 +55,8 @@ const makeLayer = (input: {
     ),
     Layer.provideMerge(layerConfig),
     Layer.provideMerge(NodeServices.layer),
-    Layer.provide(
+    // Merged, so the lines a call writes in the test's own fiber are captured too.
+    Layer.provideMerge(
       Logger.layer(
         [
           Logger.make(({ message }) => {

@@ -1291,9 +1291,7 @@ describe("the access level on a composed card's outgoing line", () => {
     read().line!.onPick("full-access");
     read().line!.onConfirm();
     // The one-minute limit means a change just went through, so it is not worded as a failure.
-    await vi.waitFor(() =>
-      expect(read().line!.error).toContain("changed less than a minute ago"),
-    );
+    await vi.waitFor(() => expect(read().line!.error).toContain("changed less than a minute ago"));
     const said = read().line!.error;
     await vi.waitFor(() => expect(read().line!.busy).toBe(false));
     expect(read()).toMatchObject({

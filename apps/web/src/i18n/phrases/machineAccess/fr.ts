@@ -128,24 +128,38 @@ export const machineAccessFr: PhraseCatalog = {
     "Les agents d’ici peuvent déjà lancer des tâches sur {machines}. Pour gérer une nouvelle machine depuis ici, créez la ligne sur cette machine et collez-la ici.",
   "Allow agent work separately. A new key can clear existing limits.":
     "Autorisez séparément le travail des agents. Une nouvelle clé peut lever les limites en place.",
-  "Ends {date}. It does not renew by itself.": "Se termine le {date}. Il ne se renouvelle pas tout seul.",
-  "Agents on {here} can start work on {there} with {level}.": "Les agents de {here} peuvent démarrer du travail sur {there} avec {level}.",
-  "Agents on {here} can start work on {there}.": "Les agents de {here} peuvent démarrer du travail sur {there}.",
+  "Ends {date}. It does not renew by itself.":
+    "Se termine le {date}. Il ne se renouvelle pas tout seul.",
+  "Agents on {here} can start work on {there} with {level}.":
+    "Les agents de {here} peuvent démarrer du travail sur {there} avec {level}.",
+  "Agents on {here} can start work on {there}.":
+    "Les agents de {here} peuvent démarrer du travail sur {there}.",
   "This access ends {date}.": "Cet accès se termine le {date}.",
-  "Extend starts a new term now. {there} sets its length, normally 30 days. It replaces the time left and does not add to it.": "Prolonger démarre une nouvelle période maintenant. {there} en fixe la durée, normalement 30 jours. Elle remplace le temps restant et ne s’y ajoute pas.",
-  "Nobody has to approve it on {there}, and work already running there continues.": "Personne n’a à l’approuver sur {there}, et le travail déjà en cours là-bas continue.",
-  "{here} does not renew this access by itself, so it ends unless you extend it. Screen sharing and remote unlock have their own dates and do not change.": "{here} ne renouvelle pas cet accès tout seul : il se termine si vous ne le prolongez pas. Le partage d’écran et le déverrouillage à distance ont leurs propres dates et ne changent pas.",
-  "Extended. {here} can start work on {there} until {date}.": "Prolongé. {here} peut démarrer du travail sur {there} jusqu’au {date}.",
-  "Extended. {here} can start work on {there}.": "Prolongé. {here} peut démarrer du travail sur {there}.",
+  "Extend starts a new term now. {there} sets its length, normally 30 days. It replaces the time left and does not add to it.":
+    "Prolonger démarre une nouvelle période maintenant. {there} en fixe la durée, normalement 30 jours. Elle remplace le temps restant et ne s’y ajoute pas.",
+  "Nobody has to approve it on {there}, and work already running there continues.":
+    "Personne n’a à l’approuver sur {there}, et le travail déjà en cours là-bas continue.",
+  "{here} does not renew this access by itself, so it ends unless you extend it. Screen sharing and remote unlock have their own dates and do not change.":
+    "{here} ne renouvelle pas cet accès tout seul : il se termine si vous ne le prolongez pas. Le partage d’écran et le déverrouillage à distance ont leurs propres dates et ne changent pas.",
+  "Extended. {here} can start work on {there} until {date}.":
+    "Prolongé. {here} peut démarrer du travail sur {there} jusqu’au {date}.",
+  "Extended. {here} can start work on {there}.":
+    "Prolongé. {here} peut démarrer du travail sur {there}.",
   "Before this it ended {date}.": "Avant, il se terminait le {date}.",
-  "This access changed less than a minute ago, so this change was not sent. Check the end date on this line and try again in a minute if it is still the old one.": "Cet accès a changé il y a moins d’une minute, donc ce changement n’a pas été envoyé. Vérifiez la date de fin sur cette ligne et réessayez dans une minute si c’est encore l’ancienne.",
+  "This access changed less than a minute ago, so this change was not sent. Check the end date on this line and try again in a minute if it is still the old one.":
+    "Cet accès a changé il y a moins d’une minute, donc ce changement n’a pas été envoyé. Vérifiez la date de fin sur cette ligne et réessayez dans une minute si c’est encore l’ancienne.",
   "Extended {here}'s access to {there}": "Accès de {here} à {there} prolongé",
   "Extend now": "Prolonger maintenant",
-  "This access changed less than a minute ago. It ends {date}.": "Cet accès a changé il y a moins d’une minute. Il se termine le {date}.",
+  "This access changed less than a minute ago. It ends {date}.":
+    "Cet accès a changé il y a moins d’une minute. Il se termine le {date}.",
   "This access changed less than a minute ago.": "Cet accès a changé il y a moins d’une minute.",
-  "Access can change once a minute, so there is nothing more to send now.": "L’accès peut changer une fois par minute : il n’y a rien de plus à envoyer pour l’instant.",
+  "Access can change once a minute, so there is nothing more to send now.":
+    "L’accès peut changer une fois par minute : il n’y a rien de plus à envoyer pour l’instant.",
   "Asking {there} for a new term…": "Demande d’une nouvelle période à {there}…",
-  "Still waiting for {there}. On a slow connection this can take more than a minute. You can close this: the line shows the result.": "Toujours en attente de {there}. Avec une connexion lente, cela peut prendre plus d’une minute. Vous pouvez fermer ceci : la ligne affiche le résultat.",
-  "{here} has no working key on {there}, so this needs a one-time code made on {there}. Paste it under this line first. Work already running there continues.": "{here} n’a pas de clé valide sur {there} : il faut un code à usage unique créé sur {there}. Collez-le d’abord sous cette ligne. Le travail déjà en cours là-bas continue.",
-  "That change did not go through. Refresh Machines and check this line before trying again.": "Ce changement n’a pas abouti. Actualisez Machines et vérifiez cette ligne avant de réessayer.",
+  "Still waiting for {there}. On a slow connection this can take more than a minute. You can close this: the line shows the result.":
+    "Toujours en attente de {there}. Avec une connexion lente, cela peut prendre plus d’une minute. Vous pouvez fermer ceci : la ligne affiche le résultat.",
+  "{here} has no working key on {there}, so this needs a one-time code made on {there}. Paste it under this line first. Work already running there continues.":
+    "{here} n’a pas de clé valide sur {there} : il faut un code à usage unique créé sur {there}. Collez-le d’abord sous cette ligne. Le travail déjà en cours là-bas continue.",
+  "That change did not go through. Refresh Machines and check this line before trying again.":
+    "Ce changement n’a pas abouti. Actualisez Machines et vérifiez cette ligne avant de réessayer.",
 };

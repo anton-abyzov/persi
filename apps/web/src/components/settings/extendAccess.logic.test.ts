@@ -95,6 +95,8 @@ describe("Extend on a machine's outgoing access", () => {
         englishPhrase,
       ),
     ).toContain("changed less than a minute ago");
-    expect(extendRefusal(new Error("That machine could not be reached."), englishPhrase)).toBeNull();
+    expect(
+      extendRefusal(new Error("That machine could not be reached."), englishPhrase),
+    ).toBeNull();
   });
 });

@@ -425,9 +425,7 @@ export function StudioFleetConnections({
           [machine.id]: { ...draft, pairingCode: "", ...(composed ? { over: null } : {}) },
         }));
     } catch (failure) {
-      report(
-        (onLine ? extendRefusal(failure, txNow) : null) ?? actionError(failure),
-      );
+      report((onLine ? extendRefusal(failure, txNow) : null) ?? actionError(failure));
     } finally {
       operation.finish();
       if (onLine) setWorkerDrafts((current) => draftsAfterAnswer(current, machine.id));
