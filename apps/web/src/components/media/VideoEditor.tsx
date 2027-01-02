@@ -822,7 +822,7 @@ function VideoEditorSession({
                       timecode(item.duration) +
                       " · " +
                       item.notes.length +
-                      " notes"
+                      (item.notes.length === 1 ? " note" : " notes")
                     : "Loading…"}
               </small>
             </button>
