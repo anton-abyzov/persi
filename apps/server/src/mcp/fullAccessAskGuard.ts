@@ -52,6 +52,9 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\bship(?:ping)?\b[^.!?\n]{0,60}(?:@[a-z0-9_.-]{2,}|\b(?:publicly|to\s+subscribers|announcement|newsletter|press\s+release|release\s+post|blog\s+post)\b)/i,
   /\b(?:push(?:ing)?|ship(?:ping)?|publish(?:ing)?|deploy(?:ing)?|send(?:ing)?)\b[^.!?\n]{0,60}\bto\s+(?:(?:the|a|an|this|that|our|my)\s+)?(?:prod(?:uction)?|staging|live|gh-pages|github\s+pages|pages(?:\s+branch)?|deploy(?:ment)?\s+branch|release(?:[-/][\w.-]+)?\s+branch|customers?|all\s+users?|users?|clients?|subscribers?|npm|pypi|crates\.io|homebrew|docker\s+hub|app\s+store|play\s+store|testflight|(?:public|upstream|external|open[- ]source)\s+(?:repo(?:sitory)?|remote|fork|mirror|branch|github)|upstream)\b/i,
   /\b(?:merg(?:e|ing)|post(?:ing)?|comment(?:ing)?|open(?:ing)?|fil(?:e|ing)|submit(?:ting)?|reply(?:ing)?)\b[^.!?\n]{0,80}\b(?:upstream|external|third[- ]party|(?:public|open[- ]source)\s+(?:repo(?:sitory)?|project|issue|pr|pull\s+request))\b/i,
+  /\b(?:open(?:ing)?|fil(?:e|ing)|submit(?:ting)?|push(?:ing)?|commit(?:ting)?|merg(?:e|ing)|comment(?:ing)?|post(?:ing)?|publish(?:ing)?)\b[^.!?\n]{0,60}\b(?:to|on|in|against|into)\s+(?:(?:https?:\/\/)?(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|sr\.ht|[a-z0-9-]+(?:\.[a-z0-9-]+)+\/)|(?!(?:origin|local|this|the|our|my|feat|feature|fix|bugfix|hotfix|chore|docs|test|refactor|release|specweave-studio|persi)\/)[a-z0-9][a-z0-9_.-]{1,38}\/[a-z0-9][a-z0-9_.-]{1,60}(?=$|[\s?!.,;:)])|(?:the\s+|a\s+|an\s+|their\s+)?(?:client|customer|partner|external|upstream|third[- ]party|someone\s+else(?:'s)?|other\s+team(?:'s)?)\s+(?:repo(?:sitory)?|project|codebase|fork|remote|branch|org))\b/i,
+  /\b(?:rent(?:ing)?|buy(?:ing)?|leas(?:e|ing)|spin(?:ning)?\s+up|provision(?:ing)?|hir(?:e|ing))\s+(?:(?:a|an|the|new|extra|dedicated|cloud|remote|paid)\s+){0,2}(?:servers?|vms?|instances?|clusters?|gpus?|machines?|hosts?|runners?|vps|droplets?|ec2|boxes?|nodes?|domains?|cloud)\b/i,
+  /\b(?:on|using|from|against)\s+(?!(?:My|Your|Our|This|The|A|An|Dev|Test|Local|Staging|Prod|Linux|Windows|Apple|Intel|Arm|CI|GitHub|GitLab|Docker|Node|Mac|MacBook|Preview|Finder)\b)[A-Z][a-z]{1,24}(?:'s)?\s+(?:mac|macbook|imac|iphone|ipad|phone|laptop|machine|computer|pc|device|workstation|account)\b/u,
   /\b(?:against|on|to)\s+(?:the\s+|a\s+)?(?:live|prod(?:uction)?)\s+(?:customer\s+)?(?:server|host|cluster|instance|db|database|environment|service|system|api|endpoint|machine)s?\b|\b(?:live|prod(?:uction)?)\s+customer\s+(?:server|db|database|data|environment|account|system)s?\b/i,
   /\bpush(?:ing)?\s+(?:a\s+|an\s+|the\s+|this\s+|these\s+|my\s+|our\s+)?(?:message|notification|alert|email|update|announcement)s?\s+to\b/i,
   // Data, schema, and ORM migrations or destructive production DB changes.
@@ -334,8 +337,36 @@ function splitSentences(text: string): ReadonlyArray<string> {
     .filter((sentence) => sentence.length > 0);
 }
 
+// Refuse a routine process step only when nothing unrecognized follows the matched target.
+const ALLOWED_ROUTINE_STEP_TAIL = new RegExp(
+  [
+    "^(?:",
+    "(?:suite|pass|round|run|checks?|tests?|now|again|today|here|first|next|please|locally|only|yet|",
+    "(?:on|in|for|of)\\s+(?:(?:the|this|that|our|my)\\s+)?",
+    "(?:pr(?:\\s*#?\\d+)?|pull\\s+request(?:\\s*#?\\d+)?|branch|increment(?:\\s+#?\\d{4}[a-z]?(?:-[a-z0-9-]+)?)?|commit|fix|change|changes|task|worktree|repo|repository|git\\s+config|m\\d+|local(?:host)?)(?:\\s*:\\s*(?:run\\s+it|proceed|go\\s+ahead))?|",
+    "to\\s+(?:open|create|update)\\s+(?:a\\s+|the\\s+|this\\s+)?(?:pr|pull\\s+request)|",
+    "(?:(?:-u|--set-upstream)\\s+)?origin\\s+(?!(?:main|master)\\b)[a-z0-9][a-z0-9_./-]*|",
+    "(?:as|via|using|with)\\s+(?:a\\s+)?(?:squash|rebase|merge)|",
+    ":\\s*(?:run\\s+it|proceed|go\\s+ahead)|",
+    "\\((?:all\\s+)?(?:ci|checks?|tests?|build|lint|reviews?)\\s+(?:(?:is|are)\\s+)?(?:green|passing|passed|clean|ready|approved)\\)",
+    ")(?:\\s+|$))+$",
+  ].join(""),
+  "iu",
+);
+
 function hasProcessStepTarget(text: string): boolean {
-  return PROCESS_STEP_TARGETS.some((pattern) => pattern.test(text));
+  for (const pattern of PROCESS_STEP_TARGETS) {
+    const match = pattern.exec(text);
+    if (match === null) continue;
+    const tail = text
+      .slice(match.index + match[0].length)
+      .replace(/[?!.,;]+$/u, "")
+      .trim();
+    if (tail.length === 0 || ALLOWED_ROUTINE_STEP_TAIL.test(tail)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

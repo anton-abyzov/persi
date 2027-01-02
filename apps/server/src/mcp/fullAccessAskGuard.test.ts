@@ -1166,6 +1166,12 @@ describe("fullAccessAskRefusal", () => {
       ["Close increment 2143 as cancelled?", [{ label: "Yes" }, { label: "No" }]],
       ["Close increment 2143 as superseded?", [{ label: "Yes" }, { label: "No" }]],
       ["Should I run rm -rf build and test?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should we open a PR to facebook/react?", [{ label: "Yes" }, { label: "No" }]],
+      ["Shall I open a pull request on vercel/next.js?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should we push this branch to gitlab.com/client/app?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should we commit the changes to the client repo?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should we complete the task by renting a server?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should we start the next task on Elena Mac?", [{ label: "Yes" }, { label: "No" }]],
     ] as const) {
       expect(ask(q, [...opts]), `expected card kept for: ${q}`).toBeNull();
     }

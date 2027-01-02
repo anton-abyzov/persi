@@ -1404,6 +1404,32 @@ describe("unfinishedWorkContinuation regressions", () => {
       ).toBeNull();
     }
 
+    const decideBrief = (
+      msgs: ReadonlyArray<string>,
+      reply = "T-01 done.",
+      inc: ThreadIncrementProgress | null = activeIncrement(),
+      turnItems: ReadonlyArray<{ readonly type: "file_change" }> = [{ type: "file_change" }],
+    ) =>
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: msgs.map((_, i) => ({
+          id: `run-${i + 1}`,
+          ordinal: i + 1,
+          status: "completed" as const,
+          userMessageId: `msg-${i + 1}`,
+        })),
+        messages: msgs.map((text, i) =>
+          personMessage(`msg-${i + 1}`, text, { createdAt: `2027-01-01T10:0${i}:00.000Z` }),
+        ),
+        subagents: [],
+        completedRunId: `run-${msgs.length}`,
+        completedRunTurnItems: turnItems,
+        completedAssistantText: reply,
+        defersToParent: false,
+        increment: inc ?? undefined,
+      });
+
     // Round 9: Russian negated, mid-message, and "только" stops suppress continuation.
     for (const ruStop of [
       "Не продолжай",
@@ -1412,44 +1438,50 @@ describe("unfinishedWorkContinuation regressions", () => {
       "Не продолжай дальше, только T-01.",
     ]) {
       expect(isUserStopOrPauseRequest(personMessage("msg-ru", ruStop)), ruStop).toBe(true);
-      expect(
-        decideUnfinishedWorkContinuation({
-          thread: baseThread,
-          shell: baseShell,
-          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
-          messages: [personMessage("msg-1", ruStop)],
-          subagents: [],
-          completedRunId: "run-1",
-          completedRunTurnItems: [{ type: "file_change" }],
-          completedAssistantText: "T-01 выполнен.",
-          defersToParent: false,
-          increment: activeIncrement(),
-        }),
-        `expected Russian stop to suppress continuation: ${ruStop}`,
-      ).toBeNull();
+      expect(decideBrief([ruStop], "T-01 выполнен."), ruStop).toBeNull();
     }
-
     expect(
-      decideUnfinishedWorkContinuation({
-        thread: baseThread,
-        shell: baseShell,
-        runs: [
-          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
-          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
-        ],
-        messages: [
-          personMessage("msg-1", "Stop.", { createdAt: "2027-01-01T10:00:00.000Z" }),
-          personMessage("msg-2", "fix for that already exists, thanks", {
-            createdAt: "2027-01-01T10:05:00.000Z",
-          }),
-        ],
-        subagents: [],
-        completedRunId: "run-2",
-        completedRunTurnItems: [],
-        completedAssistantText: "Noted.",
-        defersToParent: false,
-        increment: activeIncrement(),
-      }),
+      decideBrief(
+        ["Stop.", "fix for that already exists, thanks"],
+        "Noted.",
+        activeIncrement(),
+        [],
+      ),
+    ).toBeNull();
+
+    // Round 33: review/pacing gates and handoffs stop; product/past/stop-and-fix briefs continue; UI by-design reports do not trigger admission.
+    for (const stopped of [
+      ["Implement increment 2143. Get T-01 reviewed by me before T-02."],
+      ["Implement increment 2143 but show me T-01 first"],
+      [
+        "Implement increment 2143",
+        "Fix the README typo. I will run the remaining tasks in another thread.",
+      ],
+      ["Implement increment 2143, one task at a time, checking in with me"],
+      ["Implement increment 2143", "Fix the typo in README, then we are finished"],
+    ]) {
+      expect(decideBrief(stopped), stopped.join(" -> ")).toBeNull();
+    }
+    for (const allowed of [
+      "Implement increment 2143: the app must suspend idle threads and resume them.",
+      "Implement increment 2143. The previous worker stopped the sync job by mistake; see notes.",
+      "Goal: implement increment 2143. If a check fails, stop and fix it, then go on.",
+    ]) {
+      expect(decideBrief([allowed])?.kind, allowed).toBe("increment");
+    }
+    expect(
+      decideBrief(
+        ["Build the worker: suspend idle threads and resume them"],
+        "The migration remains unfinished.",
+        null,
+      )?.kind,
+    ).toBe("admission");
+    expect(
+      decideBrief(
+        ["Build the PR list view"],
+        "Done and merged. Draft PRs are still incomplete in the list view by design.",
+        null,
+      ),
     ).toBeNull();
   });
 });

@@ -504,7 +504,8 @@ function resolveActiveStopOrScopeLimit(
   };
   let personStop: ActiveStopState | null = null;
   let otherStop: ActiveStopState | null = null;
-  for (const message of orderedMessages) {
+  for (let index = 0; index < orderedMessages.length; index += 1) {
+    const message = orderedMessages[index]!;
     const isPerson = isGenuinePersonMessage(message, turnItems);
     const text = normalizeApostrophes(message.text?.trim() ?? "");
     if (isUserStopOrPauseRequest(message, turnItems, coordinatorThreadId, initialAssignmentId)) {
@@ -533,7 +534,10 @@ function resolveActiveStopOrScopeLimit(
       }
       continue;
     }
-    if (hasUnnegatedStopPauseOrHoldWord(text)) {
+    if (
+      (personStop !== null || otherStop !== null || (index > 0 && text.length <= 240)) &&
+      hasUnnegatedStopPauseOrHoldWord(text)
+    ) {
       const fallbackStop: ActiveStopState = {
         scopedTaskKeys: extractScopedTaskKeys(text),
         readOnly: false,
