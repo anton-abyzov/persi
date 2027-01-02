@@ -189,10 +189,12 @@ export const make = Effect.gen(function* () {
       const pruned = records
         .toSorted((left, right) => right.issuedAtMs - left.issuedAtMs)
         .slice(0, MAX_RECORDS);
+      // @effect-diagnostics-next-line preferSchemaOverJson:off -- Sidecar uses deterministic pretty-printed JSON.
       const payload = JSON.stringify({ version: 1, records: pruned }, null, 2);
       const dir = path.dirname(filePath);
       yield* fs.makeDirectory(dir, { recursive: true });
-      const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+      const nowMs = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+      const tmpPath = `${filePath}.tmp.${process.pid}.${nowMs}`;
       yield* fs.writeFileString(tmpPath, payload, { mode: 0o600 });
       yield* fs.chmod(tmpPath, 0o600).pipe(Effect.ignore);
       yield* fs.rename(tmpPath, filePath);

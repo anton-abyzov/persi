@@ -128,6 +128,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
+import { withAgentSandboxEnv, wrapCommandWithAgentSandbox } from "../../provider/AgentSandbox.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { ownMachineLabel } from "../../fleet/machineNames.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -827,6 +828,8 @@ export function buildCodexTurnStartParams(input: {
   /** ChatGPT token sharing does not accept service tiers. */
   readonly omitServiceTier?: boolean;
   readonly manualCodexCreditIntent?: ProviderAdapterV2TurnInput["manualCodexCreditIntent"];
+  /** True when the Codex app-server is already confined by outer macOS Seatbelt. */
+  readonly outerSeatbeltSandbox?: boolean;
 }) {
   return Effect.gen(function* () {
     const runtimeModeDefaults = codexRuntimeModeTurnDefaults(input.runtimePolicy.runtimeMode);
@@ -838,7 +841,7 @@ export function buildCodexTurnStartParams(input: {
       input.runtimePolicy.sandboxPolicy === undefined
         ? runtimeModeDefaults.sandboxPolicy
         : yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy);
-    const sandboxPolicy =
+    const resolvedSandboxPolicy =
       baseSandboxPolicy?.type === "workspaceWrite" && input.projectAdditionalDirectories?.length
         ? {
             ...baseSandboxPolicy,
@@ -851,6 +854,18 @@ export function buildCodexTurnStartParams(input: {
             ],
           }
         : baseSandboxPolicy;
+    // macOS Seatbelt cannot nest (exit 71), so when the app-server already runs
+    // inside Persi's outer Seatbelt profile, tell Codex an external sandbox is
+    // active for workspaceWrite/readOnly turns while preserving approvalPolicy.
+    const sandboxPolicy =
+      input.outerSeatbeltSandbox === true &&
+      (resolvedSandboxPolicy?.type === "workspaceWrite" ||
+        resolvedSandboxPolicy?.type === "readOnly")
+        ? ({
+            type: "externalSandbox",
+            networkAccess: resolvedSandboxPolicy.networkAccess === true ? "enabled" : "restricted",
+          } satisfies CodexSchema.V2TurnStartParams__SandboxPolicy)
+        : resolvedSandboxPolicy;
     const selectedEffort = getModelSelectionStringOptionValue(
       input.modelSelection,
       "reasoningEffort",
@@ -1668,7 +1683,10 @@ export function codexThreadRuntimeParams(input: {
       // The shared app-server's own `-c` identity names the thread that opened it.
       ...(input.threadId === null
         ? {}
-        : codexThreadShellEnvironmentConfig({ threadId: input.threadId, tool: "codex" }, mcpSession)),
+        : codexThreadShellEnvironmentConfig(
+            { threadId: input.threadId, tool: "codex" },
+            mcpSession,
+          )),
       ...(mcpSession === undefined
         ? {}
         : {
@@ -1705,8 +1723,10 @@ const decodeCodexChildThread = Schema.decodeUnknownEffect(
   }),
 );
 
-export const makeCodexAppServerSpawnCommand = Effect.fn(
-  "CodexAdapterV2.makeCodexAppServerSpawnCommand",
+const outerSeatbeltCodexClients = new WeakSet<object>();
+
+const makeCodexAppServerSpawnCommandWithSandbox = Effect.fn(
+  "CodexAdapterV2.makeCodexAppServerSpawnCommandWithSandbox",
 )(function* (input: {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
@@ -1718,12 +1738,39 @@ export const makeCodexAppServerSpawnCommand = Effect.fn(
     ...(input.env === undefined ? {} : { env: input.env }),
     ...(input.extendEnv === undefined ? {} : { extendEnv: input.extendEnv }),
   });
-  return ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-    ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
-    ...(input.env === undefined ? {} : { env: input.env }),
-    ...(input.extendEnv === undefined ? {} : { extendEnv: input.extendEnv }),
+  const sandboxed = yield* wrapCommandWithAgentSandbox({
+    command: spawnCommand.command,
+    args: spawnCommand.args,
     shell: spawnCommand.shell,
   });
+  const env = withAgentSandboxEnv(input.env, sandboxed.sandboxKind);
+  const extendEnv =
+    input.extendEnv !== undefined
+      ? input.extendEnv
+      : input.env === undefined && env !== undefined
+        ? true
+        : undefined;
+  return {
+    sandboxKind: sandboxed.sandboxKind,
+    command: ChildProcess.make(sandboxed.command, sandboxed.args, {
+      ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
+      ...(env === undefined ? {} : { env }),
+      ...(extendEnv === undefined ? {} : { extendEnv }),
+      shell: sandboxed.shell,
+    }),
+  };
+});
+
+export const makeCodexAppServerSpawnCommand = Effect.fn(
+  "CodexAdapterV2.makeCodexAppServerSpawnCommand",
+)(function* (input: {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly cwd?: string | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly extendEnv?: boolean | undefined;
+}) {
+  return (yield* makeCodexAppServerSpawnCommandWithSandbox(input)).command;
 });
 
 const layerCodexAppServerClientFactoryCommand = (
@@ -1742,7 +1789,7 @@ const layerCodexAppServerClientFactoryCommand = (
         open: (input) =>
           Effect.gen(function* () {
             const scope = yield* Scope.Scope;
-            const command = yield* makeCodexAppServerSpawnCommand({
+            const { command, sandboxKind } = yield* makeCodexAppServerSpawnCommandWithSandbox({
               command: options.command,
               args: [...(options.args ?? [])],
               ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
@@ -1767,9 +1814,13 @@ const layerCodexAppServerClientFactoryCommand = (
               providerInstanceId: input.instanceId,
             });
             const context = yield* Layer.build(CodexClient.layerChildProcess(handle, options));
-            return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
+            const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
               Effect.provide(context),
             );
+            if (sandboxKind === "macos-seatbelt") {
+              outerSeatbeltCodexClients.add(client);
+            }
+            return client;
           }),
       });
     }),
@@ -1913,7 +1964,7 @@ export const layerAppServerClientFactory: Layer.Layer<
               identity,
             ),
           );
-          const command = yield* makeCodexAppServerSpawnCommand({
+          const { command, sandboxKind } = yield* makeCodexAppServerSpawnCommandWithSandbox({
             command: input.settings.binaryPath || "codex",
             // Shell commands get the same identity even when the user's
             // shell_environment_policy inherits only core variables; last, so
@@ -1959,9 +2010,13 @@ export const layerAppServerClientFactory: Layer.Layer<
                   logger: protocolLogger,
                 };
           const context = yield* Layer.build(CodexClient.layerChildProcess(handle, clientOptions));
-          return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
+          const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
             Effect.provide(context),
           );
+          if (sandboxKind === "macos-seatbelt") {
+            outerSeatbeltCodexClients.add(client);
+          }
+          return client;
         }),
     });
   }),
@@ -7612,6 +7667,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               ...(turnInput.manualCodexCreditIntent === undefined
                 ? {}
                 : { manualCodexCreditIntent: turnInput.manualCodexCreditIntent }),
+              ...(outerSeatbeltCodexClients.has(client) ? { outerSeatbeltSandbox: true } : {}),
             });
             const commandContext = turnInput.projectContext?.nativeCommandText;
             const turnStartParams = commandContext

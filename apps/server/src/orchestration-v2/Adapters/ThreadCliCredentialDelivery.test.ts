@@ -86,19 +86,15 @@ describe("thread CLI credential delivery", () => {
         { command: "/usr/bin/node", entrypoint: "/app/bin.js" },
         { driver: ProviderDriverKind.make("copilot"), specweaveTool: "copilot" },
         undefined,
+        ProviderInstanceId.make("copilot"),
+        undefined,
       );
-      assert.equal(
-        environment?.[McpProviderSession.THREAD_CLI_MCP_AUTHORIZATION_ENV],
-        CLI,
-      );
+      assert.equal(environment?.[McpProviderSession.THREAD_CLI_MCP_AUTHORIZATION_ENV], CLI);
       assert.equal(environment?.[McpProviderSession.THREAD_CLI_MCP_URL_ENV], ENDPOINT);
     });
   });
 
   it("no CLI credential in the session means no CLI variables at all", () => {
-    assert.deepEqual(
-      McpProviderSession.threadCliCredentialEnvironment({ endpoint: ENDPOINT }),
-      {},
-    );
+    assert.deepEqual(McpProviderSession.threadCliCredentialEnvironment({ endpoint: ENDPOINT }), {});
   });
 });

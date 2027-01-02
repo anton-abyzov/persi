@@ -27,9 +27,10 @@ export const WEBHOOK_CHECK_REFUSAL_MESSAGE =
  * Caps webhook routines at Auto regardless of what a legacy row stored, while
  * leaving non-webhook routines and lower modes (`auto`, `approval-required`) intact.
  */
-export function effectiveRoutineRuntimeMode(
-  task: Pick<ScheduledTask, "schedule" | "runtimeMode">,
-): RuntimeMode {
+export function effectiveRoutineRuntimeMode(task: {
+  readonly schedule: { readonly type: string };
+  readonly runtimeMode: RuntimeMode;
+}): RuntimeMode {
   return task.schedule.type === "webhook" && task.runtimeMode === "full-access"
     ? WEBHOOK_RUNTIME_MODE_CAP
     : task.runtimeMode;

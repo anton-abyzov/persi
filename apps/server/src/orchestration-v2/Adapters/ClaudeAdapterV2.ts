@@ -191,9 +191,14 @@ import {
 } from "../../browserExtension/pairingState.ts";
 import {
   claudeAgentSecretDenyForConfig,
+  resolveAgentProtectedPathsSync,
   withClaudeAgentSecretDenySettings,
   type ClaudeAgentSecretDeny,
 } from "../../provider/AgentProtectedPaths.ts";
+import {
+  withAgentSandboxEnv,
+  wrapCommandWithAgentSandboxSync,
+} from "../../provider/AgentSandbox.ts";
 import { mcpToolPresentation, normalizeMcpText } from "../../provider/McpToolPresentation.ts";
 import {
   withHeadlessBrowserEnvironment,
@@ -941,6 +946,18 @@ export const layerQueryRunner: Layer.Layer<
         const superviseProviderProcess = yield* (yield* ProviderProcessSupervisor).reserve.pipe(
           Effect.provideService(Scope.Scope, supervision),
         );
+        const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+        const claudeOwnMacosSandbox =
+          process.platform === "darwin" &&
+          (
+            input.options.settings as
+              | { readonly sandbox?: { readonly enabled?: boolean } }
+              | undefined
+          )?.sandbox?.enabled === true;
+        const protectedPaths =
+          Option.isSome(serverConfigOpt) && !claudeOwnMacosSandbox
+            ? resolveAgentProtectedPathsSync(serverConfigOpt.value)
+            : undefined;
         const runSupervision = Effect.runForkWith(yield* Effect.context<never>());
         const queryRuntime = yield* Effect.try({
           try: () =>
@@ -955,7 +972,28 @@ export const layerQueryRunner: Layer.Layer<
                     spawnOptions.args,
                     input.options.env?.[CLAUDE_STUDIO_MCP_AUTHORIZATION_ENV],
                   );
-                  owned = spawnOwnedProcess(spawnOptions);
+                  const sandboxed =
+                    protectedPaths === undefined
+                      ? undefined
+                      : wrapCommandWithAgentSandboxSync({
+                          command: spawnOptions.command,
+                          args: spawnOptions.args,
+                          protectedPaths,
+                        });
+                  const sandboxedEnv =
+                    sandboxed === undefined || sandboxed.sandboxKind === "none"
+                      ? undefined
+                      : withAgentSandboxEnv(spawnOptions.env, sandboxed.sandboxKind);
+                  const effectiveSpawnOptions =
+                    sandboxed === undefined || sandboxed.sandboxKind === "none"
+                      ? spawnOptions
+                      : {
+                          ...spawnOptions,
+                          command: sandboxed.command,
+                          args: [...sandboxed.args],
+                          ...(sandboxedEnv === undefined ? {} : { env: sandboxedEnv }),
+                        };
+                  owned = spawnOwnedProcess(effectiveSpawnOptions);
                   try {
                     if (!supervisionClosed) {
                       runSupervision(

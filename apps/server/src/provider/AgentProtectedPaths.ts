@@ -1,5 +1,9 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Effect FileSystem has no native realpath (the on-disk spelling) and no bigint stat (file identity).
+import * as NodeFS from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Uses native fs.promises realpath and bigint stat.
 import * as NodeFSP from "node:fs/promises";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Synchronous protected path resolution for non-Effect spawn sites.
+import * as NodePath from "node:path";
 
 import type { Settings as ClaudeSdkSettings } from "@anthropic-ai/claude-agent-sdk";
 import {
@@ -494,3 +498,89 @@ export const claudeAgentSecretDenyForConfig = Effect.fn("AgentProtectedPaths.cla
     return makeClaudeAgentSecretDeny(input.path, paths, input.homeDir);
   },
 );
+
+/**
+ * Resolves all protected credential paths for `config` (including extra account
+ * homes and link-resolved canonical spellings) for OS sandbox enforcement.
+ */
+export const resolveAgentProtectedPathsForConfig = Effect.fn(
+  "AgentProtectedPaths.resolveForConfig",
+)(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly path: AgentPathOps;
+  readonly config: Pick<
+    ServerConfig.ServerConfig["Service"],
+    "baseDir" | "stateDir" | "secretsDir"
+  >;
+}) {
+  return yield* expandAgentProtectedPaths(
+    input.fileSystem,
+    input.path,
+    yield* withAccountHomes(
+      input.fileSystem,
+      input.path,
+      agentProtectedPathsForConfig(input.config, input.path),
+    ),
+  );
+});
+
+function resolvePathSync(target: string): string {
+  let current = NodePath.resolve(target);
+  const missing: Array<string> = [];
+  let linkHops = 0;
+  while (true) {
+    try {
+      const real = NodeFS.realpathSync(current);
+      return NodePath.join(real, ...missing);
+    } catch {
+      // Fall through to dangling symlink or missing parent lookup.
+    }
+    try {
+      const link = NodeFS.readlinkSync(current);
+      if (linkHops < MAX_LINK_HOPS) {
+        linkHops++;
+        current = NodePath.resolve(NodePath.dirname(current), link);
+        continue;
+      }
+    } catch {
+      // Not a symlink.
+    }
+    const parent = NodePath.dirname(current);
+    if (parent === current) break;
+    missing.unshift(NodePath.basename(current));
+    current = parent;
+  }
+  return NodePath.join(current, ...missing);
+}
+
+/**
+ * Synchronous counterpart of {@link resolveAgentProtectedPathsForConfig} for
+ * spawn hooks that must return a child process synchronously (e.g. Claude SDK).
+ */
+export function resolveAgentProtectedPathsSync(
+  config: Pick<ServerConfig.ServerConfig["Service"], "baseDir" | "stateDir" | "secretsDir">,
+): AgentProtectedPaths {
+  const base = agentProtectedPathsForConfig(config, NodePath);
+  const directories = [...base.directories];
+  const files = [...base.files];
+  if (base.accountHomes !== undefined) {
+    try {
+      const names = NodeFS.readdirSync(base.accountHomes).filter(isAccountHomeId).toSorted();
+      for (const name of names) {
+        const home = accountHomeStores(NodePath, NodePath.join(base.accountHomes, name));
+        directories.push(...home.directories);
+        files.push(...home.files);
+      }
+    } catch {
+      // No extra account homes directory yet.
+    }
+  }
+  const expand = (entries: ReadonlyArray<string>) => [
+    ...new Set(entries.flatMap((entry) => [NodePath.resolve(entry), resolvePathSync(entry)])),
+  ];
+  return {
+    directories: expand(directories),
+    files: expand(files),
+    accountHomes: base.accountHomes,
+  };
+}

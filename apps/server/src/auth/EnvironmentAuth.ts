@@ -22,6 +22,7 @@ import {
   type AuthStaticMcpTokenNotice,
   authScopeResponse,
   ProjectId,
+  type RuntimeMode,
   type ServerAuthDescriptor,
   type ServerAuthSessionMethod,
   type AuthWebSocketTicketResult,

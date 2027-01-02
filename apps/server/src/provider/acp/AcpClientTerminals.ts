@@ -14,6 +14,7 @@ import * as NodeBuffer from "node:buffer";
 import { withOwnAccountHome } from "../../accountHome.ts";
 import { THREAD_CLI_MCP_ENV_PREFIX } from "../../mcp/McpProviderSession.ts";
 import { ProviderProcessSupervisor } from "../../process/ProviderProcessSupervisor.ts";
+import { withAgentSandboxEnv, wrapCommandWithAgentSandbox } from "../AgentSandbox.ts";
 import { headlessChildProcessEnvironment } from "../RuntimeInstructions.ts";
 import {
   hasGitHubSpawnToken,
@@ -155,7 +156,7 @@ export interface AcpClientTerminalsOptions {
   readonly forceKillAfter?: Duration.Input | undefined;
 }
 
-function acpTerminalCommand(input: {
+const acpTerminalCommand = Effect.fn("AcpClientTerminals.acpTerminalCommand")(function* (input: {
   readonly request: EffectAcpSchema.CreateTerminalRequest;
   readonly shellCommands?: boolean | undefined;
   readonly defaultCwd: string;
@@ -164,17 +165,25 @@ function acpTerminalCommand(input: {
   readonly extendEnvironment?: boolean | undefined;
   readonly forceKillAfter?: Duration.Input | undefined;
 }) {
-  return ChildProcess.make(input.request.command, input.request.args ?? [], {
+  const shell = input.shellCommands === true && (input.request.args?.length ?? 0) === 0;
+  const geminiHome = input.environment?.GEMINI_HOME?.trim();
+  const sandboxed = yield* wrapCommandWithAgentSandbox({
+    command: input.request.command,
+    args: input.request.args ?? [],
+    shell,
+    ...(geminiHome ? { allowDirectories: [geminiHome] } : {}),
+  });
+  return ChildProcess.make(sandboxed.command, sandboxed.args, {
     cwd: input.request.cwd ?? input.defaultCwd,
     // Agents run browser checks here too, so the headless variables win.
     ...headlessChildProcessEnvironment({
-      env: input.environment,
+      env: withAgentSandboxEnv(input.environment, sandboxed.sandboxKind),
       extendEnv: input.extendEnvironment,
     }),
-    shell: input.shellCommands === true && (input.request.args?.length ?? 0) === 0,
+    shell: sandboxed.shell,
     forceKillAfter: input.forceKillAfter ?? "5 seconds",
   });
-}
+});
 
 /**
  * A thread's MCP credentials and identity reach a terminal only from the
@@ -314,29 +323,26 @@ export const makeAcpClientTerminals = (
             const superviseTerminalProcess = yield* (yield* ProviderProcessSupervisor).reserve.pipe(
               Effect.provideService(Scope.Scope, terminalScope),
             );
+            const terminalProcessCommand = yield* acpTerminalCommand({
+              request,
+              shellCommands: options.shellCommands,
+              defaultCwd: options.defaultCwd,
+              // The complete environment: extending the server's own would
+              // put back the thread variables dropped above.
+              environment,
+              extendEnvironment: false,
+              forceKillAfter: options.forceKillAfter,
+            });
             const child = yield* restore(
-              options.spawner
-                .spawn(
-                  acpTerminalCommand({
-                    request,
-                    shellCommands: options.shellCommands,
-                    defaultCwd: options.defaultCwd,
-                    // The complete environment: extending the server's own would
-                    // put back the thread variables dropped above.
-                    environment,
-                    extendEnvironment: false,
-                    forceKillAfter: options.forceKillAfter,
-                  }),
-                )
-                .pipe(
-                  Effect.provideService(Scope.Scope, terminalScope),
-                  Effect.mapError((cause) =>
-                    terminalRequestError(
-                      `Could not start terminal command '${request.command}'.`,
-                      cause,
-                    ),
+              options.spawner.spawn(terminalProcessCommand).pipe(
+                Effect.provideService(Scope.Scope, terminalScope),
+                Effect.mapError((cause) =>
+                  terminalRequestError(
+                    `Could not start terminal command '${request.command}'.`,
+                    cause,
                   ),
                 ),
+              ),
             ).pipe(
               Effect.onExit((exit) =>
                 Exit.isFailure(exit) ? Scope.close(terminalScope, Exit.void) : Effect.void,

@@ -29,6 +29,7 @@ import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as EnvironmentAuthPolicy from "./EnvironmentAuthPolicy.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
 import * as SessionStore from "./SessionStore.ts";
+import * as StaticMcpTokenStore from "./StaticMcpTokenStore.ts";
 import { dpopSessionTtl, DPOP_SESSION_TTL, VOICE_SESSION_TTL } from "./EnvironmentAuthPolicy.ts";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
@@ -79,6 +80,7 @@ const layerTrustWriteFails = Layer.effect(
       })),
     ).pipe(Layer.provide(ConnectDeviceTrust.layer)),
   ),
+  Layer.provideMerge(StaticMcpTokenStore.layer),
   Layer.provideMerge(DpopReplayStore.layer),
   Layer.provideMerge(PairingGrantStore.layer),
   Layer.provideMerge(SessionStore.layer),

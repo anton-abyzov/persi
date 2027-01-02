@@ -92,52 +92,56 @@ export const StaticMcpTokenNotices = memo(function StaticMcpTokenNotices({
       {notices.length > 0 ? (
         <div className={className} data-testid="static-mcp-token-notices">
           <Alert variant="warning">
-            <AlertDescription className="space-y-2">
-              <p className="font-medium text-foreground">
-                {tx("Static MCP tokens needing attention")}
-              </p>
+            <AlertDescription>
               <div className="space-y-2">
-                {notices.map((notice) => (
-                  <div
-                    key={notice.sessionId}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/60 bg-background/60 px-2.5 py-2"
-                  >
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-medium text-foreground">{notice.label}</span>
-                        <span className="text-3xs rounded border border-border/60 bg-muted/60 px-1 py-0.5 text-muted-foreground">
-                          {notice.status === "revoked" ? tx("Revoked") : tx("Narrowed")}
-                        </span>
-                        <span className="text-3xs rounded border border-border/60 bg-muted/60 px-1 py-0.5 text-muted-foreground">
-                          {notice.access}
-                        </span>
-                        <span className="text-3xs rounded border border-border/60 bg-muted/60 px-1 py-0.5 text-muted-foreground">
-                          {notice.allowFleet ? tx("Fleet on") : tx("Fleet off")}
-                        </span>
-                        {notice.projectIds !== undefined ? (
-                          <span className="text-3xs rounded border border-border/60 bg-muted/60 px-1 py-0.5 text-muted-foreground">
-                            {notice.projectIds.length === 1
-                              ? tx("1 project")
-                              : `${notice.projectIds.length} ${tx("projects")}`}
+                <p className="font-medium text-foreground">
+                  {tx("Static MCP tokens needing attention")}
+                </p>
+                <div className="space-y-2">
+                  {notices.map((notice) => (
+                    <div
+                      key={notice.sessionId}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/60 bg-background/60 px-2.5 py-2"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-medium text-foreground">
+                            {notice.label}
                           </span>
-                        ) : null}
+                          <span className="text-3xs rounded border border-border/60 bg-muted/60 px-1 py-0.5 text-muted-foreground">
+                            {notice.status === "revoked" ? tx("Revoked") : tx("Narrowed")}
+                          </span>
+                          <span className="text-3xs rounded border border-border/60 bg-muted/60 px-1 py-0.5 text-muted-foreground">
+                            {notice.access}
+                          </span>
+                          <span className="text-3xs rounded border border-border/60 bg-muted/60 px-1 py-0.5 text-muted-foreground">
+                            {notice.allowFleet ? tx("Fleet on") : tx("Fleet off")}
+                          </span>
+                          {notice.projectIds !== undefined ? (
+                            <span className="text-3xs rounded border border-border/60 bg-muted/60 px-1 py-0.5 text-muted-foreground">
+                              {notice.projectIds.length === 1
+                                ? tx("1 project")
+                                : `${notice.projectIds.length} ${tx("projects")}`}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {notice.reasons.map(formatStaticMcpTokenNoticeReason).join(" ")}
+                        </p>
                       </div>
-                      <p className="text-xs text-muted-foreground">
-                        {notice.reasons.map(formatStaticMcpTokenNoticeReason).join(" ")}
-                      </p>
+                      {canReissue ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={reissuingId !== null}
+                          onClick={() => void handleReissue(notice)}
+                        >
+                          {reissuingId === notice.sessionId ? tx("Reissuing…") : tx("Reissue")}
+                        </Button>
+                      ) : null}
                     </div>
-                    {canReissue ? (
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={reissuingId !== null}
-                        onClick={() => void handleReissue(notice)}
-                      >
-                        {reissuingId === notice.sessionId ? tx("Reissuing…") : tx("Reissue")}
-                      </Button>
-                    ) : null}
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             </AlertDescription>
           </Alert>
@@ -160,27 +164,29 @@ export const StaticMcpTokenNotices = memo(function StaticMcpTokenNotices({
             </DialogDescription>
           </DialogHeader>
           {issuedToken ? (
-            <DialogPanel className="space-y-3">
-              <div className="flex flex-wrap gap-1.5 text-xs text-muted-foreground">
-                <span>{issuedToken.label}</span>
-                <span aria-hidden>·</span>
-                <span>{issuedToken.access}</span>
-                <span aria-hidden>·</span>
-                <span>{issuedToken.allowFleet ? tx("Fleet enabled") : tx("Fleet disabled")}</span>
-                {issuedToken.projectIds !== undefined ? (
-                  <>
-                    <span aria-hidden>·</span>
-                    <span>
-                      {issuedToken.projectIds.length === 1
-                        ? tx("1 project")
-                        : `${issuedToken.projectIds.length} ${tx("projects")}`}
-                    </span>
-                  </>
-                ) : null}
+            <DialogPanel>
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-1.5 text-xs text-muted-foreground">
+                  <span>{issuedToken.label}</span>
+                  <span aria-hidden>·</span>
+                  <span>{issuedToken.access}</span>
+                  <span aria-hidden>·</span>
+                  <span>{issuedToken.allowFleet ? tx("Fleet enabled") : tx("Fleet disabled")}</span>
+                  {issuedToken.projectIds !== undefined ? (
+                    <>
+                      <span aria-hidden>·</span>
+                      <span>
+                        {issuedToken.projectIds.length === 1
+                          ? tx("1 project")
+                          : `${issuedToken.projectIds.length} ${tx("projects")}`}
+                      </span>
+                    </>
+                  ) : null}
+                </div>
+                <pre className="overflow-x-auto rounded-md border border-border bg-muted/40 p-2.5 font-mono text-xs break-all whitespace-pre-wrap text-foreground">
+                  {headerValue}
+                </pre>
               </div>
-              <pre className="overflow-x-auto rounded-md border border-border bg-muted/40 p-2.5 font-mono text-xs break-all whitespace-pre-wrap text-foreground">
-                {headerValue}
-              </pre>
             </DialogPanel>
           ) : null}
           <DialogFooter>
@@ -191,7 +197,7 @@ export const StaticMcpTokenNotices = memo(function StaticMcpTokenNotices({
                 if (headerValue) copyToClipboard(headerValue, "reissued-static-mcp-token");
               }}
             >
-              {isCopied("reissued-static-mcp-token") ? tx("Copied") : tx("Copy header")}
+              {isCopied ? tx("Copied") : tx("Copy header")}
             </Button>
             <DialogClose render={<Button size="sm" />}>{tx("Done")}</DialogClose>
           </DialogFooter>

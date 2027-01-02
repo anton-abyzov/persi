@@ -54,7 +54,9 @@ const outsideClientScope: McpInvocationContext.McpInvocationScope = {
   capabilities: new Set(["orchestration"]),
 };
 
-const internalThreadScope = (runtimeMode: "full-access" | "auto"): McpInvocationContext.McpInvocationScope => ({
+const internalThreadScope = (
+  runtimeMode: "full-access" | "auto",
+): McpInvocationContext.McpInvocationScope => ({
   environmentId: EnvironmentId.make("env-1"),
   requestNamespace: `thread:${threadId}`,
   thread: {
@@ -123,8 +125,7 @@ const makeOrchestratorWorld = (options?: {
           getProviders: Effect.succeed([]),
         }),
         Layer.mock(ProjectService.ProjectService)({
-          getById: (id) =>
-            Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+          getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
         }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(ServerSettings.ServerSettingsService)({
@@ -142,10 +143,8 @@ const makeOrchestratorWorld = (options?: {
           list: () => Effect.succeed([]),
         } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
         NodeCrypto.layer,
-        Layer.mock(RemoteWorkers.RemoteWorkers)({}),
-        Layer.mock(WorkGrants.WorkGrants)({
-          grantForPrincipal: () => Effect.succeed(undefined),
-        }),
+        Layer.mock(RemoteWorkers.RemoteWorkers)({ enabled: false }),
+        Layer.mock(WorkGrants.WorkGrants)({ enabled: false }),
       ),
     ),
   );
@@ -170,154 +169,166 @@ describe("outside MCP clients cannot configure or run check: shell commands (215
     }).pipe(Effect.provide(world.layer));
   });
 
-  it.effect("refuses update_scheduled_task adding check: or enabling a checked routine from an outside client", () => {
-    const world = makeOrchestratorWorld({ existingCheck: { command: "true" } });
-    return Effect.gen(function* () {
-      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-
-      // Adding/replacing check: refused.
-      const addCheck = yield* Effect.exit(
-        service.updateScheduledTask(outsideClientScope, {
-          scheduledTaskId: ScheduledTaskId.make("task-1"),
-          check: { command: "true" },
-        }),
-      );
-      expect(Exit.isFailure(addCheck)).toBe(true);
-
-      // Rescheduling or enabling an already-checked routine: refused.
-      const enableChecked = yield* Effect.exit(
-        service.updateScheduledTask(outsideClientScope, {
-          scheduledTaskId: ScheduledTaskId.make("task-1"),
-          enabled: true,
-        }),
-      );
-      expect(Exit.isFailure(enableChecked)).toBe(true);
-
-      // Disabling or clearing check: allowed.
-      yield* service.updateScheduledTask(outsideClientScope, {
-        scheduledTaskId: ScheduledTaskId.make("task-1"),
-        check: null,
-        enabled: false,
-      });
-      expect(world.saved).toHaveLength(1);
-    }).pipe(Effect.provide(world.layer));
-  });
-
-  it.effect("retains check: for trusted internal full-access threads and still refuses auto threads", () => {
-    const fullWorld = makeOrchestratorWorld({ threadRuntimeMode: "full-access" });
-    const autoWorld = makeOrchestratorWorld({ threadRuntimeMode: "auto" });
-    return Effect.gen(function* () {
-      yield* Effect.gen(function* () {
+  it.effect(
+    "refuses update_scheduled_task adding check: or enabling a checked routine from an outside client",
+    () => {
+      const world = makeOrchestratorWorld({ existingCheck: { command: "true" } });
+      return Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        yield* service.scheduleTask(internalThreadScope("full-access"), {
-          projectId,
-          prompt: "Run maintenance",
-          schedule: { type: "manual" },
-          check: { command: "true" },
+
+        // Adding/replacing check: refused.
+        const addCheck = yield* Effect.exit(
+          service.updateScheduledTask(outsideClientScope, {
+            scheduledTaskId: ScheduledTaskId.make("task-1"),
+            check: { command: "true" },
+          }),
+        );
+        expect(Exit.isFailure(addCheck)).toBe(true);
+
+        // Rescheduling or enabling an already-checked routine: refused.
+        const enableChecked = yield* Effect.exit(
+          service.updateScheduledTask(outsideClientScope, {
+            scheduledTaskId: ScheduledTaskId.make("task-1"),
+            enabled: true,
+          }),
+        );
+        expect(Exit.isFailure(enableChecked)).toBe(true);
+
+        // Disabling or clearing check: allowed.
+        yield* service.updateScheduledTask(outsideClientScope, {
+          scheduledTaskId: ScheduledTaskId.make("task-1"),
+          check: null,
+          enabled: false,
         });
-        expect(fullWorld.saved).toHaveLength(1);
-      }).pipe(Effect.provide(fullWorld.layer));
+        expect(world.saved).toHaveLength(1);
+      }).pipe(Effect.provide(world.layer));
+    },
+  );
 
-      yield* Effect.gen(function* () {
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const exit = yield* Effect.exit(
-          service.scheduleTask(internalThreadScope("auto"), {
+  it.effect(
+    "retains check: for trusted internal full-access threads and still refuses auto threads",
+    () => {
+      const fullWorld = makeOrchestratorWorld({ threadRuntimeMode: "full-access" });
+      const autoWorld = makeOrchestratorWorld({ threadRuntimeMode: "auto" });
+      return Effect.gen(function* () {
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          yield* service.scheduleTask(internalThreadScope("full-access"), {
             projectId,
             prompt: "Run maintenance",
             schedule: { type: "manual" },
             check: { command: "true" },
+          });
+          expect(fullWorld.saved).toHaveLength(1);
+        }).pipe(Effect.provide(fullWorld.layer));
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const exit = yield* Effect.exit(
+            service.scheduleTask(internalThreadScope("auto"), {
+              projectId,
+              prompt: "Run maintenance",
+              schedule: { type: "manual" },
+              check: { command: "true" },
+            }),
+          );
+          expect(Exit.isFailure(exit)).toBe(true);
+          expect(autoWorld.saved).toHaveLength(0);
+        }).pipe(Effect.provide(autoWorld.layer));
+      });
+    },
+  );
+
+  it.effect(
+    "refuses run_scheduled_task_now on a routine with check: from an outside client, but allows non-check routines and internal full-access threads",
+    () => {
+      const runWith = (scope: McpInvocationContext.McpInvocationScope, taskId: string) => {
+        const ran: string[] = [];
+        const services = Layer.mergeAll(
+          NodeCrypto.layer,
+          Layer.succeed(McpInvocationContext.McpInvocationContext, scope),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed({
+                ...liveThreadShell(id),
+                projectId,
+                runtimeMode: "full-access",
+                interactionMode: "default",
+              }),
+          }),
+          Layer.mock(ProjectService.ProjectService)({
+            getById: () => Effect.succeed(Option.some(project)),
+          }),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+            list: () =>
+              Effect.succeed({
+                tasks: [
+                  {
+                    id: ScheduledTaskId.make("with-check"),
+                    projectId,
+                    threadId: null,
+                    check: { command: "true" },
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                  },
+                  {
+                    id: ScheduledTaskId.make("no-check"),
+                    projectId,
+                    threadId: null,
+                    check: null,
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                  },
+                ],
+              } as never),
+            runNow: (input) =>
+              Effect.sync(() => {
+                ran.push(input.id);
+                return {
+                  task: {
+                    id: input.id,
+                    threadId: null,
+                    lastRunStatus: "running",
+                    runCount: 1,
+                    nextRunAt: null,
+                  },
+                } as never;
+              }),
           }),
         );
-        expect(Exit.isFailure(exit)).toBe(true);
-        expect(autoWorld.saved).toHaveLength(0);
-      }).pipe(Effect.provide(autoWorld.layer));
-    });
-  });
+        return Effect.gen(function* () {
+          const toolkit = yield* ThreadToolkit.pipe(
+            Effect.provide(McpToolAccess.HandlersLayer.layer(threadHandlers)),
+          );
+          const output = yield* toolkit
+            .handle("run_scheduled_task_now" as never, { taskId } as never)
+            .pipe(Stream.unwrap, Stream.runCollect);
+          const lastPart = Array.from(output).at(-1) as
+            | { readonly result?: { code?: string; message?: string } }
+            | undefined;
+          return {
+            result: lastPart?.result ?? {},
+            ran,
+          };
+        }).pipe(Effect.provide(services));
+      };
 
-  it.effect("refuses run_scheduled_task_now on a routine with check: from an outside client, but allows non-check routines and internal full-access threads", () => {
-    const runWith = (scope: McpInvocationContext.McpInvocationScope, taskId: string) => {
-      const ran: string[] = [];
-      const services = Layer.mergeAll(
-        NodeCrypto.layer,
-        Layer.succeed(McpInvocationContext.McpInvocationContext, scope),
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadShell: (id) =>
-            Effect.succeed({
-              ...liveThreadShell(id),
-              projectId,
-              runtimeMode: "full-access",
-              interactionMode: "default",
-            }),
-        }),
-        Layer.mock(ProjectService.ProjectService)({
-          getById: () => Effect.succeed(Option.some(project)),
-        }),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-          list: () =>
-            Effect.succeed({
-              tasks: [
-                {
-                  id: ScheduledTaskId.make("with-check"),
-                  projectId,
-                  threadId: null,
-                  check: { command: "true" },
-                  runtimeMode: "full-access",
-                  interactionMode: "default",
-                },
-                {
-                  id: ScheduledTaskId.make("no-check"),
-                  projectId,
-                  threadId: null,
-                  check: null,
-                  runtimeMode: "full-access",
-                  interactionMode: "default",
-                },
-              ],
-            } as never),
-          runNow: (input) =>
-            Effect.sync(() => {
-              ran.push(input.id);
-              return {
-                task: {
-                  id: input.id,
-                  threadId: null,
-                  lastRunStatus: "running",
-                  runCount: 1,
-                  nextRunAt: null,
-                },
-              } as never;
-            }),
-        }),
-      );
       return Effect.gen(function* () {
-        const toolkit = yield* ThreadToolkit.pipe(
-          Effect.provide(McpToolAccess.HandlersLayer.layer(threadHandlers)),
-        );
-        const output = yield* toolkit
-          .handle("run_scheduled_task_now" as never, { taskId } as never)
-          .pipe(Stream.unwrap, Stream.runCollect);
-        return {
-          result: Array.from(output).at(-1)?.result as { code?: string; message?: string },
-          ran,
-        };
-      }).pipe(Effect.provide(services));
-    };
+        // Outside client + routine with check -> refused.
+        const refused = yield* runWith(outsideClientScope, "with-check");
+        expect(refused.result.code).toBe("capability_denied");
+        expect(refused.ran).toHaveLength(0);
 
-    return Effect.gen(function* () {
-      // Outside client + routine with check -> refused.
-      const refused = yield* runWith(outsideClientScope, "with-check");
-      expect(refused.result.code).toBe("capability_denied");
-      expect(refused.ran).toHaveLength(0);
+        // Outside client + routine without check -> allowed.
+        const allowedNoCheck = yield* runWith(outsideClientScope, "no-check");
+        expect(allowedNoCheck.result.code).toBeUndefined();
+        expect(allowedNoCheck.ran).toEqual(["no-check"]);
 
-      // Outside client + routine without check -> allowed.
-      const allowedNoCheck = yield* runWith(outsideClientScope, "no-check");
-      expect(allowedNoCheck.result.code).toBeUndefined();
-      expect(allowedNoCheck.ran).toEqual(["no-check"]);
-
-      // Trusted internal full-access thread + routine with check -> allowed.
-      const allowedInternal = yield* runWith(internalThreadScope("full-access"), "with-check");
-      expect(allowedInternal.result.code).toBeUndefined();
-      expect(allowedInternal.ran).toEqual(["with-check"]);
-    });
-  });
+        // Trusted internal full-access thread + routine with check -> allowed.
+        const allowedInternal = yield* runWith(internalThreadScope("full-access"), "with-check");
+        expect(allowedInternal.result.code).toBeUndefined();
+        expect(allowedInternal.ran).toEqual(["with-check"]);
+      });
+    },
+  );
 });

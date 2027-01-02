@@ -38,6 +38,7 @@ import {
 import { agentWorkCgroup } from "../../resourceTelemetry/agentWorkCgroup.ts";
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./AcpStderr.ts";
 import { normalizeAcpTerminalAuthMethod } from "./AcpTerminalAuthentication.ts";
+import { withAgentSandboxEnv, wrapCommandWithAgentSandbox } from "../AgentSandbox.ts";
 import { headlessChildProcessEnvironment } from "../RuntimeInstructions.ts";
 import { windowsSystem32Path } from "../../process/windowsSystemTools.ts";
 import {
@@ -1673,12 +1674,23 @@ export const make = (
       Effect.provideService(Scope.Scope, runtimeScope),
     );
     const hostPlatform = yield* HostProcessPlatform;
+    const geminiHome = spawnEnvironment?.GEMINI_HOME?.trim();
+    const sandboxedSpawnCommand = yield* wrapCommandWithAgentSandbox({
+      command: containedSpawnCommand.command,
+      args: containedSpawnCommand.args,
+      shell: containedSpawnCommand.shell,
+      ...(geminiHome ? { allowDirectories: [geminiHome] } : {}),
+    });
+    const sandboxedSpawnEnv = withAgentSandboxEnv(
+      spawnEnvironment,
+      sandboxedSpawnCommand.sandboxKind,
+    );
     const child = yield* spawner
       .spawn(
-        ChildProcess.make(containedSpawnCommand.command, containedSpawnCommand.args, {
+        ChildProcess.make(sandboxedSpawnCommand.command, sandboxedSpawnCommand.args, {
           ...(options.spawn.cwd ? { cwd: options.spawn.cwd } : {}),
           ...headlessChildProcessEnvironment({
-            env: spawnEnvironment,
+            env: sandboxedSpawnEnv,
             extendEnv: launchEnvironment.extendEnv,
           }),
           // Windows has no process groups: ownership there is a taskkill /T
@@ -1687,7 +1699,7 @@ export const make = (
           ...(options.ownDetachedProcessGroup === undefined
             ? {}
             : { detached: options.ownDetachedProcessGroup && hostPlatform !== "win32" }),
-          shell: containedSpawnCommand.shell,
+          shell: sandboxedSpawnCommand.shell,
         }),
       )
       .pipe(
