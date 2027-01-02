@@ -1103,6 +1103,9 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
       "Implement increment 2143. Only check the auth module for regressions.",
       "Implement increment 2143. Only T-03 needs a migration.",
       "Implement increment 2143. Ask me before any payment.",
+      "Implement increment 2143 and report back to me when it is done.",
+      "Implement increment 2143. Report back to me when finished.",
+      "Implement increment 2143. Come back to me once all tasks are done.",
     ]) {
       expect(
         decideUnfinishedWorkContinuation({
@@ -1180,5 +1183,57 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
         increment: threeTaskIncrement(),
       }),
     ).toBeNull();
+
+    // 6. Handoff/close-out and unrecognized later person follow-ups fail closed on the increment path
+    // even when the turn ran a tool (e.g. git commit / git push).
+    for (const closeoutFollowup of [
+      "Commit what you have, Bob will finish it",
+      "Commit what you have and hand it to Bob",
+      "Commit what you have. The rest can wait.",
+      "Commit what you have. We will do the rest next week.",
+      "Save your work, that will do for now",
+      "Push the draft branch, my flight is boarding",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", "Implement increment 2143.", {
+              createdAt: "2027-01-01T10:00:00.000Z",
+            }),
+            personMessage("msg-2", closeoutFollowup, {
+              createdAt: "2027-01-01T10:05:00.000Z",
+            }),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "command_execution" }],
+          completedAssistantText: "Committed T-01 as abc123.",
+          defersToParent: false,
+          increment: threeTaskIncrement(),
+        }),
+        `expected later close-out/handoff follow-up to stop increment continuation: ${closeoutFollowup}`,
+      ).toBeNull();
+    }
+
+    // 7. Bare affirmative go-ahead ("YES!") with zero tools still triggers admission continuation.
+    const bareYesAdmission = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMessage("msg-1", "YES!")],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: [],
+      completedAssistantText:
+        "The full six-chapter revision remains unfinished, and publication is on hold. All decisions resolved.",
+      defersToParent: false,
+    });
+    expect(bareYesAdmission?.kind).toBe("admission");
   });
 });

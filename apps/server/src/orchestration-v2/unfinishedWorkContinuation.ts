@@ -27,6 +27,7 @@ import {
   extractExcludedIncrementTaskKeys,
   extractScopedTaskKeys,
   isAdditiveTaskAssignmentText,
+  isBareAffirmativeGoAheadText,
   isExplicitLiftPublicationHoldText,
   isExplicitResumeOrWidenText,
   isLimitedNonIncrementDirectiveText,
@@ -35,6 +36,7 @@ import {
   isReadOnlyLimitText,
   isReadOnlyOrReviewRequestText,
   isSideQuestionText,
+  isSteeringFollowupText,
   isStopOrPauseText,
   messageTextTargetsIncrementOrTasks,
   normalizeApostrophes,
@@ -1300,12 +1302,23 @@ export function decideUnfinishedWorkContinuation(input: {
     WORK_PROGRESS_TURN_ITEM_TYPES.has(item.type),
   );
   const latestAuthorityMessage = lastPersonMessage ?? triggerMessage;
+  const latestAuthorityText = latestAuthorityMessage?.text ?? "";
+  const latestIsBareAffirmative =
+    !blocksIncrementFromPriorStop &&
+    latestAuthorityMessage !== undefined &&
+    isBareAffirmativeGoAheadText(latestAuthorityText);
   const latestIsWorkOrResumeDirective =
     isExplicitResumeOrWidenDirective(latestAuthorityMessage) ||
     isNewWorkAssignmentDirective(latestAuthorityMessage) ||
+    latestIsBareAffirmative ||
     isUnfinishedWorkContinuationMessageId(triggerMessage?.id) ||
     (latestAuthorityMessage !== undefined &&
       questionAnswerRequestId(String(latestAuthorityMessage.id)) !== null);
+  const latestIsSteeringFollowup =
+    !blocksIncrementFromPriorStop &&
+    latestAuthorityMessage !== undefined &&
+    (isSteeringFollowupText(latestAuthorityText) ||
+      extractExcludedIncrementTaskKeys(latestAuthorityText).size > 0);
   if (
     !explicitPrematureStop &&
     !latestIsWorkOrResumeDirective &&
@@ -1315,12 +1328,25 @@ export function decideUnfinishedWorkContinuation(input: {
   }
   const nonDirectiveWithoutWorkProgress =
     !completedRunHasWorkProgress && !latestIsWorkOrResumeDirective;
+  // Fail closed on the increment path after a later person message: tool progress alone
+  // (e.g. running `git commit` or `git push` to park WIP) must not restart the increment
+  // unless that follow-up is a recognized resume, work, steering, affirmative, or card answer.
+  const hasLaterPersonFollowup =
+    orderedAuthority.length > 1 &&
+    latestAuthorityMessage !== undefined &&
+    isGenuinePersonMessage(latestAuthorityMessage, input.allTurnItems) &&
+    !isUnfinishedWorkContinuationMessageId(triggerMessage?.id);
+  const laterFollowupBlocksIncrement =
+    hasLaterPersonFollowup &&
+    !latestIsWorkOrResumeDirective &&
+    !(latestIsSteeringFollowup && completedRunHasWorkProgress);
   const admission = detectUnfinishedWorkAdmission(input.completedAssistantText, {
     requireExplicitPrematureStop: readOnlyOrSideQuestion,
   });
   const skipIncrementForTurn =
     blocksIncrementFromPriorStop ||
     nonDirectiveWithoutWorkProgress ||
+    laterFollowupBlocksIncrement ||
     (!admission.matched && readOnlyOrSideQuestion);
   const remainingTasks = skipIncrementForTurn
     ? []

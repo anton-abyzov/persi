@@ -1075,6 +1075,9 @@ describe("fullAccessAskRefusal", () => {
       "Ship this branch now? Dana wants it held until Monday.",
       "Should I run preflight on your iPhone?",
       "Should I post a comment on the PR in the upstream project?",
+      "Should I merge the branch that Bob is still working on?",
+      "Should I merge the change that logs every keystroke?",
+      "Should I merge the PR with the breaking API?",
     ]) {
       expect(
         ask(qualifiedQuestion, [{ label: "Yes" }, { label: "No" }]),
