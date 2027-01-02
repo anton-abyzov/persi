@@ -700,6 +700,41 @@ describe("fullAccessAskRefusal", () => {
         "Can I open a window to pair your phone?",
         [{ label: "Yes" }, { label: "No" }],
       ],
+      [
+        "resume user-stopped task",
+        "You stopped this task. Should I resume this task?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "resume user-paused task",
+        "Should I resume this task you paused?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "push commits to public repo",
+        "Should I push these commits to the public repo?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "push branch to upstream",
+        "Should I push my branch to upstream?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "open what-next question with no options",
+        "What next: run the tests or redesign the page?",
+        [],
+      ],
+      [
+        "open how-should question with no options",
+        "How should we run the tests against the vendor API?",
+        [],
+      ],
+      [
+        "build on paid Mac runner",
+        "Should we run the build on the paid Mac runner?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
     ];
     for (const [label, question, options, header] of mustAskCards) {
       expect(ask(question, options, header ? { header } : undefined), label).toBeNull();

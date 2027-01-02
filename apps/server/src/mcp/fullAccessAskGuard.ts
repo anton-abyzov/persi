@@ -37,7 +37,7 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:unlock(?:ing)?\s+(?:the\s+)?(?:mac|screen|machine|device|keychain)|auth(?:entication|orization)?\s+(?:changes?|flows?|providers?|migrations?|configs?|polic(?:y|ies)|middleware|layers?|guards?|handlers?|logic|systems?|modules?|checks?|prs?|pull requests?)|(?:change|changes|changing|changed|modify|modifies|modifying|modified|update|updates|updating|updated|refactor|refactors|refactoring|refactored|rewrite|rewrites|rewriting|rewritten|touch|touches|touching|edit|edits|editing|alter|alters|altering|disable|disables|disabling|disabled|remove|removes|removing|removed|delete|deletes|deleting|deleted|drop|drops|dropping|dropped|bypass|bypasses|bypassing|bypassed|replace|replaces|replacing|replaced|strip|strips|stripping|stripped|weaken|weakens|weakening|weakened|relax|relaxes|relaxing|relaxed|turn(?:s|ing|ed)?\s+off|add|adds|adding|added|switch|switches|switching|switched|migrate|migrates|migrating|migrated)\b[^.!?\n]{0,35}\b(?:auth|authentication|authorization))\b/i,
   /\b(?:system settings|system preferences|tcc|privacy (?:&|and) security|privacy consent|full disk access|screen recording|accessibility permission|macos permission|native permission|os permission)\b/i,
   // New spend, billing, and payment flows (USD and non-USD).
-  /\b(?:new spend|spend(?:ing)?\s+money|payment|billing|purchase|checkout|check out|subscription|invoice|budget|credit cost|credits|paid plan|upgrade plan)\b|[$€£¥]\s*\d|\b\d+(?:[.,]\d+)?\s*(?:usd|eur|gbp|dollars?|euros?|pounds?)\b|\bcosts?\s+(?:[$€£¥]|\d)/i,
+  /\b(?:new spend|spend(?:ing)?\s+money|payment|billing|purchase|checkout|check out|subscription|invoice|budget|credit cost|credits|paid\s+(?:[a-z0-9_-]+\s+){0,2}(?:plan|tier|runner|machine|host|instance|vm|cluster|server|gpu|compute|worker|service|api|account|model|quota|usage|build|job)s?|upgrade plan)\b|[$€£¥]\s*\d|\b\d+(?:[.,]\d+)?\s*(?:usd|eur|gbp|dollars?|euros?|pounds?)\b|\bcosts?\s+(?:[$€£¥]|\d)/i,
   /\bcharge\s+(?:the\s+|my\s+|a\s+)?(?:card|account|[$€£¥]|\d)/i,
   // Public posts, store/registry submissions, deployments, announcements, newsletters, messages, emails, and replies to people.
   /\b(?:public posts?|social(?: media)? posts?|send(?:ing)?\s+(?:an?\s+|the\s+|these\s+|those\s+|this\s+|out\s+)?(?:emails?|mails?|messages?|dms?|slacks?|replies|reply|outreach|newsletters?|announcements?))\b/i,
@@ -49,7 +49,7 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:post(?:ing)?|publish(?:ing)?|tweet(?:ing)?|shar(?:e|ing)|send(?:ing)?|reply(?:ing)?|schedul(?:e|ing)|upload(?:ing)?|broadcast(?:ing)?|go(?:ing)?\s+live|put(?:ting)?\s+live)\b[^.!?\n]{0,60}\b(?:publicly|public|social|twitter|instagram|tiktok|linkedin|threads|reddit|facebook|youtube|telegram|discord|slack|emails?|mails?|dms?|subscribers?|mailing\s+lists?)\b/i,
   /\b(?:post(?:ing)?|publish(?:ing)?|tweet(?:ing)?|reply(?:ing)?|comment(?:ing)?|broadcast(?:ing)?|send(?:ing)?|go(?:ing)?\s+live|put(?:ting)?\s+live)\b[^.!?\n]{0,80}(?:@[a-z0-9_.-]{2,}|\b(?:this|the|that|these|those|one|my|our|launch)\s+(?:one\s+|launch\s+)?(?:post|tweet|thread|reel|video|short|article|announcement|newsletter|press\s+release|release\s+post|blog\s+post)\b|\b(?:publish|post)\s+now\b|\bto\s+subscribers\b)/i,
   /\bship(?:ping)?\b[^.!?\n]{0,60}(?:@[a-z0-9_.-]{2,}|\b(?:publicly|to\s+subscribers|announcement|newsletter|press\s+release|release\s+post|blog\s+post)\b)/i,
-  /\b(?:push(?:ing)?|ship(?:ping)?|publish(?:ing)?|deploy(?:ing)?|send(?:ing)?)\b[^.!?\n]{0,60}\bto\s+(?:prod(?:uction)?|staging|live|customers?|all\s+users?|users?|clients?|subscribers?|npm|pypi|crates\.io|homebrew|docker\s+hub|app\s+store|play\s+store|testflight)\b/i,
+  /\b(?:push(?:ing)?|ship(?:ping)?|publish(?:ing)?|deploy(?:ing)?|send(?:ing)?)\b[^.!?\n]{0,60}\bto\s+(?:(?:the|a|an|this|that|our|my)\s+)?(?:prod(?:uction)?|staging|live|customers?|all\s+users?|users?|clients?|subscribers?|npm|pypi|crates\.io|homebrew|docker\s+hub|app\s+store|play\s+store|testflight|(?:public|upstream|external|open[- ]source)\s+(?:repo(?:sitory)?|remote|fork|mirror|branch|github)|upstream)\b/i,
   /\b(?:against|on|to)\s+(?:the\s+|a\s+)?(?:live|prod(?:uction)?)\s+(?:customer\s+)?(?:server|host|cluster|instance|db|database|environment|service|system|api|endpoint|machine)s?\b|\b(?:live|prod(?:uction)?)\s+customer\s+(?:server|db|database|data|environment|account|system)s?\b/i,
   /\bpush(?:ing)?\s+(?:a\s+|an\s+|the\s+|this\s+|these\s+|my\s+|our\s+)?(?:message|notification|alert|email|update|announcement)s?\s+to\b/i,
   // Data, schema, and ORM migrations or destructive production DB changes.
@@ -64,12 +64,17 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:delete|shut ?down|close|terminate|destroy|remove|drop|decommission|tear ?down|clean ?up|prune|purge|wipe|empty)\b[^.!?\n]{0,60}\b(?:cloud|gcp|google cloud|cloudflare|hetzner|aws|azure|firebase|digitalocean|s3(?:\s+bucket)?|r2(?:\s+bucket)?|rds|ec2|lambda|dynamodb|dns(?:\s+records?)?|apple|clerk|stripe|vercel|supabase|github\s+(?:org|repo|account)|domains?|accounts?|organizations?|orgs?|clusters?|vms?|instances?|workers?|buckets?)\b/i,
   // Another person's device, physical-only checks, legal/rights confirmations.
   /\b(?:another person(?:'s)?|someone else(?:'s)?\s+(?:device|machine|account|computer|phone)|physical check|only (?:a human|you) can|legal|copyright|license agreement|trademark|nda|terms of service|rights clearance)\b/i,
-  // Limits or stop rules the user themselves set.
-  /\b(?:you (?:asked|told|ruled|instructed|set|requested|specified|said)|your (?:rule|limit|instruction|constraint|ban|stop|directive)|per your|outright ban)\b/i,
+  // Limits, stops, pauses, holds, or declines the user themselves set.
+  /\b(?:you\s+(?:asked|told|ruled|instructed|set|requested|specified|said|stopped|paused|halted|cancel(?:ed|led)|aborted|declined|rejected|held|put\b[^.!?\n]{0,40}\bon\s+hold)|your\s+(?:rule|limit|instruction|constraint|ban|stop|pause|hold|decline|directive)|(?:stopped|paused|halted|cancel(?:ed|led)|declined)\s+by\s+(?:you|the\s+user)|per\s+your|outright\s+ban)\b/i,
 ];
 
 const PERMISSION_FRAMING =
-  /(?:\b(?:may i|can i|should i|should we|how should (?:i|we)|what next|do you (?:authorize|allow|approve|want me to)|ok(?:ay)? (?:to|if i)|permission to|authorize me to|approve|approval to|needs? your (?:ok|okay|go-ahead|approval|sign[- ]?off|say)|is your call|go ahead (?:and|with)|proceed (?:to|with)|want me to|ready to)\b|\b(?:run it|proceed)\?)/i;
+  /(?:(?<!\b(?:how|what|where|when|why|which|who)\s+)\b(?:may i|can i|should i|should we)\b|\b(?:do you (?:authorize|allow|approve|want me to)|ok(?:ay)? (?:to|if i)|permission to|authorize me to|approve|approval to|needs? your (?:ok|okay|go-ahead|approval|sign[- ]?off|say)|is your call|go ahead (?:and|with)|proceed (?:to|with)|want me to|ready to)\b|\b(?:run it|proceed)\?)/i;
+
+const OPEN_QUESTION_FRAMING = /\b(?:how should (?:i|we)|what next)\b/i;
+
+const PLAIN_YES_OPTION_LABEL =
+  /^(?:yes|yeah|yep|ok(?:ay)?|sure|proceed|go\s+ahead|continue|do\s+it|run\s+it|merge(?:\s+it)?|approve)$/i;
 
 const IMPERATIVE_PROCESS_START =
   /^(?:merge|squash|rebase|ship|run|re-?run|re-?scan|start|continue|resume|retry|install|commit|push|close|complete|review|re-review|delete|remove|clean ?up|minimize|minimise|hide|restore|open|switch)\b/i;
@@ -93,7 +98,7 @@ const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
   /\b(?:merge\s+and\s+ship(?:\s+(?:it|now|this(?:\s+(?:pr|pull request|branch|fix|commit))?|the\s+(?:pr|pull request|branch|fix|commit)))?(?=\s*(?:$|[?!.,;]))|merge\s+(?:it(?:\s+now)?|now)(?=\s*(?:$|[?!.,;]))|merge\b[^.!?\n]{0,60}\b(?:pr|pull request|(?:this|the)\s+(?:(?:[a-z0-9_-]+\s+){0,3}(?:pr|pull request|branch|commit|fix)|change))\b|ship\b[^.!?\n]{0,40}\b(?:(?:pr|pull request)(?:\s*#?\d+)?|(?:this|the)\s+(?:(?:[a-z0-9_-]+\s+){0,3}(?:(?:pr|pull request)(?:\s*#?\d+)?|branch|commit|fix)|change))(?:\s+now)?(?=\s*(?:$|[?!.,;])))/i,
   /\b(?:(?:code|pr|pull request|adversarial|cross[- ]?family|independent|final|another|second|third|fourth|fifth|\d+(?:st|nd|rd|th)|one\s+more|extra|confirmation)\s+review(?!\s+(?:passed|succeeded|finished|completed|is\s+green)\b)|re-?review|review\s+(?:round|cap|pass)|round\s+\d+\b[^.!?\n]{0,30}\breview|run\s+(?:a\s+|the\s+|another\s+|one\s+more\s+)?review)\b/i,
   /\b(?:re-?scan|re-?run|retry|run|execute)\b[^.!?\n]{0,60}\b(?:tests?|suite|checks?|ci|lint|build(?:[- ]+and[- ]+test)?|typecheck|skills?|verification|verify|pass|preflight|npm\s+test|pnpm\s+test|vitest|pytest)\b/i,
-  /\b(?:git\s+(?:commit|push|branch|checkout|rebase|tag|config)|commit\b[^.!?\n]{0,40}\b(?:changes|files|work|branch)|create\s+(?:a\s+)?branch|push(?:ing)?\s+(?:(?:the|this|these|my|our)\s+)?(?:branch|changes|commits?|work)\b(?![^.!?\n]{0,30}\bto\s+(?:prod(?:uction)?|staging|live|customers?|users?|clients?|subscribers?|npm|pypi)\b)|open\s+(?:a\s+)?(?:pr|pull request)|post(?:ing)?\s+(?:(?:a|the|this)\s+)?(?:comment\s+|update\s+)?(?:to|on)\s+(?:(?:the|this)\s+)?(?:pr|pull\s+request)\b|author\s+email)\b/i,
+  /\b(?:git\s+(?:commit|push|branch|checkout|rebase|tag|config)|commit\b[^.!?\n]{0,40}\b(?:changes|files|work|branch)|create\s+(?:a\s+)?branch|push(?:ing)?\s+(?:(?:the|this|these|my|our)\s+)?(?:branch|changes|commits?|work)\b(?![^.!?\n]{0,30}\bto\s+(?:(?:the|a|an|this|that|our|my)\s+)?(?:prod(?:uction)?|staging|live|customers?|users?|clients?|subscribers?|npm|pypi|(?:public|upstream|external|open[- ]source)\s+(?:repo(?:sitory)?|remote|fork|mirror|branch|github)|upstream)\b)|open\s+(?:a\s+)?(?:pr|pull request)|post(?:ing)?\s+(?:(?:a|the|this)\s+)?(?:comment\s+|update\s+)?(?:to|on)\s+(?:(?:the|this)\s+)?(?:pr|pull\s+request)\b|author\s+email)\b/i,
   /\binstall(?:ing)?\b[^.!?\n]{0,60}\b(?:locked\s+)?(?:dependencies|deps|packages|node_modules|lockfile)\b/i,
   /\bclean(?:ing)?\s+up\s+(?:the\s+)?(?:temp|temporary)\s+files?\b/i,
   /\b(?:start|begin|continue|resume|proceed with|close|complete|finish)\b[^.!?\n]{0,60}\b(?:planned work|(?:the|this)\s+plan|(?:the|this)\s+task|(?:the|this)\s+increment|increment\s+\d{4}|\d{4}-[a-z0-9-]+|the implementation|next task|next step)\b|\b(?:close|complete)\s+(?:increment|\d{4})\b/i,
@@ -197,18 +202,31 @@ function normalizeApostrophes(text: string): string {
   return text.replaceAll(/[\u2018\u2019]/gu, "'");
 }
 
+function cleanOptionLabel(label: string): string {
+  return normalizeApostrophes(unwrapLinksAndInlineCode(label))
+    .replace(/\s*\([^)]*\)\s*$/u, "")
+    .trim();
+}
+
 function hasSubstantiveAlternativeOptions(options: AskUserQuestionLike["options"]): boolean {
   let affirmativeCount = 0;
   for (const option of options) {
-    const label = normalizeApostrophes(unwrapLinksAndInlineCode(option.label))
-      .replace(/\s*\([^)]*\)\s*$/u, "")
-      .trim();
+    const label = cleanOptionLabel(option.label);
     if (label.length > 0 && !NEGATIVE_OR_DEFER_OPTION_LABEL.test(label)) {
       affirmativeCount += 1;
       if (affirmativeCount >= 2) return true;
     }
   }
   return false;
+}
+
+function isPlainYesNoOptionPair(options: AskUserQuestionLike["options"]): boolean {
+  if (options.length !== 2) return false;
+  const labels = options.map((option) => cleanOptionLabel(option.label));
+  return (
+    labels.some((label) => PLAIN_YES_OPTION_LABEL.test(label)) &&
+    labels.some((label) => NEGATIVE_OR_DEFER_OPTION_LABEL.test(label))
+  );
 }
 
 function splitSentences(text: string): ReadonlyArray<string> {
@@ -283,6 +301,7 @@ function sentenceAsksForProcessStep(
   questionOnly: string,
   header: string | undefined,
   combinedQuestionText: string,
+  allowOpenQuestionFraming: boolean,
 ): boolean {
   const sentences = splitSentences(questionOnly);
   const unwrappedHeader = header ? unwrapLinksAndInlineCode(header) : "";
@@ -308,7 +327,9 @@ function sentenceAsksForProcessStep(
   for (let i = 0; i < sentences.length; i += 1) {
     const sentence = sentences[i]!;
     if (
-      (PERMISSION_FRAMING.test(sentence) || IMPERATIVE_PROCESS_START.test(sentence)) &&
+      (PERMISSION_FRAMING.test(sentence) ||
+        (allowOpenQuestionFraming && OPEN_QUESTION_FRAMING.test(sentence)) ||
+        IMPERATIVE_PROCESS_START.test(sentence)) &&
       allStepsAreRoutine(sentence)
     ) {
       return true;
@@ -369,8 +390,11 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
     return null;
   }
 
+  const allowOpenQuestionFraming = isPlainYesNoOptionPair(question.options);
   const hasFraming =
-    PERMISSION_FRAMING.test(questionOnly) || IMPERATIVE_PROCESS_START.test(questionOnly);
+    PERMISSION_FRAMING.test(questionOnly) ||
+    (allowOpenQuestionFraming && OPEN_QUESTION_FRAMING.test(questionOnly)) ||
+    IMPERATIVE_PROCESS_START.test(questionOnly);
   const hasRealAlternatives = hasSubstantiveAlternativeOptions(question.options);
 
   if (
@@ -387,7 +411,7 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
     );
   }
 
-  if (hasFraming && AGENT_WRITTEN_GATE.test(combinedQuestionText)) {
+  if ((hasFraming || questionOnly.includes("?")) && AGENT_WRITTEN_GATE.test(combinedQuestionText)) {
     return refusalMessage(
       "agent_written_gate",
       "This thread has Full access: an agent-written brief gate or prohibition (not set by the user) must not become a user question card. Take the sensible reversible option and keep going, or send it back to the agent that wrote the brief with studio_thread_send.",
@@ -407,7 +431,12 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
 
   if (
     !hasRealAlternatives &&
-    sentenceAsksForProcessStep(questionOnly, question.header, combinedQuestionText)
+    sentenceAsksForProcessStep(
+      questionOnly,
+      question.header,
+      combinedQuestionText,
+      allowOpenQuestionFraming,
+    )
   ) {
     return refusalMessage(
       "process_step_approval",

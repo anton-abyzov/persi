@@ -937,4 +937,118 @@ describe("unfinishedWorkContinuation regressions", () => {
       expect(detectUnfinishedWorkAdmission(reply).matched, reply).toBe(false);
     }
   });
+
+  it("keeps Stop active across one-off post-Stop requests, avoids false Stops on UI/product instructions, runs in linear time, and catches phrasing variants (review round 6)", () => {
+    // One-off requests after a typed Stop or Stop button never restart the stopped increment.
+    const stopButtonItem = {
+      type: "run_interrupt_request" as const,
+      runId: "run-1",
+      cause: "user_stop",
+      completedAt: "2027-01-01T10:02:00.000Z",
+      message: "Stopped by user",
+    };
+    for (const oneOff of [
+      "Please write down where you got to.",
+      "Write a summary of where you are.",
+      "Run git status",
+      "Update me on where you are.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", "Stop.", { createdAt: "2027-01-01T10:00:00.000Z" }),
+            personMessage("msg-2", oneOff, { createdAt: "2027-01-01T10:05:00.000Z" }),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: "Here is where things stand.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected typed Stop to stay active after: ${oneOff}`,
+      ).toBeNull();
+
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            {
+              ...personMessage("msg-1", "Implement increment 2143", {
+                createdAt: "2027-01-01T10:00:00.000Z",
+              }),
+              runId: "run-1",
+            },
+            {
+              ...personMessage("msg-2", oneOff, { createdAt: "2027-01-01T10:05:00.000Z" }),
+              runId: "run-2",
+            },
+          ],
+          allTurnItems: [stopButtonItem],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: "Here is where things stand.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected Stop button to stay active after: ${oneOff}`,
+      ).toBeNull();
+    }
+
+    // Ordinary product/UI instructions and "I will merge it when green" are not Stops.
+    for (const instruction of [
+      "Build the importer. I will merge it when green.",
+      "Cancel button is broken, fix it",
+      "Stop showing the banner on the login page",
+    ]) {
+      expect(
+        isUserStopOrPauseRequest(personMessage("msg-inst", instruction)),
+        `expected non-stop instruction: ${instruction}`,
+      ).toBe(false);
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", instruction)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Finished T-01.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        })?.kind,
+        `expected continuation for instruction: ${instruction}`,
+      ).toBe("increment");
+    }
+
+    // Repeated filler tokens complete in linear time (no ReDoS).
+    const startedAt = performance.now();
+    expect(isUserStopOrPauseRequest(personMessage("msg-redos", `${"no ".repeat(40)}x`))).toBe(
+      false,
+    );
+    expect(performance.now() - startedAt).toBeLessThan(100);
+
+    // Additional admission phrasings (and negated guard).
+    for (const admission of [
+      "I have not finished the migration yet.",
+      "T-03 is not yet complete.",
+      "Work remains on T-04.",
+    ]) {
+      expect(detectUnfinishedWorkAdmission(admission).matched, admission).toBe(true);
+    }
+    expect(detectUnfinishedWorkAdmission("No work remains on T-04.").matched).toBe(false);
+  });
 });
