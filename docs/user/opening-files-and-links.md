@@ -17,6 +17,7 @@ for a folder. Put a path with spaces in backticks. Click a chip to open the file
   Explorer on Windows, the file manager on Linux), your editor, and **Copy full path**.
 - The viewer's header has the same actions: the folder button reveals the file, and the **⋯** menu
   has **Open with default app**.
+- An open video has **Edit video** in the header. See [Edit a video](composer.md#edit-a-video).
 
 ### Links inside HTML and Markdown files
 

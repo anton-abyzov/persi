@@ -1,12 +1,16 @@
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@specweave-studio/contracts";
 import { mediaFileReference } from "@specweave-studio/client-runtime/media-reference";
-import { draftWorkspaceFileResource } from "@specweave-studio/client-runtime/media-source";
+import {
+  draftWorkspaceFileResource,
+  isAbsoluteHostPath,
+} from "@specweave-studio/client-runtime/media-source";
 import { filePreviewDelimiter } from "@specweave-studio/shared/delimitedPreview";
 import { filePreviewKind, type FilePreviewKind } from "@specweave-studio/shared/filePreview";
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { useTx } from "~/i18n";
+import type { ViewerFileTarget } from "~/viewerOverlayStore";
 
 import { ReadOnlySourcePreview } from "./AttachmentFilePreview";
 import { AudioPreview } from "./AudioPreview";
@@ -17,6 +21,7 @@ import { hostFilePreview, noPreviewReason, type HostFilePreview } from "./hostFi
 import { HostDocumentPreview, HostWorkbookPreview } from "./OfficeDocumentPreview";
 import { MarkdownDocumentView } from "../chat/ReportReader";
 import { ViewerImageStage } from "../chat/ViewerImageStage";
+import { EditVideoButton } from "../media/EditVideoButton";
 import { Button } from "../ui/button";
 
 const NATIVE_KINDS = new Set<FilePreviewKind>(["html", "pdf", "image", "video", "audio"]);
@@ -121,6 +126,34 @@ function previewResource(
     };
   }
   return draftWorkspaceFileResource(absolutePath, cwd);
+}
+
+/** Where a linked file is on its host: its own full path, or inside the folder it was named from. */
+export function linkedFilePath(file: ViewerFileTarget): string {
+  return isAbsoluteHostPath(file.path) || file.cwd === ""
+    ? file.path
+    : `${file.cwd.replace(/\/+$/, "")}/${file.path}`;
+}
+
+/** "Edit video" in the header of a linked file that is a video. */
+export function LinkedVideoEditButton({ file }: { readonly file: ViewerFileTarget }) {
+  const { cwd, environmentId } = file;
+  const path = linkedFilePath(file);
+  const threadId = file.threadRef?.threadId ?? null;
+  const resource = useMemo(
+    () =>
+      filePreviewKind({ name: path }) === "video"
+        ? previewResource(threadId, path, cwd, "video")
+        : null,
+    [cwd, path, threadId],
+  );
+  return resource ? (
+    <EditVideoButton
+      name={path}
+      asset={{ environmentId, resource }}
+      reference={mediaFileReference(path, cwd)}
+    />
+  ) : null;
 }
 
 function LinkedAssetPreview(props: {

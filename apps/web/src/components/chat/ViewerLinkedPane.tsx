@@ -35,6 +35,8 @@ import {
   HtmlSourceSwitch,
   LinkedFileBody,
   linkedFileKind,
+  linkedFilePath,
+  LinkedVideoEditButton,
   useHtmlSourceMode,
 } from "../files/LinkedFileBody";
 import { hostFilePreview } from "../files/hostFilePreview";
@@ -120,10 +122,7 @@ function LinkedFile(props: {
   const outerSource = useHtmlSourceMode();
   const tx = useTx();
   const { target } = props;
-  const absolutePath =
-    isAbsoluteHostPath(target.path) || target.cwd === ""
-      ? target.path
-      : `${target.cwd.replace(/\/+$/, "")}/${target.path}`;
+  const absolutePath = linkedFilePath(target);
   // ProjectReadFileInput requires a non-empty cwd even when reading an absolute host path.
   const readCwd =
     target.cwd.trim() !== ""
@@ -217,6 +216,7 @@ function LinkedFile(props: {
     unresolved || missing ? null : (
       <>
         <HtmlSourceSwitch path={target.path} />
+        <LinkedVideoEditButton file={target} />
         {actions("ghost")}
         {threadRef ? (
           <Button

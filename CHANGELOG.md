@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Edit video wherever a video can be read.** **Edit video** was only on a video attached to a sent message in a thread. It is now also on a video in a project's coordinator, sent or not, in a new chat before the first message, in a thread's or project's artifacts, in a linked file, and on a video shown in a reply or a report. It opens the same editor, with up to 8 versions, and the original file never changes. An edit you start before sending is there again on the sent message. From a report or an artifact, **Back** returns to it where you were. Videos inside an HTML page and videos that play straight from another website have no **Edit video**, because Persi cannot read those files there.
+
 - **Fixed: project settings show auto-continue as on when it is on.** **Auto-continue this project's threads when limits reset** looked off although **Auto-resume limited threads** in **Settings > Projects > Threads**, on unless you turn it off, already continues every project's threads. The box is now ticked and locked while that setting is on, and says where to change it. How threads continue has not changed.
 
 - **Fixed: the ElevenLabs key you enter on iPhone goes to the computer shown.** With Persi linked across several computers, **Settings > Voice > ElevenLabs voice for replies** named one computer but could read and save the key and voice on another one of yours, the one live talk was using. It now always uses the computer it names, which is the one that speaks the replies. If replies still use the phone's own voice, open this setting and check that the key is saved there.

@@ -1,5 +1,6 @@
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
+import { mediaFileReference } from "@specweave-studio/client-runtime/media-reference";
 import type { EnvironmentId, ScopedThreadRef } from "@specweave-studio/contracts";
 import {
   CheckIcon,
@@ -37,6 +38,7 @@ import { FilePreviewCard, HostDeckPreview } from "../files/DeckPreview";
 import { hostArtifactPath, hostFilePreview, noPreviewReason } from "../files/hostFilePreview";
 import { HostDocumentPreview, HostWorkbookPreview } from "../files/OfficeDocumentPreview";
 import { useProjectFileQuery } from "../files/projectFilesQueryState";
+import { EditVideoButton } from "../media/EditVideoButton";
 import { FormFileView } from "../office/form/FormFileView";
 import { SheetFileView } from "../office/SheetFileView";
 import { WhiteboardFileView } from "../office/whiteboard/WhiteboardFileView";
@@ -205,6 +207,13 @@ export function ArtifactViewer(props: {
         >
           {showingHtmlSource ? tx("Preview") : tx("View source")}
         </Button>
+      ) : null}
+      {artifact.kind === "video" && resource !== null && path !== null ? (
+        <EditVideoButton
+          name={artifact.name}
+          asset={{ environmentId: props.threadRef.environmentId, resource }}
+          reference={mediaFileReference(path, props.cwd)}
+        />
       ) : null}
       {count > 1 ? (
         <>

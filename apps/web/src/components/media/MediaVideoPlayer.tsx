@@ -1,11 +1,13 @@
-import { PlayIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
+import { PlayIcon, RotateCwIcon, ScissorsIcon, TriangleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
+import { useTx } from "../../i18n";
 import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
 import { MediaActions, type MediaActionSource } from "./MediaActions";
+import { editableVideo, editVideo } from "./protectVideoSession";
 
 interface MediaVideoPlayerProps {
   readonly src: string | null;
@@ -45,6 +47,7 @@ export function MediaVideoPlayer({
   onRetry,
   actionsSource,
 }: MediaVideoPlayerProps) {
+  const tx = useTx();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playbackSource, setPlaybackSource] = useState<{
     src: string;
@@ -128,9 +131,10 @@ export function MediaVideoPlayer({
     }
   };
 
+  const editable = onOpen ? null : editableVideo(actionsSource);
   const player = (
     <span
-      className={cn("relative inline-block align-middle", className)}
+      className={cn("group/video relative inline-block align-middle", className)}
       style={style}
       data-markdown-copy={copyMarkdown}
     >
@@ -198,6 +202,26 @@ export function MediaVideoPlayer({
           style={style}
         />
       )}
+      {editable && src !== null && !failed ? (
+        // At the top in the middle: browsers put their own controls below and in the corners.
+        <span className="absolute top-1.5 left-1/2 flex -translate-x-1/2 select-none opacity-0 transition-opacity group-focus-within/video:opacity-100 group-hover/video:opacity-100 motion-reduce:transition-none pointer-coarse:opacity-100">
+          <Button
+            type="button"
+            size="xs"
+            variant="media-close"
+            onClick={(event) => {
+              // A video can stand inside a link.
+              event.preventDefault();
+              event.stopPropagation();
+              videoRef.current?.pause();
+              editVideo(editable);
+            }}
+          >
+            <ScissorsIcon aria-hidden />
+            {tx("Edit video")}
+          </Button>
+        </span>
+      ) : null}
       {onOpen ? (
         <button
           type="button"

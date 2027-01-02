@@ -98,8 +98,29 @@ export type ViewerLinkTarget =
   | { readonly kind: "file"; readonly file: ViewerFileTarget }
   | { readonly kind: "pull-request"; readonly pullRequest: ViewerPullRequestTarget };
 
-interface ViewerOverlayState {
+/** Where links opened inside a viewer have led. */
+interface ViewerLinks {
+  /** A link target shown in the viewer's place; the viewer stays mounted behind it. */
+  readonly linked: ViewerLinkTarget | null;
+  /** Bounded navigation stack of linked targets above the base viewer. */
+  readonly linkedHistory: ReadonlyArray<ViewerLinkTarget>;
+  /** Per-level focus anchors so stepping Back restores focus at each level. */
+  readonly linkedFocusHistory: ReadonlyArray<HTMLElement | null>;
+  /** Where focus was when the first link opened, so returning to base restores it there. */
+  readonly linkedFrom: HTMLElement | null;
+}
+
+/** A viewer the video editor opened in front of. It stays mounted, out of sight. */
+export interface ViewerBehind extends ViewerLinks {
+  readonly entry: ViewerOverlayEntry;
+  /** What held focus in it, which gets it back. */
+  readonly focused: HTMLElement | null;
+}
+
+interface ViewerOverlayState extends ViewerLinks {
   readonly active: ViewerOverlayEntry | null;
+  /** The viewer the active one opened in front of; leaving the active one shows it again. */
+  readonly behind: ViewerBehind | null;
   /** Where the active viewer renders its content. */
   readonly slot: HTMLElement | null;
   /** Where the active viewer renders its actions, in the overlay's header. */
@@ -113,17 +134,13 @@ interface ViewerOverlayState {
   readonly composerOwners: ReadonlyArray<string>;
   /** The source thread is folded away, so the viewer takes the whole overlay. */
   readonly threadCollapsed: boolean;
-  /** A link target shown in the viewer's place; the viewer stays mounted behind it. */
-  readonly linked: ViewerLinkTarget | null;
-  /** Bounded navigation stack of linked targets above the base viewer. */
-  readonly linkedHistory: ReadonlyArray<ViewerLinkTarget>;
-  /** Per-level focus anchors so stepping Back restores focus at each level. */
-  readonly linkedFocusHistory: ReadonlyArray<HTMLElement | null>;
-  /** Where focus was when the first link opened, so returning to base restores it there. */
-  readonly linkedFrom: HTMLElement | null;
-  readonly open: (entry: ViewerOverlayEntry) => void;
+  /** With `inFront`, the viewer that was open stays behind the new one. */
+  readonly open: (entry: ViewerOverlayEntry, inFront?: boolean) => void;
   readonly update: (key: string, details: ViewerOverlayDetails) => void;
+  /** Closes the overlay, the viewer behind the active one included. */
   readonly close: (key: string) => void;
+  /** Ends one viewer: the one behind it shows again, else the overlay closes. */
+  readonly leave: (key: string) => void;
   readonly setSlot: (slot: HTMLElement | null) => void;
   readonly setActionsSlot: (slot: HTMLElement | null) => void;
   readonly setThreadComposerSlot: (slot: HTMLElement | null) => void;
@@ -214,41 +231,61 @@ function restoreFocus(
   });
 }
 
+const NO_LINKS: ViewerLinks = {
+  linked: null,
+  linkedHistory: [],
+  linkedFocusHistory: [],
+  linkedFrom: null,
+};
+
 export const useViewerOverlayStore = create<ViewerOverlayState>()((set) => ({
   active: null,
+  behind: null,
   slot: null,
   actionsSlot: null,
   threadComposerSlot: null,
   composerOwners: [],
   threadCollapsed: false,
-  linked: null,
-  linkedHistory: [],
-  linkedFocusHistory: [],
-  linkedFrom: null,
-  open: (entry) =>
-    set({
-      active: entry,
-      linked: null,
-      linkedHistory: [],
-      linkedFocusHistory: [],
-      linkedFrom: null,
+  ...NO_LINKS,
+  open: (entry, inFront = false) =>
+    set((state) => {
+      const { active, linked, linkedHistory, linkedFocusHistory, linkedFrom, slot } = state;
+      if (!inFront || active === null) return { active: entry, behind: null, ...NO_LINKS };
+      const focused = focusedElement();
+      // What plays there would go on unseen, and the keyboard follows what is in front.
+      for (const media of slot?.querySelectorAll?.<HTMLMediaElement>("video, audio") ?? [])
+        media.pause();
+      restoreFocus(slot);
+      return {
+        // It belongs where that viewer does, so the same thread stays beside it.
+        active: { ...entry, threadRef: active.threadRef, beside: active.beside === true },
+        behind: { entry: active, focused, linked, linkedHistory, linkedFocusHistory, linkedFrom },
+        ...NO_LINKS,
+      };
     }),
   update: (key, details) =>
-    set((state) =>
-      state.active?.key === key ? { active: { ...state.active, ...details } } : state,
-    ),
+    set((state) => {
+      if (state.active?.key === key) return { active: { ...state.active, ...details } };
+      const { behind } = state;
+      return behind?.entry.key === key
+        ? { behind: { ...behind, entry: { ...behind.entry, ...details } } }
+        : state;
+    }),
   close: (key) =>
     set((state) =>
-      state.active?.key === key
-        ? {
-            active: null,
-            linked: null,
-            linkedHistory: [],
-            linkedFocusHistory: [],
-            linkedFrom: null,
-          }
-        : state,
+      state.active?.key === key ? { active: null, behind: null, ...NO_LINKS } : state,
     ),
+  leave: (key) =>
+    set((state) => {
+      // A viewer that ends out of sight is not one to come back to.
+      if (state.behind?.entry.key === key) return { behind: null };
+      if (state.active?.key !== key) return state;
+      if (state.behind === null) return { active: null, ...NO_LINKS };
+      const { entry, focused, ...links } = state.behind;
+      // A link target takes focus itself as it mounts again.
+      if (links.linked === null) restoreFocus(focused, state.slot);
+      return { active: entry, behind: null, ...links };
+    }),
   setSlot: (slot) => set({ slot }),
   setActionsSlot: (actionsSlot) => set({ actionsSlot }),
   setThreadComposerSlot: (threadComposerSlot) => set({ threadComposerSlot }),
@@ -408,6 +445,8 @@ export function useViewerOverlay(options: {
   /** Steps back one level inside the viewer; the header shows Back while it is set. */
   readonly onBack?: (() => void) | null | undefined;
   readonly collapseThreadOnOpen?: boolean;
+  /** Opens in front of the viewer that is open, which stays mounted and is there to go back to. */
+  readonly inFront?: boolean | undefined;
   readonly onClose: () => void;
 }): ViewerOverlaySlots | null {
   const key = useId();
@@ -416,7 +455,7 @@ export function useViewerOverlay(options: {
   onCloseRef.current = options.onClose;
   const onBackRef = useRef(options.onBack);
   onBackRef.current = options.onBack;
-  const { open, title, collapseThreadOnOpen } = options;
+  const { open, title, collapseThreadOnOpen, inFront } = options;
   const kind = options.kind ?? "File";
   const badge = options.badge ?? null;
   const tone = options.tone ?? null;
@@ -446,15 +485,18 @@ export function useViewerOverlay(options: {
     const store = useViewerOverlayStore.getState();
     let disposed = false;
     const claim = () => {
-      store.open({
-        key,
-        ...detailsRef.current(),
-        beside,
-        threadRef:
-          environmentId !== undefined && threadId !== undefined
-            ? { environmentId, threadId }
-            : null,
-      });
+      store.open(
+        {
+          key,
+          ...detailsRef.current(),
+          beside,
+          threadRef:
+            environmentId !== undefined && threadId !== undefined
+              ? { environmentId, threadId }
+              : null,
+        },
+        inFront,
+      );
       if (collapseThreadOnOpen) store.setThreadCollapsed(true);
     };
     // Every viewer, including reports and lazy file viewers, replaces the
@@ -473,14 +515,14 @@ export function useViewerOverlay(options: {
     } else claim();
     // The overlay closing, or another viewer taking it, closes this one.
     const unsubscribe = useViewerOverlayStore.subscribe((state, previous) => {
-      if (previous.active?.key === key && state.active?.key !== key) onCloseRef.current();
+      if (isOpenViewer(previous, key) && !isOpenViewer(state, key)) onCloseRef.current();
     });
     return () => {
       disposed = true;
       unsubscribe();
-      useViewerOverlayStore.getState().close(key);
+      useViewerOverlayStore.getState().leave(key);
     };
-  }, [beside, collapseThreadOnOpen, environmentId, key, open, threadId]);
+  }, [beside, collapseThreadOnOpen, environmentId, inFront, key, open, threadId]);
 
   // A new title or trail changes the header in place; the overlay stays open.
   useEffect(() => {
@@ -488,10 +530,16 @@ export function useViewerOverlay(options: {
   }, [badge, canGoBack, detail, key, kind, open, origin, title, tone, trailKey]);
 
   const active = useViewerOverlayStore((state) => state.active?.key === key);
+  const mounted = useViewerOverlayStore((state) => isOpenViewer(state, key));
   const content = useViewerOverlayStore((state) => state.slot);
   const actions = useViewerOverlayStore((state) => state.actionsSlot);
-  return open && active && content ? { content, actions } : null;
+  // The header is for the viewer in front.
+  return open && mounted && content ? { content, actions: active ? actions : null } : null;
 }
+
+/** In front, or behind the one that is. */
+const isOpenViewer = (state: ViewerOverlayState, key: string) =>
+  state.active?.key === key || state.behind?.entry.key === key;
 
 /**
  * Keys pressed while the viewer's content area itself has focus, as it does
@@ -509,6 +557,8 @@ export function useViewerContentKeys(
   useEffect(() => {
     if (content === null) return;
     const listener = (event: KeyboardEvent) => {
+      // Both viewers share this area, and the one behind must not page unseen.
+      if (useViewerOverlayStore.getState().behind !== null) return;
       if (event.target === content && !event.defaultPrevented) handlerRef.current(event);
     };
     content.addEventListener("keydown", listener);

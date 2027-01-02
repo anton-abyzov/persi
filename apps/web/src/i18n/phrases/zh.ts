@@ -2974,6 +2974,8 @@ export const zh: PhraseCatalog = {
   "Search artifacts": "搜索产物",
   "No artifacts match “{query}”.": "没有与“{query}”匹配的产物。",
   "View source": "查看源码",
+  "Edit video": "编辑视频",
+  "Close editor": "关闭编辑器",
   "Edit citation comment": "编辑引用评论",
   "Add comment to citation": "为引用添加评论",
   "Comment on selected text": "评论所选文字",

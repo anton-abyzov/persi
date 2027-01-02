@@ -6,17 +6,27 @@ import {
   attachmentPreviewKind,
   FILE_TEXT_PREVIEW_MAX_BYTES,
 } from "@specweave-studio/shared/filePreview";
-import { ChevronRightIcon, DownloadIcon, Trash2Icon, WrapTextIcon, XIcon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  DownloadIcon,
+  ScissorsIcon,
+  Trash2Icon,
+  WrapTextIcon,
+  XIcon,
+} from "lucide-react";
 import { Check, Code2, Copy, Eye, Table2 } from "lucide";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
+import type { ExpandedImageItem } from "~/components/chat/ExpandedImagePreview";
 import ChatMarkdown from "~/components/ChatMarkdown";
+import { editableVideo, editVideo, hasVideoEditor } from "~/components/media/protectVideoSession";
 import { MorphIcon } from "~/components/MorphIcon";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { toastManager } from "~/components/ui/toast";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useClientSettings } from "~/hooks/useSettings";
+import { useTx } from "~/i18n";
 import { maskMarkdownFrontmatter } from "~/lib/markdownFrontmatter";
 import { cn } from "~/lib/utils";
 
@@ -67,6 +77,8 @@ export function AttachmentFilePreview(props: {
   /** Zero when unknown. */
   sizeBytes: number;
   file?: Blob | null;
+  /** Names an unsent video `file`, so its edit is found again once it is sent. */
+  editKeys?: ReadonlyArray<string>;
   asset?: { environmentId: EnvironmentId; attachmentId: string };
   /** An agent's HTML render, shown in the app theme. */
   htmlRender?: boolean;
@@ -75,6 +87,7 @@ export function AttachmentFilePreview(props: {
   onRemove?: () => void;
   onClose?: () => void;
 }) {
+  const tx = useTx();
   const kind = attachmentPreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
   const renderedMode =
@@ -103,6 +116,7 @@ export function AttachmentFilePreview(props: {
     [resource],
   );
   const prepareDownload = useAssetUrlRefresh(props.asset?.environmentId ?? null, downloadResource);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const [saving, setSaving] = useState(false);
   const [localUrl, setLocalUrl] = useState<string | null>(null);
   const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
@@ -233,6 +247,23 @@ export function AttachmentFilePreview(props: {
     })();
   };
 
+  const { asset, editKeys, file, name } = props;
+  const video: ExpandedImageItem | null =
+    kind !== "video" || !url || failure !== null
+      ? null
+      : file
+        ? editKeys && hasVideoEditor()
+          ? { src: null, file, editKeys, name, type: "video", autoPlay: false }
+          : null
+        : asset && resource
+          ? editableVideo({
+              kind: "video",
+              name,
+              src: null,
+              asset: { environmentId: asset.environmentId, resource },
+            })
+          : null;
+
   const body = failure ? (
     <FileSurfaceFailure
       message={failure}
@@ -271,6 +302,7 @@ export function AttachmentFilePreview(props: {
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video
+        ref={videoRef}
         controls
         playsInline
         src={url}
@@ -342,6 +374,20 @@ export function AttachmentFilePreview(props: {
             onPress={() => copyToClipboard(content.text, undefined)}
           >
             <MorphIcon className="size-3.5" icon={isCopied ? Check : Copy} />
+          </FileSurfaceAction>
+        ) : null}
+        {video ? (
+          <FileSurfaceAction
+            label={tx("Edit video")}
+            onPress={() => {
+              videoRef.current?.pause();
+              editVideo(video, {
+                origin: props.origin ?? "Attachment",
+                opened: props.onClose,
+              });
+            }}
+          >
+            <ScissorsIcon className="size-3.5" />
           </FileSurfaceAction>
         ) : null}
         {url ? (

@@ -1009,6 +1009,11 @@ code {
   outline: none;
 }
 
+/* The video editor in front of a viewer, which stays mounted beside it, hidden. */
+.viewer-overlay-content[data-viewer-covered] > :not([data-viewer-in-front]) {
+  display: none;
+}
+
 /* A link target in the viewer's place; the viewer stays mounted, hidden. */
 .viewer-overlay-content[hidden],
 .viewer-overlay-actions[hidden] {

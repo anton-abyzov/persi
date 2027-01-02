@@ -3095,6 +3095,8 @@ export const de: PhraseCatalog = {
   "Search artifacts": "Artefakte durchsuchen",
   "No artifacts match “{query}”.": "Keine Artefakte passen zu „{query}“.",
   "View source": "Quelltext anzeigen",
+  "Edit video": "Video bearbeiten",
+  "Close editor": "Editor schließen",
   "Edit citation comment": "Zitatkommentar bearbeiten",
   "Add comment to citation": "Kommentar zum Zitat hinzufügen",
   "Comment on selected text": "Markierten Text kommentieren",

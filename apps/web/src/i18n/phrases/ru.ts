@@ -3075,6 +3075,8 @@ export const ru: PhraseCatalog = {
   "Search artifacts": "Поиск артефактов",
   "No artifacts match “{query}”.": "Нет артефактов, подходящих под «{query}».",
   "View source": "Показать исходник",
+  "Edit video": "Редактировать видео",
+  "Close editor": "Закрыть редактор",
   "Edit citation comment": "Изменить комментарий к цитате",
   "Add comment to citation": "Добавить комментарий к цитате",
   "Comment on selected text": "Прокомментировать выделенный текст",

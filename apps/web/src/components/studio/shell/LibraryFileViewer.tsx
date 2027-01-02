@@ -1,3 +1,4 @@
+import { mediaFileReference } from "@specweave-studio/client-runtime/media-reference";
 import type { AssetResource, EnvironmentId } from "@specweave-studio/contracts";
 import { filePreviewKind } from "@specweave-studio/shared/filePreview";
 import { SHEET_ARTIFACT_SUFFIX } from "@specweave-studio/shared/officeSheet";
@@ -18,6 +19,7 @@ import { FilePreviewCard, HostDeckPreview } from "../../files/DeckPreview";
 import { hostFilePreview, noPreviewReason } from "../../files/hostFilePreview";
 import { HostDocumentPreview, HostWorkbookPreview } from "../../files/OfficeDocumentPreview";
 import { useProjectFileQuery } from "../../files/projectFilesQueryState";
+import { EditVideoButton } from "../../media/EditVideoButton";
 import { SheetFileView } from "../../office/SheetFileView";
 import { FormFileView } from "../../office/form/FormFileView";
 import { WhiteboardFileView } from "../../office/whiteboard/WhiteboardFileView";
@@ -157,6 +159,13 @@ export function LibraryFileViewer(props: {
     if (next) props.onPath(next.path);
   };
   const absolute = hostPath(props.workspaceRoot, file.path);
+  const videoResource = useMemo(
+    () =>
+      PLAYABLE_VIDEO.test(file.path)
+        ? libraryAssetResource(props.workspaceRoot, absolute, "video")
+        : null,
+    [absolute, file.path, props.workspaceRoot],
+  );
   const date = formatViewerDate(file.modifiedAt);
   const slots = useViewerOverlay({
     open: true,
@@ -206,6 +215,13 @@ export function LibraryFileViewer(props: {
         >
           {sourceFor === file.path ? "Preview" : "View source"}
         </Button>
+      ) : null}
+      {videoResource ? (
+        <EditVideoButton
+          name={file.name}
+          asset={{ environmentId: props.environmentId, resource: videoResource }}
+          reference={mediaFileReference(absolute, props.workspaceRoot)}
+        />
       ) : null}
       {props.extraActions}
       <ViewerFileActions environmentId={props.environmentId} path={absolute} name={file.name} />

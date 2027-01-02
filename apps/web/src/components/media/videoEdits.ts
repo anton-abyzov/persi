@@ -4,6 +4,7 @@
  * durability, so an edit outlives Close, Quit, an app update and the thread it
  * was made in. Nothing here is removed unless the user deletes the edit.
  */
+import type { ScopedThreadRef } from "@specweave-studio/contracts";
 import { create } from "zustand";
 import { accountScopedName } from "~/connection/accountNamespace";
 import { randomUUID } from "~/lib/utils";
@@ -158,15 +159,28 @@ export const canKeepVideoEdits = () => currentStorage() !== null;
 export const attachmentEditKey = (environmentId: string, attachmentId: string) =>
   JSON.stringify([environmentId, "attachment", attachmentId]);
 
+/** An unsent video by its place in the draft and, once uploaded, by the attachment it becomes. */
+export const draftEditKeys = (
+  id: string,
+  uploaded?: { readonly environmentId: string; readonly attachmentId: string },
+): ReadonlyArray<string> => [
+  "draft:" + id,
+  ...(uploaded ? [attachmentEditKey(uploaded.environmentId, uploaded.attachmentId)] : []),
+];
+
 /** What names the video itself. A signed or `blob:` address changes; what it was made for does not. */
 export function videoEditSources(item: ExpandedImageItem): ReadonlyArray<string> {
   if (item.editKeys?.length) return item.editKeys;
-  const asset = item.actionsSource?.asset;
+  const { asset, reference } = item.actionsSource ?? {};
   if (asset)
     return [
       asset.resource._tag === "attachment"
         ? attachmentEditKey(asset.environmentId, asset.resource.attachmentId)
         : JSON.stringify([asset.environmentId, asset.resource]),
+      // One file is a different resource in a reply, a linked document and the Library.
+      ...(reference?.kind === "file"
+        ? [JSON.stringify([asset.environmentId, "file", reference.path])]
+        : []),
     ];
   return [item.originalUrl ?? item.src?.split("#")[0] ?? item.name];
 }
@@ -591,16 +605,44 @@ export async function interruptedVideoEdits(): Promise<ReadonlyArray<VideoEdit>>
   );
 }
 
-/** The saved edit to show in the viewer, away from the thread it was made in. */
+/** A video to edit, picked where it was shown. */
+export interface PickedVideo {
+  readonly item: ExpandedImageItem;
+  /** Shown beside the editor. */
+  readonly threadRef: ScopedThreadRef | null;
+  /** Where it was shown when no thread names it. */
+  readonly origin?: string | undefined;
+}
+
+let fileUrl: string | null = null;
+/** An unsent file's address while it is edited: the preview it was picked in revokes its own. */
+function addressFile(file: Blob | undefined): string | null {
+  if (fileUrl !== null) URL.revokeObjectURL(fileUrl);
+  fileUrl = file ? URL.createObjectURL(file) : null;
+  return fileUrl;
+}
+
+/** What the shell shows in its editor: a saved edit, away from its thread, or a picked video. */
 export const useResumedVideoEdit = create<{
   readonly edit: VideoEdit | null;
+  readonly picked: PickedVideo | null;
   /** Counts the times one was opened, so Resume works again on the edit in view. */
   readonly visit: number;
   readonly resume: (edit: VideoEdit | null) => void;
+  readonly pick: (video: PickedVideo) => void;
 }>()((set) => ({
   edit: null,
+  picked: null,
   visit: 0,
-  resume: (edit) => set((state) => ({ edit, visit: state.visit + 1 })),
+  resume: (edit) => {
+    addressFile(undefined);
+    set((state) => ({ edit, picked: null, visit: state.visit + 1 }));
+  },
+  pick: (video) => {
+    const src = addressFile(video.item.file);
+    const picked = src === null ? video : { ...video, item: { ...video.item, src } };
+    set((state) => ({ edit: null, picked, visit: state.visit + 1 }));
+  },
 }));
 
 interface OpenEditor {

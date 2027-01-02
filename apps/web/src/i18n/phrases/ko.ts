@@ -3055,6 +3055,8 @@ export const ko: PhraseCatalog = {
   "Search artifacts": "아티팩트 검색",
   "No artifacts match “{query}”.": "“{query}”와 일치하는 아티팩트가 없습니다.",
   "View source": "소스 보기",
+  "Edit video": "동영상 편집",
+  "Close editor": "편집기 닫기",
   "Edit citation comment": "인용 댓글 편집",
   "Add comment to citation": "인용에 댓글 추가",
   "Comment on selected text": "선택한 텍스트에 댓글",
