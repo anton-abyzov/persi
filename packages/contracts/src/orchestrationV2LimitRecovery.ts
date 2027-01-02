@@ -7,6 +7,7 @@ export const OrchestrationV2LimitAvailability = Schema.Struct({
   checkedAt: IsoDateTime,
   retryAt: IsoDateTime,
   status: Schema.Literals(["allowed", "denied", "unknown", "changed"]),
+  reason: Schema.optional(Schema.String),
   threadUpdatedAt: IsoDateTime,
   affinity: Schema.optional(
     Schema.Struct({
@@ -27,6 +28,7 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
   checkNow: Schema.optional(Schema.Boolean),
   availability: Schema.optional(OrchestrationV2LimitAvailability),
   explicitArm: Schema.optional(Schema.Boolean),
+  spentWindowIds: Schema.optional(Schema.Array(Schema.String)),
   armedAffinity: Schema.optional(OrchestrationV2LimitAvailability.fields.affinity.schema),
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;

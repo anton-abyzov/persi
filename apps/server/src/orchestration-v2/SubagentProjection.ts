@@ -72,6 +72,7 @@ export function makeSubagentChildThread(input: {
   // advisor and review choices and purpose are the parent's own too: a child
   // follows its project, and is an advisor only when it was started as one.
   const {
+    limitRecovery: _limitRecovery,
     lifecycleReceipt: _lifecycleReceipt,
     lifecycleRevision: _lifecycleRevision,
     advisorMode: _advisorMode,

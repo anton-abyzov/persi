@@ -159,22 +159,32 @@ describe("usage-limit recovery when the same subscription clears early", () => {
     }),
   );
 
-  it.effect("after a restart that finds the limit already cleared, waits for the reset", () =>
+  it.effect("remembers the spent window after a restart and accepts its later reset", () =>
     Effect.gen(function* () {
+      let live = read(0, { fable: 100 });
       const h = claudeSweepHarness({
         thread: fableStop(),
         globalAutoResume: true,
-        provider: (at) => read(at, { fable: at === 0 ? 100 : 0 }),
+        provider: () => live,
       });
       h.state.snapshot = read(0, { fable: 100 });
       yield* h.sweep;
       yield* TestClock.adjust("1 hour");
-      h.state.snapshot = read(HOUR, { fable: 0 });
-      // A fresh sweep per call: nothing it saw spent survives, as after a restart.
+      assert.deepEqual(h.state.current.limitRecovery?.spentWindowIds, ["seven_day_fable"]);
+      const rolled = read(HOUR);
+      live = h.state.snapshot = {
+        ...rolled,
+        usageLimits: {
+          ...rolled.usageLimits!,
+          windows: rolled.usageLimits!.windows.map((w) => ({
+            ...w,
+            resetsAt: iso(RESET + 48 * HOUR),
+          })),
+        },
+      };
+      // A new sweep has no in-memory record of the original full window.
       yield* h.sweep;
-      yield* TestClock.adjust("3 minutes");
-      yield* h.sweep;
-      assert.deepEqual(resumes(h.state.commands), []);
+      assert.lengthOf(resumes(h.state.commands), 1);
     }),
   );
 

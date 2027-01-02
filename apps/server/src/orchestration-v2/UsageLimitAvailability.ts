@@ -33,6 +33,7 @@ export class UsageLimitAvailability extends Context.Service<
   {
     readonly bind: (
       id: ProviderInstanceId,
+      policyStopMs?: number,
     ) => Effect.Effect<NonNullable<OrchestrationV2LimitAvailability["affinity"]> | null>;
     readonly check: (thread: Projections.ProjectionLimitRecoveryCandidate) => Effect.Effect<Result>;
   }
@@ -55,7 +56,7 @@ export const layer = Layer.effect(
     // One bounded metadata probe per profile per minute, including repeated manual clicks.
     // Durable retryAt below also preserves automatic backoff across server restarts.
     const lastChecks = new Map<ProviderInstanceId, number>();
-    const bind = (id: ProviderInstanceId) =>
+    const bind = (id: ProviderInstanceId, policyStopMs?: number) =>
       Effect.gen(function* () {
         const instance = yield* instances.getInstance(id);
         const current = (yield* providers.getProviders).find((p) => p.instanceId === id);
@@ -65,6 +66,9 @@ export const layer = Layer.effect(
           !instance?.enabled ||
           instance.driverKind !== "codex" ||
           !quotaPoolId ||
+          (policyStopMs !== undefined &&
+            (!Number.isFinite(policyStopMs) ||
+              Date.parse(current?.usageLimits?.accountChangedAt ?? "") >= policyStopMs)) ||
           !nativeSnapshotAuthorized(current, now) ||
           !freshObservation(current?.usageLimits?.quotaPoolObservedAt, now)
         )
@@ -82,8 +86,13 @@ export const layer = Layer.effect(
         if (instance && instance.driverKind !== "codex") return { codex: false, observation: null };
         const now = yield* Clock.currentTimeMillis;
         const previous = thread.limitRecovery?.availability;
-        if (!isLimitRecoveryCandidate(thread) || !thread.limitRecovery)
+        if (
+          !isLimitRecoveryCandidate(thread) ||
+          !thread.limitRecovery ||
+          thread.limitRecovery.runId !== thread.latestRunId
+        )
           return { codex: true, observation: null };
+        const recovery = thread.limitRecovery;
         const before = (yield* providers.getProviders).find(
           (p) => p.instanceId === thread.providerInstanceId,
         );
@@ -91,7 +100,7 @@ export const layer = Layer.effect(
         const key = instance
           ? fingerprint(instance.continuationIdentity.continuationKey)
           : undefined;
-        const affinity =
+        let affinity =
           thread.limitRecovery.armedAffinity ??
           previous?.affinity ??
           (key && beforePool
@@ -109,19 +118,20 @@ export const layer = Layer.effect(
             codex: true,
             observation: null,
             mayResume:
+              !!thread.limitRecovery.armedAffinity &&
               !!affinity &&
               affinity.continuationKey === key &&
               affinity.quotaPoolId === beforePool &&
               nativeSnapshotAuthorized(before, now) &&
               before?.usageLimits?.ordinaryUsageAllowed === true &&
               freshObservation(before.usageLimits.nativeAllowanceObservedAt, now) &&
-              !nativeQuotaDenied(before.usageLimits, now),
+              !nativeQuotaDenied(before.usageLimits, now, thread.model),
           };
         lastChecks.set(thread.providerInstanceId, now);
         const observe = (
           status: OrchestrationV2LimitAvailability["status"],
           at: number,
-          identity = affinity,
+          reason?: string,
         ): Result => ({
           codex: true,
           mayResume: status === "allowed",
@@ -130,10 +140,11 @@ export const layer = Layer.effect(
             retryAt: DateTime.formatIso(DateTime.makeUnsafe(at + LIMIT_CHECK_INTERVAL_MS)),
             threadUpdatedAt: DateTime.formatIso(thread.updatedAt),
             status,
-            ...(identity ? { affinity: identity } : {}),
+            ...(affinity ? { affinity } : {}),
+            ...(reason ? { reason } : {}),
           },
         });
-        if (!instance?.enabled || !key) return observe("unknown", now);
+        if (!instance?.enabled || !key) return observe("unknown", now, "profile");
         if (
           affinity &&
           (affinity.instanceId !== thread.providerInstanceId ||
@@ -142,25 +153,25 @@ export const layer = Layer.effect(
         )
           return observe("changed", now);
         const result = yield* Effect.gen(function* () {
-          const refreshed = yield* providers.refreshInstance(thread.providerInstanceId);
+          const refreshed = yield* providers.refreshInstance(thread.providerInstanceId, {
+            fresh: true,
+          });
           const current = refreshed.find((p) => p.instanceId === thread.providerInstanceId);
           const afterInstance = yield* instances.getInstance(thread.providerInstanceId);
           const at = yield* Clock.currentTimeMillis;
           const limits = current?.usageLimits;
-          if (afterInstance !== instance || (affinity && pool(current) !== affinity.quotaPoolId))
+          const livePool = pool(current);
+          if (
+            afterInstance !== instance ||
+            (affinity && livePool && livePool !== affinity.quotaPoolId)
+          )
             return observe("changed", at);
-          if (!affinity)
-            return observe(
-              "unknown",
-              at,
-              pool(current)
-                ? {
-                    instanceId: thread.providerInstanceId,
-                    continuationKey: key,
-                    quotaPoolId: pool(current)!,
-                  }
-                : undefined,
-            );
+          if (!livePool) return observe("unknown", at, "missing-pool");
+          affinity ??= {
+            instanceId: thread.providerInstanceId,
+            continuationKey: key,
+            quotaPoolId: livePool,
+          };
           const observedAt = Date.parse(limits?.nativeAllowanceObservedAt ?? "");
           if (
             !nativeSnapshotAuthorized(current, at) ||
@@ -171,17 +182,19 @@ export const layer = Layer.effect(
             observedAt < now ||
             observedAt <= DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt)
           )
-            return observe("unknown", at);
-          if (nativeQuotaDenied(limits, at)) return observe("denied", at);
+            return observe("unknown", at, "stale");
+          // An observed identity alone is not authority to adopt today's account
+          // for a stop stored before binding, or one armed while the read was stale.
+          if (recovery.autoResume && !recovery.armedAffinity) {
+            const changed = Date.parse(limits.accountChangedAt ?? "");
+            if (!thread.latestRunCompletedAt || !Number.isFinite(changed))
+              return observe("unknown", at, "unbound");
+            if (changed >= DateTime.toEpochMillis(thread.latestRunCompletedAt))
+              return observe("changed", at);
+          }
+          if (nativeQuotaDenied(limits, at, thread.model)) return observe("denied", at);
           if (limits.ordinaryUsageAllowed !== true || limits.spendControlReached === true)
-            return observe("unknown", at);
-          // Old failures never carried account identity. A new account read cannot
-          // retroactively bind that run; an explicit user arm is required.
-          if (
-            thread.limitRecovery?.autoResume &&
-            (thread.limitRecovery.explicitArm !== true || !thread.limitRecovery.armedAffinity)
-          )
-            return observe("unknown", at);
+            return observe("unknown", at, "allowance");
           const stored = yield* projections.getThread(thread.id);
           const runtime = yield* policy.resolve({
             thread: stored,
@@ -196,14 +209,14 @@ export const layer = Layer.effect(
           const completedAt = yield* Clock.currentTimeMillis;
           if (finalInstance !== instance || pool(finalSnapshot) !== affinity.quotaPoolId)
             return observe("changed", completedAt);
-          if (nativeQuotaDenied(finalSnapshot?.usageLimits, completedAt))
+          if (nativeQuotaDenied(finalSnapshot?.usageLimits, completedAt, thread.model))
             return observe("denied", completedAt);
           if (
             !nativeSnapshotAuthorized(finalSnapshot, completedAt) ||
             finalSnapshot?.usageLimits?.ordinaryUsageAllowed !== true ||
             !freshObservation(finalSnapshot.usageLimits.nativeAllowanceObservedAt, completedAt)
           )
-            return observe("unknown", completedAt);
+            return observe("unknown", completedAt, "final-read");
           return observe("allowed", observedAt);
         }).pipe(
           Effect.timeoutOption("20 seconds"),
@@ -211,7 +224,7 @@ export const layer = Layer.effect(
         );
         return Option.isSome(result)
           ? result.value
-          : observe("unknown", yield* Clock.currentTimeMillis);
+          : observe("unknown", yield* Clock.currentTimeMillis, "probe-or-admission");
       }),
     });
   }),

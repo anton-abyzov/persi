@@ -48,6 +48,7 @@ import {
   LIMIT_REARM_MAX_DELAY_MS,
   SUBSCRIPTION_CHECK_INTERVAL_MS,
   accountChangeMark,
+  accountChangeOf,
   accountChangeShowsRoom,
   derivedLimitResumeAt,
   earlyRoomMark,
@@ -168,7 +169,9 @@ export function limitRecoveryCommand(
     (!early && !waited) ||
     // A Codex availability check binds the old account's pool; another
     // subscription with room is proof of its own.
-    (recovery.availability !== undefined && !permitted && !accountChanged) ||
+    ((recovery.availability !== undefined || recovery.armedAffinity) &&
+      !permitted &&
+      !accountChanged) ||
     recoverySnoozeBlocks(thread, nowMs, early)
   )
     return null;
@@ -296,7 +299,7 @@ interface LimitBlockedProgress {
   readonly failed: ReadonlyMap<ThreadId, number>;
 }
 
-/** The least time between two resumes on one instance after its account changed. */
+/** The least time between automatic resumes on one provider instance. */
 export const ACCOUNT_RESUME_SPACING_MS = 5_000;
 
 export const makeSweep = Effect.gen(function* () {
@@ -452,9 +455,25 @@ export const makeSweep = Effect.gen(function* () {
         ) === "room"
       );
     });
-  // Per stopped run, the windows seen spent for it: an early-room proof must
-  // see each again with room, so a read that leaves one out proves nothing.
-  const spentForRun = yield* Ref.make<ReadonlyMap<string, ReadonlyArray<string>>>(new Map());
+  const armWindows = (thread: ProjectionStore.ProjectionLimitRecoveryCandidate) =>
+    Effect.gen(function* () {
+      if (Option.isNone(registry) || !thread.latestRunId || !hasValidLimitReset(thread)) return {};
+      const provider = (yield* registry.value.getProviders).find(
+        (entry) => entry.instanceId === thread.providerInstanceId,
+      );
+      if (
+        provider?.driver === "codex" ||
+        Date.parse(provider?.usageLimits?.accountChangedAt ?? "") > limitStopMs(thread)
+      )
+        return {};
+      const ids = spentWindowIdsForModel(
+        provider,
+        limitStopMs(thread),
+        yield* Clock.currentTimeMillis,
+        thread.model,
+      );
+      return ids.length ? { limitSpentWindows: { runId: thread.latestRunId, ids } } : {};
+    });
   /**
    * When a read of the stopped thread's own subscription, taken after the stop,
    * shows the limit that stopped it cleared before its reported reset, or
@@ -473,15 +492,19 @@ export const makeSweep = Effect.gen(function* () {
       const provider = (yield* registry.value.getProviders).find(
         (entry) => entry.instanceId === thread.providerInstanceId,
       );
-      const runId = String(thread.latestRunId);
+      if (Date.parse(provider?.usageLimits?.accountChangedAt ?? "") > stopMs) return null;
       const seen = spentWindowIdsForModel(provider, stopMs, nowMs, thread.model);
-      const known = (yield* Ref.get(spentForRun)).get(runId) ?? [];
+      const known = thread.limitRecovery?.spentWindowIds ?? [];
       const spentIds = [...new Set([...known, ...seen])];
       if (spentIds.length !== known.length)
-        yield* Ref.update(
-          spentForRun,
-          (previous) => new Map([...[...previous].slice(-255), [runId, spentIds]]),
-        );
+        yield* send({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(
+            `limit-windows:${thread.id}:${thread.latestRunId}:${spentIds.length}`,
+          ),
+          threadId: thread.id,
+          limitSpentWindows: { runId: thread.latestRunId, ids: spentIds },
+        });
       return earlyRoomShowsRoom({
         provider,
         stopMs,
@@ -573,7 +596,7 @@ export const makeSweep = Effect.gen(function* () {
         providers.find((provider) => provider.instanceId === thread.providerInstanceId);
       const known = own(yield* registry.value.getProviders);
       // A Codex stop keeps to its own availability check, which binds the
-      // account that stopped: a policy arm could never resume it.
+      // account that stopped. A sign-in alone cannot substitute for it.
       if (known?.driver === "codex") return null;
       const cached = limitReadShowsRoom(known, stopMs, nowMs, thread.model);
       if (cached !== "check") return cached === "room" ? at : null;
@@ -595,10 +618,10 @@ export const makeSweep = Effect.gen(function* () {
         ? at
         : null;
     });
-  // When each instance last sent a resume for an account change. Paused
+  // When each instance last started a recovery turn. Paused
   // threads follow one at a time, so a new account that fills up stops the
   // rest at its next read instead of taking every thread at once.
-  const accountResumedAt = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+  const instanceResumedAt = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
   // Per instance, the account change its limit-blocked threads are being
   // continued for: the threads that took their message, the ones whose send
   // failed and how often, and whether a pass found nothing left to send.
@@ -659,7 +682,7 @@ export const makeSweep = Effect.gen(function* () {
           continue;
         }
         // One turn per instance at a time, shared with the resumes below.
-        const lastAt = (yield* Ref.get(accountResumedAt)).get(instance);
+        const lastAt = (yield* Ref.get(instanceResumedAt)).get(instance);
         if (
           lastAt !== undefined &&
           nowMs - lastAt >= 0 &&
@@ -748,7 +771,7 @@ export const makeSweep = Effect.gen(function* () {
           if (outcome === "sent") {
             sentTo = shell.id;
             yield* Ref.update(
-              accountResumedAt,
+              instanceResumedAt,
               (previous) => new Map([...previous, [instance, nowMs]]),
             );
             break;
@@ -872,7 +895,7 @@ export const makeSweep = Effect.gen(function* () {
                 return;
               // Lock order: project admission -> settings -> metadata dispatch.
               // A completed settings write must precede this decision, or wait
-              // until its arm commits. Policy arms never bind native availability.
+              // until its arm commits. Only cached identity is read under the lock.
               yield* settings.withSettingsSnapshot((currentSettings) =>
                 Effect.gen(function* () {
                   const current = yield* readShell(thread.id);
@@ -905,7 +928,7 @@ export const makeSweep = Effect.gen(function* () {
                   // an arm; it is armed once it is back there.
                   const ranOn = yield* stoppedOn(current);
                   if (ranOn !== undefined && ranOn !== current.providerInstanceId) return;
-                  yield* send(freshArm);
+                  yield* send({ ...freshArm, ...(yield* armWindows(current)) });
                 }),
               );
             }),
@@ -1183,19 +1206,16 @@ export const makeSweep = Effect.gen(function* () {
             )
               return;
             if (!command) return;
-            const forAccountChange = command.commandId.includes(":acct:");
             const instance = String(thread.providerInstanceId);
-            if (forAccountChange) {
+            if (command.type === "message.dispatch") {
               const at = yield* Clock.currentTimeMillis;
-              const lastAt = (yield* Ref.get(accountResumedAt)).get(instance);
+              const lastAt = (yield* Ref.get(instanceResumedAt)).get(instance);
               if (
                 lastAt !== undefined &&
                 at - lastAt >= 0 &&
                 at - lastAt < ACCOUNT_RESUME_SPACING_MS
               )
                 return;
-            }
-            if (command.type === "message.dispatch") {
               // A process still busy on the previous subscription or needing a
               // restart would run the resume there or refuse it; wait until it
               // can be replaced (see replaceWhenIdle / restartRequired).
@@ -1203,6 +1223,25 @@ export const makeSweep = Effect.gen(function* () {
                 ? sessionManager.value.replacementPending
                 : undefined;
               if (pending && (yield* pending(thread.providerInstanceId, thread.id))) return;
+            }
+            // The subscription watch or a sign-in may have refreshed this
+            // instance after the native probe. Never reuse proof on another pool.
+            if (
+              checked.codex &&
+              command.type === "message.dispatch" &&
+              accountChangeOf(command.commandId) === null &&
+              Option.isSome(registry)
+            ) {
+              const bound = thread.limitRecovery?.armedAffinity;
+              const live = yield* availability.bind(thread.providerInstanceId);
+              if (
+                !live ||
+                !bound ||
+                live.instanceId !== bound.instanceId ||
+                live.continuationKey !== bound.continuationKey ||
+                live.quotaPoolId !== bound.quotaPoolId
+              )
+                return;
             }
             // Persisted recovery remains authoritative; never hold the settings
             // lock across continuation admission or provider work.
@@ -1236,7 +1275,7 @@ export const makeSweep = Effect.gen(function* () {
             // on it. A refused resume commits too (and replays as committed),
             // but starts no run for its message. Unreadable records keep the
             // spacing.
-            if (forAccountChange && sent && command.type === "message.dispatch") {
+            if (sent && command.type === "message.dispatch") {
               const records = yield* Effect.exit(
                 Effect.suspend(() => projections.getThreadRecords(thread.id, ["runs"])),
               );
@@ -1246,7 +1285,7 @@ export const makeSweep = Effect.gen(function* () {
               if (!started) return;
               const at = yield* Clock.currentTimeMillis;
               yield* Ref.update(
-                accountResumedAt,
+                instanceResumedAt,
                 (previous) => new Map([...previous, [instance, at]]),
               );
             }

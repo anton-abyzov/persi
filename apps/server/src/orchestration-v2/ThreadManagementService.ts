@@ -516,11 +516,20 @@ const make = Effect.gen(function* () {
       if (
         command.type === "thread.metadata.update" &&
         command.limitRecovery?.autoResume === true &&
-        !command.limitRecoveryPolicyArm &&
         Option.isSome(availability)
       ) {
-        const thread = (yield* orchestrator.getThreadRecords(command.threadId, [])).thread;
-        const affinity = yield* availability.value.bind(thread.providerInstanceId);
+        const { thread, runs } = yield* orchestrator.getThreadRecords(command.threadId, ["runs"], {
+          runIds: [command.limitRecovery.runId],
+        });
+        const stop = runs[0]?.completedAt;
+        const affinity = yield* availability.value.bind(
+          thread.providerInstanceId,
+          command.limitRecoveryPolicyArm
+            ? stop
+              ? DateTime.toEpochMillis(stop)
+              : -Infinity
+            : undefined,
+        );
         if (affinity)
           return yield* orchestrator.dispatch({ ...command, limitRecoveryAffinity: affinity });
       }

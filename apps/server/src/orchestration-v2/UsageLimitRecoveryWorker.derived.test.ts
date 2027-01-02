@@ -101,7 +101,11 @@ it.effect("continues a stop without a reset time once a read after it shows room
     assert.isDefined(resume.usageLimitRecoveryRequestId);
     assert.isUndefined(resume.manualContinuationOfRunId);
     assert.equal(resume.dispatchMode.type, "start_immediately");
-    // A repeated sweep sends the same command id, which the receipt store dedupes.
+    // No further dispatch during the instance spacing interval. A later sweep
+    // still sends the same id, which the receipt store dedupes.
+    yield* sweep;
+    assert.lengthOf(resumes(state.commands), 1);
+    yield* TestClock.adjust("5 seconds");
     yield* sweep;
     assert.equal(resumes(state.commands)[1]?.commandId, resume.commandId);
   }),

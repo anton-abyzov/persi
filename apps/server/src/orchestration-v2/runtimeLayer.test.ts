@@ -5243,6 +5243,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
   );
   it.effect.each([
     "early",
+    "policy-queue",
+    "policy-after-reset",
     "no-reset",
     "expired-reset",
     "cancel-race",

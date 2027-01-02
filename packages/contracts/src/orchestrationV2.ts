@@ -4275,6 +4275,8 @@ export type OrchestrationV2ServerCommand =
        * is a pause: a delegated task's parent is not told the child stopped.
        */
       readonly continuesInWorktree?: true;
+      /** Observed by the server on the stopped run's provider, never supplied by a client. */
+      readonly limitSpentWindows?: { readonly runId: RunId; readonly ids: ReadonlyArray<string> };
       readonly limitRecoveryAffinity?: NonNullable<OrchestrationV2LimitAvailability["affinity"]>;
       readonly limitAvailability?: {
         readonly runId: RunId;

@@ -864,7 +864,7 @@ function limitRecoveryResumeAllowed(
         : derivedAt > nowMs)) ||
     // A Codex availability check binds the old account's pool; a proven
     // change to another subscription is its own permission.
-    (recovery.availability !== undefined && !permitted) ||
+    ((recovery.availability !== undefined || recovery.armedAffinity) && !permitted) ||
     projection.thread.archivedAt !== null ||
     projection.thread.deletedAt !== null ||
     projection.thread.settledOverride === "settled" ||
@@ -2964,6 +2964,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     threadId: ThreadId,
     completedRunId: RunId,
   ) {
+    // A repeat failure still needs the previous arm for nextLimitChainAttempt.
+    // Retire it only after the newest executed turn actually succeeds.
+    const thread = yield* projectionStore.getThread(threadId);
+    if (thread.limitRecovery && thread.limitRecovery.runId !== completedRunId) {
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+      if (latestExecutedRun(runs)?.id === completedRunId) {
+        yield* writeSystemEvents([
+          {
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: yield* DateTime.now,
+            payload: { ...thread, limitRecovery: null },
+          },
+        ]);
+      }
+    }
     const held = yield* projectionStore.getHeldQueuedRuns(threadId);
     // Maintenance and notification turns can finish without anyone continuing
     // the parked work. Only a deliberate send or queue resume releases it.
@@ -4315,8 +4331,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.metadata.update": {
-          return {
-            ...(command.limitRecovery === undefined
+          const updated =
+            command.limitRecovery === undefined
               ? thread
               : threadWithLimitRecovery(
                   thread,
@@ -4325,7 +4341,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   now,
                   command.limitRecoveryPolicyArm,
                   command.limitRecoveryAffinity,
-                )),
+                );
+          const windows = command.limitSpentWindows;
+          const recovery = updated.limitRecovery;
+          return {
+            ...updated,
+            ...(windows && recovery?.runId === windows.runId
+              ? {
+                  limitRecovery: {
+                    ...recovery,
+                    spentWindowIds: [
+                      ...new Set([...(recovery.spentWindowIds ?? []), ...windows.ids]),
+                    ],
+                  },
+                }
+              : {}),
             ...(command.title === undefined
               ? {}
               : { title: command.title, automaticTitleSeed: null }),
