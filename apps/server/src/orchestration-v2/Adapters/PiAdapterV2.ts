@@ -2089,10 +2089,16 @@ export function makePiAdapterV2(
               recordString(command, "source") === "extension",
           )
         ) {
-          return yield* protocolError("Pi cannot change its reply style: extension not loaded");
+          const detail =
+            rulesChanged && instructionsChanged
+              ? "reply style or instructions"
+              : instructionsChanged
+                ? "agent instructions"
+                : "reply style";
+          return yield* protocolError(`Pi cannot change its ${detail}: extension not loaded`);
         }
         const args = instructionsChanged
-          ? `${rules} ${PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX}${encodeURIComponent(agentInstructions)}`
+          ? `${rules} ${PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX}${encodeURIComponent(agentInstructions.toWellFormed())}`
           : rules;
         appliedPromptRules = null;
         if (instructionsChanged) appliedAgentInstructions = null;

@@ -112,8 +112,26 @@ function runtimeMode(): RuntimeMode {
     : "full-access";
 }
 
+const AGENT_INSTRUCTIONS_SLOT = Symbol.for(AGENT_INSTRUCTIONS_ENV);
+
+function readAgentInstructions(): string {
+  const fromEnv = env(AGENT_INSTRUCTIONS_ENV);
+  if (fromEnv !== undefined) {
+    delete process.env[AGENT_INSTRUCTIONS_ENV];
+    Reflect.set(process, AGENT_INSTRUCTIONS_SLOT, fromEnv);
+    return fromEnv;
+  }
+  const stored = Reflect.get(process, AGENT_INSTRUCTIONS_SLOT);
+  return typeof stored === "string" ? stored : "";
+}
+
+function writeAgentInstructions(value: string): void {
+  delete process.env[AGENT_INSTRUCTIONS_ENV];
+  Reflect.set(process, AGENT_INSTRUCTIONS_SLOT, value);
+}
+
 function agentInstructions(): Array<string> {
-  const text = env(AGENT_INSTRUCTIONS_ENV)?.trim() ?? "";
+  const text = readAgentInstructions().trim();
   return text.length === 0 ? [] : ["<agent_instructions>\\n" + text + "\\n</agent_instructions>"];
 }
 
@@ -319,6 +337,8 @@ export default async function studioMcpExtension(pi: ExtensionAPI) {
     }
   });
 
+  // Move agentInstructions off process.env before any shell tool runs while keeping it across session-switch reloads.
+  readAgentInstructions();
   // Kept in the environment so it outlives a session switch, which reloads extensions.
   const responseStyleCommand = env(RESPONSE_STYLE_COMMAND_ENV);
   if (responseStyleCommand !== undefined) {
@@ -335,9 +355,9 @@ export default async function studioMcpExtension(pi: ExtensionAPI) {
           } else if (token.startsWith(AGENT_INSTRUCTIONS_ARGUMENT_PREFIX)) {
             const encoded = token.slice(AGENT_INSTRUCTIONS_ARGUMENT_PREFIX.length);
             try {
-              process.env[AGENT_INSTRUCTIONS_ENV] = encoded.length === 0 ? "" : decodeURIComponent(encoded);
+              writeAgentInstructions(encoded.length === 0 ? "" : decodeURIComponent(encoded));
             } catch {
-              process.env[AGENT_INSTRUCTIONS_ENV] = encoded;
+              writeAgentInstructions(encoded);
             }
           }
         }

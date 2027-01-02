@@ -615,7 +615,11 @@ describe("PiAdapterV2", () => {
           .allRequests()
           .filter(({ type }) => type === "prompt")
           .map(({ message }) => message);
-      const turn = (ordinal: number, agentInstructions?: string) =>
+      const turn = (
+        ordinal: number,
+        agentInstructions?: string,
+        responseStyle: "concise" | "detailed" = "concise",
+      ) =>
         Effect.gen(function* () {
           const before = prompts().length;
           yield* startTurn(
@@ -629,6 +633,7 @@ describe("PiAdapterV2", () => {
             THREAD_ID,
             ProviderAdapterV2RuntimePolicy.make({
               ...runtimePolicy,
+              responseStyle,
               ...(agentInstructions === undefined ? {} : { agentInstructions }),
             }),
           );
@@ -651,11 +656,24 @@ describe("PiAdapterV2", () => {
       ]);
       // Turn 3 with unchanged instructions sends no update command.
       assert.deepEqual(yield* turn(3, updated), ["Turn 3"]);
-      // Turn 4 clearing instructions sends empty instructions token.
+      // Turn 4 changing only reply style omits instructions token so existing instructions stay intact.
       fake.queueCommands(styleCommand);
-      assert.deepEqual(yield* turn(4, undefined), [
-        `/${command} concise ${PI_FULL_ACCESS_DECISIONS_ARGUMENT} ${PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX}`,
+      assert.deepEqual(yield* turn(4, updated, "detailed"), [
+        `/${command} detailed ${PI_FULL_ACCESS_DECISIONS_ARGUMENT}`,
         "Turn 4",
+      ]);
+      // Turn 5 with lone UTF-16 surrogate sanitizes instead of throwing URIError.
+      const malformed = "Global \uD800 rule";
+      fake.queueCommands(styleCommand);
+      assert.deepEqual(yield* turn(5, malformed, "detailed"), [
+        `/${command} detailed ${PI_FULL_ACCESS_DECISIONS_ARGUMENT} ${PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX}${encodeURIComponent(malformed.toWellFormed())}`,
+        "Turn 5",
+      ]);
+      // Turn 6 clearing instructions sends empty instructions token.
+      fake.queueCommands(styleCommand);
+      assert.deepEqual(yield* turn(6, undefined, "detailed"), [
+        `/${command} detailed ${PI_FULL_ACCESS_DECISIONS_ARGUMENT} ${PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX}`,
+        "Turn 6",
       ]);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
