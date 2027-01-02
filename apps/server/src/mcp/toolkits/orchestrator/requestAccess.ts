@@ -126,7 +126,7 @@ export const requestAccess = (
     }
     const selfApp = (name: string) =>
       invalid(
-        `${name} cannot be granted: ${AccessGate.SELF_CONTROL_REFUSAL} Leave it out of apps; computer_open and computer_screenshot work on it without access.`,
+        `${name} cannot be granted: ${AccessGate.SELF_CONTROL_REFUSAL} Leave it out of apps. computer_open can bring Persi forward. Targeted screenshots and input are blocked.`,
       );
     const named = apps.find((app) => AccessGate.isSpecWithCodeApp(app));
     if (named !== undefined) return yield* selfApp(named);
