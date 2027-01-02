@@ -59,6 +59,45 @@ class ShellSummariesCacheTest {
         assertEquals("Thread 2 (edited)", rowB(second).title)
     }
 
+    @Test fun unrelatedMachinesKeepTheirRowsWhenAPeerArrivesAndAddsAThread() {
+        val cache = ShellSummaries.Cache()
+        val fleet = MutableList(19) { i ->
+            ShellSummaries.Machine("env-$i", "Host $i", online = i != 0, snapshot = TestData.shell())
+        }
+        fun build() = ShellSummaries.build(fleet, cache = cache, now = now).also {
+            assertEquals(ShellSummaries.build(fleet, now = now), it)
+        }
+        val first = build()
+        fleet[0] = fleet[0].copy(online = true, lastSeenAt = now)
+        val connected = build()
+        fleet[0] = fleet[0].copy(snapshot = TestData.shell(threads = listOf(TestData.thread(), TestData.thread(id = "added"))))
+        val updated = build()
+        for (i in 1..18) {
+            val ref = ProjectRef("env-$i", "proj_1")
+            val original = first.threadsByProject.getValue(ref).single()
+            assertSame(original, connected.threadsByProject.getValue(ref).single())
+            assertSame(original, updated.threadsByProject.getValue(ref).single())
+        }
+    }
+
+    @Test fun aPreviouslyMissingHandoffDestinationCanAppearAndDisappear() {
+        val cache = ShellSummaries.Cache()
+        val move = com.specwithcode.wire.ThreadMoveLink("target", "proj_1", kind = "handoff", environmentId = "peer")
+        val source = ShellSummaries.Machine("source", "Source", true, TestData.shell(threads = listOf(TestData.thread().copy(movedTo = move))))
+        val peer = ShellSummaries.Machine("peer", "Peer", true, TestData.shell(threads = listOf(TestData.thread(id = "target"))))
+        fun shown(vararg machines: ShellSummaries.Machine): List<String> {
+            val fleet = machines.toList()
+            val result = ShellSummaries.build(fleet, cache = cache, now = now)
+            assertEquals(ShellSummaries.build(fleet, now = now), result)
+            return result.recentThreads.map { it.ref.threadId }
+        }
+        assertEquals(listOf("thr_1"), shown(source))
+        assertEquals(listOf("target"), shown(source, peer))
+        assertEquals(listOf("thr_1"), shown(source, peer.copy(snapshot = TestData.shell(threads = emptyList()))))
+        assertEquals(listOf("target"), shown(source, peer))
+        assertEquals(listOf("thr_1"), shown(source))
+    }
+
     @Test fun aSnoozeEndingChangesTheStateWithNoShellChange() {
         val cache = ShellSummaries.Cache()
         val snoozed = TestData.thread(id = "thr_1").copy(snoozedUntil = now.plusSeconds(30))

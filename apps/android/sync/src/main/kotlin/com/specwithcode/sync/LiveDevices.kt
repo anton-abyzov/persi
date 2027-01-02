@@ -56,7 +56,7 @@ internal suspend fun LiveEngine.followDevices(entry: LiveEngine.MachineEntry, so
 internal fun LiveEngine.devicesChanged(entry: LiveEngine.MachineEntry, socket: RpcSocket, devices: MachineDevices) {
     if (machines[entry.environmentId] !== entry || entry.connection.socket.value !== socket || entry.devices == devices) return
     entry.devices = devices
-    publish()
+    schedulePublish()
 }
 
 /** A ticket and hub address for the device viewer on [machineId]'s route in use. */
