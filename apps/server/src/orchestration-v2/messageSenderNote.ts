@@ -91,7 +91,7 @@ function startsWithKnownCommand(text: string, known: KnownProviderCommands | und
 }
 
 const FYI_CONTINUE_HINT =
-  " If this is an FYI or status update and you still have unfinished, unblocked work in this thread, acknowledge briefly and continue that work instead of ending idle.";
+  " If this is an FYI or status update and you still have unfinished, unblocked work in this thread (unless the person stopped or paused this thread), acknowledge briefly and continue that work instead of ending idle.";
 
 function senderNote(message: SenderFields, context?: MessageSenderNoteContext): string | undefined {
   const appendFyiHint =

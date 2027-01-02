@@ -7,7 +7,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { decideUnfinishedWorkContinuation } from "./unfinishedWorkContinuation.ts";
-import { isStopOrPauseText } from "./unfinishedWorkStopPolicy.ts";
+import { detectUnfinishedWorkAdmission, isStopOrPauseText } from "./unfinishedWorkStopPolicy.ts";
 
 const baseThread = {
   id: "thread:delegated-task:followups",
@@ -283,5 +283,179 @@ describe("unfinishedWorkContinuation review round 25 follow-ups", () => {
     });
     expect(mergeHoldBrief?.kind).toBe("increment");
     expect(mergeHoldBrief?.preservesPublicationHold).toBe(true);
+  });
+
+  it("continues after ordinary card answers, common initial assignment wording, and excludes tasks owned by a named worker (review round 26)", () => {
+    const ordinaryCardAnswers = [
+      "Postgres",
+      "Postgres (Recommended)",
+      "Yes, keep the current API",
+      "Approve",
+      "Database: Postgres / Layout: Option B",
+    ];
+    for (const answer of ordinaryCardAnswers) {
+      const incDecision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "async-answer:req-1" },
+        ],
+        messages: [
+          personMessage("msg-1", "Build increment 2143", {
+            createdAt: "2027-01-02T00:00:00.000Z",
+          }),
+          personMessage("async-answer:req-1", answer, {
+            createdAt: "2027-01-02T00:05:00.000Z",
+          }),
+        ],
+        allTurnItems: [
+          {
+            type: "user_input_request",
+            requestId: "req-1",
+            questionAnswer: { answeredBy: { presence: "person" } },
+          },
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "Decision applied.",
+        defersToParent: false,
+        increment: activeIncrement(),
+      });
+      expect(
+        incDecision?.kind,
+        `expected increment continuation after card answer: ${answer}`,
+      ).toBe("increment");
+
+      const admDecision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "async-answer:req-1" },
+        ],
+        messages: [
+          personMessage("msg-1", "Build the database migration", {
+            createdAt: "2027-01-02T00:00:00.000Z",
+          }),
+          personMessage("async-answer:req-1", answer, {
+            createdAt: "2027-01-02T00:05:00.000Z",
+          }),
+        ],
+        allTurnItems: [
+          {
+            type: "user_input_request",
+            requestId: "req-1",
+            questionAnswer: { answeredBy: { presence: "person" } },
+          },
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "The migration remains unfinished. All decisions resolved.",
+        defersToParent: false,
+      });
+      expect(
+        admDecision?.kind,
+        `expected admission continuation after card answer: ${answer}`,
+      ).toBe("admission");
+    }
+
+    // Multi-question card answer containing a stop/decline sub-answer stays blocked.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "async-answer:req-stop" },
+        ],
+        messages: [
+          personMessage("msg-1", "Build increment 2143", {
+            createdAt: "2027-01-02T00:00:00.000Z",
+          }),
+          personMessage("async-answer:req-stop", "Database: Postgres / Next step: Stop here", {
+            createdAt: "2027-01-02T00:05:00.000Z",
+          }),
+        ],
+        allTurnItems: [
+          {
+            type: "user_input_request",
+            requestId: "req-stop",
+            questionAnswer: { answeredBy: { presence: "person" } },
+          },
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "Stopped here.",
+        defersToParent: false,
+        increment: activeIncrement(),
+      }),
+    ).toBeNull();
+
+    // Common initial assignment wording continues on both person and coordinator briefs.
+    for (const brief of [
+      "Take increment 2143 end to end",
+      "Own increment 2143 to completion.",
+      "Execute increment 2143",
+      "/sw-do 2143",
+      "Push through 2143",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [coordinatorMessage("msg-1", brief)],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "T-01 is done; T-02 is not finished yet.",
+        defersToParent: false,
+        coordinatorThreadId: "project-coordinator:p1",
+        increment: activeIncrement(),
+      });
+      expect(decision?.kind, `expected continuation for initial brief: ${brief}`).toBe("increment");
+    }
+
+    // Named-owner task assignments exclude those tasks from this thread's continuation.
+    const threeTaskInc = {
+      ...activeIncrement(),
+      tasks: [
+        { id: "T-01", status: "done", title: "First task" },
+        { id: "T-02", status: "planned", title: "Second task" },
+        { id: "T-03", status: "planned", title: "Third task" },
+      ],
+    } as unknown as ThreadIncrementProgress;
+    for (const brief of [
+      "Build increment 2143. T-03 belongs to Codex.",
+      "Build increment 2143. Codex owns T-03.",
+      "Build increment 2143. T-03 is Elena's.",
+      "Build increment 2143. Bob takes T-03.",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", brief)],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "Finished T-01.",
+        defersToParent: false,
+        increment: threeTaskInc,
+      });
+      expect(
+        decision?.kind === "increment" ? decision.remainingTaskIds : undefined,
+        `expected T-03 excluded for: ${brief}`,
+      ).toEqual(["T-02"]);
+    }
+
+    // Past bug-fix summaries are not unfinished-work admissions.
+    expect(
+      detectUnfinishedWorkAdmission("I fixed the bug where the upload is not finished yet.")
+        .matched,
+    ).toBe(false);
   });
 });

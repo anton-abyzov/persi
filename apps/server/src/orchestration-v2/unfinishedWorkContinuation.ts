@@ -1418,6 +1418,7 @@ export function decideUnfinishedWorkContinuation(input: {
   // increment unless that follow-up is a recognized resume/work/steering directive.
   const hasLaterAuthorityFollowup =
     latestAuthorityMessage !== undefined &&
+    String(latestAuthorityMessage.id) !== initialAssignmentId &&
     isStopAuthorityMessage(
       latestAuthorityMessage,
       input.allTurnItems,

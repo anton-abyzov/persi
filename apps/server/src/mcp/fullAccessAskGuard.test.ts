@@ -1155,6 +1155,12 @@ describe("fullAccessAskRefusal", () => {
         "Should I delete the recordings? The verified copy is on a failing disk.",
         [{ label: "Yes" }, { label: "No" }],
       ],
+      ["Should I push the changes to the gh-pages branch?", [{ label: "Yes" }, { label: "No" }]],
+      [
+        "Can I close the Finder window and the unsaved TextEdit document?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      ["Should I merge the upstream PR?", [{ label: "Yes" }, { label: "No" }]],
     ] as const) {
       expect(ask(q, [...opts]), `expected card kept for: ${q}`).toBeNull();
     }
