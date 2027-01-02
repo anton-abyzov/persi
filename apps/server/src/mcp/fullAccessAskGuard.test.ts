@@ -1028,5 +1028,31 @@ describe("fullAccessAskRefusal", () => {
         { label: "No" },
       ]),
     ).toBeNull();
+    // Round 13: pairing prompts, blocking review findings, unapproved PRs, and unverified duplicates stay cards;
+    // "merge PR #N and ship (it)" stays refused as process_step_approval.
+    expect(
+      ask("May I open a new Chrome window for pairing?", [{ label: "Yes" }, { label: "No" }]),
+    ).toBeNull();
+    expect(
+      ask("Should I merge PR #5? The review found a high-severity data loss bug.", [
+        { label: "Yes" },
+        { label: "No" },
+      ]),
+    ).toBeNull();
+    expect(
+      ask("May I merge the PR? Alice has not approved yet.", [{ label: "Yes" }, { label: "No" }]),
+    ).toBeNull();
+    expect(
+      ask("They are duplicate files but I have not verified them. Should I delete them?", [
+        { label: "Yes" },
+        { label: "No" },
+      ]),
+    ).toBeNull();
+    expect(
+      ask("Should I merge PR #2282 and ship it?", [{ label: "Yes" }, { label: "No" }])?.category,
+    ).toBe("process_step_approval");
+    expect(ask("Merge PR #2282 now and ship?", [{ label: "Yes" }, { label: "No" }])?.category).toBe(
+      "process_step_approval",
+    );
   });
 });

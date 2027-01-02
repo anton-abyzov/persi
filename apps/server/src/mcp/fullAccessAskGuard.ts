@@ -34,7 +34,7 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   // Credentials, sign-ins, passwords, key rotation, lock screen, pairing, and protected OS prompts.
   /\b(?:password|passcode|passkey|2fa|two-factor|otp|touch id|face id|lock screen|keychain|password manager|1password|bitwarden|lastpass|dashlane|captcha|robot check|human verification|sign[- ]?in|log[- ]?in|oauth|api key|credentials?|secrets?|access token|refresh token|auth token|sso|jwt|rbac|session cookies?)\b/i,
   /\b(?:rotat(?:e|es|ing|ed)|revok(?:e|es|ing|ed)|regenerat(?:e|es|ing|ed)|invalidat(?:e|es|ing|ed)|replac(?:e|es|ing|ed))\b[^.!?\n]{0,40}\b(?:keys?|secrets?|tokens?|credentials?|certs?|certificates?|passwords?)\b|\b(?:customer|signing|encryption|decryption|master|private|ssh|gpg|tls|ssl|webhook|service)\s+keys?\b/i,
-  /\b(?:pair(?:ing)?\s+(?:a\s+|the\s+|this\s+|your\s+|my\s+|new\s+|diagnostic\s+|chrome\s+|browser\s+|device\s+)?(?:device|machine|browser|chrome|phone|extension|session|profile|mac|iphone)|(?:device|chrome|browser|diagnostic)\s+pairing|temporary\s+session|new\s+(?:browser|chrome|temporary)\s+session)\b/i,
+  /\b(?:pair(?:ing)?\s+(?:a\s+|the\s+|this\s+|your\s+|my\s+|new\s+|diagnostic\s+|chrome\s+|browser\s+|device\s+)?(?:device|machine|browser|chrome|phone|extension|session|profile|mac|iphone)|(?:device|chrome|browser|diagnostic)\s+pairing|(?:chrome|browser|device|machine|phone|window|tab|session|profile|extension|mac|iphone)\b[^.!?\n]{0,40}\b(?:for\s+pairing|to\s+pair)|(?:for\s+pairing|to\s+pair)\b[^.!?\n]{0,40}\b(?:chrome|browser|device|machine|phone|window|tab|session|profile|extension|mac|iphone)|temporary\s+session|new\s+(?:browser|chrome|temporary)\s+session)\b/i,
   /\b(?:unlock(?:ing)?\s+(?:the\s+)?(?:mac|screen|machine|device|keychain)|auth(?:entication|orization)?\s+(?:changes?|flows?|providers?|migrations?|configs?|polic(?:y|ies)|middleware|layers?|guards?|handlers?|logic|systems?|modules?|checks?|prs?|pull requests?)|(?:change|changes|changing|changed|modify|modifies|modifying|modified|update|updates|updating|updated|refactor|refactors|refactoring|refactored|rewrite|rewrites|rewriting|rewritten|touch|touches|touching|edit|edits|editing|alter|alters|altering|disable|disables|disabling|disabled|remove|removes|removing|removed|delete|deletes|deleting|deleted|drop|drops|dropping|dropped|bypass|bypasses|bypassing|bypassed|replace|replaces|replacing|replaced|strip|strips|stripping|stripped|weaken|weakens|weakening|weakened|relax|relaxes|relaxing|relaxed|turn(?:s|ing|ed)?\s+off|add|adds|adding|added|switch|switches|switching|switched|migrate|migrates|migrating|migrated)\b[^.!?\n]{0,35}\b(?:auth|authentication|authorization))\b/i,
   /\b(?:system settings|system preferences|tcc|privacy (?:&|and) security|privacy consent|full disk access|screen recording|accessibility permission|macos permission|native permission|os permission)\b/i,
   // New spend, billing, and payment flows (USD and non-USD).
@@ -159,6 +159,8 @@ const NEGATIVE_OR_DEFER_OPTION_LABEL =
 const DELETE_VERB = /\b(?:delete|remove|clean ?up|prune|purge)\b/i;
 const VERIFIED_DUPLICATE =
   /\b(?:matching checksum|same checksum|verified (?:backup|copy)|second copy|duplicate (?:files?|backups?|copies)|already backed up|identical copy)\b/i;
+const UNVERIFIED_DUPLICATE =
+  /\b(?:not\s+(?:yet\s+)?verified|haven't\s+(?:yet\s+)?verified|have\s+not\s+(?:yet\s+)?verified|unverified|haven't\s+checked\s+(?:the\s+)?checksum|have\s+not\s+checked\s+(?:the\s+)?checksum|not\s+sure\s+if\s+(?:they(?:'re|\s+are)|it(?:'s|\s+is))\s+(?:identical|backed\s+up|duplicate))\b/i;
 
 const MARKDOWN_LINK = /!?\[([^\]\n]{1,240})\]\([^)\n]+\)/gu;
 const INLINE_CODE_SPAN = /`([^`\n]+)`/gu;
@@ -283,18 +285,29 @@ function isStatusOrConditionStep(step: string): boolean {
   return STATUS_OR_CONDITION_CLAUSE.test(step.trim());
 }
 
-function isRoutineContinuationStep(step: string): boolean {
-  const core = step
+const BARE_SHIP_STEP = /^ship(?:\s+it)?(?:\s+now)?$/iu;
+const ROUTINE_PR_MERGE_STEP =
+  /\b(?:merge|squash)\b[^.!?\n]{0,60}\b(?:pr|pull\s+request|branch|fix|change|commit)\b|\bmerge\s+(?:it|now)\b/i;
+
+function stripLeadingStepFraming(step: string): string {
+  return step
     .trim()
     .replace(LEADING_STEP_FRAMING, "")
     .replace(/[?!.]+$/u, "")
     .trim();
+}
+
+function isRoutineContinuationStep(step: string): boolean {
+  const core = stripLeadingStepFraming(step);
   return core.length > 0 && ROUTINE_CONTINUATION_STEP.test(core);
 }
 
-function allStepsAreRoutine(text: string): boolean {
+function allStepsAreRoutine(text: string, combinedQuestionText?: string): boolean {
   const steps = splitActionSteps(text);
   if (steps.length === 0) return false;
+  const allowBareShipWithPrMerge =
+    steps.some((step) => ROUTINE_PR_MERGE_STEP.test(step)) &&
+    !PUBLIC_SHIP_CONTEXT.test(combinedQuestionText ?? text);
   let routineTargetCount = 0;
   for (const step of steps) {
     if (STEP_DESTRUCTIVE_OR_EXTERNAL_EFFECT.test(step)) {
@@ -302,7 +315,11 @@ function allStepsAreRoutine(text: string): boolean {
     }
     if (hasProcessStepTarget(step)) {
       routineTargetCount += 1;
-    } else if (!isStatusOrConditionStep(step) && !isRoutineContinuationStep(step)) {
+    } else if (
+      !isStatusOrConditionStep(step) &&
+      !isRoutineContinuationStep(step) &&
+      !(allowBareShipWithPrMerge && BARE_SHIP_STEP.test(stripLeadingStepFraming(step)))
+    ) {
       return false;
     }
   }
@@ -315,7 +332,7 @@ function allStepsAreStatus(text: string): boolean {
 }
 
 const FAILING_CI_OR_CONFLICT_STATUS =
-  /\b(?:ci|checks?|tests?|build|pipeline|lint|typecheck)\s+(?:is|are|remain|still)\s+(?:red|failing|failed|broken|errored)\b|\b(?:failing|failed|red)\s+(?:ci|checks?|tests?|build)\b|\b(?:checks?|tests?|jobs?|steps?|builds?|lint|typecheck|ci)\s+(?:failed|errored|broke)\b|\b(?:one|two|three|\d+|a|some|several|multiple|required)\s+(?:[a-z0-9_-]+\s+){0,2}(?:checks?|tests?|jobs?)\s+(?:failed|is\s+failing|are\s+failing|is\s+red|are\s+red)\b|\bmerge\s+conflicts?\b|\bhas\s+conflicts?\b|\b(?:changes?\s+requested|requested\s+changes?|review(?:er)?s?\s+(?:requested|asked\s+for)\s+changes?|blocking\s+(?:review|comments?|findings?)|unresolved\s+(?:review|comments?|findings?))\b/i;
+  /\b(?:ci|checks?|tests?|build|pipeline|lint|typecheck)\s+(?:is|are|remain|still)\s+(?:red|failing|failed|broken|errored)\b|\b(?:failing|failed|red)\s+(?:ci|checks?|tests?|build)\b|\b(?:checks?|tests?|jobs?|steps?|builds?|lint|typecheck|ci)\s+(?:failed|errored|broke)\b|\b(?:one|two|three|\d+|a|some|several|multiple|required)\s+(?:[a-z0-9_-]+\s+){0,2}(?:checks?|tests?|jobs?)\s+(?:failed|is\s+failing|are\s+failing|is\s+red|are\s+red)\b|\bmerge\s+conflicts?\b|\bhas\s+conflicts?\b|\b(?:changes?\s+requested|requested\s+changes?|review(?:er)?s?\s+(?:requested|asked\s+for)\s+changes?|blocking\s+(?:review|comments?|findings?)|unresolved\s+(?:review|comments?|findings?))\b|\b(?:review(?:er)?|audit|scan|analysis)\s+(?:found|flagged|reported|caught|identified)\b[^.!?\n]{0,60}\b(?:bugs?|defects?|regressions?|vulnerabilit(?:y|ies)|data\s+loss|corruption|crashes?|critical|high[- ]?severity|high\s+(?:risk|priority|severity|issues?|findings?)|blockers?|blocking)\b|\b(?:(?:has\s+not|hasn't|have\s+not|haven't|is\s+not|isn't|not\s+yet|still\s+not)\s+(?:been\s+)?(?:approved|reviewed|signed\s+off)|not\s+(?:approved|reviewed)|unapproved|unreviewed|missing\s+(?:an?\s+)?(?:approval|review)|no\s+(?:approvals?|reviews?)\s+yet|needs?\s+(?:an?\s+)?(?:approval|review)|(?:pending|awaiting)\s+(?:approval|review))\b/i;
 
 function sentenceAsksForProcessStep(
   questionOnly: string,
@@ -339,7 +356,7 @@ function sentenceAsksForProcessStep(
   for (const sentence of sentences) {
     if (GENERIC_PERMISSION_FOLLOWUP.test(sentence)) continue;
     if (BARE_SHIP_IT_SENTENCE.test(sentence)) continue;
-    if (allStepsAreRoutine(sentence) || allStepsAreStatus(sentence)) continue;
+    if (allStepsAreRoutine(sentence, combinedQuestionText) || allStepsAreStatus(sentence)) continue;
     const isActionOrEffectSentence =
       sentence.endsWith("?") ||
       PROPOSED_ACTION_SENTENCE.test(sentence) ||
@@ -356,7 +373,7 @@ function sentenceAsksForProcessStep(
       (PERMISSION_FRAMING.test(sentence) ||
         (allowOpenQuestionFraming && OPEN_QUESTION_FRAMING.test(sentence)) ||
         IMPERATIVE_PROCESS_START.test(sentence)) &&
-      allStepsAreRoutine(sentence)
+      allStepsAreRoutine(sentence, combinedQuestionText)
     ) {
       return true;
     }
@@ -370,10 +387,13 @@ function sentenceAsksForProcessStep(
     if (GENERIC_PERMISSION_FOLLOWUP.test(sentence)) {
       const priorSentence = i > 0 ? sentences[i - 1]! : "";
       if (priorSentence.length > 0) {
-        if (allStepsAreRoutine(priorSentence)) {
+        if (allStepsAreRoutine(priorSentence, combinedQuestionText)) {
           return true;
         }
-      } else if (unwrappedHeader.length > 0 && allStepsAreRoutine(unwrappedHeader)) {
+      } else if (
+        unwrappedHeader.length > 0 &&
+        allStepsAreRoutine(unwrappedHeader, combinedQuestionText)
+      ) {
         return true;
       }
     }
@@ -450,7 +470,8 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
   if (
     hasFraming &&
     DELETE_VERB.test(questionOnly) &&
-    VERIFIED_DUPLICATE.test(combinedQuestionText)
+    VERIFIED_DUPLICATE.test(combinedQuestionText) &&
+    !UNVERIFIED_DUPLICATE.test(combinedQuestionText)
   ) {
     return refusalMessage(
       "verified_duplicate_cleanup",

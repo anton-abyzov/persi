@@ -669,4 +669,117 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
         .matched,
     ).toBe(true);
   });
+
+  it("fails closed on unrecognized post-assignment stops, skips increment on plan/spec/only directives, and handles 404/reported-source nits (review round 13)", () => {
+    // Explicit stops and unrecognized post-assignment stops both suppress increment continuation
+    // (both as a mid-run steer and as a turn that executed a command).
+    for (const stopMsg of [
+      "Abandon this",
+      "Do not work on this any more",
+      "Please do not go further",
+      "Shelve this for now",
+      "No longer needed",
+      "I changed my mind, we don't need this",
+      "Не надо",
+      "Отмена",
+      "Let's pivot away from this entirely",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", "Implement increment 2143.", {
+              createdAt: "2027-01-01T10:00:00.000Z",
+            }),
+            personMessage("msg-2", stopMsg, { createdAt: "2027-01-01T10:05:00.000Z" }),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "command_execution" }],
+          completedAssistantText: "Understood, stopped.",
+          defersToParent: false,
+          increment: threeTaskIncrement(),
+        }),
+        `expected stop/fail-closed to suppress continuation: ${stopMsg}`,
+      ).toBeNull();
+    }
+
+    // Plan/spec requests and trailing-only edits skip the increment branch (while admissions still continue).
+    for (const [prompt, reply] of [
+      ["Write the spec for increment 2143", "The spec is written."],
+      ["Plan increment 2143", "The plan is ready."],
+    ] as const) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", prompt)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: reply,
+          defersToParent: false,
+          increment: threeTaskIncrement(),
+        }),
+        `expected plan/spec directive to skip increment branch: ${prompt}`,
+      ).toBeNull();
+    }
+
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Implement increment 2143", {
+            createdAt: "2027-01-01T10:00:00.000Z",
+          }),
+          personMessage("msg-2", "Update the changelog only", {
+            createdAt: "2027-01-01T10:05:00.000Z",
+          }),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Updated the changelog.",
+        defersToParent: false,
+        increment: threeTaskIncrement(),
+      }),
+    ).toBeNull();
+
+    // An admission on a plan/spec directive still continues via admission.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", "Write the spec for increment 2143")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "The spec remains unfinished.",
+        defersToParent: false,
+        increment: threeTaskIncrement(),
+      })?.kind,
+    ).toBe("admission");
+
+    // Bare 404 in a past-fix sentence does not suppress a real admission; reported docs statement is not an admission.
+    expect(
+      detectUnfinishedWorkAdmission(
+        "I fixed 404 handling. The rest of the work remains unfinished.",
+      ).matched,
+    ).toBe(true);
+    expect(detectUnfinishedWorkAdmission("The docs say the API is incomplete.").matched).toBe(
+      false,
+    );
+  });
 });

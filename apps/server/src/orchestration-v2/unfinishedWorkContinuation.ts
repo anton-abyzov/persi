@@ -11,7 +11,6 @@ import {
   type ThreadPullRequestLink,
 } from "@specweave-studio/contracts";
 import { UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX } from "@specweave-studio/shared/projectAttention";
-import { reportWaitReason } from "@specweave-studio/shared/reportDocument";
 import { visibleThreadPullRequests } from "@specweave-studio/shared/threadPullRequests";
 
 import { boardStatus } from "../project/IncrementCopies.ts";
@@ -21,12 +20,16 @@ import { openDecisionOf, sentFromPersonsPhone } from "./openDecisionNote.ts";
 import { questionAnswerRequestId } from "./questionAnswerText.ts";
 import { isPersonStopRequest } from "./systemInterruptReasons.ts";
 import {
+  detectUnfinishedWorkAdmission,
+  EXPLICIT_PREMATURE_STOP,
   extractAssignedIncrementTaskKeys,
   extractExcludedIncrementTaskKeys,
   extractScopedTaskKeys,
   isAdditiveTaskAssignmentText,
   isExplicitLiftPublicationHoldText,
   isExplicitResumeOrWidenText,
+  isHarmlessPostAssignmentFollowup,
+  isLimitedNonIncrementDirectiveText,
   isNewWorkAssignmentText,
   isPlanOrDocOnlyEditText,
   isReadOnlyLimitText,
@@ -35,8 +38,14 @@ import {
   isStopOrPauseText,
   messageTextTargetsIncrementOrTasks,
   normalizeApostrophes,
+  PUBLICATION_HOLD_PATTERN,
+  replyAsksUserOrNeedsApproval,
+  replyStatesExternalWaitOrOwnership,
+  REQUESTED_STOP_ACKNOWLEDGMENT,
+  stripNonProseForAdmission,
   stripPublicationHoldClauses,
   taskKeyForIncrementTaskId,
+  type UnfinishedWorkAdmission,
 } from "./unfinishedWorkStopPolicy.ts";
 
 /**
@@ -57,24 +66,6 @@ const WORK_PROGRESS_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
 ]);
 
 const INCREMENT_ID_PATTERN = /^\d{4,}[a-z]?-[a-z0-9]+(?:-[a-z0-9]+)*$/iu;
-
-const EXPLICIT_PREMATURE_STOP =
-  /\b(?:stopped\s+prematurely|no\s+(?:further\s+)?permission\s+is\s+needed\s+to\s+continue|(?:i'?m|i\s+am)\s+not\s+blocked\b[^.!?\n]{0,90}\b(?:continue|continuing|editing|working|unfinished|ready|finish|remaining|stopped))\b/iu;
-
-const EXPLICIT_UNFINISHED_DELIVERABLE =
-  /(?<!\b(?:nothing|none|no\s+(?:work|tasks?|items?|chapters?|sections?|parts?|steps?|files?|deliverables?|edits?|changes?|revisions?))\s+)\b(?:remains?\s+(?:unfinished|incomplete)|(?:is|are)\s+(?:still\s+)?(?:unfinished|incomplete)|(?:isn't|aren't)\s+(?:yet\s+)?(?:ready|finished|done|complete)(?:\s+yet)?(?<=\byet\b|\byet\s+(?:ready|finished|done|complete))|(?:is|are)\s+not\s+(?:yet\s+(?:ready|finished|done|complete)|(?:ready|finished|done|complete)\s+yet)|(?:i|we)\s+(?:have\s+not|haven't)\s+(?:finished|completed|done)\b[^.!?\n]{0,60}(?:\byet\b|\b(?:the|this|that|these|those|all|my|our)\s+(?:work|tasks?|tests?|checks?|changes?|edits?|implementation|feature|fix|migration|refactor|video|film|chapters?|sections?|deliverables?|build|verification)\b)|(?<!\bno\s+)work\s+remains(?:\s+(?:on|for|in|to\s+be\s+done))?|still\s+(?:unfinished|incomplete))\b/iu;
-
-const EXTERNAL_OWNERSHIP_OR_WAIT =
-  /\b(?:another\s+(?:thread|worker|agent|lane|session)\s+(?:owns?|handles?|is\s+(?:handling|working\s+on|running))|owned\s+by\s+another|handled\s+by\s+another|delegated\s+to\s+another|assigned\s+to\s+another|persi\s+will\s+wake|will\s+wake\s+(?:me|this\s+thread)|waiting\s+(?:on|for)\s+(?:ci|checks?|review|merge|the\s+pr|another\s+(?:thread|worker|agent))|(?:ci|checks?|pipeline)\s+(?:is|are)\s+(?:still\s+)?(?:running|in\s+progress|pending|queued))\b/iu;
-
-const PUBLICATION_HOLD_PATTERN =
-  /\b(?:publication\s+is\s+on\s+hold|remains?\s+unpublished|hold\s+publication|do\s+not\s+publish|don't\s+publish|unpublished)\b/iu;
-
-const FENCED_CODE_BLOCK = /```[\s\S]*?```/gu;
-const BLOCKQUOTE_LINE = /^[ \t]*>.*$/gmu;
-const INLINE_CODE_SPAN = /`[^`\n]+`/gu;
-const QUOTED_SPAN = /"[^"\n]{1,300}"|“[^”\n]{1,300}”/gu;
-const RECOMMENDED_FOLLOWUPS_SECTION = /\n\s*\*\*Recommended follow-ups:\*\*[\s\S]*$/iu;
 
 export function unfinishedWorkMessageIdFor(completedRunId: string): string {
   return `${UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX}${completedRunId}`;
@@ -447,10 +438,11 @@ function resolveActiveStopOrScopeLimit(
   };
   let personStop: ActiveStopState | null = null;
   let otherStop: ActiveStopState | null = null;
+  let seenWorkAssignment = false;
   for (const message of orderedMessages) {
     const isPerson = isGenuinePersonMessage(message, turnItems);
+    const text = normalizeApostrophes(message.text?.trim() ?? "");
     if (isUserStopOrPauseRequest(message, turnItems, coordinatorThreadId)) {
-      const text = normalizeApostrophes(message.text?.trim() ?? "");
       const nextState: ActiveStopState = {
         scopedTaskKeys: extractScopedTaskKeys(text),
         readOnly: isReadOnlyLimitText(text),
@@ -463,9 +455,40 @@ function resolveActiveStopOrScopeLimit(
       }
       continue;
     }
+    if (isLimitedNonIncrementDirectiveText(text)) {
+      const limitedState: ActiveStopState = {
+        scopedTaskKeys: new Set(),
+        readOnly: false,
+        incrementBlockedOnly: true,
+      };
+      if (isPerson) {
+        personStop = personStop ?? limitedState;
+      } else {
+        otherStop = otherStop ?? limitedState;
+      }
+      continue;
+    }
+    const isWorkOrResume =
+      isExplicitResumeOrWidenDirective(message) || isNewWorkAssignmentDirective(message);
+    if (isWorkOrResume) {
+      seenWorkAssignment = true;
+    }
     if (isPerson) {
       personStop = advanceStopState(personStop, message);
       otherStop = advanceStopState(otherStop, message);
+      if (seenWorkAssignment && !isWorkOrResume && text.length > 0 && personStop === null) {
+        const isRecognizedFollowup =
+          questionAnswerRequestId(text) !== null ||
+          isSideQuestionText(text) ||
+          isReadOnlyOrReviewRequestText(text) ||
+          stripPublicationHoldClauses(text).hasPublicationHold ||
+          isExplicitLiftPublicationHoldText(text) ||
+          extractExcludedIncrementTaskKeys(text).size > 0 ||
+          isHarmlessPostAssignmentFollowup(text);
+        if (!isRecognizedFollowup) {
+          personStop = { scopedTaskKeys: new Set(), readOnly: false, incrementBlockedOnly: true };
+        }
+      }
     } else {
       otherStop = advanceStopState(otherStop, message);
     }
@@ -1081,135 +1104,7 @@ export function incrementRemainingTasksForContinuation(input: {
     .map((task) => ({ id: task.id, title: task.title, status: task.status }));
 }
 
-export interface UnfinishedWorkAdmission {
-  readonly matched: boolean;
-  readonly preservesPublicationHold: boolean;
-}
-
-function stripNonProseForAdmission(text: string): string {
-  return normalizeApostrophes(text)
-    .replaceAll(FENCED_CODE_BLOCK, " ")
-    .replace(RECOMMENDED_FOLLOWUPS_SECTION, "")
-    .replaceAll(BLOCKQUOTE_LINE, " ")
-    .replaceAll(INLINE_CODE_SPAN, " ")
-    .replaceAll(QUOTED_SPAN, " ")
-    .replaceAll(/[^\S\n]+/gu, " ")
-    .replaceAll(/\n{2,}/gu, "\n")
-    .trim();
-}
-
-/**
- * High-precision detector for assistant turns that explicitly admit unblocked
- * unfinished work instead of finishing it (e.g., Video Factory runs 172 and
- * 174). Excludes finished deliverables waiting only on publication, negated
- * statements ("nothing remains unfinished", "no chapter remains unfinished"),
- * external ownership/waits, code blocks, blockquotes, and quoted excerpts.
- */
-const SENTENCE_PRIOR_NEGATOR =
-  /\b(?:none|nothing|neither|zero|0\s+(?:tasks?|items?|chapters?|sections?|parts?|steps?|files?|deliverables?)|no\s+longer|no\s+(?:remaining|open|other|more|further|pending|additional)\s*$|no\s+(?:remaining\s+|open\s+|other\s+|more\s+|further\s+|pending\s+)?(?:work|tasks?|items?|chapters?|sections?|parts?|steps?|files?|deliverables?|edits?|changes?|revisions?|issues?|blockers?))\b/iu;
-
-const PAST_FIX_OR_UI_STATE_SENTENCE =
-  /(?:^\s*(?:fixed|resolved|repaired|tested|added\s+(?:a\s+)?test|handles?|shows?|displays?|when\b)|\b(?:bug\s+where|issue\s+where|case\s+where|spinner|toast|banner|badge|label)\b[^.!?\n]{0,60}\b(?:when|while|if)\b)/iu;
-
-const USER_DECISION_OR_APPROVAL_NEEDED =
-  /\b(?:needs?|requires?|waiting\s+(?:on|for)|blocked\s+(?:on|by))\s+(?:your|the\s+user(?:'s)?|a\s+human|manual)\b|\b(?:awaiting|pending)\s+your\s+(?:approval|review|sign[- ]?off|confirmation|decision|input|answer|reply|go-?ahead|feedback)\b|\byou\s+(?:need|have|must|should|will\s+need|still\s+need)\s+to\b|\bplease\s+(?:add|enter|provide|approve|confirm|sign\s+in|log\s+in|unlock|supply|grant|enable|complete|finish|upload|let\s+me\s+know|tell\s+me|choose|pick|decide|advise|clarify)\b|\byour\s+(?:[a-z0-9_-]+\s+){0,3}(?:setup|billing|account|card|payment|approval|review|sign[- ]?off|login|sign[- ]?in|credentials?|key|token|device|phone|mac|permission|consent|config(?:uration)?|subscription|input|decision|answer|reply|action|confirmation)\s+(?:is|are)\s+(?:needed|required|missing|incomplete|not\s+(?:ready|complete|finished|done|set\s+up))\b/iu;
-
-const USER_ONLY_DEPENDENCY_SENTENCE =
-  /\b(?:needs?|requires?|waiting\s+(?:on|for)|blocked\s+(?:on|by))\s+(?:your|the\s+user(?:'s)?|a\s+human|manual)\b|\byou\s+(?:need|have|must|should|will\s+need|still\s+need)\s+to\b|\byour\s+(?:[a-z0-9_-]+\s+){0,3}(?:setup|billing|account|card|payment|approval|review|sign[- ]?off|login|sign[- ]?in|credentials?|key|token|device|phone|mac|permission|consent|config(?:uration)?|subscription|input|decision|answer|reply|action|confirmation)\b|\b(?:so|please)\s+(?:add|enter|provide|approve|confirm|sign\s+in|log\s+in|unlock|supply|grant|enable|complete|finish|upload)\s+(?:a|an|the|your)\b|\b(?:out\s+of\s+scope|not\s+in\s+scope|upstream|third[- ]party|external(?:ly)?|other\s+team(?:'s)?|another\s+team(?:'s)?|pre[- ]?existing|unrelated)\b/iu;
-
-function replyAsksUserOrNeedsApproval(cleaned: string): boolean {
-  const sentences = cleaned
-    .split(/(?<=[.!?])\s+|\n+/u)
-    .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence.length > 0);
-  if (sentences.length === 0) return false;
-  const closing = sentences.slice(-3);
-  return closing.some(
-    (sentence) =>
-      !PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence) &&
-      (sentence.endsWith("?") || USER_DECISION_OR_APPROVAL_NEEDED.test(sentence)),
-  );
-}
-
-const THIRD_PARTY_POSSESSIVE_SUBJECT =
-  /(?:^|[;:,]\s*|\band\s+|\bbut\s+|\bwhile\s+)(?!(?:It|That|There|Here|What|Who|Where|When|This|Let|Everything|Nothing|Something|Everyone|Anyone|Someone)'s\b)[A-Z][a-z]{1,24}'s\s+/u;
-
-const BLOCKED_OR_EXTERNAL_FAILURE_CAUSE =
-  /\b(?:credits?\s+(?:ran\s+out|exhausted|depleted)|out\s+of\s+(?:credits?|quota|tokens?)|usage\s+limit|rate\s+limit(?:ed)?|quota\s+(?:exceeded|exhausted|reached)|(?:http\s+|status\s+|returns?\s+|returned\s+|failing\s+with\s+|got\s+)?(?:401|403|404|429|500|502|503|504)\b|unauthorized|forbidden|permission\s+denied|access\s+denied|service\s+(?:outage|unavailable|down)|api\s+(?:is\s+)?(?:down|unavailable|outage|unreachable)|network\s+(?:error|outage|unreachable)|blocked\s+(?:by|on)\b)/iu;
-
-const REQUESTED_STOP_ACKNOWLEDGMENT =
-  /\b(?:stopped|paused|halted|stopping|pausing)\b[^.!?\n]{0,40}\b(?:as\s+(?:you\s+)?(?:asked|requested|instructed)|per\s+your\s+(?:request|instruction|stop)|at\s+your\s+request|upon\s+your\s+request)\b|\b(?:as\s+(?:you\s+)?(?:asked|requested|instructed)|per\s+your\s+(?:request|instruction|stop))\b[^.!?\n]{0,40}\b(?:stopped|paused|halted|stopping|pausing|left\s+(?:the\s+rest|it)|not\s+continuing)\b/iu;
-
-const REVIEW_REPORT_CONTEXT =
-  /\b(?:i\s+(?:have\s+)?reviewed\s+(?:the\s+|this\s+|your\s+)?(?:pr|pull\s+request|diff|patch|branch|changes?|code)\b|review\s+(?:summary|findings?|verdict|comments?|notes?)\b|verdict\s*:\s*(?:fix\s+first|request\s+changes|changes\s+requested|not\s+ready)\b)/iu;
-
-function replyStatesExternalWaitOrOwnership(assistantText: string | null | undefined): boolean {
-  const cleaned = stripNonProseForAdmission(assistantText ?? "");
-  if (cleaned.length === 0) return false;
-  if (EXPLICIT_PREMATURE_STOP.test(cleaned)) return false;
-  return reportWaitReason(cleaned) !== null || EXTERNAL_OWNERSHIP_OR_WAIT.test(cleaned);
-}
-
-function hasUnnegatedUnfinishedSentence(cleaned: string): boolean {
-  const sentences = cleaned
-    .split(/(?<=[.!?])\s+|\n+/u)
-    .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence.length > 0);
-  for (let index = 0; index < sentences.length; index += 1) {
-    const sentence = sentences[index]!;
-    if (sentence.endsWith("?")) continue;
-    if (PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence)) continue;
-    if (USER_ONLY_DEPENDENCY_SENTENCE.test(sentence)) continue;
-    if (THIRD_PARTY_POSSESSIVE_SUBJECT.test(sentence)) continue;
-    if (BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(sentence)) continue;
-    const prevSentence = index > 0 ? sentences[index - 1]! : "";
-    const nextSentence = index + 1 < sentences.length ? sentences[index + 1]! : "";
-    if (
-      BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(prevSentence) ||
-      BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(nextSentence)
-    ) {
-      continue;
-    }
-    const match = EXPLICIT_UNFINISHED_DELIVERABLE.exec(sentence);
-    if (match === null) continue;
-    const prefix = sentence.slice(0, match.index);
-    if (SENTENCE_PRIOR_NEGATOR.test(prefix)) continue;
-    return true;
-  }
-  return false;
-}
-
-export function detectUnfinishedWorkAdmission(
-  assistantText: string | null | undefined,
-  options?: { readonly requireExplicitPrematureStop?: boolean | undefined },
-): UnfinishedWorkAdmission {
-  const cleaned = stripNonProseForAdmission(assistantText ?? "");
-  if (cleaned.length === 0 || cleaned.endsWith("?")) {
-    return { matched: false, preservesPublicationHold: false };
-  }
-  const explicitPrematureStop = EXPLICIT_PREMATURE_STOP.test(cleaned);
-  if (options?.requireExplicitPrematureStop === true) {
-    return {
-      matched: explicitPrematureStop,
-      preservesPublicationHold: explicitPrematureStop && PUBLICATION_HOLD_PATTERN.test(cleaned),
-    };
-  }
-  if (
-    !explicitPrematureStop &&
-    (reportWaitReason(cleaned) !== null ||
-      EXTERNAL_OWNERSHIP_OR_WAIT.test(cleaned) ||
-      REQUESTED_STOP_ACKNOWLEDGMENT.test(cleaned) ||
-      REVIEW_REPORT_CONTEXT.test(cleaned) ||
-      replyAsksUserOrNeedsApproval(cleaned))
-  ) {
-    return { matched: false, preservesPublicationHold: false };
-  }
-  const matched = explicitPrematureStop || hasUnnegatedUnfinishedSentence(cleaned);
-  return {
-    matched,
-    preservesPublicationHold: matched && PUBLICATION_HOLD_PATTERN.test(cleaned),
-  };
-}
+export { detectUnfinishedWorkAdmission, type UnfinishedWorkAdmission };
 
 function normalizeForRepeatCheck(text: string | null | undefined): string {
   return (text ?? "").replaceAll(/\s+/gu, " ").trim().toLowerCase();
