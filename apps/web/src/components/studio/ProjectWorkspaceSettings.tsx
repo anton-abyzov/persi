@@ -922,7 +922,7 @@ export function ProjectWorkspaceSettings({
                   <p className="project-muted">
                     {personal
                       ? "Standing context supplied to Persi. Native topic histories and compaction stay with each provider."
-                      : "Standing context Persi adds to coordinator turns; it is stored by the app, not in the repository, and other tools do not see it. Native thread histories and compaction stay with each provider."}
+                      : "Standing context Persi adds to every thread in this project, whichever model runs it. It is stored by the app, not in the repository, and other tools do not see it. Native thread histories and compaction stay with each provider."}
                   </p>
                   <textarea
                     aria-label="Project instructions"
