@@ -161,17 +161,20 @@ const acpTerminalCommand = Effect.fn("AcpClientTerminals.acpTerminalCommand")(fu
   readonly shellCommands?: boolean | undefined;
   readonly defaultCwd: string;
   readonly environment?: NodeJS.ProcessEnv | undefined;
+  /** Server-verified sandbox carve-outs; never derived from agent-supplied request.env. */
+  readonly trustedAllowDirectories?: ReadonlyArray<string> | undefined;
   /** Adds `environment` to the server's own instead of replacing it. */
   readonly extendEnvironment?: boolean | undefined;
   readonly forceKillAfter?: Duration.Input | undefined;
 }) {
   const shell = input.shellCommands === true && (input.request.args?.length ?? 0) === 0;
-  const geminiHome = input.environment?.GEMINI_HOME?.trim();
   const sandboxed = yield* wrapCommandWithAgentSandbox({
     command: input.request.command,
     args: input.request.args ?? [],
     shell,
-    ...(geminiHome ? { allowDirectories: [geminiHome] } : {}),
+    ...(input.trustedAllowDirectories && input.trustedAllowDirectories.length > 0
+      ? { allowDirectories: input.trustedAllowDirectories }
+      : {}),
   });
   return ChildProcess.make(sandboxed.command, sandboxed.args, {
     cwd: input.request.cwd ?? input.defaultCwd,
@@ -323,6 +326,11 @@ export const makeAcpClientTerminals = (
             const superviseTerminalProcess = yield* (yield* ProviderProcessSupervisor).reserve.pipe(
               Effect.provideService(Scope.Scope, terminalScope),
             );
+            // Derive any Antigravity GEMINI_HOME carve-out strictly from server-owned
+            // session/adapter config before agent-supplied request.env is layered on.
+            const trustedGeminiHome = (
+              sessionEnvironment?.GEMINI_HOME ?? options.environment?.GEMINI_HOME
+            )?.trim();
             const terminalProcessCommand = yield* acpTerminalCommand({
               request,
               shellCommands: options.shellCommands,
@@ -330,6 +338,7 @@ export const makeAcpClientTerminals = (
               // The complete environment: extending the server's own would
               // put back the thread variables dropped above.
               environment,
+              ...(trustedGeminiHome ? { trustedAllowDirectories: [trustedGeminiHome] } : {}),
               extendEnvironment: false,
               forceKillAfter: options.forceKillAfter,
             });

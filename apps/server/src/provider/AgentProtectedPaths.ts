@@ -466,6 +466,7 @@ export function withClaudeAgentSecretDenySettings(
     permissions: { ...permissions, deny: union(permissions.deny, deny.rules) },
     sandbox: {
       ...sandbox,
+      ...(sandbox.enabled === true ? { allowUnsandboxedCommands: false } : {}),
       filesystem: {
         ...filesystem,
         denyRead: union(filesystem.denyRead, deny.sandboxPaths),

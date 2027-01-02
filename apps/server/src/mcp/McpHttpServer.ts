@@ -1,9 +1,5 @@
 import { CoordinatorMessageToolkit } from "./toolkits/coordinatorMessage/tools.ts";
 import * as CoordinatorMessageHandlers from "./toolkits/coordinatorMessage/handlers.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- the bounded reader resumes and destroys the Node IncomingMessage so a refused body still gets 413.
-import * as NodeHttp from "node:http";
-
-import * as NodeStream from "@effect/platform-node/NodeStream";
 import { ProjectConnectionsToolkit } from "./toolkits/projectConnections/tools.ts";
 import { GoogleToolkit } from "./toolkits/google/tools.ts";
 import { DpopFailureReason, TEAM_RULES_REFUSED_HEADER } from "@specweave-studio/contracts";
@@ -55,6 +51,8 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProcessRunner from "../processRunner.ts";
 import { advertisedJsonSchema, compactJsonSchema } from "./advertisedJsonSchema.ts";
 import * as ConnectDeviceTrust from "../fleet/ConnectDeviceTrust.ts";
+import { auditCliRefusal, auditHttpAuthRejection } from "./McpAuditLog.ts";
+import { MCP_MAX_REQUEST_BYTES, readBoundedBody } from "./McpHttpBodyLimit.ts";
 import { cliRefusal } from "./McpCliAccess.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -229,118 +227,15 @@ const tooManyRequests = (retryAfterSeconds: number) =>
     },
   );
 
-/**
- * The most one MCP request may carry. The largest legitimate request is one
- * 2 MiB file chunk as base64 (about 2.8 MB); the ACP bridge allows the same
- * 8 MiB per MCP message (AcpMcpOverAcpBridge.ts).
- */
-export const MCP_MAX_REQUEST_BYTES = 8 * 1024 * 1024;
+export { MCP_MAX_REQUEST_BYTES };
 
-const requestTooLarge = () =>
-  HttpServerResponse.jsonUnsafe(
-    {
-      error: "request_too_large",
-      message: `An MCP request may carry at most ${String(MCP_MAX_REQUEST_BYTES)} bytes.`,
-    },
-    { status: 413, headers: { "cache-control": "no-store" } },
-  );
-
-const bodyUnreadable = () =>
-  HttpServerResponse.jsonUnsafe(
-    { error: "invalid_request", message: "The request body could not be read." },
-    { status: 400, headers: { "cache-control": "no-store" } },
-  );
-
-/**
- * Throws away the rest of a refused body. A client that is still sending
- * when the socket closes fails with a reset and never sees the 413, so the
- * server reads on without keeping anything, up to one more limit's worth;
- * past that it drops the connection.
- */
-const discardRestOfBody = (source: NodeHttp.IncomingMessage) => {
-  let discarded = 0;
-  const onData = (chunk: Uint8Array) => {
-    discarded += chunk.byteLength;
-    if (discarded <= MCP_MAX_REQUEST_BYTES) return;
-    source.off("data", onData);
-    source.destroy();
-  };
-  source.on("data", onData);
-  source.once("end", () => source.off("data", onData));
-  source.resume();
-};
-
-/** The same request with its body already in memory, so nothing reads the socket again. */
-const withBufferedBody = (
-  request: HttpServerRequest.HttpServerRequest,
-  body: Uint8Array<ArrayBuffer>,
-): HttpServerRequest.HttpServerRequest =>
-  Object.create(request, {
-    arrayBuffer: { value: Effect.succeed(body.buffer) },
-    // Keeps a byte order mark, as the platform's own text reader does.
-    text: { value: Effect.succeed(new TextDecoder("utf-8", { ignoreBOM: true }).decode(body)) },
-    stream: { value: Stream.succeed(body) },
-  });
-
-/**
- * Reads a POST body once, refusing it past the limit. The platform's capped
- * reader destroys the socket on overflow, so the client would see a reset
- * instead of the 413; this one stops keeping bytes and answers instead.
- */
-const readBoundedBody = Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest) {
-  const source = request.source;
-  const nodeSource = source instanceof NodeHttp.IncomingMessage ? source : undefined;
-  const refuse = () => {
-    if (nodeSource !== undefined) discardRestOfBody(nodeSource);
-    return requestTooLarge();
-  };
-  const declared = request.headers["content-length"];
-  if (declared !== undefined) {
-    const length = Number(declared);
-    if (!Number.isFinite(length) || length > MCP_MAX_REQUEST_BYTES) return refuse();
-  }
-  const body: Stream.Stream<Uint8Array, unknown> =
-    nodeSource === undefined
-      ? request.stream
-      : NodeStream.fromReadable({ evaluate: () => nodeSource, closeOnDone: false });
-  const chunks: Array<Uint8Array> = [];
-  let bytes = 0;
-  const read = yield* body.pipe(
-    Stream.runForEachWhile((chunk) =>
-      Effect.sync(() => {
-        bytes += chunk.byteLength;
-        if (bytes > MCP_MAX_REQUEST_BYTES) return false;
-        chunks.push(chunk);
-        return true;
-      }),
-    ),
-    Effect.as(true),
-    Effect.catch(() => Effect.succeed(false)),
-  );
-  if (bytes > MCP_MAX_REQUEST_BYTES) return refuse();
-  if (!read) return bodyUnreadable();
-  const joined = new Uint8Array(bytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    joined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return withBufferedBody(request, joined);
-});
-
-/**
- * Resolves a bearer token that is not a provider-session token: an OAuth
- * client signed in from outside Studio. Undefined when the token is not one.
- */
+/** Presented OAuth grant requires device reapproval. */
 export class McpDeviceReapprovalRequired extends Schema.TaggedError<McpDeviceReapprovalRequired>()(
   "McpDeviceReapprovalRequired",
   {},
 ) {}
 
-/**
- * A presented grant this server signed that has expired or been revoked: a
- * stale client, not a guess, so it never counts toward the failure limit.
- */
+/** Expired/revoked server-signed grant (not a guess; uncounted by rate limit). */
 export class McpCredentialStale extends Schema.TaggedError<McpCredentialStale>()(
   "McpCredentialStale",
   {},
@@ -412,6 +307,10 @@ const looksLikeProviderToken = (token: string) => token.length > 0 && !token.inc
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const auditStateDir = Option.isSome(serverConfig) ? serverConfig.value.stateDir : undefined;
+  const rejectAudit = (code: string, response: HttpServerResponse.HttpServerResponse) =>
+    auditHttpAuthRejection(auditStateDir, code).pipe(Effect.as(response));
   const filterToolList = yield* McpToolVisibility.makeToolListFilter;
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
@@ -442,73 +341,77 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         : undefined);
     if (typeof resolved === "object" && "_tag" in resolved) {
       if (resolved._tag === "McpTeamRulesRefused") {
-        return HttpServerResponse.jsonUnsafe(
-          { error: "team_rules", message: resolved.refusal },
-          { status: 403, headers: { [TEAM_RULES_REFUSED_HEADER]: "1" } },
+        return yield* rejectAudit(
+          "team_rules",
+          HttpServerResponse.jsonUnsafe(
+            { error: "team_rules", message: resolved.refusal },
+            { status: 403, headers: { [TEAM_RULES_REFUSED_HEADER]: "1" } },
+          ),
         );
       }
       if (resolved._tag === "McpAuthUnavailable") {
-        return authUnavailable();
+        return yield* rejectAudit("auth_unavailable", authUnavailable());
       }
       if (!UNCOUNTED_DPOP_FAILURE_REASONS.has(resolved.reason)) {
         const blocked = yield* gateRequest(request).pipe(
           Effect.as(undefined),
           Effect.catch((error) => Effect.succeed(error)),
         );
-        if (blocked !== undefined) return tooManyRequests(blocked.retryAfterSeconds);
+        if (blocked !== undefined) {
+          return yield* rejectAudit(
+            "dpop_rate_limited",
+            tooManyRequests(blocked.retryAfterSeconds),
+          );
+        }
         yield* recordRequestFailure(request);
       }
       yield* Effect.logWarning("rejected MCP request with invalid DPoP proof", {
         reason: resolved.reason,
       });
-      return invalidDpopProof(resolved.reason);
+      return yield* rejectAudit(`dpop_${resolved.reason}`, invalidDpopProof(resolved.reason));
     }
     const invocation = resolved === "stale" ? undefined : resolved;
-    if (invocation === "reapproval")
-      return unauthorized({
-        request,
-        presentedToken: true,
-        offerOAuth: true,
-        reapprovalRequired: true,
-      });
-    // A genuine credential is never held back, so clients sharing an egress
-    // address cannot lock another machine's MCP calls out; only a presented
-    // credential that fails as a guess is gated and counted.
+    if (invocation === "reapproval") {
+      return yield* rejectAudit(
+        "reapproval_required",
+        unauthorized({ request, presentedToken: true, offerOAuth: true, reapprovalRequired: true }),
+      );
+    }
+    // Only a presented credential that fails as a guess is gated and counted.
     if (!invocation && presented && resolved !== "stale") {
       const blocked = yield* gateRequest(request).pipe(
         Effect.as(undefined),
         Effect.catch((error) => Effect.succeed(error)),
       );
-      if (blocked !== undefined) return tooManyRequests(blocked.retryAfterSeconds);
+      if (blocked !== undefined) {
+        return yield* rejectAudit("auth_rate_limited", tooManyRequests(blocked.retryAfterSeconds));
+      }
       yield* recordRequestFailure(request);
     }
     if (!invocation) {
-      // Without this the only symptom of a dead credential is the agent
-      // quietly losing the whole `studio-code` toolkit for the rest of its
-      // session, with nothing on the server to explain why.
-      yield* Effect.logWarning("rejected MCP request with an unusable credential", {
-        reason: presented ? "unknown_or_expired_token" : "missing_bearer_token",
-      });
-      return unauthorized({
-        request,
-        presentedToken: presented,
-        offerOAuth:
-          Option.isSome(clients) && (dpopToken.length > 0 || !looksLikeProviderToken(token)),
-      });
+      const reason = presented ? "unknown_or_expired_token" : "missing_bearer_token";
+      yield* Effect.logWarning("rejected MCP request with an unusable credential", { reason });
+      return yield* rejectAudit(
+        reason,
+        unauthorized({
+          request,
+          presentedToken: presented,
+          offerOAuth:
+            Option.isSome(clients) && (dpopToken.length > 0 || !looksLikeProviderToken(token)),
+        }),
+      );
     }
     return invocation;
   });
-  // Untraced: a span here would wrap the tool call, and the toolkit annotates
-  // the current span with the raw arguments. The HTTP server span covers it.
   return Effect.fnUntraced(function* (httpEffect) {
     const request = yield* HttpServerRequest.HttpServerRequest;
-    // No browser page is an MCP client here: a request with an Origin is a
-    // page trying its luck (or a rebound DNS name), refused before credentials
-    // are looked at. Agents and CLIs send no Origin.
     if (request.headers.origin !== undefined) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "forbidden_origin", message: "Browser pages may not call this MCP server." },
-        { status: 403, headers: { "cache-control": "no-store" } },
+      return yield* rejectAudit(
+        "forbidden_origin",
+        HttpServerResponse.jsonUnsafe(
+          { error: "forbidden_origin", message: "Browser pages may not call this MCP server." },
+          { status: 403, headers: { "cache-control": "no-store" } },
+        ),
       );
     }
     const admitted = yield* authenticateRequest(request);
@@ -814,16 +717,23 @@ const previewSnapshotFailure = <E>(cause: Cause.Cause<E>) => {
   }).pipe(Effect.as(result));
 };
 
-/** What a hand-registered tool answers a thread's CLI credential, which never reaches it. */
-const cliCredentialRefusalResult = (name: string) => {
+const refuseCliTool = (
+  stateDir: string | undefined,
+  name: string,
+  scope: McpInvocationContext.McpInvocationScope,
+  params?: unknown,
+) => {
   const refusal = cliRefusal(`${name} is not one of the tools it may call.`);
-  return new McpSchema.CallToolResult({
-    isError: true,
-    structuredContent: { code: refusal.code, message: refusal.message },
-    content: [
-      { type: "text", text: JSON.stringify({ code: refusal.code, message: refusal.message }) },
-    ],
-  });
+  const payload = { code: refusal.code, message: refusal.message };
+  return auditCliRefusal(stateDir, name, scope, params).pipe(
+    Effect.as(
+      new McpSchema.CallToolResult({
+        isError: true,
+        structuredContent: payload,
+        content: [{ type: "text", text: JSON.stringify(payload) }],
+      }),
+    ),
+  );
 };
 
 const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot")(function* () {
@@ -860,7 +770,12 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
           McpInvocationContext.McpInvocationContext,
         );
         if (McpInvocationContext.isCliCredential(invocation)) {
-          return Effect.succeed(cliCredentialRefusalResult(tool.name));
+          return refuseCliTool(
+            Context.get(saveServices, ServerConfig.ServerConfig).stateDir,
+            tool.name,
+            invocation,
+            payload,
+          );
         }
         return built.handle("preview_snapshot", payload).pipe(
           Stream.unwrap,
@@ -1026,6 +941,8 @@ const registerImageTool = <T extends Tool.Any, E, R>(
 ) =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const auditStateDir = Option.isSome(serverConfig) ? serverConfig.value.stateDir : undefined;
     yield* server.addTool({
       tool: new McpSchema.Tool({
         name: tool.name,
@@ -1049,9 +966,8 @@ const registerImageTool = <T extends Tool.Any, E, R>(
             fiber.context,
             McpInvocationContext.McpInvocationContext,
           );
-          // Registered by hand, so McpCliAccess's default-deny is applied here.
           if (McpInvocationContext.isCliCredential(invocation)) {
-            return Effect.succeed(cliCredentialRefusalResult(tool.name));
+            return refuseCliTool(auditStateDir, tool.name, invocation, payload);
           }
           return provide(handle(payload as Tool.Parameters<T>)).pipe(
             Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),

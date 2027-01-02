@@ -128,7 +128,12 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
-import { withAgentSandboxEnv, wrapCommandWithAgentSandbox } from "../../provider/AgentSandbox.ts";
+import {
+  isMacosAgentSandboxAvailable,
+  withAgentSandboxEnv,
+  wrapCommandWithAgentSandbox,
+  type AgentSandboxSeatbeltPolicy,
+} from "../../provider/AgentSandbox.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { ownMachineLabel } from "../../fleet/machineNames.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -816,6 +821,69 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   }
 }
 
+export function codexOuterSeatbeltPolicy(
+  runtimePolicy: ProviderAdapterV2RuntimePolicy,
+  codexHome?: string,
+  environment?: NodeJS.ProcessEnv,
+): AgentSandboxSeatbeltPolicy {
+  const defaults = codexRuntimeModeTurnDefaults(runtimePolicy.runtimeMode).sandboxPolicy;
+  const raw =
+    typeof runtimePolicy.sandboxPolicy === "object" && runtimePolicy.sandboxPolicy !== null
+      ? (runtimePolicy.sandboxPolicy as {
+          readonly type?: unknown;
+          readonly writableRoots?: ReadonlyArray<string>;
+          readonly networkAccess?: boolean;
+        })
+      : undefined;
+  const policyType = typeof raw?.type === "string" ? raw.type : defaults.type;
+  const home = environment?.HOME?.trim();
+  const resolvedCodexHome =
+    codexHome?.trim() || environment?.CODEX_HOME?.trim() || (home ? `${home}/.codex` : undefined);
+  const codexHomeRoots = resolvedCodexHome ? [resolvedCodexHome] : [];
+  if (policyType === "dangerFullAccess") {
+    return { mode: "full-access" };
+  }
+  if (policyType === "readOnly") {
+    return {
+      mode: "read-only",
+      writableRoots: codexHomeRoots,
+      networkAccess: raw?.networkAccess === true,
+    };
+  }
+  const writableRoots = [
+    ...new Set([
+      ...(runtimePolicy.cwd ? [runtimePolicy.cwd] : []),
+      ...(runtimePolicy.userProjectRoot ? [runtimePolicy.userProjectRoot] : []),
+      ...(Array.isArray(raw?.writableRoots) ? raw.writableRoots : []),
+      ...codexHomeRoots,
+    ]),
+  ];
+  return {
+    mode: "workspace-write",
+    writableRoots,
+    networkAccess: raw?.networkAccess === true,
+  };
+}
+
+export function isOuterSeatbeltSufficient(
+  outer: AgentSandboxSeatbeltPolicy,
+  requested: CodexSchema.V2TurnStartParams__SandboxPolicy,
+): boolean {
+  if (requested.type === "readOnly") {
+    return (
+      outer.mode === "read-only" &&
+      (outer.networkAccess !== true || requested.networkAccess === true)
+    );
+  }
+  if (requested.type === "workspaceWrite") {
+    return (
+      (outer.mode === "workspace-write" || outer.mode === "read-only") &&
+      (outer.networkAccess !== true || requested.networkAccess === true)
+    );
+  }
+  return true;
+}
+
 export function buildCodexTurnStartParams(input: {
   readonly projectAdditionalDirectories?: readonly string[];
   readonly nativeThreadId: string;
@@ -828,8 +896,8 @@ export function buildCodexTurnStartParams(input: {
   /** ChatGPT token sharing does not accept service tiers. */
   readonly omitServiceTier?: boolean;
   readonly manualCodexCreditIntent?: ProviderAdapterV2TurnInput["manualCodexCreditIntent"];
-  /** True when the Codex app-server is already confined by outer macOS Seatbelt. */
-  readonly outerSeatbeltSandbox?: boolean;
+  /** Policy enforced by Persi's outer macOS Seatbelt on this app-server, if any. */
+  readonly outerSeatbeltPolicy?: AgentSandboxSeatbeltPolicy;
 }) {
   return Effect.gen(function* () {
     const runtimeModeDefaults = codexRuntimeModeTurnDefaults(input.runtimePolicy.runtimeMode);
@@ -854,18 +922,26 @@ export function buildCodexTurnStartParams(input: {
             ],
           }
         : baseSandboxPolicy;
-    // macOS Seatbelt cannot nest (exit 71), so when the app-server already runs
-    // inside Persi's outer Seatbelt profile, tell Codex an external sandbox is
-    // active for workspaceWrite/readOnly turns while preserving approvalPolicy.
-    const sandboxPolicy =
-      input.outerSeatbeltSandbox === true &&
+    // macOS Seatbelt cannot nest (exit 71), so when the app-server runs inside
+    // Persi's outer Seatbelt profile we verify that the outer profile enforces
+    // at least the requested write and network restrictions before delegating
+    // to externalSandbox. Fail closed if a turn ever asks for stricter confinement.
+    let sandboxPolicy = resolvedSandboxPolicy;
+    if (
+      input.outerSeatbeltPolicy !== undefined &&
       (resolvedSandboxPolicy?.type === "workspaceWrite" ||
         resolvedSandboxPolicy?.type === "readOnly")
-        ? ({
-            type: "externalSandbox",
-            networkAccess: resolvedSandboxPolicy.networkAccess === true ? "enabled" : "restricted",
-          } satisfies CodexSchema.V2TurnStartParams__SandboxPolicy)
-        : resolvedSandboxPolicy;
+    ) {
+      if (!isOuterSeatbeltSufficient(input.outerSeatbeltPolicy, resolvedSandboxPolicy)) {
+        return yield* toProtocolError(
+          "Codex session outer Seatbelt sandbox does not enforce the requested turn sandbox policy. Restart the session to apply the stricter access mode.",
+        );
+      }
+      sandboxPolicy = {
+        type: "externalSandbox",
+        networkAccess: resolvedSandboxPolicy.networkAccess === true ? "enabled" : "restricted",
+      } satisfies CodexSchema.V2TurnStartParams__SandboxPolicy;
+    }
     const selectedEffort = getModelSelectionStringOptionValue(
       input.modelSelection,
       "reasoningEffort",
@@ -956,6 +1032,7 @@ function providerSession(input: {
   readonly cwd: string | null;
   readonly model: string;
   readonly now: DateTime.Utc;
+  readonly capabilities?: OrchestrationV2ProviderCapabilities;
 }): OrchestrationV2ProviderSession {
   return {
     id: input.providerSessionId,
@@ -964,7 +1041,7 @@ function providerSession(input: {
     status: "ready",
     cwd: input.cwd ?? process.cwd(),
     model: input.model,
-    capabilities: CodexProviderCapabilitiesV2,
+    capabilities: input.capabilities ?? CodexProviderCapabilitiesV2,
     createdAt: input.now,
     updatedAt: input.now,
     lastError: null,
@@ -1723,7 +1800,8 @@ const decodeCodexChildThread = Schema.decodeUnknownEffect(
   }),
 );
 
-const outerSeatbeltCodexClients = new WeakSet<object>();
+const outerSeatbeltCodexClients = new WeakMap<object, AgentSandboxSeatbeltPolicy>();
+const seatbeltAwareClientFactories = new WeakSet<CodexAppServerClientFactoryShape>();
 
 const makeCodexAppServerSpawnCommandWithSandbox = Effect.fn(
   "CodexAdapterV2.makeCodexAppServerSpawnCommandWithSandbox",
@@ -1733,6 +1811,7 @@ const makeCodexAppServerSpawnCommandWithSandbox = Effect.fn(
   readonly cwd?: string | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly extendEnv?: boolean | undefined;
+  readonly seatbeltPolicy?: AgentSandboxSeatbeltPolicy | undefined;
 }) {
   const spawnCommand = yield* resolveSpawnCommand(input.command, input.args, {
     ...(input.env === undefined ? {} : { env: input.env }),
@@ -1742,6 +1821,7 @@ const makeCodexAppServerSpawnCommandWithSandbox = Effect.fn(
     command: spawnCommand.command,
     args: spawnCommand.args,
     shell: spawnCommand.shell,
+    ...(input.seatbeltPolicy === undefined ? {} : { seatbeltPolicy: input.seatbeltPolicy }),
   });
   const env = withAgentSandboxEnv(input.env, sandboxed.sandboxKind);
   const extendEnv =
@@ -1769,6 +1849,7 @@ export const makeCodexAppServerSpawnCommand = Effect.fn(
   readonly cwd?: string | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly extendEnv?: boolean | undefined;
+  readonly seatbeltPolicy?: AgentSandboxSeatbeltPolicy | undefined;
 }) {
   return (yield* makeCodexAppServerSpawnCommandWithSandbox(input)).command;
 });
@@ -1785,16 +1866,23 @@ const layerCodexAppServerClientFactoryCommand = (
     CodexAppServerClientFactory,
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      return CodexAppServerClientFactory.of({
+      const factory = CodexAppServerClientFactory.of({
         open: (input) =>
           Effect.gen(function* () {
             const scope = yield* Scope.Scope;
+            const env = withHeadlessBrowserEnvironment(options.env);
+            const seatbeltPolicy = codexOuterSeatbeltPolicy(
+              input.runtimePolicy,
+              input.settings.homePath,
+              env ?? input.environment,
+            );
             const { command, sandboxKind } = yield* makeCodexAppServerSpawnCommandWithSandbox({
               command: options.command,
               args: [...(options.args ?? [])],
               ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-              env: withHeadlessBrowserEnvironment(options.env),
+              env,
               extendEnv: true,
+              seatbeltPolicy,
             });
             const superviseProviderProcess = yield* (yield* ProviderProcessSupervisor).reserve;
             const handle = yield* spawner.spawn(command).pipe(
@@ -1810,7 +1898,7 @@ const layerCodexAppServerClientFactoryCommand = (
             );
             yield* superviseProviderProcess(Number(handle.pid), {
               threadId: input.threadId,
-              shared: true,
+              shared: sandboxKind !== "macos-seatbelt",
               providerInstanceId: input.instanceId,
             });
             const context = yield* Layer.build(CodexClient.layerChildProcess(handle, options));
@@ -1818,11 +1906,13 @@ const layerCodexAppServerClientFactoryCommand = (
               Effect.provide(context),
             );
             if (sandboxKind === "macos-seatbelt") {
-              outerSeatbeltCodexClients.add(client);
+              outerSeatbeltCodexClients.set(client, seatbeltPolicy);
             }
             return client;
           }),
       });
+      seatbeltAwareClientFactories.add(factory);
+      return factory;
     }),
   );
 
@@ -1947,7 +2037,7 @@ export const layerAppServerClientFactory: Layer.Layer<
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const { native: nativeEventLogger } = yield* ProviderEventLoggers;
 
-    return CodexAppServerClientFactory.of({
+    const factory = CodexAppServerClientFactory.of({
       open: (input) =>
         Effect.gen(function* () {
           const scope = yield* Scope.Scope;
@@ -1964,6 +2054,11 @@ export const layerAppServerClientFactory: Layer.Layer<
               identity,
             ),
           );
+          const seatbeltPolicy = codexOuterSeatbeltPolicy(
+            input.runtimePolicy,
+            input.settings.homePath,
+            environment,
+          );
           const { command, sandboxKind } = yield* makeCodexAppServerSpawnCommandWithSandbox({
             command: input.settings.binaryPath || "codex",
             // Shell commands get the same identity even when the user's
@@ -1976,6 +2071,7 @@ export const layerAppServerClientFactory: Layer.Layer<
               ...codexShellEnvironmentArgs(identity),
             ],
             env: environment,
+            seatbeltPolicy,
           });
           // Lowered priority; its MCP servers and tool processes are reaped after it closes.
           const superviseProviderProcess = yield* (yield* ProviderProcessSupervisor).reserve;
@@ -1990,10 +2086,10 @@ export const layerAppServerClientFactory: Layer.Layer<
                 }),
             ),
           );
-          // One app-server can serve several threads; its shells are placed by worktree.
+          // One app-server can serve several threads on Linux/Windows; macOS outer Seatbelt is per-thread.
           yield* superviseProviderProcess(Number(handle.pid), {
             threadId: input.threadId,
-            shared: true,
+            shared: sandboxKind !== "macos-seatbelt",
             providerInstanceId: input.instanceId,
           });
           const protocolLogger = makeCodexAppServerProtocolLogger({
@@ -2014,11 +2110,13 @@ export const layerAppServerClientFactory: Layer.Layer<
             Effect.provide(context),
           );
           if (sandboxKind === "macos-seatbelt") {
-            outerSeatbeltCodexClients.add(client);
+            outerSeatbeltCodexClients.set(client, seatbeltPolicy);
           }
           return client;
         }),
     });
+    seatbeltAwareClientFactories.add(factory);
+    return factory;
   }),
 );
 
@@ -2197,7 +2295,20 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
   return ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () =>
+      Effect.succeed(
+        seatbeltAwareClientFactories.has(adapterOptions.clientFactory) &&
+          isMacosAgentSandboxAvailable()
+          ? {
+              ...CodexProviderCapabilitiesV2,
+              sessions: {
+                ...CodexProviderCapabilitiesV2.sessions,
+                supportsMultipleProviderThreadsPerSession: false,
+                supportsRuntimeModeSwitchInSession: false,
+              },
+            }
+          : CodexProviderCapabilitiesV2,
+      ),
     planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -2537,6 +2648,18 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           cwd: input.runtimePolicy.cwd,
           model: input.modelSelection.model,
           now,
+          ...(outerSeatbeltCodexClients.has(client)
+            ? {
+                capabilities: {
+                  ...CodexProviderCapabilitiesV2,
+                  sessions: {
+                    ...CodexProviderCapabilitiesV2.sessions,
+                    supportsMultipleProviderThreadsPerSession: false,
+                    supportsRuntimeModeSwitchInSession: false,
+                  },
+                },
+              }
+            : {}),
         });
         // Drain final notifications before the session manager retires the dead process.
         // Queue.fail lets readers take items already buffered before they see the failure.
@@ -7667,7 +7790,9 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               ...(turnInput.manualCodexCreditIntent === undefined
                 ? {}
                 : { manualCodexCreditIntent: turnInput.manualCodexCreditIntent }),
-              ...(outerSeatbeltCodexClients.has(client) ? { outerSeatbeltSandbox: true } : {}),
+              ...(outerSeatbeltCodexClients.has(client)
+                ? { outerSeatbeltPolicy: outerSeatbeltCodexClients.get(client)! }
+                : {}),
             });
             const commandContext = turnInput.projectContext?.nativeCommandText;
             const turnStartParams = commandContext

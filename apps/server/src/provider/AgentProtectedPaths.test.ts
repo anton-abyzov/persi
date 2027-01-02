@@ -319,8 +319,16 @@ describe("AgentProtectedPaths", () => {
     assert.deepEqual(settings.permissions?.allow, ["Bash(npm test)"]);
     assert.deepEqual(settings.permissions?.deny, ["Bash(rm -rf:*)", "Read(//s/secrets/**)"]);
     assert.equal(settings.sandbox?.enabled, true);
+    assert.equal(settings.sandbox?.allowUnsandboxedCommands, false);
     assert.deepEqual(settings.sandbox?.filesystem?.denyRead, ["/etc/shadow", "/s/secrets"]);
     assert.deepEqual(settings.sandbox?.filesystem?.denyWrite, ["/s/secrets"]);
     assert.equal(settings.enableWorkflows, true);
+
+    // Forces allowUnsandboxedCommands: false even if caller passed true while sandbox is enabled.
+    const forced = withClaudeAgentSecretDenySettings(
+      { sandbox: { enabled: true, allowUnsandboxedCommands: true } },
+      { rules: [], sandboxPaths: ["/s/secrets"] },
+    );
+    assert.equal(forced.sandbox?.allowUnsandboxedCommands, false);
   });
 });

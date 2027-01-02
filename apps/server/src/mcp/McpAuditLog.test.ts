@@ -28,6 +28,8 @@ import {
   buildMcpAuditRecord,
   redactAuditString,
   writeMcpAuditRecordSync,
+  writeMcpCliRefusalAuditSync,
+  writeMcpHttpAuthAuditSync,
   type McpAuditRecord,
 } from "./McpAuditLog.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -212,4 +214,52 @@ describe("McpAuditLog", () => {
         }
       }),
   );
+
+  it("tightens pre-existing looser audit log permissions to 0o600 and writes redacted HTTP/CLI refusal entries", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "persi-audit-chmod-"));
+    try {
+      const filePath = NodePath.join(dir, MCP_AUDIT_LOG_FILENAME);
+      NodeFS.writeFileSync(filePath, "", { mode: 0o644 });
+      if (HostProcessPlatform.defaultValue() !== "win32") {
+        NodeFS.chmodSync(filePath, 0o644);
+      }
+
+      writeMcpHttpAuthAuditSync(dir, {
+        ts: "2027-01-02T00:00:00.000Z",
+        code: "dpop_missing_proof Bearer secret_raw_token_12345678",
+      });
+      writeMcpCliRefusalAuditSync(dir, {
+        ts: "2027-01-02T00:00:01.000Z",
+        tool: "preview_snapshot",
+        scope: {
+          environmentId: EnvironmentId.make("environment"),
+          requestNamespace: "cli:thr_cli_img",
+          thread: {
+            threadId: ThreadId.make("thr_cli_img"),
+            providerSessionId: "provider:thr_cli_img",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            credential: "cli",
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+        },
+        params: { projectId: "proj-1" },
+      });
+
+      if (HostProcessPlatform.defaultValue() !== "win32") {
+        assert.strictEqual(NodeFS.statSync(filePath).mode & 0o777, 0o600);
+      }
+      const records = readAuditRecords(dir);
+      assert.strictEqual(records.length, 2);
+      assert.strictEqual(records[0]!.tool, "mcp.http.auth");
+      assert.strictEqual(records[0]!.outcome, "refused");
+      assert.strictEqual(records[0]!.code, "dpop_missing_proof [redacted]");
+      assert.strictEqual(records[1]!.tool, "preview_snapshot");
+      assert.strictEqual(records[1]!.callerKind, "cli");
+      assert.strictEqual(records[1]!.code, "cli_credential_denied");
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

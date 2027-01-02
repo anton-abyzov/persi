@@ -26,8 +26,25 @@ export const designCaller = Effect.fn("mcp.design.caller")(function* () {
     // Another machine's work reaches only the projects its grant covers, and
     // never this machine's Playground.
     const work = yield* workGrantOf({ scope, caller: undefined });
-    if (work === undefined)
+    if (work === undefined) {
+      const staticProjectIds =
+        scope.client?.staticToken === true && scope.client.principal?.kind !== "coordinator"
+          ? scope.client.projectIds
+          : undefined;
+      if (staticProjectIds !== undefined && staticProjectIds.length > 0) {
+        const allowed = new Set(staticProjectIds);
+        return {
+          actor: { kind: "user" },
+          audience: "agents",
+          ...(staticProjectIds.length === 1
+            ? { scope: { kind: "project", projectId: staticProjectIds[0]! } }
+            : {}),
+          admits: (owner) =>
+            Effect.succeed(owner.kind === "project" && allowed.has(owner.projectId)),
+        } satisfies DesignService.DesignCaller;
+      }
       return { actor: { kind: "user" }, audience: "agents" } satisfies DesignService.DesignCaller;
+    }
     yield* refuseRevoked(work);
     // The check reads the project without adding a requirement; capture the
     // context here so the service's own context cannot widen it.

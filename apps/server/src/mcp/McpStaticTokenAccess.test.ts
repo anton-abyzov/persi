@@ -278,4 +278,128 @@ describe("McpStaticTokenAccess (2154 T-03)", () => {
       ).toEqual({ ok: true, params: {} });
     }),
   );
+
+  it.effect(
+    "enforces project allowlist on design tools, refuses environment preference updates, and paginates studio_project_list",
+    () =>
+      Effect.gen(function* () {
+        let projectListCalls = 0;
+        const extendedHandlers = {
+          ...rawHandlers,
+          studio_environment_preferences_update: (params: Record<string, unknown>) =>
+            Effect.succeed({ ok: true, params }),
+          studio_model_preference: (params: Record<string, unknown>) =>
+            Effect.succeed({ ok: true, params }),
+          design_list: (params: Record<string, unknown>) =>
+            Effect.succeed({
+              designs: [
+                { id: "d1", owner: { kind: "project", projectId: PROJ_A } },
+                { id: "d2", owner: { kind: "project", projectId: PROJ_B } },
+                { id: "d3", owner: { kind: "playground" } },
+              ],
+              params,
+            }),
+          design_system_list: (params: Record<string, unknown>) =>
+            Effect.succeed({
+              systems: [
+                { id: "s1", owner: { kind: "project", projectId: PROJ_A } },
+                { id: "s2", owner: { kind: "project", projectId: PROJ_B } },
+                { id: "s3", owner: { kind: "playground" } },
+              ],
+              params,
+            }),
+          design_get: (params: Record<string, unknown>) => Effect.succeed({ ok: true, params }),
+          design_create: (params: Record<string, unknown>) => Effect.succeed({ ok: true, params }),
+          design_system_scan: (params: Record<string, unknown>) =>
+            Effect.succeed({ ok: true, params }),
+          studio_project_list: (params: Record<string, unknown>) => {
+            projectListCalls += 1;
+            const page: {
+              readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly name: string }>;
+              readonly nextCursor: string | null;
+            } =
+              params.cursor === "page-2"
+                ? { projects: [{ id: PROJ_A, name: "Page2Allowed" }], nextCursor: null }
+                : { projects: [{ id: PROJ_B, name: "Page1Other" }], nextCursor: "page-2" };
+            return Effect.succeed(page);
+          },
+        };
+        const guarded = guardStaticTokenCallers(extendedHandlers, makeServices());
+        const scopedStatic = clientScope({
+          staticToken: true,
+          access: "full-access",
+          allowFleet: false,
+          projectIds: [PROJ_A],
+        });
+
+        // Machine-wide environment preference mutation is refused.
+        const envPrefExit = yield* Effect.exit(
+          guarded
+            .studio_environment_preferences_update({ backgroundActivity: true })
+            .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scopedStatic)),
+        );
+        expect(envPrefExit._tag).toBe("Failure");
+
+        // studio_model_preference auto-fills single allowed projectId.
+        expect(
+          yield* guarded
+            .studio_model_preference({ action: "list" })
+            .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scopedStatic)),
+        ).toEqual({ ok: true, params: { action: "list", projectId: PROJ_A } });
+
+        // Design tools refuse playground and unauthorized projects, auto-fill single allowed project.
+        const playgroundExit = yield* Effect.exit(
+          guarded
+            .design_get({ owner: { kind: "playground" }, designId: "d3" })
+            .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scopedStatic)),
+        );
+        expect(playgroundExit._tag).toBe("Failure");
+
+        const foreignDesignExit = yield* Effect.exit(
+          guarded
+            .design_create({ owner: { kind: "project", projectId: PROJ_B }, title: "x" })
+            .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scopedStatic)),
+        );
+        expect(foreignDesignExit._tag).toBe("Failure");
+
+        const foreignScanExit = yield* Effect.exit(
+          guarded
+            .design_system_scan({ owner: { kind: "project", projectId: PROJ_B } })
+            .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scopedStatic)),
+        );
+        expect(foreignScanExit._tag).toBe("Failure");
+
+        expect(
+          yield* guarded
+            .design_get({ designId: "d1" })
+            .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scopedStatic)),
+        ).toEqual({
+          ok: true,
+          params: { designId: "d1", owner: { kind: "project", projectId: PROJ_A } },
+        });
+
+        // design_list and design_system_list filter out unauthorized and playground entries.
+        const designList = (yield* guarded
+          .design_list({})
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scopedStatic),
+          )) as { designs: Array<{ id: string }> };
+        expect(designList.designs.map((d) => d.id)).toEqual(["d1"]);
+
+        const systemList = (yield* guarded
+          .design_system_list({})
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scopedStatic),
+          )) as { systems: Array<{ id: string }> };
+        expect(systemList.systems.map((s) => s.id)).toEqual(["s1"]);
+
+        // studio_project_list paginates past page 1 to collect allowed project on page 2.
+        const paged = yield* guarded
+          .studio_project_list({})
+          .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scopedStatic));
+        expect(projectListCalls).toBe(2);
+        expect(paged.projects.map((p) => p.id)).toEqual([PROJ_A]);
+        expect(paged.nextCursor).toBeNull();
+      }),
+  );
 });

@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Cached one-shot bwrap unprivileged-userns probe on Linux.
+import * as NodeChildProcess from "node:child_process";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous OS binary lookup and realpath expansion for process launch hooks.
 import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Canonical path handling for sandbox profiles.
@@ -33,6 +35,24 @@ export interface AgentSandboxWrappedCommand {
   readonly sandboxKind: AgentSandboxKind;
 }
 
+/**
+ * Optional macOS Seatbelt write and network confinement layered alongside
+ * Persi's protected credential denials. Used for providers such as Codex
+ * whose inner macOS Seatbelt sandbox cannot nest inside Persi's outer profile.
+ */
+export type AgentSandboxSeatbeltPolicy =
+  | { readonly mode: "full-access" }
+  | {
+      readonly mode: "workspace-write";
+      readonly writableRoots: ReadonlyArray<string>;
+      readonly networkAccess?: boolean | undefined;
+    }
+  | {
+      readonly mode: "read-only";
+      readonly writableRoots?: ReadonlyArray<string> | undefined;
+      readonly networkAccess?: boolean | undefined;
+    };
+
 const MACOS_SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 const LINUX_BWRAP_CANDIDATES = ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"] as const;
 
@@ -48,6 +68,18 @@ function isExecutableFile(candidate: string): boolean {
   }
 }
 
+function probeLinuxBwrapUsable(candidate: string): boolean {
+  try {
+    const result = NodeChildProcess.spawnSync(candidate, ["--ro-bind", "/", "/", "/bin/true"], {
+      timeout: 2_000,
+      stdio: "ignore",
+    });
+    return result.error === undefined && result.status === 0;
+  } catch {
+    return false;
+  }
+}
+
 export function findMacosSandboxExec(): string | null {
   if (cachedMacosSandboxExec === undefined) {
     cachedMacosSandboxExec = isExecutableFile(MACOS_SANDBOX_EXEC) ? MACOS_SANDBOX_EXEC : null;
@@ -57,7 +89,8 @@ export function findMacosSandboxExec(): string | null {
 
 export function findLinuxBwrap(): string | null {
   if (cachedLinuxBwrap === undefined) {
-    cachedLinuxBwrap = LINUX_BWRAP_CANDIDATES.find(isExecutableFile) ?? null;
+    const candidate = LINUX_BWRAP_CANDIDATES.find(isExecutableFile) ?? null;
+    cachedLinuxBwrap = candidate !== null && probeLinuxBwrapUsable(candidate) ? candidate : null;
   }
   return cachedLinuxBwrap;
 }
@@ -100,24 +133,162 @@ function isStrictlyInside(parent: string, child: string): boolean {
 }
 
 /**
- * Builds a macOS Seatbelt profile that allows normal tool execution while
- * kernel-denying reads and writes to Persi's secrets directory and protected
- * credential stores (including extra account homes).
- *
- * Optional `allowDirectories` carves out a provider's own instance folder (such
- * as an Antigravity `GEMINI_HOME` inside `providers/antigravity/<instance>`)
- * using Seatbelt's last-match-wins semantics while keeping `secretsDir` and
- * sibling instances denied. Ancestor directories strictly between a denied root
- * and an allowed child receive `file-read-metadata` on the exact literal path
- * only so `lstat`/`realpath` on the allowed child succeed while `readdir` and
- * sibling reads remain denied.
+ * Only strict subdirectories of `<stateDir>/providers/antigravity` may be
+ * carved out of a protected directory (for an Antigravity instance's own
+ * `GEMINI_HOME`). Every other protected directory (`secretsDir`, extra account
+ * `secrets`, `server-browser/profiles`, `browser-extension`, and
+ * `providers/antigravity` itself) and every protected file can never be carved out.
+ */
+function isCarveoutCapableProtectedDir(dir: string): boolean {
+  const normalized = NodePath.resolve(dir);
+  return (
+    NodePath.basename(normalized) === "antigravity" &&
+    NodePath.basename(NodePath.dirname(normalized)) === "providers"
+  );
+}
+
+export function filterAllowedDirectories(
+  allowDirectories: ReadonlyArray<string> | undefined,
+  protectedPaths: AgentProtectedPaths,
+  secretsDir?: string,
+): ReadonlyArray<string> | undefined {
+  if (allowDirectories === undefined || allowDirectories.length === 0) return undefined;
+  const secretRoots =
+    secretsDir === undefined
+      ? []
+      : [...new Set([NodePath.resolve(secretsDir), canonicalRealpath(secretsDir)])];
+  const protectedDirs = [
+    ...new Set(
+      protectedPaths.directories.flatMap((dir) => [NodePath.resolve(dir), canonicalRealpath(dir)]),
+    ),
+  ];
+  const protectedFiles = [
+    ...new Set(
+      protectedPaths.files.flatMap((file) => [NodePath.resolve(file), canonicalRealpath(file)]),
+    ),
+  ];
+  const accountHomeRoots =
+    protectedPaths.accountHomes === undefined
+      ? []
+      : [
+          ...new Set([
+            NodePath.resolve(protectedPaths.accountHomes),
+            canonicalRealpath(protectedPaths.accountHomes),
+          ]),
+        ];
+
+  const safe = allowDirectories.filter((raw) => {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) return false;
+    const candidates = [...new Set([NodePath.resolve(trimmed), canonicalRealpath(trimmed)])];
+    for (const candidate of candidates) {
+      if (
+        secretRoots.some(
+          (secretRoot) =>
+            isPathInside(secretRoot, candidate) || isPathInside(candidate, secretRoot),
+        )
+      ) {
+        return false;
+      }
+      if (
+        protectedFiles.some(
+          (file) => isPathInside(candidate, file) || isPathInside(file, candidate),
+        )
+      ) {
+        return false;
+      }
+      if (
+        accountHomeRoots.some(
+          (acctRoot) => isPathInside(acctRoot, candidate) || isPathInside(candidate, acctRoot),
+        )
+      ) {
+        return false;
+      }
+      for (const dir of protectedDirs) {
+        // Never allow carving out a protected directory itself or any ancestor containing it.
+        if (isPathInside(candidate, dir)) {
+          return false;
+        }
+        // Only strict children of a `providers/antigravity` directory may be carved out.
+        if (isPathInside(dir, candidate)) {
+          if (!isCarveoutCapableProtectedDir(dir) || !isStrictlyInside(dir, candidate)) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  });
+  return safe.length > 0 ? safe : undefined;
+}
+
+/**
+ * Builds a macOS Seatbelt profile that kernel-denies reads and writes to
+ * Persi's secrets directory and protected credential stores (including extra
+ * account homes), and optionally enforces workspace-write / read-only write
+ * confinement and outbound network restrictions when the provider cannot run
+ * an inner macOS Seatbelt sandbox.
  */
 export function buildSeatbeltDenyProfile(
   protectedPaths: AgentProtectedPaths,
-  options?: { readonly allowDirectories?: ReadonlyArray<string> | undefined },
+  options?: {
+    readonly allowDirectories?: ReadonlyArray<string> | undefined;
+    readonly seatbeltPolicy?: AgentSandboxSeatbeltPolicy | undefined;
+    readonly hostEnv?: NodeJS.ProcessEnv | undefined;
+  },
 ): string {
+  const safeAllows = filterAllowedDirectories(options?.allowDirectories, protectedPaths) ?? [];
   const deniedDirs = [...new Set(protectedPaths.directories)];
   const deniedFiles = [...new Set(protectedPaths.files)];
+  const lines = ["(version 1)", "(allow default)"];
+
+  const policy = options?.seatbeltPolicy;
+  if (policy !== undefined && policy.mode !== "full-access") {
+    lines.push("(deny file-write*)");
+    const writeClauses: Array<string> = [
+      '  (literal "/dev/null")',
+      '  (literal "/dev/zero")',
+      '  (literal "/dev/tty")',
+      '  (literal "/dev/ptmx")',
+      '  (literal "/dev/dtracehelper")',
+      '  (regex #"^/dev/ttys[0-9]+$")',
+    ];
+    const tmpdir = (options?.hostEnv ?? process.env).TMPDIR?.trim();
+    const rawWritableRoots = [
+      "/tmp",
+      "/private/tmp",
+      ...(tmpdir ? [tmpdir] : []),
+      ...(policy.writableRoots ?? []),
+    ];
+    const expandedWritable = new Set<string>();
+    for (const root of rawWritableRoots) {
+      const trimmed = root.trim();
+      if (trimmed.length === 0) continue;
+      expandedWritable.add(NodePath.resolve(trimmed));
+      expandedWritable.add(canonicalRealpath(trimmed));
+    }
+    for (const root of expandedWritable) {
+      const escaped = escapeSbplString(root);
+      if (escaped !== null) writeClauses.push(`  (subpath "${escaped}")`);
+    }
+    lines.push("(allow file-write*", ...writeClauses, ")");
+
+    if (policy.networkAccess !== true) {
+      // Allow localhost (Persi MCP), DNS, unix sockets, and TLS 443 (provider API);
+      // deny plain HTTP, SSH/22, and arbitrary non-443 outbound ports.
+      lines.push(
+        "(deny network-outbound)",
+        "(allow network-outbound",
+        "  (remote unix-socket)",
+        '  (remote ip "localhost:*")',
+        '  (remote tcp "*:443")',
+        '  (remote udp "*:53")',
+        '  (remote tcp "*:53")',
+        ")",
+      );
+    }
+  }
+
   const denyClauses: Array<string> = [];
   for (const dir of deniedDirs) {
     const escaped = escapeSbplString(dir);
@@ -127,14 +298,13 @@ export function buildSeatbeltDenyProfile(
     const escaped = escapeSbplString(file);
     if (escaped !== null) denyClauses.push(`  (literal "${escaped}")`);
   }
-  const lines = ["(version 1)", "(allow default)"];
   if (denyClauses.length > 0) {
     lines.push("(deny file-read* file-write*", ...denyClauses, ")");
   }
 
   const expandedAllows = new Set<string>();
   const ancestorMetadataLiterals = new Set<string>();
-  for (const rawAllow of options?.allowDirectories ?? []) {
+  for (const rawAllow of safeAllows) {
     for (const candidate of [NodePath.resolve(rawAllow), canonicalRealpath(rawAllow)]) {
       expandedAllows.add(candidate);
       for (const deniedDir of deniedDirs) {
@@ -170,14 +340,46 @@ export function buildSeatbeltDenyProfile(
   return `${lines.join("\n")}\n`;
 }
 
-function buildLinuxBwrapArgs(
+function maskDirectoryPreservingAllowed(
+  dir: string,
+  allowedSet: ReadonlySet<string>,
+  mounts: Array<string>,
+): void {
+  try {
+    for (const entry of NodeFS.readdirSync(dir)) {
+      const child = NodePath.join(dir, entry);
+      if (allowedSet.has(child)) continue;
+      let childStat: NodeFS.Stats;
+      try {
+        childStat = NodeFS.statSync(child);
+      } catch {
+        continue;
+      }
+      if (childStat.isDirectory()) {
+        const containsAllowed = [...allowedSet].some((allowed) => isPathInside(child, allowed));
+        if (containsAllowed) {
+          maskDirectoryPreservingAllowed(child, allowedSet, mounts);
+        } else {
+          mounts.push("--tmpfs", child);
+        }
+      } else if (childStat.isFile()) {
+        mounts.push("--ro-bind", "/dev/null", child);
+      }
+    }
+  } catch {
+    // Best-effort recursive sibling masking.
+  }
+}
+
+export function buildLinuxBwrapArgs(
   protectedPaths: AgentProtectedPaths,
   targetCommand: string,
   targetArgs: ReadonlyArray<string>,
   allowDirectories?: ReadonlyArray<string>,
 ): ReadonlyArray<string> | null {
+  const safeAllows = filterAllowedDirectories(allowDirectories, protectedPaths) ?? [];
   const allowedSet = new Set(
-    (allowDirectories ?? []).flatMap((dir) => [NodePath.resolve(dir), canonicalRealpath(dir)]),
+    safeAllows.flatMap((dir) => [NodePath.resolve(dir), canonicalRealpath(dir)]),
   );
   const mounts: Array<string> = [];
   const seenDirs = new Set<string>();
@@ -188,30 +390,22 @@ function buildLinuxBwrapArgs(
       if (!stat.isDirectory()) continue;
       real = NodeFS.realpathSync(dir);
     } catch {
-      continue;
+      // Pre-create missing protected directories (mode 0o700) when their parent is
+      // writable so an already-running Linux provider cannot see secrets created later.
+      try {
+        NodeFS.mkdirSync(dir, { recursive: true, mode: 0o700 });
+        real = NodeFS.realpathSync(dir);
+      } catch {
+        continue;
+      }
     }
     if (seenDirs.has(real)) continue;
-    // Skip masking a parent directory if a child is explicitly allowed (e.g. Antigravity GEMINI_HOME);
-    // sibling entries inside it are still masked individually below.
+    seenDirs.add(real);
     const containsAllowed = [...allowedSet].some((allowed) => isPathInside(real, allowed));
     if (containsAllowed) {
-      try {
-        for (const entry of NodeFS.readdirSync(real)) {
-          const child = NodePath.join(real, entry);
-          if (allowedSet.has(child)) continue;
-          const childStat = NodeFS.statSync(child);
-          if (childStat.isDirectory()) {
-            mounts.push("--tmpfs", child);
-          } else if (childStat.isFile()) {
-            mounts.push("--ro-bind", "/dev/null", child);
-          }
-        }
-      } catch {
-        // Best-effort sibling masking.
-      }
+      maskDirectoryPreservingAllowed(real, allowedSet, mounts);
       continue;
     }
-    seenDirs.add(real);
     mounts.push("--tmpfs", real);
   }
   const seenFiles = new Set<string>();
@@ -241,6 +435,7 @@ export function wrapCommandWithAgentSandboxSync(input: {
   readonly shell?: boolean | undefined;
   readonly protectedPaths: AgentProtectedPaths;
   readonly allowDirectories?: ReadonlyArray<string> | undefined;
+  readonly seatbeltPolicy?: AgentSandboxSeatbeltPolicy | undefined;
   readonly platform?: NodeJS.Platform | undefined;
   readonly hostEnv?: NodeJS.ProcessEnv | undefined;
 }): AgentSandboxWrappedCommand {
@@ -257,6 +452,8 @@ export function wrapCommandWithAgentSandboxSync(input: {
     };
   }
 
+  const safeAllows = filterAllowedDirectories(input.allowDirectories, input.protectedPaths);
+
   // Convert shell-string invocations into explicit `/bin/sh -c` so the outer
   // sandbox binary runs directly with `shell: false`.
   const targetCommand = input.shell ? "/bin/sh" : input.command;
@@ -266,7 +463,9 @@ export function wrapCommandWithAgentSandboxSync(input: {
     const sandboxExec = findMacosSandboxExec();
     if (sandboxExec !== null) {
       const profile = buildSeatbeltDenyProfile(input.protectedPaths, {
-        allowDirectories: input.allowDirectories,
+        allowDirectories: safeAllows,
+        seatbeltPolicy: input.seatbeltPolicy,
+        hostEnv,
       });
       return {
         command: sandboxExec,
@@ -284,7 +483,7 @@ export function wrapCommandWithAgentSandboxSync(input: {
         input.protectedPaths,
         targetCommand,
         targetArgs,
-        input.allowDirectories,
+        safeAllows,
       );
       if (bwrapArgs !== null) {
         return {
@@ -317,23 +516,6 @@ export function withAgentSandboxEnv(
   };
 }
 
-function filterAllowedDirectories(
-  allowDirectories: ReadonlyArray<string> | undefined,
-  secretsDir: string,
-): ReadonlyArray<string> | undefined {
-  if (allowDirectories === undefined || allowDirectories.length === 0) return undefined;
-  const secretRoots = [NodePath.resolve(secretsDir), canonicalRealpath(secretsDir)];
-  const safe = allowDirectories.filter((raw) => {
-    const candidates = [NodePath.resolve(raw), canonicalRealpath(raw)];
-    return !candidates.some((candidate) =>
-      secretRoots.some(
-        (secretRoot) => isPathInside(secretRoot, candidate) || isPathInside(candidate, secretRoot),
-      ),
-    );
-  });
-  return safe.length > 0 ? safe : undefined;
-}
-
 /**
  * Effect helper for provider spawn sites: resolves protected paths from
  * optional `ServerConfig` in context and wraps the command with OS isolation.
@@ -344,6 +526,7 @@ export const wrapCommandWithAgentSandbox = Effect.fn("AgentSandbox.wrapCommand")
   readonly args: ReadonlyArray<string>;
   readonly shell?: boolean | undefined;
   readonly allowDirectories?: ReadonlyArray<string> | undefined;
+  readonly seatbeltPolicy?: AgentSandboxSeatbeltPolicy | undefined;
 }) {
   const configOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   if (Option.isNone(configOpt)) {
@@ -351,7 +534,7 @@ export const wrapCommandWithAgentSandbox = Effect.fn("AgentSandbox.wrapCommand")
       command: input.command,
       args: input.args,
       shell: input.shell ?? false,
-      sandboxKind: "none",
+      sandboxKind: "none" as const,
     } satisfies AgentSandboxWrappedCommand;
   }
   const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
@@ -369,6 +552,11 @@ export const wrapCommandWithAgentSandbox = Effect.fn("AgentSandbox.wrapCommand")
     args: input.args,
     shell: input.shell,
     protectedPaths,
-    allowDirectories: filterAllowedDirectories(input.allowDirectories, configOpt.value.secretsDir),
+    allowDirectories: filterAllowedDirectories(
+      input.allowDirectories,
+      protectedPaths,
+      configOpt.value.secretsDir,
+    ),
+    seatbeltPolicy: input.seatbeltPolicy,
   });
 });

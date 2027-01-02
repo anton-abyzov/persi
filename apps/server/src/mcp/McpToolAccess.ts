@@ -636,6 +636,8 @@ export const toLayer = <Tools extends Record<string, Tool.Any>, EX = never, RX =
                   guardAdvisorCallers(toolkit, handlers, threads),
                   threads,
                 ),
+                undefined,
+                { threads },
               ),
               {
                 threads,
@@ -715,6 +717,8 @@ export const toWorkerLayer = <Tools extends Record<string, Tool.Any>, EX = never
                 ),
                 threads,
               ),
+              undefined,
+              { threads },
             ),
             {
               threads,

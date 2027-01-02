@@ -10,6 +10,7 @@ import { ProviderInstanceId } from "@specweave-studio/contracts";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import { ChildProcess } from "effect/process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -17,6 +18,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../config.ts";
 import {
   buildCodexTurnStartParams,
+  codexOuterSeatbeltPolicy,
   makeCodexAppServerSpawnCommand,
 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -24,7 +26,9 @@ import { runScheduledTaskCheck } from "../scheduledTasks/ScheduledTaskCheck.ts";
 import { resolveAgentProtectedPathsSync } from "./AgentProtectedPaths.ts";
 import {
   AGENT_SANDBOX_ACTIVE_ENV,
+  buildLinuxBwrapArgs,
   buildSeatbeltDenyProfile,
+  filterAllowedDirectories,
   findLinuxBwrap,
   findMacosSandboxExec,
   withAgentSandboxEnv,
@@ -293,7 +297,7 @@ describe("AgentSandbox", () => {
   );
 
   it.effect(
-    "maps Codex workspaceWrite/readOnly to externalSandbox only when outerSeatbeltSandbox is active",
+    "maps Codex workspaceWrite/readOnly to externalSandbox only when outerSeatbeltPolicy is sufficient and fails closed otherwise",
     () =>
       Effect.gen(function* () {
         const common = {
@@ -302,9 +306,33 @@ describe("AgentSandbox", () => {
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.3-codex" },
         };
 
+        const autoPolicy = codexOuterSeatbeltPolicy(
+          { runtimeMode: "auto", interactionMode: "default", cwd: "/tmp/workspace" },
+          "/tmp/codex-home",
+        );
+        assert.strictEqual(autoPolicy.mode, "workspace-write");
+        if (autoPolicy.mode === "workspace-write") {
+          assert.isTrue(autoPolicy.writableRoots.includes("/tmp/workspace"));
+          assert.isTrue(autoPolicy.writableRoots.includes("/tmp/codex-home"));
+        }
+
+        const readOnlyPolicy = codexOuterSeatbeltPolicy(
+          { runtimeMode: "approval-required", interactionMode: "default", cwd: "/tmp/workspace" },
+          "/tmp/codex-home",
+        );
+        assert.strictEqual(readOnlyPolicy.mode, "read-only");
+
+        const fullPolicy = codexOuterSeatbeltPolicy({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: "/tmp/workspace",
+        });
+        assert.strictEqual(fullPolicy.mode, "full-access");
+
+        // Sufficient outer workspace-write policy maps workspaceWrite to externalSandbox.
         const outerAuto = yield* buildCodexTurnStartParams({
           ...common,
-          outerSeatbeltSandbox: true,
+          outerSeatbeltPolicy: autoPolicy,
           runtimePolicy: {
             runtimeMode: "auto",
             interactionMode: "default",
@@ -317,9 +345,37 @@ describe("AgentSandbox", () => {
         });
         assert.strictEqual(outerAuto.approvalPolicy, "on-request");
 
+        // Fail closed: full-access outer Seatbelt MUST NOT run an auto/workspaceWrite turn.
+        const fullToAutoExit = yield* Effect.exit(
+          buildCodexTurnStartParams({
+            ...common,
+            outerSeatbeltPolicy: fullPolicy,
+            runtimePolicy: {
+              runtimeMode: "auto",
+              interactionMode: "default",
+              cwd: "/tmp/workspace",
+            },
+          }),
+        );
+        assert.isTrue(Exit.isFailure(fullToAutoExit));
+
+        // Fail closed: workspace-write outer Seatbelt MUST NOT run an approval-required/readOnly turn.
+        const writeToReadOnlyExit = yield* Effect.exit(
+          buildCodexTurnStartParams({
+            ...common,
+            outerSeatbeltPolicy: autoPolicy,
+            runtimePolicy: {
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: "/tmp/workspace",
+            },
+          }),
+        );
+        assert.isTrue(Exit.isFailure(writeToReadOnlyExit));
+
         const outerFull = yield* buildCodexTurnStartParams({
           ...common,
-          outerSeatbeltSandbox: true,
+          outerSeatbeltPolicy: fullPolicy,
           runtimePolicy: {
             runtimeMode: "full-access",
             interactionMode: "default",
@@ -329,7 +385,7 @@ describe("AgentSandbox", () => {
         assert.deepStrictEqual(outerFull.sandboxPolicy, { type: "dangerFullAccess" });
         assert.strictEqual(outerFull.approvalPolicy, "never");
 
-        // Positive control: without outerSeatbeltSandbox, workspaceWrite stays unchanged.
+        // Positive control: without outerSeatbeltPolicy, workspaceWrite stays unchanged.
         const normalAuto = yield* buildCodexTurnStartParams({
           ...common,
           runtimePolicy: {
@@ -341,6 +397,181 @@ describe("AgentSandbox", () => {
         assert.deepStrictEqual(normalAuto.sandboxPolicy, { type: "workspaceWrite" });
       }),
   );
+
+  it("rejects carving out any non-antigravity protected path or ancestor in filterAllowedDirectories", () => {
+    const layout = makeInertLayout();
+    try {
+      const browserProfiles = NodePath.join(layout.stateDir, "server-browser", "profiles");
+      const extraSecrets = NodePath.join(
+        layout.baseDir,
+        "accounts",
+        "acct-2",
+        "userdata",
+        "secrets",
+      );
+      NodeFS.mkdirSync(browserProfiles, { recursive: true });
+      NodeFS.mkdirSync(extraSecrets, { recursive: true });
+      const protectedPaths = resolveAgentProtectedPathsSync({
+        baseDir: layout.baseDir,
+        stateDir: layout.stateDir,
+        secretsDir: layout.secretsDir,
+      });
+
+      const filtered = filterAllowedDirectories(
+        [
+          layout.secretsDir,
+          browserProfiles,
+          NodePath.join(browserProfiles, "default"),
+          layout.antigravityDir,
+          extraSecrets,
+          layout.baseDir,
+          layout.fleetFile,
+          layout.instA,
+        ],
+        protectedPaths,
+        layout.secretsDir,
+      );
+      assert.deepStrictEqual(filtered, [layout.instA]);
+    } finally {
+      layout.cleanup();
+    }
+  });
+
+  it("enforces workspace-write and read-only write confinement in macOS Seatbelt while denying secretsDir", () => {
+    if (HostProcessPlatform.defaultValue() !== "darwin" || findMacosSandboxExec() === null) return;
+    const layout = makeInertLayout();
+    try {
+      const outsideDir = NodePath.join(layout.root, "outside-repo");
+      const codexHome = NodePath.join(layout.root, "codex-home");
+      const sandboxTmpDir = NodePath.join(layout.root, "sandbox-tmp");
+      NodeFS.mkdirSync(outsideDir, { recursive: true });
+      NodeFS.mkdirSync(codexHome, { recursive: true });
+      NodeFS.mkdirSync(sandboxTmpDir, { recursive: true });
+      const protectedPaths = resolveAgentProtectedPathsSync({
+        baseDir: layout.baseDir,
+        stateDir: layout.stateDir,
+        secretsDir: layout.secretsDir,
+      });
+      // Pin TMPDIR to a dedicated temp dir so outsideDir is genuinely outside TMPDIR & /tmp.
+      const hostEnv: NodeJS.ProcessEnv = { ...process.env, TMPDIR: sandboxTmpDir };
+      delete hostEnv[AGENT_SANDBOX_ACTIVE_ENV];
+
+      // workspace-write: workspace writes succeed, outside writes fail, secretsDir reads fail.
+      const wsOutside = wrapCommandWithAgentSandboxSync({
+        command: "/bin/sh",
+        args: ["-c", `echo nope > "${NodePath.join(outsideDir, "escaped.txt")}"`],
+        protectedPaths,
+        seatbeltPolicy: {
+          mode: "workspace-write",
+          writableRoots: [layout.workspaceDir, codexHome],
+          networkAccess: false,
+        },
+        hostEnv,
+      });
+      const wsOutsideRun = NodeChildProcess.spawnSync(wsOutside.command, [...wsOutside.args], {
+        encoding: "utf8",
+        env: withAgentSandboxEnv(hostEnv, wsOutside.sandboxKind),
+      });
+      assert.notStrictEqual(wsOutsideRun.status, 0);
+      assert.isFalse(NodeFS.existsSync(NodePath.join(outsideDir, "escaped.txt")));
+
+      const wsInside = wrapCommandWithAgentSandboxSync({
+        command: "/bin/sh",
+        args: ["-c", `echo ok > "${NodePath.join(layout.workspaceDir, "ws-ok.txt")}"`],
+        protectedPaths,
+        seatbeltPolicy: {
+          mode: "workspace-write",
+          writableRoots: [layout.workspaceDir, codexHome],
+          networkAccess: false,
+        },
+        hostEnv,
+      });
+      const wsInsideRun = NodeChildProcess.spawnSync(wsInside.command, [...wsInside.args], {
+        encoding: "utf8",
+        env: withAgentSandboxEnv(hostEnv, wsInside.sandboxKind),
+      });
+      assert.strictEqual(wsInsideRun.status, 0, wsInsideRun.stderr);
+
+      // read-only: workspace writes fail, codexHome writes succeed, secretsDir reads fail.
+      const roWorkspace = wrapCommandWithAgentSandboxSync({
+        command: "/bin/sh",
+        args: ["-c", `echo nope > "${NodePath.join(layout.workspaceDir, "ro-escaped.txt")}"`],
+        protectedPaths,
+        seatbeltPolicy: {
+          mode: "read-only",
+          writableRoots: [codexHome],
+          networkAccess: false,
+        },
+        hostEnv,
+      });
+      const roWorkspaceRun = NodeChildProcess.spawnSync(
+        roWorkspace.command,
+        [...roWorkspace.args],
+        {
+          encoding: "utf8",
+          env: withAgentSandboxEnv(hostEnv, roWorkspace.sandboxKind),
+        },
+      );
+      assert.notStrictEqual(roWorkspaceRun.status, 0);
+      assert.isFalse(NodeFS.existsSync(NodePath.join(layout.workspaceDir, "ro-escaped.txt")));
+
+      const roCodexHome = wrapCommandWithAgentSandboxSync({
+        command: "/bin/sh",
+        args: ["-c", `echo state > "${NodePath.join(codexHome, "rollout.txt")}"`],
+        protectedPaths,
+        seatbeltPolicy: {
+          mode: "read-only",
+          writableRoots: [codexHome],
+          networkAccess: false,
+        },
+        hostEnv,
+      });
+      const roCodexHomeRun = NodeChildProcess.spawnSync(
+        roCodexHome.command,
+        [...roCodexHome.args],
+        {
+          encoding: "utf8",
+          env: withAgentSandboxEnv(hostEnv, roCodexHome.sandboxKind),
+        },
+      );
+      assert.strictEqual(roCodexHomeRun.status, 0, roCodexHomeRun.stderr);
+    } finally {
+      layout.cleanup();
+    }
+  });
+
+  it("preserves multi-level allowed directories and masks missing protected dirs in Linux bwrap args", () => {
+    const layout = makeInertLayout();
+    try {
+      const deepAllowed = NodePath.join(layout.antigravityDir, "group", "inst-deep");
+      const deepSibling = NodePath.join(layout.antigravityDir, "group", "inst-other");
+      const missingProfiles = NodePath.join(layout.stateDir, "server-browser", "profiles");
+      NodeFS.mkdirSync(deepAllowed, { recursive: true });
+      NodeFS.mkdirSync(deepSibling, { recursive: true });
+      const protectedPaths = resolveAgentProtectedPathsSync({
+        baseDir: layout.baseDir,
+        stateDir: layout.stateDir,
+        secretsDir: layout.secretsDir,
+      });
+
+      const args = buildLinuxBwrapArgs(protectedPaths, "/bin/true", [], [deepAllowed]);
+      assert.isNotNull(args);
+      const tmpfsTargets = new Set<string>();
+      for (let i = 0; i < args!.length - 1; i += 1) {
+        if (args![i] === "--tmpfs") tmpfsTargets.add(args![i + 1]!);
+      }
+      assert.isTrue(tmpfsTargets.has(NodeFS.realpathSync(deepSibling)));
+      assert.isFalse(tmpfsTargets.has(NodeFS.realpathSync(deepAllowed)));
+      assert.isFalse(
+        tmpfsTargets.has(NodeFS.realpathSync(NodePath.join(layout.antigravityDir, "group"))),
+      );
+      // Missing protected dir was pre-created and masked with --tmpfs.
+      assert.isTrue(NodeFS.existsSync(missingProfiles));
+      assert.isTrue(tmpfsTargets.has(NodeFS.realpathSync(missingProfiles)));
+    } finally {
+      layout.cleanup();
+    }
+  });
 
   it.effect(
     "denies scheduled task checks from reading inert secretsDir while allowing workspace checks",

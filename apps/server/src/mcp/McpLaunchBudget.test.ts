@@ -9,6 +9,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Fiber from "effect/Fiber";
 
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -221,6 +222,69 @@ describe("McpLaunchBudget", () => {
           .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, threadScope));
         assert.deepStrictEqual(thread1, { delegated: true });
         assert.deepStrictEqual(thread2, { delegated: true });
+      }),
+  );
+
+  it.effect(
+    "tracks running async launched threads against maxConcurrent and covers studio_thread_fork and run_scheduled_task_now",
+    () =>
+      Effect.gen(function* () {
+        const runningThreads = new Set<string>();
+        const fakeThreads = {
+          getThreadShell: (threadId: ThreadId) =>
+            Effect.succeed({
+              id: threadId,
+              deletedAt: null,
+              activeRunId: runningThreads.has(threadId) ? "run-active" : null,
+            }),
+        } as unknown as import("../orchestration-v2/ThreadManagementService.ts").ThreadManagementService["Service"];
+
+        const tracker = new McpLaunchBudgetTracker({
+          maxConcurrent: 2,
+          maxPerWindow: 20,
+          windowMs: 60_000,
+        });
+        const handlers = guardLaunchBudgetCallers(
+          {
+            studio_thread_fork: (params: { readonly id: string }) =>
+              Effect.sync(() => {
+                runningThreads.add(params.id);
+                return { threadId: params.id, status: "running" };
+              }),
+            run_scheduled_task_now: (params: { readonly id: string }) =>
+              Effect.sync(() => {
+                runningThreads.add(params.id);
+                return { threadId: params.id, status: "queued" };
+              }),
+          },
+          tracker,
+          { threads: Option.some(fakeThreads) },
+        );
+
+        const scope = makeStaticScope("tok_async_track");
+
+        // Two sequential async launches fill maxConcurrent=2 because their threads stay active.
+        yield* handlers
+          .studio_thread_fork({ id: "thr_async_1" })
+          .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scope));
+        yield* handlers
+          .run_scheduled_task_now({ id: "thr_async_2" })
+          .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scope));
+
+        // 3rd sequential async launch is refused while both threads are still running.
+        const blocked = yield* Effect.exit(
+          handlers
+            .studio_thread_fork({ id: "thr_async_3" })
+            .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scope)),
+        );
+        assert.isTrue(Exit.isFailure(blocked));
+
+        // Once one thread finishes (activeRunId becomes null), the slot is reclaimed.
+        runningThreads.delete("thr_async_1");
+        const allowed = yield* handlers
+          .studio_thread_fork({ id: "thr_async_3" })
+          .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scope));
+        assert.deepStrictEqual(allowed, { threadId: "thr_async_3", status: "running" });
       }),
   );
 });

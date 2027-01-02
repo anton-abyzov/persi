@@ -72,7 +72,7 @@ import {
   SAFEGUARD_REFUSAL_MESSAGE,
 } from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { isApiCreditExhaustedMessage } from "@specweave-studio/shared/providerFallback";
-import { HostProcessEnvironment } from "@specweave-studio/shared/hostProcess";
+import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { applyClaudePromptEffortPrefix } from "@specweave-studio/shared/model";
 import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
@@ -947,13 +947,22 @@ export const layerQueryRunner: Layer.Layer<
           Effect.provideService(Scope.Scope, supervision),
         );
         const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+        const claudeSandboxSettings = (
+          input.options.settings as
+            | {
+                readonly sandbox?: {
+                  readonly enabled?: boolean;
+                  readonly allowUnsandboxedCommands?: boolean;
+                  readonly excludedCommands?: ReadonlyArray<string>;
+                };
+              }
+            | undefined
+        )?.sandbox;
         const claudeOwnMacosSandbox =
-          process.platform === "darwin" &&
-          (
-            input.options.settings as
-              | { readonly sandbox?: { readonly enabled?: boolean } }
-              | undefined
-          )?.sandbox?.enabled === true;
+          HostProcessPlatform.defaultValue() === "darwin" &&
+          claudeSandboxSettings?.enabled === true &&
+          claudeSandboxSettings.allowUnsandboxedCommands === false &&
+          (claudeSandboxSettings.excludedCommands?.length ?? 0) === 0;
         const protectedPaths =
           Option.isSome(serverConfigOpt) && !claudeOwnMacosSandbox
             ? resolveAgentProtectedPathsSync(serverConfigOpt.value)

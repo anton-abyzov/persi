@@ -52,6 +52,7 @@ const PROJECT_SCOPED_DENIED_TOOLS: ReadonlySet<string> = new Set([
   "studio_project_delete",
   "studio_project_clone",
   "studio_project_request",
+  "studio_environment_preferences_update",
   "studio_threads_stop_all",
   "studio_threads_continue_all",
   "studio_pending_request_read",
@@ -74,8 +75,28 @@ const PROJECT_REQUIRED_TOOLS: ReadonlySet<string> = new Set([
   "studio_project_plan_release",
   "studio_project_connections_list",
   "studio_project_connection_call",
+  "studio_model_preference",
   "studio_report_save",
 ]);
+
+const DESIGN_LIST_TOOLS: ReadonlySet<string> = new Set(["design_list", "design_system_list"]);
+
+const DESIGN_OWNER_TOOLS: ReadonlySet<string> = new Set([
+  "design_list",
+  "design_get",
+  "design_create",
+  "design_apply",
+  "design_history",
+  "design_save_version",
+  "design_restore",
+  "design_screenshot",
+  "design_system_list",
+  "design_system_get",
+  "design_system_scan",
+  "design_system_propose",
+]);
+
+const MAX_PROJECT_LIST_PAGES = 25;
 
 const SCHEDULED_TASK_ID_PARAMS: Readonly<Record<string, string>> = {
   update_scheduled_task: "scheduledTaskId",
@@ -220,6 +241,26 @@ const filterResultForAllowedProjects = (
       requests: filterArrayByAllowedProjects(result.requests, allowed, "projectId"),
     };
   }
+  if (toolName === "design_list" && Array.isArray(result.designs)) {
+    return {
+      ...result,
+      designs: result.designs.filter((item) => {
+        if (!isRecord(item) || !isRecord(item.owner)) return false;
+        const pid = textOf(item.owner.projectId);
+        return item.owner.kind === "project" && pid !== undefined && allowed.has(pid as ProjectId);
+      }),
+    };
+  }
+  if (toolName === "design_system_list" && Array.isArray(result.systems)) {
+    return {
+      ...result,
+      systems: result.systems.filter((item) => {
+        if (!isRecord(item) || !isRecord(item.owner)) return false;
+        const pid = textOf(item.owner.projectId);
+        return item.owner.kind === "project" && pid !== undefined && allowed.has(pid as ProjectId);
+      }),
+    };
+  }
   return result;
 };
 
@@ -310,6 +351,29 @@ export const guardStaticTokenCallers = <H>(
             }
           }
 
+          // Design and design-system tools address projects through `params.owner`.
+          if (DESIGN_OWNER_TOOLS.has(name)) {
+            const rawOwner = params.owner;
+            if (rawOwner !== undefined && rawOwner !== null) {
+              if (!isRecord(rawOwner) || rawOwner.kind !== "project") {
+                return yield* staticTokenRefusal(
+                  `${name} cannot access Playground or non-project owners on a project-scoped static MCP token.`,
+                );
+              }
+              const ownerProjectId = textOf(rawOwner.projectId);
+              yield* requireAllowedProject(
+                ownerProjectId as ProjectId | undefined,
+                ownerProjectId ? `Project ${ownerProjectId}` : "Design owner",
+              );
+            } else if (projectIds.length === 1) {
+              params = { ...params, owner: { kind: "project", projectId: projectIds[0] } };
+            } else if (!DESIGN_LIST_TOOLS.has(name)) {
+              return yield* staticTokenRefusal(
+                `${name} must specify an allowed project owner on this project-scoped token.`,
+              );
+            }
+          }
+
           // Tools that create/target a project must have an explicit allowed projectId.
           if (PROJECT_REQUIRED_TOOLS.has(name) && textOf(params.projectId) === undefined) {
             if (projectIds.length === 1) {
@@ -363,7 +427,52 @@ export const guardStaticTokenCallers = <H>(
           }
           if (name === "studio_project_list") {
             const { cursor: _cursor, ...withoutCursor } = params;
-            params = { ...withoutCursor, limit: 100 };
+            const collected: Array<unknown> = [];
+            const seenProjectIds = new Set<string>();
+            let cursor: string | undefined;
+            let lastResult: Record<string, unknown> | undefined;
+            for (let page = 0; page < MAX_PROJECT_LIST_PAGES; page += 1) {
+              const pageParams = {
+                ...withoutCursor,
+                limit: 100,
+                ...(cursor !== undefined ? { cursor } : {}),
+              };
+              const pageResult = yield* handler(pageParams, ...rest);
+              if (!isRecord(pageResult) || !Array.isArray(pageResult.projects)) {
+                return filterResultForAllowedProjects(name, pageResult, allowed);
+              }
+              lastResult = pageResult;
+              for (const project of filterArrayByAllowedProjects(
+                pageResult.projects,
+                allowed,
+                "id",
+              )) {
+                const id = isRecord(project) ? textOf(project.id) : undefined;
+                if (id !== undefined && !seenProjectIds.has(id)) {
+                  seenProjectIds.add(id);
+                  collected.push(project);
+                }
+              }
+              const nextCursor = textOf(pageResult.nextCursor);
+              if (nextCursor === undefined || seenProjectIds.size >= allowed.size) {
+                break;
+              }
+              cursor = nextCursor;
+            }
+            const base = lastResult ?? {};
+            const scratchProjectId =
+              typeof base.scratchProjectId === "string" &&
+              allowed.has(base.scratchProjectId as ProjectId)
+                ? base.scratchProjectId
+                : undefined;
+            return {
+              ...base,
+              projects: collected,
+              nextCursor: null,
+              ...(scratchProjectId !== undefined
+                ? { scratchProjectId }
+                : { scratchProjectId: undefined }),
+            };
           }
 
           // Resolve any referenced threads and verify their project is allowed.
