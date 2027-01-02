@@ -898,6 +898,9 @@ describe("fullAccessAskRefusal", () => {
         "Can I re-run the test suite? One test failed from a timeout.",
         [{ label: "Yes" }, { label: "No" }],
       ],
+      ["close this increment", "Close this increment?", [{ label: "Yes" }, { label: "No" }]],
+      ["merge PR and squash", "Merge PR #12 and squash?", [{ label: "Yes" }, { label: "No" }]],
+      ["squash and merge PR", "Squash and merge PR #12?", [{ label: "Yes" }, { label: "No" }]],
     ];
     for (const [label, question, options, header] of mustRefuseRoutine) {
       expect(ask(question, options, header ? { header } : undefined)?.category, label).toBe(

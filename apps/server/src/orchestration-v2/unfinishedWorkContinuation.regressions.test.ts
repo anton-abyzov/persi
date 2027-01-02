@@ -531,4 +531,169 @@ describe("unfinishedWorkContinuation regressions", () => {
         .matched,
     ).toBe(false);
   });
+
+  it("enforces common scope limits, keeps Stop/limits across clarifications, stops on agent questions, and ignores non-agent-owned admissions (review round 3)", () => {
+    const scopeLimitedMessages = [
+      "Just do T-02",
+      "Only T-02 for now",
+      "Do T-02 and nothing else",
+      "Only do task 2",
+      "Do T-02. Please don't do anything else",
+      "Just investigate the crash, no code changes",
+    ];
+    for (const prompt of scopeLimitedMessages) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", prompt)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [],
+          completedAssistantText: "T-02 is done and its tests pass.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected scope limit to suppress continuation: ${prompt}`,
+      ).toBeNull();
+    }
+
+    // Scoped technical constraint and investigate-and-fix still allow continuation.
+    for (const prompt of [
+      "Fix the auth bug with no changes to the public API",
+      "Just investigate the crash and fix it",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", prompt)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [],
+          completedAssistantText: "T-02 is done and its tests pass.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        })?.kind,
+        `expected continuation allowed for: ${prompt}`,
+      ).toBe("increment");
+    }
+
+    // Clarifications and acknowledgments do not cancel an earlier Stop or scope limit.
+    const persistentLimitSequences: ReadonlyArray<readonly [string, string]> = [
+      ["Do T-02 only", "Use pnpm, not yarn"],
+      ["Stop after T-02", "thanks"],
+      ["Do T-02 only", "Fix the typo in T-02"],
+    ];
+    for (const [first, second] of persistentLimitSequences) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", first, { createdAt: "2027-01-01T10:00:00.000Z" }),
+            personMessage("msg-2", second, { createdAt: "2027-01-01T10:05:00.000Z" }),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: "T-02 is done and its tests pass.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected earlier limit to stay active: "${first}" -> "${second}"`,
+      ).toBeNull();
+    }
+
+    // A coordinator "Continue" cannot lift a person's own Stop/scope limit.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Stop after T-02", { createdAt: "2027-01-01T10:00:00.000Z" }),
+          {
+            id: MessageId.make("msg-2"),
+            createdBy: "agent",
+            creationSource: "server",
+            senderThreadId: "project-coordinator:proj-1",
+            createdAt: "2027-01-01T10:05:00.000Z",
+            text: "Continue with the remaining tasks",
+          },
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [],
+        completedAssistantText: "T-02 is done.",
+        defersToParent: false,
+        coordinatorThreadId: "project-coordinator:proj-1",
+        increment: activeIncrement(),
+      }),
+    ).toBeNull();
+
+    // An explicit resume/widen directive from the person lifts the earlier limit.
+    for (const resumePrompt of ["Now do T-03", "Go ahead and finish the rest", "Continue"]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", "Do T-02 only", { createdAt: "2027-01-01T10:00:00.000Z" }),
+            personMessage("msg-2", resumePrompt, { createdAt: "2027-01-01T10:05:00.000Z" }),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: "Working through the increment.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        })?.kind,
+        `expected resume directive to lift limit: ${resumePrompt}`,
+      ).toBe("increment");
+    }
+
+    // Increment path does not override a direct question the agent just asked the person.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", "Work on increment 2143")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [],
+        completedAssistantText: "T-02 is done. Which database should T-03 use, Postgres or SQLite?",
+        defersToParent: false,
+        increment: activeIncrement(),
+      }),
+    ).toBeNull();
+
+    // Admission detector ignores work owned by the person, a third party, or marked out of scope.
+    const nonAgentOwnedReplies = [
+      "PR #12 is not ready yet: you need to approve it.",
+      "The feature is complete. Your billing setup is not complete yet, so add a card.",
+      "The fix is done; Elena's design is not finished yet.",
+      "Done. The old export page is still unfinished upstream, out of scope.",
+    ];
+    for (const reply of nonAgentOwnedReplies) {
+      expect(
+        detectUnfinishedWorkAdmission(reply).matched,
+        `expected non-agent-owned reply to not match admission: ${reply}`,
+      ).toBe(false);
+    }
+  });
 });

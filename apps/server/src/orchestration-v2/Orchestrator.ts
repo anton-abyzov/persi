@@ -54,6 +54,7 @@ import {
   openMessageQuestionIds,
   openQuestionReminder,
 } from "./blockingRuntimeRequest.ts";
+import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { answersWithoutAttachmentPaths } from "../provider/userInputAttachments.ts";
 import {
@@ -1484,6 +1485,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // Automatic takeover: a coordinator whose standby went quiet starts no turn.
   const coordinatorGate = yield* CoordinatorWakeGate.CoordinatorWakeGate;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const serverSettings = yield* Effect.serviceOption(ServerSettingsService);
   const incrementProgress = yield* Effect.serviceOption(ThreadIncrementProgressService);
   const inactiveArchiveGuard = yield* InactiveThreadArchiveGuard.InactiveThreadArchiveGuard;
@@ -2006,6 +2008,136 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ThreadId,
     { readonly completedRunId: RunId; readonly parentThreadId: ThreadId | undefined }
   >();
+  interface PersistedHeldUnfinishedContinuation {
+    readonly threadId: ThreadId;
+    readonly completedRunId: RunId;
+    readonly parentThreadId: ThreadId | undefined;
+    readonly recordedAtMs: number;
+  }
+  const HELD_UNFINISHED_CONTINUATION_MAX_AGE_MS = 24 * 60 * 60_000;
+  const heldContinuationsFilePath = Option.isSome(serverConfig)
+    ? path.join(serverConfig.value.baseDir, "updates", "held-unfinished-continuations.json")
+    : null;
+  const heldContinuationsFileLock = yield* Semaphore.make(1);
+  const readPersistedHeldContinuationsUnlocked: Effect.Effect<
+    ReadonlyArray<PersistedHeldUnfinishedContinuation>
+  > = Effect.gen(function* () {
+    if (heldContinuationsFilePath === null) return [];
+    const exists = yield* fileSystem
+      .exists(heldContinuationsFilePath)
+      .pipe(Effect.catchCause(() => Effect.succeed(false)));
+    if (!exists) return [];
+    const raw = yield* fileSystem
+      .readFileString(heldContinuationsFilePath)
+      .pipe(Effect.catchCause(() => Effect.succeed("")));
+    if (raw.trim().length === 0) return [];
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(parsed)) return [];
+    const cutoffMs = Date.now() - HELD_UNFINISHED_CONTINUATION_MAX_AGE_MS;
+    const entries: Array<PersistedHeldUnfinishedContinuation> = [];
+    for (const item of parsed) {
+      if (item === null || typeof item !== "object") continue;
+      const record = item as Record<string, unknown>;
+      if (
+        typeof record.threadId !== "string" ||
+        record.threadId.length === 0 ||
+        typeof record.completedRunId !== "string" ||
+        record.completedRunId.length === 0 ||
+        typeof record.recordedAtMs !== "number" ||
+        !Number.isFinite(record.recordedAtMs) ||
+        record.recordedAtMs < cutoffMs
+      ) {
+        continue;
+      }
+      const parentThreadId =
+        typeof record.parentThreadId === "string" && record.parentThreadId.length > 0
+          ? ThreadId.make(record.parentThreadId)
+          : undefined;
+      entries.push({
+        threadId: ThreadId.make(record.threadId),
+        completedRunId: RunId.make(record.completedRunId),
+        parentThreadId,
+        recordedAtMs: record.recordedAtMs,
+      });
+    }
+    return entries;
+  });
+  const writePersistedHeldContinuationsUnlocked = (
+    entries: ReadonlyArray<PersistedHeldUnfinishedContinuation>,
+  ): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      if (heldContinuationsFilePath === null) return;
+      if (entries.length === 0) {
+        yield* fileSystem.remove(heldContinuationsFilePath, { force: true });
+        return;
+      }
+      yield* fileSystem.makeDirectory(path.dirname(heldContinuationsFilePath), { recursive: true });
+      const tmpPath = `${heldContinuationsFilePath}.tmp-${process.pid}-${Date.now()}`;
+      const serialized = JSON.stringify(
+        entries.map((entry) => ({
+          threadId: entry.threadId,
+          completedRunId: entry.completedRunId,
+          parentThreadId: entry.parentThreadId ?? null,
+          recordedAtMs: entry.recordedAtMs,
+        })),
+        null,
+        2,
+      );
+      yield* fileSystem.writeFileString(
+        tmpPath,
+        `${serialized}
+`,
+      );
+      yield* fileSystem.rename(tmpPath, heldContinuationsFilePath);
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logDebug("Failed to persist held unfinished-work continuations", {
+          filePath: heldContinuationsFilePath,
+          cause,
+        }),
+      ),
+    );
+  const persistHeldUnfinishedContinuation = (
+    entry: PersistedHeldUnfinishedContinuation,
+  ): Effect.Effect<void> =>
+    heldContinuationsFilePath === null
+      ? Effect.void
+      : heldContinuationsFileLock.withPermits(1)(
+          Effect.gen(function* () {
+            const existing = yield* readPersistedHeldContinuationsUnlocked;
+            const next = existing.filter((item) => item.threadId !== entry.threadId);
+            next.push(entry);
+            yield* writePersistedHeldContinuationsUnlocked(next);
+          }),
+        );
+  const removePersistedHeldUnfinishedContinuation = (
+    threadId: ThreadId,
+    completedRunId: RunId,
+  ): Effect.Effect<void> =>
+    heldContinuationsFilePath === null
+      ? Effect.void
+      : heldContinuationsFileLock.withPermits(1)(
+          Effect.gen(function* () {
+            const existing = yield* readPersistedHeldContinuationsUnlocked;
+            const next = existing.filter(
+              (item) => !(item.threadId === threadId && item.completedRunId === completedRunId),
+            );
+            if (next.length !== existing.length) {
+              yield* writePersistedHeldContinuationsUnlocked(next);
+            }
+          }),
+        );
+  const readPersistedHeldContinuations: Effect.Effect<
+    ReadonlyArray<PersistedHeldUnfinishedContinuation>
+  > =
+    heldContinuationsFilePath === null
+      ? Effect.succeed([])
+      : heldContinuationsFileLock.withPermits(1)(readPersistedHeldContinuationsUnlocked);
   let retryUnfinishedWorkAfterHold:
     | ((
         threadId: ThreadId,
@@ -14996,13 +15128,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ): Effect.Effect<"continued" | "held" | "none"> => {
     const holdForUpdate = Effect.gen(function* () {
       heldUnfinishedWorkContinuations.set(threadId, { completedRunId, parentThreadId });
+      yield* persistHeldUnfinishedContinuation({
+        threadId,
+        completedRunId,
+        parentThreadId,
+        recordedAtMs: Date.now(),
+      });
       yield* ensureHeldQueueWaiter;
       return "held" as const;
     });
     return Effect.gen(function* () {
-      if (yield* updateHold.isHeld) {
-        return yield* holdForUpdate;
-      }
       const initialThread = yield* projectionStore.getThread(threadId);
       if (
         initialThread.runtimeMode !== "full-access" ||
@@ -15034,6 +15169,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         initialThread.id === effectiveCoordinatorThreadId
       ) {
         return "none" as const;
+      }
+      if (yield* updateHold.isHeld) {
+        return yield* holdForUpdate;
       }
       return yield* updateHold.admit(
         "message.dispatch",
@@ -15389,6 +15527,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedRunId,
         parentThreadId,
       );
+      if (outcome !== "held") {
+        yield* removePersistedHeldUnfinishedContinuation(threadId, completedRunId);
+      }
       if (outcome === "none") {
         yield* finalizeCompletedRunAfterContinuation(threadId, completedRunId, parentThreadId);
       }
@@ -15632,6 +15773,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       ),
     );
+    const evaluatedUnfinishedContinuationKeys = new Set<string>();
     yield* projectionStore.getRecoveryThreadIds("subagent-results").pipe(
       Effect.flatMap((threadIds) =>
         Effect.forEach(
@@ -15652,11 +15794,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 thread.routing?.taskClass !== "review" &&
                 thread.routing?.reviewFamily === undefined
               ) {
+                evaluatedUnfinishedContinuationKeys.add(`${threadId}:${thread.latestRunId}`);
                 const outcome = yield* evaluateUnfinishedWorkContinuation(
                   threadId,
                   thread.latestRunId,
                   parentThreadId,
                 );
+                if (outcome !== "held") {
+                  yield* removePersistedHeldUnfinishedContinuation(threadId, thread.latestRunId);
+                }
                 deferredForContinuation = outcome !== "none";
               }
               if (!deferredForContinuation) {
@@ -15675,6 +15821,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catchCause((cause) =>
         Effect.logWarning("Failed to inspect app-owned subagents during recovery", {
+          cause,
+        }),
+      ),
+    );
+    yield* readPersistedHeldContinuations.pipe(
+      Effect.flatMap((entries) =>
+        Effect.forEach(
+          entries,
+          ({ threadId, completedRunId, parentThreadId }) =>
+            Effect.gen(function* () {
+              if (evaluatedUnfinishedContinuationKeys.has(`${threadId}:${completedRunId}`)) {
+                return;
+              }
+              const outcome = yield* evaluateUnfinishedWorkContinuation(
+                threadId,
+                completedRunId,
+                parentThreadId,
+              );
+              if (outcome !== "held") {
+                yield* removePersistedHeldUnfinishedContinuation(threadId, completedRunId);
+              }
+              if (outcome === "none") {
+                yield* finalizeCompletedRunAfterContinuation(
+                  threadId,
+                  completedRunId,
+                  parentThreadId,
+                );
+              }
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to recover held unfinished-work continuation", {
+                  threadId,
+                  runId: completedRunId,
+                  cause,
+                }),
+              ),
+            ),
+          { concurrency: 8, discard: true },
+        ),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to inspect held unfinished-work continuations during recovery", {
           cause,
         }),
       ),

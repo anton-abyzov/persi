@@ -17,7 +17,13 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import * as ServerConfig from "../config.ts";
 import { fixtureProjectDatabase } from "../project/ProjectWorkspace.testkit.ts";
 import * as Hold from "../serviceUpdate/ServiceUpdateHold.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -328,4 +334,151 @@ it.effect(
         afterRelease.runs.some((run) => String(run.userMessageId) === expectedMessageId),
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect(
+  "recovers a top-level thread's held unfinished-work continuation after a service restart",
+  () =>
+    Effect.gen(function* () {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "persi-held-cont-restart-"));
+      const updatesDir = path.join(tempDir, "updates");
+      fs.mkdirSync(updatesDir, { recursive: true });
+      const heldFile = path.join(updatesDir, "held-unfinished-continuations.json");
+      try {
+        const sql = yield* SqlClient.SqlClient;
+        const sharedSqlLayer = Layer.succeed(SqlClient.SqlClient, sql);
+        const threadId = ThreadId.make("thread:unfinished-across-restart");
+        const configLayer = ServerConfig.layerTest(tempDir, tempDir).pipe(
+          Layer.provide(NodeServices.layer),
+        );
+        const makeBootLayer = (holdLayer: Layer.Layer<Hold.ServiceUpdateHold>) =>
+          Layer.mergeAll(
+            sharedSqlLayer,
+            configLayer,
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "queue-after-hold-restart" },
+              ProviderAdapterRegistry.layerFromAdapters([adapter]),
+              { databaseLayer: sharedSqlLayer, runEffectWorker: false },
+            ).pipe(Layer.provide(configLayer)),
+          ).pipe(Layer.provideMerge(holdLayer));
+
+        const persistedFileReady = yield* Deferred.make<void>();
+        const watcher = fs.watch(updatesDir, (_eventType, filename) => {
+          if (filename === "held-unfinished-continuations.json" && fs.existsSync(heldFile)) {
+            Effect.runSync(Deferred.succeed(persistedFileReady, undefined));
+          }
+        });
+
+        // First boot: update hold is active when the top-level run finishes with unfinished work.
+        const firstBootHold = Layer.effect(
+          Hold.ServiceUpdateHold,
+          Hold.makeWithOptions({
+            agentStatePath: path.join(updatesDir, "state.json"),
+          }),
+        ).pipe(Layer.provide(NodeServices.layer));
+
+        const expectedMessageId = yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const hold = yield* Hold.ServiceUpdateHold;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-unfinished-across-restart"),
+            threadId,
+            projectId,
+            title: "Unfinished work across restart",
+            modelSelection: { instanceId, model: "gpt-5.1-codex" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("message:unfinished-across-restart:0"),
+            threadId,
+            messageId: MessageId.make("message:unfinished-across-restart:0"),
+            createdBy: "user",
+            creationSource: "web",
+            text: "Finish all chapters",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+          const initial = yield* orchestrator.getThreadProjection(threadId);
+          const ended = initial.runs[0]!;
+          yield* hold.acquire({ draining: true });
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            commandId: CommandId.make("complete:unfinished-across-restart"),
+            events: [
+              {
+                id: EventId.make("item:unfinished-across-restart:1"),
+                type: "turn-item.updated" as const,
+                threadId,
+                runId: ended.id,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make("item:unfinished-across-restart:1"),
+                  threadId,
+                  runId: ended.id,
+                  nodeId: ended.rootNodeId ?? NodeId.make("root:unfinished-across-restart"),
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "completed" as const,
+                  title: null,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  type: "assistant_message" as const,
+                  messageId: MessageId.make("assistant:unfinished-across-restart:1"),
+                  text: "I stopped prematurely; chapters 3-6 remain unfinished.",
+                  streaming: false,
+                },
+              },
+              {
+                id: EventId.make("completed:unfinished-across-restart"),
+                type: "run.updated" as const,
+                threadId,
+                runId: ended.id,
+                occurredAt: now,
+                payload: { ...ended, status: "completed", completedAt: now },
+              },
+            ],
+          });
+          if (!fs.existsSync(heldFile)) {
+            yield* Deferred.await(persistedFileReady);
+          }
+          watcher.close();
+          assert.isTrue(fs.existsSync(heldFile));
+          const whileHeld = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(whileHeld.runs.length, 1);
+          return unfinishedWorkMessageIdFor(ended.id);
+        }).pipe(Effect.scoped, Effect.provide(makeBootLayer(firstBootHold)));
+
+        // Second boot: fresh Orchestrator with empty in-memory maps and no active hold.
+        const secondBootHold = Layer.effect(
+          Hold.ServiceUpdateHold,
+          Hold.makeWithOptions({
+            agentStatePath: path.join(updatesDir, "state.json"),
+          }),
+        ).pipe(Layer.provide(NodeServices.layer));
+
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          yield* orchestrator.recoverDelegatedTasks;
+          const afterRestart = yield* orchestrator.getThreadProjection(threadId);
+          assert.isTrue(
+            afterRestart.runs.some((run) => String(run.userMessageId) === expectedMessageId),
+          );
+          assert.isFalse(fs.existsSync(heldFile));
+        }).pipe(Effect.scoped, Effect.provide(makeBootLayer(secondBootHold)));
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerDatabase)),
 );
