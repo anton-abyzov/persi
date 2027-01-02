@@ -72,6 +72,8 @@ import { readEnvironmentScope } from "~/state/session";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   WEBHOOK_SIGNATURE_DEFAULTS,
+  clampWebhookRuntimeMode,
+  isWebhookRoutineModeCapped,
   defaultOnceAt,
   draftBase,
   matchesScheduledTaskScope,
@@ -821,7 +823,10 @@ function ScheduledTaskEditorDialog({
       modelPinned: draft.modelPinned,
       modelTrack: draft.modelTrack,
       // The form has no permission picker, so its default starts inside the rules.
-      runtimeMode: teamRulesClampRoutineMode(teamRules.state, draft.runtimeMode),
+      runtimeMode: clampWebhookRuntimeMode(
+        schedule.type,
+        teamRulesClampRoutineMode(teamRules.state, draft.runtimeMode),
+      ),
       interactionMode: draft.interactionMode,
       creationSource: "web",
     };
@@ -1274,6 +1279,15 @@ function ScheduledTaskEditorDialog({
                         </Field>
                       </div>
                     ) : null}
+                    <p className="text-xs text-muted-foreground" role="status">
+                      {liveTask && isWebhookRoutineModeCapped(liveTask)
+                        ? tx(
+                            "This webhook routine was saved above Auto and now runs capped at Auto with untrusted-data fencing. Saving updates its stored mode to Auto.",
+                          )
+                        : tx(
+                            "Webhook routines are capped at Auto, and supplied webhook text is marked as untrusted data.",
+                          )}
+                    </p>
                     <ScheduledTaskGithubGuardFields draft={draft} setDraft={setDraft} />
                   </TeamRulesInert>
                 </div>

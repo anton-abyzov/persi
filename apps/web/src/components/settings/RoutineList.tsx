@@ -42,7 +42,11 @@ import { ArchivedDisclosure } from "./ArchivedDisclosure";
 import { ScheduledTaskRow, confirmRoutineDelete, shownRevision } from "./ScheduledTaskRow";
 import { SettingsRow, SettingsSection, useRelativeTimeTick } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { matchesScheduledTaskScope } from "./scheduledTasksSettings.logic";
+import {
+  describeWebhookRoutineCap,
+  isWebhookRoutineModeCapped,
+  matchesScheduledTaskScope,
+} from "./scheduledTasksSettings.logic";
 import { routineProviderChoices } from "./routineProviderChoices";
 import {
   DEFAULT_ROUTINE_FILTERS,
@@ -379,6 +383,10 @@ export function RoutineList({
     (environment) => sources.get(environment.environmentId)?.status !== "ready",
   );
   const anyReady = pending.length < environments.length;
+  const cappedWebhookEntries = useMemo(
+    () => [...entries, ...archived].filter((entry) => isWebhookRoutineModeCapped(entry.task)),
+    [entries, archived],
+  );
   const showMachine = multipleMachines && groupBy !== "machine";
   const showProject = !projectScoped && groupBy !== "project";
   const showProvider = groupBy !== "provider";
@@ -411,6 +419,51 @@ export function RoutineList({
           onChange={reportSource}
         />
       ))}
+      {cappedWebhookEntries.length > 0 ? (
+        <div
+          className="rounded-xl border border-warning/40 bg-warning/5 p-3.5 text-sm"
+          role="status"
+          data-webhook-cap-notice
+        >
+          <p className="font-medium text-foreground">
+            {tx("Webhook routines capped at Auto")} ({cappedWebhookEntries.length})
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {tx(
+              "Persi marks supplied webhook text as untrusted data and caps all webhook routines at Auto.",
+            )}
+          </p>
+          <ul className="mt-2.5 divide-y divide-border/50">
+            {cappedWebhookEntries.map((entry) => (
+              <li
+                key={`capped:${entry.environmentId}:${entry.task.id}`}
+                className="flex flex-wrap items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0"
+              >
+                <div className="min-w-0">
+                  <div className="font-medium text-foreground">
+                    {entry.task.title}
+                    <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                      {multipleMachines
+                        ? `${entry.projectLabel} · ${entry.machineLabel}`
+                        : entry.projectLabel}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {describeWebhookRoutineCap(entry.task)}
+                  </p>
+                </div>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => onEdit(entry.environmentId, entry.task)}
+                >
+                  {tx("Review")}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {entries.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2 px-3 sm:px-4" data-routine-toolbar>
           <InputGroup className="min-w-40 flex-1">

@@ -29,7 +29,11 @@ import {
   scheduledTaskDefaultModel,
   matchesScheduledTaskScope,
   scheduleFromDraft,
+  clampWebhookRuntimeMode,
+  describeWebhookRoutineCap,
+  isWebhookRoutineModeCapped,
   taskToDraft,
+  webhookRoutineCapReasons,
   validateScheduledTasksSearch,
   scheduledTaskReturnTo,
   scheduledTaskEditorCloseHref,
@@ -342,6 +346,30 @@ describe("webhook scheduled tasks", () => {
     for (const invalid of ["0", "-5", "1.5", "abc", "1441"]) {
       expect(scheduleFromDraft({ ...draft, maxDeliveryAgeMinutes: invalid })).toBeNull();
     }
+  });
+
+  it("flags pre-existing full-access or shell-check webhook routines as capped at Auto (2154 AC-04)", () => {
+    const legacyFullAccess: ScheduledTask = { ...webhookTask, runtimeMode: "full-access" };
+    expect(isWebhookRoutineModeCapped(legacyFullAccess)).toBe(true);
+    expect(webhookRoutineCapReasons(legacyFullAccess)).toEqual(["full-access"]);
+    expect(describeWebhookRoutineCap(legacyFullAccess)).toContain("capped at Auto");
+    // Editing clamps the draft mode to auto so saving updates the stored row cleanly.
+    expect(taskToDraft(legacyFullAccess).runtimeMode).toBe("auto");
+
+    const withCheck: ScheduledTask = {
+      ...webhookTask,
+      runtimeMode: "auto",
+      check: { command: "echo ok" },
+    };
+    expect(isWebhookRoutineModeCapped(withCheck)).toBe(true);
+    expect(webhookRoutineCapReasons(withCheck)).toEqual(["check"]);
+
+    // Allowed controls: auto webhook and full-access non-webhook are not flagged.
+    expect(isWebhookRoutineModeCapped({ ...webhookTask, runtimeMode: "auto" })).toBe(false);
+    expect(isWebhookRoutineModeCapped({ ...legacyTask, runtimeMode: "full-access" })).toBe(false);
+    expect(clampWebhookRuntimeMode("webhook", "full-access")).toBe("auto");
+    expect(clampWebhookRuntimeMode("webhook", "approval-required")).toBe("approval-required");
+    expect(clampWebhookRuntimeMode("interval", "full-access")).toBe("full-access");
   });
 });
 
