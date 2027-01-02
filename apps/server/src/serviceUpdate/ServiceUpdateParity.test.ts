@@ -77,6 +77,9 @@ it.effect("leaves held queued runs out of the idle check on both sides", () =>
     assert.include(script, "get('queueHeld') is True");
     assert.include(script, "runs = run_work(db)[0]");
     const preparation = yield* serverSource("serviceUpdate/ServiceUpdatePreparation.ts");
+    const blocked = script.match(/LIMIT_BLOCKED_SQL = """([\s\S]*?)"""/)?.[1];
+    assert.isDefined(blocked);
+    assert.include(preparation, "const LIMIT_BLOCKED_SQL = `" + blocked + "`");
     assert.include(
       preparation,
       "AND NOT (status = 'queued' AND json_extract(payload_json, '$.queueHeld') IS 1)",

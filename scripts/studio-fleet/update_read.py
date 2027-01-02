@@ -31,6 +31,27 @@ def _queue_held(payload):
     except (TypeError, ValueError, AttributeError):
         return False
 
+# Mirrors the service's LIMIT_BLOCKED_SQL. The newest executed run can have a
+# lower ordinal than a message submitted earlier but held until after recovery.
+LIMIT_BLOCKED_SQL = """(
+  SELECT json_extract(err.payload_json, '$.failure.class')
+    FROM orchestration_v2_projection_runs stopped
+    JOIN orchestration_v2_projection_turn_items err
+      ON err.run_id = stopped.run_id AND err.thread_id = stopped.thread_id
+     AND err.type = 'error' AND err.status = 'failed'
+     AND err.node_id IS json_extract(stopped.payload_json, '$.rootNodeId')
+   WHERE stopped.status = 'failed' AND stopped.run_id = (
+     SELECT r.run_id FROM orchestration_v2_projection_runs r
+      WHERE r.thread_id = queued.thread_id AND r.status <> 'queued'
+        AND NOT (r.status = 'cancelled' AND json_extract(r.payload_json, '$.startedAt') IS NULL)
+      ORDER BY r.completed_at IS NULL DESC, r.completed_at DESC, r.ordinal DESC, r.run_id DESC
+      LIMIT 1
+   )
+   ORDER BY err.updated_at DESC, err.ordinal DESC, err.turn_item_id DESC
+   LIMIT 1
+) IS 'usage_limit'"""
+
+
 def run_work(db):
     """(statuses of the runs that are work, held queued runs). A queued run in a held queue
     (after Stop, a restart or a provider failure) starts only when someone resumes the queue,
@@ -42,10 +63,16 @@ def run_work(db):
         return [row[0] for row in db.execute('SELECT status FROM orchestration_v2_projection_runs')], 0
     statuses = [row[0] for row in db.execute(
         "SELECT status FROM orchestration_v2_projection_runs WHERE status IS NOT 'queued'")]
+    # Without the projected run and error fields, keep counting the queue as work.
+    complete = {'run_id', 'thread_id', 'ordinal', 'completed_at'} <= columns and {
+        'turn_item_id', 'thread_id', 'run_id', 'node_id', 'type', 'status', 'payload_json',
+        'updated_at', 'ordinal'
+    } <= {row[1] for row in db.execute('PRAGMA table_info(orchestration_v2_projection_turn_items)')}
+    blocked = LIMIT_BLOCKED_SQL if complete else '0'
     held = 0
-    for (payload,) in db.execute(
-            "SELECT payload_json FROM orchestration_v2_projection_runs WHERE status = 'queued'"):
-        if _queue_held(payload):
+    for payload, limited in db.execute(
+            f"SELECT payload_json, {blocked} FROM orchestration_v2_projection_runs queued WHERE status = 'queued'"):
+        if limited or _queue_held(payload):
             held += 1
         else:
             statuses.append('queued')
