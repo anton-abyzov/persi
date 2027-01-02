@@ -73,7 +73,10 @@ test("the Android parts run the slow list and everything else, on the result che
   assert.match(result, /name: Smoke test on emulator \(API \$\{\{ matrix\.api-level \}\}\)/);
   assert.match(result, /needs: smoke\n    if: always\(\)/);
   assert.match(result, /if: needs\.smoke\.result != 'success'\n[\s\S]*?exit 1/);
-  assert.match(result, /run: node scripts\/check-smoke-parts\.mjs app\/src\/androidTest build\/smoke-parts/);
+  assert.match(
+    result,
+    /run: node scripts\/check-smoke-parts\.mjs app\/src\/androidTest build\/smoke-parts/,
+  );
   const artifact = "android-smoke-api-${{ matrix.api-level }}-part-";
   assert.ok(smoke.includes(`name: ${artifact}\${{ matrix.part }}`));
   assert.ok(result.includes(`pattern: ${artifact}*`));
@@ -106,7 +109,9 @@ test("every slow emulator test exists and is listed once", () => {
 });
 
 test("every @Test in the emulator sources is found", () => {
-  for (const file of readdirSync(new URL(folder, root), { recursive: true }).filter((name) => name.endsWith(".kt"))) {
+  for (const file of readdirSync(new URL(folder, root), { recursive: true }).filter((name) =>
+    name.endsWith(".kt"),
+  )) {
     const source = read(folder + file);
     const marks = source.match(/^\s*@Test\b/gm)?.length ?? 0;
     const found = testsInSource(source);
@@ -130,7 +135,9 @@ test("a missing, repeated or failed emulator test is a problem", () => {
   assert.deepEqual(problems(expected, [...results, results[0]]), ["ran 2 times: a.b.One#first"]);
   assert.deepEqual(problems(expected, []).length, 3);
   assert.deepEqual(problems([], []), ["no tests found in the sources"]);
-  assert.deepEqual(problems(expected.slice(1), results), ["not found in the sources: a.b.One#first"]);
+  assert.deepEqual(problems(expected.slice(1), results), [
+    "not found in the sources: a.b.One#first",
+  ]);
   const failed = testsInResults(
     '<testcase name="first" classname="a.b.One"><failure>no</failure></testcase>',
   );
