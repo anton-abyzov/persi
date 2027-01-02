@@ -10,6 +10,7 @@ import {
   reportsToParentAgent,
   subagentQuestionWait,
 } from "@specweave-studio/client-runtime/state/projectAttention";
+import { isNoBlockerText, reportWaitReason } from "@specweave-studio/shared/reportDocument";
 import {
   classifyProjectActions,
   projectActionIsCurrent,
@@ -327,6 +328,12 @@ interface NotificationState {
   readonly atWork: boolean;
   /** The project's coordinator when the thread was judged. */
   readonly coordinatorThreadId: string | null;
+  /** Scope of an observed or carried reportedBlocker episode for this thread. */
+  readonly messageBlockerScope: string | null;
+  /** Trimmed blocker text carried by the active message-blocker episode. */
+  readonly carriedMessageBlocker: string | null;
+  /** Delivery key of the active or carried message-blocker alert, kept across side turns. */
+  readonly carriedMessageDeliveryKey: string | null;
 }
 
 /** What one pass over a machine's threads leaves for the next; threads by their place. */
@@ -506,7 +513,13 @@ function EnvironmentNotifications({
     const next = new Map<ThreadId, NotificationState>();
     const keep = (place: number, state: NotificationState) => {
       next.set(state.raw.id, state);
-      if (state.actions.length > 0 || state.raw.pendingRuntimeRequest !== null) raising.add(place);
+      if (
+        state.actions.length > 0 ||
+        state.raw.pendingRuntimeRequest !== null ||
+        state.carriedMessageDeliveryKey !== null
+      ) {
+        raising.add(place);
+      }
     };
     // Made when a changed thread asks for another one: most updates look nobody up.
     let places = kept?.places;
@@ -559,11 +572,75 @@ function EnvironmentNotifications({
         questionGoesToLeadIn(environmentId, thread, threadById, coordinatorThreadId),
         coordinatorThreadId,
       );
-      // A limit stop already alerts through the run's own "Usage limit reached"
-      // notice below, so its attention item raises no second one.
+      // Suppress a fresh message-blocker episode during a usage limit only when
+      // the limit's own operational notice will actually deliver for the current
+      // focus state and project level. That avoids consuming the question episode
+      // before an automatic limit resume finishes cleanly while ensuring default
+      // settings, focused windows with in-app news off, delegated workers, and
+      // failed threads still alert on the open question.
+      const windowFocused = document.visibilityState === "visible" && document.hasFocus();
+      const currentLimitAttention =
+        !isNestedSubagent && status === "limited"
+          ? `${thread.latestRun?.runId ?? ""}:limited`
+          : null;
+      const currentReportedBlocker = thread.reportedBlocker?.trim() ?? "";
+      const priorReportedBlocker = prior?.raw.reportedBlocker?.trim() ?? "";
+      const blockerArrivedAfterLimitNotice =
+        currentLimitAttention !== null &&
+        prior?.attention === currentLimitAttention &&
+        currentReportedBlocker.length > 0 &&
+        currentReportedBlocker !== priorReportedBlocker;
+      const limitNoticeWillSend =
+        prior !== undefined &&
+        currentLimitAttention !== null &&
+        !blockerArrivedAfterLimitNotice &&
+        (windowFocused
+          ? latest.current.inAppNotificationsEnabled
+          : hasDesktopNotifications(latest.current.mode)) &&
+        projectAlertAllowed(
+          levels.current.get(thread.projectId) ?? projectNotificationLevel(null),
+          {
+            delegated: isDelegatedThread(rawThread),
+            needsYou: false,
+          },
+        );
       const observedActions = classifyProjectActions(observation).filter(
-        (action) => action.reason !== "limit",
+        (action) =>
+          action.reason !== "limit" && !(action.reason === "message" && limitNoticeWillSend),
       );
+      const messageBlockerScope = JSON.stringify([
+        environmentId,
+        thread.projectId,
+        thread.id,
+        "message",
+        thread.latestUserAuthoredMessageAt ?? "",
+      ]);
+      // A carried reportedBlocker remains open while a later agent side turn or automatic
+      // recovery runs; clearing/resolving it, changing its text, or settling/archiving ends it.
+      const trimmedMessageBlocker = thread.reportedBlocker?.trim() ?? "";
+      const hasCarriedMessageBlocker =
+        !isNestedSubagent &&
+        thread.archivedAt === null &&
+        thread.deletedAt == null &&
+        thread.settledOverride !== "settled" &&
+        trimmedMessageBlocker.length > 0 &&
+        !isNoBlockerText(trimmedMessageBlocker) &&
+        reportWaitReason(trimmedMessageBlocker) === null;
+      const normalizedMessageBlocker = hasCarriedMessageBlocker ? trimmedMessageBlocker : null;
+      const hasObservedMessageAction = observedActions.some(
+        (action) => action.reason === "message",
+      );
+      const sameCarriedMessageBlocker =
+        hasCarriedMessageBlocker &&
+        prior?.messageBlockerScope === messageBlockerScope &&
+        prior.carriedMessageBlocker === normalizedMessageBlocker;
+      const nextMessageBlockerScope = hasObservedMessageAction
+        ? messageBlockerScope
+        : sameCarriedMessageBlocker
+          ? messageBlockerScope
+          : null;
+      const nextCarriedMessageBlocker =
+        nextMessageBlockerScope !== null ? normalizedMessageBlocker : null;
       // Baseline absence must end persisted episodes too, including after every client restarted.
       if (trackBaselineAbsence) {
         for (const reason of ["plan", "held"] as const) {
@@ -581,9 +658,31 @@ function EnvironmentNotifications({
             endedEpisodes.push({ scope, revision: observation.revision });
           }
         }
+        if ((!prior || prior.raw !== rawThread) && !hasCarriedMessageBlocker) {
+          endedEpisodes.push({ scope: messageBlockerScope, revision: observation.revision });
+        }
+      }
+      if (prior?.messageBlockerScope && prior.messageBlockerScope !== nextMessageBlockerScope) {
+        endedEpisodes.push({ scope: prior.messageBlockerScope, revision: observation.revision });
       }
       const episodeIds = new Map<string, Promise<string | null>>();
+      let observedMessageDeliveryKey: string | null = null;
       const actions = observedActions.map((action) => {
+        if (action.reason === "message") {
+          const deliveryKey = `${messageBlockerScope}:${action.requestId ?? ""}`;
+          observedMessageDeliveryKey = deliveryKey;
+          episodeIds.set(
+            deliveryKey,
+            observeNotificationEpisode(
+              messageBlockerScope,
+              true,
+              action.revision,
+              true,
+              normalizedMessageBlocker ?? undefined,
+            ),
+          );
+          return { action, deliveryKey };
+        }
         if (action.reason !== "plan" && action.reason !== "held")
           return { action, deliveryKey: action.key };
         const existing = prior?.actions.find(
@@ -608,7 +707,7 @@ function EnvironmentNotifications({
       });
       // Nested subagents report operational status, completions, and stalls to their parent agent.
       const attention =
-        !isNestedSubagent && (status === "failed" || status === "limited")
+        !isNestedSubagent && (status === "limited" || status === "failed")
           ? `${thread.latestRun?.runId ?? ""}:${status}`
           : null;
       const completedAt = Date.parse(thread.latestRun?.completedAt ?? "");
@@ -628,6 +727,9 @@ function EnvironmentNotifications({
             ? prior.stalled
             : null
         : null;
+      const nextCarriedMessageDeliveryKey =
+        observedMessageDeliveryKey ??
+        (sameCarriedMessageBlocker ? (prior?.carriedMessageDeliveryKey ?? null) : null);
       keep(place, {
         raw: rawThread,
         observedMinute: nowMinute,
@@ -638,15 +740,27 @@ function EnvironmentNotifications({
         stalled,
         atWork: health !== null,
         coordinatorThreadId,
+        messageBlockerScope: nextMessageBlockerScope,
+        carriedMessageBlocker: nextCarriedMessageBlocker,
+        carriedMessageDeliveryKey: nextCarriedMessageDeliveryKey,
       });
       if (prior?.attention && prior.attention !== attention) onWithdraw(prior.alertTag, null);
       const priorAlertTag = prior?.alertTag ?? alertTag;
+      const withdrawnDeliveryKeys = new Set<string>();
       for (const previousAction of prior?.actions ?? []) {
         if (
           previousAction.deliveryKey !== null &&
           !actions.some((candidate) => candidate.deliveryKey === previousAction.deliveryKey)
-        )
-          onWithdraw(priorAlertTag, previousAction.deliveryKey);
+        ) {
+          const keepCarriedMessageToast =
+            previousAction.action.reason === "message" &&
+            sameCarriedMessageBlocker &&
+            previousAction.deliveryKey === nextCarriedMessageDeliveryKey;
+          if (!keepCarriedMessageToast) {
+            withdrawnDeliveryKeys.add(previousAction.deliveryKey);
+            onWithdraw(priorAlertTag, previousAction.deliveryKey);
+          }
+        }
         if (
           (previousAction.action.reason === "plan" || previousAction.action.reason === "held") &&
           !actions.some(
@@ -665,6 +779,13 @@ function EnvironmentNotifications({
           endedEpisodes.push({ scope, revision: thread.updatedAt });
         }
       }
+      if (
+        prior?.carriedMessageDeliveryKey != null &&
+        prior.carriedMessageDeliveryKey !== nextCarriedMessageDeliveryKey &&
+        !withdrawnDeliveryKeys.has(prior.carriedMessageDeliveryKey)
+      ) {
+        onWithdraw(priorAlertTag, prior.carriedMessageDeliveryKey);
+      }
       if (thread.archivedAt !== null || thread.deletedAt != null) continue;
       const candidates: Array<{
         kind: "action" | "operational" | "completion" | "stalled";
@@ -681,11 +802,16 @@ function EnvironmentNotifications({
         }));
       // New clients never announce historical operational failures or completions.
       if (prior) {
-        if (attention && attention !== prior.attention)
+        if (
+          attention &&
+          attention !== prior.attention &&
+          !(status === "failed" && hasObservedMessageAction)
+        )
           candidates.push({ kind: "operational", identity: attention, soundChanged: true });
         else if (
           completion !== null &&
-          (prior.completion === null || completion > prior.completion)
+          (prior.completion === null || completion > prior.completion) &&
+          !hasCarriedMessageBlocker
         )
           candidates.push({ kind: "completion", identity: completion, soundChanged: true });
         else if (stalled !== null && stalled !== prior.stalled && health?.state === "stalled")
@@ -712,13 +838,14 @@ function EnvironmentNotifications({
             : identity;
           if (deliveryIdentity == null) return;
           const dedupeIdentity =
-            kind === "action" &&
-            action !== undefined &&
-            action.requestId !== undefined &&
-            (action.reason === "input" ||
-              action.reason === "approval" ||
-              action.reason === "signin")
-              ? `${action.reason}:${runtimeRequestFamilyId(action.requestId)}`
+            kind === "action" && action !== undefined && action.requestId !== undefined
+              ? action.reason === "input" ||
+                action.reason === "approval" ||
+                action.reason === "signin"
+                ? `${action.reason}:${runtimeRequestFamilyId(action.requestId)}`
+                : action.reason === "message"
+                  ? `message:${deliveryIdentity}:${action.requestId}`
+                  : deliveryIdentity
               : deliveryIdentity;
           const eventKey = JSON.stringify([
             environmentId,
@@ -887,11 +1014,13 @@ function EnvironmentNotifications({
                         ? "Plan review needed"
                         : action?.reason === "held"
                           ? "Queued messages need a decision"
-                          : status === "limited"
-                            ? "Usage limit reached"
-                            : status === "failed"
-                              ? "Thread failed"
-                              : "Input needed",
+                          : action?.reason === "message"
+                            ? "Input needed"
+                            : status === "limited"
+                              ? "Usage limit reached"
+                              : status === "failed"
+                                ? "Thread failed"
+                                : "Input needed",
             );
             const title = onActionMachine(baseTitle);
             // In the app the machine's name wears its colour, as on the cards it acts through.
@@ -1202,11 +1331,13 @@ function EnvironmentNotifications({
                         ? "Review the proposed plan"
                         : action?.reason === "held"
                           ? "Resume or discard the held queue"
-                          : status === "limited"
-                            ? "Usage limit reached"
-                            : status === "failed"
-                              ? "Stopped with an error"
-                              : (question ?? "Waiting for your answer"),
+                          : action?.reason === "message"
+                            ? (question ?? "Waiting for your answer")
+                            : status === "limited"
+                              ? "Usage limit reached"
+                              : status === "failed"
+                                ? "Stopped with an error"
+                                : (question ?? "Waiting for your answer"),
             );
             const bridge = window.desktopBridge;
             if (bridge?.showThreadNotification) {
@@ -1295,10 +1426,18 @@ function EnvironmentNotifications({
       if (priorState.alertTag === `${environmentId}:${id}`) {
         onWithdraw(priorState.alertTag);
       } else {
+        const withdrawn = new Set<string>();
         for (const previousAction of priorState.actions) {
           if (previousAction.deliveryKey !== null) {
+            withdrawn.add(previousAction.deliveryKey);
             onWithdraw(priorState.alertTag, previousAction.deliveryKey);
           }
+        }
+        if (
+          priorState.carriedMessageDeliveryKey !== null &&
+          !withdrawn.has(priorState.carriedMessageDeliveryKey)
+        ) {
+          onWithdraw(priorState.alertTag, priorState.carriedMessageDeliveryKey);
         }
       }
     }

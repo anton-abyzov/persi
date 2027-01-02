@@ -306,6 +306,19 @@ import {
   nonPrClosureWakePrompt,
 } from "./pullRequestClosure.ts";
 import { defersPullRequestWatchToParent } from "./pullRequestWatchPolicy.ts";
+import {
+  MAX_UNFINISHED_WORK_CONTINUATIONS,
+  decideUnfinishedWorkContinuation,
+  isEligibleIncrementOwnerSibling,
+  isUnfinishedWorkContinuationMessageId,
+  latestGenuinePersonMessage,
+  resolveSiblingIncrementOwnership,
+  unfinishedWorkCommandIdFor,
+  unfinishedWorkContinuationsSinceLastPersonTurn,
+  unfinishedWorkMessageIdFor,
+  unfinishedWorkThreadEligible,
+  unfinishedWorkWakeAlreadySentForRun,
+} from "./unfinishedWorkContinuation.ts";
 
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
   "OrchestratorDispatchError",
@@ -603,6 +616,7 @@ function wakeWorkStartedAt(
  * yet nobody is sending it now, so it counts whatever its createdBy.
  */
 function isAutomaticDelivery(command: {
+  readonly messageId?: string;
   readonly notification?: unknown;
   readonly delegatedCompletion?: unknown;
   readonly scheduledTaskId?: unknown;
@@ -610,6 +624,7 @@ function isAutomaticDelivery(command: {
 }): boolean {
   return (
     command.scheduledTaskId !== undefined ||
+    isUnfinishedWorkContinuationMessageId(command.messageId) ||
     (command.createdBy !== "user" &&
       (command.notification !== undefined || command.delegatedCompletion !== undefined))
   );
@@ -14984,7 +14999,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
       }
       const parentThreadId = yield* appOwnedSubagentParentThreadId(threadId);
-      if (parentThreadId !== undefined) {
+      const completedRunPayload =
+        stored.event.type === "run.updated" && stored.event.payload.status === "completed"
+          ? stored.event.payload
+          : null;
+      const isCompletedRun = completedRunPayload !== null;
+      if (!isCompletedRun && parentThreadId !== undefined) {
         // A fast replacement can already have failed by the time dispatch
         // returns. Its own terminal event must decide whether to retry it.
         const continued =
@@ -15003,8 +15023,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* threadDispatch.withLock(threadId, finishDeferredResolution(threadId));
       yield* threadDispatch.withLock(
         threadId,
-        (stored.event.type === "run.updated" && stored.event.payload.status === "completed"
-          ? releaseUnattendedHolds(threadId, stored.event.payload.id)
+        (completedRunPayload !== null
+          ? releaseUnattendedHolds(threadId, completedRunPayload.id)
           : Effect.void
         ).pipe(
           Effect.andThen(
@@ -15017,12 +15037,266 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         ),
       );
+      // Decide unfinished-work continuation under this thread's lock before
+      // finalizeAppOwnedSubagent delivers a premature completion to a parent
+      // coordinator (increment 2143). Locks stay strictly sequential, never nested.
+      const unfinishedWorkContinued =
+        completedRunPayload !== null
+          ? yield* Effect.gen(function* () {
+              if (yield* updateHold.isHeld) {
+                return false;
+              }
+              const completedRunId = completedRunPayload.id;
+              const initialThread = yield* projectionStore.getThread(threadId);
+              if (
+                initialThread.runtimeMode !== "full-access" ||
+                initialThread.interactionMode === "plan" ||
+                initialThread.archivedAt !== null ||
+                initialThread.deletedAt != null ||
+                initialThread.purpose === "advisor" ||
+                initialThread.routing?.taskClass === "review" ||
+                initialThread.routing?.reviewFamily !== undefined
+              ) {
+                return false;
+              }
+              const projectOption = yield* projects.get(initialThread.projectId);
+              if (Option.isNone(projectOption)) {
+                return false;
+              }
+              const projectSettings = projectOption.value.workspaceSettings;
+              const coordinatorThreadId = projectSettings?.coordinatorThreadId ?? null;
+              const effectiveCoordinatorThreadId =
+                coordinatorThreadId ?? `project-coordinator:${initialThread.projectId}`;
+              const threadDefersToParent = (candidate: typeof initialThread) =>
+                defersPullRequestWatchToParent(candidate) &&
+                (coordinatorThreadId == null ||
+                  candidate.lineage.parentThreadId !== coordinatorThreadId);
+              if (
+                projectSettings?.paused === true ||
+                projectSettings?.archived === true ||
+                threadDefersToParent(initialThread) ||
+                String(initialThread.id).startsWith("project-coordinator:") ||
+                initialThread.id === effectiveCoordinatorThreadId
+              ) {
+                return false;
+              }
+              return yield* updateHold.admit(
+                "message.dispatch",
+                threadDispatch.withLock(
+                  threadId,
+                  Effect.gen(function* () {
+                    const [records, shell, heldQueued] = yield* Effect.all([
+                      projectionStore.getThreadRecords(
+                        threadId,
+                        ["runs", "messages", "subagents", "turnItems"],
+                        {
+                          messageRoles: ["user"],
+                          turnItemTypes: ["user_input_request", "run_interrupt_request"],
+                        },
+                      ),
+                      projectionStore.getThreadShell(threadId),
+                      projectionStore.getHeldQueuedRuns(threadId),
+                    ]);
+                    const completedRun = records.runs.find((run) => run.id === completedRunId);
+                    if (completedRun === undefined) {
+                      return false;
+                    }
+                    const triggerMessage = records.messages.find(
+                      (message) => String(message.id) === String(completedRun.userMessageId),
+                    );
+                    const lastPersonMessage = latestGenuinePersonMessage(
+                      records.runs,
+                      records.messages,
+                      records.turnItems,
+                    );
+                    const defersToParent = threadDefersToParent(records.thread);
+                    if (
+                      !unfinishedWorkThreadEligible({
+                        thread: records.thread,
+                        shell,
+                        runs: records.runs,
+                        messages: records.messages,
+                        subagents: records.subagents,
+                        completedRunId,
+                        defersToParent,
+                        coordinatorThreadId: effectiveCoordinatorThreadId,
+                        projectPaused: projectSettings?.paused === true,
+                        projectArchived: projectSettings?.archived === true,
+                        hasHeldQueuedRuns: heldQueued.length > 0,
+                        triggerMessage,
+                        lastPersonMessage,
+                        turnItems: records.turnItems,
+                      }) ||
+                      unfinishedWorkWakeAlreadySentForRun(records.runs, completedRunId) ||
+                      unfinishedWorkContinuationsSinceLastPersonTurn(
+                        records.runs,
+                        records.messages,
+                        records.turnItems,
+                        effectiveCoordinatorThreadId,
+                      ) >= MAX_UNFINISHED_WORK_CONTINUATIONS
+                    ) {
+                      return false;
+                    }
+                    const previousCompletedRun = records.runs
+                      .filter(
+                        (run) => run.status === "completed" && run.ordinal < completedRun.ordinal,
+                      )
+                      .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+                    const recentRunIds: RunId[] = previousCompletedRun
+                      ? [completedRunId, previousCompletedRun.id]
+                      : [completedRunId];
+                    const [{ turnItems: recentTurnItems }, incrementSnapshot] = yield* Effect.all([
+                      projectionStore.getThreadRecords(threadId, ["turnItems"], {
+                        turnItemRunIds: recentRunIds,
+                        turnItemTypes: [
+                          "assistant_message",
+                          "file_change",
+                          "command_execution",
+                          "file_search",
+                          "web_search",
+                          "subagent",
+                          "dynamic_tool",
+                        ],
+                      }),
+                      Option.isSome(incrementProgress)
+                        ? incrementProgress.value
+                            .read({ projectId: records.thread.projectId, threadIds: [threadId] })
+                            .pipe(Effect.catchCause(() => Effect.succeed(null)))
+                        : Effect.succeed(null),
+                    ]);
+                    const increment = incrementSnapshot?.threads.find(
+                      (entry) => entry.threadId === threadId,
+                    );
+                    let siblingOwnsIncrement = false;
+                    let siblingClaimedTaskIds: ReadonlySet<string> = new Set<string>();
+                    if (
+                      increment !== undefined &&
+                      increment.binding === "manual" &&
+                      Option.isSome(incrementProgress)
+                    ) {
+                      const shellSnapshot = yield* projectionStore.getShellSnapshot();
+                      const openSiblings = shellSnapshot.threads
+                        .filter((candidate) =>
+                          isEligibleIncrementOwnerSibling(
+                            candidate,
+                            records.thread.projectId,
+                            threadId,
+                          ),
+                        )
+                        .toSorted(
+                          (left, right) =>
+                            DateTime.toEpochMillis(right.updatedAt) -
+                            DateTime.toEpochMillis(left.updatedAt),
+                        )
+                        .slice(0, 100);
+                      const openSiblingIds = openSiblings.map((candidate) => candidate.id);
+                      const activeSiblingIds = new Set(
+                        openSiblings
+                          .filter((candidate) => candidate.activeRunId !== null)
+                          .map((candidate) => candidate.id),
+                      );
+                      if (openSiblingIds.length > 0) {
+                        const siblingSnapshot = yield* incrementProgress.value
+                          .read({
+                            projectId: records.thread.projectId,
+                            threadIds: openSiblingIds,
+                          })
+                          .pipe(Effect.catchCause(() => Effect.succeed(null)));
+                        const ownership = resolveSiblingIncrementOwnership({
+                          selfThreadId: threadId,
+                          incrementId: increment.incrementId,
+                          activeSiblingIds,
+                          siblingEntries: siblingSnapshot?.threads ?? [],
+                        });
+                        siblingOwnsIncrement = ownership.siblingOwnsIncrement;
+                        siblingClaimedTaskIds = ownership.siblingClaimedTaskIds;
+                      }
+                    }
+                    const completedRunTurnItems = recentTurnItems.filter(
+                      (item) => item.runId === completedRunId,
+                    );
+                    const assistantTextForRun = (runId: RunId | undefined): string | null => {
+                      if (runId === undefined) return null;
+                      const latest = recentTurnItems
+                        .filter(
+                          (
+                            item,
+                          ): item is Extract<
+                            OrchestrationV2TurnItem,
+                            { type: "assistant_message" }
+                          > =>
+                            item.runId === runId &&
+                            item.type === "assistant_message" &&
+                            item.text.trim().length > 0,
+                        )
+                        .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+                      return latest ? latest.text.trim() : null;
+                    };
+                    const decision = decideUnfinishedWorkContinuation({
+                      thread: records.thread,
+                      shell,
+                      runs: records.runs,
+                      messages: records.messages,
+                      subagents: records.subagents,
+                      completedRunId,
+                      completedRunTurnItems,
+                      allTurnItems: records.turnItems,
+                      completedAssistantText: assistantTextForRun(completedRunId),
+                      previousAssistantText: assistantTextForRun(previousCompletedRun?.id),
+                      defersToParent,
+                      coordinatorThreadId: effectiveCoordinatorThreadId,
+                      projectPaused: projectSettings?.paused === true,
+                      projectArchived: projectSettings?.archived === true,
+                      hasHeldQueuedRuns: heldQueued.length > 0,
+                      increment,
+                      siblingOwnsIncrement,
+                      siblingClaimedTaskIds,
+                    });
+                    if (decision === null) {
+                      return false;
+                    }
+                    yield* dispatchWithReceiptEffect({
+                      type: "message.dispatch",
+                      commandId: CommandId.make(
+                        unfinishedWorkCommandIdFor(threadId, completedRunId),
+                      ),
+                      threadId,
+                      messageId: MessageId.make(unfinishedWorkMessageIdFor(completedRunId)),
+                      text: decision.prompt,
+                      attachments: [],
+                      dispatchMode: { type: "queue_after_active" },
+                      createdBy: "agent",
+                      creationSource: "server",
+                    });
+                    return true;
+                  }),
+                ),
+              );
+            }).pipe(
+              Effect.catchTag("ServiceUpdateInProgressError", () =>
+                Effect.logDebug("Unfinished-work continuation held for service update", {
+                  threadId,
+                  runId: completedRunPayload.id,
+                }).pipe(Effect.as(false)),
+              ),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Unfinished-work continuation failed", {
+                  threadId,
+                  runId: completedRunPayload.id,
+                  cause,
+                }).pipe(Effect.as(false)),
+              ),
+            )
+          : false;
+      if (isCompletedRun && parentThreadId !== undefined && !unfinishedWorkContinued) {
+        yield* threadDispatch.withLock(parentThreadId, finalizeAppOwnedSubagent(threadId));
+      }
       if (
-        stored.event.type === "run.updated" &&
-        stored.event.payload.status === "completed" &&
+        completedRunPayload !== null &&
+        !unfinishedWorkContinued &&
         Option.isSome(incrementProgress)
       ) {
-        const completedRunId = stored.event.payload.id;
+        const completedRunId = completedRunPayload.id;
         yield* Effect.gen(function* () {
           const thread = yield* projectionStore.getThread(threadId);
           const projectOption = yield* projects.get(thread.projectId);

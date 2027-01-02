@@ -3,6 +3,7 @@ import { useTx } from "../../i18n";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@specweave-studio/contracts";
 import type { HandoffTimelineRun } from "@specweave-studio/client-runtime/handoff";
 import { resolveUserMessagePresentation } from "@specweave-studio/client-runtime/user-message";
+import { UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX } from "@specweave-studio/shared/projectAttention";
 import { useEnvironment } from "../../state/environments";
 import { useThreadShell } from "../../state/entities";
 import { useMachineNickname } from "../../studio/machineNickname";
@@ -143,6 +144,10 @@ export function UserMessageProvenance(props: UserMessageProvenanceProps) {
       ) : (
         tx("Sent by routine")
       )}
+    </p>
+  ) : String(message.id).startsWith(UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX) ? (
+    <p className="me-1 text-2xs text-muted-foreground" data-user-message-attribution="automatic">
+      {tx("Continued automatically")}
     </p>
   ) : message.createdBy === "agent" ? (
     <p className="me-1 text-2xs text-muted-foreground" data-user-message-attribution="agent">

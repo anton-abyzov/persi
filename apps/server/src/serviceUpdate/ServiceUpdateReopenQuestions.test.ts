@@ -1230,3 +1230,109 @@ it.effect(
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
     ),
 );
+
+it.effect(
+  "skips unreadable-page payment:v1 cards at capture and reopen while preserving real checkout payment cards and unknown records",
+  () =>
+    withRecord((recordPath) =>
+      Effect.gen(function* () {
+        const unreadableQuestions = [
+          {
+            id: "allow",
+            header: "Page unavailable",
+            question: "Persi could not inspect the page before running chrome_evaluate.",
+            options: [
+              { label: "Don't allow", description: "Block this action.", value: "Don't allow" },
+            ],
+          },
+        ];
+        const checkoutQuestions = [
+          {
+            id: "allow",
+            header: "Payment review",
+            question: "Allow clicking Pay now on checkout?",
+            options: [
+              {
+                label: "Allow once",
+                description: "Allow this payment step once.",
+                value: "Allow once",
+              },
+              { label: "Don't allow", description: "Block this action.", value: "Don't allow" },
+            ],
+          },
+        ];
+
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT, thread_id TEXT, status TEXT, kind TEXT, created_at TEXT)`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests VALUES
+          ('payment:v1:unreadable', 't1', 'pending', 'user_input', '2027-01-01T09:00:00.000Z'),
+          ('payment:v1:checkout', 't1', 'pending', 'user_input', '2027-01-01T09:01:00.000Z'),
+          ('payment:v1:unknown', 't1', 'pending', 'user_input', '2027-01-01T09:02:00.000Z')`;
+        const records = {
+          thread: { title: "Checkout check" },
+          runs: [run("r1", 1, "running")],
+          nodes: [
+            { id: "n1", runId: "r1" },
+            { id: "n2", runId: "r1" },
+            { id: "n3", runId: "r1" },
+          ],
+          runtimeRequests: [
+            { id: "payment:v1:unreadable", nodeId: "n1", kind: "user_input", status: "pending" },
+            { id: "payment:v1:checkout", nodeId: "n2", kind: "user_input", status: "pending" },
+            { id: "payment:v1:unknown", nodeId: "n3", kind: "user_input", status: "pending" },
+          ],
+          turnItems: [
+            {
+              type: "user_input_request",
+              requestId: "payment:v1:unreadable",
+              runId: "r1",
+              questions: unreadableQuestions,
+            },
+            {
+              type: "user_input_request",
+              requestId: "payment:v1:checkout",
+              runId: "r1",
+              questions: checkoutQuestions,
+            },
+          ],
+        };
+        const captured = yield* Reopen.captureOpenRequests({
+          sql,
+          threads: { getThreadRecords: () => Effect.succeed(records as never) },
+        });
+        expect(captured.map((entry) => entry.requestId)).toEqual([
+          "payment:v1:checkout",
+          "payment:v1:unknown",
+        ]);
+
+        // Reopen also skips pre-existing unreadable-page payment:v1 records, while reopening real checkout & unknown records.
+        const world = newWorld();
+        world.projection = {
+          ...world.projection,
+          runtimeRequests: [
+            { id: RuntimeRequestId.make("payment:v1:unreadable"), status: "cancelled" },
+            { id: RuntimeRequestId.make("payment:v1:checkout"), status: "cancelled" },
+            { id: RuntimeRequestId.make("payment:v1:unknown"), status: "cancelled" },
+          ],
+        };
+        const { store, reopener } = yield* reopenerFor(world, recordPath);
+        const unknownEntry = closed("payment:v1:unknown", { text: "Payment approval needed" });
+        delete (unknownEntry as { questions?: unknown }).questions;
+        yield* store.record([
+          closed("payment:v1:unreadable", { questions: unreadableQuestions }),
+          closed("payment:v1:checkout", { questions: checkoutQuestions }),
+          unknownEntry,
+        ]);
+        const outcomes = yield* reopener.reopenPending;
+        expect(outcomes.map((entry) => [entry.requestId, entry.outcome])).toEqual([
+          ["payment:v1:unreadable", { type: "skipped", reason: "unreadable-page-payment-card" }],
+          ["payment:v1:checkout", { type: "reopened", by: "card" }],
+          ["payment:v1:unknown", { type: "reopened", by: "card" }],
+        ]);
+        expect(world.cards.map((card) => card.requestId)).toEqual([
+          "update-reopen:payment:v1:checkout",
+          "update-reopen:payment:v1:unknown",
+        ]);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+    ),
+);

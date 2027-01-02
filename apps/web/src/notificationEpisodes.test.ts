@@ -125,3 +125,49 @@ it("skips locking and storage writes for untracked baseline absences and batches
   expect(restarted).toBeTruthy();
   expect(restarted).not.toBe(first);
 });
+
+it("atomically replaces episode ID once across two windows when blocker content changes (A -> B -> A)", async () => {
+  const scope = "env:project:thread:message";
+  const a1 = await observeNotificationEpisode(
+    scope,
+    true,
+    "2026-10-23T10:00:00Z",
+    true,
+    "Blocker A",
+  );
+  expect(a1).toBeTruthy();
+
+  // Window 1 observes Blocker B -> replaces episode ID atomically.
+  const bWin1 = await observeNotificationEpisode(
+    scope,
+    true,
+    "2026-10-23T10:01:00Z",
+    true,
+    "Blocker B",
+  );
+  expect(bWin1).toBeTruthy();
+  expect(bWin1).not.toBe(a1);
+
+  // Window 2 (separate client memory, shared localStorage) observes the same Blocker B -> reuses bWin1.
+  __resetNotificationEpisodesForTests();
+  const bWin2 = await observeNotificationEpisode(
+    scope,
+    true,
+    "2026-10-23T10:01:00Z",
+    true,
+    "Blocker B",
+  );
+  expect(bWin2).toBe(bWin1);
+
+  // Changing back to Blocker A mints a fresh third episode ID.
+  const a2 = await observeNotificationEpisode(
+    scope,
+    true,
+    "2026-10-23T10:02:00Z",
+    true,
+    "Blocker A",
+  );
+  expect(a2).toBeTruthy();
+  expect(a2).not.toBe(bWin1);
+  expect(a2).not.toBe(a1);
+});

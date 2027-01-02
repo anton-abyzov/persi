@@ -14,6 +14,7 @@ import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@specweave-studio/client-runtime/environment";
 import { resolveUserMessagePresentation } from "@specweave-studio/client-runtime/user-message";
+import { UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX } from "@specweave-studio/shared/projectAttention";
 import { canForkProjectedAssistantItem } from "@specweave-studio/client-runtime/state/thread-workflows";
 import { splitWakeLabel } from "@specweave-studio/client-runtime/state/wake-label";
 import {
@@ -1736,6 +1737,10 @@ function renderFeedEntry(
           {presentation.isAutomation ? (
             <Text className="mb-1 pr-1 font-studio-medium text-2xs text-foreground-muted opacity-60">
               Sent by automation
+            </Text>
+          ) : String(message.id).startsWith(UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX) ? (
+            <Text className="mb-1 pr-1 font-studio-medium text-2xs text-foreground-muted opacity-60">
+              Continued automatically
             </Text>
           ) : message.createdBy === "agent" ? (
             <AgentMessageAttribution

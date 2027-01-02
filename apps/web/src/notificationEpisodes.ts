@@ -9,6 +9,7 @@ interface EpisodeEntry {
   id: string | null;
   revision: number;
   at: number;
+  content?: string | undefined;
 }
 
 const memory = new Map<string, EpisodeEntry>();
@@ -29,7 +30,8 @@ function syncMemoryFromStorage(): void {
             typeof entry[1].active === "boolean" &&
             (typeof entry[1].id === "string" || entry[1].id === null) &&
             typeof entry[1].revision === "number" &&
-            typeof entry[1].at === "number"
+            typeof entry[1].at === "number" &&
+            (entry[1].content === undefined || typeof entry[1].content === "string")
           ) {
             memory.set(entry[0], entry[1]);
           }
@@ -61,6 +63,7 @@ function applyEpisodeObservation(
   revision: string,
   witnessedStart: boolean,
   now: number,
+  content?: string,
 ): { readonly id: string | null; readonly dirty: boolean } {
   const previous = memory.get(scope);
   const timestamp = Date.parse(revision);
@@ -72,22 +75,36 @@ function applyEpisodeObservation(
   if (!active && previous === undefined) {
     return { id: null, dirty: false };
   }
+  const contentChanged =
+    active &&
+    previous?.active === true &&
+    content !== undefined &&
+    previous.content !== undefined &&
+    previous.content !== content;
   const id = active
-    ? previous?.active && previous.id
+    ? previous?.active && previous.id && !contentChanged
       ? previous.id
       : witnessedStart
         ? randomUUID()
         : null
     : null;
+  const nextContent = active ? (content ?? previous?.content) : undefined;
   if (
     previous &&
     previous.active === active &&
     previous.id === id &&
-    previous.revision === timestamp
+    previous.revision === timestamp &&
+    previous.content === nextContent
   ) {
     return { id, dirty: false };
   }
-  memory.set(scope, { active, id, revision: timestamp, at: now });
+  memory.set(scope, {
+    active,
+    id,
+    revision: timestamp,
+    at: now,
+    ...(nextContent === undefined ? {} : { content: nextContent }),
+  });
   return { id, dirty: true };
 }
 
@@ -111,12 +128,18 @@ export function hasTrackedNotificationEpisodes(): boolean {
   return memory.size > 0;
 }
 
-/** A shared transition identity, never the shell revision itself. Serialized across clients. */
+/**
+ * A shared transition identity, never the shell revision itself. Serialized
+ * across clients. When `content` is supplied and differs from the active
+ * episode's persisted `content`, the episode ID is replaced atomically in one
+ * locked step so two open windows observe the same new ID.
+ */
 export async function observeNotificationEpisode(
   scope: string,
   active: boolean,
   revision: string,
   witnessedStart: boolean,
+  content?: string,
 ): Promise<string | null> {
   if (!active && pendingLockOps === 0) {
     syncMemoryFromStorage();
@@ -129,7 +152,7 @@ export async function observeNotificationEpisode(
   return withEpisodeLock(() => {
     syncMemoryFromStorage();
     const now = Date.now();
-    const result = applyEpisodeObservation(scope, active, revision, witnessedStart, now);
+    const result = applyEpisodeObservation(scope, active, revision, witnessedStart, now, content);
     if (result.dirty) persistMemory(now);
     return result.id;
   });

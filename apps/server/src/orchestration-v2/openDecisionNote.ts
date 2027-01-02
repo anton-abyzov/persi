@@ -13,11 +13,16 @@ type DecisionThread = ReportingThread & Pick<OrchestrationV2ThreadShell, "report
  * coordinator. Its parent settles what it asks, so its blocker is never a
  * decision the person owes and never outlives the next message.
  */
-export function reportGoesToParentAgent(thread: ReportingThread): boolean {
+export function reportGoesToParentAgent(
+  thread: ReportingThread,
+  coordinatorThreadId?: string | null,
+): boolean {
   if (thread.lineage?.relationshipToParent !== "subagent") return false;
   if (thread.creationSource === "provider") return true;
   const parent = thread.lineage.parentThreadId;
-  return typeof parent === "string" && !parent.startsWith("project-coordinator:");
+  if (typeof parent !== "string") return false;
+  if (coordinatorThreadId != null && parent === coordinatorThreadId) return false;
+  return !parent.startsWith("project-coordinator:");
 }
 
 /**
@@ -26,11 +31,14 @@ export function reportGoesToParentAgent(thread: ReportingThread): boolean {
  * goes to a parent agent (a provider's own subagent, or a child of a thread
  * that is not a project coordinator), which settles it instead of the person.
  */
-export function openDecisionOf(thread: DecisionThread | null | undefined): string | null {
+export function openDecisionOf(
+  thread: DecisionThread | null | undefined,
+  coordinatorThreadId?: string | null,
+): string | null {
   const blocker = thread?.reportedBlocker?.trim();
   if (!thread || !blocker || isNoBlockerText(blocker) || reportWaitReason(blocker) !== null)
     return null;
-  return reportGoesToParentAgent(thread) ? null : blocker;
+  return reportGoesToParentAgent(thread, coordinatorThreadId) ? null : blocker;
 }
 
 /**
@@ -58,8 +66,12 @@ const COMMAND_LINE = /^\s*[/$]/u;
  * provider carries the note; the stored message keeps its words.
  */
 /** Whether a turn of this thread with this text could get the note at all. */
-export function canCarryOpenDecisionNote(thread: ReportingThread, text: string): boolean {
-  return !reportGoesToParentAgent(thread) && !COMMAND_LINE.test(text);
+export function canCarryOpenDecisionNote(
+  thread: ReportingThread,
+  text: string,
+  coordinatorThreadId?: string | null,
+): boolean {
+  return !reportGoesToParentAgent(thread, coordinatorThreadId) && !COMMAND_LINE.test(text);
 }
 
 /** A topic an open decision links, as the decision names it. */
@@ -143,6 +155,9 @@ export function withOpenDecisionNote(input: {
     settled.length === 0
       ? ""
       : ` Persi shows the user nothing open in ${settled.map((label) => JSON.stringify(label)).join(", ")} now: no open card, no Blockers and no running turn. A question you passed on from ${settled.length === 1 ? "that topic" : "those topics"} is settled: do not ask it again.`;
-  const note = `[Persi: this thread still shows the user a decision your earlier report asked for: ${JSON.stringify(input.openDecision)}. It stays open until a report of yours says otherwise.${settledNote} ${sender} If anything remains unanswered, end with **Blockers:** and the remaining question. Once fully settled, omit that label and end with a separate paragraph reading "All decisions resolved."]`;
+  const guidance = input.sentByPerson
+    ? 'If part of the decision changed or remains unanswered, end with **Blockers:** and the remaining question (omit **Blockers:** if the user only sent an unrelated side note and the carried decision is unchanged). Once fully settled, omit that label, finish any remaining unblocked work in this thread, and end with a separate paragraph reading "All decisions resolved."'
+    : 'Persi already keeps this open decision attached across turns, so do not repeat an unchanged **Blockers:** paragraph. Only include **Blockers:** if the open question itself changed, or if fully settled omit that label, finish any remaining unblocked work in this thread, and end with a separate paragraph reading "All decisions resolved."';
+  const note = `[Persi: this thread still shows the user a decision your earlier report asked for: ${JSON.stringify(input.openDecision)}. It stays open until a report of yours says otherwise.${settledNote} ${sender} ${guidance}]`;
   return input.text.length === 0 ? note : `${note}\n\n${input.text}`;
 }

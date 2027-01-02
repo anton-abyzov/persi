@@ -89,6 +89,7 @@ import { environmentThreadDetails } from "../../state/threads";
 import { UserMessageExecutionOrigin, UserMessageProvenance } from "./UserMessageProvenance";
 import { RelayedMessage, type RelayedMessageSource } from "../studio/RelayedMessage";
 import { resolveUserMessagePresentation } from "@specweave-studio/client-runtime/user-message";
+import { UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX } from "@specweave-studio/shared/projectAttention";
 import { useProviderEntries } from "../studio/shell/ModelBadge";
 import {
   automaticCompactionNote,
@@ -2953,6 +2954,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     row.message.createdBy === "agent" &&
     routineTaskId === null &&
     !row.message.routedNote &&
+    !String(row.message.id).startsWith(UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX) &&
     !resolveUserMessagePresentation(row.message).isAutomation
       ? senderThreadId === undefined
         ? "agent"

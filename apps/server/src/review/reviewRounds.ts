@@ -14,6 +14,7 @@ import type {
   ProjectId,
 } from "@specweave-studio/contracts";
 
+import { UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX } from "@specweave-studio/shared/projectAttention";
 import {
   canonicalReviewFamily,
   reviewPolicyAccepts,
@@ -128,10 +129,18 @@ export function messageFromPerson(
     | "delegatedCompletion"
     | "peerMessage"
     | "notification"
-  >,
+  > & {
+    readonly id?: string | undefined;
+    readonly createdBy?: OrchestrationV2ConversationMessage["createdBy"] | undefined;
+  },
 ): boolean {
   return (
     message.role === "user" &&
+    message.createdBy !== "agent" &&
+    !(
+      typeof message.id === "string" &&
+      message.id.startsWith(UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX)
+    ) &&
     message.scheduledTaskId === undefined &&
     message.senderThreadId === undefined &&
     message.delegatedCompletion === undefined &&

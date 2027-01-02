@@ -97,6 +97,33 @@ describe("withMessageSenderNote", () => {
     ).toContain("a tool caller sent this message");
   });
 
+  it("reminds a worker woken by a sibling inter-thread FYI to continue unfinished unblocked work", () => {
+    const fyi = withMessageSenderNote(agent, "Live Processes published.", undefined, {
+      parentThreadId: "project-coordinator:p1",
+      hasPriorTurn: true,
+      isCoordinator: false,
+    });
+    expect(fyi).toContain("acknowledge briefly and continue that work instead of ending idle");
+
+    // Parent delegating to its own child keeps the concise sender note.
+    const fromParent = withMessageSenderNote(agent, "Do step 2.", undefined, {
+      parentThreadId: "thread-a",
+      hasPriorTurn: true,
+      isCoordinator: false,
+    });
+    expect(fromParent).toBe(
+      '[Persi: the agent in thread "thread-a" sent this message, not the person using this chat.]\n\nDo step 2.',
+    );
+
+    // Coordinators do not get the worker FYI continuation hint.
+    const toCoordinator = withMessageSenderNote(agent, "Done.", undefined, {
+      parentThreadId: null,
+      hasPriorTurn: true,
+      isCoordinator: true,
+    });
+    expect(toCoordinator).not.toContain("continue that work");
+  });
+
   it("leaves a person's message unchanged", () => {
     expect(withMessageSenderNote({ createdBy: "user", creationSource: "mobile" }, "Hi")).toBe("Hi");
   });

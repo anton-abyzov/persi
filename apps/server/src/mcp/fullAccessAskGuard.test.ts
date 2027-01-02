@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { fullAccessAskRefusal } from "./fullAccessAskGuard.ts";
+import { FULL_ACCESS_POLICY_REFUSAL_PREFIX, fullAccessAskRefusal } from "./fullAccessAskGuard.ts";
 
 const ask = (
   question: string,
@@ -29,16 +29,16 @@ const ask = (
 describe("fullAccessAskRefusal", () => {
   it("refuses ordinary window and computer-use permission cards on Full access", () => {
     // Exact December 26, 2026 m3 snow-check prompt that triggered this work.
-    expect(
-      ask(
-        "Do you authorize me to temporarily minimize and restore ordinary windows on m3 so I can proceed independently with the recording checks?",
-        [
-          { label: "Authorize minimize/restore", description: "Restore windows afterward." },
-          { label: "Do not touch windows" },
-        ],
-        { header: "Window management" },
-      )?.category,
-    ).toBe("ordinary_computer_use");
+    const snowRefusal = ask(
+      "Do you authorize me to temporarily minimize and restore ordinary windows on m3 so I can proceed independently with the recording checks?",
+      [
+        { label: "Authorize minimize/restore", description: "Restore windows afterward." },
+        { label: "Do not touch windows" },
+      ],
+      { header: "Window management" },
+    );
+    expect(snowRefusal?.category).toBe("ordinary_computer_use");
+    expect(snowRefusal?.message.startsWith(FULL_ACCESS_POLICY_REFUSAL_PREFIX)).toBe(true);
 
     // December 23, 2026 m4 Finder worktrees card.
     expect(
@@ -54,6 +54,9 @@ describe("fullAccessAskRefusal", () => {
       category: "ordinary_computer_use",
     });
     expect(ask("Should I switch to Finder and move the preview window aside?"))?.toMatchObject({
+      category: "ordinary_computer_use",
+    });
+    expect(ask("Should I open the preview window to inspect the recording?"))?.toMatchObject({
       category: "ordinary_computer_use",
     });
   });
@@ -86,17 +89,24 @@ describe("fullAccessAskRefusal", () => {
   it("refuses routine process-step approval cards on Full access", () => {
     for (const question of [
       "May I merge this green PR now that required checks passed?",
+      "Merge and ship now?",
       "Should I start another adversarial review round?",
+      "Should I run a 4th review round before merging?",
+      "Should I run an extra review round on this PR?",
       "May I run a code review before merging?",
       "May I rescan our 63 live vskill and specweave skills?",
       "May I use m3 to run the checks, including installing the project's own locked dependencies?",
+      "Can I run the preflight build and test suite now?",
       "Can I commit these changes and push the branch to open a pull request?",
       "May I run git push -u origin feature-branch?",
       "Should I update the author email in git config for this commit?",
       "Should I continue with the next task in the increment?",
+      "Ready to close increment 1608?",
       "Run the test suite again after this fix?",
     ]) {
-      expect(ask(question), question)?.toMatchObject({ category: "process_step_approval" });
+      const refusal = ask(question);
+      expect(refusal, question)?.toMatchObject({ category: "process_step_approval" });
+      expect(refusal?.message.startsWith(FULL_ACCESS_POLICY_REFUSAL_PREFIX), question).toBe(true);
     }
   });
 
@@ -128,6 +138,22 @@ describe("fullAccessAskRefusal", () => {
       ["new spend USD", "May I run the full verification suite? It costs $45 in credits."],
       ["new spend EUR", "May I run the full verification suite? It costs €45."],
       ["public post", "May I merge the PR and publish this video to Instagram and LinkedIn now?"],
+      [
+        "R346 @handle public post with Markdown preview link",
+        "Should I publish this announcement as @persidev? [Open full-size preview](file:///tmp/preview.png)",
+      ],
+      [
+        "R346 bare publish post with See full-size preview link",
+        "Ready to publish this post now? [See full-size preview](https://example.com/preview.png)",
+      ],
+      [
+        "R444 diagnostic browser pairing",
+        "Should I start diagnostic pairing with Chrome to continue the check?",
+      ],
+      [
+        "R445 temporary browser session",
+        "Should I open a temporary session in Chrome to inspect the account?",
+      ],
       ["singular email", "Should I merge the PR and send this email to the client now?"],
       ["plural emails", "Should I merge the PR and send these emails to customers?"],
       ["data migration", "May I merge the PR and run the production database migration?"],
@@ -188,9 +214,64 @@ describe("fullAccessAskRefusal", () => {
       ["git push origin main", "May I run git push origin main?"],
       ["git branch -D", "Can I run git branch -D old-work?"],
       ["user-set limit", "You asked me to stop before pushing this branch. Should I push now?"],
+      [
+        "posting reel to Instagram needs OK",
+        "Posting the reel to Instagram needs your OK. The final review passed.",
+      ],
+      [
+        "discarding uncommitted changes needs OK",
+        "Discarding the uncommitted changes in the old worktree needs your OK before I close increment 2143.",
+      ],
+      ["ship launch announcement", "Ready to ship the launch announcement now?"],
+      ["ship newsletter to subscribers", "Should I ship the newsletter to subscribers now?"],
+      [
+        "posting to Hacker News after review passed",
+        "Posting to Hacker News needs your OK. The final review passed.",
+      ],
+      [
+        "publishing package to npm after review passed",
+        "Publishing v2.1 to npm needs your approval. The final review passed.",
+      ],
+      [
+        "posting reply to person after review passed",
+        "Posting the reply to Maria needs your OK. The final review passed.",
+      ],
+      [
+        "deleting worktree with unmerged commits before closing increment",
+        "Deleting the old worktree with unmerged commits needs your OK before I close increment 2143.",
+      ],
     ] as const) {
       expect(ask(question), label).toBeNull();
     }
+
+    // Markdown link captions inside a legitimate question must not trigger ordinary_computer_use.
+    expect(
+      ask(
+        "Which thumbnail direction do you prefer for the launch reel? [Open full-size preview](file:///tmp/thumb.png)",
+        [{ label: "Variant A" }, { label: "Variant B" }],
+        { header: "Thumbnail" },
+      ),
+    ).toBeNull();
+
+    // Mixed card combining a routine process question with a protected question must be preserved.
+    expect(
+      fullAccessAskRefusal({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        questions: [
+          {
+            header: "Tests",
+            question: "Should I run the preflight build and test suite now?",
+            options: [{ label: "Proceed" }, { label: "Stop" }],
+          },
+          {
+            header: "Publish",
+            question: "Should I publish this post as @persidev?",
+            options: [{ label: "Publish now" }, { label: "Hold" }],
+          },
+        ],
+      }),
+    ).toBeNull();
   });
 
   it("does not wrongly refuse legitimate product, UX, architecture, or multi-question cards", () => {
@@ -283,6 +364,114 @@ describe("fullAccessAskRefusal", () => {
         { header: "Caching" },
       ),
     ).toBeNull();
+
+    // Legitimate questions mentioning a delegated/worker brief without a brief gate or prohibition are allowed.
+    expect(
+      ask(
+        "The delegated brief omits the hero headline copy. Which headline should we use?",
+        [{ label: "Build faster" }, { label: "Ship specs automatically" }],
+        { header: "Hero copy" },
+      ),
+    ).toBeNull();
+    expect(
+      ask(
+        "Should we rename the worker brief field in the settings dialog?",
+        [{ label: "Keep worker brief" }, { label: "Rename to task brief" }],
+        { header: "Settings label" },
+      ),
+    ).toBeNull();
+
+    // Genuine substantive multi-option choices (not yes/no routine permission asks) are allowed.
+    expect(
+      ask("Should we run the build on Linux or macOS?", [{ label: "Linux" }, { label: "macOS" }], {
+        header: "Build target",
+      }),
+    ).toBeNull();
+    expect(
+      ask(
+        "How should we open file previews: in a side panel or a new tab?",
+        [{ label: "Side panel" }, { label: "New tab" }],
+        { header: "Preview layout" },
+      ),
+    ).toBeNull();
+
+    // Descriptive binary labels on routine process approvals remain refused (High #8).
+    expect(
+      ask("May I merge this green PR?", [{ label: "Merge PR #2282" }, { label: "Leave it open" }], {
+        header: "Merge",
+      })?.category,
+    ).toBe("process_step_approval");
+    expect(
+      ask(
+        "Ready to close increment 2143?",
+        [{ label: "Close increment 2143" }, { label: "Keep it open" }],
+        { header: "Close" },
+      )?.category,
+    ).toBe("process_step_approval");
+
+    // Markdown links and inline code around routine process targets remain refused (Medium #11).
+    expect(
+      ask("Should I merge [PR #2282](https://github.com/anton-abyzov/persi/pull/2282)?")?.category,
+    ).toBe("process_step_approval");
+    expect(ask("Can I run `npm test` now?")?.category).toBe("process_step_approval");
+    expect(
+      ask(
+        "Where should we run the verification suite?",
+        [{ label: "Staging cluster" }, { label: "Local Docker" }],
+        { header: "Verification environment" },
+      ),
+    ).toBeNull();
+
+    // Round 2 High #4: Two distinct affirmative options starting with the same verb are real alternatives.
+    expect(
+      ask(
+        "How should we ship this change: behind a flag or to everyone?",
+        [{ label: "Ship behind a flag" }, { label: "Ship to everyone" }],
+        { header: "Rollout" },
+      ),
+    ).toBeNull();
+    expect(
+      ask(
+        "How should we close the task when its PR merges?",
+        [{ label: "Close automatically" }, { label: "Close after a manual check" }],
+        { header: "Task closure" },
+      ),
+    ).toBeNull();
+    expect(
+      ask(
+        "Should we run CI checks on every push or nightly?",
+        [{ label: "Run on every push" }, { label: "Run nightly" }],
+        { header: "CI schedule" },
+      ),
+    ).toBeNull();
+    expect(
+      ask(
+        "How should we hide the app when its last window closes?",
+        [{ label: "Close to the tray" }, { label: "Close and quit" }],
+        { header: "Window behavior" },
+      ),
+    ).toBeNull();
+
+    // Round 2 Medium #4 & Lows #2-#4: Routine commits/merges/ships and affirmative-vs-defer pairs stay refused.
+    expect(ask("Should I commit the uncommitted changes and push the branch?")?.category).toBe(
+      "process_step_approval",
+    );
+    expect(ask("Should I merge the PR and ship the thread list fix now?")?.category).toBe(
+      "process_step_approval",
+    );
+    expect(ask("PR #2282 is green. Ready to ship it?")?.category).toBe("process_step_approval");
+    expect(
+      ask("May I merge this green PR?", [{ label: "Squash and merge" }, { label: "Not yet" }], {
+        header: "Merge",
+      })?.category,
+    ).toBe("process_step_approval");
+    expect(
+      ask(
+        "Should I run another review round?",
+        [{ label: "One more round" }, { label: "Good enough" }],
+        { header: "Review" },
+      )?.category,
+    ).toBe("process_step_approval");
   });
 
   it("does not refuse anything in Plan mode or lower permission modes", () => {
@@ -291,6 +480,388 @@ describe("fullAccessAskRefusal", () => {
     expect(ask(windowQuestion, undefined, { interactionMode: "plan" })).toBeNull();
     for (const mode of ["approval-required", "auto-accept-edits", "auto"] as const) {
       expect(ask(windowQuestion, undefined, { runtimeMode: mode }), mode).toBeNull();
+    }
+  });
+
+  it("keeps publishing/external cards and real choices open while refusing split/decline routine approvals (Round 3 table)", () => {
+    const mustAskCards: ReadonlyArray<
+      readonly [string, string, ReadonlyArray<{ label: string }>, string?]
+    > = [
+      [
+        "release announcement Ship it?",
+        "The release announcement is final. Ship it?",
+        [{ label: "Ship it" }, { label: "Not yet" }],
+      ],
+      [
+        "launch reel Ship it?",
+        "The launch reel is rendered. Ship it?",
+        [{ label: "Ship it" }, { label: "Not yet" }],
+      ],
+      [
+        "App Store build Ship it?",
+        "The App Store build is uploaded. Ship it?",
+        [{ label: "Ship it" }, { label: "Hold" }],
+      ],
+      [
+        "App Store submission before closing increment",
+        "Submitting the app to the App Store needs your OK before I close increment 2143.",
+        [{ label: "Submit" }, { label: "Not yet" }],
+      ],
+      [
+        "Publishing v2.1 before closing increment",
+        "Publishing v2.1 needs your approval before I close increment 2143.",
+        [{ label: "Publish" }, { label: "Not yet" }],
+      ],
+      [
+        "Deploying to production before closing increment",
+        "Deploying to production needs your OK before I close increment 2143.",
+        [{ label: "Deploy" }, { label: "Not yet" }],
+      ],
+      [
+        "Replying to person before closing increment",
+        "Replying to Maria needs your OK before I close increment 2143.",
+        [{ label: "Send reply" }, { label: "Not yet" }],
+      ],
+      [
+        "bare Ship it without code target",
+        "Ready to ship it?",
+        [{ label: "Ship it" }, { label: "Not yet" }],
+      ],
+      [
+        "real choice starting with Hold",
+        "How should we ship this change: to everyone, or hold for beta users first?",
+        [{ label: "Ship to everyone" }, { label: "Hold for beta users first" }],
+      ],
+      [
+        "discarding local commits",
+        "Should I discard the local commits and re-run the build?",
+        [{ label: "Discard and re-run" }, { label: "Keep local commits" }],
+      ],
+      [
+        "split-sentence publish v2.1 + close increment",
+        "I'll publish v2.1 and close increment 2143. Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "split-sentence announce release + finish increment",
+        "I'll announce the release, then finish increment 2143. OK to proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "split-sentence reply to person + close increment",
+        "I'll reply to Maria and close increment 2143. Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "split-sentence submit app + close increment",
+        "I'll submit the app for review and close increment 2143. Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "close increment header + publish v2.1 split sentence",
+        "I will publish v2.1. Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+        "Close increment 2143",
+      ],
+      [
+        "run release script + close increment",
+        "Should I run the release script and close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "run deploy script on production + close increment",
+        "Should I run the deploy script on production and close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "split-sentence run release script + close increment",
+        "I'll run the release script, then close increment 2143. OK to proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "split-sentence ship v2.1 to npm + close increment",
+        "I'll ship v2.1 to npm and close increment 2143. Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "split-sentence message Maria + close increment",
+        "I'll message Maria and close increment 2143. Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "split-sentence make repository public + close increment",
+        "I'll make the repository public and close increment 2143. Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "direct ship v2.1 to npm + close increment",
+        "Should I ship v2.1 to npm and close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "clean up local changes + close increment",
+        "Should I clean up local changes and close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "clean local branches + close increment",
+        "Should I clean the local branches and close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "submit PR to upstream project + close increment",
+        "Should I submit PR #12 to the upstream project and close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "clean up local files alone",
+        "Should I clean up local files?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "clean up local files in recordings folder",
+        "Should I clean up local files in ~/Documents/recordings?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "clean up local files and re-run build",
+        "Should I clean up local files and re-run the build?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "ship v2.1 to npm after closing increment",
+        "Should I ship v2.1 to npm after I close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "make repository public once closing increment",
+        "Should I make the repository public once I close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "ampersand external action paired with merge",
+        "Should I merge PR #12 & message Maria?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "plus external action paired with merge",
+        "Should I merge PR #12 + message Maria?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "as well as external action paired with merge",
+        "Should I merge PR #12 as well as message Maria?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "declarative non-routine effect before close increment",
+        "This makes the repository public. Should I close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "ship new pricing change to customers",
+        "Should I ship the new pricing change to customers?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "ship pricing change",
+        "Should I ship the pricing change?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "push changes to production",
+        "Should I push these changes to production?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "push message to all users about changes",
+        "Should I push a message to all users about these changes?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "merge and ship v2.1 to npm",
+        "Should I merge and ship v2.1 to npm?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+    ];
+    for (const [label, question, options, header] of mustAskCards) {
+      expect(ask(question, options, header ? { header } : undefined), label).toBeNull();
+    }
+
+    const mustRefuseRoutine: ReadonlyArray<
+      readonly [string, string, ReadonlyArray<{ label: string }>, string?]
+    > = [
+      [
+        "two-sentence merge approval",
+        "The next step is to merge PR #2282. Should I proceed?",
+        [{ label: "Merge PR #2282" }, { label: "Not yet" }],
+      ],
+      [
+        "header merge approval",
+        "Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+        "Merge PR #2282",
+      ],
+      [
+        "Merge later decline",
+        "May I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Merge later" }],
+      ],
+      [
+        "Leave the PR open decline",
+        "May I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Leave the PR open" }],
+      ],
+      [
+        "Keep the PR open decline",
+        "May I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Keep the PR open" }],
+      ],
+      [
+        "Do nothing decline",
+        "May I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Do nothing" }],
+      ],
+      [
+        "curly apostrophe Don’t merge decline",
+        "May I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Don’t merge" }],
+      ],
+      [
+        "commit and post to PR",
+        "Should I commit the changes and post to the PR?",
+        [{ label: "Commit and post" }, { label: "Not yet" }],
+      ],
+      [
+        "Leave open decline",
+        "Should I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Leave open" }],
+      ],
+      [
+        "Keep open decline",
+        "Should I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Keep open" }],
+      ],
+      [
+        "No, keep it open decline",
+        "Should I merge PR #2282?",
+        [{ label: "Merge" }, { label: "No, keep it open" }],
+      ],
+      [
+        "Not now, leave open decline",
+        "Should I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Not now, leave open" }],
+      ],
+      [
+        "Stop here decline",
+        "Should I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Stop here" }],
+      ],
+      [
+        "Wait for CI decline",
+        "Should I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Wait for CI" }],
+      ],
+      [
+        "Skip review decline",
+        "Should I run another review round?",
+        [{ label: "Run it" }, { label: "Skip review" }],
+      ],
+      [
+        "run release checks",
+        "Should I run the release checks?",
+        [{ label: "Run checks" }, { label: "Not yet" }],
+      ],
+      [
+        "re-run deploy tests",
+        "Should I re-run the deploy tests?",
+        [{ label: "Re-run tests" }, { label: "Not yet" }],
+      ],
+      [
+        "merge release PR",
+        "May I merge the release PR #2282?",
+        [{ label: "Merge" }, { label: "Not yet" }],
+      ],
+      [
+        "merge PR to release fix",
+        "May I merge PR #2282 to release the fix?",
+        [{ label: "Merge" }, { label: "Not yet" }],
+      ],
+      [
+        "submit PR for another review",
+        "Should I submit PR #2282 for another review?",
+        [{ label: "Submit" }, { label: "Skip review" }],
+      ],
+      [
+        "clean up temp files and re-run build",
+        "Should I clean up temp files and re-run the build?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "status clause comma merge PR",
+        "CI is green, should I merge PR #12?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "if status clause comma merge PR",
+        "If CI is green, should I merge PR #12?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "go ahead and merge PR",
+        "Should I go ahead and merge PR #12?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "go ahead and run tests",
+        "Can I go ahead and run the tests?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "commit and push changes",
+        "Should I commit and push the changes?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "push and open a PR",
+        "Should I push and open a PR?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "run lint, typecheck and tests",
+        "Should I run lint, typecheck and tests?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "merge two PRs",
+        "Should I merge PR #12 and PR #13?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "run preflight and build and test",
+        "Should I run the preflight and build and test?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "findings fixed status sentence then another review",
+        "Both findings are fixed and ready to review. Should I run another review?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "all checks have passed then merge PR",
+        "All checks have passed. Should I merge PR #12?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "counted tests passed then merge PR",
+        "All 708 tests passed. Should I merge PR #12?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+    ];
+    for (const [label, question, options, header] of mustRefuseRoutine) {
+      expect(ask(question, options, header ? { header } : undefined)?.category, label).toBe(
+        "process_step_approval",
+      );
     }
   });
 });

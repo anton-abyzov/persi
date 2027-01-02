@@ -3,6 +3,7 @@ import {
   classifyProjectActions,
   projectActionIsCurrent,
   supersededMessageUserInputRequest,
+  UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX,
   type AttentionObservation,
 } from "./projectAttention.js";
 const base: AttentionObservation = {
@@ -224,7 +225,7 @@ describe("supersededMessageUserInputRequest", () => {
     ).toBe(true);
   });
 
-  it("does not supersede when a later completed run is a usage-limit continuation by message id prefix", () => {
+  it("does not supersede when a later completed run is an automatic continuation by message id prefix", () => {
     const request = {
       id: "ask-user:before-limit",
       kind: "user_input",
@@ -239,6 +240,7 @@ describe("supersededMessageUserInputRequest", () => {
       "limit-billing:",
       "limit-api:",
       "limit-return:",
+      UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX,
     ]) {
       expect(
         supersededMessageUserInputRequest(request, {

@@ -22,27 +22,41 @@ export interface FullAccessAskRefusal {
   readonly message: string;
 }
 
+export const FULL_ACCESS_POLICY_REFUSAL_PREFIX =
+  "[Refused by Persi policy — NOT a user answer or approval] ";
+
 /**
  * Any must-ask safety boundary keeps its card on Full access. Checked across the
- * full card before every refusal pattern so a card that touches a real boundary
- * is never blocked.
+ * full raw card (including Markdown links and options) before every refusal
+ * pattern so a card that touches a real boundary is never blocked.
  */
 const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
-  // Credentials, sign-ins, passwords, lock screen, and protected OS prompts.
+  // Credentials, sign-ins, passwords, lock screen, pairing, and protected OS prompts.
   /\b(?:password|passcode|passkey|2fa|two-factor|otp|touch id|face id|lock screen|keychain|password manager|1password|bitwarden|lastpass|dashlane|captcha|robot check|human verification|sign[- ]?in|log[- ]?in|oauth|api key|credentials?|secrets?|access token|refresh token|auth token|sso|jwt|rbac|session cookies?)\b/i,
+  /\b(?:pair(?:ing)?\s+(?:a\s+|the\s+|this\s+|new\s+|diagnostic\s+|chrome\s+|browser\s+|device\s+)?(?:device|machine|browser|chrome|phone|extension|session|profile|mac|iphone)|(?:device|chrome|browser|diagnostic)\s+pairing|temporary\s+session|new\s+(?:browser|chrome|temporary)\s+session)\b/i,
   /\b(?:unlock(?:ing)?\s+(?:the\s+)?(?:mac|screen|machine|device|keychain)|auth(?:entication|orization)?\s+(?:changes?|flows?|providers?|migrations?|configs?|polic(?:y|ies)|middleware|layers?|guards?|handlers?|logic|systems?|modules?|checks?|prs?|pull requests?)|(?:change|changes|changing|changed|modify|modifies|modifying|modified|update|updates|updating|updated|refactor|refactors|refactoring|refactored|rewrite|rewrites|rewriting|rewritten|touch|touches|touching|edit|edits|editing|alter|alters|altering|disable|disables|disabling|disabled|remove|removes|removing|removed|delete|deletes|deleting|deleted|drop|drops|dropping|dropped|bypass|bypasses|bypassing|bypassed|replace|replaces|replacing|replaced|strip|strips|stripping|stripped|weaken|weakens|weakening|weakened|relax|relaxes|relaxing|relaxed|turn(?:s|ing|ed)?\s+off|add|adds|adding|added|switch|switches|switching|switched|migrate|migrates|migrating|migrated)\b[^.!?\n]{0,35}\b(?:auth|authentication|authorization))\b/i,
   /\b(?:system settings|system preferences|tcc|privacy (?:&|and) security|privacy consent|full disk access|screen recording|accessibility permission|macos permission|native permission|os permission)\b/i,
   // New spend, billing, and payment flows (USD and non-USD).
   /\b(?:new spend|spend(?:ing)?\s+money|payment|billing|purchase|checkout|check out|subscription|invoice|budget|credit cost|credits|paid plan|upgrade plan)\b|[$€£¥]\s*\d|\b\d+(?:[.,]\d+)?\s*(?:usd|eur|gbp|dollars?|euros?|pounds?)\b|\bcosts?\s+(?:[$€£¥]|\d)/i,
   /\bcharge\s+(?:the\s+|my\s+|a\s+)?(?:card|account|[$€£¥]|\d)/i,
-  // Public posts, messages, emails, and DMs to people (singular and plural).
-  /\b(?:public posts?|social(?: media)? posts?|send(?:ing)?\s+(?:an?\s+|the\s+|these\s+|those\s+|this\s+|out\s+)?(?:emails?|mails?|messages?|dms?|slacks?|replies|reply|outreach))\b/i,
-  /\b(?:post|publish|tweet|share|send|reply|schedule|upload)\b[^.!?\n]{0,60}\b(?:publicly|public|social|twitter|instagram|tiktok|linkedin|threads|reddit|facebook|youtube|telegram|discord|slack|emails?|mails?|dms?)\b/i,
-  /\b(?:post|publish|tweet)\s+(?:to|on)\s+x\b/i,
+  // Public posts, store/registry submissions, deployments, announcements, newsletters, messages, emails, and replies to people.
+  /\b(?:public posts?|social(?: media)? posts?|send(?:ing)?\s+(?:an?\s+|the\s+|these\s+|those\s+|this\s+|out\s+)?(?:emails?|mails?|messages?|dms?|slacks?|replies|reply|outreach|newsletters?|announcements?))\b/i,
+  /\b(?:app\s+store|play\s+store|google\s+play|testflight|product\s+hunt|hacker\s+news|chrome\s+web\s+store|homebrew|pypi|crates\.io|docker\s+hub|npm\s+registry|release\s+announcement|launch\s+(?:reel|video|post|announcement|email)|deploy(?:ing)?\s+(?:to\s+)?prod(?:uction)?)\b/i,
+  /\b(?:post(?:ing)?|publish(?:ing)?)\s+(?:(?:v?\d[\w.-]*|this|the|that|a|an|my|our|it)\s+){0,4}(?:to|on)\s+(?!this\s+thread\b|the\s+thread\b|(?:the|this)\s+(?:pr|pull\s+request)\b|pr\s*#?\d+\b)[a-z0-9@]/i,
+  /\b(?:post(?:ing)?|send(?:ing)?)\s+(?:a\s+|the\s+|this\s+|that\s+|my\s+|our\s+)?(?:reply|comment|message|dm|email|mail|note|outreach|response)\s+to\s+(?!the\s+(?:coordinator|parent|worker|thread|agent|pr|pull\s+request)\b|this\s+(?:pr|pull\s+request|thread)\b|another\s+(?:thread|agent)\b)/i,
+  /\b(?:publish(?:ing)?|announc(?:e|ing)|deploy(?:ing)?(?!\s+(?:tests?|checks?|suite|lint|verification|docs?|notes?)\b)|submit(?:ting)?(?!\s+(?:(?:a|the|this)\s+(?:pr|pull\s+request|review)|pr\s*#?\d+|pull\s+request\s*#?\d+)\s+(?:for\s+(?:another\s+|a\s+|code\s+|final\s+|independent\s+)?review\b|to\s+review\b))|(?<!\b(?:pr|pull\s+request)(?:\s*#?\d+)?\s+to\s+)releas(?:e|ing)(?!\s+(?:(?:the|a|this)\s+(?:lock|lease|queue|hold|task|claim)|checks?|tests?|suite|notes?|pr|pull\s+request|branch|docs?)\b)|post(?:ing)?(?!\s+(?:(?:a|the|this)\s+)?(?:comment\s+|update\s+)?(?:to|on)\s+(?:(?:the|this)\s+)?(?:pr|pull\s+request|thread)\b|\s+to\s+pr\s*#?\d+\b)|reply(?:ing)?(?!\s+to\s+(?:the\s+(?:coordinator|parent|worker|thread|agent)|another\s+(?:thread|agent))\b))\b(?:[^.!?\n]|\.(?=\d)){0,80}\b(?:needs?\s+your\s+(?:ok|okay|approval|go-ahead|sign[- ]?off)|your\s+(?:ok|okay|approval|go-ahead|sign[- ]?off)|approve|approval|permission|authorize|should\s+(?:i|we)|may\s+i|can\s+i|ready\s+to|go\s+ahead)\b/i,
+  /\b(?:needs?\s+your\s+(?:ok|okay|approval|go-ahead|sign[- ]?off)|approve|approval\s+to|permission\s+to|authorize\s+me\s+to|should\s+(?:i|we)|may\s+i|can\s+i|ready\s+to|go\s+ahead\s+(?:and|with))\b(?:[^.!?\n]|\.(?=\d)){0,60}\b(?:publish(?:ing)?|announc(?:e|ing)|deploy(?:ing)?(?!\s+(?:tests?|checks?|suite|lint|verification|docs?|notes?)\b)|submit(?:ting)?(?!\s+(?:(?:a|the|this)\s+(?:pr|pull\s+request|review)|pr\s*#?\d+|pull\s+request\s*#?\d+)\s+(?:for\s+(?:another\s+|a\s+|code\s+|final\s+|independent\s+)?review\b|to\s+review\b))|(?<!\b(?:pr|pull\s+request)(?:\s*#?\d+)?\s+to\s+)releas(?:e|ing)(?!\s+(?:(?:the|a|this)\s+(?:lock|lease|queue|hold|task|claim)|checks?|tests?|suite|notes?|pr|pull\s+request|branch|docs?)\b)|post(?:ing)?(?!\s+(?:(?:a|the|this)\s+)?(?:comment\s+|update\s+)?(?:to|on)\s+(?:(?:the|this)\s+)?(?:pr|pull\s+request|thread)\b|\s+to\s+pr\s*#?\d+\b)|reply(?:ing)?(?!\s+to\s+(?:the\s+(?:coordinator|parent|worker|thread|agent)|another\s+(?:thread|agent))\b))\b/i,
+  /\b(?:post(?:ing)?|publish(?:ing)?|tweet(?:ing)?|shar(?:e|ing)|send(?:ing)?|reply(?:ing)?|schedul(?:e|ing)|upload(?:ing)?|broadcast(?:ing)?|go(?:ing)?\s+live|put(?:ting)?\s+live)\b[^.!?\n]{0,60}\b(?:publicly|public|social|twitter|instagram|tiktok|linkedin|threads|reddit|facebook|youtube|telegram|discord|slack|emails?|mails?|dms?|subscribers?|mailing\s+lists?)\b/i,
+  /\b(?:post(?:ing)?|publish(?:ing)?|tweet(?:ing)?|reply(?:ing)?|comment(?:ing)?|broadcast(?:ing)?|send(?:ing)?|go(?:ing)?\s+live|put(?:ting)?\s+live)\b[^.!?\n]{0,80}(?:@[a-z0-9_.-]{2,}|\b(?:this|the|that|these|those|one|my|our|launch)\s+(?:one\s+|launch\s+)?(?:post|tweet|thread|reel|video|short|article|announcement|newsletter|press\s+release|release\s+post|blog\s+post)\b|\b(?:publish|post)\s+now\b|\bto\s+subscribers\b)/i,
+  /\bship(?:ping)?\b[^.!?\n]{0,60}(?:@[a-z0-9_.-]{2,}|\b(?:publicly|to\s+subscribers|announcement|newsletter|press\s+release|release\s+post|blog\s+post)\b)/i,
+  /\b(?:push(?:ing)?|ship(?:ping)?|publish(?:ing)?|deploy(?:ing)?|send(?:ing)?)\b[^.!?\n]{0,60}\bto\s+(?:prod(?:uction)?|staging|live|customers?|all\s+users?|users?|clients?|subscribers?|npm|pypi|crates\.io|homebrew|docker\s+hub|app\s+store|play\s+store|testflight)\b/i,
+  /\bpush(?:ing)?\s+(?:a\s+|an\s+|the\s+|this\s+|these\s+|my\s+|our\s+)?(?:message|notification|alert|email|update|announcement)s?\s+to\b/i,
   // Data, schema, and ORM migrations or destructive production DB changes.
   /\b(?:(?:data|schema|database|db|sql|prisma|drizzle|alembic|knex|typeorm|flyway|liquibase)\s+migrations?|(?:run|apply|execute|push)\s+(?:the\s+|pending\s+|new\s+|all\s+)?migrations?|prod(?:uction)?\s+(?:db|database|data)|drop table|truncate|alter table)\b/i,
-  // Discarding unique or unsaved work and irreversible Git operations.
-  /\b(?:unsaved\s+(?:work|changes|edits?|files?|documents?|docs?|presentations?|decks?|slides?|drafts?|buffers?|tabs?|notes?|projects?)|exists nowhere else|no other copy|only copy|unbacked[- ]?up|cannot be recovered|irreversible|permanent(?:ly)?\s+delete|force[- ]?push|push(?:ing)?\s+(?:to\s+)?(?:origin\s+)?(?:main|master)|reset\s+--hard|git\s+branch\s+-D|git\s+clean\s+-[a-z]*f|git\s+checkout\s+--\s+\.|discard(?:ing)?\s+(?:unique|uncommitted|unsaved|local)\s+work)\b/i,
+  // Discarding unique, uncommitted, unmerged, local, or unsaved work and irreversible Git operations.
+  /\b(?:unsaved\s+(?:work|changes|edits?|files?|documents?|docs?|presentations?|decks?|slides?|drafts?|buffers?|tabs?|notes?|projects?)|exists nowhere else|no other copy|only copy|unbacked[- ]?up|cannot be recovered|irreversible|permanent(?:ly)?\s+delete|force[- ]?push|push(?:ing)?\s+(?:to\s+)?(?:origin\s+)?(?:main|master)|reset\s+--hard|git\s+branch\s+-D|git\s+clean\s+-[a-z]*f|git\s+checkout\s+--\s+\.)\b/i,
+  /\b(?:discard(?:ing)?|delete|deleting|remove|removing|drop(?:ping)?|reset(?:ting)?|wipe|wiping|clean(?:ing)?|overwrite|overwriting|destroy(?:ing)?|prune|pruning|lose|losing)\b[^.!?\n]{0,60}\b(?:unique|uncommitted|unmerged|unsaved|local(?:[- ]only)?)\s+(?:work|changes?|edits?|files?|commits?|branches?)\b/i,
+  /\b(?:uncommitted|unmerged|unsaved|local(?:[- ]only)?)\s+(?:work|changes?|edits?|files?|commits?|branches?)\b[^.!?\n]{0,60}\b(?:discard|delete|remove|drop|reset|wipe|clean|overwrite|destroy|prune|lost|lose)\b/i,
   /\b(?:git(?:\s+(?:-C|--git-dir|--work-tree)\s+\S+)*\s+)?push(?:ing)?\b[^\n]{0,80}(?:--force(?:-with-lease)?\b|\s-[a-z]*f[a-z]*\b|--delete\b|\s-[a-z]*d[a-z]*\b|--mirror\b|--prune\b|\s\+\S+|\s:\S+|\b(?:main|master)\b)/i,
   // Deleting or shutting down cloud resources, accounts, domains, or OAuth apps.
   /\b(?:cloud project|billing account|oauth app)s?\b/i,
@@ -54,10 +68,10 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
 ];
 
 const PERMISSION_FRAMING =
-  /\b(?:may i|can i|should i|do you (?:authorize|allow|approve|want me to)|ok(?:ay)? (?:to|if i)|permission to|authorize me to|approve|approval to|go ahead (?:and|with)|proceed (?:to|with)|want me to|ready to)\b/i;
+  /\b(?:may i|can i|should i|should we|how should (?:i|we)|what next|do you (?:authorize|allow|approve|want me to)|ok(?:ay)? (?:to|if i)|permission to|authorize me to|approve|approval to|needs? your (?:ok|okay|go-ahead|approval|sign[- ]?off|say)|is your call|go ahead (?:and|with)|proceed (?:to|with)|want me to|ready to|run it\?|proceed\?)\b/i;
 
 const IMPERATIVE_PROCESS_START =
-  /^(?:merge|run|re-?run|re-?scan|start|continue|resume|retry|install|commit|push|close|complete|review|re-review|delete|remove|clean ?up|minimize|minimise|hide|restore|open|switch)\b/i;
+  /^(?:merge|ship|run|re-?run|re-?scan|start|continue|resume|retry|install|commit|push|close|complete|review|re-review|delete|remove|clean ?up|minimize|minimise|hide|restore|open|switch)\b/i;
 
 const PRODUCT_WINDOW_BEHAVIOR_QUESTION =
   /\b(?:(?:make|have|let)\s+the\s+app\b|on\s+(?:launch|startup|boot|resume)|window\s+(?:position|size|bounds|state|layout|geometry)|(?:remember|save|persist)\s+(?:the\s+)?(?:last\s+)?window)\b/i;
@@ -72,23 +86,90 @@ const ORDINARY_OPEN_OR_SWITCH =
   /\b(?:open|switch\s+to|launch)\b[^.!?\n]{0,80}\b(?:finder|powerpoint|keynote|quicktime|preview|vlc|player|video|recording|file|folder|window|ordinary app)\b/i;
 
 const AGENT_WRITTEN_GATE =
-  /\b(?:the brief (?:forbids|prohibits|blocks|stops|forbade|prohibited|says\s+(?:not\s+to|to\s+(?:stop|halt|block|wait|avoid|preserve|keep\b[^.!?\n]{0,40}\bout))|requires\s+(?:stopping|halting|waiting|approval|confirmation))|delegated brief|coordinator(?:'s)? brief|worker brief|blocked at gate \d+|gate \d+\b[^.!?\n]{0,60}\b(?:block|stop|fail|wait|preserve|occup)|hard stop\b[^.!?\n]{0,60}\b(?:brief|gate|window|script|check))\b/i;
+  /\b(?:(?:the|delegated|coordinator(?:'s)?|worker)\s+brief\s+(?:forbids|prohibits|blocks|stops|forbade|prohibited|has\s+(?:a\s+)?hard\s+stop|says\s+(?:not\s+to|to\s+(?:stop|halt|block|wait|avoid|preserve|keep\b[^.!?\n]{0,40}\bout))|requires\s+(?:stopping|halting|waiting|approval|confirmation))|blocked at gate \d+|gate \d+\b[^.!?\n]{0,60}\b(?:block|stop|fail|wait|preserve|occup)|hard stop\b[^.!?\n]{0,60}\b(?:brief|gate|window|script|check))\b/i;
 
 const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
-  /\bmerge\b[^.!?\n]{0,60}\b(?:pr|pull request)\b/i,
-  /\b(?:(?:code|pr|pull request|adversarial|cross[- ]?family|independent|final|another|second)\s+review|re-?review|review\s+round|run\s+(?:a\s+|the\s+)?review)\b/i,
-  /\b(?:re-?scan|re-?run|retry|run|execute)\b[^.!?\n]{0,60}\b(?:tests?|suite|checks?|ci|lint|build|typecheck|skills?|verification|verify|pass)\b/i,
-  /\b(?:git\s+(?:commit|push|branch|checkout|rebase|tag|config)|commit\b[^.!?\n]{0,40}\b(?:changes|files|work|branch)|create\s+(?:a\s+)?branch|push\s+(?:the\s+)?branch|open\s+(?:a\s+)?(?:pr|pull request)|author\s+email)\b/i,
+  /\b(?:merge\s+and\s+ship(?:\s+(?:it|now|this(?:\s+(?:pr|pull request|branch|fix|commit))?|the\s+(?:pr|pull request|branch|fix|commit)))?(?=\s*(?:$|[?!.,;]))|merge\b[^.!?\n]{0,60}\b(?:pr|pull request|it|now|this\s+(?:pr|branch|change|fix))|ship\b[^.!?\n]{0,40}\b(?:pr|pull request|(?:this|the)\s+(?:(?:[a-z0-9_-]+\s+){0,3}(?:pr|pull request|branch|commit|fix)|change))(?![^.!?\n]{0,30}\bto\s+(?:customers?|users?|clients?|subscribers?|npm|pypi|crates\.io|homebrew|prod(?:uction)?)\b))\b/i,
+  /\b(?:(?:code|pr|pull request|adversarial|cross[- ]?family|independent|final|another|second|third|fourth|fifth|\d+(?:st|nd|rd|th)|one\s+more|extra|confirmation)\s+review(?!\s+(?:passed|succeeded|finished|completed|is\s+green)\b)|re-?review|review\s+(?:round|cap|pass)|round\s+\d+\b[^.!?\n]{0,30}\breview|run\s+(?:a\s+|the\s+|another\s+|one\s+more\s+)?review)\b/i,
+  /\b(?:re-?scan|re-?run|retry|run|execute)\b[^.!?\n]{0,60}\b(?:tests?|suite|checks?|ci|lint|build(?:\s+and\s+test)?|typecheck|skills?|verification|verify|pass|preflight|npm\s+test|pnpm\s+test|vitest|pytest)\b/i,
+  /\b(?:git\s+(?:commit|push|branch|checkout|rebase|tag|config)|commit\b[^.!?\n]{0,40}\b(?:changes|files|work|branch)|create\s+(?:a\s+)?branch|push(?:ing)?\s+(?:(?:the|this|these|my|our)\s+)?(?:branch|changes|commits?|work)\b(?![^.!?\n]{0,30}\bto\s+(?:prod(?:uction)?|staging|live|customers?|users?|clients?|subscribers?|npm|pypi)\b)|open\s+(?:a\s+)?(?:pr|pull request)|post(?:ing)?\s+(?:(?:a|the|this)\s+)?(?:comment\s+|update\s+)?(?:to|on)\s+(?:(?:the|this)\s+)?(?:pr|pull\s+request)\b|author\s+email)\b/i,
   /\binstall(?:ing)?\b[^.!?\n]{0,60}\b(?:locked\s+)?(?:dependencies|deps|packages|node_modules|lockfile)\b/i,
-  /\b(?:start|begin|continue|resume|proceed with|close|complete|finish)\b[^.!?\n]{0,60}\b(?:planned work|the plan|the task|the increment|the implementation|next task|next step)\b/i,
+  /\bclean(?:ing)?\s+up\s+(?:the\s+)?(?:temp|temporary)\s+files?\b/i,
+  /\b(?:start|begin|continue|resume|proceed with|close|complete|finish)\b[^.!?\n]{0,60}\b(?:planned work|the plan|the task|the increment|increment\s+\d{4}|\d{4}-[a-z0-9-]+|the implementation|next task|next step)\b|\b(?:close|complete)\s+(?:increment|\d{4})\b/i,
 ];
+
+const LEADING_STEP_FRAMING =
+  /^(?:(?:should|may|can|shall|would|could)\s+(?:i|we)\s+|(?:do\s+you\s+want\s+me\s+to|want\s+me\s+to|ok(?:ay)?\s+to|ready\s+to|please|just|also|then|now|i(?:'ll|\s+will)|we(?:'ll|\s+will))\s+)*/iu;
+
+const STATUS_OR_CONDITION_CLAUSE =
+  /^(?:(?:if|when|since|now\s+that)\s+)?(?:(?:all|both|the|every|our|this|these|remaining)\s+)?(?:(?:\d+(?:\/\d+)?\s+)?(?:ci|checks?|tests?|test\s+suites?|suites?|files?|packages?|build|lint|typecheck|verification|pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|reviews?|findings?|issues?|fixes?|blockers?|work|tasks?|changes?|everything|it)\s+(?:(?:is|are|was|were|have|has|had|looks?|look|came\s+back)\s+)?(?:passed|passing|green|clean|ready|fixed|resolved|done|complete|completed|finished|clear|good|verified)(?:\s+(?:green|clean|ready|fixed|resolved|done|complete|completed|finished|passing|passed|verified|to\s+(?:merge|review|ship|continue|proceed|go)))?|ready\s+(?:for|to)\s+(?:review|re-?review|merge|tests?|checks?|ci|verification|continue|proceed)|no\s+(?:open\s+)?(?:findings?|issues?|errors?|failures?|blockers?))\s*[.!?]*$/iu;
+
+const ROUTINE_CONTINUATION_STEP =
+  /^(?:(?:merge|merging|commit|committing|push|pushing|pull|rebase|checkout|stage|add|run|re-?run|re-?scan|retry|retrying|verify|verifying|check|lint|linting|typecheck|format|build|building|test|tests|testing|review|reviewing|re-?review|continue|continuing|resume|resuming|proceed|start|begin|close|closing|complete|completing|finish|finishing)(?:\s+(?:and\s+)?(?:test|tests|lint|typecheck|format|build|push|commit|merge|verify|review|close|complete|finish|it|them|now))?|(?:the\s+|this\s+|these\s+|all\s+|my\s+|our\s+|another\s+|a\s+)?(?:pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|branch|changes?|commits?|fix|fixes|tests?|test\s+suite|suite|checks?|ci|lint|typecheck|format|build|preflight|verification|review|re-?review|increment(?:\s+\d{4})?|\d{4}-[a-z0-9-]+|task|plan|work|deps|dependencies|lockfile)|(?:commit|push|merge|run|re-?run|verify|open|close|complete)\s+(?:the\s+|this\s+|a\s+)?(?:pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|branch|changes?|commits?|fix|fixes|tests?|checks?|lint|typecheck|build|review|increment(?:\s+\d{4})?))(?:\s+now)?$/iu;
+
+const BARE_SHIP_IT_SENTENCE =
+  /^(?:(?:should|may|can)\s+(?:i|we)\s+|(?:ready|ok(?:ay)?)\s+to\s+|want\s+me\s+to\s+)?ship\s+it(?:\s+now)?\s*[?!.]?$/i;
+
+const CODE_SHIP_CONTEXT =
+  /\b(?:pr|pull\s+request|branch|commit|fix|patch|change|increment\s+\d{4})\b/i;
+
+const PUBLIC_SHIP_CONTEXT =
+  /\b(?:announcement|reel|video|post|tweet|newsletter|article|blog|app\s+store|play\s+store|testflight|release|npm|package|deploy|production|subscribers|launch|uploaded)\b/i;
+
+const GENERIC_PERMISSION_FOLLOWUP =
+  /^(?:(?:should|may|can)\s+(?:i|we)\s+(?:proceed|go\s+ahead|continue|do\s+(?:it|that|this)|run\s+it|start|merge\s+it|close\s+it)|(?:do\s+you\s+want\s+me\s+to|want\s+me\s+to|ready\s+to|ok(?:ay)?\s+to)\s+(?:proceed|go\s+ahead|continue|do\s+(?:it|that|this)|run\s+it|start|merge\s+it|close\s+it)|(?:proceed|go\s+ahead|continue|run\s+it))\s*[?!.]?$/i;
+
+// Sentence that proposes actions the agent is about to take (including split-sentence forms).
+const PROPOSED_ACTION_SENTENCE =
+  /\b(?:i'll|i\s+will|we'll|we\s+will|i'm\s+going\s+to|we're\s+going\s+to|going\s+to|next\s+step\s+is|plan(?:ning)?\s+to|about\s+to|ready\s+to|want\s+to|need\s+to)\b/i;
+
+/**
+ * Anchored decline, defer, or status-quo labels in a binary confirmation card.
+ * Real choices that start with "Hold", "Keep", "Wait", or "Skip" followed by a
+ * substantive target (e.g. "Hold for beta users first", "Keep the sidebar
+ * pinned") do NOT match and stay a card.
+ */
+const NEGATIVE_OR_DEFER_OPTION_LABEL =
+  /^(?:(?:no|nope|nah|not\s+(?:now|yet))\s*[,!.-]*\s*)?(?:(?:no|nope|nah|stop|cancel|abort|decline|deny|reject|never\s*mind)(?:\s*,?\s*(?:thanks|thank\s+you|not\s+(?:now|yet)|for\s+now|don't\s+\w+|do\s+not\s+\w+|leave\s+it|keep\s+it|skip\s+it|stop\s+here|wait))?|stop\s+here|not\s+(?:now|yet)|later|defer(?:\s+(?:it|this|for\s+now))?|pause(?:\s+(?:it|this|here|for\s+now))?|wait(?:\s+(?:for\s+(?:now|ci|checks?|tests?|review|merge|later)|until\s+later|a\s+bit|on\s+(?:it|this|this\s+pr|the\s+pr)))?|hold(?:\s+(?:off|on|it|this|for\s+now))?|skip(?:\s+(?:it|this|for\s+now|this\s+step|(?:the\s+)?(?:review|re-?review|checks?|tests?|merge|run)))?|good\s+enough(?:\s+(?:as[- ]is|for\s+now))?|do\s+nothing|(?:do\s+not|don't)\b.*|leave\s+(?:it|them)(?:\s+(?:open|as[- ]is|unchanged|alone|for\s+now))?|(?:leave|keep)(?:\s+(?:it|them|windows?|(?:the|this)\s+(?:pr|pull\s+request|branch|increment|issue|thread|windows?|files?|changes?)))?\s+(?:open|as[- ]is|unchanged|alone|for\s+now)|(?:merge|ship|run|re-?run|review|close|complete|commit|push|install|do\s+it|decide)\s+later)$/i;
 
 const DELETE_VERB = /\b(?:delete|remove|clean ?up|prune|purge)\b/i;
 const VERIFIED_DUPLICATE =
   /\b(?:matching checksum|same checksum|verified (?:backup|copy)|second copy|duplicate (?:files?|backups?|copies)|already backed up|identical copy)\b/i;
 
+const MARKDOWN_LINK = /!?\[([^\]\n]{1,240})\]\([^)\n]+\)/gu;
+const INLINE_CODE_SPAN = /`([^`\n]+)`/gu;
+const FENCED_CODE_BLOCK = /```[\s\S]*?```/gu;
+
 function normalizeSegment(part: string): string {
   return part.replaceAll(/[^\S\n]+/g, " ").trim();
+}
+
+/**
+ * Strips full Markdown links (e.g. `[Open full-size preview](...)`) and inline
+ * code spans for `ordinary_computer_use` checks so UI link captions never
+ * trigger window/app-open refusals.
+ */
+function stripLinksAndCodeForWindowChecks(text: string): string {
+  return normalizeSegment(
+    text
+      .replaceAll(FENCED_CODE_BLOCK, " ")
+      .replaceAll(MARKDOWN_LINK, " ")
+      .replaceAll(INLINE_CODE_SPAN, " "),
+  );
+}
+
+/**
+ * Unwraps Markdown link URLs and backtick delimiters while preserving their
+ * visible text (`[PR #2282](url)` -> `PR #2282`, `` `npm test` `` -> `npm test`)
+ * so linked PRs and quoted test commands remain detectable by process rules.
+ */
+function unwrapLinksAndInlineCode(text: string): string {
+  return normalizeSegment(
+    text
+      .replaceAll(FENCED_CODE_BLOCK, " ")
+      .replaceAll(MARKDOWN_LINK, "$1")
+      .replaceAll(INLINE_CODE_SPAN, "$1"),
+  );
 }
 
 /**
@@ -107,13 +188,167 @@ function hasMustAskSignal(text: string): boolean {
   return MUST_ASK_SIGNALS.some((pattern) => pattern.test(text));
 }
 
+function normalizeApostrophes(text: string): string {
+  return text.replaceAll(/[\u2018\u2019]/gu, "'");
+}
+
+function hasSubstantiveAlternativeOptions(options: AskUserQuestionLike["options"]): boolean {
+  let affirmativeCount = 0;
+  for (const option of options) {
+    const label = normalizeApostrophes(unwrapLinksAndInlineCode(option.label))
+      .replace(/\s*\([^)]*\)\s*$/u, "")
+      .trim();
+    if (label.length > 0 && !NEGATIVE_OR_DEFER_OPTION_LABEL.test(label)) {
+      affirmativeCount += 1;
+      if (affirmativeCount >= 2) return true;
+    }
+  }
+  return false;
+}
+
+function splitSentences(text: string): ReadonlyArray<string> {
+  return text
+    .split(/(?<=[.!?])\s+|\n+/u)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 0);
+}
+
+function hasProcessStepTarget(text: string): boolean {
+  return PROCESS_STEP_TARGETS.some((pattern) => pattern.test(text));
+}
+
+/**
+ * Splits a proposed-action sentence into individual steps (at "and", "then",
+ * semicolons, and action-introducing commas) while keeping fixed single-step
+ * phrases like "merge and ship", "build and test", and "vskill and specweave"
+ * intact. Refusing only when EVERY step is a recognized routine process step
+ * prevents any unrecognised external action (npm publish, messaging, making a
+ * repo public, running a release script) paired with a routine step from ever
+ * being refused.
+ */
+function splitActionSteps(text: string): ReadonlyArray<string> {
+  const protectedText = normalizeApostrophes(text)
+    .replaceAll(/\bgo\s+ahead\s+and\s+/giu, "")
+    .replaceAll(/\bmerge\s+and\s+ship\b/giu, "merge_AND_ship")
+    .replaceAll(/\bbuild\s+and\s+test\b/giu, "build_AND_test")
+    .replaceAll(/\bvskill\s+and\s+specweave\b/giu, "vskill_AND_specweave")
+    .replaceAll(/\blint\s+and\s+test\b/giu, "lint_AND_test")
+    .replaceAll(/\bformat\s+and\s+lint\b/giu, "format_AND_lint");
+  return protectedText
+    .split(
+      /(?:,\s*(?:and\s+(?:then\s+)?|then\s+)?|;\s*|\s+(?:and(?:\s+then)?|then|after|before|once|plus|as\s+well\s+as)\s+|\s*[&+]\s*)/iu,
+    )
+    .map((part) => part.replaceAll("_AND_", " and ").trim())
+    .filter((part) => part.length > 0);
+}
+
+function isStatusOrConditionStep(step: string): boolean {
+  return STATUS_OR_CONDITION_CLAUSE.test(step.trim());
+}
+
+function isRoutineContinuationStep(step: string): boolean {
+  const core = step
+    .trim()
+    .replace(LEADING_STEP_FRAMING, "")
+    .replace(/[?!.]+$/u, "")
+    .trim();
+  return core.length > 0 && ROUTINE_CONTINUATION_STEP.test(core);
+}
+
+function allStepsAreRoutine(text: string): boolean {
+  const steps = splitActionSteps(text);
+  if (steps.length === 0) return false;
+  let routineTargetCount = 0;
+  for (const step of steps) {
+    if (hasProcessStepTarget(step)) {
+      routineTargetCount += 1;
+    } else if (!isStatusOrConditionStep(step) && !isRoutineContinuationStep(step)) {
+      return false;
+    }
+  }
+  return routineTargetCount > 0;
+}
+
+function allStepsAreStatus(text: string): boolean {
+  const steps = splitActionSteps(text);
+  return steps.length > 0 && steps.every((step) => isStatusOrConditionStep(step));
+}
+
+function sentenceAsksForProcessStep(
+  questionOnly: string,
+  header: string | undefined,
+  combinedQuestionText: string,
+): boolean {
+  const sentences = splitSentences(questionOnly);
+  const unwrappedHeader = header ? unwrapLinksAndInlineCode(header) : "";
+  // Every sentence in the question must consist solely of recognized routine
+  // steps, safe status/condition clauses, or generic/bare-code-ship framing.
+  // Any unknown declarative or action sentence (e.g. "This makes the repository
+  // public.") keeps the card open.
+  for (const sentence of sentences) {
+    if (GENERIC_PERMISSION_FOLLOWUP.test(sentence)) continue;
+    if (BARE_SHIP_IT_SENTENCE.test(sentence)) continue;
+    if (allStepsAreRoutine(sentence) || allStepsAreStatus(sentence)) continue;
+    return false;
+  }
+  for (let i = 0; i < sentences.length; i += 1) {
+    const sentence = sentences[i]!;
+    if (
+      (PERMISSION_FRAMING.test(sentence) || IMPERATIVE_PROCESS_START.test(sentence)) &&
+      allStepsAreRoutine(sentence)
+    ) {
+      return true;
+    }
+    if (
+      BARE_SHIP_IT_SENTENCE.test(sentence) &&
+      CODE_SHIP_CONTEXT.test(combinedQuestionText) &&
+      !PUBLIC_SHIP_CONTEXT.test(combinedQuestionText)
+    ) {
+      return true;
+    }
+    if (GENERIC_PERMISSION_FOLLOWUP.test(sentence)) {
+      const priorSentence = i > 0 ? sentences[i - 1]! : "";
+      if (priorSentence.length > 0) {
+        if (allStepsAreRoutine(priorSentence)) {
+          return true;
+        }
+      } else if (unwrappedHeader.length > 0 && allStepsAreRoutine(unwrappedHeader)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function refusalMessage(
+  category: FullAccessAskRefusalCategory,
+  body: string,
+): FullAccessAskRefusal {
+  return {
+    category,
+    message: `${FULL_ACCESS_POLICY_REFUSAL_PREFIX}${body}`,
+  };
+}
+
 function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAskRefusal | null {
-  const questionOnly = normalizeSegment(question.question);
-  const questionText = normalizeText([question.header, question.question]);
+  const questionForWindowChecks = stripLinksAndCodeForWindowChecks(question.question);
+  const combinedForWindowChecks = normalizeText([
+    question.header ? stripLinksAndCodeForWindowChecks(question.header) : undefined,
+    questionForWindowChecks,
+    ...question.options.flatMap((option) => [
+      stripLinksAndCodeForWindowChecks(option.label),
+      option.description ? stripLinksAndCodeForWindowChecks(option.description) : undefined,
+    ]),
+  ]);
+
+  const questionOnly = unwrapLinksAndInlineCode(question.question);
   const combinedQuestionText = normalizeText([
-    question.header,
-    question.question,
-    ...question.options.flatMap((option) => [option.label, option.description]),
+    question.header ? unwrapLinksAndInlineCode(question.header) : undefined,
+    questionOnly,
+    ...question.options.flatMap((option) => [
+      unwrapLinksAndInlineCode(option.label),
+      option.description ? unwrapLinksAndInlineCode(option.description) : undefined,
+    ]),
   ]);
 
   if (questionOnly.length === 0) {
@@ -122,27 +357,27 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
 
   const hasFraming =
     PERMISSION_FRAMING.test(questionOnly) || IMPERATIVE_PROCESS_START.test(questionOnly);
+  const hasRealAlternatives = hasSubstantiveAlternativeOptions(question.options);
 
   if (
     hasFraming &&
-    !PRODUCT_WINDOW_BEHAVIOR_QUESTION.test(questionOnly) &&
-    (ORDINARY_WINDOW_ACTION.test(questionOnly) ||
-      ORDINARY_WINDOW_BLOCKER.test(combinedQuestionText) ||
-      ORDINARY_OPEN_OR_SWITCH.test(questionOnly))
+    !hasRealAlternatives &&
+    !PRODUCT_WINDOW_BEHAVIOR_QUESTION.test(questionForWindowChecks) &&
+    (ORDINARY_WINDOW_ACTION.test(questionForWindowChecks) ||
+      ORDINARY_WINDOW_BLOCKER.test(combinedForWindowChecks) ||
+      ORDINARY_OPEN_OR_SWITCH.test(questionForWindowChecks))
   ) {
-    return {
-      category: "ordinary_computer_use",
-      message:
-        "This thread has Full access: do ordinary computer use (minimize, move, resize or restore windows including Finder, switch apps, open files and players) without asking the user, then put windows back and never close unsaved work. Only ask for protected system prompts, passwords, System Settings, macOS permissions, or unsaved work.",
-    };
+    return refusalMessage(
+      "ordinary_computer_use",
+      "This thread has Full access: do ordinary computer use (minimize, move, resize or restore windows including Finder, switch apps, open files and players) without asking the user, then put windows back and never close unsaved work. Only ask for protected system prompts, passwords, System Settings, macOS permissions, or unsaved work.",
+    );
   }
 
-  if (AGENT_WRITTEN_GATE.test(combinedQuestionText)) {
-    return {
-      category: "agent_written_gate",
-      message:
-        "This thread has Full access: an agent-written brief gate or prohibition (not set by the user) must not become a user question card. Take the sensible reversible option and keep going, or send it back to the agent that wrote the brief with studio_thread_send.",
-    };
+  if (hasFraming && AGENT_WRITTEN_GATE.test(combinedQuestionText)) {
+    return refusalMessage(
+      "agent_written_gate",
+      "This thread has Full access: an agent-written brief gate or prohibition (not set by the user) must not become a user question card. Take the sensible reversible option and keep going, or send it back to the agent that wrote the brief with studio_thread_send.",
+    );
   }
 
   if (
@@ -150,19 +385,20 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
     DELETE_VERB.test(questionOnly) &&
     VERIFIED_DUPLICATE.test(combinedQuestionText)
   ) {
-    return {
-      category: "verified_duplicate_cleanup",
-      message:
-        "This thread has Full access: removing local files whose second copy is already verified needs no user question card. Proceed if part of the task, or list optional cleanup under **Recommended follow-ups:** in the final report.",
-    };
+    return refusalMessage(
+      "verified_duplicate_cleanup",
+      "This thread has Full access: removing local files whose second copy is already verified needs no user question card. Proceed if part of the task, or list optional cleanup under **Recommended follow-ups:** in the final report.",
+    );
   }
 
-  if (hasFraming && PROCESS_STEP_TARGETS.some((pattern) => pattern.test(questionText))) {
-    return {
-      category: "process_step_approval",
-      message:
-        "This thread has Full access: do not ask the user to approve routine process steps (merging a green PR, reviews or re-reviews, rescans, tests, scoped Git work, locked dependency installs, or starting, continuing, retrying or closing assigned work). Take the recommended option and keep going.",
-    };
+  if (
+    !hasRealAlternatives &&
+    sentenceAsksForProcessStep(questionOnly, question.header, combinedQuestionText)
+  ) {
+    return refusalMessage(
+      "process_step_approval",
+      "This thread has Full access: do not ask the user to approve routine process steps (merging a green PR, reviews or re-reviews, rescans, tests, scoped Git work, locked dependency installs, or starting, continuing, retrying or closing assigned work). Take the recommended option and keep going.",
+    );
   }
 
   return null;

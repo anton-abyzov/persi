@@ -129,6 +129,9 @@ export const USAGE_LIMIT_CONTINUATION_MESSAGE_PREFIXES = [
   "limit-return:",
 ] as const;
 
+/** Prefix on `messageId` for automatic unfinished-work continuations (increment 2143). */
+export const UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX = "message:unfinished-continue:";
+
 export interface SupersedeRunSlice {
   readonly id: string;
   readonly status: string;
@@ -143,9 +146,10 @@ export interface SupersedeRunSlice {
   readonly delegatedCompletion?: unknown;
 }
 
-const isUsageLimitContinuationMessageId = (messageId: string | null | undefined): boolean =>
+const isAutomaticContinuationMessageId = (messageId: string | null | undefined): boolean =>
   typeof messageId === "string" &&
-  USAGE_LIMIT_CONTINUATION_MESSAGE_PREFIXES.some((prefix) => messageId.startsWith(prefix));
+  (messageId.startsWith(UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX) ||
+    USAGE_LIMIT_CONTINUATION_MESSAGE_PREFIXES.some((prefix) => messageId.startsWith(prefix)));
 
 export interface SupersedeNodeSlice {
   readonly id: string;
@@ -188,10 +192,11 @@ const toEpochMs = (value: unknown): number | null => {
  * live-answered questions are never superseded by this rule.
  *
  * A card is superseded only once its asking run has ended AND a later normal
- * completed run (not a restart continuation, usage-limit continuation, or
- * automatic delegated-completion wake) finished without re-asking the same
- * request family. For an `update-reopen*` copy, if the original request was
- * already superseded by a later normal completed run, the copy is superseded too.
+ * completed run (not a restart continuation, usage-limit continuation,
+ * unfinished-work auto-continuation, or automatic delegated-completion wake)
+ * finished without re-asking the same request family. For an `update-reopen*`
+ * copy, if the original request was already superseded by a later normal
+ * completed run, the copy is superseded too.
  */
 export function supersededMessageUserInputRequest(
   request: SupersedeRequestSlice,
@@ -230,8 +235,8 @@ export function supersededMessageUserInputRequest(
     run.status === "completed" &&
     (run.restartContinuationOfRunId ?? null) === null &&
     (run.usageLimitContinuationOfRunId ?? null) === null &&
-    !isUsageLimitContinuationMessageId(run.startMessageId) &&
-    !isUsageLimitContinuationMessageId(run.userMessageId) &&
+    !isAutomaticContinuationMessageId(run.startMessageId) &&
+    !isAutomaticContinuationMessageId(run.userMessageId) &&
     (run.delegatedCompletion ?? null) === null;
 
   const family = runtimeRequestFamilyId(request.id);

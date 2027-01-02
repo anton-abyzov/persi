@@ -39,6 +39,10 @@ import { MODEL_FAMILY_LABELS } from "@specweave-studio/shared/fallbackOptions";
 import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAssistant";
 import { repeatedOptionValue } from "@specweave-studio/shared/questionRecommendation";
 import { fullAccessAskRefusal } from "./fullAccessAskGuard.ts";
+import {
+  answeredRuntimeRequestCopy,
+  supersededMessageUserInputRequest,
+} from "@specweave-studio/shared/projectAttention";
 import { type IncrementReviewPolicy, sameReviewModel } from "@specweave-studio/shared/reviewPolicy";
 import { orchestratorFeatures } from "./orchestratorFeatures.ts";
 import {
@@ -1749,7 +1753,10 @@ const make = Effect.gen(function* () {
    * Questions a thread still shows to the user that a message answers: async
    * ask_user cards, which stay open across turns until their card is answered.
    */
-  const openMessageQuestions = (threadId: ThreadId) =>
+  const openMessageQuestions = (
+    threadId: ThreadId,
+    options?: { readonly includeSuperseded?: boolean },
+  ) =>
     Effect.gen(function* () {
       // Only the cards still waiting are read, never the thread's answered history.
       const cards = yield* threadManagement.getThreadRecords(threadId, ["turnItems"], {
@@ -1761,11 +1768,29 @@ const make = Effect.gen(function* () {
         item.type === "user_input_request" && item.responseMode === "message" ? [item] : [],
       );
       if (waiting.length === 0) return [];
-      // A Stop can cancel a request and leave its card waiting; only a pending request is open.
-      const requests = yield* threadManagement.getThreadRecords(threadId, ["runtimeRequests"]);
+      // A Stop can cancel a request, an update copy can be answered, or a later
+      // normal completed run can supersede a message-mode card; align with UI.
+      const records = yield* threadManagement.getThreadRecords(threadId, [
+        "runs",
+        "nodes",
+        "runtimeRequests",
+      ]);
+      const runtimeRequests = records.runtimeRequests ?? [];
+      const includeSuperseded = options?.includeSuperseded === true;
       const pending = new Set(
-        (requests.runtimeRequests ?? [])
-          .filter((request) => request.status === "pending" && request.kind === "user_input")
+        runtimeRequests
+          .filter(
+            (request) =>
+              request.status === "pending" &&
+              request.kind === "user_input" &&
+              !answeredRuntimeRequestCopy(request, runtimeRequests) &&
+              (includeSuperseded ||
+                !supersededMessageUserInputRequest(request, {
+                  runs: records.runs ?? [],
+                  nodes: records.nodes ?? [],
+                  runtimeRequests,
+                })),
+          )
           .map((request) => request.id),
       );
       return waiting
@@ -5268,19 +5293,27 @@ const make = Effect.gen(function* () {
         // An id that is no longer open (answered meanwhile, closed by an earlier try of
         // this send, or never asked) is reported, not refused: the message is delivered
         // once and a retry still closes whatever is left open.
-        const before =
-          answers.length > 0 || (parent !== undefined && target.thread.id !== parent.thread.id)
-            ? yield* openMessageQuestions(input.threadId).pipe(
+        const reportOpen = parent !== undefined && target.thread.id !== parent.thread.id;
+        const visibleBefore = reportOpen
+          ? yield* openMessageQuestions(input.threadId).pipe(
+              Effect.orElseSucceed(() => [] as const),
+            )
+          : [];
+        // Explicit answersRequestIds may still dismiss a raw pending DB card even
+        // after an intervening completed run superseded it in the UI.
+        const dismissableBefore =
+          answers.length > 0
+            ? yield* openMessageQuestions(input.threadId, { includeSuperseded: true }).pipe(
                 Effect.orElseSucceed(() => [] as const),
               )
-            : [];
-        const openIds = new Set(before.map((question) => question.requestId));
-        const notOpen = answers.filter((requestId) => !openIds.has(requestId));
+            : visibleBefore;
+        const dismissableIds = new Set(dismissableBefore.map((question) => question.requestId));
+        const notOpen = answers.filter((requestId) => !dismissableIds.has(requestId));
         const closed = new Set<string>();
         // A message held in the queue has not reached the thread, so its cards stay open.
         const delivered = !(result.run.status === "queued" && result.run.queueHeld === true);
         for (const requestId of delivered ? answers : []) {
-          if (!openIds.has(requestId)) continue;
+          if (!dismissableIds.has(requestId)) continue;
           const dismissed = yield* threadManagement
             .dispatch({
               type: "thread.user-input.dismiss",
@@ -5300,10 +5333,9 @@ const make = Effect.gen(function* () {
           if (dismissed) closed.add(requestId);
         }
         // Whatever is still open keeps the thread under Needs you; say so to the sender.
-        const openQuestions =
-          parent !== undefined && target.thread.id !== parent.thread.id
-            ? before.filter((question) => !closed.has(question.requestId))
-            : [];
+        const openQuestions = reportOpen
+          ? visibleBefore.filter((question) => !closed.has(question.requestId))
+          : [];
         const answerNotice =
           notOpen.length > 0
             ? `Not open in this thread, so nothing was closed for: ${notOpen.join(", ")}.`

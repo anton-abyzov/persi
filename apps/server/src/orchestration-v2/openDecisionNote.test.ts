@@ -30,6 +30,16 @@ describe("openDecisionOf", () => {
         creationSource: "mcp",
       }),
     ).toBe(ask);
+    expect(
+      openDecisionOf(
+        {
+          reportedBlocker: ask,
+          lineage: lineage("custom-coordinator-1"),
+          creationSource: "mcp",
+        },
+        "custom-coordinator-1",
+      ),
+    ).toBe(ask);
   });
 
   it("is nothing for a wait, an empty blocker, a sole no-blocker statement, or a report an agent reads", () => {
@@ -73,6 +83,27 @@ describe("withOpenDecisionNote", () => {
     for (const text of ["/compact", "  /review the diff", "$deploy now"]) {
       expect(withOpenDecisionNote({ text, openDecision: ask, sentByPerson: true })).toBe(text);
     }
+  });
+
+  it("tells non-user wakes not to repeat an unchanged Blockers paragraph", () => {
+    const note = withOpenDecisionNote({
+      text: "Child finished.",
+      openDecision: ask,
+      sentByPerson: false,
+    });
+    expect(note).toContain("do not repeat an unchanged **Blockers:** paragraph");
+    expect(note).toContain("finish any remaining unblocked work in this thread");
+    expect(note).toContain("All decisions resolved.");
+  });
+
+  it("reminds person-triggered turns to omit unchanged Blockers on side notes and finish unblocked work once settled", () => {
+    const note = withOpenDecisionNote({
+      text: "Also check this Colab link.",
+      openDecision: ask,
+      sentByPerson: true,
+    });
+    expect(note).toContain("omit **Blockers:** if the user only sent an unrelated side note");
+    expect(note).toContain("finish any remaining unblocked work in this thread");
   });
 });
 
