@@ -532,35 +532,35 @@ const make = Effect.gen(function* () {
         return yield* new FleetWorkerGrantError({ reason: "rate_limited" });
       }
       return yield* lock.withLock(
-          target.id,
-          Effect.gen(function* () {
-            const before = yield* readGrant(target);
-            const minted = yield* mintAndStore(target, input.access, input.pairingCode);
-            // A refused mint issued nothing there, so a retry (such as with a pasted code) may follow at once.
-            if (!minted)
-              yield* Ref.update(lastMint, (current) => {
-                const next = new Map(current);
-                next.delete(target.id);
-                return next;
-              });
-            const finished = yield* Clock.currentTimeMillis;
-            const workers = yield* describe(target, yield* readGrant(target), finished);
-            yield* recordAllow(target.id, {
-              outcome: minted ? "minted" : "refused",
-              access: input.access,
-              reason: workers.problem,
-              previousExpiresAt: before?.expiresAt ?? null,
-              expiresAt: workers.expiresAt,
-              renewable: workers.renewable,
-              durationMs: finished - now,
+        target.id,
+        Effect.gen(function* () {
+          const before = yield* readGrant(target);
+          const minted = yield* mintAndStore(target, input.access, input.pairingCode);
+          // A refused mint issued nothing there, so a retry (such as with a pasted code) may follow at once.
+          if (!minted)
+            yield* Ref.update(lastMint, (current) => {
+              const next = new Map(current);
+              next.delete(target.id);
+              return next;
             });
-            return workers;
-            // The window that asked may give up first. A started change still finishes:
-            // stopping between the sign-in made there and the grant stored here would leave
-            // a session nobody holds, and the old grant on show. Waiting for the lock is not
-            // part of it: a caller that leaves while queued sends nothing.
-          }).pipe(Effect.uninterruptible),
-        );
+          const finished = yield* Clock.currentTimeMillis;
+          const workers = yield* describe(target, yield* readGrant(target), finished);
+          yield* recordAllow(target.id, {
+            outcome: minted ? "minted" : "refused",
+            access: input.access,
+            reason: workers.problem,
+            previousExpiresAt: before?.expiresAt ?? null,
+            expiresAt: workers.expiresAt,
+            renewable: workers.renewable,
+            durationMs: finished - now,
+          });
+          return workers;
+          // The window that asked may give up first. A started change still finishes:
+          // stopping between the sign-in made there and the grant stored here would leave
+          // a session nobody holds, and the old grant on show. Waiting for the lock is not
+          // part of it: a caller that leaves while queued sends nothing.
+        }).pipe(Effect.uninterruptible),
+      );
     }).pipe(Effect.withSpan("FleetWorkerGrants.allow"));
 
   const stop: FleetWorkerGrants["Service"]["stop"] = (machineId) =>
