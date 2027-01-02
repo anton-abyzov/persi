@@ -28,6 +28,7 @@ import {
   type EffectTraceRecord,
   type TraceRecord,
   OtlpHeadersFromString,
+  TRACE_FAILURE_TEXT_MAX_LENGTH,
   TRACE_SAMPLING_SUMMARY_SPAN,
   truncateTraceAttributes,
 } from "./observability.ts";
@@ -181,8 +182,6 @@ describe("decodeOtlpTraceRecords", () => {
     assert.equal(record?.events[0]?.attributes["effect.cause"], clamped);
   });
 });
-
-const TRACE_FAILURE_TEXT_MAX_LENGTH = 8_000;
 
 describe("failed span text", () => {
   // A synthetic relay failure the size of the ones seen on an installed app:
