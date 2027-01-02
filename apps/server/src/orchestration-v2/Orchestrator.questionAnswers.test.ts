@@ -748,3 +748,41 @@ it.effect.each([
     }
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("a cancellation planned before expiry still commits its Stop", () =>
+  Effect.gen(function* () {
+    const { projections, threadId, requestId } = yield* reportAfterChat("stop-race");
+    const request = (yield* projections.getRuntimeRequest(threadId, requestId))!;
+    assert.equal(request.status, "expired");
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    // A Stop cancelling a delegated task carries a system decline for its
+    // pending questions. Rejecting this write would roll back the Stop too.
+    const stopped = yield* sink.commitCommand({
+      commandId: CommandId.make("stop:concurrent"),
+      threadId,
+      commandType: "thread.stop",
+      acceptedAt: now,
+      effects: [],
+      events: [
+        {
+          type: "runtime-request.updated",
+          id: EventId.make("stop:decline"),
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...request,
+            status: "resolved",
+            decision: "decline",
+            answeredBy: { presence: "system", route: "server" },
+            resolvedAt: now,
+          },
+        },
+      ],
+    });
+    assert.equal(stopped.receipt.status, "accepted");
+    const declined = yield* projections.getRuntimeRequest(threadId, requestId);
+    assert.equal(declined?.decision, "decline");
+    assert.isUndefined(declined?.answers);
+  }).pipe(Effect.provide(layerTest)),
+);

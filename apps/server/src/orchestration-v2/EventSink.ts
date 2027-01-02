@@ -421,6 +421,7 @@ const layerBase: Layer.Layer<
     // this command settles that is still open now and that the command does
     // not already update.
     const settleArtifactsLeftOpenBySettledRequests = (
+      commandType: string,
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
     ) =>
       Effect.gen(function* () {
@@ -439,8 +440,12 @@ const layerBase: Layer.Layer<
             );
           if (context.request === undefined) continue;
           // A response may have been planned before a concurrent checkpoint
-          // retired this question. Roll back its reply and outbox effects too.
+          // retired this question. Reject only a submitted response. Stop and
+          // Resolve can carry their own system declines in a larger batch.
           if (
+            commandType === "runtime-request.respond" &&
+            context.request.kind === "user_input" &&
+            context.request.responseCapability.type === "message" &&
             context.request.status === "expired" &&
             context.request.id.startsWith("ask-user:") &&
             event.payload.status === "resolved"
@@ -952,7 +957,7 @@ const layerBase: Layer.Layer<
             if (expired) eventsForCommit = [...eventsForCommit, expired];
           }
           const normalized = yield* normalizeEvents(
-            yield* settleArtifactsLeftOpenBySettledRequests(eventsForCommit),
+            yield* settleArtifactsLeftOpenBySettledRequests(input.commandType, eventsForCommit),
             input.commandType === "thread.deferred-resolution.request" &&
               input.expectedThreadSequence !== undefined,
           );
