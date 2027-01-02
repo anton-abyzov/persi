@@ -22,15 +22,7 @@ export async function captureShots({
     if (!Number.isSafeInteger(expiresAt) || remaining <= 0) {
       throw new Error("Invalid or expired capture deadline");
     }
-    if (
-      typeof scope !== "string" ||
-      !scope ||
-      !Array.isArray(authorizedShots) ||
-      !authorizedShots.every((id) => typeof id === "string" && id.length > 0)
-    ) {
-      throw new Error("Missing recording scope or shot list");
-    }
-    const allowed = new Set(authorizedShots);
+    const allowed = new Set(shotList(scope, authorizedShots, "authorized"));
     const active = AbortSignal.any([signal, lifetime.signal]);
     const expire = () => lifetime.abort(new Error("Capture deadline reached"));
     // Native timeout delays overflow at about 25 days. A session can expire
@@ -61,10 +53,15 @@ export async function captureShots({
     while (true) {
       const pending = await run(readPending);
       check();
-      if (pending.scope !== scope || !pending.shots.every((id) => allowed.has(id))) {
+      if (!pending || typeof pending !== "object" || Array.isArray(pending)) {
+        throw new Error("Invalid pending shot list: expected a snapshot with scope and shots");
+      }
+      const { scope: pendingScope, shots } = pending;
+      const ids = shotList(pendingScope, shots, "pending");
+      if (pendingScope !== scope || !ids.every((id) => allowed.has(id))) {
         throw new Error("Recording scope changed");
       }
-      const next = pending.shots.find((id) => !done.has(id));
+      const next = ids.find((id) => !done.has(id));
       if (next === undefined) return [...done];
       await run((signal) => capture(next, signal));
       done.add(next);
@@ -77,6 +74,18 @@ export async function captureShots({
     lifetime.abort();
     await revokeSession(revoke, captureFailure);
   }
+}
+
+function shotList(scope, shots, source) {
+  if (typeof scope !== "string" || !scope.trim()) {
+    throw new Error(`Invalid ${source} shot list: expected a nonempty recording scope`);
+  }
+  // Snapshot once and turn sparse slots into explicit invalid IDs before selection.
+  const ids = Array.isArray(shots) ? [...shots] : null;
+  if (!ids || ids.some((id) => typeof id !== "string" || !id.trim())) {
+    throw new Error(`Invalid ${source} shot list: expected an array of nonempty string IDs`);
+  }
+  return ids;
 }
 
 async function revokeSession(revoke, captureFailure) {

@@ -36,6 +36,58 @@ test("does not wait for more work or acquire a replacement when idle", async () 
   NodeAssert.deepEqual(calls, ["revoked"]);
 });
 
+test.each([
+  ["null snapshot", null],
+  ["missing scope", { shots: ["overview"] }],
+  ["non-array list", { scope: "private-project", shots: "overview" }],
+  ["invalid ID", { scope: "private-project", shots: ["overview", 42] }],
+  ["sparse list", { scope: "private-project", shots: Array(1).concat("details") }],
+])(
+  "rejects a malformed pending shot list (%s) before capture and revokes once",
+  async (_, value) => {
+    const { session, calls } = fixture();
+    session.readPending = () => value;
+    await NodeAssert.rejects(captureShots(session), /Invalid pending shot list/);
+    NodeAssert.deepEqual(calls, ["revoked"]);
+  },
+);
+
+test("a simultaneous Stop takes priority over a malformed pending list", async () => {
+  const { session, calls, stop } = fixture();
+  session.readPending = () => {
+    stop.abort(new Error("Stopped"));
+    return null;
+  };
+  await NodeAssert.rejects(captureShots(session), /Stopped/);
+  NodeAssert.deepEqual(calls, ["revoked"]);
+});
+
+test("rejects an invalid authorized shot list before reading pending shots", async () => {
+  const { session, calls } = fixture();
+  session.authorizedShots = Array(1);
+  session.readPending = () => calls.push("read");
+  await NodeAssert.rejects(captureShots(session), /Invalid authorized shot list/);
+  NodeAssert.deepEqual(calls, ["revoked"]);
+});
+
+test("keeps the pending list error if cleanup fails after a valid take", async () => {
+  const { session, calls, pending } = fixture();
+  const failed = new Error("Revoke failed");
+  session.readPending = () =>
+    calls.length === 0 ? pending : { scope: session.scope, shots: null };
+  session.revoke = () => {
+    calls.push("revoked");
+    throw failed;
+  };
+  await NodeAssert.rejects(captureShots(session), (error) => {
+    NodeAssert.ok(error instanceof AggregateError);
+    NodeAssert.match(error.errors[0].message, /Invalid pending shot list/);
+    NodeAssert.equal(error.errors[1], failed);
+    return true;
+  });
+  NodeAssert.deepEqual(calls, ["overview", "revoked"]);
+});
+
 test.each(["scope", "shot"])(
   "stops on changed %s even when the old list was mutated",
   async (change) => {
