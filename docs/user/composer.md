@@ -306,6 +306,21 @@ In the phone apps, tap a file the agent links to open it in the viewer. iPhone o
 Select an image or video attachment or link to preview it. Playback support depends
 on your browser or device; save an unsupported video to open it in another app.
 
+### Edit a video
+
+On web and desktop, **Edit video** is on a video in a reply or a report, and in the header or
+below the picture of one that is open: an attachment, sent or not, an artifact or a linked file.
+It opens the same editor everywhere. There you compare up to 8 versions, add timed notes, place
+another video over part of it and export a new WebM file. The original file never changes.
+An edit you start before sending is there again on the sent message. **Back** returns to the
+report or artifact you came from. Export needs the desktop app or a Chromium browser.
+
+Persi has to be able to read the file. A video that plays straight from another website has no
+**Edit video**; save it and attach it to a message. A video inside an HTML page has none either;
+open the video file itself.
+
+### Save media
+
 On web and desktop, right-click media to save it or copy its path or URL. The phone
 apps have no save action.
 

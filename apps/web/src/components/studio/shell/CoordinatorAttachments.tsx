@@ -29,6 +29,7 @@ import { formatAttachmentUploadProgress } from "../../../lib/attachmentUploadSta
 import { prepareImageForAttachment } from "../../../lib/imageCompression";
 import { ExpandedImageDialog } from "../../chat/ExpandedImageDialog";
 import { buildExpandedImagePreview } from "../../chat/ExpandedImagePreview";
+import { attachedVideoKeys } from "../../media/videoEdits";
 import {
   classifyComposerAttachmentFile,
   composerAttachmentLimitMessage,
@@ -406,6 +407,7 @@ export function CoordinatorAttachmentStrip(props: {
   const imagePreview =
     previewed && isImage(previewed) ? buildExpandedImagePreview(images, previewed.id) : null;
   const filePreview = previewed?.type === "file" ? previewed : null;
+  const fileUpload = filePreview ? uploads[filePreview.id] : undefined;
   const noun = (n: number) => (n === 1 ? "attachment" : "attachments");
   return (
     <>
@@ -505,6 +507,10 @@ export function CoordinatorAttachmentStrip(props: {
               mimeType={filePreview.mimeType}
               sizeBytes={filePreview.sizeBytes}
               file={filePreview.file}
+              editKeys={attachedVideoKeys(
+                filePreview.id,
+                fileUpload?.status === "ready" ? fileUpload : undefined,
+              )}
               origin="Draft"
               onClose={closePreview}
             />

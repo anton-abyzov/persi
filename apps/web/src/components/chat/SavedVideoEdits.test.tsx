@@ -1,22 +1,29 @@
 // @vitest-environment jsdom
 import type { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
 import { act, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
-import { useViewerOverlayStore } from "~/viewerOverlayStore";
+import type { ChatFileAttachment } from "~/types";
+import { useViewerOverlay, useViewerOverlayStore } from "~/viewerOverlayStore";
 import { ViewerOverlayHost } from "../ViewerOverlayHost";
 import { ToastProvider } from "../ui/toast";
 import { useMediaPreviews } from "./useMediaPreviews";
 import { SavedVideoEdits } from "../media/SavedVideoEdits";
-import { resumeVideoEdit } from "../media/protectVideoSession";
+import { editVideo, resumeVideoEdit } from "../media/protectVideoSession";
 import {
+  attachedVideoKeys,
   interruptedVideoEdits,
   openVideoEdit,
   savedVideoEdits,
   setVideoEditDatabase,
 } from "../media/videoEdits";
 import { fakeVideoEditDisk } from "../media/videoEditStorage.testing";
-import { buildExpandedImagePreview } from "./ExpandedImagePreview";
+import {
+  buildAttachmentVideoPreview,
+  buildExpandedImagePreview,
+  type ExpandedImageItem,
+} from "./ExpandedImagePreview";
 
 vi.mock("@tanstack/react-router", () => ({ useParams: () => ({}) }));
 const discard = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
@@ -97,6 +104,20 @@ function Conversation() {
     </>
   );
 }
+/** A report with two videos in it, in the viewer. */
+function Report({ onClose }: { onClose: () => void }) {
+  const slots = useViewerOverlay({ open: true, title: "Ferry report", kind: "Report", onClose });
+  return slots
+    ? createPortal(
+        names.map((name) => (
+          <button key={name} onClick={() => editVideo({ name, src: "/" + name, type: "video" })}>
+            {"edit " + name}
+          </button>
+        )),
+        slots.content,
+      )
+    : null;
+}
 /** The shell, and the page of a thread that another machine can archive or delete. */
 const App = ({ thread }: { thread: boolean }) => (
   <ToastProvider>
@@ -109,6 +130,7 @@ const App = ({ thread }: { thread: boolean }) => (
 let disk: ReturnType<typeof fakeVideoEditDisk>;
 let close: () => Promise<void>;
 let show: (thread: boolean) => Promise<void>;
+let render: (page: ReactNode) => Promise<void>;
 const scroll = Element.prototype.scrollIntoView;
 // The viewer loads the editor on first use. On a busy runner that import alone
 // can outlast the one second the first test waits for the editor to appear.
@@ -135,6 +157,16 @@ beforeEach(async () => {
   document.body.append(box);
   const root = createRoot(box);
   show = (thread) => act(async () => root.render(<App thread={thread} />));
+  render = (page) =>
+    act(async () =>
+      root.render(
+        <ToastProvider>
+          {page}
+          <ViewerOverlayHost renderThread={() => null} />
+          <SavedVideoEdits />
+        </ToastProvider>,
+      ),
+    );
   close = async () => {
     await act(async () => root.unmount());
     box.remove();
@@ -428,4 +460,85 @@ it("still asks before leaving something that could not be saved", async () => {
   await click("Close editor");
   expect(discard).toHaveBeenCalledTimes(1);
   expect(note()?.value).toBe("Not on disk");
+});
+
+const inEditor = () =>
+  vi.waitFor(async () => {
+    await act(async () => {});
+    expect(note()).not.toBeNull();
+  });
+
+it("edits a report's video in front of the report, and Back returns to it as it was", async () => {
+  const closed = vi.fn();
+  await render(<Report onClose={closed} />);
+  const inReport = () =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "edit intro.mp4");
+  const before = inReport();
+  before!.focus();
+  await click("edit intro.mp4");
+  await inEditor();
+  await type("Slower here");
+  await saved();
+  await click("Back to Ferry report");
+  expect(note()).toBeNull();
+  expect(inReport()).toBe(before);
+  expect(useViewerOverlayStore.getState().active?.title).toBe("Ferry report");
+  await vi.waitFor(() => expect(document.activeElement).toBe(before));
+
+  // The next video asks about this one while it cannot be saved, and stays out on "no".
+  await click("edit intro.mp4");
+  await inEditor();
+  expect(note()!.value).toBe("Slower here");
+  disk.full = "edits";
+  await type("Not on disk");
+  discard.mockResolvedValueOnce(false);
+  await click("edit other.mp4");
+  await vi.waitFor(() => expect(discard).toHaveBeenCalledTimes(1));
+  expect(note()!.value).toBe("Not on disk");
+  discard.mockResolvedValueOnce(true);
+  await click("edit other.mp4");
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(note()?.value).toBe("");
+  });
+  disk.full = null;
+  expect(closed).not.toHaveBeenCalled();
+  await click("Close");
+  expect(closed).toHaveBeenCalledTimes(1);
+  expect(useViewerOverlayStore.getState().active).toBeNull();
+});
+
+it("closes an editor with nothing in it when another edit opens", async () => {
+  await edit("other.mp4");
+  await type("Come back to this");
+  await saved();
+  await click("Close");
+  const [other] = await savedVideoEdits();
+  await edit("intro.mp4");
+  await act(async () => resumeVideoEdit(other!));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(note()?.value).toBe("Come back to this");
+  });
+  expect(document.querySelectorAll('[aria-label="Video editor"]')).toHaveLength(1);
+  expect(useViewerOverlayStore.getState().behind).toBeNull();
+});
+
+it("finds the edit of an unsent video again once the message is sent", async () => {
+  const environmentId = "env" as EnvironmentId;
+  const video = { name: "clip.mp4", mimeType: "video/mp4", sizeBytes: 4 };
+  const unsent: ExpandedImageItem = {
+    ...{ name: video.name, type: "video", src: null },
+    file: new File(["clip"], video.name, { type: video.mimeType }),
+    editKeys: attachedVideoKeys("draft"),
+  };
+  await act(async () => editVideo(unsent));
+  await inEditor();
+  await type("Cut the start");
+  await saved();
+  await click("Close");
+  const sent: ChatFileAttachment = { ...video, type: "file", id: "sent", draftFileId: "draft" };
+  await act(async () => editVideo(buildAttachmentVideoPreview(environmentId, sent)!.images[0]!));
+  await inEditor();
+  expect(note()!.value).toBe("Cut the start");
 });

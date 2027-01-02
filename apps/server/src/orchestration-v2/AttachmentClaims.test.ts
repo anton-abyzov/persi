@@ -122,6 +122,22 @@ describe("AttachmentClaims", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps what the message box called a file it claims", () =>
+    Effect.gen(function* () {
+      const { type: _, ...staged } = yield* stagePendingUpload({
+        name: "clip.png",
+        bytes: new Uint8Array([1]),
+        mimeType: "image/png",
+      });
+      const claimed = yield* claimPendingAttachments({
+        threadId: "thread-claims-draft",
+        attachments: [{ ...staged, type: "file", draftFileId: "draft" }],
+      });
+      expect(claimed.attachments).toMatchObject([{ type: "file", draftFileId: "draft" }]);
+      expect(claimed.attachments[0]!.id).not.toBe(staged.id);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("rejects a pending ref whose staged file is missing", () =>
     Effect.gen(function* () {
       const missing: ChatAttachment = {

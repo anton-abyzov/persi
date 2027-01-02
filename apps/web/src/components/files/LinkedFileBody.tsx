@@ -7,16 +7,23 @@ import { createContext, type ReactNode, useContext, useMemo, useState } from "re
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { useTx } from "~/i18n";
+import type { ViewerFileTarget } from "~/viewerOverlayStore";
 
 import { ReadOnlySourcePreview } from "./AttachmentFilePreview";
 import { AudioPreview } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import { FilePreviewCard, HostDeckPreview } from "./DeckPreview";
-import { hostFilePreview, noPreviewReason, type HostFilePreview } from "./hostFilePreview";
+import {
+  hostArtifactPath,
+  hostFilePreview,
+  noPreviewReason,
+  type HostFilePreview,
+} from "./hostFilePreview";
 import { HostDocumentPreview, HostWorkbookPreview } from "./OfficeDocumentPreview";
 import { MarkdownDocumentView } from "../chat/ReportReader";
 import { ViewerImageStage } from "../chat/ViewerImageStage";
+import { EditVideoButton } from "../media/EditVideoButton";
 import { Button } from "../ui/button";
 
 const NATIVE_KINDS = new Set<FilePreviewKind>(["html", "pdf", "image", "video", "audio"]);
@@ -121,6 +128,27 @@ function previewResource(
     };
   }
   return draftWorkspaceFileResource(absolutePath, cwd);
+}
+
+/** "Edit video" in the header of a linked file that is a video. */
+export function LinkedVideoEditButton({ file }: { readonly file: ViewerFileTarget }) {
+  const { cwd, environmentId } = file;
+  const path = hostArtifactPath(file.path, cwd);
+  const threadId = file.threadRef?.threadId ?? null;
+  const resource = useMemo(
+    () =>
+      filePreviewKind({ name: path }) === "video"
+        ? previewResource(threadId, path, cwd, "video")
+        : null,
+    [cwd, path, threadId],
+  );
+  return resource ? (
+    <EditVideoButton
+      name={path}
+      asset={{ environmentId, resource }}
+      reference={mediaFileReference(path, cwd)}
+    />
+  ) : null;
 }
 
 function LinkedAssetPreview(props: {

@@ -22,6 +22,7 @@ import {
   openVideoEdit,
   portableVideoItem,
   registerVideoEditor,
+  sameVideo,
   type SavedCut,
   savedVideoEdits,
   type SavedNote,
@@ -365,9 +366,7 @@ function VideoEditorSession({
   const listOthers = useCallback(
     () =>
       void savedVideoEdits().then((edits) =>
-        setOthers(
-          edits.filter((edit) => !edit.sources.some((source) => handle.sources.includes(source))),
-        ),
+        setOthers(edits.filter((edit) => !sameVideo(edit.sources, handle.sources))),
       ),
     [handle],
   );
@@ -614,6 +613,7 @@ function VideoEditorSession({
   return (
     <section
       ref={section}
+      data-video-editor=""
       data-unsaved-video={changed || exporting ? "" : undefined}
       data-viewer-escape="own"
       className="ve"

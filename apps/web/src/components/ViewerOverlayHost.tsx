@@ -35,6 +35,7 @@ import {
   type ViewerCrumb,
   type ViewerFileTarget,
   type ViewerLinkTarget,
+  type ViewerBehind,
   type ViewerOverlayEntry,
   useViewerOverlay,
   useViewerOverlayStore,
@@ -53,7 +54,11 @@ import { mayBeMissing } from "./chat/MissingFileNotice";
 import { ArtifactViewer } from "./chat/ArtifactViewer";
 import { ThreadArtifactStrip, useThreadViewables } from "./chat/ThreadArtifacts";
 import { findArtifactIndex } from "~/threadArtifacts";
-import { HtmlSourceModeProvider, HtmlSourceSwitch } from "./files/LinkedFileBody";
+import {
+  HtmlSourceModeProvider,
+  HtmlSourceSwitch,
+  LinkedVideoEditButton,
+} from "./files/LinkedFileBody";
 import { ViewerLinkedPane, viewerLinkHeader } from "./chat/ViewerLinkedPane";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { Button } from "./ui/button";
@@ -140,12 +145,13 @@ function escapeIsTaken(target: EventTarget | null): boolean {
 }
 
 /**
- * Escape steps back from a link target to the viewer, else closes the
- * overlay, wherever focus is inside it, the thread beside
- * the viewer and code blocks included, which would otherwise keep the key.
- * It listens in the capture phase so nothing inside can swallow it first.
+ * Escape steps back from a link target to the viewer, then from the viewer to
+ * the one behind it, else closes the overlay, wherever focus is inside it, the
+ * thread beside the viewer and code blocks included, which would otherwise
+ * keep the key. It listens in the capture phase so nothing inside can swallow
+ * it first.
  */
-function useEscapeCloses(active: ViewerOverlayEntry | null, close: (key: string) => void) {
+function useEscapeStepsBack(active: ViewerOverlayEntry | null, leave: (key: string) => void) {
   const key = active?.key ?? null;
   useEffect(() => {
     if (key === null) return;
@@ -153,7 +159,7 @@ function useEscapeCloses(active: ViewerOverlayEntry | null, close: (key: string)
     const stepBack = () => {
       const store = useViewerOverlayStore.getState();
       if (store.linked !== null) store.closeLinked();
-      else close(key);
+      else leave(key);
     };
     const overlayElement = () => document.querySelector("[data-viewer-overlay]");
     const onKeyDown = (event: KeyboardEvent) => {
@@ -193,7 +199,27 @@ function useEscapeCloses(active: ViewerOverlayEntry | null, close: (key: string)
       window.removeEventListener("message", onMessage);
       stopShellEscape?.();
     };
-  }, [close, key]);
+  }, [key, leave]);
+}
+
+const linkCrumb = (target: ViewerLinkTarget): ViewerCrumb => {
+  const { kind, title } = viewerLinkHeader(target);
+  return { kind, title };
+};
+
+/** An editor in front of a viewer: its trail leads through that viewer, and Back returns there. */
+function entryInFront(
+  entry: ViewerOverlayEntry,
+  behind: ViewerBehind,
+  onBack: () => void,
+): ViewerOverlayEntry {
+  const { kind, title, trail, origin } = behind.entry;
+  return {
+    ...entry,
+    origin,
+    trail: [...trail, { kind, title }, ...behind.linkedHistory.map(linkCrumb)],
+    onBack,
+  };
 }
 
 /** A level's label: its kind when its name only repeats where it came from. */
@@ -222,10 +248,7 @@ function OverlayHeader(props: {
 }) {
   const { linked, linkedHistory } = props;
   const linkedHeader = linked ? viewerLinkHeader(linked) : null;
-  const priorLinkedCrumbs = linkedHistory.slice(0, -1).map((target) => {
-    const h = viewerLinkHeader(target);
-    return { kind: h.kind, title: h.title };
-  });
+  const priorLinkedCrumbs = linkedHistory.slice(0, -1).map(linkCrumb);
   const baseTrailLength = props.entry.trail.length;
   const entry: ViewerOverlayEntry = linkedHeader
     ? {
@@ -430,6 +453,7 @@ function FocusedFileActions(props: { readonly file: ViewerFileTarget }) {
   return (
     <>
       <HtmlSourceSwitch path={file.path} />
+      <LinkedVideoEditButton file={file} />
       {file.openInEditor ? (
         <Button type="button" size="xs" variant="ghost" onClick={file.openInEditor}>
           <SquarePenIcon aria-hidden />
@@ -520,7 +544,9 @@ function ViewerOverlayDialog(props: {
   readonly renderThread?: (threadRef: ScopedThreadRef, options: OverlayThreadOptions) => ReactNode;
 }) {
   const active = useViewerOverlayStore((state) => state.active);
+  const behind = useViewerOverlayStore((state) => state.behind);
   const closeOverlay = useViewerOverlayStore((state) => state.close);
+  const leaveViewer = useViewerOverlayStore((state) => state.leave);
   const setSlot = useViewerOverlayStore((state) => state.setSlot);
   const setActionsSlot = useViewerOverlayStore((state) => state.setActionsSlot);
   const collapsed = useViewerOverlayStore((state) => state.threadCollapsed);
@@ -555,7 +581,13 @@ function ViewerOverlayDialog(props: {
     },
     [closeOverlay],
   );
-  useEscapeCloses(active, close);
+  const leave = useCallback(
+    (key: string) => {
+      protectVideoSession(key, () => leaveViewer(key));
+    },
+    [leaveViewer],
+  );
+  useEscapeStepsBack(active, leave);
   const renderThread =
     props.renderThread ??
     ((ref: ScopedThreadRef, options: OverlayThreadOptions) => (
@@ -585,7 +617,7 @@ function ViewerOverlayDialog(props: {
       >
         {active ? (
           <OverlayHeader
-            entry={active}
+            entry={behind ? entryInFront(active, behind, () => leave(active.key)) : active}
             linked={linked}
             linkedHistory={linkedHistory}
             onCloseLinked={closeLinked}
@@ -607,6 +639,8 @@ function ViewerOverlayDialog(props: {
             tabIndex={-1}
             className="viewer-overlay-content"
             data-viewer-overlay-content="true"
+            // The viewer behind stays mounted here too, so Back finds it as it was.
+            data-viewer-covered={behind !== null ? "true" : undefined}
             // Kept mounted under a link target, so Back returns to the same place.
             hidden={linked !== null}
           />
@@ -646,8 +680,17 @@ function ViewerOverlayDialog(props: {
                     }
                     // The picked artifact replaces whatever a link opened in front.
                     if (!active || !artifact) return;
-                    clearLinked();
-                    setPicked(key);
+                    const pick = () => {
+                      clearLinked();
+                      setPicked(key);
+                    };
+                    // An editor in front would hide it, so the editor is left first.
+                    if (behind === null) pick();
+                    else
+                      protectVideoSession(active.key, () => {
+                        leaveViewer(active.key);
+                        pick();
+                      });
                   }}
                 />
                 <div className="viewer-overlay-thread-main">

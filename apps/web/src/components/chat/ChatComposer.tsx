@@ -2117,6 +2117,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const persistedPreview = buildAttachmentVideoPreview(environmentId, {
           type: "file",
           id: file.uploadedAttachmentId,
+          draftFileId: file.id,
           name: file.name,
           mimeType: file.mimeType,
           sizeBytes: file.sizeBytes,
@@ -8159,7 +8160,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                   return;
                                 }
                                 if (!file.uploadedAttachmentId) return;
-                                onFileOpen({ ...file, id: file.uploadedAttachmentId });
+                                onFileOpen({
+                                  ...file,
+                                  id: file.uploadedAttachmentId,
+                                  draftFileId: file.id,
+                                });
                               }}
                             >
                               {file.file && (

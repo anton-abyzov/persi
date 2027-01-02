@@ -6,5 +6,6 @@ import * as Struct from "effect/Struct";
 // metadata; exposing its recursive accessibility tree breaks model tool schemas.
 export const McpAttachmentInput = Schema.Union([
   ChatImageAttachment.mapFields(Struct.omit(["source"])),
-  ChatFileAttachment,
+  // An agent has no message box.
+  ChatFileAttachment.mapFields(Struct.omit(["draftFileId"])),
 ]);

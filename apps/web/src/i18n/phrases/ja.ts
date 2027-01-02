@@ -3082,6 +3082,8 @@ export const ja: PhraseCatalog = {
   "Search artifacts": "成果物を検索",
   "No artifacts match “{query}”.": "「{query}」に一致する成果物はありません。",
   "View source": "ソースを表示",
+  "Edit video": "動画を編集",
+  "Close editor": "エディターを閉じる",
   "Edit citation comment": "引用コメントを編集",
   "Add comment to citation": "引用にコメントを追加",
   "Comment on selected text": "選択したテキストにコメント",

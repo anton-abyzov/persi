@@ -3103,6 +3103,8 @@ export const fr: PhraseCatalog = {
   "Search artifacts": "Rechercher des artefacts",
   "No artifacts match “{query}”.": "Aucun artefact ne correspond à « {query} ».",
   "View source": "Voir la source",
+  "Edit video": "Modifier la vidéo",
+  "Close editor": "Fermer l’éditeur",
   "Edit citation comment": "Modifier le commentaire de citation",
   "Add comment to citation": "Ajouter un commentaire à la citation",
   "Comment on selected text": "Commenter le texte sélectionné",

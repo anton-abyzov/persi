@@ -234,6 +234,8 @@ vi.mock("../files/AudioPreview", () => ({
 }));
 
 import { useViewerOverlayStore } from "~/viewerOverlayStore";
+import { EditVideoButton } from "../media/EditVideoButton";
+import { useResumedVideoEdit } from "../media/videoEdits";
 import { ArtifactCards, MessageFileViewer, ThreadArtifactsMenu } from "./ThreadArtifacts";
 
 const threadRef = {
@@ -426,6 +428,22 @@ it("plays a host video through a server URL and steps through the thread's artif
   expect(
     renderer!.root.findByProps({ "data-file-actions": "/tmp/promo/snap-18s-master.mp4" }),
   ).toBeDefined();
+  // The editor is handed the file itself, which it signs again for as long as it is open.
+  await act(async () =>
+    renderer!.root.findByType(EditVideoButton).findByType("button").props.onClick(),
+  );
+  expect(useResumedVideoEdit.getState().picked).toMatchObject({
+    threadRef,
+    item: {
+      name: "snap-18s-master.mp4",
+      actionsSource: {
+        asset: {
+          environmentId: threadRef.environmentId,
+          resource: { _tag: "media-file", path: "/tmp/promo/snap-18s-master.mp4" },
+        },
+      },
+    },
+  });
   await act(async () =>
     renderer!.root.findByProps({ "aria-label": "Next artifact" }).props.onClick(),
   );

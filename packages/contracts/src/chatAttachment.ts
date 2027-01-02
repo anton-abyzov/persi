@@ -183,6 +183,9 @@ export const ChatFileAttachment = Schema.Struct({
       agent can inspect the file selectively instead of eagerly spending the
       same context the fold is intended to preserve. */
   source: Schema.optional(PastedTextAttachmentSource),
+  /** The file's id in the message box it was sent from. Sending gives it a new `id`, so this
+      is how a client finds what it kept for the unsent file, such as a video edit. */
+  draftFileId: Schema.optional(ChatAttachmentId),
 });
 export type ChatFileAttachment = typeof ChatFileAttachment.Type;
 

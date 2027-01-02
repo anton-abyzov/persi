@@ -1,4 +1,4 @@
-import { protectVideoSession } from "../media/protectVideoSession";
+import { editVideo, hasVideoEditor, protectVideoSession } from "../media/protectVideoSession";
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import {
@@ -20,6 +20,7 @@ import {
   CopyIcon,
   DownloadIcon,
   FileSearchIcon,
+  ScissorsIcon,
   XIcon,
 } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -70,8 +71,12 @@ interface ExpandedImageDialogProps {
    * attachment, a page with no thread) it opens as a lightbox.
    */
   threadRef?: ScopedThreadRef | null | undefined;
+  /** Where the media was opened from when no thread names it. */
+  origin?: string | undefined;
   /** A saved video edit to continue. Its thread may be archived or gone. */
   savedEdit?: VideoEdit | undefined;
+  /** Opens a video picked for editing straight in the editor. */
+  startInEditor?: boolean | undefined;
 }
 
 const EXPANDED_MEDIA_STATE_CLASS_NAME =
@@ -175,12 +180,14 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog(
       typeof document !== "undefined" &&
       Boolean(document.querySelector?.("[data-viewer-overlay-content] [data-unsaved-video]")),
   );
-  return props.savedEdit || (props.threadRef && !aboveEditor) ? (
+  return props.savedEdit || props.startInEditor || (props.threadRef && !aboveEditor) ? (
     <ExpandedMediaOverlay
       preview={props.preview}
       onClose={props.onClose}
       threadRef={props.threadRef ?? null}
+      origin={props.origin}
       savedEdit={props.savedEdit}
+      startInEditor={props.startInEditor ?? false}
     />
   ) : (
     <ExpandedMediaLightbox preview={props.preview} onClose={props.onClose} />
@@ -218,15 +225,21 @@ function ExpandedMediaOverlay({
   preview,
   onClose,
   threadRef,
+  origin,
   savedEdit,
+  startInEditor,
 }: {
   readonly preview: ExpandedImagePreview;
   readonly onClose: () => void;
   readonly threadRef: ScopedThreadRef | null;
+  readonly origin: string | undefined;
   readonly savedEdit?: VideoEdit | undefined;
+  readonly startInEditor: boolean;
 }) {
   const tx = useTx();
-  const [editing, setEditing] = useState(savedEdit !== undefined);
+  // The shell opened this one, in front of the viewer the video was picked in.
+  const inFront = startInEditor || savedEdit !== undefined;
+  const [editing, setEditing] = useState(inFront);
   const [imageOffset, setImageOffset] = useState(0);
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
@@ -248,6 +261,8 @@ function ExpandedMediaOverlay({
     kind: item?.type === "video" ? "Video" : "Image",
     badge: viewerExtensionBadge(name),
     threadRef,
+    origin,
+    inFront,
     onClose,
   });
   const keepFocus = useKeepViewerFocus(slots?.content ?? null);
@@ -302,7 +317,8 @@ function ExpandedMediaOverlay({
           />
         </Button>
       ) : null}
-      {item.type === "video" && (editing || !unavailable) ? (
+      {/* A picked video has no player here to return to: Back and Close end its editor. */}
+      {item.type === "video" && !startInEditor && (editing || !unavailable) ? (
         <Button
           size="sm"
           variant="outline"
@@ -315,7 +331,7 @@ function ExpandedMediaOverlay({
             if (active) protectVideoSession(active.key, () => setEditing(false));
           }}
         >
-          {editing ? "Close editor" : "Edit video"}
+          {editing ? tx("Close editor") : tx("Edit video")}
         </Button>
       ) : null}
       {!editing && imageCount > 1 ? (
@@ -419,6 +435,7 @@ function ExpandedMediaOverlay({
     <div
       className="viewer-overlay-frame"
       data-expanded-media-viewer={item.type === "video" ? "video" : "image"}
+      data-viewer-in-front={inFront ? "true" : undefined}
       onKeyDown={(event) => {
         if (!event.currentTarget.contains(event.target as Node)) return;
         if (event.target instanceof HTMLInputElement || event.target instanceof HTMLVideoElement)
@@ -511,6 +528,12 @@ function ExpandedMediaLightbox({ preview, onClose }: ExpandedImageDialogProps) {
         },
       }
     : source;
+  const { canReadMedia } = useMediaActions(source);
+  const editable =
+    item?.type === "video" &&
+    canReadMedia &&
+    hasVideoEditor() &&
+    (item.file !== undefined || source.asset !== undefined);
 
   const navigateImage = useCallback((direction: -1 | 1) => {
     setImageOffset((current) => current + direction);
@@ -682,6 +705,24 @@ function ExpandedMediaLightbox({ preview, onClose }: ExpandedImageDialogProps) {
                 </Tooltip>
               ) : item.source ? (
                 <SnapShotContentsButton source={item.source} side="top" />
+              ) : null}
+              {editable ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="media-close"
+                  onClick={() => {
+                    // First, as this stands above any question about an edit in progress.
+                    onClose();
+                    editVideo(
+                      { ...item, autoPlay: false },
+                      { origin: item.file ? "Draft" : undefined },
+                    );
+                  }}
+                >
+                  <ScissorsIcon aria-hidden />
+                  {tx("Edit video")}
+                </Button>
               ) : null}
             </div>
             {source.reference?.kind === "file" ? (

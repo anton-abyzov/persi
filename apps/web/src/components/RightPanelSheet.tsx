@@ -1,6 +1,7 @@
-import { type ReactNode } from "react";
+import { type ReactNode, useContext } from "react";
 
 import { cn } from "~/lib/utils";
+import { InViewerOverlay } from "~/viewerOverlayStore";
 
 import { Sheet, SheetPopup } from "./ui/sheet";
 
@@ -12,6 +13,8 @@ export function RightPanelSheet(props: {
   maximized?: boolean;
   onClose: () => void;
 }) {
+  // Beside a large view it would open unseen behind that view and take the keyboard.
+  if (useContext(InViewerOverlay)) return null;
   return (
     <Sheet
       open={props.open}

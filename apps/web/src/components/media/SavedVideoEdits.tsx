@@ -8,12 +8,14 @@ const ExpandedImageDialog = lazy(() =>
 );
 
 /**
- * Brings back saved video edits. The shell owns it, so an edit opens again after
- * its thread was archived or deleted, and one that was open when the app quit
- * or updated is offered when the app is back.
+ * The shell's video editor. It opens a video picked anywhere in the app, and
+ * brings back saved edits: one whose thread was archived or deleted opens
+ * again, and one that was open when the app quit or updated is offered when
+ * the app is back.
  */
 export function SavedVideoEdits() {
   const edit = useResumedVideoEdit((state) => state.edit);
+  const picked = useResumedVideoEdit((state) => state.picked);
   const visit = useResumedVideoEdit((state) => state.visit);
   const resume = useResumedVideoEdit((state) => state.resume);
   const close = useCallback(() => resume(null), [resume]);
@@ -38,13 +40,17 @@ export function SavedVideoEdits() {
       gone = true;
     };
   }, []);
-  if (!edit) return null;
+  const item = edit?.item ?? picked?.item;
+  if (!item) return null;
   return (
     <Suspense fallback={null}>
       <ExpandedImageDialog
         key={visit}
-        preview={{ images: [edit.item], index: 0 }}
-        savedEdit={edit}
+        preview={{ images: [item], index: 0 }}
+        savedEdit={edit ?? undefined}
+        startInEditor={picked !== null}
+        threadRef={picked?.threadRef}
+        origin={picked?.origin}
         onClose={close}
       />
     </Suspense>

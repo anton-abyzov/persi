@@ -468,6 +468,7 @@ describe("attachmentUploadQueue", () => {
         mimeType: "application/pdf",
         sizeBytes: 3,
         source: { _tag: "pasted-text" },
+        draftFileId: file.id,
       },
     ]);
   });

@@ -37,7 +37,7 @@ export function noPreviewReason(name: string): string {
 }
 
 /**
- * The host path of a file an artifact names: as given when absolute (POSIX, drive or UNC),
+ * The host path of a file an artifact or a link names: as given when absolute (POSIX, drive or UNC),
  * otherwise joined to the workspace root with the root's own separator.
  */
 export function hostArtifactPath(path: string, cwd: string | undefined): string {

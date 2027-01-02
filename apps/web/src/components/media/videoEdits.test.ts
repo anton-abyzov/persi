@@ -249,25 +249,25 @@ it("holds the page while a write or an export is under way", async () => {
   expect(await app.whyVideoEditStays(element)).toBe("exporting");
 });
 
-it("knows an attachment as the same video in the composer and once sent", async () => {
+it("gives the edit of an unsent video to the message it is sent with", async () => {
   const app = await startApp();
-  const sent = app.videoEditSources({
-    ...item,
-    actionsSource: {
-      kind: "video",
-      name: "clip.mp4",
-      src: null,
-      asset: {
-        environmentId: "env" as never,
-        resource: { _tag: "attachment", attachmentId: "a1" as never, fileName: "clip.mp4" },
-      },
-    } as never,
-  });
-  const draft = await app.openVideoEdit(["draft:1", app.attachmentEditKey("env", "a1")]);
-  draft.save(content({ brief: "clip" }), new Map());
-  await draft.close();
-  expect((await app.openVideoEdit(["draft:2"])).restored).toBeNull();
-  expect((await app.openVideoEdit(sent)).restored?.brief).toBe("clip");
+  const open = async (draftFileId?: string, attachmentId?: string, brief?: string) => {
+    const uploaded = attachmentId ? { environmentId: "env", attachmentId } : undefined;
+    const edit = await app.openVideoEdit(app.attachedVideoKeys(draftFileId, uploaded));
+    if (brief) edit.save(content({ brief }), new Map());
+    await edit.close();
+    return edit.restored?.brief;
+  };
+  // The first is edited before its upload is done.
+  expect(await open("a", undefined, "first")).toBeUndefined();
+  expect(await open("b", "pending-b", "second")).toBeUndefined();
+  expect(await open("a", "pending-a")).toBe("first");
+  // Sending gives each file a new id, whichever goes first.
+  expect(await open("a", "sent-1")).toBe("first");
+  expect(await open("b", "sent-2")).toBe("second");
+  // From then on that id is enough. A file sent from elsewhere has no edit.
+  expect(await open(undefined, "sent-1")).toBe("first");
+  expect(await open(undefined, "sent-3")).toBeUndefined();
 });
 
 it("removes an edit and its files only when it is deleted", async () => {

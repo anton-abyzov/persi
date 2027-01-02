@@ -23,6 +23,7 @@ function Viewer(props: {
   onClose: () => void;
   file?: string | null;
   onBack?: () => void;
+  inFront?: boolean;
 }) {
   const slots: ViewerOverlaySlots | null = useViewerOverlay({
     open: props.open,
@@ -32,6 +33,7 @@ function Viewer(props: {
     detail: "Oct 16 · 55 words",
     trail: props.file ? [{ kind: "Report", title: props.name }] : undefined,
     onBack: props.file ? props.onBack : null,
+    inFront: props.inFront,
     onClose: props.onClose,
   });
   seen[props.name] = slots?.content ?? null;
@@ -65,6 +67,57 @@ it("shows one viewer at a time: opening another closes the first", async () => {
   expect(closeReport).toHaveBeenCalledOnce();
   expect(useViewerOverlayStore.getState().active?.title).toBe("video");
   expect(closeVideo).not.toHaveBeenCalled();
+});
+
+it("keeps the viewer an editor opens in front of, and the file linked in it, to go back to", async () => {
+  const closeReport = vi.fn();
+  const closeEditor = vi.fn();
+  const linked: ViewerLinkTarget = {
+    kind: "file",
+    file: {
+      environmentId: "env-1" as EnvironmentId,
+      ...{ threadRef: null, cwd: "/repo", path: "media/ferry.webm", line: undefined },
+    },
+  };
+  const show = (open: { report?: boolean; editor?: boolean; other?: boolean }) =>
+    act(async () => {
+      const tree = (
+        <>
+          {open.report ? <Viewer key="r" name="report" open onClose={closeReport} /> : null}
+          {open.editor ? <Viewer key="e" name="editor" open inFront onClose={closeEditor} /> : null}
+          {open.other ? <Viewer key="o" name="other" open onClose={vi.fn()} /> : null}
+        </>
+      );
+      if (renderer) renderer.update(tree);
+      else renderer = create(tree);
+    });
+  renderer = undefined;
+  await show({ report: true });
+  useViewerOverlayStore.getState().showLinked(linked);
+  await show({ report: true, editor: true });
+  expect(useViewerOverlayStore.getState()).toMatchObject({
+    active: { title: "editor" },
+    linked: null,
+  });
+  // It is still mounted, out of sight.
+  expect(seen.report).toBe(slot);
+  await show({ report: true });
+  expect(useViewerOverlayStore.getState()).toMatchObject({ active: { title: "report" }, linked });
+  expect(closeReport).not.toHaveBeenCalled();
+
+  // Anything else that opens takes the place of both.
+  await show({ report: true, editor: true });
+  await show({ report: true, editor: true, other: true });
+  expect([closeReport.mock.calls.length, closeEditor.mock.calls.length]).toEqual([1, 1]);
+
+  // A report that ended behind the editor does not come back.
+  await show({});
+  await show({ report: true });
+  await show({ report: true, editor: true });
+  await show({ editor: true });
+  expect(useViewerOverlayStore.getState().active?.title).toBe("editor");
+  await show({});
+  expect(useViewerOverlayStore.getState().active).toBeNull();
 });
 
 it("tells the header what is open and where: kind, badge, detail, trail and Back", async () => {
