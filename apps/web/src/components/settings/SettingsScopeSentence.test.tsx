@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   pathname: "/settings/skills",
   search: {} as { project?: string; machine?: string },
   singleEnvironment: true,
+  selectScope: vi.fn(),
 }));
 
 const primaryAt = (httpBaseUrl: string) => ({
@@ -42,7 +43,7 @@ vi.mock("./SettingsScopeContext", () => ({
     singleEnvironment: state.singleEnvironment,
     groups,
     scope: { kind: state.search.machine ? "environment" : "all" },
-    selectScope: () => {},
+    selectScope: state.selectScope,
   }),
 }));
 vi.mock("../../env", () => ({
@@ -60,7 +61,23 @@ vi.mock("../ui/menu", () => {
   return {
     Menu: Pass,
     MenuPopup: Pass,
-    MenuRadioGroup: Pass,
+    MenuRadioGroup: ({
+      children,
+      onValueChange,
+    }: {
+      children?: ReactNode;
+      onValueChange?: (value: string) => void;
+    }) => (
+      <div
+        onClick={(event) => {
+          const target = (event.target as HTMLElement | null)?.closest("[data-value]");
+          const value = target?.getAttribute("data-value");
+          if (value !== null && value !== undefined) onValueChange?.(value);
+        }}
+      >
+        {children}
+      </div>
+    ),
     MenuRadioItem: ({ children, value }: { children?: ReactNode; value: string }) => (
       <div role="menuitemradio" data-value={value}>
         {children}
@@ -92,6 +109,7 @@ function render(next: Partial<typeof state>) {
 afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
+  state.selectScope.mockReset();
 });
 const choices = (view: HTMLElement) =>
   [...view.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent);
@@ -107,6 +125,31 @@ describe("SettingsScopeSentence", () => {
     expect(view.textContent).toContain("All projects");
     expect(choices(view)).not.toContain("All environments");
     expect(choices(view)).toEqual(expect.arrayContaining(["Desk", "MiniOffline"]));
+  });
+
+  it("lets Instructions switch between All environments and a single machine", () => {
+    const allView = render({
+      pathname: "/settings/agents",
+      search: {},
+      singleEnvironment: false,
+    });
+    expect(allView.textContent).toContain("Applying settings across");
+    expect(choices(allView)).toEqual(["All environments", "Desk", "MiniOffline"]);
+    act(() => {
+      allView
+        .querySelector('[role="menuitemradio"][data-value="env-a"]')
+        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(state.selectScope).toHaveBeenCalledExactlyOnceWith({ machine: "env-a" });
+
+    act(() => root?.unmount());
+    const singleView = render({
+      pathname: "/settings/agents",
+      search: { machine: "env-a" },
+      singleEnvironment: false,
+    });
+    expect(singleView.textContent).toContain("Applying settings on");
+    expect(singleView.querySelector("button")?.textContent).toContain("Desk");
   });
 
   it("says which machine you are on when setting up another one", () => {

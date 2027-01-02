@@ -4,10 +4,11 @@ import type { SettingsScopeSearch } from "./settingsScope";
 /**
  * What a settings page writes to.
  * - `project`: the Project pages; a picked project edits its own settings.
- * - `global`: App and Agents pages; one value for every project, written to
+ * - `global`: App, Routines and Mods pages; one value for every project, written to
  *   every connected machine. They have no picker.
- * - `machine`: pages that differ by machine (providers, source control,
- *   storage, accounts); a machine picker appears once there is more than one.
+ * - `machine`: pages that can differ by machine (instructions, model defaults,
+ *   providers, source control, storage, accounts); a machine picker appears once
+ *   there is more than one.
  */
 export type SettingsPageScope = "project" | "global" | "machine";
 
@@ -28,7 +29,6 @@ export const SETTINGS_GLOBAL_PATHS: ReadonlySet<string> = new Set([
   "/settings/quick-ask",
   "/settings/privacy",
   "/settings/archived",
-  "/settings/agents",
   "/settings/scheduled-tasks",
   "/settings/mods",
 ]);
