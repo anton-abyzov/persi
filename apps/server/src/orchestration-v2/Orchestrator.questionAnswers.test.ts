@@ -479,7 +479,7 @@ const consentQuestion: UserInputQuestion = {
   allowCustomAnswer: true,
 };
 
-const reportAfterChat = (name: string) =>
+const reportAfterChat = (name: string, report = "Finished.\n\nAll decisions resolved.") =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
     const questions = name === "mixed" ? [consentQuestion, layoutQuestion] : [consentQuestion];
@@ -621,10 +621,7 @@ const reportAfterChat = (name: string) =>
         runId: run.id,
         nodeId: null,
         role: "assistant",
-        text:
-          name === "still-open"
-            ? "**Blockers:** May I continue?"
-            : "Finished.\n\nAll decisions resolved.",
+        text: name === "still-open" ? "**Blockers:** May I continue?" : report,
         attachments: [],
         streaming: false,
         createdAt: now,
@@ -659,9 +656,12 @@ const reportAfterChat = (name: string) =>
     return fixture;
   });
 
-it.effect("a settled direct reply retires the old card without authorizing a second turn", () =>
+const checkSettledReply = (report: string) =>
   Effect.gen(function* () {
-    const { projections, orchestrator, threadId, requestId } = yield* reportAfterChat("settled");
+    const { projections, orchestrator, threadId, requestId } = yield* reportAfterChat(
+      "settled",
+      report,
+    );
     const refused = yield* orchestrator
       .dispatch({
         type: "runtime-request.respond",
@@ -715,6 +715,26 @@ it.effect("a settled direct reply retires the old card without authorizing a sec
         ?.status,
       "pending",
     );
+  }).pipe(Effect.provide(layerTest));
+
+it.effect.each([
+  "All decisions resolved.",
+  "**All decisions resolved.**",
+  "**All decisions resolved**.",
+  "__All decisions resolved__",
+])("retires the answered card without authorizing a second turn for %s", (footer) =>
+  checkSettledReply(`Finished.\n\n${footer}`),
+);
+
+it.effect.each([
+  "**Blockers:** May I continue?\n\n**All decisions resolved.**",
+  "Finished.\n\n**All decisions resolved.__",
+  "Finished.\n\n> **All decisions resolved.**",
+  "Finished.\n\n**All decisions resolved.** Except one.",
+])("keeps the card pending for an ambiguous report %s", (report) =>
+  Effect.gen(function* () {
+    const { projections, threadId, requestId } = yield* reportAfterChat("settled", report);
+    assert.equal((yield* projections.getRuntimeRequest(threadId, requestId))?.status, "pending");
   }).pipe(Effect.provide(layerTest)),
 );
 

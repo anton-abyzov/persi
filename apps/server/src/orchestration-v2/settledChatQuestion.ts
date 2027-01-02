@@ -12,6 +12,18 @@ import { acceptRuleOf } from "./CardAnswerGate.ts";
 import { messageSentByPerson } from "./messageSenderNote.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
+function explicitlyResolved(text: string): boolean {
+  // Unwrap only a complete bold closing line. Keep the rest of the report
+  // intact so an open decision still takes precedence over the footer.
+  const report = text
+    .trim()
+    .replace(/(^|\n)(\*\*|__)(all decisions resolved\.?)\2(\.?)$/i, "$1$3$4");
+  return (
+    /(?:^|\n[ \t]*\r?\n)all decisions resolved\.?$/i.test(report) &&
+    reportBlockerVerdict(report)?.kind === "none"
+  );
+}
+
 /**
  * A chat reply already started its own turn. Once that turn explicitly reports
  * resolution, retire its one outstanding question inside the checkpoint write.
@@ -104,8 +116,7 @@ export const settledChatQuestion = (
       report?.role !== "assistant" ||
       report.creationSource !== "provider" ||
       report.streaming ||
-      !/(?:^|\n)all decisions resolved\.?$/i.test(report.text.trim()) ||
-      reportBlockerVerdict(report.text)?.kind !== "none"
+      !explicitlyResolved(report.text)
     )
       return;
     const text = reply.text.trim();
