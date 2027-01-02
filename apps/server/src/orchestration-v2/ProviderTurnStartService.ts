@@ -1890,7 +1890,7 @@ export const layer: Layer.Layer<
           ? undefined
           : yield* knownProviderCommands(run.providerInstanceId),
         {
-          parentThreadId: projection.thread.lineage.parentThreadId,
+          parentThreadId: projection.thread.lineage?.parentThreadId ?? null,
           hasPriorTurn: run.ordinal > 1,
           isCoordinator: resolvedRuntimePolicy.isCoordinator,
         },
