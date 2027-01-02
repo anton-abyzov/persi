@@ -1,13 +1,14 @@
 // Pure text-classification rules for user stop/pause requests, scope limits,
-// publication holds, side questions, read-only review requests, and resume/new-work
-// directives used by `unfinishedWorkContinuation.ts`.
+// task-scoped assignments, publication holds, side questions, read-only review
+// requests, brief acknowledgment replies, and resume/new-work directives used
+// by `unfinishedWorkContinuation.ts`.
 
 export function normalizeApostrophes(text: string): string {
   return text.replaceAll(/[\u2018\u2019]/gu, "'");
 }
 
 const STANDALONE_WAIT_OR_STOP =
-  /^\s*(?:(?:ok(?:ay)?|no|nope|nah|actually|thanks|thank\s+you|alright|all\s+right|hey|hi)[\s,!.:—–-]+)*(?:wait|hold\s+(?:on|off)|stop|pause|halt|cancel|abort|стоп|пауза|хватит|останови(?:сь|те)?)\s*[.!—–-]*$/iu;
+  /^\s*(?:(?:ok(?:ay)?|no|nope|nah|actually|thanks|thank\s+you|alright|all\s+right|hey|hi)[\s,!.:—–-]+)*(?:wait|hold\s+(?:on|off|it)|stop|pause|halt|cancel|abort|enough|quit|stand\s+down|never\s*mind|not\s+(?:now|today)|no\s+more|hands\s+off|step\s+back|back\s+off|cease|disengage|freeze|time\s*out|wrap\s+(?:it\s+)?up|(?:drop|park|kill|forget|scratch|end)\s+(?:it|this|that|here|now)|leave\s+(?:it|this|that)(?:\s+(?:there|here|alone|be|as[- ]is|for\s+(?:now|today)))?|belay\s+that|(?:(?:we(?:'re|\s+are)|i(?:'m|\s+am)|all)\s+)?done(?:\s+for\s+(?:now|today))?|стоп|пауза|хватит|останови(?:сь|те)?)\s*[.!—–-]*$/iu;
 
 const STOP_LEADING_FILLER =
   /^\s*(?:(?:ok(?:ay)?|no|nope|nah|yes|yeah|yep|actually|thanks|thank\s+you|got\s+it|alright|all\s+right|great|cool|understood|noted|sure|hey|hi)[\s,!.:—–-]+|wait[ \t]*[,!.:—–-][\s,!.:—–-]*(?=\S))*(?:(?:can\s+you|could\s+you|would\s+you|please|just|let's|lets)\s+)*/iu;
@@ -20,6 +21,10 @@ const USER_STOP_LEADING_VERB =
 // work instructions remain, and carried forward into `preservesPublicationHold`.
 const PUBLICATION_HOLD_CLAUSE =
   /(?:^|[.,!?;—–-]\s*|\b(?:and|but)\s+)(?:(?:please|just)\s+)?(?:(?:do\s+not|don't|never)\s+(?:publish(?:ing)?|publication|post(?:ing)?|upload(?:ing)?|deploy(?:ing)?|releas(?:e|ing)|ship(?:ping)?|merg(?:e|ing)|submit(?:ting)?|announc(?:e|ing)|go(?:ing)?\s+live|broadcast(?:ing)?|shar(?:e|ing)\s+publicly|send(?:ing)?\s+(?:emails?|outreach|newsletters?|announcements?|messages?))|(?:hold\s+(?:off\s+(?:on\s+)?)?|put\s+|keep\s+)(?:publish(?:ing)?|publication|post(?:ing)?|upload(?:ing)?|deploy(?:ing)?|releas(?:e|ing)|ship(?:ping)?|merg(?:e|ing)|submit(?:ting)?|announc(?:e|ing))(?:\s+on\s+hold)?|(?:wait(?:\s+for\s+(?:me|my\s+\w+))?|ask\s+me|check(?:\s+in)?\s+with\s+me|confirm\s+with\s+me|get\s+my\s+(?:ok|okay|approval|sign[- ]?off|go[- ]?ahead)|let\s+me\s+(?:review|approve|check))\s+before\s+(?:publish(?:ing)?|publication|post(?:ing)?|upload(?:ing)?|deploy(?:ing)?|releas(?:e|ing)|ship(?:ping)?|merg(?:e|ing)|submit(?:ting)?|announc(?:e|ing)|go(?:ing)?\s+live|broadcast(?:ing)?)|no\s+(?:publish(?:ing)?|publication|public\s+posts?))(?:\s+(?:it|this|that|them|anything|the\s+(?:pr|pull\s+request|video|film|post|release|branch|changes?|article)))?(?:\s+(?:yet|for\s+(?:now|today)|publicly|until\s+i\s+(?:approve|say(?:\s+so)?|confirm|sign\s+off|give\s+the\s+go-?ahead)))?/giu;
+
+// Explicit affirmative authorization that lifts an earlier publication/merge/deploy hold.
+const EXPLICIT_LIFT_PUBLICATION_HOLD =
+  /\b(?:lift\s+(?:the\s+)?(?:publication|publish|merge|deploy|release)\s+hold|(?:ok(?:ay)?|cleared|approved|ready|go\s+ahead(?:\s+and)?|you\s+can|please)\s+(?:to\s+)?(?:publish|post|upload|deploy|release|ship|merge|go\s+live|announce))\b/iu;
 
 // Russian stop, negation, handoff, and scope-limit phrases anywhere in a message.
 const RUSSIAN_STOP_OR_SCOPE_LIMIT =
@@ -51,13 +56,13 @@ const NEGATED_STOP_OR_WHOLE_WORK =
   /\b(?:(?:do\s+not|don't|never)\s+(?:(?:continue|resume|unpause|proceed|go\s+on|go\s+ahead|go\s+any\s+further|carry\s+on|keep\s+going)(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before|tomorrow|later|with\s+(?:the\s+rest|t-\d+|task\s+\d+|it|this|more|further))\b))|do\s+(?:anything(?:\s+(?:else|further))?|more|further|the\s+rest|any\s+(?:other|more|further)\s+(?:work|tasks?|changes?|edits?))(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before)\b))|make\s+(?:any\s+)?(?:code\s+|other\s+|further\s+|more\s+)?changes(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before)\b))|(?:implement|start|begin|touch|edit|modify|change|write|work\s+on|run|build|finish|complete)(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before)\b|\s+(?:the\s+code|any\s+code|anything(?:\s+(?:else|further))?|any\s+files?|the\s+rest|all|everything|the\s+increment|it|this|more|further|t-\d+|task\s+\d+|the\s+next\s+task)(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before)\b)))))|i\s+(?:don't|do\s+not)\s+want\s+you\s+to\s+(?:continue|resume|unpause|proceed|go\s+on|go\s+ahead|carry\s+on|keep\s+going|work\s+on\s+(?:this|it|the\s+rest)|finish|complete|implement|start)\b|no\s+need\s+to\s+(?:continue|resume|unpause|proceed|go\s+on|go\s+ahead|carry\s+on|keep\s+going|do\s+(?:more|anything(?:\s+else)?|the\s+rest)|finish|complete|work\s+on\s+(?:this|it|the\s+rest))\b|i(?:'ll|\s+will)\s+(?:tell|let)\s+you\s+(?:know\s+)?when\s+to\s+(?:continue|resume|proceed|go\s+ahead|go\s+on|start|work)\b|(?:continue|resume|proceed|go\s+ahead|carry\s+on|keep\s+going)\s+(?:tomorrow|later|tonight|next\s+week|on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|when\s+i\s+(?:say|tell|ask|am\s+back|return)|after\s+i\b|until\s+i\b|only\s+(?:when|if|after)\b))/iu;
 
 const USER_STOP_PHRASE =
-  /^(?:hold\s+(?:off|on|for\s+now)\b|put\s+(?:this|it|the\s+(?:work|task|increment|pr))\s+on\s+hold\b|wait\s+(?:for\s+(?:me|my\s+\w+)|before|until\s+i\b)\b|leave\s+the\s+rest\b|i(?:'d|\s+would)\s+like\s+you\s+to\s+(?:stop|pause|halt|wait)\b|you\s+(?:should|can|may)\s+(?:stop|pause|halt|wait)(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|working|for\s+(?:now|today))\b)))/iu;
+  /^(?:hold\s+(?:off|on|it|for\s+now)\b|put\s+(?:this|it|the\s+(?:work|task|increment|pr))\s+on\s+hold\b|wait\s+(?:for\s+(?:me|my\s+\w+)|before|until\s+i\b)\b|leave\s+(?:the\s+rest|(?:it|this|that)\s+(?:there|here|alone|be|as[- ]is|for\s+(?:now|today)))\b|stand\s+down\b|never\s*mind\b|not\s+(?:now|today)(?=\s*(?:$|[.,!?;—–-]))|(?:drop|park|kill|forget|scratch)\s+(?:it|this|that|the\s+(?:work|task|increment|job|effort|whole\s+thing))(?=\s*(?:$|[.,!?;—–-]|\b(?:for\s+(?:now|today)|please|thanks|thank\s+you|and\b|i(?:'ll|\s+will))\b))|quit(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|working|for\s+(?:now|today)|please)\b))|wrap\s+(?:it\s+)?up(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|for\s+(?:now|today)|please)\b))|i(?:'d|\s+would)\s+like\s+you\s+to\s+(?:stop|pause|halt|wait|stand\s+down)\b|you\s+(?:should|can|may)\s+(?:stop|pause|halt|wait|stand\s+down)(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|working|for\s+(?:now|today))\b)))/iu;
 
 // Mid-message stop, wait, or explicit scope limits anywhere in a stop-authority message.
 // Avoid matching bare stop/cancel verbs inside comma-separated noun/action lists (e.g. "start, stop, and pause buttons")
 // or publication-only constraints ("No PR.").
 const MID_MESSAGE_STOP_OR_SCOPE_LIMIT =
-  /(?:(?:^|[.!?;—–-]\s*|\b(?:and|then)\s+)(?:stop|pause|halt|cancel|abort)(?=\s*(?:$|[.!?;—–-]|,\s*(?:please|thanks|thank\s+you|don't|do\s+not|i(?:'ll|\s+will|\s+want|'d)|we(?:'ll|\s+will)|let's)\b|\b(?:right\s+(?:here|there|now)|here|now|there|working|work\b|for\s+(?:now|today)|after\s+(?:that|this|t-\d+|task\s+\d+)|before\b|and\s+(?:show|tell|report|let\s+me|wait|check\s+(?:with|in)|hand|ping|notify|message|update\s+me|give\s+me|send\s+me|summarize|summarise|explain|present|share|ask\s+me|leave|we(?:'ll|\s+will)|i(?:'ll|\s+will))\b)))|\bthen\s+(?:stop|pause|halt|cancel|abort)(?=\s*(?:$|[.,!?;—–-]|\b(?:and\b(?!\s+(?:then\s+)?(?:just\s+)?(?:keep\s+going|continue|resume|finish|complete|restart|re-?run)\b)|right\s+(?:here|there|now)|here|now|there|working|work\b|for\s+(?:now|today)|after\b|before\b|so\b|to\b)))|(?:^|[.,!?;—–-]\s*|\b(?:and|then)\s+)(?:wait\s+(?:for\s+(?:me|my\s+\w+)|before\b|until\s+i\b|here|a\s+(?:sec|second|min|minute|moment))\b|hold\s+(?:off|on)\b|put\s+(?:this|it|the\s+(?:work|task|increment|pr))\s+on\s+hold\b)|\bi(?:'d|\s+would)\s+like\s+you\s+to\s+(?:stop|pause|halt|wait)\b|\bi\s+(?:said|told\s+you(?:\s+to)?|asked\s+you(?:\s+to)?|want\s+you\s+to|need\s+you\s+to)\s+(?:stop|pause|halt|cancel|abort|wait)\b|\b(?:you|we)\s+(?:should|can|may)\s+(?:stop|pause|halt|wait)(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|working|for\s+(?:now|today))\b))|\b(?:that(?:'s|\s+is)\s+enough|enough\s+for\s+(?:now|today)|done\s+for\s+(?:now|today)|call\s+it\s+a\s+day|leave\s+the\s+rest(?:\s+for\s+(?:now|later|tomorrow))?|nothing\s+(?:else|more|further)(?=\s*(?:$|[.,!?;—–-]|\b(?:for\s+(?:now|today)|needed|required|please|thanks|thank\s+you)\b)))\b|\b(?:no\s+(?:code\s+)?(?:changes|edits|modifications|commits)|without\s+(?:making\s+)?(?:any\s+)?(?:code\s+)?(?:changes|edits|modifications))(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|please|for\s+(?:now|today))\b))|\b(?:(?:do|implement|finish|complete|work\s+on|handle|fix|run|tackle|take)\s+(?:t-\d+|task\s+\d+|step\s+\d+|phase\s+\d+)\s+only|(?:just|only)\s+(?:(?:do|implement|finish|complete|work\s+on|handle|fix|run|tackle|take)\s+)?(?:t-\d+|task\s+\d+|step\s+\d+|phase\s+\d+|the\s+(?:first|next|current)\s+(?:task|step))|(?:just|only)\s+(?:write|draft|make|update|show|outline)\s+(?:the\s+)?plan\b|(?:research|analysis|investigation|read|review|audit|plan|planning|design|spec)\s+only\b|(?:just|only)\s+(?:investigate|diagnose|research|inspect|check|read|explain|summarize|summarise|answer|report|audit|review|analyze|analyse|look\s+(?:at|into))\b(?![^.!?;\n]{0,60}\band\s+(?:then\s+)?(?:fix|implement|build|finish|complete|patch|edit|update|change|ship|merge)\b)|for\s+my\s+review\s+before\b))/iu;
+  /(?:(?:^|[.!?;—–-]\s*|\b(?:and|then)\s+)(?:stop|pause|halt|cancel|abort)(?=\s*(?:$|[.!?;—–-]|,\s*(?:please|thanks|thank\s+you|don't|do\s+not|i(?:'ll|\s+will|\s+want|'d)|we(?:'ll|\s+will)|let's)\b|\b(?:right\s+(?:here|there|now)|here|now|there|working|work\b|for\s+(?:now|today)|after\s+(?:that|this|t-\d+|task\s+\d+)|before\b|and\s+(?:show|tell|report|let\s+me|wait|check\s+(?:with|in)|hand|ping|notify|message|update\s+me|give\s+me|send\s+me|summarize|summarise|explain|present|share|ask\s+me|leave|we(?:'ll|\s+will)|i(?:'ll|\s+will))\b)))|\bthen\s+(?:stop|pause|halt|cancel|abort)(?=\s*(?:$|[.,!?;—–-]|\b(?:and\b(?!\s+(?:then\s+)?(?:just\s+)?(?:keep\s+going|continue|resume|finish|complete|restart|re-?run)\b)|right\s+(?:here|there|now)|here|now|there|working|work\b|for\s+(?:now|today)|after\b|before\b|so\b|to\b)))|(?:^|[.,!?;—–-]\s*|\b(?:and|then)\s+)(?:wait\s+(?:for\s+(?:me|my\s+\w+)|before\b|until\s+i\b|here|a\s+(?:sec|second|min|minute|moment))\b|hold\s+(?:off|on|it)\b|put\s+(?:this|it|the\s+(?:work|task|increment|pr))\s+on\s+hold\b|stand\s+down\b|never\s*mind\b|not\s+(?:now|today)(?=\s*(?:$|[.,!?;—–-]|\b(?:please|thanks|thank\s+you|maybe|later|tomorrow)\b))|quit(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|working|for\s+(?:now|today)|please)\b))|(?:drop|park|kill|forget|scratch)\s+(?:it|this|that|the\s+(?:work|task|increment|job|effort|whole\s+thing))(?=\s*(?:$|[.,!?;—–-]|\b(?:for\s+(?:now|today)|please|thanks|thank\s+you|and\b|i(?:'ll|\s+will))\b))|leave\s+(?:it|this|that)\s+(?:there|here|alone|be|as[- ]is|for\s+(?:now|today))(?=\s*(?:$|[.,!?;—–-]|\b(?:please|thanks|thank\s+you|and\b)\b))|wrap\s+(?:it\s+)?up(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|for\s+(?:now|today)|please)\b))|enough(?=\s*(?:$|[.!?;—–-]|\b(?:for\s+(?:now|today)|please|thanks|thank\s+you)\b)))|\bi(?:'d|\s+would)\s+like\s+you\s+to\s+(?:stop|pause|halt|wait|stand\s+down)\b|\bi\s+(?:said|told\s+you(?:\s+to)?|asked\s+you(?:\s+to)?|want\s+you\s+to|need\s+you\s+to)\s+(?:stop|pause|halt|cancel|abort|wait|stand\s+down|drop\s+(?:it|this|that)|park\s+(?:it|this|that))\b|\b(?:you|we)\s+(?:should|can|may)\s+(?:stop|pause|halt|wait|stand\s+down)(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|working|for\s+(?:now|today))\b))|\b(?:that(?:'s|\s+is)\s+enough|enough\s+for\s+(?:now|today)|done\s+for\s+(?:now|today)|call\s+it\s+a\s+day|leave\s+the\s+rest(?:\s+for\s+(?:now|later|tomorrow))?|nothing\s+(?:else|more|further)(?=\s*(?:$|[.,!?;—–-]|\b(?:for\s+(?:now|today)|needed|required|please|thanks|thank\s+you)\b)))\b|\b(?:no\s+(?:code\s+)?(?:changes|edits|modifications|commits)|without\s+(?:making\s+)?(?:any\s+)?(?:code\s+)?(?:changes|edits|modifications))(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|please|for\s+(?:now|today))\b))|\b(?:(?:do|implement|finish|complete|work\s+on|handle|fix|run|tackle|take)\s+(?:t-\d+|task\s+\d+|step\s+\d+|phase\s+\d+)\s+only|(?:just|only)\s+(?:(?:do|implement|finish|complete|work\s+on|handle|fix|run|tackle|take)\s+)?(?:t-\d+|task\s+\d+|step\s+\d+|phase\s+\d+|the\s+(?:first|next|current)\s+(?:task|step))|(?:just|only)\s+(?:write|draft|make|update|show|outline)\s+(?:the\s+)?plan\b|(?:research|analysis|investigation|read|review|audit|plan|planning|design|spec)\s+only\b|(?:just|only)\s+(?:investigate|diagnose|research|inspect|check|read|explain|summarize|summarise|answer|report|audit|review|analyze|analyse|look\s+(?:at|into))\b(?![^.!?;\n]{0,60}\band\s+(?:then\s+)?(?:fix|implement|build|finish|complete|patch|edit|update|change|ship|merge)\b)|for\s+my\s+review\s+before\b))/iu;
 
 // Explicit person handoffs, "no more work" closings, and review-before-continuing deferrals anywhere in a message.
 const HANDOFF_OR_DEFER_ANYWHERE =
@@ -79,9 +84,23 @@ const FIRST_PERSON_SELF_ACTION =
 // Affirmative work assignment that supersedes an earlier Stop or different-task scope limit
 // (while clarifications like "Use pnpm, not yarn" or acknowledgments like "thanks" do not).
 const NEW_WORK_ASSIGNMENT_DIRECTIVE =
-  /^(?:(?:ok(?:ay)?|alright|all\s+right|great|cool|understood|noted|sure|yes|yeah|yep|actually|now|next|then)[\s,!.:—–-]+)*(?:(?:can\s+you|could\s+you|would\s+you|please|let's|lets|new\s+assignment\s*:?)\s+)*(?:implement|refactor|rewrite|migrate|repair|resolve|tackle|complete|finish|work\s+on|do\s+(?:t-\d+|task\s+\d+|step\s+\d+|phase\s+\d+|the\s+(?:next\s+task|remaining|rest|increment))|(?:add|create|build|write|edit|modify|update|fix|patch|ship|merge|deploy)(?!\s+(?:me\b|down\b|for\b|of\b|in\b|on\b|about\b|is\b|are\b|was\b|were\b|already\b|looks?\b|seems?\b|exists?\b|(?:a\s+|an\s+|the\s+|your\s+)?(?:summary|status|recap|overview|list|note|report|update|table)\b)))\b/iu;
+  /^(?:(?:ok(?:ay)?|alright|all\s+right|great|cool|understood|noted|sure|yes|yeah|yep|actually|now|next|then|also|plus)[\s,!.:—–-]+)*(?:(?:can\s+you|could\s+you|would\s+you|please|let's|lets|new\s+assignment\s*:?)\s+)*(?:implement|refactor|rewrite|migrate|repair|resolve|tackle|complete|finish|work\s+on|do\s+(?:t-\d+|task\s+\d+|step\s+\d+|phase\s+\d+|the\s+(?:next\s+task|remaining|rest|increment))|(?:add|create|build|write|edit|modify|update|fix|patch|ship|merge|deploy)(?!\s+(?:me\b|down\b|for\b|of\b|in\b|on\b|about\b|is\b|are\b|was\b|were\b|already\b|looks?\b|seems?\b|exists?\b|(?:a\s+|an\s+|the\s+|your\s+)?(?:summary|status|recap|overview|list|note|report|update|table)\b)))\b/iu;
 
 const SCOPED_TASK_ID = /\b(?:t-(\d+)|task\s+(\d+)|step\s+(\d+)|phase\s+(\d+))\b/giu;
+const INCREMENT_TASK_RANGE = /\bt-0*(\d+)\s*(?:\.\.|[-–—]|to|through)\s*t-0*(\d+)\b/giu;
+const INCREMENT_TASK_ID = /\b(?:t-0*(\d+)|task\s+0*(\d+))\b/giu;
+
+const OTHER_OWNER_TASK_CLAUSE =
+  /(?:^|[.,!?;—–-]\s*|\b(?:and|but|while)\s+)(?:another|other|a\s+different|the\s+other|a\s+separate|a\s+sibling)\s+(?:worker|thread|agent|lane|person|dev|developer|engineer|team|session)\s+(?:takes?|owns?|handles?|has|is\s+(?:taking|owning|handling|doing|working\s+on)|will\s+(?:take|own|handle|do|work\s+on))[^.!?;—–\n]*/giu;
+
+const EXCLUDED_TASK_CLAUSE =
+  /(?:^|[.,!?;—–-]\s*|\b(?:and|but)\s+)(?:skip|leave|ignore|(?:do\s+not|don't|never)\s+(?:touch|start|do|implement|work\s+on|run|handle|tackle|take))\s+(?:t-\d+|task\s+\d+|step\s+\d+|phase\s+\d+)[^.!?;—–\n]*/giu;
+
+const ADDITIVE_TASK_ASSIGNMENT =
+  /^(?:(?:ok(?:ay)?|alright|sure|great|now|then|please)[\s,!.:—–-]+)*(?:also|plus|additionally|as\s+well)\b/iu;
+
+const BRIEF_ACKNOWLEDGMENT_REPLY =
+  /^(?:ok(?:ay)?|got\s+it|understood|noted|sure|alright|all\s+right|roger|copy\s+that|sounds\s+good|will\s+do|no\s+problem|you(?:'re|\s+are)\s+welcome|standing\s+by|paused|stopped|dropped|parked|holding\s+off|on\s+hold|all\s+set)(?:[\s,!.:—–-]+(?:standing\s+by|paused|stopped|holding\s+off|on\s+hold|will\s+do|no\s+problem|i(?:'ll|\s+will)\s+(?:stop|pause|hold\s+off|wait|stand\s+by|leave\s+it)|let\s+me\s+know\s+(?:when|if)[^.!?\n]{0,80}|whenever\s+you(?:'re|\s+are)\s+ready))?\s*[.!]*$/iu;
 
 const INTERROGATIVE_NON_IMPERATIVE_START =
   /^\s*(?:did|have|has|had|were|was|are|is|why|when|where|how|what)\b/iu;
@@ -190,6 +209,58 @@ export function extractScopedTaskKeys(text: string): ReadonlySet<string> {
     else if (match[4] !== undefined) keys.add(`phase:${Number(match[4])}`);
   }
   return keys;
+}
+
+/**
+ * Extracts increment task keys (`task:1`, `task:2`, ...) assigned to this
+ * thread in a message, excluding clauses attributing tasks to another worker
+ * ("Another worker takes T-02 and T-03") or explicitly excluding tasks
+ * ("don't start T-02", "skip T-03").
+ */
+export function extractAssignedIncrementTaskKeys(raw: string): ReadonlySet<string> {
+  const text = normalizeApostrophes(raw.trim())
+    .replace(OTHER_OWNER_TASK_CLAUSE, " ")
+    .replace(EXCLUDED_TASK_CLAUSE, " ");
+  const keys = new Set<string>();
+  for (const match of text.matchAll(INCREMENT_TASK_RANGE)) {
+    const start = Number(match[1]);
+    const end = Number(match[2]);
+    if (Number.isFinite(start) && Number.isFinite(end) && end >= start && end - start <= 50) {
+      for (let num = start; num <= end; num += 1) {
+        keys.add(`task:${num}`);
+      }
+    }
+  }
+  for (const match of text.matchAll(INCREMENT_TASK_ID)) {
+    if (match[1] !== undefined) keys.add(`task:${Number(match[1])}`);
+    else if (match[2] !== undefined) keys.add(`task:${Number(match[2])}`);
+  }
+  return keys;
+}
+
+export function taskKeyForIncrementTaskId(taskId: string): string | null {
+  const match = /^(?:t|task)[-_ ]*0*(\d+)$/iu.exec(taskId.trim());
+  if (match?.[1] !== undefined) return `task:${Number(match[1])}`;
+  return null;
+}
+
+export function isAdditiveTaskAssignmentText(raw: string): boolean {
+  return ADDITIVE_TASK_ASSIGNMENT.test(normalizeApostrophes(raw.trim()));
+}
+
+export function isBriefAcknowledgmentReply(cleanedReply: string): boolean {
+  const trimmed = cleanedReply.trim();
+  return trimmed.length > 0 && trimmed.length <= 160 && BRIEF_ACKNOWLEDGMENT_REPLY.test(trimmed);
+}
+
+export function isExplicitLiftPublicationHoldText(raw: string): boolean {
+  const text = normalizeApostrophes(raw.trim());
+  if (text.length === 0) return false;
+  if (stripPublicationHoldClauses(text).hasPublicationHold) return false;
+  if (NEGATED_OR_DEFERRED_RESUME.test(text) || STOP_DEFER_OR_CHECK_WITH_PERSON.test(text)) {
+    return false;
+  }
+  return EXPLICIT_LIFT_PUBLICATION_HOLD.test(text);
 }
 
 function isAffirmativeDirectiveText(text: string): boolean {

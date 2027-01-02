@@ -975,4 +975,42 @@ describe("fullAccessAskRefusal", () => {
       );
     }
   });
+
+  it("preserves should-we product window questions, stakeholder holds, and key-rotation merges (review round 10)", () => {
+    const mustAsk: ReadonlyArray<readonly [string, string]> = [
+      [
+        "should we open preview on file click",
+        "Should we open the preview when the user clicks the file?",
+      ],
+      [
+        "should we open links in new browser window",
+        "Should we open links in a new browser window?",
+      ],
+      [
+        "should we hide app window after recording",
+        "Should we hide the app window after a recording ends?",
+      ],
+      [
+        "should we restore closed windows after crash",
+        "Should we restore closed windows after a crash?",
+      ],
+      [
+        "named person asked to hold PR merge",
+        "Should we merge PR #12 even though Elena asked to hold it?",
+      ],
+      ["PR merge rotates customer keys", "Should I merge the PR? This rotates every customer key."],
+    ];
+    for (const [label, question] of mustAsk) {
+      expect(ask(question, [{ label: "Yes" }, { label: "No" }]), label).toBeNull();
+    }
+
+    // First-person computer use and should-we routine process steps remain refused.
+    expect(
+      ask("Should I minimize the Finder window?", [{ label: "Yes" }, { label: "No" }])?.category,
+    ).toBe("ordinary_computer_use");
+    expect(
+      ask("Should we merge PR #12 now that CI is green?", [{ label: "Yes" }, { label: "No" }])
+        ?.category,
+    ).toBe("process_step_approval");
+  });
 });

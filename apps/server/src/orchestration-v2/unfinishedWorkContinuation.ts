@@ -21,7 +21,11 @@ import { openDecisionOf, sentFromPersonsPhone } from "./openDecisionNote.ts";
 import { questionAnswerRequestId } from "./questionAnswerText.ts";
 import { isPersonStopRequest } from "./systemInterruptReasons.ts";
 import {
+  extractAssignedIncrementTaskKeys,
   extractScopedTaskKeys,
+  isAdditiveTaskAssignmentText,
+  isBriefAcknowledgmentReply,
+  isExplicitLiftPublicationHoldText,
   isExplicitResumeOrWidenText,
   isNewWorkAssignmentText,
   isPlanOrDocOnlyEditText,
@@ -32,6 +36,7 @@ import {
   messageTextTargetsIncrementOrTasks,
   normalizeApostrophes,
   stripPublicationHoldClauses,
+  taskKeyForIncrementTaskId,
 } from "./unfinishedWorkStopPolicy.ts";
 
 /**
@@ -328,13 +333,6 @@ function isNewWorkAssignmentDirective(message: MessageProvenanceSlice | undefine
   return isNewWorkAssignmentText(message?.text ?? "");
 }
 
-/**
- * Walks stop-authority messages chronologically so an earlier Stop or scope
- * limit stays in force across clarifications or acknowledgments ("Use pnpm,
- * not yarn", "thanks") until a later stop-authority message explicitly resumes
- * or widens the work. A person's own Stop/scope limit can only be lifted by a
- * later genuine person message.
- */
 interface StopLimitResolution {
   readonly blocksAll: boolean;
   readonly blocksIncrement: boolean;
@@ -347,14 +345,13 @@ function messageTargetsIncrementOrTasks(
   return messageTextTargetsIncrementOrTasks(message?.text ?? "", incrementId);
 }
 
-function resolveActiveStopOrScopeLimit(
+function orderedStopAuthorityMessages(
   runs: ReadonlyArray<Pick<UnfinishedWorkRunSlice, "id" | "ordinal" | "userMessageId">>,
   messages: ReadonlyArray<MessageProvenanceSlice>,
   turnItems?: ReadonlyArray<ControlTurnItemSlice>,
   coordinatorThreadId?: string | null,
   extraMessages?: ReadonlyArray<MessageProvenanceSlice | undefined>,
-  incrementId?: string | undefined,
-): StopLimitResolution {
+): ReadonlyArray<MessageProvenanceSlice> {
   const runOrdinalById = new Map<string, number>();
   const runOrdinalByUserMessageId = new Map<string, number>();
   for (const run of runs) {
@@ -395,6 +392,22 @@ function resolveActiveStopOrScopeLimit(
     }
     return left.index - right.index;
   });
+  return candidates.map((entry) => entry.message);
+}
+
+/**
+ * Walks stop-authority messages chronologically so an earlier Stop or scope
+ * limit stays in force across clarifications or acknowledgments ("Use pnpm,
+ * not yarn", "thanks") until a later stop-authority message explicitly resumes
+ * or widens the work. A person's own Stop/scope limit can only be lifted by a
+ * later genuine person message.
+ */
+function resolveActiveStopOrScopeLimit(
+  orderedMessages: ReadonlyArray<MessageProvenanceSlice>,
+  turnItems?: ReadonlyArray<ControlTurnItemSlice>,
+  coordinatorThreadId?: string | null,
+  incrementId?: string | undefined,
+): StopLimitResolution {
   interface ActiveStopState {
     readonly scopedTaskKeys: ReadonlySet<string>;
     readonly readOnly: boolean;
@@ -434,10 +447,10 @@ function resolveActiveStopOrScopeLimit(
   };
   let personStop: ActiveStopState | null = null;
   let otherStop: ActiveStopState | null = null;
-  for (const entry of candidates) {
-    const isPerson = isGenuinePersonMessage(entry.message, turnItems);
-    if (isUserStopOrPauseRequest(entry.message, turnItems, coordinatorThreadId)) {
-      const text = normalizeApostrophes(entry.message.text?.trim() ?? "");
+  for (const message of orderedMessages) {
+    const isPerson = isGenuinePersonMessage(message, turnItems);
+    if (isUserStopOrPauseRequest(message, turnItems, coordinatorThreadId)) {
+      const text = normalizeApostrophes(message.text?.trim() ?? "");
       const nextState: ActiveStopState = {
         scopedTaskKeys: extractScopedTaskKeys(text),
         readOnly: isReadOnlyLimitText(text),
@@ -451,10 +464,10 @@ function resolveActiveStopOrScopeLimit(
       continue;
     }
     if (isPerson) {
-      personStop = advanceStopState(personStop, entry.message);
-      otherStop = advanceStopState(otherStop, entry.message);
+      personStop = advanceStopState(personStop, message);
+      otherStop = advanceStopState(otherStop, message);
     } else {
-      otherStop = advanceStopState(otherStop, entry.message);
+      otherStop = advanceStopState(otherStop, message);
     }
   }
   const blocksAll =
@@ -464,6 +477,80 @@ function resolveActiveStopOrScopeLimit(
   return { blocksAll, blocksIncrement };
 }
 
+/**
+ * Walks stop-authority messages chronologically so a publication/merge/deploy
+ * hold ("Finish the film, don't publish") stays active across later follow-ups
+ * ("Use the blue logo") until a later stop-authority message explicitly lifts
+ * the hold. A person's own hold can only be lifted by a later genuine person
+ * message.
+ */
+function resolveActivePublicationHold(
+  orderedMessages: ReadonlyArray<MessageProvenanceSlice>,
+  turnItems?: ReadonlyArray<ControlTurnItemSlice>,
+): boolean {
+  let personHold = false;
+  let otherHold = false;
+  for (const message of orderedMessages) {
+    const text = normalizeApostrophes(message.text?.trim() ?? "");
+    if (text.length === 0) continue;
+    const isPerson = isGenuinePersonMessage(message, turnItems);
+    if (stripPublicationHoldClauses(text).hasPublicationHold) {
+      if (isPerson) personHold = true;
+      else otherHold = true;
+      continue;
+    }
+    if (isExplicitLiftPublicationHoldText(text)) {
+      if (isPerson) {
+        personHold = false;
+        otherHold = false;
+      } else {
+        otherHold = false;
+      }
+    }
+  }
+  return personHold || otherHold;
+}
+
+/**
+ * Resolves whether the latest assignment narrows increment continuation to
+ * specific task IDs (e.g. "Implement T-01 of increment 2143. Another worker
+ * takes T-02 and T-03.") or covers the whole increment (`null`). Clarifications
+ * preserve the active task scope; explicit widening/resume without task IDs or
+ * a whole-increment assignment clears the narrowing back to `null`.
+ */
+function resolveAssignedIncrementTaskKeys(
+  orderedMessages: ReadonlyArray<MessageProvenanceSlice>,
+  turnItems?: ReadonlyArray<ControlTurnItemSlice>,
+  coordinatorThreadId?: string | null,
+  incrementId?: string | undefined,
+): ReadonlySet<string> | null {
+  let assigned: Set<string> | null = null;
+  for (const message of orderedMessages) {
+    const text = normalizeApostrophes(message.text?.trim() ?? "");
+    if (text.length === 0) continue;
+    const taskKeys = extractAssignedIncrementTaskKeys(text);
+    const isResumeOrWiden = isExplicitResumeOrWidenDirective(message);
+    const isNewWork = isNewWorkAssignmentDirective(message);
+    const isStop = isUserStopOrPauseRequest(message, turnItems, coordinatorThreadId);
+    if (isResumeOrWiden && taskKeys.size === 0) {
+      assigned = null;
+      continue;
+    }
+    if (taskKeys.size > 0 && (isNewWork || isResumeOrWiden || isStop)) {
+      if (assigned !== null && isAdditiveTaskAssignmentText(text)) {
+        for (const key of taskKeys) assigned.add(key);
+      } else {
+        assigned = new Set(taskKeys);
+      }
+      continue;
+    }
+    if (isNewWork && taskKeys.size === 0 && messageTextTargetsIncrementOrTasks(text, incrementId)) {
+      assigned = null;
+    }
+  }
+  return assigned;
+}
+
 export function hasActiveStopOrScopeLimit(
   runs: ReadonlyArray<Pick<UnfinishedWorkRunSlice, "id" | "ordinal" | "userMessageId">>,
   messages: ReadonlyArray<MessageProvenanceSlice>,
@@ -471,13 +558,14 @@ export function hasActiveStopOrScopeLimit(
   coordinatorThreadId?: string | null,
   extraMessages?: ReadonlyArray<MessageProvenanceSlice | undefined>,
 ): boolean {
-  return resolveActiveStopOrScopeLimit(
+  const ordered = orderedStopAuthorityMessages(
     runs,
     messages,
     turnItems,
     coordinatorThreadId,
     extraMessages,
-  ).blocksAll;
+  );
+  return resolveActiveStopOrScopeLimit(ordered, turnItems, coordinatorThreadId).blocksAll;
 }
 
 function resolvePersonStopButtonState(
@@ -909,13 +997,16 @@ export function resolveSiblingIncrementOwnership(input: {
 
 /**
  * Remaining incomplete tasks on a manually bound active SpecWeave increment
- * owned by this thread, excluding any task actively leased by another worker.
+ * owned by this thread, excluding any task actively leased by another worker
+ * and intersected with `assignedTaskKeys` when the assignment scoped this
+ * thread to specific task IDs.
  */
 export function incrementRemainingTasksForContinuation(input: {
   readonly increment: ThreadIncrementProgress | undefined;
   readonly pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
   readonly siblingOwnsIncrement?: boolean | undefined;
   readonly siblingClaimedTaskIds?: ReadonlySet<string> | undefined;
+  readonly assignedTaskKeys?: ReadonlySet<string> | null | undefined;
 }): ReadonlyArray<{ readonly id: string; readonly title: string; readonly status: string }> {
   const { increment } = input;
   if (increment === undefined) return [];
@@ -925,6 +1016,10 @@ export function incrementRemainingTasksForContinuation(input: {
   if (increment.binding !== "manual") return [];
   if (!INCREMENT_ID_PATTERN.test(increment.incrementId)) return [];
   if (!increment.readable || increment.tasks.length === 0) return [];
+  const scopedTaskKeys =
+    input.assignedTaskKeys != null && input.assignedTaskKeys.size > 0
+      ? input.assignedTaskKeys
+      : null;
   return increment.tasks
     .filter((task) => {
       if (
@@ -934,6 +1029,12 @@ export function incrementRemainingTasksForContinuation(input: {
         task.status !== "released"
       ) {
         return false;
+      }
+      if (scopedTaskKeys !== null) {
+        const key = taskKeyForIncrementTaskId(task.id);
+        if (key === null || !scopedTaskKeys.has(key)) {
+          return false;
+        }
       }
       if (input.siblingClaimedTaskIds?.has(task.id) === true) {
         return false;
@@ -1239,12 +1340,17 @@ export function decideUnfinishedWorkContinuation(input: {
   ) {
     return null;
   }
-  const stopResolution = resolveActiveStopOrScopeLimit(
+  const orderedAuthority = orderedStopAuthorityMessages(
     input.runs,
     input.messages,
     input.allTurnItems,
     input.coordinatorThreadId,
     [triggerMessage, lastPersonMessage],
+  );
+  const stopResolution = resolveActiveStopOrScopeLimit(
+    orderedAuthority,
+    input.allTurnItems,
+    input.coordinatorThreadId,
     input.increment?.incrementId,
   );
   const stopButtonResolution = resolvePersonStopButtonState(
@@ -1256,19 +1362,33 @@ export function decideUnfinishedWorkContinuation(input: {
   );
   const blocksIncrementFromPriorStop =
     stopResolution.blocksIncrement || stopButtonResolution.blocksIncrement;
-  const userSetPublicationHold = [triggerMessage, lastPersonMessage].some(
-    (msg) =>
-      msg?.text !== undefined &&
-      stripPublicationHoldClauses(normalizeApostrophes(msg.text)).hasPublicationHold,
+  const userSetPublicationHold = resolveActivePublicationHold(orderedAuthority, input.allTurnItems);
+  const assignedTaskKeys = resolveAssignedIncrementTaskKeys(
+    orderedAuthority,
+    input.allTurnItems,
+    input.coordinatorThreadId,
+    input.increment?.incrementId,
   );
   const readOnlyOrSideQuestion =
     isPersonSideQuestion(triggerMessage, input.allTurnItems) ||
     isReadOnlyOrReviewRequest(triggerMessage, input.allTurnItems, input.coordinatorThreadId);
+  const completedRunHasWorkProgress = input.completedRunTurnItems.some((item) =>
+    WORK_PROGRESS_TURN_ITEM_TYPES.has(item.type),
+  );
+  const triggerIsWorkOrResumeDirective =
+    isExplicitResumeOrWidenDirective(triggerMessage) ||
+    isNewWorkAssignmentDirective(triggerMessage) ||
+    isUnfinishedWorkContinuationMessageId(triggerMessage?.id);
+  const briefAckOfNonDirective =
+    !completedRunHasWorkProgress &&
+    !triggerIsWorkOrResumeDirective &&
+    isBriefAcknowledgmentReply(cleanedReply);
   const admission = detectUnfinishedWorkAdmission(input.completedAssistantText, {
     requireExplicitPrematureStop: readOnlyOrSideQuestion,
   });
   const skipIncrementForTurn =
-    blocksIncrementFromPriorStop || (!admission.matched && readOnlyOrSideQuestion);
+    blocksIncrementFromPriorStop ||
+    (!admission.matched && (readOnlyOrSideQuestion || briefAckOfNonDirective));
   const remainingTasks = skipIncrementForTurn
     ? []
     : incrementRemainingTasksForContinuation({
@@ -1276,6 +1396,7 @@ export function decideUnfinishedWorkContinuation(input: {
         pullRequests: input.thread.pullRequests,
         siblingOwnsIncrement: input.siblingOwnsIncrement,
         siblingClaimedTaskIds: input.siblingClaimedTaskIds,
+        assignedTaskKeys,
       });
   if (remainingTasks.length > 0 && input.increment !== undefined) {
     const remainingTaskIds = remainingTasks.map((task) => task.id);

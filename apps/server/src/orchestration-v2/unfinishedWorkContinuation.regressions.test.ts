@@ -661,7 +661,13 @@ describe("unfinishedWorkContinuation regressions", () => {
           completedRunTurnItems: [],
           completedAssistantText: "Working through the increment.",
           defersToParent: false,
-          increment: activeIncrement(),
+          increment: activeIncrement({
+            tasks: [
+              { id: "T-01", title: "Done task", status: "done" },
+              { id: "T-02", title: "Remaining task", status: "planned" },
+              { id: "T-03", title: "Third task", status: "planned" },
+            ] as never,
+          }),
         })?.kind,
         `expected resume directive to lift limit: ${resumePrompt}`,
       ).toBe("increment");

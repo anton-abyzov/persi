@@ -31,8 +31,9 @@ export const FULL_ACCESS_POLICY_REFUSAL_PREFIX =
  * pattern so a card that touches a real boundary is never blocked.
  */
 const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
-  // Credentials, sign-ins, passwords, lock screen, pairing, and protected OS prompts.
+  // Credentials, sign-ins, passwords, key rotation, lock screen, pairing, and protected OS prompts.
   /\b(?:password|passcode|passkey|2fa|two-factor|otp|touch id|face id|lock screen|keychain|password manager|1password|bitwarden|lastpass|dashlane|captcha|robot check|human verification|sign[- ]?in|log[- ]?in|oauth|api key|credentials?|secrets?|access token|refresh token|auth token|sso|jwt|rbac|session cookies?)\b/i,
+  /\b(?:rotat(?:e|es|ing|ed)|revok(?:e|es|ing|ed)|regenerat(?:e|es|ing|ed)|invalidat(?:e|es|ing|ed)|replac(?:e|es|ing|ed))\b[^.!?\n]{0,40}\b(?:keys?|secrets?|tokens?|credentials?|certs?|certificates?|passwords?)\b|\b(?:customer|signing|encryption|decryption|master|private|ssh|gpg|tls|ssl|webhook|service)\s+keys?\b/i,
   /\b(?:pair(?:ing)?\s+(?:a\s+|the\s+|this\s+|your\s+|my\s+|new\s+|diagnostic\s+|chrome\s+|browser\s+|device\s+)?(?:device|machine|browser|chrome|phone|extension|session|profile|mac|iphone)|(?:device|chrome|browser|diagnostic)\s+pairing|temporary\s+session|new\s+(?:browser|chrome|temporary)\s+session)\b/i,
   /\b(?:unlock(?:ing)?\s+(?:the\s+)?(?:mac|screen|machine|device|keychain)|auth(?:entication|orization)?\s+(?:changes?|flows?|providers?|migrations?|configs?|polic(?:y|ies)|middleware|layers?|guards?|handlers?|logic|systems?|modules?|checks?|prs?|pull requests?)|(?:change|changes|changing|changed|modify|modifies|modifying|modified|update|updates|updating|updated|refactor|refactors|refactoring|refactored|rewrite|rewrites|rewriting|rewritten|touch|touches|touching|edit|edits|editing|alter|alters|altering|disable|disables|disabling|disabled|remove|removes|removing|removed|delete|deletes|deleting|deleted|drop|drops|dropping|dropped|bypass|bypasses|bypassing|bypassed|replace|replaces|replacing|replaced|strip|strips|stripping|stripped|weaken|weakens|weakening|weakened|relax|relaxes|relaxing|relaxed|turn(?:s|ing|ed)?\s+off|add|adds|adding|added|switch|switches|switching|switched|migrate|migrates|migrating|migrated)\b[^.!?\n]{0,35}\b(?:auth|authentication|authorization))\b/i,
   /\b(?:system settings|system preferences|tcc|privacy (?:&|and) security|privacy consent|full disk access|screen recording|accessibility permission|macos permission|native permission|os permission)\b/i,
@@ -66,9 +67,15 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:makes?|making|turns?|turning|sets?|setting|switches?|switching|flips?|flipping)\b[^.!?\n]{0,40}\b(?:public|open[- ]source|visible\s+to\s+(?:everyone|all|the\s+public)|world[- ]readable)\b/i,
   // Another person's device, physical-only checks, legal/rights confirmations.
   /\b(?:another person(?:'s)?|someone else(?:'s)?\s+(?:device|machine|account|computer|phone)|physical check|only (?:a human|you) can|legal|copyright|license agreement|trademark|nda|terms of service|rights clearance)\b/i,
-  // Limits, stops, pauses, holds, or declines the user themselves set.
+  // Limits, stops, pauses, holds, or declines the user or a named person/stakeholder set.
   /\b(?:you\s+(?:asked|told|ruled|instructed|set|requested|specified|said|stopped|paused|halted|cancel(?:ed|led)|aborted|declined|rejected|held|put\b[^.!?\n]{0,40}\bon\s+hold)|your\s+(?:rule|limit|instruction|constraint|ban|stop|pause|hold|decline|directive)|(?:stopped|paused|halted|cancel(?:ed|led)|declined)\s+by\s+(?:you|the\s+user)|per\s+your|outright\s+ban)\b/i,
+  /\b(?:asked\s+(?:us\s+|me\s+)?to\s+(?:hold|wait|pause|stop|delay|block|defer|keep\b[^.!?\n]{0,30}\bon\s+hold)|put\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|release|branch|deploy))\s+on\s+hold|requested\s+(?:a\s+)?(?:hold|pause|delay)|wants?\s+to\s+(?:review|approve|check|sign\s+off)\s+(?:it\s+|this\s+)?(?:first|before)|told\s+(?:us|me)\s+(?:not\s+to|to\s+(?:hold|wait|pause|stop))|objected\s+to|blocked\s+by\s+(?!gate\s+\d+\b)[a-z])\b/i,
 ];
+
+// First-person permission framing (excludes "should we" so product/UX design questions
+// like "Should we open links in a new browser window?" are never refused as computer use).
+const FIRST_PERSON_PERMISSION_FRAMING =
+  /(?:(?<!\b(?:how|what|where|when|why|which|who)\s+)\b(?:may i|can i|should i)\b|\b(?:do you (?:authorize|allow|approve|want me to)|ok(?:ay)? (?:to|if i)|permission to|authorize me to|approve|approval to|needs? your (?:ok|okay|go-ahead|approval|sign[- ]?off|say)|is your call|go ahead (?:and|with)|proceed (?:to|with)|want me to|ready to)\b|\b(?:run it|proceed)\?)/i;
 
 const PERMISSION_FRAMING =
   /(?:(?<!\b(?:how|what|where|when|why|which|who)\s+)\b(?:may i|can i|should i|should we)\b|\b(?:do you (?:authorize|allow|approve|want me to)|ok(?:ay)? (?:to|if i)|permission to|authorize me to|approve|approval to|needs? your (?:ok|okay|go-ahead|approval|sign[- ]?off|say)|is your call|go ahead (?:and|with)|proceed (?:to|with)|want me to|ready to)\b|\b(?:run it|proceed)\?)/i;
@@ -410,6 +417,9 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
   }
 
   const allowOpenQuestionFraming = isPlainYesNoOptionPair(question.options);
+  const hasComputerUseFraming =
+    FIRST_PERSON_PERMISSION_FRAMING.test(questionOnly) ||
+    IMPERATIVE_PROCESS_START.test(questionOnly);
   const hasFraming =
     PERMISSION_FRAMING.test(questionOnly) ||
     (allowOpenQuestionFraming && OPEN_QUESTION_FRAMING.test(questionOnly)) ||
@@ -417,7 +427,7 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
   const hasRealAlternatives = hasSubstantiveAlternativeOptions(question.options);
 
   if (
-    hasFraming &&
+    hasComputerUseFraming &&
     !hasRealAlternatives &&
     !PRODUCT_WINDOW_BEHAVIOR_QUESTION.test(questionForWindowChecks) &&
     (ORDINARY_WINDOW_ACTION.test(questionForWindowChecks) ||
