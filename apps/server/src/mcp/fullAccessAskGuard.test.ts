@@ -1306,5 +1306,21 @@ describe("fullAccessAskRefusal", () => {
       ask("May I switch to the Preview window on my Mac?", [{ label: "Yes" }, { label: "No" }])
         ?.category,
     ).toBe("ordinary_computer_use");
+
+    // Round 44: routine process approval recall ("Build and test the app?",
+    // "Approve closing increment 2143?", "Can I merge this and ship it?").
+    for (const routineCard of [
+      "Build and test the app?",
+      "Approve closing increment 2143?",
+      "Can I merge this and ship it?",
+    ]) {
+      expect(
+        ask(routineCard, [{ label: "Yes" }, { label: "No" }])?.category,
+        `expected routine process refusal for: ${routineCard}`,
+      ).toBe("process_step_approval");
+    }
+    expect(
+      ask("Can I merge this and ship the launch blog post?", [{ label: "Yes" }, { label: "No" }]),
+    ).toBeNull();
   });
 });

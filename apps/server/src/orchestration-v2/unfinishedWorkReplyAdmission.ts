@@ -216,13 +216,13 @@ const BLOCKED_OR_EXTERNAL_FAILURE_CAUSE = new RegExp(
 );
 
 const REPORTED_SOURCE_STATEMENT =
-  /\b(?:the\s+)?(?:docs?|documentation|spec|readme|comment|issue|ticket|pr|error|warning|log|message|upstream|changelog|manual|guide)\s+(?:says?|states?|notes?|mentions?|claims?|warns?|indicates?|reports?|shows?)\s+(?:that\s+)?/iu;
+  /\b(?:the\s+|this\s+|my\s+|our\s+)?(?:docs?|documentation|spec|readme|comment|issue|ticket|pr|error|warning|log|message|upstream|changelog|manual|guide|audit|report|review|analysis|scan|inspection|investigation|check|summary|findings?)\s+(?:says?|states?|notes?|mentions?|claims?|warns?|indicates?|reports?|shows?|found|discovered|identified|flagged|concluded|revealed|confirmed|observed|detected)\s+(?:that\s+)?/iu;
 
 export const REQUESTED_STOP_ACKNOWLEDGMENT =
   /\b(?:stopped|paused|halted|stopping|pausing)\b[^.!?\n]{0,40}\b(?:as\s+(?:you\s+)?(?:asked|requested|instructed)|per\s+your\s+(?:request|instruction|stop)|at\s+your\s+request|upon\s+your\s+request)\b|\b(?:as\s+(?:you\s+)?(?:asked|requested|instructed)|per\s+your\s+(?:request|instruction|stop))\b[^.!?\n]{0,40}\b(?:stopped|paused|halted|stopping|pausing|left\s+(?:the\s+rest|it)|not\s+continuing)\b/iu;
 
 const REPLY_STATES_PAUSED_OR_STOPPED =
-  /(?:^|\n)\s*(?:(?:ok(?:ay)?|understood|got\s+it|sure|noted|alright|all\s+right)[,\s.!—–-]+)?(?:(?:i(?:'ve|\s+have|\s+am|'m)?\s+|work\s+is\s+|the\s+(?:work|task|increment)\s+is\s+)?(?:paused|stopped|halted|stopping|pausing|holding(?:\s+off)?|on\s+hold|standing\s+by|parked|shelved|abandoned|cancelled|canceled))(?=\s*(?:$|[.,!?;—–-](?=$|\s|["')\]])|\b(?:here|now|for\s+(?:now|today|tonight)|as\s+requested|until\b|the\s+(?:work|task|increment|remaining))\b))/iu;
+  /(?:(?:^|\n)\s*(?:(?:ok(?:ay)?|understood|got\s+it|sure|noted|alright|all\s+right)[,\s.!—–-]+)?(?:(?:i(?:'ve|\s+have|\s+am|'m)?\s+|work\s+is\s+|the\s+(?:work|task|increment)\s+is\s+)?(?:paused|stopped|halted|stopping|pausing|holding(?:\s+off)?|on\s+hold|standing\s+by|parked|shelved|abandoned|cancelled|canceled))(?=\s*(?:$|[.,!?;—–-](?=$|\s|["')\]])|\b(?:here|now|for\s+(?:now|today|tonight)|as\s+requested|until\b|the\s+(?:work|task|increment|remaining))\b))|(?:^|[.!?\n]\s*)(?:(?:ok(?:ay)?|understood|got\s+it|sure|noted|alright|all\s+right)[,\s.!—–-]+)*(?:i(?:'ll|\s+will|'m|\s+am)\s+wait(?:ing)?\s+(?:for\s+(?:you|your\b)|until\s+you\b|here(?=\s*(?:$|[.,!?;—–-])))|i(?:'ll|\s+will)\s+wait(?=\s*(?:$|[.,!?;—–-]))))/iu;
 
 export function replyAcknowledgesStopOrPause(cleanedReply: string): boolean {
   if (cleanedReply.length === 0) return false;
@@ -232,7 +232,7 @@ export function replyAcknowledgesStopOrPause(cleanedReply: string): boolean {
 }
 
 const REVIEW_REPORT_CONTEXT =
-  /\b(?:i\s+(?:have\s+)?reviewed\s+(?:the\s+|this\s+|your\s+)?(?:pr|pull\s+request|diff|patch|branch|changes?|code)\b|review\s+(?:summary|findings?|verdict|comments?|notes?)\b|verdict\s*:\s*(?:fix\s+first|request\s+changes|changes\s+requested|not\s+ready)\b)/iu;
+  /(?:\b(?:i\s+(?:have\s+)?reviewed\s+(?:the\s+|this\s+|your\s+)?(?:pr|pull\s+request|diff|patch|branch|changes?|code)\b|review\s+(?:summary|findings?|verdict|comments?|notes?)\b|verdict\s*:\s*(?:fix\s+first|request\s+changes|changes\s+requested|not\s+ready)\b|(?:the\s+|this\s+)?(?:audit|report|analysis|inspection|investigation|scan)\s+(?:found|discovered|identified|flagged|concluded|revealed)\b)|(?:^|\n)\s*(?:done\s*:\s*)?(?:here(?:'s|\s+is|\s+are))\s+(?:the\s+|a\s+|an\s+|your\s+|my\s+)?(?:audit|report|review|analysis|summary|status\s+(?:report|update|check)|findings?)\b)/iu;
 
 const BLOCKED_PRIOR_NEGATOR =
   /\b(?:not|no\s+longer|never|without(?:\s+being)?|none|zero|nothing(?:\s+(?:else|here|there))?(?:\s+(?:is|are|remains?))?|no(?:\s+(?:one|task|tasks|work|step|steps|item|items|part|parts))?(?:\s+(?:is|are))?|neither(?:\s+(?:is|are))?)\s*$/iu;

@@ -300,7 +300,7 @@ function resolveActiveStopOrScopeLimit(
       !isAdditiveTaskAssignmentText(text) &&
       !messageTargetsIncrementOrTasks(message, incrementId) &&
       !isExplicitLiftPublicationHoldText(text) &&
-      !/^(?:finish|complete|deliver|ship)\s+(?:the\s+|this\s+)?(?:film|video|app|feature|project|migration|work|everything|all)\b/iu.test(
+      !/^(?:(?:ok(?:ay)?|alright|all\s+right|sure|great|now|then|please|go\s+ahead(?:\s+and)?|just|let's|lets)[\s,!.:—–-]+)*(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?(?:finish|complete|implement|build|deliver|ship|do|execute|carry\s+out|wrap\s+up|close|merge)\s+(?:(?:it|this|that|them)(?:\s+(?:all|up|out|now))?(?=\s*(?:$|[.,!?;—–-]|\b(?:all|up|out|now|please|pls|plz|thanks|thank\s+you|and|but|without|before|after|then|so)\b))|(?:the\s+|this\s+)?(?:film|video|app|feature|project|migration|work|everything|all)\b)/iu.test(
         text,
       )
     ) {
@@ -1072,14 +1072,6 @@ export function decideUnfinishedWorkContinuation(input: {
     !blocksIncrementFromPriorStop &&
     latestAuthorityMessage !== undefined &&
     isInformationalNoteFollowupText(latestAuthorityText, { skipStopCheck: true });
-  const latestIsNeutralWorkFollowup =
-    hasPriorWorkAuthority &&
-    !blocksIncrementFromPriorStop &&
-    !readOnlyOrSideQuestion &&
-    latestAuthorityMessage !== undefined &&
-    !authorityMemo.isStop(latestAuthorityText) &&
-    !authorityMemo.isLimited(latestAuthorityNormalized) &&
-    !authorityMemo.hasUnnegatedStop(latestAuthorityNormalized);
   const latestIsPassiveWorkFollowup = latestIsPureAckFollowup || latestIsInformationalFollowup;
   const nonDirectiveWithoutWorkProgress =
     !completedRunHasWorkProgress &&
@@ -1091,11 +1083,7 @@ export function decideUnfinishedWorkContinuation(input: {
     !latestIsWorkOrResumeDirective &&
     !initialBriefTargetsBoundIncrement &&
     !latestIsPassiveWorkFollowup &&
-    !(
-      hasLaterAuthorityFollowup &&
-      (latestIsSteeringFollowup || latestIsNeutralWorkFollowup) &&
-      completedRunHasWorkProgress
-    );
+    !(hasLaterAuthorityFollowup && latestIsSteeringFollowup && completedRunHasWorkProgress);
   const activeIncrementIds = new Set<string>();
   const boundIncNum = boundIncrementNumber(input.increment?.incrementId);
   if (boundIncNum !== null && !blocksIncrementFromPriorStop) activeIncrementIds.add(boundIncNum);

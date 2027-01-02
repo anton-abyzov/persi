@@ -92,7 +92,7 @@ const PLAIN_YES_OPTION_LABEL =
   /^(?:yes|yeah|yep|ok(?:ay)?|sure|proceed|go\s+ahead|continue|do\s+it|run\s+it|merge(?:\s+it)?|approve)$/i;
 
 const IMPERATIVE_PROCESS_START =
-  /^(?:merge|squash|rebase|ship|run|re-?run|re-?scan|start|continue|resume|retry|install|commit|push|close|complete|review|re-review|delete|remove|clean ?up|minimize|minimise|hide|restore|open|switch)\b/i;
+  /^(?:merge|squash|rebase|ship|run|re-?run|re-?scan|build|test|lint|format|typecheck|verify|check|start|continue|resume|retry|install|commit|push|close|complete|review|re-review|delete|remove|clean ?up|minimize|minimise|hide|restore|open|switch)\b/i;
 
 const PRODUCT_WINDOW_BEHAVIOR_QUESTION =
   /\b(?:(?:make|have|let)\s+the\s+app\b|on\s+(?:launch|startup|boot|resume)|window\s+(?:position|size|bounds|state|layout|geometry)|(?:remember|save|persist)\s+(?:the\s+)?(?:last\s+)?window)\b/i;
@@ -118,7 +118,7 @@ const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
       "\\b(?:merge\\s+and\\s+ship(?:\\s+(?:it|now|this(?:\\s+(?:pr|pull request|branch|fix|commit))?|",
       "the\\s+(?:pr|pull request|branch|fix|commit)))?(?=\\s*(?:$|[?!.,;]))|",
       "(?:ok(?:ay)?\\s+to|ready\\s+to|(?:should|may|can|shall)\\s+(?:i|we)|approve)\\s+merg(?:e|ing)(?=\\s*(?:$|[?!.,;]))|",
-      "merg(?:e|ing)\\s+(?:it(?:\\s+now)?|now)(?=\\s*(?:$|[?!.,;]))|",
+      "merg(?:e|ing)\\s+(?:(?:it|this)(?:\\s+now)?|now)(?=\\s*(?:$|[?!.,;]))|",
       "merg(?:e|ing)\\b[^.!?\\n]{0,60}\\b(?:(?:pr|pull request)(?:\\s*#?\\d+)?|",
       "(?:this|the)\\s+(?:(?:[a-z0-9_-]+\\s+){0,3}(?:(?:pr|pull request)(?:\\s*#?\\d+)?|branch|commit|fix)|change))",
       "(?:\\s+(?:now(?:\\s+that\\s+(?:(?:all|the|every)\\s+)?(?:required\\s+)?(?:ci|checks?|tests?|build|reviews?|it)\\s+",
@@ -151,11 +151,11 @@ const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
   /\b(?:git\s+(?:commit|push|branch|checkout|rebase|tag|config)|commit\b[^.!?\n]{0,40}\b(?:changes|files|work|branch)|create\s+(?:a\s+)?branch|push(?:ing)?\s+(?:(?:the|this|these|my|our)\s+)?(?:branch|changes|commits?|work)\b(?![^.!?\n]{0,30}\bto\s+(?:(?:the|a|an|this|that|our|my)\s+)?(?:prod(?:uction)?|staging|live|customers?|users?|clients?|subscribers?|npm|pypi|(?:public|upstream|external|open[- ]source)\s+(?:repo(?:sitory)?|remote|fork|mirror|branch|github)|upstream)\b)|open\s+(?:a\s+)?(?:pr|pull request)(?![^.!?\n]{0,40}\b(?:to|on|in|against|for)\s+(?:(?:the|an?)\s+)?(?:upstream|external|public|open[- ]source|third[- ]party|client|customer|partner|(?:[a-z0-9_-]+\s+)?(?:repo|repository|project|fork))\b)|post(?:ing)?\s+(?:(?:a|the|this)\s+)?(?:comment\s+|update\s+)?(?:to|on)\s+(?:(?:the|this)\s+)?(?:pr|pull\s+request)\b|author\s+email)\b/i,
   /\binstall(?:ing)?\b[^.!?\n]{0,60}\b(?:locked\s+)?(?:dependencies|deps|packages|node_modules|lockfile)\b/i,
   /\bclean(?:ing)?\s+up\s+(?:the\s+)?(?:temp|temporary)\s+files?\b/i,
-  /\b(?:start|begin|continue|resume|proceed with|close|complete|finish)\b[^.!?\n]{0,60}\b(?:planned work|(?:the|this)\s+plan|(?:the|this)\s+task|(?:the|this)\s+increment|increment\s+\d{4}|\d{4}-[a-z0-9-]+|the implementation|next task|next step)\b|\b(?:close|complete)\s+(?:increment|\d{4})\b/i,
+  /\b(?:start(?:ing)?|begin(?:ning)?|continu(?:e|ing)|resum(?:e|ing)|proceed(?:ing)?\s+with|clos(?:e|ing)|complet(?:e|ing)|finish(?:ing)?)\b[^.!?\n]{0,60}\b(?:planned work|(?:the|this)\s+plan|(?:the|this)\s+task|(?:the|this)\s+increment|increment\s+\d{4}|\d{4}-[a-z0-9-]+|the implementation|next task|next step)\b|\b(?:clos(?:e|ing)|complet(?:e|ing))\s+(?:increment|\d{4})\b/i,
 ];
 
 const LEADING_STEP_FRAMING =
-  /^(?:(?:should|may|can|shall|would|could)\s+(?:i|we)\s+|(?:do\s+you\s+want\s+me\s+to|would\s+you\s+like\s+(?:me|us)\s+to|want\s+me\s+to|ok(?:ay)?\s+to|ready\s+to|please|just|also|then|now|i(?:'ll|\s+will)|we(?:'ll|\s+will))\s+)*/iu;
+  /^(?:(?:should|may|can|shall|would|could)\s+(?:i|we)\s+|(?:do\s+you\s+want\s+me\s+to|would\s+you\s+like\s+(?:me|us)\s+to|want\s+me\s+to|ok(?:ay)?\s+to|ready\s+to|approve(?:\s+me)?|please|just|also|then|now|i(?:'ll|\s+will)|we(?:'ll|\s+will))\s+)*/iu;
 
 const STATUS_OR_CONDITION_CLAUSE =
   /^(?:(?:if|when|since|now\s+that)\s+)?(?:(?:all|both|the|every|our|this|these|remaining)\s+)?(?:(?:\d+(?:\/\d+)?\s+)?(?:ci|checks?|tests?|test\s+suites?|suites?|files?|packages?|build|lint|typecheck|verification|pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|reviews?|findings?|issues?|fixes?|blockers?|work|tasks?|changes?|everything|it)\s+(?:(?:is|are|was|were|have|has|had|looks?|look|came\s+back)\s+)?(?:pass(?:es|ed|ing)?|succeed(?:s|ed)?|complete(?:s|d)?|finish(?:es|ed)?|green|clean|ready|fixed|resolved|done|clear|good|verified)(?:\s+(?:green|clean|ready|fixed|resolved|done|complete|completed|finished|passing|passed|verified|to\s+(?:merge|review|ship|continue|proceed|go)))?|ready\s+(?:for|to)\s+(?:review|re-?review|merge|tests?|checks?|ci|verification|continue|proceed)|no\s+(?:open\s+)?(?:findings?|issues?|errors?|failures?|blockers?)|(?:the\s+)?review(?:er)?s?\s+approved(?:\s+(?:it|this|the\s+(?:pr|pull\s+request)))?)\s*[.!?]*$/iu;
@@ -420,7 +420,7 @@ const BARE_SHIP_STEP = /^ship(?:\s+it)?(?:\s+now)?$/iu;
 const BARE_EXTRA_ROUND_STEP =
   /^(?:run|do|start|trigger)\s+(?:another|one\s+more|an?\s+extra|a\s+(?:second|third|fourth|fifth|\d+(?:st|nd|rd|th)))\s+round$/iu;
 const ROUTINE_PR_MERGE_STEP =
-  /\b(?:merge|squash)\b[^.!?\n]{0,60}\b(?:pr|pull\s+request|branch|fix|change|commit)\b|\bmerge\s+(?:it|now)\b/i;
+  /\b(?:merge|squash)\b[^.!?\n]{0,60}\b(?:pr|pull\s+request|branch|fix|change|commit)\b|\bmerge\s+(?:it|this|now)\b/i;
 
 function stripLeadingStepFraming(step: string): string {
   return step

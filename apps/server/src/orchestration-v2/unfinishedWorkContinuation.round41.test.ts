@@ -750,3 +750,129 @@ ${hexBlob}`,
     expect(decision?.kind).toBe("increment");
   });
 });
+
+describe("decideUnfinishedWorkContinuation (review round 44)", () => {
+  it("fails closed on unrecognized or hesitant person follow-ups even when tools ran", () => {
+    const hesitationsAndUnrecognized = [
+      "Hang on",
+      "Hang on a sec",
+      "Hang tight",
+      "Not so fast",
+      "Slow down",
+      "Let me think about it",
+      "Let me rethink this",
+      "Give me a chance to review before the rest",
+      "This is the wrong direction",
+      "Погоди",
+      "Something feels off with the whole approach here",
+    ];
+    for (const followup of hesitationsAndUnrecognized) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMsg("msg-1", "Build increment 2143", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", followup, "2027-01-01T10:05:00.000Z"),
+          ],
+          subagents: [],
+          increment: twoTaskIncrement("done", "planned"),
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "command_execution" }],
+          completedAssistantText: "Understood. I will wait for you.",
+          defersToParent: false,
+        }),
+        followup,
+      ).toBeNull();
+    }
+  });
+
+  it("keeps bound increment active on pronoun-object continuation directives ('Finish it', 'Implement it', 'Complete it', 'Build it')", () => {
+    for (const directive of [
+      "Finish it",
+      "Implement it",
+      "Complete it",
+      "Build it",
+      "Finish it all",
+      "Finish it but do not publish",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMsg("msg-1", "Build increment 2143", "2027-01-01T10:00:00.000Z"),
+          personMsg("msg-2", directive, "2027-01-01T10:05:00.000Z"),
+        ],
+        subagents: [],
+        increment: twoTaskIncrement("done", "planned"),
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "T-01 is committed.",
+        defersToParent: false,
+      });
+      expect(decision?.kind, directive).toBe("increment");
+      if (directive.includes("do not publish")) {
+        expect(decision?.preservesPublicationHold, directive).toBe(true);
+      }
+
+      // Subsequent steering follow-up still continues too.
+      const laterSteering = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-3" },
+        ],
+        messages: [
+          personMsg("msg-1", "Build increment 2143", "2027-01-01T10:00:00.000Z"),
+          personMsg("msg-2", directive, "2027-01-01T10:05:00.000Z"),
+          personMsg("msg-3", "Use the blue logo.", "2027-01-01T10:10:00.000Z"),
+        ],
+        subagents: [],
+        increment: twoTaskIncrement("done", "planned"),
+        completedRunId: "run-3",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Updated the logo.",
+        defersToParent: false,
+      });
+      expect(laterSteering?.kind, `steering after ${directive}`).toBe("increment");
+    }
+  });
+
+  it("treats report and audit deliverables as read-only and ignores unfinished code reported as audit findings", () => {
+    for (const reply of [
+      "Done: the audit found that the billing refactor is incomplete in main.",
+      "Here is the audit. The export feature is not finished yet; the rest works.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [
+            personMsg(
+              "msg-1",
+              "Create a report on the state of the billing refactor",
+              "2027-01-01T10:00:00.000Z",
+            ),
+          ],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "command_execution" }],
+          completedAssistantText: reply,
+          defersToParent: false,
+        }),
+        reply,
+      ).toBeNull();
+    }
+  });
+});
