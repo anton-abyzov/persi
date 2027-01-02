@@ -2287,6 +2287,10 @@ const layerWsRpc = (
         Effect.all({
           pairingLinks: serverAuth.listPairingLinks(),
           clientSessions: serverAuth.listClientSessions(currentSessionId),
+          staticTokenNotices:
+            serverAuth.listStaticMcpTokenNotices !== undefined
+              ? serverAuth.listStaticMcpTokenNotices()
+              : Effect.succeed([]),
         }).pipe(
           Effect.mapError(
             (error) =>
@@ -4087,9 +4091,28 @@ const layerWsRpc = (
               const liveEvents: Stream.Stream<AuthAccessStreamEvent> = accessChanges.pipe(
                 Stream.mapEffect((change) =>
                   Ref.updateAndGet(revisionRef, (revision) => revision + 1).pipe(
-                    Effect.map((revision) =>
-                      toAuthAccessStreamEvent(change, revision, currentSessionId),
-                    ),
+                    Effect.flatMap((revision) => {
+                      const shouldRefreshSnapshot =
+                        change.type === "clientRemoved" ||
+                        (change.type === "clientUpserted" &&
+                          change.clientSession.subject === EnvironmentAuth.MCP_CLIENT_SUBJECT);
+                      if (!shouldRefreshSnapshot) {
+                        return Effect.succeed(
+                          toAuthAccessStreamEvent(change, revision, currentSessionId),
+                        );
+                      }
+                      return loadAuthAccessSnapshot().pipe(
+                        Effect.map((payload): AuthAccessStreamEvent => ({
+                          version: 1,
+                          revision,
+                          type: "snapshot",
+                          payload,
+                        })),
+                        Effect.orElseSucceed(() =>
+                          toAuthAccessStreamEvent(change, revision, currentSessionId),
+                        ),
+                      );
+                    }),
                   ),
                 ),
               );

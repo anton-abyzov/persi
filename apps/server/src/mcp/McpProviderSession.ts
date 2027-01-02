@@ -8,6 +8,12 @@ export interface McpProviderSessionConfig {
   readonly endpoint: string;
   readonly authorizationHeader: string;
   /**
+   * The thread's CLI credential: a token of its own, held to the thread's
+   * project at every call (McpCliAccess). It goes to the thread's shell; the
+   * agent's MCP client keeps `authorizationHeader`.
+   */
+  readonly cliAuthorizationHeader?: string;
+  /**
    * Owner-only file holding the thread's current `{ endpoint, authorization }`.
    * Out-of-process bridges re-read it after a 401 so a credential that moved
    * (new endpoint, revoked generation) is picked up without restarting the
@@ -29,6 +35,35 @@ export interface McpProviderSessionConfig {
    * already pointed at the server's daemon; the agent never handles a token.
    */
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Where a thread's own CLI calls go and with what. A `specweave-studio thread`,
+ * `routine` or `mcp` call made from an agent's shell presents the thread's
+ * CLI credential: a token of its own that the server holds to the thread's
+ * project and current modes at every call (McpCliAccess). The agent's own MCP
+ * credential never goes there, and the CLI never mints a token of its own.
+ */
+export const THREAD_CLI_MCP_URL_ENV = "SPECWITHCODE_THREAD_MCP_URL";
+export const THREAD_CLI_MCP_AUTHORIZATION_ENV = "SPECWITHCODE_THREAD_MCP_AUTHORIZATION";
+/** Names that carry a thread's credential; an inherited environment drops every one. */
+export const THREAD_CLI_MCP_ENV_PREFIX = "SPECWITHCODE_THREAD_MCP_";
+
+/**
+ * The thread CLI variables for one provider session's credential, or none
+ * when the session has none. Only per-thread routes may carry them: a
+ * per-thread process environment or per-thread config sent over stdin, never
+ * a command line or a process shared by several threads.
+ */
+export function threadCliCredentialEnvironment(
+  session: Pick<McpProviderSessionConfig, "endpoint" | "cliAuthorizationHeader"> | undefined,
+): Readonly<Record<string, string>> {
+  return session?.cliAuthorizationHeader === undefined
+    ? {}
+    : {
+        [THREAD_CLI_MCP_URL_ENV]: session.endpoint,
+        [THREAD_CLI_MCP_AUTHORIZATION_ENV]: session.cliAuthorizationHeader,
+      };
 }
 
 /** Provider env with the device variables applied over `base`, or `base` untouched. */

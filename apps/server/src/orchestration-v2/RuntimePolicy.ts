@@ -27,7 +27,9 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -46,6 +48,7 @@ import {
 } from "./checkoutTrustForCwd.ts";
 import * as ServerConfig from "../config.ts";
 import { ensureProjectRuntimeRoot } from "../project/ProjectRuntimeRoot.ts";
+import { resolvePolicyProjectAdditionalDirectories } from "../project/ProjectEnvironmentRuntime.ts";
 import { resolveRunFolder, type RunFolder } from "../project/ProjectRunFolder.ts";
 import {
   conversationIsNarrow,
@@ -92,7 +95,7 @@ export interface RuntimePolicyV2Shape {
   readonly resolve: (input: {
     readonly thread: OrchestrationV2AppThread;
     readonly modelSelection: ModelSelection;
-  }) => Effect.Effect<ProviderAdapterV2RuntimePolicyType, RuntimePolicyV2Error>;
+  }) => Effect.Effect<ProviderAdapterV2RuntimePolicyType, RuntimePolicyResolveError>;
 }
 
 export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePolicyV2Shape>()(
@@ -147,6 +150,8 @@ export const layerFromProjectStore: Layer.Layer<
     // layer was built before the registry.
     const builtProviderRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const fileSystemOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
+    const pathOpt = yield* Effect.serviceOption(Path.Path);
     const managedRuntimeRoot = (projectId: string) =>
       Option.isNone(serverConfig)
         ? Effect.fail("This project has no folder and the app's data folder is unknown.")
@@ -443,6 +448,29 @@ export const layerFromProjectStore: Layer.Layer<
                   ),
                 )
               : narrowProjectRoot;
+        const projectAdditionalDirectories = yield* Effect.gen(function* () {
+          if (narrow) return [] as ReadonlyArray<string>;
+          const left = input.thread.leftProject ?? null;
+          const folderProject =
+            left === null
+              ? coordinatorProject
+              : yield* projects.get(left.projectId).pipe(
+                  Effect.orElseSucceed(() => Option.none()),
+                  Effect.map((found) =>
+                    Option.isSome(found) && found.value.deletedAt === null ? found.value : null,
+                  ),
+                );
+          if (folderProject === null) return [] as ReadonlyArray<string>;
+          return yield* resolvePolicyProjectAdditionalDirectories({
+            fs: fileSystemOpt,
+            path: pathOpt,
+            baseDir: Option.isSome(serverConfig) ? serverConfig.value.baseDir : undefined,
+            project: folderProject,
+            cwd,
+            leftProject: left,
+            missingProjectFolder,
+          });
+        });
         return ProviderAdapterV2RuntimePolicy.make({
           ...(repositoryGitHub === undefined ? {} : { repositoryGitHub }),
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
@@ -488,6 +516,7 @@ export const layerFromProjectStore: Layer.Layer<
               }
             : {}),
           ...(projectSettingsUntrusted ? { projectSettingsUntrusted: true as const } : {}),
+          ...(projectAdditionalDirectories.length > 0 ? { projectAdditionalDirectories } : {}),
           ...(missingProjectFolder === undefined ? {} : { missingProjectFolder }),
         });
       }),

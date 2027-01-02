@@ -37,6 +37,7 @@ import {
 } from "../provider/ClaudeModelCatalog.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import { openModelSettingsEnvironment } from "../provider/ProviderInstanceEnvironment.ts";
+import { withAgentSandboxEnv, wrapCommandWithAgentSandbox } from "../provider/AgentSandbox.ts";
 import { withHeadlessBrowserEnvironment } from "../provider/RuntimeInstructions.ts";
 
 const CLAUDE_TIMEOUT_MS = 180_000;
@@ -213,10 +214,18 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         ],
         { env: claudeEnvironment },
       );
-      const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        env: withHeadlessBrowserEnvironment(claudeEnvironment),
-        cwd: workingDirectory,
+      const sandboxed = yield* wrapCommandWithAgentSandbox({
+        command: spawnCommand.command,
+        args: spawnCommand.args,
         shell: spawnCommand.shell,
+      });
+      const command = ChildProcess.make(sandboxed.command, sandboxed.args, {
+        env: withAgentSandboxEnv(
+          withHeadlessBrowserEnvironment(claudeEnvironment),
+          sandboxed.sandboxKind,
+        ),
+        cwd: workingDirectory,
+        shell: sandboxed.shell,
         stdin: {
           stream: Stream.encodeText(Stream.make(prompt)),
         },

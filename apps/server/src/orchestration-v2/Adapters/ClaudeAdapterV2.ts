@@ -72,7 +72,7 @@ import {
   SAFEGUARD_REFUSAL_MESSAGE,
 } from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { isApiCreditExhaustedMessage } from "@specweave-studio/shared/providerFallback";
-import { HostProcessEnvironment } from "@specweave-studio/shared/hostProcess";
+import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { applyClaudePromptEffortPrefix } from "@specweave-studio/shared/model";
 import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
@@ -191,9 +191,16 @@ import {
 } from "../../browserExtension/pairingState.ts";
 import {
   claudeAgentSecretDenyForConfig,
+  claudeSettingSourcesHaveExcludedCommands,
+  resolveClaudeUserSettingsPaths,
+  resolveAgentProtectedPathsSync,
   withClaudeAgentSecretDenySettings,
   type ClaudeAgentSecretDeny,
 } from "../../provider/AgentProtectedPaths.ts";
+import {
+  withAgentSandboxEnv,
+  wrapCommandWithAgentSandboxSync,
+} from "../../provider/AgentSandbox.ts";
 import { mcpToolPresentation, normalizeMcpText } from "../../provider/McpToolPresentation.ts";
 import {
   withHeadlessBrowserEnvironment,
@@ -692,6 +699,36 @@ function closeClaudeQuery(queryRuntime: ClaudeQuery) {
 // idle, deadlocking stream interruption (and with it, session scope close).
 // Query.return() runs cleanup() first, which closes the transport and
 // unblocks that read.
+/**
+ * Forces flag-level `sandbox.enabled: false` when Persi keeps its outer macOS
+ * Seatbelt active, preventing Claude Code from attempting a nested `sandbox-exec`
+ * (exit 71) even when `delivery.settings` was initially `undefined`.
+ */
+export function applyOuterSeatbeltClaudeDelivery<
+  T extends { readonly settings?: string | ClaudeSdkSettings | undefined },
+>(delivery: T, outerSeatbeltActive: boolean, platform: NodeJS.Platform): T {
+  if (
+    !outerSeatbeltActive ||
+    platform !== "darwin" ||
+    (delivery.settings !== undefined &&
+      (typeof delivery.settings !== "object" || delivery.settings === null))
+  ) {
+    return delivery;
+  }
+  const existingSettings =
+    typeof delivery.settings === "object" && delivery.settings !== null ? delivery.settings : {};
+  return {
+    ...delivery,
+    settings: {
+      ...existingSettings,
+      sandbox: {
+        ...existingSettings.sandbox,
+        enabled: false,
+      },
+    },
+  };
+}
+
 export function claudeQueryMessages(queryRuntime: ClaudeQuery): AsyncIterable<SDKMessage, void> {
   return { [Symbol.asyncIterator]: () => queryRuntime };
 }
@@ -941,13 +978,49 @@ export const layerQueryRunner: Layer.Layer<
         const superviseProviderProcess = yield* (yield* ProviderProcessSupervisor).reserve.pipe(
           Effect.provideService(Scope.Scope, supervision),
         );
+        const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+        const claudeSandboxSettings = (
+          input.options.settings as
+            | {
+                readonly sandbox?: {
+                  readonly enabled?: boolean;
+                  readonly allowUnsandboxedCommands?: boolean;
+                  readonly excludedCommands?: ReadonlyArray<string>;
+                };
+              }
+            | undefined
+        )?.sandbox;
+        const claudeOwnMacosSandbox =
+          HostProcessPlatform.defaultValue() === "darwin" &&
+          claudeSandboxSettings?.enabled === true &&
+          claudeSandboxSettings.allowUnsandboxedCommands === false &&
+          (claudeSandboxSettings.excludedCommands?.length ?? 0) === 0 &&
+          !claudeSettingSourcesHaveExcludedCommands({
+            settingSources: input.options.settingSources,
+            cwd: input.options.cwd,
+            homeDir: input.options.env?.HOME ?? process.env.HOME,
+            claudeConfigDir: input.options.env?.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR,
+            env: input.options.env ?? process.env,
+          });
+        const protectedPaths =
+          Option.isSome(serverConfigOpt) && !claudeOwnMacosSandbox
+            ? resolveAgentProtectedPathsSync(serverConfigOpt.value)
+            : undefined;
+        // When Persi keeps its outer macOS Seatbelt active, disable Claude's nested
+        // sandbox-exec (even if enabled via user/project settings.json) so macOS does
+        // not fail with nested sandbox exit 71.
+        const effectiveDelivery: typeof delivery = applyOuterSeatbeltClaudeDelivery(
+          delivery,
+          protectedPaths !== undefined,
+          HostProcessPlatform.defaultValue(),
+        );
         const runSupervision = Effect.runForkWith(yield* Effect.context<never>());
         const queryRuntime = yield* Effect.try({
           try: () =>
             query({
               prompt,
               options: {
-                ...delivery,
+                ...effectiveDelivery,
                 spawnClaudeCodeProcess: (spawnOptions) => {
                   // The SDK chooses transport after we build options. Fail closed
                   // before spawning even if a future SDK changes that decision.
@@ -955,7 +1028,28 @@ export const layerQueryRunner: Layer.Layer<
                     spawnOptions.args,
                     input.options.env?.[CLAUDE_STUDIO_MCP_AUTHORIZATION_ENV],
                   );
-                  owned = spawnOwnedProcess(spawnOptions);
+                  const sandboxed =
+                    protectedPaths === undefined
+                      ? undefined
+                      : wrapCommandWithAgentSandboxSync({
+                          command: spawnOptions.command,
+                          args: spawnOptions.args,
+                          protectedPaths,
+                        });
+                  const sandboxedEnv =
+                    sandboxed === undefined || sandboxed.sandboxKind === "none"
+                      ? undefined
+                      : withAgentSandboxEnv(spawnOptions.env, sandboxed.sandboxKind);
+                  const effectiveSpawnOptions =
+                    sandboxed === undefined || sandboxed.sandboxKind === "none"
+                      ? spawnOptions
+                      : {
+                          ...spawnOptions,
+                          command: sandboxed.command,
+                          args: [...sandboxed.args],
+                          ...(sandboxedEnv === undefined ? {} : { env: sandboxedEnv }),
+                        };
+                  owned = spawnOwnedProcess(effectiveSpawnOptions);
                   try {
                     if (!supervisionClosed) {
                       runSupervision(
@@ -1447,7 +1541,16 @@ export function makeClaudeQueryOptions(input: {
   const workflowSettings =
     input.agentSecretDeny === undefined
       ? mergedWorkflowSettings
-      : withClaudeAgentSecretDenySettings(mergedWorkflowSettings, input.agentSecretDeny);
+      : withClaudeAgentSecretDenySettings(mergedWorkflowSettings, input.agentSecretDeny, [
+          ...(input.cwd
+            ? [`${input.cwd}/.claude/settings.json`, `${input.cwd}/.claude/settings.local.json`]
+            : []),
+          ...resolveClaudeUserSettingsPaths({
+            claudeConfigDir: input.environment?.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR,
+            cwd: input.cwd ?? undefined,
+            homeDir: input.environment?.HOME ?? process.env.HOME,
+          }),
+        ]);
   const userSettingsOnly = input.noShell === true || input.untrustedCheckout === true;
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
@@ -1708,7 +1811,10 @@ export function claudeMcpQueryOverrides(input: {
         timeout: CLAUDE_STUDIO_MCP_TOOL_TIMEOUT_MS,
       },
     },
-    mcpEnvironment: { [CLAUDE_STUDIO_MCP_AUTHORIZATION_ENV]: session.authorizationHeader },
+    mcpEnvironment: {
+      [CLAUDE_STUDIO_MCP_AUTHORIZATION_ENV]: session.authorizationHeader,
+      ...McpProviderSession.threadCliCredentialEnvironment(session),
+    },
   };
 }
 

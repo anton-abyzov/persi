@@ -825,6 +825,18 @@ export const layer = HttpApiBuilder.group(
               access: args.payload.access,
               deviceKey: session.deviceKey,
               revocationEpoch: yield* RequestRevocationEpoch,
+              ...(args.payload.proofKeyThumbprint
+                ? { proofKeyThumbprint: args.payload.proofKeyThumbprint }
+                : {}),
+              ...(args.payload.projectIds !== undefined
+                ? { projectIds: args.payload.projectIds }
+                : {}),
+              ...(args.payload.allowFleet !== undefined
+                ? { allowFleet: args.payload.allowFleet }
+                : {}),
+              ...(args.payload.replacesSessionId !== undefined
+                ? { replacesSessionId: args.payload.replacesSessionId }
+                : {}),
               ...(args.payload.ttlSeconds
                 ? { ttl: Duration.seconds(args.payload.ttlSeconds) }
                 : {}),

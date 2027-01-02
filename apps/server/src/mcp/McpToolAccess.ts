@@ -4,8 +4,11 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@specweave-studio/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
@@ -15,6 +18,7 @@ import type * as Scope from "effect/Scope";
 import { Tool } from "effect/ai";
 import type { Toolkit } from "effect/ai";
 
+import * as ServerConfig from "../config.ts";
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -22,6 +26,15 @@ import {
 import * as WorkGrants from "../fleet/WorkGrants.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import {
+  buildMcpAuditRecord,
+  writeMcpAuditRecordSync,
+  type McpAuditOutcome,
+} from "./McpAuditLog.ts";
+import { guardCliCallers } from "./McpCliAccess.ts";
+import { guardLaunchBudgetCallers } from "./McpLaunchBudget.ts";
+import { guardStaticTokenCallers } from "./McpStaticTokenAccess.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./OrchestratorMcpService.ts";
 import { recordToolCall } from "./RunToolLog.ts";
@@ -441,20 +454,75 @@ const noteToolCall = (name: string) =>
     recordToolCall(threadId, name, now);
   });
 
+const auditToolExit = (input: {
+  readonly name: string;
+  readonly params: unknown;
+  readonly startMs: number;
+  readonly stateDirAtBuild: string | undefined;
+  readonly exit: Exit.Exit<unknown, unknown>;
+}) =>
+  Effect.gen(function* () {
+    const configOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const stateDir = Option.isSome(configOpt) ? configOpt.value.stateDir : input.stateDirAtBuild;
+    if (stateDir === undefined) return;
+    const scopeOpt = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+    const endMs = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+    let outcome: McpAuditOutcome = "ok";
+    let code: string | null = null;
+    if (Exit.isFailure(input.exit)) {
+      const squashed = Cause.squash(input.exit.cause);
+      if (isOrchestratorMcpFailure(squashed)) {
+        outcome = "refused";
+        code = squashed.code;
+      } else if (Cause.hasInterruptsOnly(input.exit.cause)) {
+        outcome = "error";
+        code = "interrupted";
+      } else {
+        outcome = "error";
+        code =
+          typeof squashed === "object" &&
+          squashed !== null &&
+          typeof Reflect.get(squashed, "_tag") === "string"
+            ? String(Reflect.get(squashed, "_tag"))
+            : "internal_error";
+      }
+    }
+    const record = buildMcpAuditRecord({
+      ts: DateTime.formatIso(DateTime.makeUnsafe(endMs)),
+      tool: input.name,
+      scope: Option.getOrUndefined(scopeOpt),
+      params: input.params,
+      outcome,
+      code,
+      durationMs: endMs - input.startMs,
+    });
+    writeMcpAuditRecordSync(stateDir, record);
+  });
+
 const markFinalRefusals = <Tools extends Record<string, Tool.Any>>(
   handlers: Toolkit.HandlersFrom<Tools>,
+  stateDirAtBuild?: string,
 ): Toolkit.HandlersFrom<Tools> =>
   Object.fromEntries(
     Object.entries(handlers as unknown as Record<string, AnyToolHandler>).map(([name, handler]) => [
       name,
       (...args: ReadonlyArray<unknown>) =>
-        Effect.mapError(
-          Effect.andThen(
-            noteToolCall(name),
-            Effect.suspend(() => handler(...args)),
-          ),
-          markFinalRefusal,
-        ),
+        Effect.gen(function* () {
+          const startMs = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+          yield* noteToolCall(name);
+          return yield* Effect.suspend(() => handler(...args)).pipe(
+            Effect.mapError(markFinalRefusal),
+            Effect.onExit((exit) =>
+              auditToolExit({
+                name,
+                params: args[0],
+                startMs,
+                stateDirAtBuild,
+                exit,
+              }),
+            ),
+          );
+        }),
     ]),
   ) as unknown as Toolkit.HandlersFrom<Tools>;
 
@@ -551,11 +619,37 @@ export const toLayer = <Tools extends Record<string, Tool.Any>, EX = never, RX =
       // Plain declarations are checked now, so a forged one fails where it is passed.
       Effect.gen(function* () {
         const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
+        const scheduledTasks = yield* Effect.serviceOption(
+          ScheduledTaskService.ScheduledTaskService,
+        );
+        const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+        const stateDir = Option.isSome(serverConfig) ? serverConfig.value.stateDir : undefined;
         const handlers = Effect.isEffect(build)
           ? checkedHandlers<Toolkit.HandlersFrom<Tools>>(yield* build)
           : checked!;
         return markFinalRefusals(
-          guardSingleHopCallers(toolkit, guardAdvisorCallers(toolkit, handlers, threads), threads),
+          guardStaticTokenCallers(
+            guardCliCallers(
+              guardLaunchBudgetCallers(
+                guardSingleHopCallers(
+                  toolkit,
+                  guardAdvisorCallers(toolkit, handlers, threads),
+                  threads,
+                ),
+                undefined,
+                { threads },
+              ),
+              {
+                threads,
+                scheduledTasks,
+              },
+            ),
+            {
+              threads,
+              scheduledTasks,
+            },
+          ),
+          stateDir,
         );
       }),
     ),
@@ -605,17 +699,36 @@ export const toWorkerLayer = <Tools extends Record<string, Tool.Any>, EX = never
       Effect.gen(function* () {
         const projects = yield* ProjectService.ProjectService;
         const declarations = Effect.isEffect(build) ? yield* build : build;
-        const threadsAtBuild = yield* Effect.serviceOption(
-          ThreadManagement.ThreadManagementService,
+        const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
+        const scheduledTasks = yield* Effect.serviceOption(
+          ScheduledTaskService.ScheduledTaskService,
         );
-        const handlers = guardSingleHopCallers(
-          toolkit,
-          guardAdvisorCallers(
-            toolkit,
-            checkedHandlers<Toolkit.HandlersFrom<Tools>>(declarations),
-            threadsAtBuild,
+        const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+        const stateDir = Option.isSome(serverConfig) ? serverConfig.value.stateDir : undefined;
+        const handlers = guardStaticTokenCallers(
+          guardCliCallers(
+            guardLaunchBudgetCallers(
+              guardSingleHopCallers(
+                toolkit,
+                guardAdvisorCallers(
+                  toolkit,
+                  checkedHandlers<Toolkit.HandlersFrom<Tools>>(declarations),
+                  threads,
+                ),
+                threads,
+              ),
+              undefined,
+              { threads },
+            ),
+            {
+              threads,
+              scheduledTasks,
+            },
           ),
-          threadsAtBuild,
+          {
+            threads,
+            scheduledTasks,
+          },
         );
         const guard = refuseCoordinatorCaller(projects);
         type AnyHandler = (
@@ -629,7 +742,7 @@ export const toWorkerLayer = <Tools extends Record<string, Tool.Any>, EX = never
             ],
           ),
         );
-        return markFinalRefusals(guarded as unknown as Toolkit.HandlersFrom<Tools>);
+        return markFinalRefusals(guarded as unknown as Toolkit.HandlersFrom<Tools>, stateDir);
       }),
     ),
   );

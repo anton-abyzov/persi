@@ -1,5 +1,5 @@
 import { stringifyJson } from "../json.ts";
-import { runtimeRootOf } from "./ProjectRuntimeRoot.ts";
+import { ensureProjectRuntimeRoot, runtimeRootOf } from "./ProjectRuntimeRoot.ts";
 import * as Schema from "effect/Schema";
 import {
   DEFAULT_PROJECT_ENVIRONMENT,
@@ -61,6 +61,280 @@ export function originUrlOfGitConfig(config: string): string | null {
   return found;
 }
 
+export function effectiveProjectEnvironmentForThread(
+  workspaceSettings: Project["workspaceSettings"] | null | undefined,
+  left:
+    | {
+        readonly additionalFolders: ReadonlyArray<string>;
+        readonly repositoryIds: ReadonlyArray<string>;
+      }
+    | null
+    | undefined,
+) {
+  const current = workspaceSettings?.environment ?? DEFAULT_PROJECT_ENVIRONMENT;
+  if (left == null) return current;
+  return {
+    ...current,
+    additionalFolders: current.additionalFolders.filter((folder) =>
+      left.additionalFolders.includes(folder),
+    ),
+    repositories: current.repositories.filter((repository) =>
+      left.repositoryIds.includes(repository.id),
+    ),
+  };
+}
+
+/**
+ * The app's own clones for this project that the thread's folder holds worktrees of:
+ * the members its manifest lists, or the clone a single worktree belongs to. Each is
+ * checked by real path against this project's own clone folder, so a manifest or a
+ * link cannot name another project's clone or a folder elsewhere.
+ */
+export const resolveManagedClonesForCwd = (input: {
+  readonly fs: FileSystem.FileSystem;
+  readonly path: Path.Path;
+  readonly baseDir: string | undefined;
+  readonly cwd: unknown;
+  readonly projectId: ProjectId;
+  readonly workspaceRoot: string | null;
+}) =>
+  Effect.gen(function* () {
+    const { fs, path, baseDir, cwd, projectId, workspaceRoot } = input;
+    if (baseDir === undefined || typeof cwd !== "string" || cwd === workspaceRoot) return [];
+    const set = yield* readWorktreeSet(cwd).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.orElseSucceed(() => null),
+    );
+    // A linked worktree's `.git` is a file naming `<clone>/.git/worktrees/<name>`.
+    const pointer =
+      set === null
+        ? yield* fs.readFileString(path.join(cwd, ".git")).pipe(
+            Effect.map((text) => /^gitdir:\s*(.+?)\s*$/mu.exec(text)?.[1] ?? null),
+            Effect.orElseSucceed(() => null),
+          )
+        : null;
+    // Git writes the pointer with forward slashes on every system, and relative when
+    // asked to (`worktree.useRelativePaths`).
+    const gitDir = pointer === null ? null : path.resolve(cwd, pointer).replaceAll("\\", "/");
+    const marker = "/.git/worktrees/";
+    const candidates =
+      set !== null
+        ? set.members.map((member) => member.repository)
+        : gitDir !== null && gitDir.includes(marker)
+          ? [path.resolve(gitDir.slice(0, gitDir.lastIndexOf(marker)))]
+          : [];
+    const clones: Array<string> = [];
+    for (const candidate of candidates) {
+      const clone = yield* Effect.promise(() =>
+        managedCloneOfProject(baseDir, projectId, candidate),
+      );
+      if (clone !== null && !clones.includes(clone)) clones.push(clone);
+    }
+    return clones;
+  });
+
+/**
+ * Whether where the project folder now leads is still this project: every saved
+ * repository kept inside the old folder is a clone really inside the new one, at the
+ * same place, with its saved remote. A project with none saved there has no proof.
+ */
+const savedRepositoryFollows = (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  from: string,
+  to: string,
+  repositories: ReadonlyArray<{
+    readonly id: string;
+    readonly url: string;
+    readonly localPath: string | null;
+  }>,
+) =>
+  Effect.gen(function* () {
+    const isLink = (target: string) =>
+      fs.readLink(target).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+    const tied = repositories.flatMap((repository) => {
+      // Unset, a saved repository's checkout is the app's own place inside the folder.
+      const kept = repository.localPath ?? path.join(from, ".studio-repositories", repository.id);
+      const relative = path.relative(from, kept);
+      return relative.startsWith("..") || path.isAbsolute(relative)
+        ? []
+        : [{ url: repository.url, probe: path.join(to, relative) }];
+    });
+    if (tied.length === 0) return false;
+    for (const { url, probe } of tied) {
+      const real = yield* fs.realPath(probe).pipe(Effect.option);
+      if (Option.isNone(real) || real.value !== probe) return false;
+      // The clone's own `.git` and config, not links to another repository's.
+      if (
+        (yield* isLink(path.join(probe, ".git"))) ||
+        (yield* isLink(path.join(probe, ".git", "config")))
+      )
+        return false;
+      const origin = yield* fs.readFileString(path.join(probe, ".git", "config")).pipe(
+        Effect.map(originUrlOfGitConfig),
+        Effect.orElseSucceed(() => null),
+      );
+      const identity = origin === null ? null : projectRepositoryIdentity(origin);
+      if (identity === null || identity !== projectRepositoryIdentity(url)) return false;
+    }
+    return true;
+  });
+
+/**
+ * Computes the project's additional writable directories for RuntimePolicy (used by
+ * macOS Codex outer Seatbelt confinement) using the exact same canonical resolution
+ * and grant predicate as `makeEnvironmentRuntime`:
+ * - standard single-repo worktrees with an empty environment and no managed clone or
+ *   worktree-set receive `[]`
+ * - missing, moved (symlink-swapped), protected, and duplicate approved folders are
+ *   dropped via `resolveProjectEnvironmentForRun` / `resolveProjectEnvironmentWithoutRoot`
+ * - missing/unreadable project folders are probed directly (including for worktree threads)
+ *   so a renamed-away `workspaceRoot` is never granted
+ * - returns canonical real paths only, failing closed to `[]` if filesystem services
+ *   or root validation fail.
+ */
+export const resolvePolicyProjectAdditionalDirectories = (input: {
+  readonly fs: Option.Option<FileSystem.FileSystem>;
+  readonly path: Option.Option<Path.Path>;
+  readonly baseDir: string | undefined;
+  readonly project: {
+    readonly projectId: ProjectId;
+    readonly workspaceRoot: string | null;
+    readonly workspaceSettings?: Project["workspaceSettings"] | null | undefined;
+  };
+  readonly cwd: string | null;
+  readonly leftProject:
+    | {
+        readonly additionalFolders: ReadonlyArray<string>;
+        readonly repositoryIds: ReadonlyArray<string>;
+      }
+    | null
+    | undefined;
+  readonly missingProjectFolder?:
+    | {
+        readonly path: string;
+        readonly linkTarget?: string | undefined;
+      }
+    | undefined;
+}): Effect.Effect<ReadonlyArray<string>> =>
+  Effect.gen(function* () {
+    if (Option.isNone(input.fs) || Option.isNone(input.path)) {
+      return [];
+    }
+    const fs = input.fs.value;
+    const path = input.path.value;
+    const environment = effectiveProjectEnvironmentForThread(
+      input.project.workspaceSettings,
+      input.leftProject,
+    );
+    const emptyEnvironment =
+      environment.additionalFolders.length === 0 && environment.repositories.length === 0;
+    const managedClones = yield* resolveManagedClonesForCwd({
+      fs,
+      path,
+      baseDir: input.baseDir,
+      cwd: input.cwd,
+      projectId: input.project.projectId,
+      workspaceRoot: input.project.workspaceRoot,
+    });
+    const hasWorktreeManifest =
+      typeof input.cwd === "string"
+        ? yield* fs
+            .exists(worktreeSetManifestPath(input.cwd, path))
+            .pipe(Effect.orElseSucceed(() => false))
+        : false;
+    const ownFolder =
+      emptyEnvironment &&
+      typeof input.cwd === "string" &&
+      input.cwd !== input.project.workspaceRoot &&
+      (managedClones.length > 0 || hasWorktreeManifest);
+    if (emptyEnvironment && !ownFolder) {
+      return [];
+    }
+    const root = input.project.workspaceRoot;
+    const state =
+      root === null || input.missingProjectFolder !== undefined
+        ? null
+        : yield* Effect.promise(() => inspectProjectFolder(root));
+    if (state?.kind === "unreadable") {
+      return [];
+    }
+    const missingRoot =
+      input.missingProjectFolder ?? (state?.kind === "absent" ? state : undefined);
+    if (missingRoot !== undefined && input.cwd !== root) {
+      const resolved = yield* resolveProjectEnvironmentWithoutRoot(
+        input.project.projectId,
+        missingRoot,
+        environment,
+      ).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.orElseSucceed(() => null),
+      );
+      if (resolved === null) {
+        return [];
+      }
+      return [...new Set([...resolved.additionalFolders, ...managedClones])].toSorted();
+    }
+    const executionRoot =
+      root !== null
+        ? root
+        : input.baseDir === undefined
+          ? null
+          : yield* Effect.tryPromise(() =>
+              ensureProjectRuntimeRoot(input.baseDir!, {
+                id: input.project.projectId,
+                workspaceRoot: null,
+              }),
+            ).pipe(Effect.orElseSucceed(() => null));
+    if (executionRoot === null) {
+      return [];
+    }
+    const resolved = yield* resolveProjectEnvironmentForRun(
+      input.project.projectId,
+      executionRoot,
+      environment,
+    ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.orElseSucceed(() => null),
+    );
+    if (resolved === null) {
+      return [];
+    }
+    if (
+      resolved.workspaceRoot !== root &&
+      !emptyEnvironment &&
+      (root === null ||
+        !(yield* savedRepositoryFollows(
+          fs,
+          path,
+          root,
+          resolved.workspaceRoot,
+          environment.repositories,
+        )))
+    ) {
+      return [];
+    }
+    if (
+      resolved.workspaceRoot !== root &&
+      (yield* exposesProtectedRealPath(resolved.workspaceRoot, path))
+    ) {
+      return [];
+    }
+    return [
+      ...new Set([
+        ...(input.cwd === resolved.workspaceRoot ? [] : [resolved.workspaceRoot]),
+        ...resolved.additionalFolders,
+        ...managedClones,
+      ]),
+    ].toSorted();
+  });
+
 export const makeEnvironmentRuntime = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -81,87 +355,13 @@ export const makeEnvironmentRuntime = Effect.gen(function* () {
      * link cannot name another project's clone or a folder elsewhere.
      */
     const managedClonesOf = (cwd: unknown, projectId: ProjectId, root: string | null) =>
-      Effect.gen(function* () {
-        if (Option.isNone(config) || typeof cwd !== "string" || cwd === root) return [];
-        const set = yield* readWorktreeSet(cwd).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
-          Effect.provideService(Path.Path, path),
-          Effect.orElseSucceed(() => null),
-        );
-        // A linked worktree's `.git` is a file naming `<clone>/.git/worktrees/<name>`.
-        const pointer =
-          set === null
-            ? yield* fs.readFileString(path.join(cwd, ".git")).pipe(
-                Effect.map((text) => /^gitdir:\s*(.+?)\s*$/mu.exec(text)?.[1] ?? null),
-                Effect.orElseSucceed(() => null),
-              )
-            : null;
-        // Git writes the pointer with forward slashes on every system, and relative when
-        // asked to (`worktree.useRelativePaths`).
-        const gitDir = pointer === null ? null : path.resolve(cwd, pointer).replaceAll("\\", "/");
-        const marker = "/.git/worktrees/";
-        const candidates =
-          set !== null
-            ? set.members.map((member) => member.repository)
-            : gitDir !== null && gitDir.includes(marker)
-              ? [path.resolve(gitDir.slice(0, gitDir.lastIndexOf(marker)))]
-              : [];
-        const clones: Array<string> = [];
-        for (const candidate of candidates) {
-          const clone = yield* Effect.promise(() =>
-            managedCloneOfProject(config.value.baseDir, projectId, candidate),
-          );
-          if (clone !== null && !clones.includes(clone)) clones.push(clone);
-        }
-        return clones;
-      });
-    /**
-     * Whether where the project folder now leads is still this project: every saved
-     * repository kept inside the old folder is a clone really inside the new one, at the
-     * same place, with its saved remote. A project with none saved there has no proof.
-     */
-    const savedRepositoryFollows = (
-      from: string,
-      to: string,
-      repositories: ReadonlyArray<{
-        readonly id: string;
-        readonly url: string;
-        readonly localPath: string | null;
-      }>,
-    ) =>
-      Effect.gen(function* () {
-        const isLink = (target: string) =>
-          fs.readLink(target).pipe(
-            Effect.as(true),
-            Effect.orElseSucceed(() => false),
-          );
-        const tied = repositories.flatMap((repository) => {
-          // Unset, a saved repository's checkout is the app's own place inside the folder.
-          const kept =
-            repository.localPath ?? path.join(from, ".studio-repositories", repository.id);
-          const relative = path.relative(from, kept);
-          return relative.startsWith("..") || path.isAbsolute(relative)
-            ? []
-            : [{ url: repository.url, probe: path.join(to, relative) }];
-        });
-        if (tied.length === 0) return false;
-        for (const { url, probe } of tied) {
-          const real = yield* fs.realPath(probe).pipe(Effect.option);
-          if (Option.isNone(real) || real.value !== probe) return false;
-          // The clone's own `.git` and config, not links to another repository's.
-          if (
-            (yield* isLink(path.join(probe, ".git"))) ||
-            (yield* isLink(path.join(probe, ".git", "config")))
-          )
-            return false;
-          const origin = yield* fs.readFileString(path.join(probe, ".git", "config")).pipe(
-            Effect.map(originUrlOfGitConfig),
-            Effect.orElseSucceed(() => null),
-          );
-          const identity = origin === null ? null : projectRepositoryIdentity(origin);
-          if (identity === null || identity !== projectRepositoryIdentity(url)) return false;
-        }
-        return true;
+      resolveManagedClonesForCwd({
+        fs,
+        path,
+        baseDir: Option.isSome(config) ? config.value.baseDir : undefined,
+        cwd,
+        projectId,
+        workspaceRoot: root,
       });
     type Binding = Parameters<
       NonNullable<ProviderAdapterV2SessionRuntime["bindProjectFolders"]>
@@ -205,20 +405,8 @@ export const makeEnvironmentRuntime = Effect.gen(function* () {
         const project = found.value;
         if (projectExecutionIsFenced(project.workspaceSettings, project.id, input.threadId))
           return yield* new ProjectWorkspaceError({ projectId: project.id, code: "transferred" });
-        const current = project.workspaceSettings?.environment ?? DEFAULT_PROJECT_ENVIRONMENT;
         // Only what it had when it left and the project still approves.
-        const environment =
-          left === null
-            ? current
-            : {
-                ...current,
-                additionalFolders: current.additionalFolders.filter((folder) =>
-                  left.additionalFolders.includes(folder),
-                ),
-                repositories: current.repositories.filter((repository) =>
-                  left.repositoryIds.includes(repository.id),
-                ),
-              };
+        const environment = effectiveProjectEnvironmentForThread(project.workspaceSettings, left);
         const emptyEnvironment =
           environment.additionalFolders.length === 0 && environment.repositories.length === 0;
         // A thread in a folder of its own (worktreeSet.ts) reads the project folder: its
@@ -303,6 +491,8 @@ export const makeEnvironmentRuntime = Effect.gen(function* () {
           !emptyEnvironment &&
           (project.workspaceRoot === null ||
             !(yield* savedRepositoryFollows(
+              fs,
+              path,
               project.workspaceRoot,
               resolved.workspaceRoot,
               environment.repositories,

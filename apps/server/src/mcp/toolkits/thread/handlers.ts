@@ -16,6 +16,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2ServerCommand,
 } from "@specweave-studio/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { modelSelectionCommandType } from "@specweave-studio/shared/model";
@@ -36,6 +37,7 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { namedOptionsRefusal } from "../../requestedOptions.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import {
   assertTargetWithinLimits,
   dispatchFailure,
@@ -205,6 +207,29 @@ const readableProjectIds = Effect.fn("mcp.thread.readableProjectIds")(function* 
 });
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
+  // Only the agent's own credential gets one: McpCliAccess refuses a CLI
+  // credential every tool it does not list, this one included.
+  studio_cli_credential: McpToolAccess.actsAsCaller(() =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const registry = yield* McpSessionRegistry.McpSessionRegistry;
+      const ticket = yield* registry.issueCliTicket(scope);
+      if (ticket === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            "Only this thread's own live agent session can get a CLI credential, and this call came from somewhere else.",
+        });
+      }
+      return {
+        env: {
+          SPECWITHCODE_THREAD_MCP_URL: ticket.endpoint,
+          SPECWITHCODE_THREAD_MCP_AUTHORIZATION: ticket.authorizationHeader,
+        },
+        expiresAt: DateTime.formatIso(DateTime.makeUnsafe(ticket.expiresAtMs)),
+      };
+    }),
+  ),
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       // Another machine's work runs this machine's routines only when its grant allows routines,
@@ -224,6 +249,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       // machine's shell (1687 AC-05); the scheduler also refuses it at fire time.
       yield* refuseNarrowProjectRoutineCheck(task.projectId, task.check != null);
       const context = yield* readCaller();
+      if (
+        context.scope.thread === undefined &&
+        context.scope.client !== undefined &&
+        task.check != null
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Outside MCP clients cannot run a routine that executes a shell check.",
+        });
+      }
       const work = yield* refuseGrantRoutineChange(context, task.projectId);
       // Under a grant, only a routine that grant made: the owner's routines here stay the owner's.
       yield* refuseOthersRoutine(scheduler.readGrant, work, task, "run");

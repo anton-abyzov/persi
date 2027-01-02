@@ -5,6 +5,7 @@ import {
   McpCapabilityUnavailableError,
   OrchestratorMcpFailure,
   PreviewAutomationUnavailableError,
+  type ProjectId,
   type ProviderInstanceId,
   type RuntimeMode,
   type ThreadId,
@@ -30,7 +31,18 @@ export interface McpThreadCaller {
   readonly threadId: ThreadId;
   readonly providerSessionId: string;
   readonly providerInstanceId: ProviderInstanceId;
+  /**
+   * "cli" for the thread's CLI credential: what `specweave-studio` presents
+   * from the thread's shell. It reaches only the tools McpCliAccess lists,
+   * each held to the thread's own project. Absent for the agent's own MCP
+   * session, whose access is unchanged.
+   */
+  readonly credential?: "cli";
 }
+
+/** Whether the call came in on a thread's CLI credential. */
+export const isCliCredential = (scope: McpInvocationScope): boolean =>
+  scope.thread?.credential === "cli";
 
 /** An agent Persi did not launch, signed in through MCP OAuth. */
 export interface McpClientCaller {
@@ -39,6 +51,12 @@ export interface McpClientCaller {
   readonly label: string;
   /** Read only, or the most the threads it starts or changes may run with. */
   readonly access: AuthMcpClientAccess;
+  /** True for static MCP client tokens (not OAuth approvals or fleet coordinator grants). */
+  readonly staticToken?: boolean;
+  /** Optional project allowlist enforced on static MCP client tokens. */
+  readonly projectIds?: ReadonlyArray<ProjectId>;
+  /** Explicit fleet permission for static MCP client tokens (false by default). */
+  readonly allowFleet?: boolean;
   /**
    * The coordinator epoch the calling machine names for each linked project
    * it coordinates, from its request. A worker machine that saw a newer

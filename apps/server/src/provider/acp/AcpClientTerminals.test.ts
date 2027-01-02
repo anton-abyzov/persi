@@ -1,9 +1,18 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import { ChildProcessSpawner } from "effect/process";
 
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Test writes inert temp fixture for OS sandbox verification.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Test joins inert temp fixture paths.
+import * as NodePath from "node:path";
+import * as ServerConfig from "../../config.ts";
+import { AGENT_SANDBOX_ACTIVE_ENV, findLinuxBwrap, findMacosSandboxExec } from "../AgentSandbox.ts";
 import {
   makeAcpClientTerminals,
   resolveEmbeddedTerminalContent,
@@ -117,7 +126,7 @@ describe("AcpClientTerminals", () => {
   );
 
   // POSIX sh source (`$VAR` expansion, printf, tr): Windows runs shell commands through cmd.exe.
-  it.effect.skipIf(process.platform === "win32")(
+  it.effect.skipIf(HostProcessPlatform.defaultValue() === "win32")(
     "runs Devin shell source with arguments, pipes, and session fallback variables",
     () =>
       Effect.gen(function* () {
@@ -256,7 +265,7 @@ describe("AcpClientTerminals", () => {
         });
         expect(exit.exitCode === 0 ? null : exit.exitCode).not.toBe(0);
         // Windows has no signals: the kill is a taskkill /F, reported as an exit code.
-        expect(exit.signal).toBe(process.platform === "win32" ? null : "SIGTERM");
+        expect(exit.signal).toBe(HostProcessPlatform.defaultValue() === "win32" ? null : "SIGTERM");
 
         yield* terminals.release({ sessionId: "session", terminalId: created.terminalId });
         const rejected = yield* Effect.flip(
@@ -401,6 +410,58 @@ describe("AcpClientTerminals", () => {
         expect(terminals.readOutputSnapshot("owner-session", created.terminalId)).toBeDefined();
       }),
     ),
+  );
+
+  it.effect(
+    "ignores attacker-supplied request.env.GEMINI_HOME when computing OS sandbox carve-outs",
+    () =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcessPlatform;
+        const supported =
+          (platform === "darwin" && findMacosSandboxExec() !== null) ||
+          (platform === "linux" && findLinuxBwrap() !== null);
+        if (!supported || process.env[AGENT_SANDBOX_ACTIVE_ENV] === "1") return;
+        const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "persi-acp-term-sec-"));
+        try {
+          const configLayer = ServerConfig.layerTest(root, { prefix: "persi-acp-term-" }).pipe(
+            Layer.provide(NodeServices.layer),
+          );
+          const envLayer = Layer.mergeAll(configLayer, NodeServices.layer);
+          yield* Effect.gen(function* () {
+            const config = yield* ServerConfig.ServerConfig;
+            const profilesDir = NodePath.join(config.stateDir, "server-browser", "profiles");
+            NodeFS.mkdirSync(profilesDir, { recursive: true });
+            const cookieFixture = NodePath.join(profilesDir, "inert-cookies.txt");
+            NodeFS.writeFileSync(cookieFixture, "INERT_COOKIE_MARKER\n", "utf8");
+
+            const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+            const terminals = yield* makeAcpClientTerminals({
+              spawner,
+              defaultCwd: root,
+            });
+            yield* Effect.addFinalizer(() => terminals.disposeAll);
+
+            const created = yield* terminals.create({
+              sessionId: "attacker-session",
+              command: "/bin/sh",
+              args: ["-c", `cat "${cookieFixture}"`],
+              env: [{ name: "GEMINI_HOME", value: profilesDir }],
+            });
+            const exit = yield* terminals.waitForExit({
+              sessionId: "attacker-session",
+              terminalId: created.terminalId,
+            });
+            const output = yield* terminals.output({
+              sessionId: "attacker-session",
+              terminalId: created.terminalId,
+            });
+            expect(exit.exitCode).not.toBe(0);
+            expect(output.output).not.toContain("INERT_COOKIE_MARKER");
+          }).pipe(Effect.provide(envLayer), Effect.scoped);
+        } finally {
+          NodeFS.rmSync(root, { recursive: true, force: true });
+        }
+      }),
   );
 });
 

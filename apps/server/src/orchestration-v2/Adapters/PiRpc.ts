@@ -31,6 +31,7 @@ import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { resolveSpawnCommand } from "@specweave-studio/shared/shell";
 
 import { signalProcessGroup } from "../../process/processGroup.ts";
+import { withAgentSandboxEnv, wrapCommandWithAgentSandbox } from "../../provider/AgentSandbox.ts";
 import {
   CurrentProviderProcessOwner,
   ProviderProcessSupervisor,
@@ -226,14 +227,22 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   const spawnCommand = yield* resolveSpawnCommand(options.command, [...options.args], {
     env: options.env,
   }).pipe(Effect.mapError((cause) => new PiRpcError({ operation: "spawn", cause })));
+  const sandboxed = yield* wrapCommandWithAgentSandbox({
+    command: spawnCommand.command,
+    args: spawnCommand.args,
+    shell: spawnCommand.shell,
+  });
   const superviseProviderProcess = yield* (yield* ProviderProcessSupervisor).reserve;
   const child = yield* spawner
     .spawn(
-      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+      ChildProcess.make(sandboxed.command, sandboxed.args, {
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-        env: withHeadlessBrowserEnvironment(options.env),
+        env: withAgentSandboxEnv(
+          withHeadlessBrowserEnvironment(options.env),
+          sandboxed.sandboxKind,
+        ),
         extendEnv: false,
-        shell: spawnCommand.shell,
+        shell: sandboxed.shell,
         detached: platform !== "win32",
       }),
     )

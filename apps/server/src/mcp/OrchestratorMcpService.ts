@@ -209,6 +209,7 @@ import { checkAllowedFor, isModelPinned } from "../scheduledTasks/ScheduledTaskC
 import { providerUsageSummary } from "../usage/providerUsageSummary.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { teamRulesForThread } from "../teamRules/TeamRules.ts";
+import { redactCliCredentials } from "./McpCliAccess.ts";
 import {
   clientRuntimeModeCeiling,
   type McpInvocationScope,
@@ -450,6 +451,7 @@ function failure(code: OrchestratorMcpFailure["code"], message: string): Orchest
  * set one.
  */
 function assertCheckAllowed(
+  scope: McpInvocationScope,
   check: unknown,
   modes: ReadonlyArray<{
     readonly runtimeMode: RuntimeMode;
@@ -457,6 +459,14 @@ function assertCheckAllowed(
   }>,
 ): Effect.Effect<void, OrchestratorMcpFailure> {
   if (check === undefined || check === null) return Effect.void;
+  if (scope.thread === undefined && scope.client !== undefined) {
+    return Effect.fail(
+      failure(
+        "capability_denied",
+        "Outside MCP clients cannot configure a routine's shell check.",
+      ),
+    );
+  }
   return checkAllowedFor(modes)
     ? Effect.void
     : Effect.fail(
@@ -1136,7 +1146,13 @@ function jsonText(value: unknown): string {
   }
 }
 
+/** What a thread read shows of an item, with thread CLI credentials redacted. */
 function turnItemText(item: OrchestrationV2TurnItem): string | null {
+  const text = turnItemFullText(item);
+  return text === null ? null : redactCliCredentials(text);
+}
+
+function turnItemFullText(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "notification":
       return [item.summary, item.detail].filter((part) => part !== undefined).join("\n");
@@ -3414,7 +3430,7 @@ const make = Effect.gen(function* () {
         const work = yield* refuseGrantRoutines(scope, parent, projectId);
         yield* assertLiveCallerForOtherProject(scope, parent, projectId);
         const project = yield* requireProject(projectId);
-        yield* assertCheckAllowed(input.check, [limits]);
+        yield* assertCheckAllowed(scope, input.check, [limits]);
         // Binding means "wake this thread", which only a worker in that project
         // has. Every other routine, and every routine a coordinator makes,
         // starts a thread of its own on its first run: the coordinator never
@@ -3583,7 +3599,19 @@ const make = Effect.gen(function* () {
         const work = yield* refuseGrantRoutines(scope, parent, existing.projectId);
         yield* refuseOthersRoutine(work, existing);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
-        yield* assertCheckAllowed(input.check, [limits, existing]);
+        yield* assertCheckAllowed(scope, input.check, [limits, existing]);
+        if (
+          scope.thread === undefined &&
+          scope.client !== undefined &&
+          existing.check != null &&
+          input.check !== null &&
+          (input.schedule !== undefined || input.enabled === true)
+        ) {
+          return yield* failure(
+            "capability_denied",
+            "Outside MCP clients cannot schedule or enable a routine with a shell check.",
+          );
+        }
         if (input.prompt !== undefined && holdsPromptPreview(input.prompt, existing.prompt))
           return yield* failure(
             "invalid_request",

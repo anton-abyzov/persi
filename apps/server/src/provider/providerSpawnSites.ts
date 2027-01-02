@@ -53,6 +53,7 @@ export const NON_AGENT_PROVIDER_SPAWNS: Readonly<Record<string, string>> = {
   "provider/Drivers/AntigravityDriver.ts": "agy usage read for quota, no model turn",
   "provider/providerMaintenance.ts": "Homebrew provider upgrades",
   "provider/providerMaintenanceRunner.ts": "provider install and update commands",
+  "provider/AgentSandbox.ts": "bwrap unprivileged user-namespace capability probe on Linux",
   "provider/providerSnapshot.ts": "spawnAndCollect runner shared by the probes above",
   "textGeneration/codexMcpOff.ts": "codex mcp list --json before text generation, no turns",
   "cli/browser.ts": "browser setup: system package installs and lookups",

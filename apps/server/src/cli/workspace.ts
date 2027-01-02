@@ -68,7 +68,7 @@ import {
   liveWebSocketTicket,
 } from "./liveService.ts";
 import { serviceWebSocketUrl } from "./servicePrepareUpdate.ts";
-import { withStudioMcp } from "./studioMcpClient.ts";
+import { insideThreadShell, OWNER_ONLY_IN_THREAD_REASON, withStudioMcp } from "./studioMcpClient.ts";
 import { jsonFlag, setExitCode } from "./toolCommand.ts";
 
 const CALL_TIMEOUT = Duration.seconds(120);
@@ -200,6 +200,12 @@ const withRunningApp = <A>(
   use: (env: CommandEnv) => Effect.Effect<A, LiveWorkspaceError>,
 ) =>
   Effect.gen(function* () {
+    // Before the owner's credential is read: a thread acts only through its CLI credential.
+    if (yield* insideThreadShell) {
+      return yield* new LiveWorkspaceError({
+        reason: `A workspace manifest ${OWNER_ONLY_IN_THREAD_REASON}`,
+      });
+    }
     const cwd = yield* HostProcessWorkingDirectory;
     const fs = yield* FileSystem.FileSystem;
     const crypto = yield* Crypto.Crypto;

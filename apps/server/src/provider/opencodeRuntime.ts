@@ -41,6 +41,7 @@ import {
 } from "../process/ProviderProcessSupervisor.ts";
 import { isWindowsCommandNotFound } from "../processRunner.ts";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
+import { withAgentSandboxEnv, wrapCommandWithAgentSandbox } from "./AgentSandbox.ts";
 import { withHeadlessBrowserEnvironment } from "./RuntimeInstructions.ts";
 import { collectStreamAsString } from "./providerSnapshot.ts";
 import * as NetService from "@specweave-studio/shared/Net";
@@ -648,12 +649,20 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
   const runOpenCodeCommand: OpenCodeRuntimeShape["runOpenCodeCommand"] = (input) =>
     Effect.gen(function* () {
       const spawnCommand = yield* resolveCommand(input.binaryPath, input.args, input.environment);
+      const sandboxed = yield* wrapCommandWithAgentSandbox({
+        command: spawnCommand.command,
+        args: spawnCommand.args,
+        shell: spawnCommand.shell,
+      });
+      const sandboxedEnv = withAgentSandboxEnv(input.environment, sandboxed.sandboxKind);
       const child = yield* spawner.spawn(
-        ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+        ChildProcess.make(sandboxed.command, sandboxed.args, {
           detached: hostPlatform !== "win32",
-          shell: spawnCommand.shell,
+          shell: sandboxed.shell,
           ...(input.cwd ? { cwd: input.cwd } : {}),
-          ...(input.environment ? { env: input.environment } : { extendEnv: true }),
+          ...(sandboxedEnv !== undefined
+            ? { env: sandboxedEnv, ...(input.environment === undefined ? { extendEnv: true } : {}) }
+            : { extendEnv: true }),
         }),
       );
       const terminateCommandGroup =
@@ -745,23 +754,33 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       const superviseProviderProcess = yield* (yield* ProviderProcessSupervisor).reserve.pipe(
         Effect.provideService(Scope.Scope, runtimeScope),
       );
+      const sandboxed = yield* wrapCommandWithAgentSandbox({
+        command: spawnCommand.command,
+        args: spawnCommand.args,
+        shell: spawnCommand.shell,
+      });
       const child = yield* spawner
         .spawn(
-          ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+          ChildProcess.make(sandboxed.command, sandboxed.args, {
             detached: hostPlatform !== "win32",
-            shell: spawnCommand.shell,
-            env: withHeadlessBrowserEnvironment({
-              ...input.environment,
-              ...(serverPassword !== undefined ? { OPENCODE_SERVER_PASSWORD: serverPassword } : {}),
-              // Respect an OPENCODE_CONFIG_CONTENT provided by the caller or
-              // the inherited process environment, only falling back to the
-              // empty config when neither is set. Setting it unconditionally
-              // previously clobbered the user's opencode config, hiding their
-              // providers/models. The value is set explicitly (rather than
-              // relying on inheritance) because `extendEnv` is false whenever
-              // `input.environment` is provided.
-              OPENCODE_CONFIG_CONTENT: resolveOpenCodeConfigContent(input.environment),
-            }),
+            shell: sandboxed.shell,
+            env: withAgentSandboxEnv(
+              withHeadlessBrowserEnvironment({
+                ...input.environment,
+                ...(serverPassword !== undefined
+                  ? { OPENCODE_SERVER_PASSWORD: serverPassword }
+                  : {}),
+                // Respect an OPENCODE_CONFIG_CONTENT provided by the caller or
+                // the inherited process environment, only falling back to the
+                // empty config when neither is set. Setting it unconditionally
+                // previously clobbered the user's opencode config, hiding their
+                // providers/models. The value is set explicitly (rather than
+                // relying on inheritance) because `extendEnv` is false whenever
+                // `input.environment` is provided.
+                OPENCODE_CONFIG_CONTENT: resolveOpenCodeConfigContent(input.environment),
+              }),
+              sandboxed.sandboxKind,
+            ),
             extendEnv: input.environment === undefined,
           }),
         )

@@ -19,7 +19,10 @@ import {
   type AuthPairingCredentialResult,
   type AuthSessionId,
   type AuthSessionState,
+  type AuthStaticMcpTokenNotice,
   authScopeResponse,
+  ProjectId,
+  type RuntimeMode,
   type ServerAuthDescriptor,
   type ServerAuthSessionMethod,
   type AuthWebSocketTicketResult,
@@ -63,6 +66,7 @@ import * as PairingGrantStore from "./PairingGrantStore.ts";
 import { makeRevocationEpoch, RequestRevocationEpoch } from "./revocationEpoch.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as SessionStore from "./SessionStore.ts";
+import * as StaticMcpTokenStore from "./StaticMcpTokenStore.ts";
 import { verificationRequired, verifiedSession } from "./ConnectVerification.ts";
 import * as DpopReplayStore from "./DpopReplayStore.ts";
 import { REUSABLE_DEV_SESSION_EXPIRES_AT, resolveReusableDevAuth } from "./ReusableDevAuth.ts";
@@ -162,6 +166,12 @@ export interface McpClientSession extends PrincipalApproval {
   readonly sessionId: AuthSessionId;
   readonly label: string;
   readonly access: AuthMcpClientAccess;
+  /** True for static MCP client tokens (not OAuth approvals or fleet coordinator grants). */
+  readonly staticToken?: boolean;
+  /** Optional project allowlist for static MCP tokens. */
+  readonly projectIds?: ReadonlyArray<ProjectId>;
+  /** Whether fleet / cross-machine tools are permitted (false by default for static tokens). */
+  readonly allowFleet?: boolean;
   /** The approved device this client acts for (1327); what its tools mint is bound to it. */
   readonly deviceKey?: string;
   /** What the device check read from the credential, for `mcpClientDeviceStands` later. */
@@ -467,6 +477,25 @@ export class EnvironmentAuth extends Context.Service<
     readonly authenticateMcpClient: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<McpClientSession, ServerAuthCredentialError | ServerAuthInternalError>;
+    /** Narrowed or revoked static MCP client tokens surfaced to the owner for one-click reissue. */
+    readonly listStaticMcpTokenNotices?: () => Effect.Effect<
+      ReadonlyArray<AuthStaticMcpTokenNotice>,
+      ServerAuthInternalError
+    >;
+    /** Records non-secret metadata for a newly issued static MCP token. */
+    readonly recordStaticMcpToken?: (input: {
+      readonly sessionId: AuthSessionId;
+      readonly label: string;
+      readonly access: AuthMcpClientAccess;
+      readonly tokenType: "Bearer" | "DPoP";
+      readonly projectIds?: ReadonlyArray<ProjectId>;
+      readonly allowFleet: boolean;
+      readonly issuedAt: DateTime.DateTime;
+      readonly expiresAt: DateTime.DateTime;
+      readonly replacesSessionId?: AuthSessionId;
+    }) => Effect.Effect<void>;
+    /** Whether a session ID is recorded in the static MCP token metadata sidecar. */
+    readonly hasStaticMcpToken?: (sessionId: AuthSessionId) => Effect.Effect<boolean>;
     readonly issueMcpClientSession: (input: {
       readonly principal?: AuthPrincipal;
       readonly principalGeneration?: number | undefined;
@@ -477,6 +506,12 @@ export class EnvironmentAuth extends Context.Service<
       readonly proofKeyThumbprint?: string;
       /** Lifetime; `MCP_CLIENT_SESSION_TTL` when left out. Static tokens set their own. */
       readonly ttl?: Duration.Duration;
+      /** Whether this MCP client session was minted as a static token or through OAuth. */
+      readonly source?: "static" | "oauth";
+      /** Optional project allowlist enforced for static MCP tokens. */
+      readonly projectIds?: ReadonlyArray<ProjectId>;
+      /** Explicit fleet permission for static MCP tokens (false by default). */
+      readonly allowFleet?: boolean;
       /** The approved device asking: the session stays gated by that device (1327). */
       readonly deviceKey?: string | undefined;
       /** `revocationEpoch` when the sign-in began; a revoke-all since then refuses it. */
@@ -643,6 +678,7 @@ export const make = Effect.gen(function* () {
   const policy = yield* EnvironmentAuthPolicy.EnvironmentAuthPolicy;
   const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
   const sessions = yield* SessionStore.SessionStore;
+  const staticMcpTokens = yield* StaticMcpTokenStore.StaticMcpTokenStore;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const dpopReplayStore = yield* DpopReplayStore.DpopReplayStore;
   const crypto = yield* Crypto.Crypto;
@@ -1618,24 +1654,50 @@ export const make = Effect.gen(function* () {
 
   const listSessions: EnvironmentAuth["Service"]["listSessions"] = () =>
     sessions.listActive().pipe(
+      Effect.flatMap((activeSessions) => staticMcpTokens.enrichClientSessions(activeSessions)),
       Effect.map((activeSessions) => activeSessions.toSorted(bySessionPriority)),
       Effect.mapError((cause) => new ServerAuthSessionsListError({ cause })),
       Effect.withSpan("EnvironmentAuth.listSessions"),
     );
 
-  const revokeSession: EnvironmentAuth["Service"]["revokeSession"] = (sessionId) =>
-    sessions.revoke(sessionId).pipe(
-      Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })),
-      Effect.withSpan("EnvironmentAuth.revokeSession"),
+  const listStaticMcpTokenNotices: NonNullable<
+    EnvironmentAuth["Service"]["listStaticMcpTokenNotices"]
+  > = () =>
+    sessions.listActive().pipe(
+      Effect.flatMap((activeSessions) => staticMcpTokens.listNotices(activeSessions)),
+      Effect.mapError((cause) => new ServerAuthSessionsListError({ cause })),
+      Effect.withSpan("EnvironmentAuth.listStaticMcpTokenNotices"),
     );
+
+  const revokeSession: EnvironmentAuth["Service"]["revokeSession"] = (sessionId) =>
+    Effect.gen(function* () {
+      const activeBefore = yield* sessions.listActive().pipe(Effect.orElseSucceed(() => []));
+      const hint = activeBefore.find((candidate) => candidate.sessionId === sessionId);
+      const revoked = yield* sessions
+        .revoke(sessionId)
+        .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
+      if (revoked && hint !== undefined) {
+        const now = yield* DateTime.now;
+        yield* staticMcpTokens.markRevoked([hint], now);
+      }
+      return revoked;
+    }).pipe(Effect.withSpan("EnvironmentAuth.revokeSession"));
 
   const revokeOtherSessionsExcept: EnvironmentAuth["Service"]["revokeOtherSessionsExcept"] = (
     sessionId,
   ) =>
-    sessions.revokeAllExcept(sessionId).pipe(
-      Effect.mapError((cause) => new ServerAuthOtherSessionsRevocationError({ cause })),
-      Effect.withSpan("EnvironmentAuth.revokeOtherSessionsExcept"),
-    );
+    Effect.gen(function* () {
+      const activeBefore = yield* sessions.listActive().pipe(Effect.orElseSucceed(() => []));
+      const others = activeBefore.filter((candidate) => candidate.sessionId !== sessionId);
+      const count = yield* sessions
+        .revokeAllExcept(sessionId)
+        .pipe(Effect.mapError((cause) => new ServerAuthOtherSessionsRevocationError({ cause })));
+      if (count > 0 && others.length > 0) {
+        const now = yield* DateTime.now;
+        yield* staticMcpTokens.markRevoked(others, now);
+      }
+      return count;
+    }).pipe(Effect.withSpan("EnvironmentAuth.revokeOtherSessionsExcept"));
 
   const issuePairingCredential: EnvironmentAuth["Service"]["issuePairingCredential"] = (input) => {
     const issue = issuePairingCredentialForSubject({
@@ -1909,6 +1971,11 @@ export const make = Effect.gen(function* () {
           // internet-facing Connect address it must be proof-bound.
           if (session.principal?.kind === "coordinator" && arrivedOverConnect(request))
             return refuse("This machine's grant works only over Tailscale here.");
+          // Unbound MCP bearers above `auto` cannot cross public Connect without DPoP proof-of-possession.
+          if (arrivedOverConnect(request) && isMcpClientAccessAboveAuto(mcpClientAccessOf(session)))
+            return refuse(
+              "A full-access MCP token over Persi Connect must be key-bound (DPoP). Reissue it as auto or lower, or bind it to a DPoP key.",
+            );
           return Effect.succeed(session);
         }
         if (session.method !== "dpop-access-token" || !session.proofKeyThumbprint)
@@ -1938,20 +2005,27 @@ export const make = Effect.gen(function* () {
           boundDevice: session.boundDevice,
         }).pipe(Effect.map((checked) => ({ session, deviceKey: checked.deviceKey }))),
       ),
-      Effect.map(
-        ({ session, deviceKey }) =>
-          ({
-            sessionId: session.sessionId,
-            ...principalApproval(session),
-            label: session.client.label ?? "MCP client",
-            access: session.scopes.includes(AuthOrchestrationOperateScope)
-              ? (session.runtimeModeCeiling ?? "approval-required")
-              : "read-only",
-            ...(deviceKey === undefined ? {} : { deviceKey }),
-            device: mcpClientDeviceOf(session),
-            ...(session.expiresAt && { credentialExpiresAt: session.expiresAt.epochMilliseconds }),
-          }) satisfies McpClientSession,
-      ),
+      Effect.map(({ session, deviceKey }) => {
+        const staticToken =
+          session.mcpTokenSource === "static" ||
+          (session.mcpTokenSource === undefined &&
+            StaticMcpTokenStore.isLegacyStaticMcpSession(session));
+        const allowFleet = staticToken ? session.allowFleet === true : true;
+        return {
+          sessionId: session.sessionId,
+          ...principalApproval(session),
+          label: session.client.label ?? "MCP client",
+          access: mcpClientAccessOf(session),
+          ...(staticToken ? { staticToken: true } : {}),
+          ...(session.projectIds !== undefined && session.projectIds.length > 0
+            ? { projectIds: session.projectIds }
+            : {}),
+          allowFleet,
+          ...(deviceKey === undefined ? {} : { deviceKey }),
+          device: mcpClientDeviceOf(session),
+          ...(session.expiresAt && { credentialExpiresAt: session.expiresAt.epochMilliseconds }),
+        } satisfies McpClientSession;
+      }),
       Effect.withSpan("EnvironmentAuth.authenticateMcpClient"),
     );
   };
@@ -1989,6 +2063,11 @@ export const make = Effect.gen(function* () {
           scopes: mcpClientScopes(input.access),
           ttl: input.ttl ?? MCP_CLIENT_SESSION_TTL,
           ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
+          ...(input.source ? { mcpTokenSource: input.source } : {}),
+          ...(input.projectIds !== undefined && input.projectIds.length > 0
+            ? { projectIds: input.projectIds }
+            : {}),
+          ...(input.allowFleet !== undefined ? { allowFleet: input.allowFleet } : {}),
           client: { ...input.client, label: input.label, deviceType: "bot" },
           ...(binding === undefined ? {} : { boundDevice: binding }),
         })
@@ -2117,6 +2196,9 @@ export const make = Effect.gen(function* () {
     issueWebSocketTicket,
     issueStartupPairingUrl,
     startupLinkCounts,
+    listStaticMcpTokenNotices,
+    recordStaticMcpToken: staticMcpTokens.recordIssued,
+    hasStaticMcpToken: staticMcpTokens.hasSession,
     authenticateMcpClient,
     issueMcpClientSession,
     consumeMcpApprovalCode,
@@ -2131,6 +2213,21 @@ export const make = Effect.gen(function* () {
 });
 
 const MCP_CLIENT_TOKEN_MAX_LABEL_LENGTH = 100;
+const MCP_CLIENT_TOKEN_MAX_PROJECT_IDS = 50;
+const DPOP_JWK_THUMBPRINT_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+/** Effective access level of a verified MCP client session. */
+export const mcpClientAccessOf = (session: {
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly runtimeModeCeiling?: RuntimeMode;
+}): AuthMcpClientAccess =>
+  session.scopes.includes(AuthOrchestrationOperateScope)
+    ? (session.runtimeModeCeiling ?? "approval-required")
+    : "read-only";
+
+/** Whether an MCP client access ceiling exceeds `auto` and requires DPoP over Connect. */
+export const isMcpClientAccessAboveAuto = (access: AuthMcpClientAccess): boolean =>
+  access === "full-access";
 
 /** A static MCP client token request this server refuses, with why. */
 export class StaticMcpTokenInputError extends Schema.TaggedError<StaticMcpTokenInputError>()(
@@ -2148,9 +2245,9 @@ export class StaticMcpTokenInputError extends Schema.TaggedError<StaticMcpTokenI
  * `Authorization: Bearer` header (Grok's remote MCP, the OpenAI Responses
  * `mcp` tool, n8n, a bot). It carries its own device principal, so work
  * grants bind it like any signed-in agent, and it is listed and revoked with
- * the other MCP clients. Never key-bound, and not a machine's grant, so it is
- * accepted over Persi within its access ceiling. The token is
- * returned once and never logged.
+ * the other MCP clients. Over Persi Connect, access above `auto` requires
+ * DPoP proof-of-possession (`proofKeyThumbprint`). The token is returned once
+ * and never logged.
  */
 export const mintStaticMcpClientToken = Effect.fn("EnvironmentAuth.mintStaticMcpClientToken")(
   function* (
@@ -2159,6 +2256,14 @@ export const mintStaticMcpClientToken = Effect.fn("EnvironmentAuth.mintStaticMcp
       readonly label: string;
       readonly access: AuthMcpClientAccess;
       readonly ttl?: Duration.Duration | undefined;
+      /** Optional RFC 7638 SHA-256 JWK thumbprint binding the token to a DPoP key. */
+      readonly proofKeyThumbprint?: string | undefined;
+      /** Optional project allowlist; when provided, the token reaches only these projects. */
+      readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+      /** Explicit fleet permission; disabled by default for static tokens. */
+      readonly allowFleet?: boolean | undefined;
+      /** Optional previous static MCP token session replaced by this one-click reissue. */
+      readonly replacesSessionId?: AuthSessionId | undefined;
       /** The approved device asking: the token stays gated by that device. */
       readonly deviceKey?: string | undefined;
       /** The asking request's `RequestRevocationEpoch`: a revoke-all since refuses the token. */
@@ -2188,31 +2293,101 @@ export const mintStaticMcpClientToken = Effect.fn("EnvironmentAuth.mintStaticMcp
         reason: "The TTL must be between 1 minute and 90 days.",
       });
     }
+    const proofKeyThumbprint = input.proofKeyThumbprint?.trim();
+    if (proofKeyThumbprint !== undefined && !DPOP_JWK_THUMBPRINT_PATTERN.test(proofKeyThumbprint)) {
+      return yield* new StaticMcpTokenInputError({
+        reason:
+          "The proofKeyThumbprint must be a valid 43-character base64url SHA-256 JWK thumbprint.",
+      });
+    }
+    let normalizedProjectIds: ReadonlyArray<ProjectId> | undefined;
+    if (input.projectIds !== undefined) {
+      const unique = Array.from(
+        new Set(input.projectIds.map((id) => id.trim()).filter((id) => id.length > 0)),
+      );
+      if (unique.length === 0 || unique.length > MCP_CLIENT_TOKEN_MAX_PROJECT_IDS) {
+        return yield* new StaticMcpTokenInputError({
+          reason: `The project allowlist must contain 1 to ${MCP_CLIENT_TOKEN_MAX_PROJECT_IDS} project IDs.`,
+        });
+      }
+      normalizedProjectIds = unique.map((id) => ProjectId.make(id));
+    }
+    const allowFleet = input.allowFleet === true;
+    const replacesSessionId = input.replacesSessionId;
+    if (replacesSessionId !== undefined) {
+      const activeSessions = yield* environmentAuth.listSessions();
+      const activeTarget = activeSessions.find(
+        (session) => session.sessionId === replacesSessionId,
+      );
+      const isActiveStaticTarget =
+        activeTarget !== undefined &&
+        activeTarget.subject === MCP_CLIENT_SUBJECT &&
+        activeTarget.principal?.kind !== "coordinator" &&
+        (activeTarget.mcpToken?.staticToken === true ||
+          StaticMcpTokenStore.isLegacyStaticMcpSession(activeTarget));
+      const isKnownRecordedTarget =
+        environmentAuth.hasStaticMcpToken !== undefined
+          ? yield* environmentAuth.hasStaticMcpToken(replacesSessionId)
+          : false;
+      if (!isActiveStaticTarget && !isKnownRecordedTarget) {
+        return yield* new StaticMcpTokenInputError({
+          reason: "Only an existing or revoked static MCP client token can be reissued.",
+        });
+      }
+    }
+    const issuedAt = yield* DateTime.now;
     const issued = yield* environmentAuth.issueMcpClientSession({
       label,
       access: input.access,
       client: { label, deviceType: "bot" },
       ttl,
+      source: "static",
+      ...(normalizedProjectIds !== undefined ? { projectIds: normalizedProjectIds } : {}),
+      allowFleet,
+      ...(proofKeyThumbprint === undefined ? {} : { proofKeyThumbprint }),
       ...(input.deviceKey === undefined ? {} : { deviceKey: input.deviceKey }),
       ...(input.revocationEpoch === undefined ? {} : { revocationEpoch: input.revocationEpoch }),
     });
+    if (replacesSessionId !== undefined) {
+      yield* environmentAuth.revokeSession(replacesSessionId).pipe(Effect.ignore);
+    }
+    if (environmentAuth.recordStaticMcpToken !== undefined) {
+      yield* environmentAuth.recordStaticMcpToken({
+        sessionId: issued.sessionId,
+        label,
+        access: input.access,
+        tokenType: issued.tokenType,
+        ...(normalizedProjectIds !== undefined ? { projectIds: normalizedProjectIds } : {}),
+        allowFleet,
+        issuedAt,
+        expiresAt: issued.expiresAt,
+        ...(replacesSessionId !== undefined ? { replacesSessionId } : {}),
+      });
+    }
     yield* Effect.logInfo("Issued a static MCP client token.", {
       sessionId: issued.sessionId,
       client: label,
       access: input.access,
+      tokenType: issued.tokenType,
+      allowFleet,
+      projectCount: normalizedProjectIds?.length ?? null,
+      ...(replacesSessionId !== undefined ? { replacesSessionId } : {}),
     });
     return {
       sessionId: issued.sessionId,
       token: issued.token,
-      tokenType: "Bearer" as const,
+      tokenType: issued.tokenType,
       label,
       access: input.access,
+      ...(normalizedProjectIds !== undefined ? { projectIds: normalizedProjectIds } : {}),
+      allowFleet,
       expiresAt: DateTime.toUtc(issued.expiresAt),
     };
   },
 );
 
 export const layer = Layer.effect(EnvironmentAuth, make).pipe(
+  Layer.provideMerge(StaticMcpTokenStore.layer),
   // The device gate's store; merged so CloudLink and the settings routes share it.
   Layer.provideMerge(ConnectDeviceTrust.layer),
   Layer.provideMerge(DpopReplayStore.layer),

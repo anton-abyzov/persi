@@ -12,7 +12,9 @@ import * as EffectAcpErrors from "@specweave-studio/effect-acp/errors";
 import type * as EffectAcpSchema from "@specweave-studio/effect-acp/compat";
 import * as NodeBuffer from "node:buffer";
 import { withOwnAccountHome } from "../../accountHome.ts";
+import { THREAD_CLI_MCP_ENV_PREFIX } from "../../mcp/McpProviderSession.ts";
 import { ProviderProcessSupervisor } from "../../process/ProviderProcessSupervisor.ts";
+import { withAgentSandboxEnv, wrapCommandWithAgentSandbox } from "../AgentSandbox.ts";
 import { headlessChildProcessEnvironment } from "../RuntimeInstructions.ts";
 import {
   hasGitHubSpawnToken,
@@ -154,26 +156,37 @@ export interface AcpClientTerminalsOptions {
   readonly forceKillAfter?: Duration.Input | undefined;
 }
 
-function acpTerminalCommand(input: {
+const acpTerminalCommand = Effect.fn("AcpClientTerminals.acpTerminalCommand")(function* (input: {
   readonly request: EffectAcpSchema.CreateTerminalRequest;
   readonly shellCommands?: boolean | undefined;
   readonly defaultCwd: string;
   readonly environment?: NodeJS.ProcessEnv | undefined;
+  /** Server-verified sandbox carve-outs; never derived from agent-supplied request.env. */
+  readonly trustedAllowDirectories?: ReadonlyArray<string> | undefined;
   /** Adds `environment` to the server's own instead of replacing it. */
   readonly extendEnvironment?: boolean | undefined;
   readonly forceKillAfter?: Duration.Input | undefined;
 }) {
-  return ChildProcess.make(input.request.command, input.request.args ?? [], {
+  const shell = input.shellCommands === true && (input.request.args?.length ?? 0) === 0;
+  const sandboxed = yield* wrapCommandWithAgentSandbox({
+    command: input.request.command,
+    args: input.request.args ?? [],
+    shell,
+    ...(input.trustedAllowDirectories && input.trustedAllowDirectories.length > 0
+      ? { allowDirectories: input.trustedAllowDirectories }
+      : {}),
+  });
+  return ChildProcess.make(sandboxed.command, sandboxed.args, {
     cwd: input.request.cwd ?? input.defaultCwd,
     // Agents run browser checks here too, so the headless variables win.
     ...headlessChildProcessEnvironment({
-      env: input.environment,
+      env: withAgentSandboxEnv(input.environment, sandboxed.sandboxKind),
       extendEnv: input.extendEnvironment,
     }),
-    shell: input.shellCommands === true && (input.request.args?.length ?? 0) === 0,
+    shell: sandboxed.shell,
     forceKillAfter: input.forceKillAfter ?? "5 seconds",
   });
-}
+});
 
 /**
  * A thread's MCP credentials and identity reach a terminal only from the
@@ -185,6 +198,8 @@ const isThreadScopedVariable = (name: string): boolean => {
   const upper = name.toUpperCase();
   return (
     upper.startsWith("STUDIO_ACP_MCP_") ||
+    upper.startsWith(THREAD_CLI_MCP_ENV_PREFIX) ||
+    upper === "SPECWITHCODE_STUDIO_MCP_AUTHORIZATION" ||
     upper === "SPECWEAVE_STUDIO_THREAD_ID" ||
     upper === "SPECWEAVE_AGENT_SCOPE"
   );
@@ -311,29 +326,32 @@ export const makeAcpClientTerminals = (
             const superviseTerminalProcess = yield* (yield* ProviderProcessSupervisor).reserve.pipe(
               Effect.provideService(Scope.Scope, terminalScope),
             );
+            // Derive any Antigravity GEMINI_HOME carve-out strictly from server-owned
+            // session/adapter config before agent-supplied request.env is layered on.
+            const trustedGeminiHome = (
+              sessionEnvironment?.GEMINI_HOME ?? options.environment?.GEMINI_HOME
+            )?.trim();
+            const terminalProcessCommand = yield* acpTerminalCommand({
+              request,
+              shellCommands: options.shellCommands,
+              defaultCwd: options.defaultCwd,
+              // The complete environment: extending the server's own would
+              // put back the thread variables dropped above.
+              environment,
+              ...(trustedGeminiHome ? { trustedAllowDirectories: [trustedGeminiHome] } : {}),
+              extendEnvironment: false,
+              forceKillAfter: options.forceKillAfter,
+            });
             const child = yield* restore(
-              options.spawner
-                .spawn(
-                  acpTerminalCommand({
-                    request,
-                    shellCommands: options.shellCommands,
-                    defaultCwd: options.defaultCwd,
-                    // The complete environment: extending the server's own would
-                    // put back the thread variables dropped above.
-                    environment,
-                    extendEnvironment: false,
-                    forceKillAfter: options.forceKillAfter,
-                  }),
-                )
-                .pipe(
-                  Effect.provideService(Scope.Scope, terminalScope),
-                  Effect.mapError((cause) =>
-                    terminalRequestError(
-                      `Could not start terminal command '${request.command}'.`,
-                      cause,
-                    ),
+              options.spawner.spawn(terminalProcessCommand).pipe(
+                Effect.provideService(Scope.Scope, terminalScope),
+                Effect.mapError((cause) =>
+                  terminalRequestError(
+                    `Could not start terminal command '${request.command}'.`,
+                    cause,
                   ),
                 ),
+              ),
             ).pipe(
               Effect.onExit((exit) =>
                 Exit.isFailure(exit) ? Scope.close(terminalScope, Exit.void) : Effect.void,

@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 
 import type * as ProcessRunner from "../processRunner.ts";
 import { inspectProjectFolder } from "../project/ProjectRunFolder.ts";
+import { withAgentSandboxEnv, wrapCommandWithAgentSandbox } from "../provider/AgentSandbox.ts";
 
 const DEFAULT_CHECK_TIMEOUT_MS = 60_000;
 const CHECK_OUTPUT_BYTES = 64 * 1024;
@@ -29,29 +30,37 @@ export const runScheduledTaskCheck = (
   check: ScheduledTaskCheck,
   cwd: string | undefined,
 ): Effect.Effect<ScheduledTaskCheckResult, string> =>
-  runner
-    .run({
+  Effect.gen(function* () {
+    const sandboxed = yield* wrapCommandWithAgentSandbox({
       command: "/bin/sh",
       args: ["-c", check.command],
-      ...(cwd === undefined ? {} : { cwd }),
-      timeout: Duration.millis(check.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS),
-      maxOutputBytes: CHECK_OUTPUT_BYTES,
-      outputMode: "truncate",
-    })
-    .pipe(
-      Effect.mapError((error) => `The check could not run: ${error.message}`),
-      Effect.map((output): ScheduledTaskCheckResult => {
-        if (Number(output.code) !== 0) return { passed: false };
-        const text = [output.stdout.trim(), output.stderr.trim()].filter(Boolean).join("\n");
-        return {
-          passed: true,
-          output:
-            text.length > CHECK_OUTPUT_CHARS
-              ? `${text.slice(0, CHECK_OUTPUT_CHARS)}\n[output truncated]`
-              : text,
-        };
-      }),
-    );
+    });
+    const env = withAgentSandboxEnv(undefined, sandboxed.sandboxKind);
+    return yield* runner
+      .run({
+        command: sandboxed.command,
+        args: sandboxed.args,
+        ...(cwd === undefined ? {} : { cwd }),
+        ...(env === undefined ? {} : { env }),
+        timeout: Duration.millis(check.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS),
+        maxOutputBytes: CHECK_OUTPUT_BYTES,
+        outputMode: "truncate",
+      })
+      .pipe(
+        Effect.mapError((error) => `The check could not run: ${error.message}`),
+        Effect.map((output): ScheduledTaskCheckResult => {
+          if (Number(output.code) !== 0) return { passed: false };
+          const text = [output.stdout.trim(), output.stderr.trim()].filter(Boolean).join("\n");
+          return {
+            passed: true,
+            output:
+              text.length > CHECK_OUTPUT_CHARS
+                ? `${text.slice(0, CHECK_OUTPUT_CHARS)}\n[output truncated]`
+                : text,
+          };
+        }),
+      );
+  });
 
 /**
  * Why a fire that needs the project's own folder waits, or null when the folder

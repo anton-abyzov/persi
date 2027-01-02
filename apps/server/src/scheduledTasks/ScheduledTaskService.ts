@@ -139,6 +139,8 @@ import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings
 import {
   asOwnThreadRoutine,
   bindOwnThread,
+  effectiveRoutineRuntimeMode,
+  WEBHOOK_CHECK_REFUSAL_MESSAGE,
   ownThreadLaunchCommandId,
   readRoutineProject,
   refuseOwnThreadRaise,
@@ -1228,7 +1230,9 @@ export const layer = Layer.effect(
         // Dispatch from the fresh row so prompt/model/binding edits made
         // after the poll read are honoured. A webhook prompt was rendered
         // from the row when the request arrived.
-        let prompt = expandRoutinePrompt(webhook?.prompt ?? active.prompt);
+        // A webhook prompt carries untrusted request data already fenced by
+        // renderWebhookPrompt, so never run routine slash-command expansion on it.
+        let prompt = webhook !== undefined ? webhook.prompt : expandRoutinePrompt(active.prompt);
         if (active.brief) {
           const { year, month, day } = DateTime.toParts(startedAt);
           prompt =
@@ -1246,8 +1250,10 @@ export const layer = Layer.effect(
         const projectRules = yield* teamRulesForThread(projects, {
           projectId: ProjectId.make(active.projectId),
         });
+        const effectiveRuntimeMode = effectiveRoutineRuntimeMode(active);
         const boundThread =
-          projectRules.status !== "active" || active.threadId === null
+          (projectRules.status !== "active" && active.schedule.type !== "webhook") ||
+          active.threadId === null
             ? null
             : yield* threadManagement
                 .getThreadShell(ThreadId.make(active.threadId))
@@ -1262,26 +1268,33 @@ export const layer = Layer.effect(
               });
         // A first run has no thread yet: a person's routine takes the project's saved
         // mode at creation, so that is the mode to judge.
-        const firstRunMode =
-          boundThread !== null || teamRules.status !== "active" || serverSettings === undefined
-            ? active.runtimeMode
-            : routineFirstRunMode(
-                active,
-                yield* serverSettings.getSettings.pipe(
-                  Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
+        const firstRunMode = effectiveRoutineRuntimeMode({
+          schedule: active.schedule,
+          runtimeMode:
+            boundThread !== null || teamRules.status !== "active" || serverSettings === undefined
+              ? effectiveRuntimeMode
+              : routineFirstRunMode(
+                  active,
+                  yield* serverSettings.getSettings.pipe(
+                    Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
+                  ),
+                  teamRules,
                 ),
-                teamRules,
-              );
+        });
         // A check runs a shell command with no approval, so it needs full access
         // whatever mode the thread runs in.
         const finalSelection = isModelPinned(active)
           ? active.modelSelection
           : (boundThread?.modelSelection ?? active.modelSelection);
-        // An own thread is moved to the routine's mode before the turn (syncOwnThreadMode).
-        const runMode =
-          active.ownThread && boundThread !== null
-            ? active.runtimeMode
-            : (boundThread?.runtimeMode ?? firstRunMode);
+        // An own thread is moved to the routine's mode before the turn (syncOwnThreadMode),
+        // and webhook routines are always capped at Auto (2154 AC-04).
+        const runMode = effectiveRoutineRuntimeMode({
+          schedule: active.schedule,
+          runtimeMode:
+            active.ownThread && boundThread !== null
+              ? effectiveRuntimeMode
+              : (boundThread?.runtimeMode ?? firstRunMode),
+        });
         const teamRulesRefusal =
           teamRulesRoutineRefusal(teamRules, runMode) ??
           teamRulesCarriedRefusal(boundThread?.origin?.carried, runMode) ??
@@ -1316,8 +1329,14 @@ export const layer = Layer.effect(
                 ),
                 Effect.orElseSucceed(() => NARROW_CONVERSATION_CHECK_MESSAGE),
               );
+        const webhookCheckRefusal =
+          active.schedule.type === "webhook" && active.check != null
+            ? WEBHOOK_CHECK_REFUSAL_MESSAGE
+            : null;
         const check =
-          teamRulesRefusal === null && narrowCheckRefusal === null ? (active.check ?? null) : null;
+          teamRulesRefusal === null && narrowCheckRefusal === null && webhookCheckRefusal === null
+            ? (active.check ?? null)
+            : null;
         const checkRoot =
           check === null || processRunner === undefined
             ? undefined
@@ -1349,7 +1368,8 @@ export const layer = Layer.effect(
           providerRegistry === undefined ||
           held.current !== null ||
           teamRulesRefusal !== null ||
-          narrowCheckRefusal !== null
+          narrowCheckRefusal !== null ||
+          webhookCheckRefusal !== null
             ? Effect.succeed(null)
             : providerRegistry.getProviders.pipe(
                 Effect.flatMap((providers) =>
@@ -1447,7 +1467,7 @@ export const layer = Layer.effect(
         // definition this run read, from the same row (1550).
         const syncOwnThreadMode = (threadId: ThreadId) =>
           syncRoutineThreadMode({
-            task: active,
+            task: { ...active, runtimeMode: effectiveRuntimeMode },
             threadId,
             commandId,
             raisedBy: Effect.succeed(trigger === "manual" ? ranBy : fresh?.savedBy),
@@ -1523,7 +1543,7 @@ export const layer = Layer.effect(
               ...(machineNeeds ? { machineNeeds } : {}),
               modelSelection: routedModel ?? active.modelSelection,
               ...(route?.type === "fire" && route.routing ? { routing: route.routing } : {}),
-              runtimeMode: active.runtimeMode,
+              runtimeMode: effectiveRuntimeMode,
               interactionMode: active.interactionMode,
               workspaceStrategy: active.workspaceStrategy,
               initialMessage: {
@@ -1576,15 +1596,17 @@ export const layer = Layer.effect(
               ? Exit.fail(taskError(teamRulesRefusal.message, { taskId: active.id }))
               : narrowCheckRefusal !== null
                 ? Exit.fail(taskError(narrowCheckRefusal, { taskId: active.id }))
-                : checked !== null && checked._tag === "Failure"
-                  ? checked
-                  : route?.type === "defer" || (checked !== null && !checked.value.passed)
-                    ? Exit.void
-                    : active.threadId !== null
-                      ? yield* Effect.exit(sendTo(ThreadId.make(active.threadId), prompt))
-                      : // No live thread yet: start the routine's own (see asOwnThreadRoutine),
-                        // replacing whatever thread the stored row still names.
-                        yield* Effect.exit(launchOwnThread(stored?.threadId ?? null));
+                : webhookCheckRefusal !== null
+                  ? Exit.fail(taskError(webhookCheckRefusal, { taskId: active.id }))
+                  : checked !== null && checked._tag === "Failure"
+                    ? checked
+                    : route?.type === "defer" || (checked !== null && !checked.value.passed)
+                      ? Exit.void
+                      : active.threadId !== null
+                        ? yield* Effect.exit(sendTo(ThreadId.make(active.threadId), prompt))
+                        : // No live thread yet: start the routine's own (see asOwnThreadRoutine),
+                          // replacing whatever thread the stored row still names.
+                          yield* Effect.exit(launchOwnThread(stored?.threadId ?? null));
         // Held by its thread's gate after admission: a scheduled slot stays due and is
         // looked at again on the next pass; a run asked for now reports why.
         const heldReason =
@@ -1967,10 +1989,14 @@ export const layer = Layer.effect(
           rules.status === "hold" && input.enabled && input.schedule.type === "webhook"
             ? teamRulesReachRefusal(rules, "webhooks")
             : null;
+        const savedRuntimeMode = effectiveRoutineRuntimeMode({
+          schedule: input.schedule,
+          runtimeMode: input.runtimeMode,
+        });
         const refused =
           rules.status !== "active" || !input.enabled
             ? heldWebhook
-            : (teamRulesRoutineRefusal(rules, input.runtimeMode) ??
+            : (teamRulesRoutineRefusal(rules, savedRuntimeMode) ??
               (savedCheck === null || savedCheck === undefined
                 ? null
                 : teamRulesRoutineRefusal(rules, "full-access")) ??
@@ -2037,6 +2063,10 @@ export const layer = Layer.effect(
             : input.schedule;
         const guardProblem = schedule.type === "webhook" ? githubGuardSaveProblem(schedule) : null;
         if (guardProblem !== null) return yield* taskError(guardProblem, { taskId: id });
+        const effectiveCheck = input.check === undefined ? existingTask?.check : input.check;
+        if (schedule.type === "webhook" && effectiveCheck != null) {
+          return yield* taskError(WEBHOOK_CHECK_REFUSAL_MESSAGE, { taskId: id });
+        }
         const webhook =
           input.schedule.type === "webhook"
             ? yield* Effect.gen(function* () {
@@ -2103,7 +2133,7 @@ export const layer = Layer.effect(
               : (input.threadId ?? null),
           workspaceStrategy: input.workspaceStrategy,
           modelSelection: input.modelSelection,
-          runtimeMode: input.runtimeMode,
+          runtimeMode: savedRuntimeMode,
           interactionMode: input.interactionMode,
           createdBy: existingTask?.createdBy ?? input.createdBy ?? "user",
           creationSource: input.creationSource ?? "web",
@@ -2174,8 +2204,11 @@ export const layer = Layer.effect(
           const rules = yield* teamRulesForThread(projects, {
             projectId: ProjectId.make(existing.projectId),
           });
+          if (existing.schedule.type === "webhook" && existing.check != null) {
+            return yield* taskError(WEBHOOK_CHECK_REFUSAL_MESSAGE, { taskId: existing.id });
+          }
           const refused =
-            teamRulesRoutineRefusal(rules, existing.runtimeMode) ??
+            teamRulesRoutineRefusal(rules, effectiveRoutineRuntimeMode(existing)) ??
             (existing.check === null || existing.check === undefined
               ? null
               : teamRulesRoutineRefusal(rules, "full-access")) ??

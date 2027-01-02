@@ -981,11 +981,17 @@ export function makeOpenCodeAdapterV2(
         // A started server's config carries the mode's rules: its Task children run on them.
         const environment = TaskRules.openCodeRuntimeEnvironment(
           withManualWorktreeGuard(
-            withSpecweaveAgentEnvironment(
-              options.environment,
-              { threadId: input.threadId, tool: "opencode" },
-              input.runtimePolicy.repositoryGitHub?.token,
-            ),
+            {
+              ...withSpecweaveAgentEnvironment(
+                options.environment,
+                { threadId: input.threadId, tool: "opencode" },
+                input.runtimePolicy.repositoryGitHub?.token,
+              ),
+              // The thread's own credential for `persi` / `specweave-studio` calls from its shell.
+              ...McpProviderSession.threadCliCredentialEnvironment(
+                McpProviderSession.readMcpProviderSession(input.threadId),
+              ),
+            },
             input.runtimePolicy.manualWorktreesBlocked,
           ),
           openCodePermissionRules(input.runtimePolicy),

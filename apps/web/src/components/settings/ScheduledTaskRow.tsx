@@ -41,6 +41,8 @@ import {
 import {
   DELIVERY_OUTCOME_LABELS,
   deliveryOutcomeVariant,
+  describeWebhookRoutineCap,
+  isWebhookRoutineModeCapped,
   relativeLabel,
 } from "./scheduledTasksSettings.logic";
 import { Badge } from "../ui/badge";
@@ -207,6 +209,11 @@ export function ScheduledTaskRow({
           <Badge size="sm" variant={STATE_BADGE[state.tone]}>
             {state.label}
           </Badge>
+          {isWebhookRoutineModeCapped(task) ? (
+            <Badge size="sm" variant="warning" title={describeWebhookRoutineCap(task) ?? undefined}>
+              {tx("Capped at Auto")}
+            </Badge>
+          ) : null}
         </span>
       }
       description={

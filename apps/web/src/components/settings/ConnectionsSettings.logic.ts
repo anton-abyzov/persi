@@ -1,7 +1,11 @@
 import {
   type AdvertisedEndpoint,
   type AuthClientSessionRevokeResult,
+  type AuthCreateMcpClientTokenInput,
   type AuthGrantScope,
+  type AuthMcpTokenMetadata,
+  type AuthStaticMcpTokenNotice,
+  type AuthStaticMcpTokenNoticeReason,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   type DesktopBridge,
@@ -299,4 +303,61 @@ export function revokeClientNotice(result: Pick<AuthClientSessionRevokeResult, "
     default:
       return null;
   }
+}
+
+/** Plain explanation for why a static MCP token was narrowed or revoked. */
+export function formatStaticMcpTokenNoticeReason(reason: AuthStaticMcpTokenNoticeReason): string {
+  switch (reason) {
+    case "fleet_disabled_by_default":
+      return "Fleet access is now disabled by default for static tokens.";
+    case "connect_dpop_required":
+      return "Unbound full-access bearer tokens are refused over Persi Connect; reissue at auto or lower, or bind to a DPoP key.";
+    case "revoked":
+      return "This static token was revoked and no longer authenticates to /mcp.";
+  }
+}
+
+/** One-click reissue payload preserving label, project allowlist, and fleet toggle. */
+export function buildStaticMcpTokenReissuePayload(
+  notice: Pick<
+    AuthStaticMcpTokenNotice,
+    "sessionId" | "label" | "access" | "projectIds" | "allowFleet" | "reasons"
+  >,
+): AuthCreateMcpClientTokenInput {
+  const access =
+    notice.reasons.includes("connect_dpop_required") && notice.access === "full-access"
+      ? "auto"
+      : notice.access;
+  return {
+    label: notice.label,
+    access,
+    ...(notice.projectIds !== undefined && notice.projectIds.length > 0
+      ? { projectIds: notice.projectIds }
+      : {}),
+    allowFleet: notice.allowFleet,
+    replacesSessionId: notice.sessionId,
+  };
+}
+
+/** Concise scope badges for a static MCP client session row. */
+export function formatStaticMcpTokenScopeBadges(
+  mcpToken: AuthMcpTokenMetadata | undefined,
+): ReadonlyArray<string> {
+  if (!mcpToken?.staticToken) return [];
+  const badges: Array<string> = ["Static MCP"];
+  if (mcpToken.access !== undefined) {
+    badges.push(mcpToken.access);
+  }
+  if (mcpToken.projectIds !== undefined && mcpToken.projectIds.length > 0) {
+    badges.push(
+      mcpToken.projectIds.length === 1 ? "1 project" : `${mcpToken.projectIds.length} projects`,
+    );
+  } else {
+    badges.push("All projects");
+  }
+  badges.push(mcpToken.allowFleet ? "Fleet on" : "Fleet off");
+  if (mcpToken.narrowedReasons !== undefined && mcpToken.narrowedReasons.length > 0) {
+    badges.push("Narrowed");
+  }
+  return badges;
 }

@@ -626,6 +626,7 @@ const make = Effect.gen(function* () {
             : {}),
           label: pending.clientName,
           access: pending.access,
+          source: "oauth",
           ...(pending.deviceKey === undefined ? {} : { deviceKey: pending.deviceKey }),
           ...(pending.revocationEpoch === undefined
             ? {}
@@ -723,6 +724,9 @@ export const layerMcpClientAuthenticator = Layer.effect(
                   ...(client.principal ? { principal: client.principal } : {}),
                   label: client.label,
                   access: client.access,
+                  ...(client.staticToken === true ? { staticToken: true } : {}),
+                  ...(client.projectIds !== undefined ? { projectIds: client.projectIds } : {}),
+                  ...(client.allowFleet !== undefined ? { allowFleet: client.allowFleet } : {}),
                   ...(client.deviceKey === undefined ? {} : { deviceKey: client.deviceKey }),
                   ...withCoordinatorEpochs(request.headers[COORDINATOR_EPOCHS_HEADER]),
                 },

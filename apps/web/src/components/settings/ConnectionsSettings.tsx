@@ -90,6 +90,7 @@ import {
   applyWslEnableSelection,
   canDisableTailscaleHttpsEndpoint,
   canRevokeOtherClients,
+  formatStaticMcpTokenScopeBadges,
   isQrShareableEndpoint,
   isWslSettingsRowVisible,
   resolveTailscaleHttpsRowState,
@@ -167,6 +168,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/men
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { RevokeUnusedClientsButton } from "./RevokeUnusedClientsButton";
+import { StaticMcpTokenNotices } from "./StaticMcpTokenNotices";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -1056,6 +1058,14 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
                 {tx("This device")}
               </span>
             ) : null}
+            {formatStaticMcpTokenScopeBadges(clientSession.mcpToken).map((badge) => (
+              <span
+                key={badge}
+                className="text-3xs text-muted-foreground rounded-md border border-border/50 bg-muted/50 px-1 py-0.5"
+              >
+                {badge}
+              </span>
+            ))}
           </div>
           <p className="text-xs text-muted-foreground">
             {deviceInfoBits.length > 0 ? (
@@ -2238,6 +2248,11 @@ export function ConnectionsSettings({
         toDesktopClientSessionRecord(clientSession),
       ),
     );
+  }, [authAccessChanges.data]);
+  const desktopStaticTokenNotices = useMemo(() => {
+    const event = authAccessChanges.data;
+    if (event?.type !== "snapshot") return [];
+    return event.payload.staticTokenNotices ?? [];
   }, [authAccessChanges.data]);
   const isLocalBackendNetworkAccessible = desktopBridge
     ? desktopServerExposureState?.mode === "network-accessible"
@@ -3581,6 +3596,11 @@ export function ConnectionsSettings({
           <p className="text-xs text-destructive-foreground">{desktopAccessManagementError}</p>
         </div>
       ) : null}
+      <StaticMcpTokenNotices
+        notices={desktopStaticTokenNotices}
+        canReissue={canWriteAccess}
+        className={accessRowClassName(presentation)}
+      />
       <PairingClientsList
         endpointUrl={desktopServerExposureState?.endpointUrl}
         endpoints={visibleDesktopAdvertisedEndpoints}

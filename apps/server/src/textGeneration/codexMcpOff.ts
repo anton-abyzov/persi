@@ -7,6 +7,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TextGenerationError } from "@specweave-studio/contracts";
 import { resolveSpawnCommand } from "@specweave-studio/shared/shell";
 
+import { withAgentSandboxEnv, wrapCommandWithAgentSandbox } from "../provider/AgentSandbox.ts";
+
 /**
  * How long one `codex mcp list` may take; it answers in about 20 ms once
  * {@link MCP_LIST_OAUTH_STORE_OFF} keeps it off the network.
@@ -103,11 +105,16 @@ export const codexMcpAndNotifyOff = Effect.fn("codexMcpAndNotifyOff")(function* 
         ],
         { env: input.spawnEnvironment },
       );
+      const sandboxed = yield* wrapCommandWithAgentSandbox({
+        command: spawnCommand.command,
+        args: spawnCommand.args,
+        shell: spawnCommand.shell,
+      });
       const child = yield* spawner.spawn(
-        ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-          env: input.environment,
+        ChildProcess.make(sandboxed.command, sandboxed.args, {
+          env: withAgentSandboxEnv(input.environment, sandboxed.sandboxKind),
           cwd: input.cwd,
-          shell: spawnCommand.shell,
+          shell: sandboxed.shell,
           stdin: "ignore",
         }),
       );

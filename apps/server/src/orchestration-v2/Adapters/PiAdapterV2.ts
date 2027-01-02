@@ -439,14 +439,18 @@ export function makePiAdapterV2(
       const launch = buildPiRpcLaunch({
         launchArgs: resolvedLaunchArgs.args,
         environment: withManualWorktreeGuard(
-          withSpecweaveAgentEnvironment(
-            options.environment,
-            {
-              threadId: input.threadId,
-              tool: "pi",
-            },
-            input.runtimePolicy.repositoryGitHub?.token,
-          ),
+          {
+            ...withSpecweaveAgentEnvironment(
+              options.environment,
+              {
+                threadId: input.threadId,
+                tool: "pi",
+              },
+              input.runtimePolicy.repositoryGitHub?.token,
+            ),
+            // The thread's own credential for `persi` / `specweave-studio` calls from its shell.
+            ...McpProviderSession.threadCliCredentialEnvironment(mcpSession),
+          },
           input.runtimePolicy.manualWorktreesBlocked,
         ),
         mcpSession,

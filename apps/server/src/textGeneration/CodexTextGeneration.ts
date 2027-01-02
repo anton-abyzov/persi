@@ -23,6 +23,7 @@ import {
   codexExecLaunchArgs,
   resolveCodexLaunchArgs,
 } from "../provider/codexLaunchArgs.ts";
+import { withAgentSandboxEnv, wrapCommandWithAgentSandbox } from "../provider/AgentSandbox.ts";
 import { withHeadlessBrowserEnvironment } from "../provider/RuntimeInstructions.ts";
 import { codexMcpAndNotifyOff } from "./codexMcpOff.ts";
 import * as TextGenerationOperations from "./TextGenerationOperations.ts";
@@ -239,10 +240,15 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         ],
         { env: effectiveEnvironment },
       );
-      const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        env: childEnvironment,
-        cwd,
+      const sandboxed = yield* wrapCommandWithAgentSandbox({
+        command: spawnCommand.command,
+        args: spawnCommand.args,
         shell: spawnCommand.shell,
+      });
+      const command = ChildProcess.make(sandboxed.command, sandboxed.args, {
+        env: withAgentSandboxEnv(childEnvironment, sandboxed.sandboxKind),
+        cwd,
+        shell: sandboxed.shell,
         stdin: {
           stream: Stream.encodeText(Stream.make(prompt)),
         },

@@ -12464,3 +12464,64 @@ describe("ClaudeAdapterV2 query message stream", () => {
     }),
   );
 });
+
+describe("ClaudeAdapterV2 outer Seatbelt and CLAUDE_CONFIG_DIR hardening", () => {
+  it("adds CLAUDE_CONFIG_DIR settings.json to sandbox denyWrite when agentSecretDeny is active", () => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-sonnet-4-5",
+      },
+      nativeThreadId: "thread-claude-config-deny",
+      resume: false,
+      cwd: "/tmp/project",
+      sdkSettings: { sandbox: { enabled: true } },
+      environment: {
+        CLAUDE_CONFIG_DIR: "/tmp/custom-claude-home",
+        HOME: "/tmp/user-home",
+      },
+      agentSecretDeny: {
+        rules: ["Read(//tmp/secrets/**)"],
+        sandboxPaths: ["/tmp/secrets"],
+      },
+    });
+    const settings = options.settings as {
+      readonly sandbox?: { readonly filesystem?: { readonly denyWrite?: ReadonlyArray<string> } };
+    };
+    const denyWrite = settings.sandbox?.filesystem?.denyWrite ?? [];
+    assert.include(denyWrite, "/tmp/custom-claude-home/settings.json");
+    assert.include(denyWrite, "/tmp/user-home/.claude/settings.json");
+    assert.include(denyWrite, "/tmp/project/.claude/settings.json");
+  });
+
+  it("forces sandbox.enabled=false on darwin whenever outer Seatbelt is active, including undefined settings", () => {
+    const fromUndefined = ClaudeAdapterV2.applyOuterSeatbeltClaudeDelivery(
+      { settings: undefined },
+      true,
+      "darwin",
+    );
+    assert.deepEqual(fromUndefined.settings, { sandbox: { enabled: false } });
+
+    const fromExisting = ClaudeAdapterV2.applyOuterSeatbeltClaudeDelivery(
+      {
+        settings: {
+          permissions: { deny: ["Read(//tmp/secrets/**)"] },
+          sandbox: { enabled: true, excludedCommands: ["git"] },
+        },
+      },
+      true,
+      "darwin",
+    );
+    assert.deepEqual(fromExisting.settings, {
+      permissions: { deny: ["Read(//tmp/secrets/**)"] },
+      sandbox: { enabled: false, excludedCommands: ["git"] },
+    });
+
+    const inactive = ClaudeAdapterV2.applyOuterSeatbeltClaudeDelivery(
+      { settings: { sandbox: { enabled: true } } },
+      false,
+      "darwin",
+    );
+    assert.deepEqual(inactive.settings, { sandbox: { enabled: true } });
+  });
+});

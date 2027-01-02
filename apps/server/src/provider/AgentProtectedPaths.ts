@@ -1,5 +1,9 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Effect FileSystem has no native realpath (the on-disk spelling) and no bigint stat (file identity).
+import * as NodeFS from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Uses native fs.promises realpath and bigint stat.
 import * as NodeFSP from "node:fs/promises";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Synchronous protected path resolution for non-Effect spawn sites.
+import * as NodePath from "node:path";
 
 import type { Settings as ClaudeSdkSettings } from "@anthropic-ai/claude-agent-sdk";
 import {
@@ -51,6 +55,8 @@ export interface AgentProtectedPaths {
    * gets the same entries as this server's own, plus its Electron profile.
    */
   readonly accountHomes?: string | undefined;
+  /** This server account's own `<stateDir>/providers/antigravity` root, for scoped GEMINI_HOME carve-outs. */
+  readonly ownAntigravityDir?: string | undefined;
 }
 
 /** The credential stores of one home with state folder `stateDir`. */
@@ -92,26 +98,50 @@ const accountHomeStores = (path: AgentPathOps, baseDir: string): AgentProtectedP
  * accounts' homes on this computer: an extra account's server also guards its root home.
  */
 export function agentProtectedPathsForConfig(
-  config: Pick<ServerConfig.ServerConfig["Service"], "baseDir" | "stateDir" | "secretsDir">,
+  config: Partial<
+    Pick<ServerConfig.ServerConfig["Service"], "baseDir" | "stateDir" | "secretsDir">
+  >,
   path: AgentPathOps,
 ): AgentProtectedPaths {
-  const own = homeCredentialStores(path, config);
-  const { id, root } = accountOfHome(config.baseDir);
-  const accountHomes = path.join(serviceAppRoot(config.baseDir) ?? root, ACCOUNT_HOMES_DIRECTORY);
-  if (id === MAIN_ACCOUNT_ID) return { ...own, accountHomes };
+  const stateDir =
+    typeof config.stateDir === "string" && config.stateDir.length > 0 ? config.stateDir : undefined;
+  const baseDir =
+    typeof config.baseDir === "string" && config.baseDir.length > 0
+      ? config.baseDir
+      : stateDir !== undefined
+        ? path.dirname(stateDir)
+        : undefined;
+  const secretsDir =
+    typeof config.secretsDir === "string" && config.secretsDir.length > 0
+      ? config.secretsDir
+      : stateDir !== undefined
+        ? path.join(stateDir, "secrets")
+        : undefined;
+  if (stateDir === undefined || baseDir === undefined || secretsDir === undefined) {
+    return {
+      directories: secretsDir !== undefined ? [secretsDir] : [],
+      files: [],
+    };
+  }
+  const own = homeCredentialStores(path, { baseDir, stateDir, secretsDir });
+  const ownAntigravityDir = path.join(stateDir, "providers", "antigravity");
+  const { id, root } = accountOfHome(baseDir);
+  const accountHomes = path.join(serviceAppRoot(baseDir) ?? root, ACCOUNT_HOMES_DIRECTORY);
+  if (id === MAIN_ACCOUNT_ID) return { ...own, accountHomes, ownAntigravityDir };
   // The main account's server runs in the root or in an installed service's home inside it.
-  const main = [root, ...serviceHomesIn(root)].map((baseDir) => {
-    const stateDir = path.join(baseDir, "userdata");
+  const main = [root, ...serviceHomesIn(root)].map((mainBaseDir) => {
+    const mainStateDir = path.join(mainBaseDir, "userdata");
     return homeCredentialStores(path, {
-      baseDir,
-      stateDir,
-      secretsDir: path.join(stateDir, "secrets"),
+      baseDir: mainBaseDir,
+      stateDir: mainStateDir,
+      secretsDir: path.join(mainStateDir, "secrets"),
     });
   });
   return {
     directories: [...own.directories, ...main.flatMap((home) => home.directories)],
     files: [...own.files, ...main.flatMap((home) => home.files)],
     accountHomes,
+    ownAntigravityDir,
   };
 }
 
@@ -134,6 +164,7 @@ const withAccountHomes = Effect.fnUntraced(function* (
     directories: [...paths.directories, ...homes.flatMap((home) => home.directories)],
     files: [...paths.files, ...homes.flatMap((home) => home.files)],
     accountHomes: paths.accountHomes,
+    ownAntigravityDir: paths.ownAntigravityDir,
   } satisfies AgentProtectedPaths;
 });
 
@@ -216,6 +247,7 @@ export const expandAgentProtectedPaths = Effect.fn("AgentProtectedPaths.expand")
     directories: yield* expand(paths.directories),
     files: yield* expand(paths.files),
     accountHomes: paths.accountHomes,
+    ownAntigravityDir: paths.ownAntigravityDir,
   } satisfies AgentProtectedPaths;
 });
 
@@ -453,22 +485,143 @@ export function makeClaudeAgentSecretDeny(
 export function withClaudeAgentSecretDenySettings(
   settings: ClaudeSdkSettings,
   deny: ClaudeAgentSecretDeny,
+  extraDenyWrite?: ReadonlyArray<string>,
 ): ClaudeSdkSettings {
   const permissions = settings.permissions ?? {};
   const sandbox = settings.sandbox ?? {};
   const filesystem = sandbox.filesystem ?? {};
+  const denyWritePaths =
+    sandbox.enabled === true && extraDenyWrite !== undefined && extraDenyWrite.length > 0
+      ? [...deny.sandboxPaths, ...extraDenyWrite]
+      : deny.sandboxPaths;
   return {
     ...settings,
     permissions: { ...permissions, deny: union(permissions.deny, deny.rules) },
     sandbox: {
       ...sandbox,
+      ...(sandbox.enabled === true ? { allowUnsandboxedCommands: false } : {}),
       filesystem: {
         ...filesystem,
         denyRead: union(filesystem.denyRead, deny.sandboxPaths),
-        denyWrite: union(filesystem.denyWrite, deny.sandboxPaths),
+        denyWrite: union(filesystem.denyWrite, denyWritePaths),
       },
     },
   };
+}
+
+const CLAUDE_MANAGED_SETTINGS_PATHS: ReadonlyArray<string> = [
+  "/Library/Application Support/ClaudeCode/managed-settings.json",
+  "/etc/claude-code/managed-settings.json",
+];
+
+/**
+ * Resolves the user-level Claude Code `settings.json` path(s) for a session,
+ * honoring `CLAUDE_CONFIG_DIR` (resolved relative to `cwd` when not absolute,
+ * including an empty value which the SDK resolves against `cwd`) as well as
+ * the fallback `$HOME/.claude/settings.json`.
+ */
+export function resolveClaudeUserSettingsPaths(input: {
+  readonly claudeConfigDir?: string | undefined;
+  readonly cwd?: string | undefined;
+  readonly homeDir?: string | undefined;
+}): ReadonlyArray<string> {
+  const paths: Array<string> = [];
+  const cwd = input.cwd?.trim();
+  if (input.claudeConfigDir !== undefined) {
+    const rawConfigDir = input.claudeConfigDir.trim();
+    const resolvedDir =
+      rawConfigDir.length > 0 && NodePath.isAbsolute(rawConfigDir)
+        ? rawConfigDir
+        : cwd
+          ? NodePath.resolve(cwd, rawConfigDir)
+          : NodePath.resolve(rawConfigDir);
+    const configSettings = NodePath.join(resolvedDir, "settings.json");
+    if (!paths.includes(configSettings)) {
+      paths.push(configSettings);
+    }
+  }
+  const home = input.homeDir?.trim();
+  if (home) {
+    const homeSettings = NodePath.join(home, ".claude", "settings.json");
+    if (!paths.includes(homeSettings)) {
+      paths.push(homeSettings);
+    }
+  }
+  return paths;
+}
+
+/**
+ * Inspects active Claude Code `settingSources` files on disk for any
+ * `sandbox.excludedCommands` entry. Fails closed (returns `true`) if an
+ * existing settings file cannot be read or parsed, or if alternate settings
+ * selectors (`CLAUDE_CONFIG_DIR=""`, `CLAUDE_CODE_USE_COWORK_PLUGINS`,
+ * `CLAUDE_CODE_MANAGED_SETTINGS_PATH`) or managed settings files could supply
+ * `excludedCommands`, so Persi keeps its outer macOS Seatbelt active.
+ */
+export function claudeSettingSourcesHaveExcludedCommands(input: {
+  readonly settingSources?: ReadonlyArray<string> | undefined;
+  readonly cwd?: string | undefined;
+  readonly homeDir?: string | undefined;
+  readonly claudeConfigDir?: string | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+}): boolean {
+  // Blank CLAUDE_CONFIG_DIR or cowork/managed settings overrides can redirect Claude
+  // to alternate settings files (e.g. cowork_settings.json); fail closed.
+  if (input.claudeConfigDir !== undefined && input.claudeConfigDir.trim() === "") {
+    return true;
+  }
+  if (
+    Boolean(input.env?.CLAUDE_CODE_USE_COWORK_PLUGINS?.trim()) ||
+    Boolean(input.env?.CLAUDE_CODE_MANAGED_SETTINGS_PATH?.trim())
+  ) {
+    return true;
+  }
+  const sources = new Set(input.settingSources ?? ["user", "project", "local"]);
+  const candidateFiles: Array<string> = [...CLAUDE_MANAGED_SETTINGS_PATHS];
+  const cwd = input.cwd?.trim();
+  if (sources.has("user")) {
+    candidateFiles.push(
+      ...resolveClaudeUserSettingsPaths({
+        claudeConfigDir: input.claudeConfigDir,
+        cwd,
+        homeDir: input.homeDir,
+      }),
+    );
+  }
+  if (sources.has("project") && cwd) {
+    candidateFiles.push(NodePath.join(cwd, ".claude", "settings.json"));
+  }
+  if (sources.has("local") && cwd) {
+    candidateFiles.push(NodePath.join(cwd, ".claude", "settings.local.json"));
+  }
+  for (const filePath of candidateFiles) {
+    let raw: string;
+    try {
+      raw = NodeFS.readFileSync(filePath, "utf8");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      return true;
+    }
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        return true;
+      }
+      const sandbox = (parsed as { readonly sandbox?: unknown }).sandbox;
+      if (sandbox === undefined || sandbox === null) continue;
+      if (typeof sandbox !== "object" || Array.isArray(sandbox)) return true;
+      const excluded = (sandbox as { readonly excludedCommands?: unknown }).excludedCommands;
+      if (
+        Array.isArray(excluded) ? excluded.length > 0 : excluded !== undefined && excluded !== null
+      ) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** The Claude deny settings for this server's real (and link-resolved) credential paths. */
@@ -494,3 +647,94 @@ export const claudeAgentSecretDenyForConfig = Effect.fn("AgentProtectedPaths.cla
     return makeClaudeAgentSecretDeny(input.path, paths, input.homeDir);
   },
 );
+
+/**
+ * Resolves all protected credential paths for `config` (including extra account
+ * homes and link-resolved canonical spellings) for OS sandbox enforcement.
+ */
+export const resolveAgentProtectedPathsForConfig = Effect.fn(
+  "AgentProtectedPaths.resolveForConfig",
+)(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly path: AgentPathOps;
+  readonly config: Pick<
+    ServerConfig.ServerConfig["Service"],
+    "baseDir" | "stateDir" | "secretsDir"
+  >;
+}) {
+  return yield* expandAgentProtectedPaths(
+    input.fileSystem,
+    input.path,
+    yield* withAccountHomes(
+      input.fileSystem,
+      input.path,
+      agentProtectedPathsForConfig(input.config, input.path),
+    ),
+  );
+});
+
+function resolvePathSync(target: string): string {
+  let current = NodePath.resolve(target);
+  const missing: Array<string> = [];
+  let linkHops = 0;
+  while (true) {
+    try {
+      const real = NodeFS.realpathSync(current);
+      return NodePath.join(real, ...missing);
+    } catch {
+      // Fall through to dangling symlink or missing parent lookup.
+    }
+    try {
+      const link = NodeFS.readlinkSync(current);
+      if (linkHops < MAX_LINK_HOPS) {
+        linkHops++;
+        current = NodePath.resolve(NodePath.dirname(current), link);
+        continue;
+      }
+    } catch {
+      // Not a symlink.
+    }
+    const parent = NodePath.dirname(current);
+    if (parent === current) break;
+    missing.unshift(pathBaseName(current));
+    current = parent;
+  }
+  return NodePath.join(current, ...missing);
+}
+
+function pathBaseName(value: string): string {
+  return NodePath.basename(value);
+}
+
+/**
+ * Synchronous counterpart of {@link resolveAgentProtectedPathsForConfig} for
+ * spawn hooks that must return a child process synchronously (e.g. Claude SDK).
+ */
+export function resolveAgentProtectedPathsSync(
+  config: Pick<ServerConfig.ServerConfig["Service"], "baseDir" | "stateDir" | "secretsDir">,
+): AgentProtectedPaths {
+  const base = agentProtectedPathsForConfig(config, NodePath);
+  const directories = [...base.directories];
+  const files = [...base.files];
+  if (base.accountHomes !== undefined) {
+    try {
+      const names = NodeFS.readdirSync(base.accountHomes).filter(isAccountHomeId).toSorted();
+      for (const name of names) {
+        const home = accountHomeStores(NodePath, NodePath.join(base.accountHomes, name));
+        directories.push(...home.directories);
+        files.push(...home.files);
+      }
+    } catch {
+      // No extra account homes directory yet.
+    }
+  }
+  const expand = (entries: ReadonlyArray<string>) => [
+    ...new Set(entries.flatMap((entry) => [NodePath.resolve(entry), resolvePathSync(entry)])),
+  ];
+  return {
+    directories: expand(directories),
+    files: expand(files),
+    accountHomes: base.accountHomes,
+    ownAntigravityDir: base.ownAntigravityDir,
+  };
+}

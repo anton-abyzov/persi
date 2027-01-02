@@ -18,16 +18,31 @@ export const checkoutTrustCoversDriver = (driver: string): boolean => COVERED_DR
  * checkout trust changed (with or without its access mode, so the wait for
  * background work is never skipped), only its access mode changed, or neither.
  */
+const sameDirList = (
+  left: ReadonlyArray<string> | undefined,
+  right: ReadonlyArray<string> | undefined,
+): boolean => {
+  const a = left ?? [];
+  const b = right ?? [];
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+};
+
 export const sessionPolicyChange = (
   live: {
     readonly runtimeMode: ProviderAdapterV2RuntimePolicy["runtimeMode"];
     readonly projectSettingsUntrusted: boolean;
+    readonly projectAdditionalDirectories?: ReadonlyArray<string> | undefined;
   },
   policy: ProviderAdapterV2RuntimePolicy,
 ): "runtime_mode" | "checkout_trust" | null =>
   live.projectSettingsUntrusted !== (policy.projectSettingsUntrusted === true)
     ? "checkout_trust"
-    : live.runtimeMode !== policy.runtimeMode
+    : live.runtimeMode !== policy.runtimeMode ||
+        !sameDirList(live.projectAdditionalDirectories, policy.projectAdditionalDirectories)
       ? "runtime_mode"
       : null;
 

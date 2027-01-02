@@ -32,6 +32,7 @@ import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskServ
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 
 const ThreadOrganizeTool = Tool.make("studio_thread_organize", {
   description:
@@ -357,7 +358,38 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+/**
+ * A CLI credential for a thread whose shell the app cannot reach: Cursor and
+ * OpenCode 2 run every thread's shell in one shared process, so no variable
+ * there can name one thread. The value passes through the agent's context
+ * and transcript, so it lasts minutes and reaches only the thread's project.
+ */
+export const CliCredentialTool = Tool.make("studio_cli_credential", {
+  description:
+    "Only when this shell lacks SPECWITHCODE_THREAD_MCP_AUTHORIZATION (Cursor, OpenCode 2) and a `persi` CLI call is needed: returns a 15-minute CLI credential scoped to this thread's project and mode. Prefix that one command with both env vars; never write or repeat them. Prefer studio-code tools.",
+  // No `parameters`: Tool.make defaults to Tool.EmptyParams.
+  success: Schema.Struct({
+    env: Schema.Struct({
+      SPECWITHCODE_THREAD_MCP_URL: Schema.String,
+      SPECWITHCODE_THREAD_MCP_AUTHORIZATION: Schema.String,
+    }),
+    expiresAt: Schema.String,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    McpSessionRegistry.McpSessionRegistry,
+  ],
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false);
+
 export const ThreadToolkit = Toolkit.make(
+  CliCredentialTool,
   ScheduledTaskRunTool,
   ThreadSearchTool,
   ThreadForkTool,

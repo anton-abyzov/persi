@@ -104,6 +104,10 @@ const STUDIO_MCP_SERVER_ALIASES = new Set(["studio-code", "studio_code", "studio
 
 // Cards, activity rows, summaries, and provider identity recovery share this inventory.
 const STUDIO_MCP_TOOLS: Readonly<Record<string, StudioMcpToolDefinition>> = {
+  studio_cli_credential: tool(
+    ["Issue", "Issuing", "Issued", "a thread CLI credential"],
+    "thread-read",
+  ),
   link_pull_request: tool(
     ["Link", "Linking", "Linked", "a pull request"],
     "link-pr",

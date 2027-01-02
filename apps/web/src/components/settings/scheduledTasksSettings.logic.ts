@@ -501,7 +501,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     modelKey: `${task.modelSelection.instanceId}:${task.modelSelection.model}`,
     modelPinned: task.modelPinned === true,
     modelTrack: task.modelTrack ?? "project",
-    runtimeMode: task.runtimeMode,
+    runtimeMode: clampWebhookRuntimeMode(schedule.type, task.runtimeMode),
     interactionMode: task.interactionMode,
     baseModelSelection: task.modelSelection,
     ...(schedule.type === "webhook" && schedule.signature !== null
@@ -621,4 +621,52 @@ export function statusVariant(status: ScheduledTask["lastRunStatus"]) {
   if (status === "succeeded") return "success";
   if (status === "running") return "info";
   return "outline";
+}
+
+/** Highest runtime mode any webhook routine may run in (2154 AC-04). */
+export const WEBHOOK_RUNTIME_MODE_CAP: RuntimeMode = "auto";
+
+export function clampWebhookRuntimeMode(
+  scheduleType: ScheduledTask["schedule"]["type"] | ScheduleMode,
+  runtimeMode: RuntimeMode,
+): RuntimeMode {
+  return scheduleType === "webhook" && runtimeMode === "full-access"
+    ? WEBHOOK_RUNTIME_MODE_CAP
+    : runtimeMode;
+}
+
+export type WebhookRoutineCapReason = "full-access" | "check";
+
+/**
+ * Identifies pre-existing webhook routines affected by the Auto mode cap:
+ * routines saved with Full access or an unapproved shell check.
+ */
+export function webhookRoutineCapReasons(
+  task: Pick<ScheduledTask, "schedule" | "runtimeMode" | "check">,
+): ReadonlyArray<WebhookRoutineCapReason> {
+  if (task.schedule.type !== "webhook") return [];
+  const reasons: Array<WebhookRoutineCapReason> = [];
+  if (task.runtimeMode === "full-access") reasons.push("full-access");
+  if (task.check != null) reasons.push("check");
+  return reasons;
+}
+
+export function isWebhookRoutineModeCapped(
+  task: Pick<ScheduledTask, "schedule" | "runtimeMode" | "check">,
+): boolean {
+  return webhookRoutineCapReasons(task).length > 0;
+}
+
+export function describeWebhookRoutineCap(
+  task: Pick<ScheduledTask, "schedule" | "runtimeMode" | "check">,
+): string | null {
+  const reasons = webhookRoutineCapReasons(task);
+  if (reasons.length === 0) return null;
+  if (reasons.includes("full-access") && reasons.includes("check")) {
+    return "Previously saved with Full access and a shell check; runs are capped at Auto and the check is disabled.";
+  }
+  if (reasons.includes("check")) {
+    return "Has an unapproved shell check; webhook routines are capped at Auto and cannot run shell checks.";
+  }
+  return "Previously saved with Full access; runs are capped at Auto. Open and save to update its stored mode.";
 }

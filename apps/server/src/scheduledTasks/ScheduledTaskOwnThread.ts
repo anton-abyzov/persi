@@ -3,6 +3,7 @@ import {
   CommandId,
   isProjectCoordinatorThreadId,
   type ProjectId,
+  type RuntimeMode,
   type ScheduledTask,
   type ThreadId,
 } from "@specweave-studio/contracts";
@@ -14,6 +15,26 @@ import { refuseFullAccessUnlessPerson } from "../orchestration-v2/CardAnswerInta
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import type { ThreadManagementServiceShape } from "../orchestration-v2/ThreadManagementService.ts";
 import { taskError } from "./ScheduledTaskStorage.ts";
+
+/** Highest runtime mode any webhook routine may execute in. */
+export const WEBHOOK_RUNTIME_MODE_CAP: RuntimeMode = "auto";
+
+/** Refusal shown when a webhook routine carries an unapproved shell check. */
+export const WEBHOOK_CHECK_REFUSAL_MESSAGE =
+  "Webhook routines are capped at Auto and cannot run unapproved shell checks.";
+
+/**
+ * Caps webhook routines at Auto regardless of what a legacy row stored, while
+ * leaving non-webhook routines and lower modes (`auto`, `approval-required`) intact.
+ */
+export function effectiveRoutineRuntimeMode(task: {
+  readonly schedule: { readonly type: string };
+  readonly runtimeMode: RuntimeMode;
+}): RuntimeMode {
+  return task.schedule.type === "webhook" && task.runtimeMode === "full-access"
+    ? WEBHOOK_RUNTIME_MODE_CAP
+    : task.runtimeMode;
+}
 
 /** What tells a project's coordinator thread apart: its id and settings. */
 export interface RoutineProject {
@@ -163,16 +184,23 @@ type RoutineThreads = Pick<ThreadManagementServiceShape, "getThreadShell" | "dis
 
 /** Whether this routine would raise the own thread it runs in to Full access. */
 const raisesOwnThread = (
-  task: Pick<ScheduledTask, "ownThread" | "threadId" | "runtimeMode">,
+  task: Pick<ScheduledTask, "ownThread" | "threadId" | "runtimeMode"> & {
+    readonly schedule?: ScheduledTask["schedule"];
+  },
   threads: RoutineThreads,
-) =>
-  task.runtimeMode !== "full-access" || !task.ownThread || task.threadId === null
+) => {
+  const targetMode =
+    task.schedule !== undefined
+      ? effectiveRoutineRuntimeMode({ schedule: task.schedule, runtimeMode: task.runtimeMode })
+      : task.runtimeMode;
+  return targetMode !== "full-access" || !task.ownThread || task.threadId === null
     ? Effect.succeed(false)
     : threads.getThreadShell(task.threadId).pipe(
         Effect.map((shell) => shell !== null && shell.runtimeMode !== "full-access"),
         // A thread that cannot be read is not raised here: the run reads it again.
         Effect.orElseSucceed(() => false),
       );
+};
 
 /**
  * A save or a run that is not a person's may not raise the routine's existing
@@ -187,7 +215,9 @@ const raisesOwnThread = (
  */
 export const refuseOwnThreadRaise = Effect.fn("ScheduledTaskService.refuseOwnThreadRaise")(
   function* (
-    task: Pick<ScheduledTask, "id" | "ownThread" | "threadId" | "runtimeMode">,
+    task: Pick<ScheduledTask, "id" | "ownThread" | "threadId" | "runtimeMode"> & {
+      readonly schedule?: ScheduledTask["schedule"];
+    },
     by: CardAnswerProvenance | undefined,
     threads: RoutineThreads,
   ) {
@@ -204,10 +234,15 @@ export const refuseOwnThreadRaise = Effect.fn("ScheduledTaskService.refuseOwnThr
  * routine's mode reaches the thread its later runs continue. A raise records
  * who made it: the person or code that asked for this run, else for a
  * scheduled or webhook run the saver of the definition it runs (1550 AC-10).
+ *
+ * Webhook routines are always capped at Auto (2154 AC-04), including when
+ * targeting a pre-existing bound thread currently in Full access.
  */
 export const syncOwnThreadMode = Effect.fn("ScheduledTaskService.syncOwnThreadMode")(
   function* (input: {
-    readonly task: Pick<ScheduledTask, "id" | "ownThread" | "threadId" | "runtimeMode">;
+    readonly task: Pick<ScheduledTask, "id" | "ownThread" | "threadId" | "runtimeMode"> & {
+      readonly schedule?: ScheduledTask["schedule"];
+    };
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly raisedBy: Effect.Effect<CardAnswerProvenance | undefined>;
@@ -220,27 +255,50 @@ export const syncOwnThreadMode = Effect.fn("ScheduledTaskService.syncOwnThreadMo
     readonly threads: RoutineThreads;
   }) {
     const { task, threadId, threads } = input;
-    if (!task.ownThread || task.threadId !== threadId) return;
-    const shell = yield* threads.getThreadShell(threadId);
-    if (shell === null || shell.runtimeMode === task.runtimeMode) return;
-    const raisedBy = task.runtimeMode === "full-access" ? yield* input.raisedBy : undefined;
-    if (input.judgeRaise === true && raisedBy !== undefined && raisedBy.presence !== "person")
-      yield* refuseFullAccessUnlessPerson(Effect.succeed(raisedBy), (message) =>
-        taskError(message, { taskId: task.id }),
-      );
-    yield* threads.dispatch({
-      type: "thread.runtime-mode.set",
-      // The mode is in the id: a retry after a change applies it again, not a stale receipt.
-      commandId: CommandId.make(`${input.commandId}:runtime-mode:${task.runtimeMode}`),
-      threadId,
-      runtimeMode: task.runtimeMode,
-      applyOnNextTurn: true,
-      ...(raisedBy === undefined ? {} : { raisedBy }),
-    });
-    yield* Effect.logInfo("Routine thread now runs in the routine's mode", {
-      taskId: task.id,
-      from: shell.runtimeMode,
-      to: task.runtimeMode,
-    });
+    const isWebhook = task.schedule?.type === "webhook";
+    const targetMode =
+      task.schedule !== undefined
+        ? effectiveRoutineRuntimeMode({ schedule: task.schedule, runtimeMode: task.runtimeMode })
+        : task.runtimeMode;
+    if (task.ownThread && task.threadId === threadId) {
+      const shell = yield* threads.getThreadShell(threadId);
+      if (shell === null || shell.runtimeMode === targetMode) return;
+      const raisedBy = targetMode === "full-access" ? yield* input.raisedBy : undefined;
+      if (input.judgeRaise === true && raisedBy !== undefined && raisedBy.presence !== "person")
+        yield* refuseFullAccessUnlessPerson(Effect.succeed(raisedBy), (message) =>
+          taskError(message, { taskId: task.id }),
+        );
+      yield* threads.dispatch({
+        type: "thread.runtime-mode.set",
+        // The mode is in the id: a retry after a change applies it again, not a stale receipt.
+        commandId: CommandId.make(`${input.commandId}:runtime-mode:${targetMode}`),
+        threadId,
+        runtimeMode: targetMode,
+        applyOnNextTurn: true,
+        ...(raisedBy === undefined ? {} : { raisedBy }),
+      });
+      yield* Effect.logInfo("Routine thread now runs in the routine's mode", {
+        taskId: task.id,
+        from: shell.runtimeMode,
+        to: targetMode,
+      });
+      return;
+    }
+    if (isWebhook && task.threadId === threadId) {
+      const shell = yield* threads.getThreadShell(threadId);
+      if (shell === null || shell.runtimeMode !== "full-access") return;
+      yield* threads.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make(`${input.commandId}:runtime-mode:${WEBHOOK_RUNTIME_MODE_CAP}`),
+        threadId,
+        runtimeMode: WEBHOOK_RUNTIME_MODE_CAP,
+        applyOnNextTurn: true,
+      });
+      yield* Effect.logInfo("Webhook routine capped bound thread mode to auto", {
+        taskId: task.id,
+        from: shell.runtimeMode,
+        to: WEBHOOK_RUNTIME_MODE_CAP,
+      });
+    }
   },
 );

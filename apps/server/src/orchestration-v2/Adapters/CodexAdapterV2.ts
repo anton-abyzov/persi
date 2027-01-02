@@ -128,6 +128,14 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
+import {
+  canonicalRealpath,
+  isMacosAgentSandboxAvailable,
+  withAgentSandboxEnv,
+  wrapCommandWithAgentSandbox,
+  type AgentSandboxSeatbeltPolicy,
+} from "../../provider/AgentSandbox.ts";
+import { startCodexApiProxy } from "../../provider/CodexApiProxy.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { ownMachineLabel } from "../../fleet/machineNames.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -815,6 +823,154 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   }
 }
 
+const CODEX_HOME_RUNTIME_SUBDIRS = [
+  "sessions",
+  "log",
+  "tmp",
+  ".tmp",
+  "sqlite",
+  "cache",
+  "shell_snapshots",
+  "thread-writer-locks",
+  "mcp-oauth-locks",
+  "app-server-control",
+  "app-server-daemon",
+  "archived_sessions",
+  "attachments",
+  "generated_images",
+  "visualizations",
+] as const;
+
+const CODEX_HOME_DENY_WRITE_ENTRIES = [
+  "config.toml",
+  "auth.json",
+  "auth.json.lock",
+  "auth.lock",
+  "AGENTS.md",
+  "skills",
+  "hooks",
+  "rules",
+  "agents",
+  "plugins",
+  "packages",
+  "vendor_imports",
+] as const;
+
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripTrailingSlash(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.length > 1 ? trimmed.replace(/\/+$/, "") : trimmed;
+}
+
+function pathVariants(target: string): ReadonlyArray<string> {
+  const normalized = stripTrailingSlash(target);
+  if (normalized.length === 0) return [];
+  const canonical = stripTrailingSlash(canonicalRealpath(normalized));
+  return canonical === normalized ? [normalized] : [normalized, canonical];
+}
+
+function isRootCoveredByOuter(root: string, outerRoots: ReadonlyArray<string>): boolean {
+  const rootVariants = pathVariants(root);
+  if (rootVariants.length === 0) return true;
+  const outerVariants = outerRoots.flatMap(pathVariants);
+  return rootVariants.some((candidate) =>
+    outerVariants.some(
+      (outer) => candidate === outer || candidate.startsWith(`${outer}/`) || outer === "/",
+    ),
+  );
+}
+
+export function codexOuterSeatbeltPolicy(
+  runtimePolicy: ProviderAdapterV2RuntimePolicy,
+  codexHome?: string,
+  environment?: NodeJS.ProcessEnv,
+): AgentSandboxSeatbeltPolicy {
+  const defaults = codexRuntimeModeTurnDefaults(runtimePolicy.runtimeMode).sandboxPolicy;
+  const raw =
+    typeof runtimePolicy.sandboxPolicy === "object" && runtimePolicy.sandboxPolicy !== null
+      ? (runtimePolicy.sandboxPolicy as {
+          readonly type?: unknown;
+          readonly writableRoots?: ReadonlyArray<string>;
+          readonly networkAccess?: boolean;
+        })
+      : undefined;
+  const policyType = typeof raw?.type === "string" ? raw.type : defaults.type;
+  const home = environment?.HOME?.trim();
+  const resolvedCodexHome =
+    codexHome?.trim() || environment?.CODEX_HOME?.trim() || (home ? `${home}/.codex` : undefined);
+  const normalizedCodexHome = resolvedCodexHome ? stripTrailingSlash(resolvedCodexHome) : undefined;
+  // Never grant blanket write access to CODEX_HOME (protects config.toml, auth.json, skills, hooks).
+  const codexRuntimeRoots =
+    normalizedCodexHome === undefined
+      ? []
+      : CODEX_HOME_RUNTIME_SUBDIRS.map((sub) => `${normalizedCodexHome}/${sub}`);
+  const codexHomeVariants =
+    normalizedCodexHome === undefined ? [] : pathVariants(normalizedCodexHome);
+  const codexRuntimeRegexes = codexHomeVariants.map(
+    (homePath) =>
+      `^${escapeRegexLiteral(homePath)}/(\\.codex-global-state\\..*|\\.sqlite-maintenance\\.lock|(state|logs|thread_history|turn_metadata|queue|memories|goals)_[0-9]+\\.sqlite.*|models_cache\\.json.*|session_index\\.jsonl.*|history\\.jsonl.*|version\\.json.*)$`,
+  );
+  const codexDenyWritePaths =
+    normalizedCodexHome === undefined
+      ? []
+      : CODEX_HOME_DENY_WRITE_ENTRIES.map((entry) => `${normalizedCodexHome}/${entry}`);
+  if (policyType === "dangerFullAccess") {
+    return { mode: "full-access" };
+  }
+  if (policyType === "readOnly") {
+    return {
+      mode: "read-only",
+      writableRoots: codexRuntimeRoots,
+      writableRegexes: codexRuntimeRegexes,
+      denyWritePaths: codexDenyWritePaths,
+      networkAccess: raw?.networkAccess === true,
+    };
+  }
+  const writableRoots = [
+    ...new Set([
+      ...(runtimePolicy.cwd ? [runtimePolicy.cwd] : []),
+      ...(runtimePolicy.userProjectRoot ? [runtimePolicy.userProjectRoot] : []),
+      ...(runtimePolicy.projectAdditionalDirectories ?? []),
+      ...(Array.isArray(raw?.writableRoots) ? raw.writableRoots : []),
+      ...codexRuntimeRoots,
+    ]),
+  ];
+  return {
+    mode: "workspace-write",
+    writableRoots,
+    writableRegexes: codexRuntimeRegexes,
+    denyWritePaths: codexDenyWritePaths,
+    networkAccess: raw?.networkAccess === true,
+  };
+}
+
+export function isOuterSeatbeltSufficient(
+  outer: AgentSandboxSeatbeltPolicy,
+  requested: CodexSchema.V2TurnStartParams__SandboxPolicy,
+): boolean {
+  if (requested.type === "readOnly") {
+    return (
+      outer.mode === "read-only" &&
+      (outer.networkAccess !== true || requested.networkAccess === true)
+    );
+  }
+  if (requested.type === "workspaceWrite") {
+    if (outer.mode !== "workspace-write" && outer.mode !== "read-only") return false;
+    if (outer.networkAccess === true && requested.networkAccess !== true) return false;
+    if (outer.mode === "workspace-write" && Array.isArray(requested.writableRoots)) {
+      const outerRoots = outer.writableRoots ?? [];
+      for (const root of requested.writableRoots) {
+        if (!isRootCoveredByOuter(root, outerRoots)) return false;
+      }
+    }
+    return true;
+  }
+  return true;
+}
+
 export function buildCodexTurnStartParams(input: {
   readonly projectAdditionalDirectories?: readonly string[];
   readonly nativeThreadId: string;
@@ -827,6 +983,8 @@ export function buildCodexTurnStartParams(input: {
   /** ChatGPT token sharing does not accept service tiers. */
   readonly omitServiceTier?: boolean;
   readonly manualCodexCreditIntent?: ProviderAdapterV2TurnInput["manualCodexCreditIntent"];
+  /** Policy enforced by Persi's outer macOS Seatbelt on this app-server, if any. */
+  readonly outerSeatbeltPolicy?: AgentSandboxSeatbeltPolicy;
 }) {
   return Effect.gen(function* () {
     const runtimeModeDefaults = codexRuntimeModeTurnDefaults(input.runtimePolicy.runtimeMode);
@@ -838,7 +996,7 @@ export function buildCodexTurnStartParams(input: {
       input.runtimePolicy.sandboxPolicy === undefined
         ? runtimeModeDefaults.sandboxPolicy
         : yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy);
-    const sandboxPolicy =
+    const resolvedSandboxPolicy =
       baseSandboxPolicy?.type === "workspaceWrite" && input.projectAdditionalDirectories?.length
         ? {
             ...baseSandboxPolicy,
@@ -851,6 +1009,26 @@ export function buildCodexTurnStartParams(input: {
             ],
           }
         : baseSandboxPolicy;
+    // macOS Seatbelt cannot nest (exit 71), so when the app-server runs inside
+    // Persi's outer Seatbelt profile we verify that the outer profile enforces
+    // at least the requested write and network restrictions before delegating
+    // to externalSandbox. Fail closed if a turn ever asks for stricter confinement.
+    let sandboxPolicy = resolvedSandboxPolicy;
+    if (
+      input.outerSeatbeltPolicy !== undefined &&
+      (resolvedSandboxPolicy?.type === "workspaceWrite" ||
+        resolvedSandboxPolicy?.type === "readOnly")
+    ) {
+      if (!isOuterSeatbeltSufficient(input.outerSeatbeltPolicy, resolvedSandboxPolicy)) {
+        return yield* toProtocolError(
+          "Codex session outer Seatbelt sandbox does not enforce the requested turn sandbox policy. Restart the session to apply the stricter access mode.",
+        );
+      }
+      sandboxPolicy = {
+        type: "externalSandbox",
+        networkAccess: resolvedSandboxPolicy.networkAccess === true ? "enabled" : "restricted",
+      } satisfies CodexSchema.V2TurnStartParams__SandboxPolicy;
+    }
     const selectedEffort = getModelSelectionStringOptionValue(
       input.modelSelection,
       "reasoningEffort",
@@ -941,6 +1119,7 @@ function providerSession(input: {
   readonly cwd: string | null;
   readonly model: string;
   readonly now: DateTime.Utc;
+  readonly capabilities?: OrchestrationV2ProviderCapabilities;
 }): OrchestrationV2ProviderSession {
   return {
     id: input.providerSessionId,
@@ -949,7 +1128,7 @@ function providerSession(input: {
     status: "ready",
     cwd: input.cwd ?? process.cwd(),
     model: input.model,
-    capabilities: CodexProviderCapabilitiesV2,
+    capabilities: input.capabilities ?? CodexProviderCapabilitiesV2,
     createdAt: input.now,
     updatedAt: input.now,
     lastError: null,
@@ -1668,7 +1847,10 @@ export function codexThreadRuntimeParams(input: {
       // The shared app-server's own `-c` identity names the thread that opened it.
       ...(input.threadId === null
         ? {}
-        : codexThreadShellEnvironmentConfig({ threadId: input.threadId, tool: "codex" })),
+        : codexThreadShellEnvironmentConfig(
+            { threadId: input.threadId, tool: "codex" },
+            mcpSession,
+          )),
       ...(mcpSession === undefined
         ? {}
         : {
@@ -1705,6 +1887,47 @@ const decodeCodexChildThread = Schema.decodeUnknownEffect(
   }),
 );
 
+const outerSeatbeltCodexClients = new WeakMap<object, AgentSandboxSeatbeltPolicy>();
+const seatbeltAwareClientFactories = new WeakSet<CodexAppServerClientFactoryShape>();
+
+const makeCodexAppServerSpawnCommandWithSandbox = Effect.fn(
+  "CodexAdapterV2.makeCodexAppServerSpawnCommandWithSandbox",
+)(function* (input: {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly cwd?: string | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly extendEnv?: boolean | undefined;
+  readonly seatbeltPolicy?: AgentSandboxSeatbeltPolicy | undefined;
+}) {
+  const spawnCommand = yield* resolveSpawnCommand(input.command, input.args, {
+    ...(input.env === undefined ? {} : { env: input.env }),
+    ...(input.extendEnv === undefined ? {} : { extendEnv: input.extendEnv }),
+  });
+  const sandboxed = yield* wrapCommandWithAgentSandbox({
+    command: spawnCommand.command,
+    args: spawnCommand.args,
+    shell: spawnCommand.shell,
+    ...(input.seatbeltPolicy === undefined ? {} : { seatbeltPolicy: input.seatbeltPolicy }),
+  });
+  const env = withAgentSandboxEnv(input.env, sandboxed.sandboxKind);
+  const extendEnv =
+    input.extendEnv !== undefined
+      ? input.extendEnv
+      : input.env === undefined && env !== undefined
+        ? true
+        : undefined;
+  return {
+    sandboxKind: sandboxed.sandboxKind,
+    command: ChildProcess.make(sandboxed.command, sandboxed.args, {
+      ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
+      ...(env === undefined ? {} : { env }),
+      ...(extendEnv === undefined ? {} : { extendEnv }),
+      shell: sandboxed.shell,
+    }),
+  };
+});
+
 export const makeCodexAppServerSpawnCommand = Effect.fn(
   "CodexAdapterV2.makeCodexAppServerSpawnCommand",
 )(function* (input: {
@@ -1713,17 +1936,9 @@ export const makeCodexAppServerSpawnCommand = Effect.fn(
   readonly cwd?: string | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly extendEnv?: boolean | undefined;
+  readonly seatbeltPolicy?: AgentSandboxSeatbeltPolicy | undefined;
 }) {
-  const spawnCommand = yield* resolveSpawnCommand(input.command, input.args, {
-    ...(input.env === undefined ? {} : { env: input.env }),
-    ...(input.extendEnv === undefined ? {} : { extendEnv: input.extendEnv }),
-  });
-  return ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-    ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
-    ...(input.env === undefined ? {} : { env: input.env }),
-    ...(input.extendEnv === undefined ? {} : { extendEnv: input.extendEnv }),
-    shell: spawnCommand.shell,
-  });
+  return (yield* makeCodexAppServerSpawnCommandWithSandbox(input)).command;
 });
 
 const layerCodexAppServerClientFactoryCommand = (
@@ -1738,16 +1953,23 @@ const layerCodexAppServerClientFactoryCommand = (
     CodexAppServerClientFactory,
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      return CodexAppServerClientFactory.of({
+      const factory = CodexAppServerClientFactory.of({
         open: (input) =>
           Effect.gen(function* () {
             const scope = yield* Scope.Scope;
-            const command = yield* makeCodexAppServerSpawnCommand({
+            const env = withHeadlessBrowserEnvironment(options.env);
+            const seatbeltPolicy = codexOuterSeatbeltPolicy(
+              input.runtimePolicy,
+              input.settings.homePath,
+              env ?? input.environment,
+            );
+            const { command, sandboxKind } = yield* makeCodexAppServerSpawnCommandWithSandbox({
               command: options.command,
               args: [...(options.args ?? [])],
               ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-              env: withHeadlessBrowserEnvironment(options.env),
+              env,
               extendEnv: true,
+              seatbeltPolicy,
             });
             const superviseProviderProcess = yield* (yield* ProviderProcessSupervisor).reserve;
             const handle = yield* spawner.spawn(command).pipe(
@@ -1763,15 +1985,21 @@ const layerCodexAppServerClientFactoryCommand = (
             );
             yield* superviseProviderProcess(Number(handle.pid), {
               threadId: input.threadId,
-              shared: true,
+              shared: sandboxKind !== "macos-seatbelt",
               providerInstanceId: input.instanceId,
             });
             const context = yield* Layer.build(CodexClient.layerChildProcess(handle, options));
-            return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
+            const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
               Effect.provide(context),
             );
+            if (sandboxKind === "macos-seatbelt") {
+              outerSeatbeltCodexClients.set(client, seatbeltPolicy);
+            }
+            return client;
           }),
       });
+      seatbeltAwareClientFactories.add(factory);
+      return factory;
     }),
   );
 
@@ -1896,7 +2124,7 @@ export const layerAppServerClientFactory: Layer.Layer<
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const { native: nativeEventLogger } = yield* ProviderEventLoggers;
 
-    return CodexAppServerClientFactory.of({
+    const factory = CodexAppServerClientFactory.of({
       open: (input) =>
         Effect.gen(function* () {
           const scope = yield* Scope.Scope;
@@ -1913,7 +2141,35 @@ export const layerAppServerClientFactory: Layer.Layer<
               identity,
             ),
           );
-          const command = yield* makeCodexAppServerSpawnCommand({
+          const seatbeltPolicy = codexOuterSeatbeltPolicy(
+            input.runtimePolicy,
+            input.settings.homePath,
+            environment,
+          );
+          const proxyEnv =
+            isMacosAgentSandboxAvailable() &&
+            seatbeltPolicy.mode !== "full-access" &&
+            seatbeltPolicy.networkAccess !== true
+              ? yield* startCodexApiProxy({ scope, environment }).pipe(
+                  Effect.map((proxy) => ({
+                    HTTPS_PROXY: proxy.proxyUrl,
+                    https_proxy: proxy.proxyUrl,
+                    NO_PROXY: "localhost,127.0.0.1,::1",
+                    no_proxy: "localhost,127.0.0.1,::1",
+                  })),
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderAdapterOpenSessionError({
+                        driver: CODEX_PROVIDER,
+                        providerSessionId: input.providerSessionId,
+                        cause,
+                      }),
+                  ),
+                )
+              : undefined;
+          const spawnEnvironment =
+            proxyEnv === undefined ? environment : { ...environment, ...proxyEnv };
+          const { command, sandboxKind } = yield* makeCodexAppServerSpawnCommandWithSandbox({
             command: input.settings.binaryPath || "codex",
             // Shell commands get the same identity even when the user's
             // shell_environment_policy inherits only core variables; last, so
@@ -1924,7 +2180,8 @@ export const layerAppServerClientFactory: Layer.Layer<
               ),
               ...codexShellEnvironmentArgs(identity),
             ],
-            env: environment,
+            env: spawnEnvironment,
+            seatbeltPolicy,
           });
           // Lowered priority; its MCP servers and tool processes are reaped after it closes.
           const superviseProviderProcess = yield* (yield* ProviderProcessSupervisor).reserve;
@@ -1939,10 +2196,10 @@ export const layerAppServerClientFactory: Layer.Layer<
                 }),
             ),
           );
-          // One app-server can serve several threads; its shells are placed by worktree.
+          // One app-server can serve several threads on Linux/Windows; macOS outer Seatbelt is per-thread.
           yield* superviseProviderProcess(Number(handle.pid), {
             threadId: input.threadId,
-            shared: true,
+            shared: sandboxKind !== "macos-seatbelt",
             providerInstanceId: input.instanceId,
           });
           const protocolLogger = makeCodexAppServerProtocolLogger({
@@ -1959,11 +2216,17 @@ export const layerAppServerClientFactory: Layer.Layer<
                   logger: protocolLogger,
                 };
           const context = yield* Layer.build(CodexClient.layerChildProcess(handle, clientOptions));
-          return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
+          const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
             Effect.provide(context),
           );
+          if (sandboxKind === "macos-seatbelt") {
+            outerSeatbeltCodexClients.set(client, seatbeltPolicy);
+          }
+          return client;
         }),
     });
+    seatbeltAwareClientFactories.add(factory);
+    return factory;
   }),
 );
 
@@ -2142,7 +2405,20 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
   return ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () =>
+      Effect.succeed(
+        seatbeltAwareClientFactories.has(adapterOptions.clientFactory) &&
+          isMacosAgentSandboxAvailable()
+          ? {
+              ...CodexProviderCapabilitiesV2,
+              sessions: {
+                ...CodexProviderCapabilitiesV2.sessions,
+                supportsMultipleProviderThreadsPerSession: false,
+                supportsRuntimeModeSwitchInSession: false,
+              },
+            }
+          : CodexProviderCapabilitiesV2,
+      ),
     planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -2482,6 +2758,18 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           cwd: input.runtimePolicy.cwd,
           model: input.modelSelection.model,
           now,
+          ...(outerSeatbeltCodexClients.has(client)
+            ? {
+                capabilities: {
+                  ...CodexProviderCapabilitiesV2,
+                  sessions: {
+                    ...CodexProviderCapabilitiesV2.sessions,
+                    supportsMultipleProviderThreadsPerSession: false,
+                    supportsRuntimeModeSwitchInSession: false,
+                  },
+                },
+              }
+            : {}),
         });
         // Drain final notifications before the session manager retires the dead process.
         // Queue.fail lets readers take items already buffered before they see the failure.
@@ -7612,6 +7900,9 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               ...(turnInput.manualCodexCreditIntent === undefined
                 ? {}
                 : { manualCodexCreditIntent: turnInput.manualCodexCreditIntent }),
+              ...(outerSeatbeltCodexClients.has(client)
+                ? { outerSeatbeltPolicy: outerSeatbeltCodexClients.get(client)! }
+                : {}),
             });
             const commandContext = turnInput.projectContext?.nativeCommandText;
             const turnStartParams = commandContext

@@ -288,6 +288,8 @@ interface LiveSessionEntry {
   readonly runtimeMode: ProviderAdapterV2RuntimePolicy["runtimeMode"];
   /** Whether the session opened without the checkout's own agent settings. */
   readonly projectSettingsUntrusted: boolean;
+  /** Approved additional folders the session opened with (for session-level OS sandboxes). */
+  readonly projectAdditionalDirectories?: ReadonlyArray<string> | undefined;
   /** The missing project folder this session opened without; it runs in the app folder. */
   readonly missingProjectFolderPath: string | undefined;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
@@ -2822,6 +2824,12 @@ export const layerWithOptions = (
                 repositoryFingerprint,
                 runtimeMode: input.runtimePolicy.runtimeMode,
                 projectSettingsUntrusted: input.runtimePolicy.projectSettingsUntrusted === true,
+                ...(input.runtimePolicy.projectAdditionalDirectories === undefined
+                  ? {}
+                  : {
+                      projectAdditionalDirectories:
+                        input.runtimePolicy.projectAdditionalDirectories,
+                    }),
                 missingProjectFolderPath,
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),

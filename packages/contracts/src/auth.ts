@@ -8,6 +8,7 @@ import {
   EnvironmentId,
   ForwardCompatibleArray,
   PositiveInt,
+  ProjectId,
   ClientSurface,
   ClientWebDeployment,
   TrimmedNonEmptyString,
@@ -408,6 +409,53 @@ export const AuthPrincipal = Schema.Union([
 ]);
 export type AuthPrincipal = typeof AuthPrincipal.Type;
 
+/**
+ * What an agent signed in through MCP OAuth may do, least to most: only read,
+ * or act on threads that never run above the given runtime mode.
+ */
+export const AuthMcpClientAccess = Schema.Literals([
+  "read-only",
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+]);
+export type AuthMcpClientAccess = typeof AuthMcpClientAccess.Type;
+
+/** Why a static MCP token appears in the owner's notice list for reissue. */
+export const AuthStaticMcpTokenNoticeReason = Schema.Literals([
+  "fleet_disabled_by_default",
+  "connect_dpop_required",
+  "revoked",
+]);
+export type AuthStaticMcpTokenNoticeReason = typeof AuthStaticMcpTokenNoticeReason.Type;
+
+/** Non-secret scope metadata attached to static MCP client sessions. */
+export const AuthMcpTokenMetadata = Schema.Struct({
+  staticToken: Schema.Boolean,
+  access: Schema.optionalKey(AuthMcpClientAccess),
+  projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
+  allowFleet: Schema.Boolean,
+  narrowedReasons: Schema.optionalKey(Schema.Array(AuthStaticMcpTokenNoticeReason)),
+});
+export type AuthMcpTokenMetadata = typeof AuthMcpTokenMetadata.Type;
+
+/** Narrowed or revoked static MCP token surfaced to the owner for one-click reissue. */
+export const AuthStaticMcpTokenNotice = Schema.Struct({
+  sessionId: AuthSessionId,
+  label: TrimmedNonEmptyString,
+  access: AuthMcpClientAccess,
+  tokenType: Schema.Literals(["Bearer", "DPoP"]),
+  projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
+  allowFleet: Schema.Boolean,
+  status: Schema.Literals(["narrowed", "revoked"]),
+  reasons: Schema.Array(AuthStaticMcpTokenNoticeReason),
+  issuedAt: Schema.DateTimeUtc,
+  expiresAt: Schema.DateTimeUtc,
+  revokedAt: Schema.optionalKey(Schema.DateTimeUtc),
+});
+export type AuthStaticMcpTokenNotice = typeof AuthStaticMcpTokenNotice.Type;
+
 export const AuthClientSession = Schema.Struct({
   principal: Schema.optionalKey(AuthPrincipal),
   sessionId: AuthSessionId,
@@ -420,12 +468,14 @@ export const AuthClientSession = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtc),
   connected: Schema.Boolean,
   current: Schema.Boolean,
+  mcpToken: Schema.optionalKey(AuthMcpTokenMetadata),
 });
 export type AuthClientSession = typeof AuthClientSession.Type;
 
 export const AuthAccessSnapshot = Schema.Struct({
   pairingLinks: Schema.Array(AuthPairingLink),
   clientSessions: Schema.Array(AuthClientSession),
+  staticTokenNotices: Schema.optionalKey(Schema.Array(AuthStaticMcpTokenNotice)),
 });
 export type AuthAccessSnapshot = typeof AuthAccessSnapshot.Type;
 
@@ -548,19 +598,6 @@ export const AuthSessionState = Schema.Struct({
 });
 export type AuthSessionState = typeof AuthSessionState.Type;
 
-/**
- * What an agent signed in through MCP OAuth may do, least to most: only read,
- * or act on threads that never run above the given runtime mode.
- */
-export const AuthMcpClientAccess = Schema.Literals([
-  "read-only",
-  "approval-required",
-  "auto-accept-edits",
-  "auto",
-  "full-access",
-]);
-export type AuthMcpClientAccess = typeof AuthMcpClientAccess.Type;
-
 /** The longest a static MCP client token may last: 90 days. */
 export const AUTH_MCP_CLIENT_TOKEN_MAX_TTL_SECONDS = 90 * 24 * 60 * 60;
 
@@ -576,6 +613,14 @@ export const AuthCreateMcpClientTokenInput = Schema.Struct({
   ttlSeconds: Schema.optionalKey(
     PositiveInt.check(Schema.isLessThanOrEqualTo(AUTH_MCP_CLIENT_TOKEN_MAX_TTL_SECONDS)),
   ),
+  /** Optional RFC 7638 SHA-256 JWK thumbprint to bind the token to a DPoP proof key. */
+  proofKeyThumbprint: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Optional project allowlist; when provided, the token reaches only these projects. */
+  projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
+  /** Explicit fleet permission; disabled by default for static tokens. */
+  allowFleet: Schema.optionalKey(Schema.Boolean),
+  /** Optional previous static MCP token session replaced by this one-click reissue. */
+  replacesSessionId: Schema.optionalKey(AuthSessionId),
 });
 export type AuthCreateMcpClientTokenInput = typeof AuthCreateMcpClientTokenInput.Type;
 
@@ -583,9 +628,11 @@ export type AuthCreateMcpClientTokenInput = typeof AuthCreateMcpClientTokenInput
 export const AuthMcpClientTokenResult = Schema.Struct({
   sessionId: AuthSessionId,
   token: TrimmedNonEmptyString,
-  tokenType: Schema.Literal("Bearer"),
+  tokenType: Schema.Literals(["Bearer", "DPoP"]),
   label: TrimmedNonEmptyString,
   access: AuthMcpClientAccess,
+  projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
+  allowFleet: Schema.Boolean,
   expiresAt: Schema.DateTimeUtc,
 });
 export type AuthMcpClientTokenResult = typeof AuthMcpClientTokenResult.Type;
