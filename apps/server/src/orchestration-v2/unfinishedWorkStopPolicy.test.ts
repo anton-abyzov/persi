@@ -1106,6 +1106,11 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
       "Implement increment 2143 and report back to me when it is done.",
       "Implement increment 2143. Report back to me when finished.",
       "Implement increment 2143. Come back to me once all tasks are done.",
+      "Implement increment 2143. Commit your changes and open a PR.",
+      "Implement increment 2143 in full, run focused tests, commit your work and push the branch.",
+      "Implement increment 2143. Save your progress often.",
+      "Implement increment 2143 end to end, merge the PR, then report back to me.",
+      "Implement increment 2143. No further changes to ProjectionStore.",
     ]) {
       expect(
         decideUnfinishedWorkContinuation({
@@ -1235,5 +1240,44 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
       defersToParent: false,
     });
     expect(bareYesAdmission?.kind).toBe("admission");
+
+    // 8. Film briefs with commit/frame-hold instructions continue; finished product-behavior
+    // reports ("when the address is incomplete") never fire admission; apostrophe-free "dont" stops.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", "Finish the film and commit your changes.")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "The film remains unfinished, and publication is on hold.",
+        defersToParent: false,
+      })?.kind,
+    ).toBe("admission");
+    expect(isStopOrPauseText("Build the film. Hold on the last frame for 2 seconds.")).toBe(false);
+    expect(isStopOrPauseText("dont continue")).toBe(true);
+    expect(isStopOrPauseText("dont do anything else")).toBe(true);
+    for (const finishedProductReply of [
+      "Added validation and tests, all green. The form shows an error when the address is incomplete.",
+      "Done and merged. The page warns users if their profile is incomplete.",
+      "Done. Orders stay in the queue while they are incomplete.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", "Fix the address form.")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: finishedProductReply,
+          defersToParent: false,
+        }),
+        `expected finished product-behavior report not to trigger admission: ${finishedProductReply}`,
+      ).toBeNull();
+    }
   });
 });

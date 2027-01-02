@@ -93,7 +93,7 @@ const PRODUCT_WINDOW_BEHAVIOR_QUESTION =
   /\b(?:(?:make|have|let)\s+the\s+app\b|on\s+(?:launch|startup|boot|resume)|window\s+(?:position|size|bounds|state|layout|geometry)|(?:remember|save|persist)\s+(?:the\s+)?(?:last\s+)?window)\b/i;
 
 const ORDINARY_WINDOW_ACTION =
-  /\b(?:minimize|minimise|hide|move|resize|reposition|restore|unminimize|arrange|tile|snap|bring\s+to\s+front|put\s+back|focus|activate|raise)\b[^.!?\n]{0,80}\b(?:windows?|finder|apps?|applications?|powerpoint|keynote|quicktime|preview|vlc|safari|chrome|browser|players?|desktop)\b/i;
+  /\b(?:minimize|minimise|hide|move|resize|reposition|restore|unminimize|arrange|tile|snap|bring\s+to\s+front|put\s+back|focus|activate|raise)\s+(?:(?:(?:and|or)\s+(?:minimize|minimise|hide|move|resize|reposition|restore|unminimize|close)|the|that|this|those|these|all|ordinary|open|background|preserved|running|other|active|current|front|preview|finder|desktop|app|browser|quicktime|vlc|safari|chrome|powerpoint|keynote|player|minimized|hidden)\s+){0,6}(?:windows?|finder|apps?|applications?|powerpoint|keynote|quicktime|preview|vlc|safari|chrome|browser|players?|desktop)\b/i;
 
 const ORDINARY_WINDOW_BLOCKER =
   /\b(?:ordinary windows?|finder window|desktop windows?|background windows?|preserved [\w -]{1,40} window|window occupies the screen|(?:finder|opening|browse|browsing|inspecting)\b[^.!?\n]{0,40}\.ds_store|writes?\s+\.ds_store)\b/i;
@@ -273,7 +273,9 @@ function splitActionSteps(text: string): ReadonlyArray<string> {
     .replaceAll(/\bbuild(?:[- ]+and[- ]+)test\b/giu, "build_AND_test")
     .replaceAll(/\bvskill\s+and\s+specweave\b/giu, "vskill_AND_specweave")
     .replaceAll(/\blint\s+and\s+test\b/giu, "lint_AND_test")
-    .replaceAll(/\bformat\s+and\s+lint\b/giu, "format_AND_lint");
+    .replaceAll(/\bformat\s+and\s+lint\b/giu, "format_AND_lint")
+    .replaceAll(/\bminimize\s+and\s+restore\b/giu, "minimize_AND_restore")
+    .replaceAll(/\bminimise\s+and\s+restore\b/giu, "minimise_AND_restore");
   return protectedText
     .split(
       /(?:,\s*(?:and\s+(?:then\s+)?|then\s+)?|;\s*|\s+(?:and(?:\s+then)?|then|after|before|once|plus|as\s+well\s+as)\s+|\s*[&+]\s*)/iu,
@@ -424,6 +426,56 @@ function refusalMessage(
   };
 }
 
+function isComputerUseStep(step: string): boolean {
+  return (
+    ORDINARY_WINDOW_ACTION.test(step) ||
+    ORDINARY_WINDOW_BLOCKER.test(step) ||
+    ORDINARY_OPEN_OR_SWITCH.test(step)
+  );
+}
+
+function allStepsAreRoutineComputerUse(
+  questionForWindowChecks: string,
+  combinedForWindowChecks: string,
+): boolean {
+  const sentences = splitSentences(questionForWindowChecks);
+  if (sentences.length === 0) return false;
+  let computerUseTargetCount = ORDINARY_WINDOW_BLOCKER.test(combinedForWindowChecks) ? 1 : 0;
+  for (const sentence of sentences) {
+    if (GENERIC_PERMISSION_FOLLOWUP.test(sentence)) continue;
+    if (ORDINARY_WINDOW_BLOCKER.test(sentence)) {
+      computerUseTargetCount += 1;
+      continue;
+    }
+    const steps = splitActionSteps(sentence);
+    if (steps.length === 0) continue;
+    const isActionOrQuestionSentence =
+      sentence.endsWith("?") ||
+      PROPOSED_ACTION_SENTENCE.test(sentence) ||
+      PERMISSION_FRAMING.test(sentence) ||
+      IMPERATIVE_PROCESS_START.test(sentence) ||
+      DECLARATIVE_EXTERNAL_EFFECT.test(sentence);
+    for (const step of steps) {
+      if (STEP_DESTRUCTIVE_OR_EXTERNAL_EFFECT.test(step)) {
+        return false;
+      }
+      if (isComputerUseStep(step)) {
+        computerUseTargetCount += 1;
+        continue;
+      }
+      if (
+        isActionOrQuestionSentence &&
+        !hasProcessStepTarget(step) &&
+        !isStatusOrConditionStep(step) &&
+        !isRoutineContinuationStep(step)
+      ) {
+        return false;
+      }
+    }
+  }
+  return computerUseTargetCount > 0;
+}
+
 function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAskRefusal | null {
   const questionForWindowChecks = stripLinksAndCodeForWindowChecks(question.question);
   const combinedForWindowChecks = normalizeText([
@@ -463,9 +515,7 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
     hasComputerUseFraming &&
     !hasRealAlternatives &&
     !PRODUCT_WINDOW_BEHAVIOR_QUESTION.test(questionForWindowChecks) &&
-    (ORDINARY_WINDOW_ACTION.test(questionForWindowChecks) ||
-      ORDINARY_WINDOW_BLOCKER.test(combinedForWindowChecks) ||
-      ORDINARY_OPEN_OR_SWITCH.test(questionForWindowChecks))
+    allStepsAreRoutineComputerUse(questionForWindowChecks, combinedForWindowChecks)
   ) {
     return refusalMessage(
       "ordinary_computer_use",

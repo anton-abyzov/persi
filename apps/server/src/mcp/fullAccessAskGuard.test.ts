@@ -1078,6 +1078,9 @@ describe("fullAccessAskRefusal", () => {
       "Should I merge the branch that Bob is still working on?",
       "Should I merge the change that logs every keystroke?",
       "Should I merge the PR with the breaking API?",
+      "Should I open the file and share it with Bob?",
+      "Should I open the video and share it with the client?",
+      "Should I move the Save button next to the browser preview?",
     ]) {
       expect(
         ask(qualifiedQuestion, [{ label: "Yes" }, { label: "No" }]),
