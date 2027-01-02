@@ -1161,6 +1161,10 @@ describe("fullAccessAskRefusal", () => {
         [{ label: "Yes" }, { label: "No" }],
       ],
       ["Should I merge the upstream PR?", [{ label: "Yes" }, { label: "No" }]],
+      ["Close 2143-dark-mode as abandoned?", [{ label: "Yes" }, { label: "No" }]],
+      ["Close increment 2143 as won't do?", [{ label: "Yes" }, { label: "No" }]],
+      ["Close increment 2143 as cancelled?", [{ label: "Yes" }, { label: "No" }]],
+      ["Close increment 2143 as superseded?", [{ label: "Yes" }, { label: "No" }]],
     ] as const) {
       expect(ask(q, [...opts]), `expected card kept for: ${q}`).toBeNull();
     }

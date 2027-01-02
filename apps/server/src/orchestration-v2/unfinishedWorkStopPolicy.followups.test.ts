@@ -11,6 +11,8 @@ import {
   detectUnfinishedWorkAdmission,
   extractAssignedIncrementTaskKeys,
   extractExcludedIncrementTaskKeys,
+  isExplicitResumeOrWidenText,
+  isNewWorkAssignmentText,
   isStopOrPauseText,
 } from "./unfinishedWorkStopPolicy.ts";
 
@@ -1069,5 +1071,195 @@ describe("unfinishedWorkContinuation review round 25 follow-ups", () => {
         wakingKind,
       ).toBeNull();
     }
+  });
+
+  it("blocks typed stops despite premature-stop wording, requires positive initial briefs, allows negated-stop resumes and task-content stop words, and handles 30KB inputs fast", () => {
+    const threeTaskInc = {
+      ...activeIncrement(),
+      tasks: [
+        { id: "T-01", status: "done" as const, title: "First task" },
+        { id: "T-02", status: "planned" as const, title: "Second task" },
+        { id: "T-03", status: "planned" as const, title: "Third task" },
+      ],
+    } as unknown as ThreadIncrementProgress;
+
+    // Finding 1: typed stops (including unrecognized or newly recognized phrasing) are never
+    // overridden by an assistant reply saying "I stopped early; T-02 and T-03 are unfinished."
+    for (const stopMsg of [
+      "Do not do any more work on this",
+      "No more for tonight",
+      "Commit and push what you have",
+      "Cut it here",
+      "Alright, wrap things cleanly and stay put on this branch",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", "Implement increment 2143"),
+            personMessage("msg-2", stopMsg),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: "Understood. I stopped early; T-02 and T-03 are unfinished.",
+          defersToParent: false,
+          increment: threeTaskInc,
+        }),
+        stopMsg,
+      ).toBeNull();
+    }
+
+    // Side-question exception ("is it ready?") still recovers explicit premature stops when unblocked.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Edit all chapters."),
+          personMessage("msg-2", "is it ready?"),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [],
+        completedAssistantText:
+          "No, the full revised video isn't ready yet. I'm not blocked; I stopped early.",
+        defersToParent: false,
+      })?.kind,
+    ).toBe("admission");
+
+    // Finding 2: first messages that ask for no implementation never start the whole increment.
+    for (const nonImplFirst of [
+      "Take a look at increment 2143",
+      "Open increment 2143 and give me your thoughts",
+      "I want to understand increment 2143",
+      "Push the branch",
+      "Create the increment 2143 with spec and tasks",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", nonImplFirst)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: workProgressItems,
+          completedAssistantText: "Here is what I found: the design looks sound.",
+          defersToParent: false,
+          increment: threeTaskInc,
+        }),
+        nonImplFirst,
+      ).toBeNull();
+    }
+
+    // Finding 3: negated-stop resumes ("Finish the increment and do not stop until it is done"),
+    // "Go on", and "Keep working" continue open tasks and lift an earlier Stop.
+    for (const resumeMsg of [
+      "Finish the increment and do not stop until it is done",
+      "Go on",
+      "Keep working",
+    ]) {
+      expect(isExplicitResumeOrWidenText(resumeMsg), resumeMsg).toBe(true);
+      const afterInit = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Implement increment 2143"),
+          personMessage("msg-2", resumeMsg),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "T-01 is done.",
+        defersToParent: false,
+        increment: threeTaskInc,
+      });
+      expect(afterInit?.kind, `continue: ${resumeMsg}`).toBe("increment");
+
+      const afterStop = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-3" },
+        ],
+        messages: [
+          personMessage("msg-1", "Implement increment 2143"),
+          personMessage("msg-2", "Stop"),
+          personMessage("msg-3", resumeMsg),
+        ],
+        subagents: [],
+        completedRunId: "run-3",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "T-01 is done.",
+        defersToParent: false,
+        increment: threeTaskInc,
+      });
+      expect(afterStop?.kind, `lift stop: ${resumeMsg}`).toBe("increment");
+    }
+
+    // Finding 4: stop/cancel/hold words used as task content inside an affirmative work/resume
+    // follow-up do not count as a Stop.
+    for (const contentFollowup of [
+      "Continue with increment 2143. T-03 adds cancellation: cancel the request when the user leaves.",
+      "Implement the rest. If you are blocked, stop and tell me.",
+      "Finish the film. Hold on the last frame for 2 seconds.",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Implement increment 2143"),
+          personMessage("msg-2", contentFollowup),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "T-01 is done.",
+        defersToParent: false,
+        increment: threeTaskInc,
+      });
+      expect(decision?.kind, contentFollowup).toBe("increment");
+    }
+
+    // Nit 1: explicit unfinished-work admissions for open/remaining tasks.
+    for (const admitted of [
+      "I still need to implement T-03.",
+      "T-02 and T-03 are still open.",
+      "Two tasks remain.",
+    ]) {
+      expect(detectUnfinishedWorkAdmission(admitted).matched, admitted).toBe(true);
+    }
+    expect(detectUnfinishedWorkAdmission("No tasks are still open.").matched).toBe(false);
+    expect(detectUnfinishedWorkAdmission("0 tasks remain.").matched).toBe(false);
+
+    // Nit 2: 30KB space runs and 30KB comma-separated task lists run fast without stalls.
+    const hugeSpaces = `Implement increment 2143${" ".repeat(30_000)}and finish it.`;
+    expect(isStopOrPauseText(hugeSpaces)).toBe(false);
+    expect(isNewWorkAssignmentText(hugeSpaces)).toBe(true);
+    const hugeTaskList = Array.from({ length: 3000 }, (_, i) => `T-${i + 1}`).join(", ");
+    expect(
+      extractExcludedIncrementTaskKeys(`Implement increment 2143: ${hugeTaskList}.`).size,
+    ).toBe(0);
+    expect(extractAssignedIncrementTaskKeys(`Reference only: ${hugeTaskList}.`).size).toBe(0);
   });
 });

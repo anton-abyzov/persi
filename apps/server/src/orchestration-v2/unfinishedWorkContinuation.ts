@@ -43,6 +43,7 @@ import {
   isSteeringFollowupText,
   isStopOrPauseText,
   isEligibleIncrementOwnerSibling,
+  resolveSiblingIncrementOwnership,
   messageTextNamesDifferentIncrement,
   messageTextTargetsIncrementOrTasks,
   type IncrementSiblingShellSlice,
@@ -533,7 +534,7 @@ function resolveActiveStopOrScopeLimit(
     }
     const isWorkOrResume =
       isExplicitResumeOrWidenDirective(message) || isNewWorkAssignmentDirective(message);
-    if (seenWorkAssignment && hasUnnegatedStopPauseOrHoldWord(text)) {
+    if (seenWorkAssignment && !isWorkOrResume && hasUnnegatedStopPauseOrHoldWord(text)) {
       const fallbackStop: ActiveStopState = {
         scopedTaskKeys: extractScopedTaskKeys(text),
         readOnly: false,
@@ -1054,52 +1055,11 @@ export function unfinishedWorkThreadEligible(input: {
   return true;
 }
 
-export { isEligibleIncrementOwnerSibling, type IncrementSiblingShellSlice };
-
-/**
- * Classifies sibling ownership of an increment:
- * - Review children are ignored (filtered by `isEligibleIncrementOwnerSibling`).
- * - An active non-review sibling with `binding === "manual"` owns the increment (idle manual siblings do not deadlock each other).
- * - A `binding === "claim"` sibling with `boundTaskId == null` (e.g. a delegated
- *   helper child) only blocks while actively running (`activeSiblingIds.has`),
- *   so an idle finished child never shuts off its parent's continuation.
- * - An active `binding === "claim"` sibling with a specific `boundTaskId` only
- *   claims that task ID.
- */
-export function resolveSiblingIncrementOwnership(input: {
-  readonly selfThreadId: string;
-  readonly incrementId: string;
-  readonly activeSiblingIds: ReadonlySet<string>;
-  readonly siblingEntries: ReadonlyArray<
-    Pick<ThreadIncrementProgress, "threadId" | "incrementId" | "binding" | "boundTaskId">
-  >;
-}): {
-  readonly siblingOwnsIncrement: boolean;
-  readonly siblingClaimedTaskIds: ReadonlySet<string>;
-} {
-  let siblingOwnsIncrement = false;
-  const siblingClaimedTaskIds = new Set<string>();
-  for (const entry of input.siblingEntries) {
-    if (entry.threadId === input.selfThreadId || entry.incrementId !== input.incrementId) {
-      continue;
-    }
-    if (
-      input.activeSiblingIds.has(entry.threadId) &&
-      (entry.binding === "manual" || (entry.binding === "claim" && entry.boundTaskId == null))
-    ) {
-      siblingOwnsIncrement = true;
-      break;
-    }
-    if (
-      entry.binding === "claim" &&
-      entry.boundTaskId != null &&
-      input.activeSiblingIds.has(entry.threadId)
-    ) {
-      siblingClaimedTaskIds.add(entry.boundTaskId);
-    }
-  }
-  return { siblingOwnsIncrement, siblingClaimedTaskIds };
-}
+export {
+  isEligibleIncrementOwnerSibling,
+  resolveSiblingIncrementOwnership,
+  type IncrementSiblingShellSlice,
+};
 
 /**
  * Remaining incomplete tasks on a manually bound active SpecWeave increment
@@ -1331,6 +1291,14 @@ export function decideUnfinishedWorkContinuation(input: {
   const blocksIncrementFromPriorStop =
     stopResolution.blocksIncrement || stopButtonResolution.blocksIncrement;
   const userSetPublicationHold = resolveActivePublicationHold(orderedAuthority, input.allTurnItems);
+  const hadPriorPublicationHold =
+    orderedAuthority.length > 1 &&
+    orderedAuthority
+      .slice(0, -1)
+      .some(
+        (msg) =>
+          stripPublicationHoldClauses(normalizeApostrophes(msg.text ?? "")).hasPublicationHold,
+      );
   const { assignedTaskKeys, excludedTaskKeys } = resolveIncrementTaskScope(
     orderedAuthority,
     input.allTurnItems,
@@ -1387,9 +1355,14 @@ export function decideUnfinishedWorkContinuation(input: {
     isNewWorkAssignmentDirective(latestAuthorityMessage) ||
     latestIsBareAffirmative ||
     (!blocksIncrementFromPriorStop &&
+      hadPriorPublicationHold &&
       latestAuthorityMessage !== undefined &&
       !isStopOrPauseText(latestAuthorityText) &&
       isExplicitLiftPublicationHoldText(latestAuthorityText)) ||
+    (!blocksIncrementFromPriorStop &&
+      latestAuthorityMessage !== undefined &&
+      !isStopOrPauseText(latestAuthorityText) &&
+      extractAssignedIncrementTaskKeys(latestAuthorityText).size > 0) ||
     continuationTriggerWithoutNewerAuthority ||
     (!blocksIncrementFromPriorStop &&
       latestAuthorityMessage !== undefined &&
@@ -1410,13 +1383,10 @@ export function decideUnfinishedWorkContinuation(input: {
   }
   const nonDirectiveWithoutWorkProgress =
     !completedRunHasWorkProgress && !latestIsWorkOrResumeDirective;
-  // Fail closed on the increment path after a later stop-authority message (person,
-  // coordinator, or forwarded, including a mid-run steer during an automatic
-  // continuation): tool progress alone (e.g. committing WIP) must not restart the
-  // increment unless that follow-up is a recognized resume/work/steering directive.
-  const hasLaterAuthorityFollowup =
+  // Fail closed when the latest stop-authority message (initial or follow-up)
+  // is not a recognized work/resume directive (or a steering follow-up with progress).
+  const isActiveAuthorityMessage =
     latestAuthorityMessage !== undefined &&
-    String(latestAuthorityMessage.id) !== initialAssignmentId &&
     isStopAuthorityMessage(
       latestAuthorityMessage,
       input.allTurnItems,
@@ -1424,17 +1394,19 @@ export function decideUnfinishedWorkContinuation(input: {
       initialAssignmentId,
     ) &&
     !continuationTriggerWithoutNewerAuthority;
-  const laterFollowupBlocksIncrement =
-    hasLaterAuthorityFollowup &&
+  const hasLaterAuthorityFollowup =
+    isActiveAuthorityMessage && String(latestAuthorityMessage.id) !== initialAssignmentId;
+  const authorityBlocksIncrement =
+    isActiveAuthorityMessage &&
     !latestIsWorkOrResumeDirective &&
-    !(latestIsSteeringFollowup && completedRunHasWorkProgress);
+    !(hasLaterAuthorityFollowup && latestIsSteeringFollowup && completedRunHasWorkProgress);
   const admission = detectUnfinishedWorkAdmission(input.completedAssistantText, {
     requireExplicitPrematureStop: readOnlyOrSideQuestion,
   });
   const skipIncrementForTurn =
     blocksIncrementFromPriorStop ||
     nonDirectiveWithoutWorkProgress ||
-    laterFollowupBlocksIncrement ||
+    authorityBlocksIncrement ||
     (!admission.matched && readOnlyOrSideQuestion);
   const remainingTasks = skipIncrementForTurn
     ? []
@@ -1471,12 +1443,14 @@ export function decideUnfinishedWorkContinuation(input: {
     input.increment !== undefined &&
     (assignedTaskKeys !== null || excludedTaskKeys.size > 0) &&
     remainingTasks.length === 0;
+  const sideQuestionAllowsExplicitStop =
+    explicitPrematureStop &&
+    !blocksIncrementFromPriorStop &&
+    isPersonSideQuestion(triggerMessage, input.allTurnItems);
   if (
     admission.matched &&
-    ((!nonDirectiveWithoutWorkProgress &&
-      !laterFollowupBlocksIncrement &&
-      !scopedIncrementSatisfied) ||
-      explicitPrematureStop)
+    ((!nonDirectiveWithoutWorkProgress && !authorityBlocksIncrement && !scopedIncrementSatisfied) ||
+      sideQuestionAllowsExplicitStop)
   ) {
     const preservesPublicationHold =
       userSetPublicationHold ||
