@@ -1138,6 +1138,10 @@ describe("unfinishedWorkContinuation", () => {
       "Stop the dev server, don't touch anything else",
       "Stop asking. I got it from here.",
       "Stop the server. Enough.",
+      "Stop the server. I'll take it from here.",
+      "Stop the dev server, I'll do the rest.",
+      "Stop asking, I'll decide.",
+      "Stop the dev server. I'll test it myself.",
     ];
     for (const phrase of mustStopPhrases) {
       expect(
@@ -1162,6 +1166,7 @@ describe("unfinishedWorkContinuation", () => {
       "Stop asking and keep going, I'll review at the end",
       "Stop the dev server, then finish. I'll be away.",
       "Stop asking me and don't stop until it's done",
+      "Stop asking, you have enough information",
       "Continue",
     ];
     for (const phrase of nonStopPhrases) {

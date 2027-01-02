@@ -613,6 +613,61 @@ describe("fullAccessAskRefusal", () => {
         "Should I submit PR #12 to the upstream project and close increment 2143?",
         [{ label: "Proceed" }, { label: "Not yet" }],
       ],
+      [
+        "clean up local files alone",
+        "Should I clean up local files?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "clean up local files in recordings folder",
+        "Should I clean up local files in ~/Documents/recordings?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "clean up local files and re-run build",
+        "Should I clean up local files and re-run the build?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "ship v2.1 to npm after closing increment",
+        "Should I ship v2.1 to npm after I close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "make repository public once closing increment",
+        "Should I make the repository public once I close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "ampersand external action paired with merge",
+        "Should I merge PR #12 & message Maria?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "plus external action paired with merge",
+        "Should I merge PR #12 + message Maria?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "as well as external action paired with merge",
+        "Should I merge PR #12 as well as message Maria?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "declarative non-routine effect before close increment",
+        "This makes the repository public. Should I close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "ship new pricing change to customers",
+        "Should I ship the new pricing change to customers?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "ship pricing change",
+        "Should I ship the pricing change?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
     ];
     for (const [label, question, options, header] of mustAskCards) {
       expect(ask(question, options, header ? { header } : undefined), label).toBeNull();
@@ -723,8 +778,58 @@ describe("fullAccessAskRefusal", () => {
         [{ label: "Submit" }, { label: "Skip review" }],
       ],
       [
-        "clean up local files and re-run build",
-        "Should I clean up local files and re-run the build?",
+        "clean up temp files and re-run build",
+        "Should I clean up temp files and re-run the build?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "status clause comma merge PR",
+        "CI is green, should I merge PR #12?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "if status clause comma merge PR",
+        "If CI is green, should I merge PR #12?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "go ahead and merge PR",
+        "Should I go ahead and merge PR #12?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "go ahead and run tests",
+        "Can I go ahead and run the tests?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "commit and push changes",
+        "Should I commit and push the changes?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "push and open a PR",
+        "Should I push and open a PR?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "run lint, typecheck and tests",
+        "Should I run lint, typecheck and tests?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "merge two PRs",
+        "Should I merge PR #12 and PR #13?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "run preflight and build and test",
+        "Should I run the preflight and build and test?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "findings fixed status sentence then another review",
+        "Both findings are fixed and ready to review. Should I run another review?",
         [{ label: "Proceed" }, { label: "Not yet" }],
       ],
     ];

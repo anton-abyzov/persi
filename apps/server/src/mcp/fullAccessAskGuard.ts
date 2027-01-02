@@ -53,8 +53,7 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:(?:data|schema|database|db|sql|prisma|drizzle|alembic|knex|typeorm|flyway|liquibase)\s+migrations?|(?:run|apply|execute|push)\s+(?:the\s+|pending\s+|new\s+|all\s+)?migrations?|prod(?:uction)?\s+(?:db|database|data)|drop table|truncate|alter table)\b/i,
   // Discarding unique, uncommitted, unmerged, local, or unsaved work and irreversible Git operations.
   /\b(?:unsaved\s+(?:work|changes|edits?|files?|documents?|docs?|presentations?|decks?|slides?|drafts?|buffers?|tabs?|notes?|projects?)|exists nowhere else|no other copy|only copy|unbacked[- ]?up|cannot be recovered|irreversible|permanent(?:ly)?\s+delete|force[- ]?push|push(?:ing)?\s+(?:to\s+)?(?:origin\s+)?(?:main|master)|reset\s+--hard|git\s+branch\s+-D|git\s+clean\s+-[a-z]*f|git\s+checkout\s+--\s+\.)\b/i,
-  /\b(?:discard(?:ing)?|delete|deleting|remove|removing|drop(?:ping)?|reset(?:ting)?|wipe|wiping|clean(?:ing)?|overwrite|overwriting|destroy(?:ing)?|prune|pruning|lose|losing)\b[^.!?\n]{0,60}\b(?:(?:unique|uncommitted|unmerged|unsaved)\s+(?:work|changes?|edits?|files?|commits?|branches?)|local(?:[- ]only)?\s+(?:work|changes?|edits?|commits?|branches?))\b/i,
-  /\b(?:discard(?:ing)?|delete|deleting|remove|removing|drop(?:ping)?|reset(?:ting)?|wipe|wiping|overwrite|overwriting|destroy(?:ing)?|prune|pruning|lose|losing)\b[^.!?\n]{0,60}\blocal(?:[- ]only)?\s+files?\b/i,
+  /\b(?:discard(?:ing)?|delete|deleting|remove|removing|drop(?:ping)?|reset(?:ting)?|wipe|wiping|clean(?:ing)?|overwrite|overwriting|destroy(?:ing)?|prune|pruning|lose|losing)\b[^.!?\n]{0,60}\b(?:unique|uncommitted|unmerged|unsaved|local(?:[- ]only)?)\s+(?:work|changes?|edits?|files?|commits?|branches?)\b/i,
   /\b(?:uncommitted|unmerged|unsaved|local(?:[- ]only)?)\s+(?:work|changes?|edits?|files?|commits?|branches?)\b[^.!?\n]{0,60}\b(?:discard|delete|remove|drop|reset|wipe|clean|overwrite|destroy|prune|lost|lose)\b/i,
   /\b(?:git(?:\s+(?:-C|--git-dir|--work-tree)\s+\S+)*\s+)?push(?:ing)?\b[^\n]{0,80}(?:--force(?:-with-lease)?\b|\s-[a-z]*f[a-z]*\b|--delete\b|\s-[a-z]*d[a-z]*\b|--mirror\b|--prune\b|\s\+\S+|\s:\S+|\b(?:main|master)\b)/i,
   // Deleting or shutting down cloud resources, accounts, domains, or OAuth apps.
@@ -88,14 +87,23 @@ const AGENT_WRITTEN_GATE =
   /\b(?:(?:the|delegated|coordinator(?:'s)?|worker)\s+brief\s+(?:forbids|prohibits|blocks|stops|forbade|prohibited|has\s+(?:a\s+)?hard\s+stop|says\s+(?:not\s+to|to\s+(?:stop|halt|block|wait|avoid|preserve|keep\b[^.!?\n]{0,40}\bout))|requires\s+(?:stopping|halting|waiting|approval|confirmation))|blocked at gate \d+|gate \d+\b[^.!?\n]{0,60}\b(?:block|stop|fail|wait|preserve|occup)|hard stop\b[^.!?\n]{0,60}\b(?:brief|gate|window|script|check))\b/i;
 
 const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
-  /\b(?:merge\s+and\s+ship|merge\b[^.!?\n]{0,60}\b(?:pr|pull request|it|now|this\s+(?:pr|branch|change|fix))|ship\b[^.!?\n]{0,40}\b(?:pr|pull request|(?:this|the)\s+(?:[a-z0-9_-]+\s+){0,3}(?:pr|pull request|branch|change|fix|commit)))\b/i,
+  /\b(?:merge\s+and\s+ship|merge\b[^.!?\n]{0,60}\b(?:pr|pull request|it|now|this\s+(?:pr|branch|change|fix))|ship\b[^.!?\n]{0,40}\b(?:pr|pull request|(?:this|the)\s+(?:(?:[a-z0-9_-]+\s+){0,3}(?:pr|pull request|branch|commit|fix)|change))(?![^.!?\n]{0,30}\bto\s+(?:customers?|users?|clients?|subscribers?|npm|pypi|crates\.io|homebrew|prod(?:uction)?)\b))\b/i,
   /\b(?:(?:code|pr|pull request|adversarial|cross[- ]?family|independent|final|another|second|third|fourth|fifth|\d+(?:st|nd|rd|th)|one\s+more|extra|confirmation)\s+review(?!\s+(?:passed|succeeded|finished|completed|is\s+green)\b)|re-?review|review\s+(?:round|cap|pass)|round\s+\d+\b[^.!?\n]{0,30}\breview|run\s+(?:a\s+|the\s+|another\s+|one\s+more\s+)?review)\b/i,
   /\b(?:re-?scan|re-?run|retry|run|execute)\b[^.!?\n]{0,60}\b(?:tests?|suite|checks?|ci|lint|build(?:\s+and\s+test)?|typecheck|skills?|verification|verify|pass|preflight|npm\s+test|pnpm\s+test|vitest|pytest)\b/i,
-  /\b(?:git\s+(?:commit|push|branch|checkout|rebase|tag|config)|commit\b[^.!?\n]{0,40}\b(?:changes|files|work|branch)|create\s+(?:a\s+)?branch|push\s+(?:the\s+)?branch|open\s+(?:a\s+)?(?:pr|pull request)|post(?:ing)?\s+(?:(?:a|the|this)\s+)?(?:comment\s+|update\s+)?(?:to|on)\s+(?:(?:the|this)\s+)?(?:pr|pull\s+request)\b|author\s+email)\b/i,
+  /\b(?:git\s+(?:commit|push|branch|checkout|rebase|tag|config)|commit\b[^.!?\n]{0,40}\b(?:changes|files|work|branch)|create\s+(?:a\s+)?branch|push(?:ing)?\b[^.!?\n]{0,40}\b(?:the\s+|these\s+)?(?:branch|changes|commits?|work)|open\s+(?:a\s+)?(?:pr|pull request)|post(?:ing)?\s+(?:(?:a|the|this)\s+)?(?:comment\s+|update\s+)?(?:to|on)\s+(?:(?:the|this)\s+)?(?:pr|pull\s+request)\b|author\s+email)\b/i,
   /\binstall(?:ing)?\b[^.!?\n]{0,60}\b(?:locked\s+)?(?:dependencies|deps|packages|node_modules|lockfile)\b/i,
-  /\bclean(?:ing)?\s+up\s+(?:the\s+)?(?:temp|temporary|local)\s+files?\b/i,
+  /\bclean(?:ing)?\s+up\s+(?:the\s+)?(?:temp|temporary)\s+files?\b/i,
   /\b(?:start|begin|continue|resume|proceed with|close|complete|finish)\b[^.!?\n]{0,60}\b(?:planned work|the plan|the task|the increment|increment\s+\d{4}|\d{4}-[a-z0-9-]+|the implementation|next task|next step)\b|\b(?:close|complete)\s+(?:increment|\d{4})\b/i,
 ];
+
+const LEADING_STEP_FRAMING =
+  /^(?:(?:should|may|can|shall|would|could)\s+(?:i|we)\s+|(?:do\s+you\s+want\s+me\s+to|want\s+me\s+to|ok(?:ay)?\s+to|ready\s+to|please|just|also|then|now|i(?:'ll|\s+will)|we(?:'ll|\s+will))\s+)*/iu;
+
+const STATUS_OR_CONDITION_CLAUSE =
+  /^(?:(?:if|when|since|now\s+that)\s+)?(?:(?:all|both|the|every|our|this|these|remaining)\s+)?(?:(?:ci|checks?|tests?|test\s+suite|suite|build|lint|typecheck|verification|pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|reviews?|findings?|issues?|fixes?|blockers?|work|tasks?|changes?|everything|it)\s+(?:is|are|was|were|looks?|look|came\s+back|passed|passing|green|clean|ready|fixed|resolved|done|complete|completed|finished|clear|good|verified)(?:\s+(?:green|clean|ready|fixed|resolved|done|complete|completed|finished|passing|passed|verified|to\s+(?:merge|review|ship|continue|proceed|go)))?|ready\s+(?:for|to)\s+(?:review|re-?review|merge|tests?|checks?|ci|verification|continue|proceed)|no\s+(?:open\s+)?(?:findings?|issues?|errors?|failures?|blockers?))\s*[.!?]*$/iu;
+
+const ROUTINE_CONTINUATION_STEP =
+  /^(?:(?:merge|merging|commit|committing|push|pushing|pull|rebase|checkout|stage|add|run|re-?run|re-?scan|retry|retrying|verify|verifying|check|lint|linting|typecheck|format|build|building|test|tests|testing|review|reviewing|re-?review|continue|continuing|resume|resuming|proceed|start|begin|close|closing|complete|completing|finish|finishing)(?:\s+(?:and\s+)?(?:test|tests|lint|typecheck|format|build|push|commit|merge|verify|review|close|complete|finish|it|them|now))?|(?:the\s+|this\s+|these\s+|all\s+|my\s+|our\s+|another\s+|a\s+)?(?:pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|branch|changes?|commits?|fix|fixes|tests?|test\s+suite|suite|checks?|ci|lint|typecheck|format|build|preflight|verification|review|re-?review|increment(?:\s+\d{4})?|\d{4}-[a-z0-9-]+|task|plan|work|deps|dependencies|lockfile)|(?:commit|push|merge|run|re-?run|verify|open|close|complete)\s+(?:the\s+|this\s+|a\s+)?(?:pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|branch|changes?|commits?|fix|fixes|tests?|checks?|lint|typecheck|build|review|increment(?:\s+\d{4})?))(?:\s+now)?$/iu;
 
 const BARE_SHIP_IT_SENTENCE =
   /^(?:(?:should|may|can)\s+(?:i|we)\s+|(?:ready|ok(?:ay)?)\s+to\s+|want\s+me\s+to\s+)?ship\s+it(?:\s+now)?\s*[?!.]?$/i;
@@ -218,20 +226,50 @@ function hasProcessStepTarget(text: string): boolean {
  */
 function splitActionSteps(text: string): ReadonlyArray<string> {
   const protectedText = normalizeApostrophes(text)
+    .replaceAll(/\bgo\s+ahead\s+and\s+/giu, "")
     .replaceAll(/\bmerge\s+and\s+ship\b/giu, "merge_AND_ship")
     .replaceAll(/\bbuild\s+and\s+test\b/giu, "build_AND_test")
     .replaceAll(/\bvskill\s+and\s+specweave\b/giu, "vskill_AND_specweave")
     .replaceAll(/\blint\s+and\s+test\b/giu, "lint_AND_test")
     .replaceAll(/\bformat\s+and\s+lint\b/giu, "format_AND_lint");
   return protectedText
-    .split(/(?:,\s*(?:and\s+(?:then\s+)?|then\s+)?|\s+then\s+|;\s*|\s+and\s+(?:then\s+)?)/iu)
+    .split(
+      /(?:,\s*(?:and\s+(?:then\s+)?|then\s+)?|;\s*|\s+(?:and(?:\s+then)?|then|after|before|once|plus|as\s+well\s+as)\s+|\s*[&+]\s*)/iu,
+    )
     .map((part) => part.replaceAll("_AND_", " and ").trim())
     .filter((part) => part.length > 0);
 }
 
+function isStatusOrConditionStep(step: string): boolean {
+  return STATUS_OR_CONDITION_CLAUSE.test(step.trim());
+}
+
+function isRoutineContinuationStep(step: string): boolean {
+  const core = step
+    .trim()
+    .replace(LEADING_STEP_FRAMING, "")
+    .replace(/[?!.]+$/u, "")
+    .trim();
+  return core.length > 0 && ROUTINE_CONTINUATION_STEP.test(core);
+}
+
 function allStepsAreRoutine(text: string): boolean {
   const steps = splitActionSteps(text);
-  return steps.length > 0 && steps.every((step) => hasProcessStepTarget(step));
+  if (steps.length === 0) return false;
+  let routineTargetCount = 0;
+  for (const step of steps) {
+    if (hasProcessStepTarget(step)) {
+      routineTargetCount += 1;
+    } else if (!isStatusOrConditionStep(step) && !isRoutineContinuationStep(step)) {
+      return false;
+    }
+  }
+  return routineTargetCount > 0;
+}
+
+function allStepsAreStatus(text: string): boolean {
+  const steps = splitActionSteps(text);
+  return steps.length > 0 && steps.every((step) => isStatusOrConditionStep(step));
 }
 
 function sentenceAsksForProcessStep(
@@ -241,18 +279,15 @@ function sentenceAsksForProcessStep(
 ): boolean {
   const sentences = splitSentences(questionOnly);
   const unwrappedHeader = header ? unwrapLinksAndInlineCode(header) : "";
-  // Every proposed-action sentence in the question must consist solely of
-  // recognized routine steps (or generic follow-up / bare code ship framing).
+  // Every sentence in the question must consist solely of recognized routine
+  // steps, safe status/condition clauses, or generic/bare-code-ship framing.
+  // Any unknown declarative or action sentence (e.g. "This makes the repository
+  // public.") keeps the card open.
   for (const sentence of sentences) {
     if (GENERIC_PERMISSION_FOLLOWUP.test(sentence)) continue;
     if (BARE_SHIP_IT_SENTENCE.test(sentence)) continue;
-    const proposesAction =
-      PERMISSION_FRAMING.test(sentence) ||
-      IMPERATIVE_PROCESS_START.test(sentence) ||
-      PROPOSED_ACTION_SENTENCE.test(normalizeApostrophes(sentence));
-    if (proposesAction && !allStepsAreRoutine(sentence)) {
-      return false;
-    }
+    if (allStepsAreRoutine(sentence) || allStepsAreStatus(sentence)) continue;
+    return false;
   }
   for (let i = 0; i < sentences.length; i += 1) {
     const sentence = sentences[i]!;

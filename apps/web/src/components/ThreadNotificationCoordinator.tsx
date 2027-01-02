@@ -572,24 +572,20 @@ function EnvironmentNotifications({
         questionGoesToLeadIn(environmentId, thread, threadById, coordinatorThreadId),
         coordinatorThreadId,
       );
-      // Suppress a fresh message-blocker episode during a limit/failure only when
-      // the run's own operational notice will actually be delivered for this thread
-      // (a known prior state, user settings allow in-app or desktop news, project
-      // level allows non-request news, and for terminal failures only on the exact
-      // transition tick where the failure notice fires). That avoids consuming the
-      // question episode before a limit auto-resume finishes cleanly while ensuring
-      // default settings, delegated workers, and cold-opened failed threads still alert.
-      const operationalAttention =
-        !isNestedSubagent && (status === "limited" || status === "failed")
-          ? `${thread.latestRun?.runId ?? ""}:${status}`
-          : null;
-      const operationalNoticeEnabledByUser =
-        latest.current.inAppNotificationsEnabled || hasDesktopNotifications(latest.current.mode);
-      const operationalNoticeWillSend =
+      // Suppress a fresh message-blocker episode during a usage limit only when
+      // the limit's own operational notice will actually deliver for the current
+      // focus state and project level. That avoids consuming the question episode
+      // before an automatic limit resume finishes cleanly while ensuring default
+      // settings, focused windows with in-app news off, delegated workers, and
+      // failed threads still alert on the open question.
+      const windowFocused = document.visibilityState === "visible" && document.hasFocus();
+      const limitNoticeWillSend =
         prior !== undefined &&
-        operationalAttention !== null &&
-        operationalNoticeEnabledByUser &&
-        (status === "limited" || operationalAttention !== prior.attention) &&
+        !isNestedSubagent &&
+        status === "limited" &&
+        (windowFocused
+          ? latest.current.inAppNotificationsEnabled
+          : hasDesktopNotifications(latest.current.mode)) &&
         projectAlertAllowed(
           levels.current.get(thread.projectId) ?? projectNotificationLevel(null),
           {
@@ -599,7 +595,7 @@ function EnvironmentNotifications({
         );
       const observedActions = classifyProjectActions(observation).filter(
         (action) =>
-          action.reason !== "limit" && !(action.reason === "message" && operationalNoticeWillSend),
+          action.reason !== "limit" && !(action.reason === "message" && limitNoticeWillSend),
       );
       const messageBlockerScope = JSON.stringify([
         environmentId,
@@ -699,7 +695,10 @@ function EnvironmentNotifications({
         return { action, deliveryKey: existing ? existing.deliveryKey : prior ? scope : null };
       });
       // Nested subagents report operational status, completions, and stalls to their parent agent.
-      const attention = operationalAttention;
+      const attention =
+        !isNestedSubagent && (status === "limited" || status === "failed")
+          ? `${thread.latestRun?.runId ?? ""}:${status}`
+          : null;
       const completedAt = Date.parse(thread.latestRun?.completedAt ?? "");
       // Commands left running (a dev server) read as ready; subagents and monitors wait.
       const completion =
@@ -792,7 +791,11 @@ function EnvironmentNotifications({
         }));
       // New clients never announce historical operational failures or completions.
       if (prior) {
-        if (attention && attention !== prior.attention)
+        if (
+          attention &&
+          attention !== prior.attention &&
+          !(status === "failed" && hasObservedMessageAction)
+        )
           candidates.push({ kind: "operational", identity: attention, soundChanged: true });
         else if (
           completion !== null &&
@@ -1000,11 +1003,13 @@ function EnvironmentNotifications({
                         ? "Plan review needed"
                         : action?.reason === "held"
                           ? "Queued messages need a decision"
-                          : status === "limited"
-                            ? "Usage limit reached"
-                            : status === "failed"
-                              ? "Thread failed"
-                              : "Input needed",
+                          : action?.reason === "message"
+                            ? "Input needed"
+                            : status === "limited"
+                              ? "Usage limit reached"
+                              : status === "failed"
+                                ? "Thread failed"
+                                : "Input needed",
             );
             const title = onActionMachine(baseTitle);
             // In the app the machine's name wears its colour, as on the cards it acts through.
@@ -1315,11 +1320,13 @@ function EnvironmentNotifications({
                         ? "Review the proposed plan"
                         : action?.reason === "held"
                           ? "Resume or discard the held queue"
-                          : status === "limited"
-                            ? "Usage limit reached"
-                            : status === "failed"
-                              ? "Stopped with an error"
-                              : (question ?? "Waiting for your answer"),
+                          : action?.reason === "message"
+                            ? (question ?? "Waiting for your answer")
+                            : status === "limited"
+                              ? "Usage limit reached"
+                              : status === "failed"
+                                ? "Stopped with an error"
+                                : (question ?? "Waiting for your answer"),
             );
             const bridge = window.desktopBridge;
             if (bridge?.showThreadNotification) {

@@ -699,6 +699,7 @@ describe("an input-needed card says which thread asks what (1772)", () => {
       state.coordinatorThreadId = "coord-1";
 
       // Cold start on an already failed delegated worker with an open question must alert immediately.
+      state.idle = false;
       state.blocker = 'Say "publish X" to post the draft.';
       state.turnError = true;
       state.runId = "run-20";
@@ -738,15 +739,105 @@ describe("an input-needed card says which thread asks what (1772)", () => {
       await render();
       // Main thread transitions to failed while carrying an open question.
       // Because default settings disable operational failure news, the question must still alert via toast.
+      state.idle = false;
       state.blocker = 'Say "publish X" to post the draft.';
       state.turnError = true;
       state.runId = "run-22";
       state.revision = "2026-09-13T09:01:00.000Z";
       await render();
       expect(state.add).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(state.add.mock.calls[0]?.[0])).toContain("Input needed");
       expect(JSON.stringify(state.add.mock.calls[0]?.[0])).toContain(
         'Say \\"publish X\\" to post the draft.',
       );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("announces the open question text (not Usage limit reached) under default settings when limited in background (2143)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-13T09:05:00.000Z"));
+    try {
+      state.mode = "off";
+      state.inApp = false;
+      state.inputAlerts = true;
+      state.focused = false;
+      state.visible = "hidden";
+      state.level = "coordinator";
+
+      await render();
+      state.idle = false;
+      state.limited = true;
+      state.blocker = 'Say "publish X" to post the draft.';
+      state.runId = "run-23";
+      state.revision = "2026-09-13T09:01:00.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(1);
+      expect(state.notification.mock.calls[0]?.[1]?.body).toContain(
+        'Say "publish X" to post the draft.',
+      );
+      expect(state.notification.mock.calls[0]?.[1]?.body).not.toBe("Usage limit reached");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the question toast when desktop news is on, in-app news is off, and a limited thread runs while focused elsewhere (2143)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-13T09:05:00.000Z"));
+    try {
+      state.mode = "notifications-and-sound";
+      state.inApp = false;
+      state.inputAlerts = true;
+      state.focused = true;
+      state.visible = "visible";
+      state.level = "coordinator";
+
+      await render();
+      state.idle = false;
+      state.limited = true;
+      state.blocker = 'Say "publish X" to post the draft.';
+      state.runId = "run-24";
+      state.revision = "2026-09-13T09:01:00.000Z";
+      await render();
+      expect(state.add).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(state.add.mock.calls[0]?.[0])).toContain("Input needed");
+      expect(JSON.stringify(state.add.mock.calls[0]?.[0])).toContain(
+        'Say \\"publish X\\" to post the draft.',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("alerts once with the open question (not twice) when a failed main thread updates again with notices on (2143)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-13T09:05:00.000Z"));
+    try {
+      state.mode = "notifications-and-sound";
+      state.inApp = true;
+      state.inputAlerts = true;
+      state.focused = false;
+      state.visible = "hidden";
+      state.level = "coordinator";
+
+      await render();
+      state.idle = false;
+      state.turnError = true;
+      state.blocker = 'Say "publish X" to post the draft.';
+      state.runId = "run-25";
+      state.revision = "2026-09-13T09:01:00.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(1);
+      expect(state.notification.mock.calls[0]?.[1]?.body).toContain(
+        'Say "publish X" to post the draft.',
+      );
+
+      // A later metadata update while still failed must not fire a second alert.
+      state.revision = "2026-09-13T09:01:30.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }

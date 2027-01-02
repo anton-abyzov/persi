@@ -65,9 +65,17 @@ const TECHNICAL_STOP_OBJECT =
 const STOP_HABIT_OR_IMMEDIATE_RESUME =
   /^(?:stop\s+(?:asking(?:\s+(?:for\s+approval|me|permission))?|using\s+\S+|waiting\s+for\s+(?:ci|checks?|approval|permission)|stalling|hesitating)(?:\b|$)|(?:stop|pause|halt|cancel|abort)\b[^.!?\n]{0,60}\band\s+(?:then\s+)?(?:just\s+)?(?:keep\s+going|finish\s+(?:the\s+|it\b|up\b|this\b)|complete\s+(?:the\s+|it\b|this\b)|get\s+it\s+done|re-?run\s+(?:it|the\s+\w+)|restart\s+(?:it|the\s+\w+)|go\s+ahead\s+and\s+(?:finish|complete|run|merge|ship))\b)/iu;
 
+// "I'll" phrases that explicitly leave the work running with the agent (not a handoff).
+const NON_STOP_ILL_CLAUSE =
+  /\bi(?:'ll|\s+will)\s+(?:(?:review|check|look\s+at|read|inspect|verify|audit)\b[^.!?\n]{0,40}\b(?:at\s+the\s+end|when\s+(?:you(?:'re|\s+are)|it(?:'s|\s+is))\s+(?:done|finished)|once\s+(?:you(?:'re|\s+are)|it(?:'s|\s+is))\s+(?:done|finished)|later|afterwards?|tomorrow)\b|be\s+(?:away|back|afk|offline|out|busy|in\s+a\s+meeting)\b)/giu;
+
 // Trailing stop, defer, or handoff clause after a technical-stop or habit prefix keeps Stop final.
 const TRAILING_STOP_OR_HANDOFF =
-  /(?:(?<!\b(?:don't|do\s+not)\s+)\b(?:stop|pause|halt|cancel|abort)\b|\b(?:wait|leave|hold\s+off|enough)\b|\b(?:don't|do\s+not)(?!\s+(?:stop|pause|halt|wait|ask)\b)|\bi(?:'ll|\s+will)\s+(?:take\s+over|handle|do\s+it|merge|finish|fix|run|push|continue|resume|check\s+in|let\s+you\s+know)\b|\bi(?:'ve|\s+have)?\s+got\s+(?:it|this)\s+from\s+here\b|\b(?:we(?:'re|\s+are)|i(?:'m|\s+am)|that(?:'s|\s+is)|all)\s+done\b|\bdone\s+for\s+(?:now|today)\b)/iu;
+  /(?:(?<!\b(?:don't|do\s+not)\s+)\b(?:stop|pause|halt|cancel|abort)\b|\b(?:wait|leave|hold\s+off)\b|(?:(?:that(?:'s|\s+is)|it(?:'s|\s+is)|we(?:'ve|\s+have)\s+had)\s+enough\b|(?:^|[.!?;,])\s*enough(?:\s+for\s+(?:now|today)|\s+already)?(?=\s*(?:$|[.!?])))|\b(?:don't|do\s+not)(?!\s+(?:stop|pause|halt|wait|ask)\b)|\bi(?:'ll|\s+will)\b|\bi(?:'ve|\s+have)?\s+got\s+(?:it|this)\s+from\s+here\b|\b(?:we(?:'re|\s+are)|i(?:'m|\s+am)|that(?:'s|\s+is)|all)\s+done\b|\bdone\s+for\s+(?:now|today)\b)/iu;
+
+function hasTrailingStopOrHandoff(tail: string): boolean {
+  return TRAILING_STOP_OR_HANDOFF.test(tail.replace(NON_STOP_ILL_CLAUSE, " "));
+}
 
 const PERSON_CONTINUE_IMPERATIVE =
   /\b(?:continue|keep\s+going|proceed|resume|finish|complete|implement|build|fix|ship|merge|go\s+ahead|carry\s+on|do\s+it|get\s+it\s+done)\b/iu;
@@ -210,11 +218,11 @@ export function isUserStopOrPauseRequest(
   if (STOP_DEFER_OR_CHECK_WITH_PERSON.test(stripped)) return true;
   const technicalMatch = TECHNICAL_STOP_OBJECT.exec(stripped);
   if (technicalMatch !== null) {
-    return TRAILING_STOP_OR_HANDOFF.test(stripped.slice(technicalMatch[0].length));
+    return hasTrailingStopOrHandoff(stripped.slice(technicalMatch[0].length));
   }
   const habitMatch = STOP_HABIT_OR_IMMEDIATE_RESUME.exec(stripped);
   if (habitMatch !== null) {
-    return TRAILING_STOP_OR_HANDOFF.test(stripped.slice(habitMatch[0].length));
+    return hasTrailingStopOrHandoff(stripped.slice(habitMatch[0].length));
   }
   return true;
 }
