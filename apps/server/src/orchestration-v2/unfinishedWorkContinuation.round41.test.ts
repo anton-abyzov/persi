@@ -326,3 +326,208 @@ describe("decideUnfinishedWorkContinuation (review round 41)", () => {
     ).toBeNull();
   });
 });
+
+describe("decideUnfinishedWorkContinuation (review round 42)", () => {
+  it("continues when the worker only asks permission to continue assigned work, while stopping on real decisions", () => {
+    for (const reply of [
+      "T-01 is done. Want me to continue with T-02?",
+      "T-01 is done. Should I go on?",
+      "T-01 is done. Should I proceed with the remaining tasks?",
+      "T-01 is done. Would you like me to move on to T-02?",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        increment: twoTaskIncrement("done", "planned"),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: reply,
+        defersToParent: false,
+      });
+      expect(decision?.kind, reply).toBe("increment");
+      if (decision?.kind === "increment") {
+        expect(decision.remainingTaskIds, reply).toEqual(["T-02"]);
+      }
+    }
+
+    const admissionWithPermissionQuestion = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMsg("msg-1", "Fix the login bug.", "2027-01-01T10:00:00.000Z")],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "The login bug fix is not finished yet. Want me to continue?",
+      defersToParent: false,
+    });
+    expect(admissionWithPermissionQuestion?.kind).toBe("admission");
+
+    for (const realQuestion of [
+      "T-01 is done. Should I use Stripe or Paddle for T-02?",
+      "T-01 is done. Should I deploy to production now?",
+      "T-01 is done. Should I publish the release?",
+      "T-01 is done. Do you approve this design?",
+      "T-01 is done. Which approach do you prefer?",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: twoTaskIncrement("done", "planned"),
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: realQuestion,
+          defersToParent: false,
+        }),
+        realQuestion,
+      ).toBeNull();
+    }
+  });
+
+  it("skips provider commands and treats ordinary neutral follow-ups as non-stopping while keeping prior stops held", () => {
+    for (const followup of [
+      "/compact",
+      "The header should be 20px and blue.",
+      "The save button on the settings page does nothing when I click it.",
+    ]) {
+      // Admission path immediately after the follow-up.
+      const direct = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMsg("msg-1", "Build the settings page.", "2027-01-01T10:00:00.000Z"),
+          personMsg("msg-2", followup, "2027-01-01T10:05:00.000Z"),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "The page is not finished yet.",
+        defersToParent: false,
+      });
+      expect(direct?.kind, `direct admission after: ${followup}`).toBe("admission");
+
+      // Subsequent steering message after the follow-up still continues too.
+      const afterSteering = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-3" },
+        ],
+        messages: [
+          personMsg("msg-1", "Build the settings page.", "2027-01-01T10:00:00.000Z"),
+          personMsg("msg-2", followup, "2027-01-01T10:05:00.000Z"),
+          personMsg("msg-3", "Keep the sidebar as it is.", "2027-01-01T10:10:00.000Z"),
+        ],
+        subagents: [],
+        completedRunId: "run-3",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "The page is not finished yet.",
+        defersToParent: false,
+      });
+      expect(afterSteering?.kind, `steering after: ${followup}`).toBe("admission");
+
+      // Bound increment path also stays active.
+      const incDecision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z"),
+          personMsg("msg-2", followup, "2027-01-01T10:05:00.000Z"),
+        ],
+        subagents: [],
+        increment: twoTaskIncrement("done", "planned"),
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "T-01 is done.",
+        defersToParent: false,
+      });
+      expect(incDecision?.kind, `increment after: ${followup}`).toBe("increment");
+    }
+
+    // Prior stop stays held across /compact or neutral follow-ups.
+    for (const afterStop of ["/compact", "The header should be 20px and blue."]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+            { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-3" },
+          ],
+          messages: [
+            personMsg("msg-1", "Build the settings page.", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", "Put a pin in this", "2027-01-01T10:05:00.000Z"),
+            personMsg("msg-3", afterStop, "2027-01-01T10:10:00.000Z"),
+          ],
+          subagents: [],
+          completedRunId: "run-3",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "The page is not finished yet.",
+          defersToParent: false,
+        }),
+        `prior stop held after: ${afterStop}`,
+      ).toBeNull();
+    }
+  });
+
+  it("does not restart finished work on scheduled releases, tasks for another named person, or known limitations", () => {
+    for (const finishedReply of [
+      "Merged. The release is not yet complete; it ships at 17:07 UTC.",
+      "Shipped. Two tasks remain for Elena.",
+      "The bug is fixed and merged. Known limitation: dark mode is not yet done.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", "Fix the login bug.", "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: finishedReply,
+          defersToParent: false,
+        }),
+        finishedReply,
+      ).toBeNull();
+    }
+
+    for (const stillUnfinished of [
+      "Started fixing the login bug. Two tasks remain for Phase 2.",
+      "The login bug fix is not finished yet; I still need to fix the Safari redirect.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", "Fix the login bug.", "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: stillUnfinished,
+          defersToParent: false,
+        })?.kind,
+        stillUnfinished,
+      ).toBe("admission");
+    }
+  });
+});

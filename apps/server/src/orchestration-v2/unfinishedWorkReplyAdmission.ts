@@ -67,13 +67,14 @@ const SCHEDULED_OR_BACKGROUND_COMPLETION = new RegExp(
     "(?:renders?|rendering|exports?|exporting|builds?|building|syncs?|syncing|runs?|running|processes?|processing|",
     "completes?|completing|finishes?|finishing|happens?|happening|continues?|continuing)\\s+in\\s+the\\s+background|",
     "background\\s+(?:job|task|process|worker|render|export|build|sync)|",
-    "will\\s+(?:ship|release|deploy|complete|finish|render|export)\\s+(?:automatically|on\\s+schedule|at\\s+\\d{1,2}:\\d{2}))\\b",
+    "(?:will\\s+(?:ship|release|deploy|complete|finish|render|export)|(?:ships?|releases?|deploys?|runs?|fires?|publishes?|builds?))\\s+",
+    "(?:automatically|on\\s+schedule|at\\s+\\d{1,2}:\\d{2}(?:\\s*(?:utc|gmt|est|edt|pst|pdt|cet|cest|am|pm))?|every\\s+\\d+\\s*(?:h|hr|hrs|hours?|m|min|mins|minutes?)))\\b",
   ].join(""),
   "iu",
 );
 
-// Sentences referring to a sibling/separate/follow-up increment, thread, or work
-// already filed elsewhere must not trigger continuation on this thread.
+// Sentences referring to a sibling/separate/follow-up increment, thread, known
+// limitation, or work owned by someone else must not trigger continuation.
 const OUTSIDE_ASSIGNMENT_UNFINISHED_SENTENCE = new RegExp(
   [
     "\\b(?:sibling|other|another|separate|unrelated|follow[- ]?up|downstream|upstream)\\s+",
@@ -82,10 +83,16 @@ const OUTSIDE_ASSIGNMENT_UNFINISHED_SENTENCE = new RegExp(
     "\\b(?:increment(?:\\s+#?\\d{4,}[a-z]?)?|inc\\s+#?\\d{4,}[a-z]?|#\\d+|issue(?:\\s*#?\\d+)?|ticket(?:\\s*#?\\d+)?|pr(?:\\s*#?\\d+)?|pull\\s+request|follow[- ]?up|",
     "(?:a\\s+|an\\s+)?(?:separate|different|new|another)\\s+(?:increment|pr|pull\\s+request|issue|ticket|task|thread|worker))\\b|",
     "\\b(?:in|under|for|via)\\s+(?:a\\s+|an\\s+)?(?:separate|follow[- ]?up|different|new|another)\\s+",
-    "(?:increment|pr|pull\\s+request|issue|ticket|task|thread)\\b",
+    "(?:increment|pr|pull\\s+request|issue|ticket|task|thread)\\b|",
+    "\\bknown\\s+(?:limitations?|caveats?|gaps?|issues?|trade-?offs?)\\b|",
+    "\\b(?:future\\s+(?:work|enhancement|improvement|follow[- ]?up)|left\\s+for\\s+(?:future\\s+work|a\\s+later|later))\\b",
   ].join(""),
   "iu",
 );
+
+// Case-sensitive check for unfinished tasks explicitly scoped to another named person ("Two tasks remain for Elena.").
+const FOR_NAMED_PERSON_UNFINISHED_SENTENCE =
+  /(?:^|[\s,;:])(?:for|assigned\s+to|owned\s+by|left\s+(?:for|to))\s+(?!(?:I|You|We|They|It|This|That|These|Those|The|A|An|All|Any|Both|Each|Every|More|Most|Some|Now|Today|Tomorrow|Later|Next|Here|There|Phase|Task|Step|Chapter|Section|Part|Increment|Release|Staging|Prod|Production|Dev|Test|Local|Server|Client|Web|Desktop|Mobile|App|Persi|Studio|SpecWeave|Safari|Chrome|Firefox|Edge|Windows|Linux|Mac|MacBook|Android|React|Node|TypeScript|JavaScript|Python|Rust|Docker|Kubernetes|GitHub|GitLab|Stripe|Paddle|Google|Apple|Cloudflare|Hetzner|Clerk|Postgres|PostgreSQL|SQLite|Redis|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December)\b)[A-Z][a-z]{1,24}(?=$|[\s.,!?;:)'’])/u;
 
 export const PUBLICATION_HOLD_PATTERN =
   /\b(?:publication\s+is\s+on\s+hold|remains?\s+unpublished|hold\s+publication|do\s+not\s+publish|don't\s+publish|unpublished)\b/iu;
@@ -147,6 +154,19 @@ const USER_NEED_TRAILING_NEGATOR =
 const USER_ONLY_DEPENDENCY_SENTENCE =
   /\b(?:needs?|requires?|waiting\s+(?:on|for)|blocked\s+(?:on|by))\s+(?:your|the\s+user(?:'s)?|a\s+human|manual)\b|\bonly\s+(?:you|a\s+human|the\s+user|the\s+owner)\s+can\b|\byou\s+(?:need|have|must|should|will\s+need|still\s+need)\s+to\b|\byour\s+(?:[a-z0-9_-]+\s+){0,3}(?:setup|billing|account|card|payment|approval|review|sign[- ]?off|login|sign[- ]?in|credentials?|key|token|device|phone|mac|permission|consent|config(?:uration)?|subscription|input|decision|answer|reply|action|confirmation)\b|\b(?:so|please)\s+(?:add|enter|provide|approve|confirm|sign\s+in|log\s+in|unlock|supply|grant|enable|complete|finish|upload)\s+(?:a|an|the|your)\b|\b(?:out\s+of\s+scope|not\s+in\s+scope|upstream|third[- ]party|external(?:ly)?|other\s+team(?:'s)?|another\s+team(?:'s)?|pre[- ]?existing|unrelated)\b/iu;
 
+const ROUTINE_CONTINUE_DISQUALIFIER =
+  /\b(?:or|which|what|where|when|how|prefer|preference|option|options|approach|design|color|colour|price|pricing|budget|billing|payment|pay|charge|purchase|subscribe|publish|publishing|post|posting|tweet|announce|broadcast|email|mail|send|sending|dm|slack|deploy|deploying|release|releasing|prod|production|staging|live|migrate|migration|delete|deleting|remove|removing|drop|dropping|reset|wipe|destroy|force[- ]?push|public|publicly|open[- ]?source|external|upstream|customer|client|account|domain|cloud|oauth|password|passcode|login|sign[- ]?in|2fa|mfa|token|secret|key|credential|credentials|iphone|ipad|mac|macbook|phone|device|legal|copyright|license|approve|approval|looks?\s+good)\b/iu;
+
+const ROUTINE_CONTINUE_PERMISSION_QUESTION =
+  /^(?:(?:next|now)[,\s]+)?(?:(?:(?:do\s+you\s+)?want\s+me\s+to|would\s+you\s+like\s+me\s+to|(?:should|shall|may|can)\s+(?:i|we)|(?:ready\s+for\s+me|ok(?:ay)?(?:\s+for\s+me)?)\s+to|ok(?:ay)?\s+if\s+i)\s+(?:go\s+ahead\s+and\s+)?(?:continue|go\s+on|keep\s+going|proceed|move\s+on|carry\s+on|press\s+on|go\s+ahead|start|begin|resume|finish|complete|tackle|work\s+on|implement|do)|(?:continue|proceed|keep\s+going|go\s+on|go\s+ahead))(?:\s+(?:with|on|to))?(?:\s+(?:t-\d+|tasks?\s+\d+|increment(?:\s+#?\d{4,}[a-z]?(?:-[a-z0-9-]+)*)?|(?:the\s+)?(?:next|remaining|open|pending)\s+(?:tasks?|steps?|items?|work|chapters?|part|parts|one)|the\s+rest(?:\s+of\s+(?:the\s+)?(?:work|tasks?|increment|steps?|chapters?|items?|plan|it))?|the\s+remaining\s+work|it|them|this))?(?:\s+(?:now|next|here|from\s+here))?\s*\?$/iu;
+
+function isRoutineContinuePermissionQuestion(sentence: string): boolean {
+  if (!sentence.endsWith("?")) return false;
+  if (ROUTINE_CONTINUE_DISQUALIFIER.test(sentence)) return false;
+  if (FOR_NAMED_PERSON_UNFINISHED_SENTENCE.test(sentence) || /'s\b/u.test(sentence)) return false;
+  return ROUTINE_CONTINUE_PERMISSION_QUESTION.test(sentence);
+}
+
 export function replyAsksUserOrNeedsApproval(cleaned: string): boolean {
   const sentences = cleaned
     .split(/(?<=[.!?])\s+|\n+/u)
@@ -155,6 +175,7 @@ export function replyAsksUserOrNeedsApproval(cleaned: string): boolean {
   if (sentences.length === 0) return false;
   return sentences.some((sentence) => {
     if (PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence)) return false;
+    if (isRoutineContinuePermissionQuestion(sentence)) return false;
     if (sentence.endsWith("?")) return true;
     USER_DECISION_OR_APPROVAL_NEEDED.lastIndex = 0;
     for (const match of sentence.matchAll(USER_DECISION_OR_APPROVAL_NEEDED)) {
@@ -352,6 +373,7 @@ function hasUnnegatedUnfinishedSentence(
     if (BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(sentence)) continue;
     if (SCHEDULED_OR_BACKGROUND_COMPLETION.test(sentence)) continue;
     if (OUTSIDE_ASSIGNMENT_UNFINISHED_SENTENCE.test(sentence)) continue;
+    if (FOR_NAMED_PERSON_UNFINISHED_SENTENCE.test(sentence)) continue;
     if (sentenceNamesOutsideIncrement(sentence, options?.activeIncrementIds)) continue;
     const prevSentence = index > 0 ? sentences[index - 1]! : "";
     const nextSentence = index + 1 < sentences.length ? sentences[index + 1]! : "";
@@ -432,7 +454,7 @@ export function detectUnfinishedWorkAdmission(
   },
 ): UnfinishedWorkAdmission {
   const cleaned = stripNonProseForAdmission(assistantText ?? "");
-  if (cleaned.length === 0 || cleaned.endsWith("?")) {
+  if (cleaned.length === 0) {
     return { matched: false, preservesPublicationHold: false };
   }
   if (

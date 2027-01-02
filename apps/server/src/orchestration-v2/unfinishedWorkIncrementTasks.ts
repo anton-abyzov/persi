@@ -282,11 +282,20 @@ export function isGenuinePersonMessage(
  * Sibling FYI wakes, peer messages, routines, agent-answered cards, and server
  * recovery wakes never reset the cap.
  */
+const PROVIDER_MAINTENANCE_COMMAND =
+  /^\/(?:compact|logout|clear|context|status|cost|usage|model|memory|help|doctor|permissions|config|theme|vim|rewind|rename|copy|export|mcp|fast|effort|thinking)(?:\s+.*)?$/iu;
+
+export function isProviderMaintenanceCommandText(raw: string | null | undefined): boolean {
+  if (raw == null) return false;
+  return PROVIDER_MAINTENANCE_COMMAND.test(raw.trim());
+}
+
 export function resetsUnfinishedWorkCap(
   message: MessageProvenanceSlice | undefined,
   turnItems?: ReadonlyArray<ControlTurnItemSlice>,
   coordinatorThreadId?: string | null,
 ): boolean {
+  if (isProviderMaintenanceCommandText(message?.text)) return false;
   if (isGenuinePersonMessage(message, turnItems)) return true;
   if (
     message === undefined ||
@@ -344,6 +353,7 @@ export function isStopAuthorityMessage(
   coordinatorThreadId?: string | null,
   initialAssignmentId?: string | undefined,
 ): boolean {
+  if (isProviderMaintenanceCommandText(message?.text)) return false;
   if (resetsUnfinishedWorkCap(message, turnItems, coordinatorThreadId)) return true;
   if (
     message === undefined ||

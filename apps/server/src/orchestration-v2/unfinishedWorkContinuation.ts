@@ -278,31 +278,6 @@ function resolveActiveStopOrScopeLimit(
     }
     const isResume = isExplicitResumeOrWidenDirective(message, textMemo);
     const isNewWork = isNewWorkAssignmentDirective(message, textMemo);
-    // Keep unrecognized, non-directive person follow-ups (e.g. novel stop/hold
-    // phrasings) as a person hold until a genuine person gives an explicit
-    // resume or work directive, so later steering or coordinator messages do
-    // not forget an unrecognized stop.
-    if (index > 0 && isPerson && text.length > 0 && !isResume && !isNewWork) {
-      const isRecognizedSafeFollowup =
-        isSteeringFollowupText(text, { skipStopCheck: true }) ||
-        isInformationalNoteFollowupText(text, { skipStopCheck: true }) ||
-        isBareAffirmativeGoAheadText(text, { skipStopCheck: true }) ||
-        isPureAcknowledgmentText(text) ||
-        isSideQuestionText(text) ||
-        isExplicitLiftPublicationHoldText(text) ||
-        textMemo.pubHold(text).hasPublicationHold ||
-        assignedTasks.size > 0 ||
-        textMemo.excludedTasks(text).size > 0 ||
-        (isCardAnswer && isAffirmativeOrChoiceCardAnswerText(text));
-      if (!isRecognizedSafeFollowup) {
-        personStop = {
-          scopedTaskKeys: new Set(),
-          readOnly: false,
-          incrementBlockedOnly: false,
-        };
-        continue;
-      }
-    }
     if (isPerson) {
       personStop = advanceStopState(personStop, message);
       otherStop = advanceStopState(otherStop, message);
@@ -1073,7 +1048,16 @@ export function decideUnfinishedWorkContinuation(input: {
     !blocksIncrementFromPriorStop &&
     latestAuthorityMessage !== undefined &&
     isInformationalNoteFollowupText(latestAuthorityText, { skipStopCheck: true });
-  const latestIsPassiveWorkFollowup = latestIsPureAckFollowup || latestIsInformationalFollowup;
+  const latestIsNeutralWorkFollowup =
+    hasPriorWorkAuthority &&
+    !blocksIncrementFromPriorStop &&
+    !readOnlyOrSideQuestion &&
+    latestAuthorityMessage !== undefined &&
+    !authorityMemo.isStop(latestAuthorityText) &&
+    !isLimitedNonIncrementDirectiveText(latestAuthorityText) &&
+    !hasUnnegatedStopPauseOrHoldWord(latestAuthorityText);
+  const latestIsPassiveWorkFollowup =
+    latestIsPureAckFollowup || latestIsInformationalFollowup || latestIsNeutralWorkFollowup;
   const nonDirectiveWithoutWorkProgress =
     !completedRunHasWorkProgress &&
     !latestIsWorkOrResumeDirective &&

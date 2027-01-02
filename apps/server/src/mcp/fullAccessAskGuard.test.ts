@@ -1289,5 +1289,22 @@ describe("fullAccessAskRefusal", () => {
     expect(
       ask("Should I run the build and test script?", [{ label: "Yes" }, { label: "No" }])?.category,
     ).toBe("process_step_approval");
+
+    // Round 42: another person's capitalized device names (Mac, MacBook, iPhone, iPad) stay cards.
+    for (const otherPersonDeviceQuestion of [
+      "May I open QuickTime on Elena's iPhone?",
+      "May I switch to the Preview window on Elena's Mac?",
+      "Can I open the file on Bob's MacBook?",
+      "May I open the folder on Elena's iPad?",
+    ]) {
+      expect(
+        ask(otherPersonDeviceQuestion, [{ label: "Yes" }, { label: "No" }]),
+        `expected another person's device question to remain a card: ${otherPersonDeviceQuestion}`,
+      ).toBeNull();
+    }
+    expect(
+      ask("May I switch to the Preview window on my Mac?", [{ label: "Yes" }, { label: "No" }])
+        ?.category,
+    ).toBe("ordinary_computer_use");
   });
 });
