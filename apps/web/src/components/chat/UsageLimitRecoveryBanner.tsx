@@ -70,6 +70,7 @@ type RecoveryProps = {
   /** The person already picked a new account or model after this stop. */
   changedSinceLimit?: boolean;
   canCheck?: boolean;
+  askBeforeSwitch?: boolean;
   credits?: CreditRecoveryProps | null;
   /** API accounts the stopped turn can continue on, or the way to add one. */
   apiCredits?: ApiCreditRecoveryProps | null;
@@ -231,6 +232,7 @@ export function ResetCountdown({
   resetAt,
   waiting,
   autoContinuing,
+  checksAccount,
   automaticLabel,
   estimatedMonthlyReset,
 }: {
@@ -239,6 +241,7 @@ export function ResetCountdown({
   waiting?: boolean;
   /** The thread's auto-continue box is ticked. */
   autoContinuing?: boolean;
+  checksAccount?: boolean;
   automaticLabel?: string | null;
 }) {
   const tr = useT();
@@ -253,17 +256,20 @@ export function ResetCountdown({
       : resetMs > nowMs
         ? tr("limit.reset.in", { duration: formatResetIn(resetMs, nowMs, tr), clock: clock ?? "" })
         : tr("limit.reset.at", { clock: clock ?? "" });
-  const next = waiting
-    ? resetMs > nowMs
-      ? tr("limit.next.waiting")
-      : tr("limit.next.resumingNow")
-    : automaticLabel
-      ? tr("limit.next.byRule", { label: automaticLabel })
-      : autoContinuing && Number.isFinite(resetMs)
+  const next =
+    checksAccount && autoContinuing && (!automaticLabel || waiting)
+      ? tr("limit.next.sameAccount")
+      : waiting
         ? resetMs > nowMs
-          ? tr("limit.next.continuesAtReset")
-          : tr("limit.next.continuingNow")
-        : null;
+          ? tr("limit.next.waiting")
+          : tr("limit.next.resumingNow")
+        : automaticLabel
+          ? tr("limit.next.byRule", { label: automaticLabel })
+          : autoContinuing && Number.isFinite(resetMs)
+            ? resetMs > nowMs
+              ? tr("limit.next.continuesAtReset")
+              : tr("limit.next.continuingNow")
+            : null;
   return <>{[when, next].filter(Boolean).join(tr("limit.sentenceJoin"))}</>;
 }
 
@@ -283,7 +289,10 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
       ? t("limit.title.included")
       : t("limit.title.usage");
   const fallback = props.changedSinceLimit ? null : props.fallback;
+  const blocked =
+    recovery?.availability?.status === "changed" || recovery?.availability?.reason === "unbound";
   const autoContinuing =
+    !blocked &&
     !props.changedSinceLimit &&
     recovery?.runId === runId &&
     recovery.resetAt === resetAt &&
@@ -300,7 +309,8 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
       <ResetCountdown
         resetAt={resetAt}
         estimatedMonthlyReset={props.estimatedMonthlyReset}
-        waiting={!props.changedSinceLimit && props.waiting === true}
+        waiting={!blocked && !props.changedSinceLimit && props.waiting === true}
+        checksAccount={props.canCheck === true}
         autoContinuing={autoContinuing}
         automaticLabel={fallback?.automatic ? fallback.label : null}
       />
@@ -314,6 +324,7 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
 
 function RecoveryActions({
   canCheck,
+  askBeforeSwitch,
   credits,
   apiCredits,
   runId,
@@ -438,6 +449,9 @@ function RecoveryActions({
           />
           {tr("limit.project.label")}
         </label>
+      ) : null}
+      {askBeforeSwitch ? (
+        <p className="basis-full text-xs text-muted-foreground">{tr("limit.project.ask")}</p>
       ) : null}
       {!canAutoContinue ? (
         <p className="basis-full text-xs text-muted-foreground">
@@ -574,9 +588,7 @@ function RecoveryActions({
               ? tr("limit.check.denied")
               : recovery.availability.status === "changed"
                 ? tr("limit.check.changed")
-                : scheduled && (!recovery.explicitArm || !recovery.armedAffinity)
-                  ? tr("limit.check.reconfirm")
-                  : tr("limit.check.unverified")}
+                : tr("limit.check.unverified")}
         </p>
       ) : null}
       {error ? (

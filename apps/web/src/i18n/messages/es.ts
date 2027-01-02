@@ -332,8 +332,8 @@ export const es: Messages = {
     "La última comprobación permitió el uso normal. Marca Continuar automáticamente para continuar.",
   "limit.check.denied": "Este perfil sigue sin permitir el uso normal.",
   "limit.check.changed": "La cuenta o el perfil cambió. La recuperación automática está bloqueada.",
-  "limit.check.reconfirm":
-    "Comprueba ahora y luego desmarca y vuelve a marcar Continuar automáticamente para confirmar el perfil actual.",
+  "limit.project.ask": "En este proyecto, Persi pregunta antes de cambiar de proveedor.",
+  "limit.next.sameAccount": "Persi continuará cuando esta cuenta vuelva a tener cuota disponible.",
   "limit.check.unverified":
     "No se pudo verificar el permiso de uso normal. El hilo sigue detenido.",
   "limit.approaching.title": "A {provider} le queda un {percent} % de uso",

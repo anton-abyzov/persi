@@ -345,8 +345,8 @@ export const de: Messages = {
   "limit.check.denied": "Dieses Profil verweigert weiterhin normale Nutzung.",
   "limit.check.changed":
     "Das Konto oder Profil hat sich geändert. Die automatische Wiederaufnahme ist blockiert.",
-  "limit.check.reconfirm":
-    "Prüfe jetzt, deaktiviere dann „Automatisch weitermachen“ und aktiviere es erneut, um das aktuelle Profil zu bestätigen.",
+  "limit.project.ask": "In diesem Projekt fragt Persi vor einem Anbieterwechsel nach.",
+  "limit.next.sameAccount": "Persi fährt fort, sobald dieses Konto wieder Kapazität hat.",
   "limit.check.unverified":
     "Die Berechtigung zur normalen Nutzung konnte nicht geprüft werden. Der Thread bleibt gestoppt.",
   "limit.approaching.title": "{provider} hat noch {percent} % seiner Nutzung übrig",
