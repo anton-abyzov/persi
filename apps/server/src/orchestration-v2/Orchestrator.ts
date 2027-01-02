@@ -310,6 +310,7 @@ import {
 import { defersPullRequestWatchToParent } from "./pullRequestWatchPolicy.ts";
 import {
   MAX_UNFINISHED_WORK_CONTINUATIONS,
+  createAuthorityTextMemo,
   decideUnfinishedWorkContinuation,
   isEligibleIncrementOwnerSibling,
   isUnfinishedWorkContinuationMessageId,
@@ -15300,6 +15301,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               effectiveCoordinatorThreadId,
             );
             const defersToParent = threadDefersToParent(records.thread);
+            const authorityMemo = createAuthorityTextMemo();
             if (
               !unfinishedWorkThreadEligible({
                 thread: records.thread,
@@ -15316,6 +15318,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 triggerMessage,
                 lastPersonMessage,
                 turnItems: records.turnItems,
+                authorityMemo,
               }) ||
               unfinishedWorkWakeAlreadySentForRun(records.runs, completedRunId) ||
               unfinishedWorkContinuationsSinceLastPersonTurn(
@@ -15430,6 +15433,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               increment,
               siblingOwnsIncrement,
               siblingClaimedTaskIds,
+              authorityMemo,
             });
             if (decision === null) {
               return "none" as const;

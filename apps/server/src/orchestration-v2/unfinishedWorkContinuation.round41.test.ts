@@ -2,7 +2,9 @@ import { MessageId, ThreadId, type ThreadIncrementProgress } from "@specweave-st
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  createAuthorityTextMemo,
   decideUnfinishedWorkContinuation,
+  unfinishedWorkThreadEligible,
   type UnfinishedWorkShellSlice,
   type UnfinishedWorkThreadSlice,
 } from "./unfinishedWorkContinuation.ts";
@@ -529,5 +531,222 @@ describe("decideUnfinishedWorkContinuation (review round 42)", () => {
         stillUnfinished,
       ).toBe("admission");
     }
+  });
+});
+
+describe("decideUnfinishedWorkContinuation (review round 43)", () => {
+  it("treats English and Russian time deferrals as holds on both increment and admission paths while allowing deadlines and incidental context", () => {
+    const deferrals = [
+      "Do the rest tomorrow",
+      "Pick this up tomorrow",
+      "Come back to this next week",
+      "Остальное завтра",
+      "Продолжим завтра",
+      "Please do the rest on Monday",
+      "Finish it tonight",
+      "Finish the rest after I get back",
+    ];
+    for (const deferral of deferrals) {
+      for (const turnItems of [[] as const, [{ type: "file_change" as const }]]) {
+        expect(
+          decideUnfinishedWorkContinuation({
+            thread: baseThread,
+            shell: baseShell,
+            runs: [
+              { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+              { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+            ],
+            messages: [
+              personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z"),
+              personMsg("msg-2", deferral, "2027-01-01T10:05:00.000Z"),
+            ],
+            subagents: [],
+            increment: twoTaskIncrement("done", "planned"),
+            completedRunId: "run-2",
+            completedRunTurnItems: turnItems,
+            completedAssistantText: "Understood. T-01 is committed and T-02 is left for tomorrow.",
+            defersToParent: false,
+          }),
+          `increment deferral (${turnItems.length} items): ${deferral}`,
+        ).toBeNull();
+      }
+
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMsg("msg-1", "Edit the six-chapter film.", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", deferral, "2027-01-01T10:05:00.000Z"),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: "Chapters 3 through 6 are still unfinished.",
+          defersToParent: false,
+        }),
+        `admission deferral: ${deferral}`,
+      ).toBeNull();
+    }
+
+    // Deadlines and incidental time mentions still continue.
+    for (const allowedBrief of [
+      "Implement increment 2143. Finish everything by tomorrow.",
+      "Implement increment 2143. Ship it before Monday.",
+      "We have a demo tomorrow. Implement increment 2143.",
+      "The launch is on Monday. Implement increment 2143.",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", allowedBrief, "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        increment: twoTaskIncrement("done", "planned"),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "T-01 is done.",
+        defersToParent: false,
+      });
+      expect(decision?.kind, allowedBrief).toBe("increment");
+    }
+  });
+
+  it("requires work progress before an unrecognized neutral follow-up can continue while keeping 0-tool /compact and informational notes active", () => {
+    // 0-tool acknowledgment after an unrecognized neutral follow-up must not restart work.
+    for (const neutralFollowup of [
+      "Let's catch up after dinner.",
+      "The header should be 20px and blue.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", neutralFollowup, "2027-01-01T10:05:00.000Z"),
+          ],
+          subagents: [],
+          increment: twoTaskIncrement("done", "planned"),
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: "Sounds good.",
+          defersToParent: false,
+        }),
+        `0-tool neutral follow-up: ${neutralFollowup}`,
+      ).toBeNull();
+    }
+
+    // 0-tool /compact still preserves the prior work directive.
+    const compactDecision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+      ],
+      messages: [
+        personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z"),
+        personMsg("msg-2", "/compact", "2027-01-01T10:05:00.000Z"),
+      ],
+      subagents: [],
+      increment: twoTaskIncrement("done", "planned"),
+      completedRunId: "run-2",
+      completedRunTurnItems: [],
+      completedAssistantText: "Context compacted.",
+      defersToParent: false,
+    });
+    expect(compactDecision?.kind).toBe("increment");
+  });
+
+  it("treats 'Create increment 2143 and show me the plan' as plan-only while continuing when implementation is requested", () => {
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [
+          personMsg(
+            "msg-1",
+            "Create increment 2143 and show me the plan",
+            "2027-01-01T10:00:00.000Z",
+          ),
+        ],
+        subagents: [],
+        increment: twoTaskIncrement("planned", "planned"),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Created increment 2143. Here is the plan for T-01 and T-02.",
+        defersToParent: false,
+      }),
+    ).toBeNull();
+
+    const implDecision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [
+        personMsg("msg-1", "Create increment 2143 and implement it", "2027-01-01T10:00:00.000Z"),
+      ],
+      subagents: [],
+      increment: twoTaskIncrement("planned", "planned"),
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Created increment 2143.",
+      defersToParent: false,
+    });
+    expect(implDecision?.kind).toBe("increment");
+  });
+
+  it("evaluates eligibility and continuation cleanly on a 40,000-character hex blob with a shared authority memo", () => {
+    const hexBlob = "0123456789abcdef".repeat(2500);
+    const messages = [
+      personMsg(
+        "msg-1",
+        `Implement increment 2143.
+
+Bytecode:
+${hexBlob}`,
+        "2027-01-01T10:00:00.000Z",
+      ),
+    ];
+    const runs = [
+      { id: "run-1", ordinal: 1, status: "completed" as const, userMessageId: "msg-1" },
+    ];
+    const authorityMemo = createAuthorityTextMemo();
+    expect(
+      unfinishedWorkThreadEligible({
+        thread: baseThread,
+        shell: baseShell,
+        runs,
+        messages,
+        subagents: [],
+        completedRunId: "run-1",
+        defersToParent: false,
+        authorityMemo,
+      }),
+    ).toBe(true);
+    const decision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs,
+      messages,
+      subagents: [],
+      increment: twoTaskIncrement("done", "planned"),
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "T-01 is done.",
+      defersToParent: false,
+      authorityMemo,
+    });
+    expect(decision?.kind).toBe("increment");
   });
 });

@@ -88,6 +88,35 @@ const EXPLICIT_LIFT_PUBLICATION_HOLD = new RegExp(
   "iu",
 );
 
+// English and Russian time-deferral holds ("Do the rest tomorrow", "Pick this up tomorrow",
+// "Come back to this next week", "Please do the rest on Monday", "Finish it tonight",
+// "Finish the rest after I get back", "Остальное завтра", "Продолжим завтра"), while excluding
+// deadlines ("by tomorrow", "before Monday", "до завтра") and incidental context
+// ("We have a demo tomorrow. Fix the login bug.").
+const DEFER_TIME_TARGET =
+  "(?<!\\b(?:by|before|due(?:\\s+on)?|prior\\s+to|ahead\\s+of|until|till|no\\s+later\\s+than)\\s+)(?:tomorrow|tonight|later(?:\\s+(?:today|tonight|on))?|next\\s+(?:week|month|sprint|session|time)|another\\s+(?:day|time|session)|on\\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|after\\s+(?:i\\s+(?:get\\s+back|am\\s+back|'m\\s+back|return|review|check|approve|wake\\s+up|finish)|we\\s+(?:talk|meet|sync|review|decide)|(?:the|this|our)\\s+(?:meeting|call|demo|standup|sync)|lunch|dinner|the\\s+weekend))";
+
+const DEFER_WORK_VERB =
+  "(?:do|finish|complete|continue|resume|proceed(?:\\s+with)?|carry\\s+on(?:\\s+with)?|keep\\s+going(?:\\s+with)?|pick\\s+up|pick\\s+(?:it|this|that)\\s+up|come\\s+back\\s+to|get\\s+back\\s+to|return\\s+to|circle\\s+back(?:\\s+to)?|revisit|work\\s+on|handle|tackle|implement|build|start|begin|run|execute|take(?:\\s+on)?|get\\s+to|wrap\\s+up)";
+
+const DEFER_WORK_OBJECT =
+  "(?:the\\s+rest(?:\\s+of\\s+(?:the\\s+)?(?:tasks?|work|items?|steps?|parts?|chapters?|increment|it|this))?|the\\s+remaining(?:\\s+(?:tasks?|work|items?|steps?|parts?|chapters?))?|remaining\\s+(?:tasks?|work|items?|steps?|parts?|chapters?)|the\\s+other\\s+(?:tasks?|parts?|items?|chapters?)|(?:the\\s+|this\\s+|that\\s+)?(?:increment(?:\\s+#?\\d{4,8}[a-z]?(?:-[a-z0-9-]{1,80})?)?|work|task|tasks|pr|pull\\s+request|branch|feature|film|video|fix|migration|implementation|cleanup)|it|this|that|them|all|everything)";
+
+const RUSSIAN_DEFER_TIME =
+  "(?<!(?:до|к)\\s+)(?:завтра|позже|потом|на\\s+следующей\\s+неделе|в\\s+(?:понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье)|после\\s+(?:выходных|обеда|встречи|созвона|того\\s+как\\s+я\\b))";
+
+const TIME_DEFERRAL_HOLD = new RegExp(
+  [
+    `(?:\\b${DEFER_WORK_VERB}(?:\\s+${DEFER_WORK_OBJECT})?\\s+${DEFER_TIME_TARGET}(?=$|[^\\p{L}\\p{N}_])|`,
+    `(?:^|[.!?;\\u2014\\u2013\\n-]\\s*)(?:(?:ok(?:ay)?|alright|sure|great|thanks|thank\\s+you|and|then)[\\s,!.:\\u2014\\u2013-]+)*${DEFER_TIME_TARGET}\\s*,?\\s*(?:(?:we(?:'ll|\\s+will|\\s+can)|let's|lets|i(?:'ll|\\s+will)|you\\s+can|please)\\s+)*(?:(?:continue|resume|pick\\s+up|pick\\s+(?:it|this|that)\\s+up|come\\s+back\\s+to|get\\s+back\\s+to|return\\s+to|circle\\s+back(?:\\s+to)?|revisit)\\b|${DEFER_WORK_VERB}\\s+${DEFER_WORK_OBJECT}(?=$|[^\\p{L}\\p{N}_]))|`,
+    `(?:^|[.!?;\\u2014\\u2013\\n-]\\s*)(?:(?:ok(?:ay)?|alright|sure|great|thanks|thank\\s+you|and|then)[\\s,!.:\\u2014\\u2013-]+)*(?:the\\s+rest|remaining\\s+(?:tasks?|work|items?))\\s+(?:(?:is\\s+)?for\\s+)?${DEFER_TIME_TARGET}(?=\\s*(?:$|[.,!?;\\u2014\\u2013-]))|`,
+    `\\b(?:push|move|shift|bump|reschedule)\\s+${DEFER_WORK_OBJECT}\\s+(?:to|until|for)\\s+(?:tomorrow|tonight|later|next\\s+(?:week|month|sprint|session)|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\\b|`,
+    `(?:^|[^\\p{L}\\p{N}_])(?:остальное|оставш(?:ееся|иеся)(?:\\s+(?:задачи|работу))?|продолж(?:им|и|ите)|додела(?:ем|й|йте)|сдела(?:ем|й|йте)\\s+(?:остальное|это)|законч(?:им|и|ите)(?:\\s+(?:остальное|это))?|заверш(?:им|и|ите)(?:\\s+(?:остальное|это))?|верн[её]мся(?:\\s+к\\s+этому)?|отлож(?:им|и|ите)(?:\\s+(?:остальное|это))?|перенес[её]м(?:\\s+(?:остальное|это))?|давай(?:те)?(?:\\s+(?:продолж(?:им|и)|додела(?:ем|й)|сдела(?:ем|й)|законч(?:им|и)|верн[её]мся(?:\\s+к\\s+этому)?|остальное|это))?)\\s+(?:на\\s+)?${RUSSIAN_DEFER_TIME}(?=$|[^\\p{L}\\p{N}_])|`,
+    `(?:^|[^\\p{L}\\p{N}_])${RUSSIAN_DEFER_TIME}\\s*,?\\s*(?:продолж(?:им|и|ите)|додела(?:ем|й|йте)|сдела(?:ем|й|йте)\\s+(?:остальное|это)|законч(?:им|и|ите)|заверш(?:им|и|ите)|верн[её]мся|остальное)(?=$|[^\\p{L}\\p{N}_]))`,
+  ].join(""),
+  "iu",
+);
+
 // Russian stop, negation, handoff, and scope-limit phrases anywhere in a message.
 const RUSSIAN_STOP_OR_SCOPE_LIMIT =
   /(?:^|[^\p{L}\p{N}_])(?:стоп|пауза|хватит|достаточно|останови(?:сь|те)?|прекрати(?:те)?|подожди(?:те)?|отмен(?:а|и|ите|ить)|не\s+(?:надо|нужно)|брось(?:те)?|забей(?:те)?|не\s+(?:продолжай(?:те)?|работай(?:те)?(?:\s+(?:дальше|больше))?|делай(?:те)?(?:\s+(?:дальше|больше|ничего|остальное|t-\d+|задач[уа]\s+\d+))?|начинай(?:те)?|(?:трогай(?:те)?|меняй(?:те)?)(?=\s*(?:$|[.,!?;—–-](?=$|\s|["')\]])|(?:ничего|код|файлы|остальное|всё|все|это|инкремент|t-\d+|задач[уа]\s+\d+)(?=$|[^\p{L}\p{N}_]))))|больше\s+(?:ничего|не\s+надо|не\s+нужно|не\s+делай(?:те)?)|только\s+(?:t-\d+|задач[уа]\s+\d+|план|анализ|ревью|проверь|проверка|посмотри)|дальше\s+(?:я\s+сам(?:а)?|не\s+(?:надо|нужно|работай(?:те)?|делай(?:те)?|продолжай(?:те)?))|я\s+(?:дальше\s+)?сам(?:а)?|на\s+(?:сегодня|этом|сейчас)\s+(?:всё|все)|(?:всё|все)\s+на\s+(?:сегодня|этом|сейчас)|на\s+этом\s+(?:достаточно|хватит|стоп)|и\s+(?:всё|все)(?=\s*(?:$|[.,!?;—–-](?=$|\s|["')\]]))))(?=$|[^\p{L}\p{N}_])/iu;
@@ -125,6 +154,14 @@ function collectPublicationHoldActions(clause: string, target: Set<PublicationHo
   }
 }
 
+const LONG_OPAQUE_TOKEN = /[A-Za-z0-9+/=_-]{256,}/gu;
+
+function normalizePolicyText(raw: string): string {
+  const trimmed = normalizeApostrophes(raw.trim());
+  if (trimmed.length <= 512) return trimmed;
+  return trimmed.replace(LONG_OPAQUE_TOKEN, "__blob__");
+}
+
 function collapseHorizontalWhitespace(text: string): string {
   return text.replaceAll(/[^\S\n]+/gu, " ").replaceAll(/[ \t]*\n[ \t]*/gu, "\n");
 }
@@ -132,11 +169,12 @@ function collapseHorizontalWhitespace(text: string): string {
 const PUBLICATION_HOLD_FAST_HINT =
   /\b(?:publish|publication|post|upload|deploy|releas|ship|merg|push|submit|announc|live|broadcast|shar|send|hold)\w*\b/iu;
 
-export function stripPublicationHoldClauses(text: string): {
+export function stripPublicationHoldClauses(raw: string): {
   readonly text: string;
   readonly hasPublicationHold: boolean;
   readonly actions: ReadonlySet<PublicationHoldAction>;
 } {
+  const text = raw.length > 512 ? raw.replace(LONG_OPAQUE_TOKEN, "__blob__") : raw;
   if (!PUBLICATION_HOLD_FAST_HINT.test(text)) {
     return { text: text.trim(), hasPublicationHold: false, actions: new Set() };
   }
@@ -276,7 +314,11 @@ const NEW_WORK_ASSIGNMENT_DIRECTIVE =
 // step ("merge it", "ship it", "close/complete the increment") marks the finish line,
 // not an immediate Stop.
 const TRAILING_REPORT_BACK_WHEN_DONE =
-  /(?:(?:,?\s*(?:and\s+)?then\s+|,?\s*and\s+|[.!?;—–-]\s*)(?:please\s+)?(?:come\s+back|return|report\s+back|check\s+(?:in|back))\s+(?:to|with)\s+me\s+(?:when|once|after)\s+(?:(?:it(?:'s|\s+is)|everything|all(?:\s+(?:the\s+)?(?:tasks?|chapters?|steps?|sections?|work))?|the\s+(?:increment|work|tasks?|pr|pull\s+request|implementation|film|video|chapters?|migration|feature|fix)|you(?:'re|\s+are))\s+(?:(?:is|are)\s+)?)?(?:done|finished|complete|completed|ready|merged|shipped)|(?:^|[.!?;—–-]\s*|,?\s*(?:and\s+)?then\s+|,?\s*and\s+)(?:when|once|after)\s+(?:(?:it(?:'s|\s+is)|everything|all(?:\s+(?:the\s+)?(?:tasks?|chapters?|steps?|sections?|work))?|the\s+(?:increment|work|tasks?|pr|pull\s+request|implementation|film|video|chapters?|migration|feature|fix)|you(?:'re|\s+are))\s+(?:(?:is|are)\s+)?)?(?:done|finished|complete|completed|ready|merged|shipped)\s*,?\s*(?:then\s+)?(?:please\s+)?(?:come\s+back|return|report\s+back|check\s+(?:in|back))\s+(?:to|with)\s+me|(?<=\b(?:finish|complete|implement|build|deliver|do)\s+(?:everything|all(?:\s+(?:the\s+)?(?:work|tasks?))?|the\s+(?:whole|full)\s+(?:increment|work|feature|film|video)|(?:the\s+)?increment(?:\s+#?\d{4,}[a-z]?(?:-[a-z0-9-]+)?)?))\s*,?\s*(?:and\s+(?:then\s+)?|then\s+)(?:please\s+)?(?:report\s+back|come\s+back|return|check\s+(?:in|back))\s+(?:to|with)\s+me)\s*[.!]*$/iu;
+  /(?:(?:,?\s*(?:and\s+)?then\s+|,?\s*and\s+|[.!?;—–-]\s*)(?:please\s+)?(?:come\s+back|return|report\s+back|check\s+(?:in|back))\s+(?:to|with)\s+me\s+(?:when|once|after)\s+(?:(?:it(?:'s|\s+is)|everything|all(?:\s+(?:the\s+)?(?:tasks?|chapters?|steps?|sections?|work))?|the\s+(?:increment|work|tasks?|pr|pull\s+request|implementation|film|video|chapters?|migration|feature|fix)|you(?:'re|\s+are))\s+(?:(?:is|are)\s+)?)?(?:done|finished|complete|completed|ready|merged|shipped)|(?:^|[.!?;—–-]\s*|,?\s*(?:and\s+)?then\s+|,?\s*and\s+)(?:when|once|after)\s+(?:(?:it(?:'s|\s+is)|everything|all(?:\s+(?:the\s+)?(?:tasks?|chapters?|steps?|sections?|work))?|the\s+(?:increment|work|tasks?|pr|pull\s+request|implementation|film|video|chapters?|migration|feature|fix)|you(?:'re|\s+are))\s+(?:(?:is|are)\s+)?)?(?:done|finished|complete|completed|ready|merged|shipped)\s*,?\s*(?:then\s+)?(?:please\s+)?(?:come\s+back|return|report\s+back|check\s+(?:in|back))\s+(?:to|with)\s+me)\s*[.!]*$/iu;
+const TRAILING_WHOLE_WORK_THEN_REPORT_BACK =
+  /(\b(?:finish|complete|implement|build|deliver|do)\s+(?:everything|all(?:\s+(?:the\s+)?(?:work|tasks?))?|the\s+(?:whole|full)\s+(?:increment|work|feature|film|video)|(?:the\s+)?increment(?:\s+#?\d{4,8}[a-z]?(?:-[a-z0-9-]{1,80})?)?))\s*,?\s*(?:and\s+(?:then\s+)?|then\s+)(?:please\s+)?(?:report\s+back|come\s+back|return|check\s+(?:in|back))\s+(?:to|with)\s+me\s*[.!]*$/iu;
+const FINISH_LINE_TAIL_HINT = /\b(?:stop|pause|halt|wrap|back|return|check)\b/iu;
+const POST_COMPLETION_HANDOFF_HINT = /\b(?:hand|pass|give|turn|assign)\b/iu;
 const TRAILING_FINISH_LINE_THEN_STOP =
   /(?:(?:,?\s*(?:and\s+)?|[.!?;—–-]\s*)(?:and\s+)?then\s+stop|,\s*stop|(?:,?\s*(?:and\s+)?then\s+|,?\s*and\s+|[.!?;—–-]\s*)(?:please\s+)?(?:(?:stop|pause|halt|wrap\s+(?:it\s+)?up)\s+(?:when|once|after)\s+(?:(?:it(?:'s|\s+is)|everything|all(?:\s+(?:the\s+)?(?:tasks?|chapters?|steps?|sections?|work))?|the\s+(?:increment|work|tasks?|pr|pull\s+request|implementation|film|video|chapters?|migration|feature|fix)|you(?:'re|\s+are))\s+(?:(?:is|are)\s+)?)?(?:done|finished|complete|completed|ready|merged|shipped)|(?:come\s+back|return|report\s+back|check\s+(?:in|back))\s+(?:to|with)\s+me(?:\s+(?:when|once|after)\s+(?:(?:it(?:'s|\s+is)|everything|all(?:\s+(?:the\s+)?(?:tasks?|chapters?|steps?|sections?|work))?|the\s+(?:increment|work|tasks?|pr|pull\s+request|implementation|film|video|chapters?|migration|feature|fix)|you(?:'re|\s+are))\s+(?:(?:is|are)\s+)?)?(?:done|finished|complete|completed|ready|merged|shipped))?))\s*[.!]*$/iu;
 const FINAL_DELIVERY_BEFORE_STOP =
@@ -561,22 +603,40 @@ function extractUpperBoundMaxTask(text: string): number | null {
 const POST_COMPLETION_HANDOFF_CLAUSE =
   /(?:^|[.!?;—–-]\s*)(?:(?:when|once|after)\s+(?:(?:you(?:'re|\s+are)|it(?:'s|\s+is))\s+)?(?:done|finished|complete|completed|ready|merged)\s*,?\s*(?:then\s+)?(?:please\s+)?(?:hand|pass|give|turn|assign)\s+(?:it|this|that|the\s+(?:work|task|increment|pr|pull\s+request|branch))[^.!?;—–\n]*|(?:please\s+)?(?:hand|pass|give|turn|assign)\s+(?:it|this|that|the\s+(?:work|task|increment|pr|pull\s+request|branch))[^.!?;—–\n]*\b(?:for\s+(?:a\s+|an\s+|code\s+|independent\s+|cross[- ]?family\s+|final\s+)?review|(?:when|once|after)\s+(?:(?:you(?:'re|\s+are)|it(?:'s|\s+is))\s+)?(?:done|finished|complete|completed|ready|merged))[^.!?;—–\n]*)/giu;
 
+const FINISH_LINE_TAIL_WINDOW = 320;
+
+function tailSlice(text: string): { readonly prefix: string; readonly tail: string } {
+  if (text.length <= FINISH_LINE_TAIL_WINDOW) {
+    return { prefix: "", tail: text };
+  }
+  const splitAt = text.length - FINISH_LINE_TAIL_WINDOW;
+  return { prefix: text.slice(0, splitAt), tail: text.slice(splitAt) };
+}
+
 function stripFinishLineThenStop(text: string): string {
   let result = text;
+  const initialTail = tailSlice(result);
+  const tailHasHint = FINISH_LINE_TAIL_HINT.test(initialTail.tail);
+  const hasFinalDeliveryBeforeStop =
+    tailHasHint && FINAL_DELIVERY_BEFORE_STOP.test(initialTail.tail);
   const hasWholeOrFinalDelivery =
-    FINAL_DELIVERY_BEFORE_STOP.test(result) ||
-    WHOLE_INCREMENT_ASSIGNMENT_FOR_FINISH_LINE.test(result);
-  const hasTrailingReport = TRAILING_REPORT_BACK_WHEN_DONE.test(result);
+    hasFinalDeliveryBeforeStop || WHOLE_INCREMENT_ASSIGNMENT_FOR_FINISH_LINE.test(result);
+  const hasTrailingWhenDoneReport =
+    tailHasHint && TRAILING_REPORT_BACK_WHEN_DONE.test(initialTail.tail);
+  const hasTrailingWholeWorkReport =
+    tailHasHint &&
+    !hasTrailingWhenDoneReport &&
+    TRAILING_WHOLE_WORK_THEN_REPORT_BACK.test(initialTail.tail);
+  const hasTrailingReport = hasTrailingWhenDoneReport || hasTrailingWholeWorkReport;
   if (!hasWholeOrFinalDelivery && !hasTrailingReport) {
     return result;
   }
   const hasScopedTasks = extractAssignedIncrementTaskKeys(result).size > 0;
-  if (
-    !hasScopedTasks &&
-    !PER_TASK_REVIEW_GATE.test(result) &&
-    TRAILING_REPORT_BACK_WHEN_DONE.test(result)
-  ) {
-    const candidate = result.replace(TRAILING_REPORT_BACK_WHEN_DONE, "").trim();
+  if (!hasScopedTasks && !PER_TASK_REVIEW_GATE.test(result) && hasTrailingReport) {
+    const strippedTail = hasTrailingWhenDoneReport
+      ? initialTail.tail.replace(TRAILING_REPORT_BACK_WHEN_DONE, "")
+      : initialTail.tail.replace(TRAILING_WHOLE_WORK_THEN_REPORT_BACK, "$1");
+    const candidate = `${initialTail.prefix}${strippedTail}`.trim();
     if (
       candidate.length > 0 &&
       (hasWholeOrFinalDelivery ||
@@ -588,23 +648,32 @@ function stripFinishLineThenStop(text: string): string {
     }
   }
   if (hasWholeOrFinalDelivery && !hasScopedTasks) {
-    if (TRAILING_FINISH_LINE_THEN_STOP.test(result)) {
-      const beforeTrailingStop = result.replace(TRAILING_FINISH_LINE_THEN_STOP, "").trim();
+    const currentTail = tailSlice(result);
+    if (
+      FINISH_LINE_TAIL_HINT.test(currentTail.tail) &&
+      TRAILING_FINISH_LINE_THEN_STOP.test(currentTail.tail)
+    ) {
+      const beforeTrailingStop = `${currentTail.prefix}${currentTail.tail.replace(
+        TRAILING_FINISH_LINE_THEN_STOP,
+        "",
+      )}`.trim();
       const lastSentenceBeforeStop =
         beforeTrailingStop.split(/(?<=[.!?;\n])\s*/u).at(-1) ?? beforeTrailingStop;
       const safeToStripTrailingStop =
-        FINAL_DELIVERY_BEFORE_STOP.test(result) ||
+        FINAL_DELIVERY_BEFORE_STOP.test(currentTail.tail) ||
         WHOLE_INCREMENT_ASSIGNMENT_FOR_FINISH_LINE.test(lastSentenceBeforeStop) ||
-        TRAILING_REPORT_BACK_WHEN_DONE.test(result);
+        TRAILING_REPORT_BACK_WHEN_DONE.test(currentTail.tail);
       if (safeToStripTrailingStop) {
         result = beforeTrailingStop;
       }
     }
-    const withoutPostHandoff = collapseHorizontalWhitespace(
-      result.replace(POST_COMPLETION_HANDOFF_CLAUSE, " "),
-    ).trim();
-    if (withoutPostHandoff.length > 0) {
-      result = withoutPostHandoff;
+    if (POST_COMPLETION_HANDOFF_HINT.test(result)) {
+      const withoutPostHandoff = collapseHorizontalWhitespace(
+        result.replace(POST_COMPLETION_HANDOFF_CLAUSE, " "),
+      ).trim();
+      if (withoutPostHandoff.length > 0) {
+        result = withoutPostHandoff;
+      }
     }
   }
   return result;
@@ -650,7 +719,7 @@ function stripConditionalBlockerStopClauses(text: string): string {
 }
 
 export function isStopOrPauseText(raw: string): boolean {
-  const rawText = normalizeApostrophes(raw.trim());
+  const rawText = normalizePolicyText(raw);
   if (rawText.length === 0) return false;
   const pubStripped = stripPublicationHoldClauses(rawText);
   const baseText =
@@ -682,6 +751,7 @@ export function isStopOrPauseText(raw: string): boolean {
       MID_MESSAGE_STOP_OR_SCOPE_LIMIT.test(text) ||
       PER_TASK_REVIEW_GATE.test(text) ||
       HANDOFF_OR_DEFER_ANYWHERE.test(cleanedForHandoff) ||
+      TIME_DEFERRAL_HOLD.test(cleanedForHandoff) ||
       NAMED_PERSON_HANDOFF.test(cleanedForHandoff) ||
       RUSSIAN_STOP_OR_SCOPE_LIMIT.test(text) ||
       (UNPARSED_TASK_LIMIT_PHRASE.test(textForNegatedCheck) &&
@@ -709,18 +779,19 @@ export function isStopOrPauseText(raw: string): boolean {
 }
 
 export function isSideQuestionText(raw: string): boolean {
-  const text = normalizeApostrophes(raw.trim());
+  const text = normalizePolicyText(raw);
   if (text.length === 0 || !text.endsWith("?")) return false;
   return !PERSON_CONTINUE_IMPERATIVE.test(text);
 }
 
 export function isReadOnlyOrReviewRequestText(raw: string): boolean {
-  const text = normalizeApostrophes(raw.trim());
+  const text = normalizePolicyText(raw);
   if (text.length === 0) return false;
   return READ_ONLY_OR_REVIEW_REQUEST_START.test(text) && !IMPLEMENTATION_OR_FIX_ACTION.test(text);
 }
 
-export function extractScopedTaskKeys(text: string): ReadonlySet<string> {
+export function extractScopedTaskKeys(raw: string): ReadonlySet<string> {
+  const text = normalizePolicyText(raw);
   const keys = new Set<string>();
   for (const match of text.matchAll(SCOPED_TASK_ID)) {
     if (match[1] !== undefined) keys.add(`task:${Number(match[1])}`);
@@ -753,7 +824,7 @@ const DESCRIPTIVE_TASK_SUBJECT_CLAUSE = new RegExp(
 );
 
 export function extractExcludedIncrementTaskKeys(raw: string): ReadonlySet<string> {
-  const text = normalizeApostrophes(raw.trim());
+  const text = normalizePolicyText(raw);
   const keys = new Set<string>();
   if (text.length === 0 || !ANY_INCREMENT_TASK_TOKEN.test(text)) return keys;
   for (const pattern of EXCLUDED_TASK_PATTERNS) {
@@ -773,7 +844,7 @@ export function extractExcludedIncrementTaskKeys(raw: string): ReadonlySet<strin
  * and incidental reference mentions ("Use the schema from T-03").
  */
 export function extractAssignedIncrementTaskKeys(raw: string): ReadonlySet<string> {
-  let text = normalizeApostrophes(raw.trim());
+  let text = normalizePolicyText(raw);
   if (text.length === 0 || !ANY_TASK_SCOPE_HINT.test(text)) return new Set();
   for (const pattern of EXCLUDED_TASK_PATTERNS) {
     text = text.replace(pattern, " ");
@@ -822,7 +893,7 @@ export function extractAssignedIncrementTaskKeys(raw: string): ReadonlySet<strin
  * increment when task scope is ambiguous.
  */
 export function hasUnclassifiedIncrementTaskIds(raw: string): boolean {
-  let text = normalizeApostrophes(raw.trim());
+  let text = normalizePolicyText(raw);
   if (text.length === 0 || !ANY_INCREMENT_TASK_TOKEN.test(text)) return false;
   for (const pattern of EXCLUDED_TASK_PATTERNS) {
     text = text.replace(pattern, " ");
@@ -883,7 +954,7 @@ function isAffirmativeClause(clause: string): boolean {
 export function extractExplicitLiftPublicationHoldActions(
   raw: string,
 ): ReadonlySet<PublicationHoldAction> {
-  const text = normalizeApostrophes(raw.trim());
+  const text = normalizePolicyText(raw);
   const lifted = new Set<PublicationHoldAction>();
   if (text.length === 0) return lifted;
   const held = stripPublicationHoldClauses(text);
@@ -923,7 +994,7 @@ export function isExplicitResumeOrWidenText(
   raw: string,
   options?: { readonly skipStopCheck?: boolean | undefined },
 ): boolean {
-  const text = normalizeApostrophes(raw.trim());
+  const text = normalizePolicyText(raw);
   if (text.length === 0 || (options?.skipStopCheck !== true && isStopOrPauseText(text))) {
     return false;
   }
@@ -939,7 +1010,7 @@ export function isNewWorkAssignmentText(
   raw: string,
   options?: { readonly skipStopCheck?: boolean | undefined },
 ): boolean {
-  const text = normalizeApostrophes(raw.trim());
+  const text = normalizePolicyText(raw);
   if (text.length === 0 || (options?.skipStopCheck !== true && isStopOrPauseText(text))) {
     return false;
   }
@@ -962,7 +1033,7 @@ export function isPureAcknowledgmentText(raw: string): boolean {
 }
 
 export function isOrdinaryInitialWorkBriefText(raw: string): boolean {
-  const text = normalizeApostrophes(raw.trim());
+  const text = normalizePolicyText(raw);
   if (text.length === 0 || PURE_GREETING_OR_ACK.test(text)) return false;
   if (isStopOrPauseText(text) || isSideQuestionText(text) || isReadOnlyOrReviewRequestText(text)) {
     return false;
@@ -1003,7 +1074,7 @@ export function isSteeringFollowupText(
   raw: string,
   options?: { readonly skipStopCheck?: boolean | undefined },
 ): boolean {
-  const text = normalizeApostrophes(raw.trim());
+  const text = normalizePolicyText(raw);
   if (text.length === 0) return false;
   if (options?.skipStopCheck !== true && isStopOrPauseText(text)) return false;
   const clauses = text
@@ -1052,7 +1123,7 @@ export function isInformationalNoteFollowupText(
   raw: string,
   options?: { readonly skipStopCheck?: boolean | undefined },
 ): boolean {
-  const text = normalizeApostrophes(raw.trim());
+  const text = normalizePolicyText(raw);
   if (text.length === 0 || text.endsWith("?")) return false;
   if (options?.skipStopCheck !== true && isStopOrPauseText(text)) return false;
   if (
@@ -1106,7 +1177,7 @@ export function isAffirmativeOrChoiceCardAnswerText(raw: string): boolean {
 }
 
 const PLAN_OR_SPEC_ONLY_DIRECTIVE =
-  /^(?:(?:ok(?:ay)?|alright|sure|now|then|please)[\s,!.:—–-]+)*(?:(?:can\s+you|could\s+you|would\s+you|please|just|let's|lets)\s+)*(?:plan\b|\/sw-increment\b|(?:create|scaffold|draft|init(?:ialize)?|open|start)\s+(?:the\s+|a\s+|an\s+|this\s+|new\s+)?increment(?:\s+#?\d{4,}[a-z]?(?:-[a-z0-9-]+)?)?(?=\s*(?:$|[.,!?;—–-]|\b(?:with|for|spec|plan|tasks?)\b))|(?:write|draft|create|update|edit|revise|modify|add\s+to|expand|refine|rewrite|outline|sketch|prepare)\s+(?:the\s+|a\s+|an\s+|this\s+)?(?:plan|spec|specification|design|proposal|rfc|outline|notes?|summary|doc(?:ument|s)?|readme|changelog|analysis|review|audit|report)\b)/iu;
+  /^(?:(?:ok(?:ay)?|alright|sure|now|then|please)[\s,!.:—–-]+)*(?:(?:can\s+you|could\s+you|would\s+you|please|just|let's|lets)\s+)*(?:plan\b|\/sw-increment\b|(?:create|scaffold|draft|init(?:ialize)?|open|start)\s+(?:the\s+|a\s+|an\s+|this\s+|new\s+)?increment(?:\s+#?\d{4,8}[a-z]?(?:-[a-z0-9-]{1,80})?)?(?=\s*(?:$|[.,!?;—–-]|\b(?:with|for|spec|plan|tasks?|and\s+(?:show|write|draft|outline|give|present|share|send|return|report|stop|wait|pause|plan))\b))|(?:write|draft|create|update|edit|revise|modify|add\s+to|expand|refine|rewrite|outline|sketch|prepare)\s+(?:the\s+|a\s+|an\s+|this\s+)?(?:plan|spec|specification|design|proposal|rfc|outline|notes?|summary|doc(?:ument|s)?|readme|changelog|analysis|review|audit|report)\b)/iu;
 
 const IMPLEMENTATION_BEYOND_PLAN_OR_SPEC =
   /\b(?:implement|code|fix|patch|refactor|migrate|ship|merge|deploy|build\s+(?:the\s+)?(?:feature|app|code|increment)|(?:complete|finish)\s+(?:the\s+|this\s+)?(?:increment|tasks?|implementation))\b/iu;
@@ -1129,7 +1200,7 @@ const PARTIAL_INCREMENT_SCOPE_DIRECTIVE = new RegExp(
 );
 
 export function isLimitedNonIncrementDirectiveText(raw: string): boolean {
-  const text = normalizeApostrophes(raw.trim());
+  const text = normalizePolicyText(raw);
   if (text.length === 0) return false;
   if (PLAN_OR_SPEC_ONLY_DIRECTIVE.test(text) && !IMPLEMENTATION_BEYOND_PLAN_OR_SPEC.test(text)) {
     return true;
@@ -1173,7 +1244,7 @@ export function messageTextTargetsIncrementOrTasks(
   raw: string,
   incrementId?: string | undefined,
 ): boolean {
-  const text = normalizeApostrophes(raw.trim());
+  const text = normalizePolicyText(raw);
   if (text.length === 0) return false;
   if (messageTextNamesDifferentIncrement(text, incrementId)) return false;
   if (extractScopedTaskKeys(text).size > 0) return true;
@@ -1278,7 +1349,7 @@ const STOP_HABIT_OR_IMMEDIATE_RESUME_GLOBAL = new RegExp(
 );
 
 export function hasUnnegatedStopPauseOrHoldWord(raw: string): boolean {
-  const rawText = normalizeApostrophes(raw.trim());
+  const rawText = normalizePolicyText(raw);
   if (rawText.length === 0 || !UNNEGATED_STOP_PAUSE_OR_HOLD_WORD.test(rawText)) return false;
   const pubStripped = stripPublicationHoldClauses(rawText);
   if (pubStripped.hasPublicationHold && pubStripped.text.length === 0) return false;
@@ -1313,7 +1384,7 @@ const UNRESOLVED_INITIAL_HOLD_CLAUSE =
   /\b(?:is|are|remains?)\s+(?:currently\s+|still\s+)?(?:on\s+hold|paused|held|deferred|postponed|shelved|parked|frozen|not\s+(?:yet\s+)?approved)\b/iu;
 
 export function hasUnresolvedInitialHoldClause(raw: string): boolean {
-  const rawText = normalizeApostrophes(raw.trim());
+  const rawText = normalizePolicyText(raw);
   if (rawText.length === 0 || !UNRESOLVED_INITIAL_HOLD_CLAUSE.test(rawText)) return false;
   const pubStripped = stripPublicationHoldClauses(rawText);
   if (pubStripped.hasPublicationHold && pubStripped.text.length === 0) return false;

@@ -19,8 +19,12 @@ export function boundIncrementNumber(incrementId: string | undefined): string | 
   return match?.[1]?.toLowerCase() ?? null;
 }
 
+const LONG_OPAQUE_REF_TOKEN = /[A-Za-z0-9+/=_-]{256,}/gu;
+
 export function extractNamedIncrementNumbers(raw: string): ReadonlySet<string> {
-  const text = normalizeApostrophes(raw);
+  const normalized = normalizeApostrophes(raw);
+  const text =
+    normalized.length > 512 ? normalized.replace(LONG_OPAQUE_REF_TOKEN, "__blob__") : normalized;
   const nums = new Set<string>();
   if (!/\d{4}/u.test(text)) return nums;
   for (const match of text.matchAll(NAMED_INCREMENT_REF)) {

@@ -91,19 +91,23 @@ export const MAX_UNFINISHED_WORK_CONTINUATIONS = 2;
 const ACTIVE_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const ACTIVE_SUBAGENT_STATUSES = new Set(["pending", "running", "waiting"]);
 
-interface AuthorityTextMemo {
+export interface AuthorityTextMemo {
   readonly isStop: (text: string) => boolean;
   readonly isResume: (text: string) => boolean;
   readonly isNewWork: (text: string) => boolean;
+  readonly isLimited: (text: string) => boolean;
+  readonly hasUnnegatedStop: (text: string) => boolean;
   readonly assignedTasks: (text: string) => ReadonlySet<string>;
   readonly excludedTasks: (text: string) => ReadonlySet<string>;
   readonly pubHold: (text: string) => ReturnType<typeof stripPublicationHoldClauses>;
 }
 
-function createAuthorityTextMemo(): AuthorityTextMemo {
+export function createAuthorityTextMemo(): AuthorityTextMemo {
   const stopCache = new Map<string, boolean>();
   const resumeCache = new Map<string, boolean>();
   const newWorkCache = new Map<string, boolean>();
+  const limitedCache = new Map<string, boolean>();
+  const unnegatedStopCache = new Map<string, boolean>();
   const assignedCache = new Map<string, ReadonlySet<string>>();
   const excludedCache = new Map<string, ReadonlySet<string>>();
   const pubHoldCache = new Map<string, ReturnType<typeof stripPublicationHoldClauses>>();
@@ -125,6 +129,10 @@ function createAuthorityTextMemo(): AuthorityTextMemo {
       memoized(newWorkCache, text, (value) =>
         isStop(value) ? false : isNewWorkAssignmentText(value, { skipStopCheck: true }),
       ),
+    isLimited: (text: string): boolean =>
+      memoized(limitedCache, text, isLimitedNonIncrementDirectiveText),
+    hasUnnegatedStop: (text: string): boolean =>
+      memoized(unnegatedStopCache, text, hasUnnegatedStopPauseOrHoldWord),
     assignedTasks: (text: string): ReadonlySet<string> =>
       memoized(assignedCache, text, extractAssignedIncrementTaskKeys),
     excludedTasks: (text: string): ReadonlySet<string> =>
@@ -246,7 +254,7 @@ function resolveActiveStopOrScopeLimit(
       }
       continue;
     }
-    if (isLimitedNonIncrementDirectiveText(text)) {
+    if (textMemo.isLimited(text)) {
       const limitedState: ActiveStopState = {
         scopedTaskKeys: new Set(),
         readOnly: false,
@@ -261,7 +269,7 @@ function resolveActiveStopOrScopeLimit(
     }
     if (
       ((personStop !== null || otherStop !== null || (index > 0 && text.length <= 240)) &&
-        hasUnnegatedStopPauseOrHoldWord(text)) ||
+        textMemo.hasUnnegatedStop(text)) ||
       (index === 0 && hasUnresolvedInitialHoldClause(text))
     ) {
       const fallbackStop: ActiveStopState = {
@@ -463,6 +471,7 @@ export function hasActiveStopOrScopeLimit(
   turnItems?: ReadonlyArray<ControlTurnItemSlice>,
   coordinatorThreadId?: string | null,
   extraMessages?: ReadonlyArray<MessageProvenanceSlice | undefined>,
+  memo?: AuthorityTextMemo,
 ): boolean {
   const initialId = initialAssignmentMessageId(runs, messages);
   const ordered = orderedStopAuthorityMessages(
@@ -478,6 +487,7 @@ export function hasActiveStopOrScopeLimit(
     coordinatorThreadId,
     undefined,
     initialId,
+    memo,
   ).blocksAll;
 }
 
@@ -646,8 +656,16 @@ export function hasUnresolvedPersonStopButton(
   messages: ReadonlyArray<MessageProvenanceSlice>,
   turnItems?: ReadonlyArray<ControlTurnItemSlice>,
   coordinatorThreadId?: string | null,
+  memo?: AuthorityTextMemo,
 ): boolean {
-  return resolvePersonStopButtonState(runs, messages, turnItems, coordinatorThreadId).blocksAll;
+  return resolvePersonStopButtonState(
+    runs,
+    messages,
+    turnItems,
+    coordinatorThreadId,
+    undefined,
+    memo,
+  ).blocksAll;
 }
 
 export {
@@ -687,6 +705,7 @@ export function unfinishedWorkThreadEligible(input: {
   readonly lastPersonMessage?: MessageProvenanceSlice | undefined;
   readonly turnItems?: ReadonlyArray<ControlTurnItemSlice> | undefined;
   readonly precomputedStopChecked?: boolean | undefined;
+  readonly authorityMemo?: AuthorityTextMemo | undefined;
 }): boolean {
   const { thread, shell, runs, subagents, completedRunId, defersToParent } = input;
   if (defersToParent) return false;
@@ -745,23 +764,27 @@ export function unfinishedWorkThreadEligible(input: {
     if ((shell.heldQueuedCount ?? 0) > 0) return false;
     if (shell.lastErrorClass != null) return false;
   }
-  if (
-    input.precomputedStopChecked !== true &&
-    (hasActiveStopOrScopeLimit(
-      runs,
-      input.messages ?? [],
-      input.turnItems,
-      input.coordinatorThreadId,
-      [input.triggerMessage, input.lastPersonMessage],
-    ) ||
+  if (input.precomputedStopChecked !== true) {
+    const authorityMemo = input.authorityMemo ?? createAuthorityTextMemo();
+    if (
+      hasActiveStopOrScopeLimit(
+        runs,
+        input.messages ?? [],
+        input.turnItems,
+        input.coordinatorThreadId,
+        [input.triggerMessage, input.lastPersonMessage],
+        authorityMemo,
+      ) ||
       hasUnresolvedPersonStopButton(
         runs,
         input.messages ?? [],
         input.turnItems,
         input.coordinatorThreadId,
-      ))
-  ) {
-    return false;
+        authorityMemo,
+      )
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -811,6 +834,7 @@ export function decideUnfinishedWorkContinuation(input: {
   readonly siblingOwnsIncrement?: boolean | undefined;
   readonly siblingClaimedTaskIds?: ReadonlySet<string> | undefined;
   readonly maxContinuations?: number | undefined;
+  readonly authorityMemo?: AuthorityTextMemo | undefined;
 }): UnfinishedWorkContinuationDecision | null {
   const completedRun = input.runs.find((run) => run.id === input.completedRunId);
   if (completedRun === undefined) return null;
@@ -882,7 +906,7 @@ export function decideUnfinishedWorkContinuation(input: {
   );
   const lastPersonMessage = orderedAuthority[orderedAuthority.length - 1];
   const initialAssignmentId = initialAssignmentMessageId(input.runs, input.messages);
-  const authorityMemo = createAuthorityTextMemo();
+  const authorityMemo = input.authorityMemo ?? createAuthorityTextMemo();
   const stopResolution = resolveActiveStopOrScopeLimit(
     orderedAuthority,
     input.allTurnItems,
@@ -1054,10 +1078,9 @@ export function decideUnfinishedWorkContinuation(input: {
     !readOnlyOrSideQuestion &&
     latestAuthorityMessage !== undefined &&
     !authorityMemo.isStop(latestAuthorityText) &&
-    !isLimitedNonIncrementDirectiveText(latestAuthorityText) &&
-    !hasUnnegatedStopPauseOrHoldWord(latestAuthorityText);
-  const latestIsPassiveWorkFollowup =
-    latestIsPureAckFollowup || latestIsInformationalFollowup || latestIsNeutralWorkFollowup;
+    !authorityMemo.isLimited(latestAuthorityNormalized) &&
+    !authorityMemo.hasUnnegatedStop(latestAuthorityNormalized);
+  const latestIsPassiveWorkFollowup = latestIsPureAckFollowup || latestIsInformationalFollowup;
   const nonDirectiveWithoutWorkProgress =
     !completedRunHasWorkProgress &&
     !latestIsWorkOrResumeDirective &&
@@ -1068,7 +1091,11 @@ export function decideUnfinishedWorkContinuation(input: {
     !latestIsWorkOrResumeDirective &&
     !initialBriefTargetsBoundIncrement &&
     !latestIsPassiveWorkFollowup &&
-    !(hasLaterAuthorityFollowup && latestIsSteeringFollowup && completedRunHasWorkProgress);
+    !(
+      hasLaterAuthorityFollowup &&
+      (latestIsSteeringFollowup || latestIsNeutralWorkFollowup) &&
+      completedRunHasWorkProgress
+    );
   const activeIncrementIds = new Set<string>();
   const boundIncNum = boundIncrementNumber(input.increment?.incrementId);
   if (boundIncNum !== null && !blocksIncrementFromPriorStop) activeIncrementIds.add(boundIncNum);
