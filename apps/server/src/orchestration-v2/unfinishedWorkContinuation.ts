@@ -27,6 +27,7 @@ import {
   extractExcludedIncrementTaskKeys,
   extractScopedTaskKeys,
   isAdditiveTaskAssignmentText,
+  isAffirmativeOrChoiceCardAnswerText,
   isBareAffirmativeGoAheadText,
   isExplicitLiftPublicationHoldText,
   isExplicitResumeOrWidenText,
@@ -478,12 +479,7 @@ function resolveActiveStopOrScopeLimit(
       seenWorkAssignment = true;
     }
     if (isPerson) {
-      if (
-        seenWorkAssignment &&
-        !isWorkOrResume &&
-        questionAnswerRequestId(String(message.id)) === null &&
-        hasUnnegatedStopPauseOrHoldWord(text)
-      ) {
+      if (seenWorkAssignment && !isWorkOrResume && hasUnnegatedStopPauseOrHoldWord(text)) {
         personStop = {
           scopedTaskKeys: extractScopedTaskKeys(text),
           readOnly: false,
@@ -1316,8 +1312,10 @@ export function decideUnfinishedWorkContinuation(input: {
       !isStopOrPauseText(latestAuthorityText) &&
       isExplicitLiftPublicationHoldText(latestAuthorityText)) ||
     isUnfinishedWorkContinuationMessageId(triggerMessage?.id) ||
-    (latestAuthorityMessage !== undefined &&
-      questionAnswerRequestId(String(latestAuthorityMessage.id)) !== null);
+    (!blocksIncrementFromPriorStop &&
+      latestAuthorityMessage !== undefined &&
+      questionAnswerRequestId(String(latestAuthorityMessage.id)) !== null &&
+      isAffirmativeOrChoiceCardAnswerText(latestAuthorityText));
   const latestIsSteeringFollowup =
     !blocksIncrementFromPriorStop &&
     latestAuthorityMessage !== undefined &&

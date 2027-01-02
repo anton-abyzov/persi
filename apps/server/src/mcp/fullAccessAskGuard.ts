@@ -70,7 +70,7 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:another person(?:'s)?|someone else(?:'s)?\s+(?:device|machine|account|computer|phone)|(?:on|using|against)\s+(?:your|my|the\s+user(?:'s)?|a\s+physical|the\s+physical)\s+(?:iphone|phone|ipad|android(?:\s+phone|\s+device)?|mobile\s+device|physical\s+device|apple\s+watch)|physical check|only (?:a human|you) can|legal|copyright|license agreement|trademark|nda|terms of service|rights clearance)\b/i,
   // Limits, stops, pauses, holds, or declines the user or a named person/stakeholder set.
   /\b(?:you\s+(?:asked|told|ruled|instructed|set|requested|specified|said|stopped|paused|halted|cancel(?:ed|led)|aborted|declined|rejected|held|put\b[^.!?\n]{0,40}\bon\s+hold)|your\s+(?:rule|limit|instruction|constraint|ban|stop|pause|hold|decline|directive)|(?:stopped|paused|halted|cancel(?:ed|led)|declined)\s+by\s+(?:you|the\s+user)|per\s+your|outright\s+ban)\b/i,
-  /\b(?:asked\s+(?:us\s+|me\s+)?to\s+(?:hold|wait|pause|stop|delay|block|defer|keep\b[^.!?\n]{0,30}\bon\s+hold)|put\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|release|branch|deploy))\s+on\s+hold|requested\s+(?:a\s+)?(?:hold|pause|delay)|wants?\s+to\s+(?:review|approve|check|sign\s+off)\s+(?:it\s+|this\s+)?(?:first|before)|wants?\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|release|branch|deploy|change)|us|me)\s+(?:held|paused|delayed|blocked|deferred|kept\s+on\s+hold|on\s+hold|to\s+(?:hold|wait|pause|delay|defer))|held\s+until\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next\s+week|after\b|[a-z]+)|(?:hold|wait|pause|delay|defer)\s+(?:it\s+|this\s+|that\s+)?until\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next\s+week)\b|told\s+(?:us|me)\s+(?:not\s+to|to\s+(?:hold|wait|pause|stop))|objected(?:\s+to)?\b|raised\s+(?:an?\s+)?objection\b|(?<!\b(?:ci|check|checks|test|tests|build|lint|parser|compiler|validator|schema|server|api|guard|policy)\s+)(?:rejected|declined|vetoed|opposed|nacked)\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|change|branch|release|proposal))\b|blocked\s+by\s+(?!gate\s+\d+\b)[a-z])\b/i,
+  /\b(?:asked\s+(?:us\s+|me\s+)?to\s+(?:hold|wait|pause|stop|delay|block|defer|keep\b[^.!?\n]{0,30}\bon\s+hold)|put\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|release|branch|deploy))\s+on\s+hold|requested\s+(?:a\s+)?(?:hold|pause|delay)|wants?\s+to\s+(?:review|approve|check|sign\s+off)\s+(?:it\s+|this\s+)?(?:first|before)|wants?\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|release|branch|deploy|change)|us|me)\s+(?:held|paused|delayed|blocked|deferred|kept\s+on\s+hold|on\s+hold|to\s+(?:hold|wait|pause|delay|defer))|held\s+until\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next\s+week|after\b|[a-z]+)|(?:hold|wait|pause|delay|defer)\s+(?:it\s+|this\s+|that\s+)?until\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next\s+week)\b|(?:told\s+(?:us|me)|said)\s+(?:not\s+to|to\s+(?:hold|wait|pause|stop|delay|defer))|objected(?:\s+to)?\b|raised\s+(?:an?\s+)?objection\b|(?<!\b(?:ci|check|checks|test|tests|build|lint|parser|compiler|validator|schema|server|api|guard|policy)\s+)(?:rejected|declined|vetoed|opposed|nacked)\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|change|branch|release|proposal))\b|blocked\s+by\s+(?!gate\s+\d+\b)[a-z])\b/i,
 ];
 
 // First-person permission framing (excludes "should we" so product/UX design questions
@@ -118,7 +118,7 @@ const LEADING_STEP_FRAMING =
   /^(?:(?:should|may|can|shall|would|could)\s+(?:i|we)\s+|(?:do\s+you\s+want\s+me\s+to|would\s+you\s+like\s+(?:me|us)\s+to|want\s+me\s+to|ok(?:ay)?\s+to|ready\s+to|please|just|also|then|now|i(?:'ll|\s+will)|we(?:'ll|\s+will))\s+)*/iu;
 
 const STATUS_OR_CONDITION_CLAUSE =
-  /^(?:(?:if|when|since|now\s+that)\s+)?(?:(?:all|both|the|every|our|this|these|remaining)\s+)?(?:(?:\d+(?:\/\d+)?\s+)?(?:ci|checks?|tests?|test\s+suites?|suites?|files?|packages?|build|lint|typecheck|verification|pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|reviews?|findings?|issues?|fixes?|blockers?|work|tasks?|changes?|everything|it)\s+(?:(?:is|are|was|were|have|has|had|looks?|look|came\s+back)\s+)?(?:passed|passing|green|clean|ready|fixed|resolved|done|complete|completed|finished|clear|good|verified)(?:\s+(?:green|clean|ready|fixed|resolved|done|complete|completed|finished|passing|passed|verified|to\s+(?:merge|review|ship|continue|proceed|go)))?|ready\s+(?:for|to)\s+(?:review|re-?review|merge|tests?|checks?|ci|verification|continue|proceed)|no\s+(?:open\s+)?(?:findings?|issues?|errors?|failures?|blockers?))\s*[.!?]*$/iu;
+  /^(?:(?:if|when|since|now\s+that)\s+)?(?:(?:all|both|the|every|our|this|these|remaining)\s+)?(?:(?:\d+(?:\/\d+)?\s+)?(?:ci|checks?|tests?|test\s+suites?|suites?|files?|packages?|build|lint|typecheck|verification|pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|reviews?|findings?|issues?|fixes?|blockers?|work|tasks?|changes?|everything|it)\s+(?:(?:is|are|was|were|have|has|had|looks?|look|came\s+back)\s+)?(?:passed|passing|green|clean|ready|fixed|resolved|done|complete|completed|finished|clear|good|verified)(?:\s+(?:green|clean|ready|fixed|resolved|done|complete|completed|finished|passing|passed|verified|to\s+(?:merge|review|ship|continue|proceed|go)))?|ready\s+(?:for|to)\s+(?:review|re-?review|merge|tests?|checks?|ci|verification|continue|proceed)|no\s+(?:open\s+)?(?:findings?|issues?|errors?|failures?|blockers?)|(?:the\s+)?review(?:er)?s?\s+approved(?:\s+(?:it|this|the\s+(?:pr|pull\s+request)))?)\s*[.!?]*$/iu;
 
 const ROUTINE_CONTINUATION_STEP =
   /^(?:(?:merge|merging|squash|squashing|commit|committing|push|pushing|pull|rebase|rebasing|checkout|stage|add|run|re-?run|re-?scan|retry|retrying|verify|verifying|check|lint|linting|typecheck|format|build|building|test|tests|testing|review|reviewing|re-?review|continue|continuing|resume|resuming|proceed|start|begin|close|closing|complete|completing|finish|finishing)(?:\s+(?:and\s+)?(?:test|tests|lint|typecheck|format|build|push|commit|merge|squash|rebase|verify|review|close|complete|finish|it|them|now))?|(?:the\s+|this\s+|these\s+|all\s+|my\s+|our\s+|another\s+|a\s+)?(?:pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|branch|changes?|commits?|fix|fixes|tests?|test\s+suite|suite|checks?|ci|lint|typecheck|format|build|preflight|verification|review|re-?review|increment(?:\s+\d{4})?|\d{4}-[a-z0-9-]+|task|plan|work|deps|dependencies|lockfile)|(?:commit|push|merge|run|re-?run|verify|open|close|complete)\s+(?:the\s+|this\s+|a\s+)?(?:pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|branch|changes?|commits?|fix|fixes|tests?|checks?|lint|typecheck|build|review|increment(?:\s+\d{4})?))(?:\s+now)?$/iu;
@@ -341,7 +341,10 @@ const FAILING_CI_OR_CONFLICT_STATUS =
 // ("close 2143 even though AC-03 is not met", "close without the iOS part",
 // "merge the change that raises the price", "merge the branch that drops Windows support").
 const SCOPE_OR_PRODUCT_DECISION_QUALIFIER =
-  /\b(?:without\s+(?:the\s+|a\s+|an\s+|any\s+|implementing|finishing|completing|fixing|adding|passing|verifying|running|waiting\s+for\s+(?!my\s+approval\b))|even\s+though|despite\b|(?:is|are|was|were|still)\s+(?:(?:not|never)\s+(?:met|satisfied|done|finished|complete|completed|implemented|verified|passing|built|covered|tested)|unmet|incomplete|unfinished|missing|broken|failing|skipped)|never\s+(?:implemented|met|satisfied|finished|completed|verified|built|tested)|(?:ac-\d+|t-\d+|task\s+\d+|requirement\s+\d+|acceptance\s+criteri(?:on|a))[^.!?;,\n]{0,40}\b(?:unmet|never|not\s+(?:met|satisfied|done|finished|complete|completed|implemented|verified|passing|yet)|missing|incomplete|unfinished|skipped|unimplemented|unverified|failing|broken)|(?:unmet|missing|incomplete|unfinished|skipped|unimplemented|unverified|open|pending)[^.!?;,\n]{0,40}\b(?:ac-\d+|t-\d+|task\s+\d+|acs?|acceptance\s+criteri(?:on|a)|requirements?|tasks?|specs?|parts?|platforms?|features?)|(?:drops?|dropping|removes?|removing|cuts?|cutting|deprecates?|deprecating|disables?|disabling|breaks?|breaking|reverts?|reverting)\s+(?:[a-z0-9_-]+\s+){0,3}(?:support|compat(?:ibility)?|feature|platform|ios|android|windows|macos|linux|web|api|endpoint|tier|plan|access)|(?:raises?|raising|increases?|increasing|changes?|changing|lowers?|lowering|sets?|setting)\s+(?:the\s+|our\s+)?(?:prices?|pricing|fees?|rates?|cost|costs|limits?|quotas?|caps?))\b/i;
+  /\b(?:without\s+(?:the\s+|a\s+|an\s+|any\s+|implementing|finishing|completing|fixing|adding|passing|verifying|running|waiting\s+for\s+(?!my\s+approval\b))|even\s+though|despite\b|(?:is|are|was|were|still)\s+(?:(?:not|never)\s+(?:met|satisfied|done|finished|complete|completed|implemented|verified|passing|built|covered|tested)|unmet|incomplete|unfinished|missing|broken|failing|skipped)|never\s+(?:implemented|met|satisfied|finished|completed|verified|built|tested)|(?:ac-\d+|t-\d+|task\s+\d+|requirement\s+\d+|acceptance\s+criteri(?:on|a))[^.!?;,\n]{0,40}\b(?:unmet|never|not\s+(?:met|satisfied|done|finished|complete|completed|implemented|verified|passing|yet)|missing|incomplete|unfinished|skipped|unimplemented|unverified|failing|broken)|(?:unmet|missing|incomplete|unfinished|skipped|unimplemented|unverified|open|pending)[^.!?;,\n]{0,40}\b(?:ac-\d+|t-\d+|task\s+\d+|acs?|acceptance\s+criteri(?:on|a)|requirements?|tasks?|specs?|parts?|platforms?|features?)|(?:drops?|dropping|removes?|removing|cuts?|cutting|deprecates?|deprecating|disables?|disabling|breaks?|breaking|reverts?|reverting)\s+(?:[a-z0-9_-]+\s+){0,3}(?:support|compat(?:ibility)?|feature|platform|ios|android|windows|macos|linux|web|api|endpoint|tier|plan|access)|(?:tasks?|steps?|items?|acs?|requirements?|work)\s+(?:is|are)\s+(?:left|remaining|still\s+open|open|pending)|(?:t-\d+|task\s+\d+|ac-\d+)\s+(?:is|are)\s+(?:still\s+)?(?:open|pending|left|remaining|incomplete|unfinished)|(?:verification|verify|tests?|checks?|ci|build|lint|typecheck)\s+(?:did\s+not|didn't|has\s+not|hasn't|have\s+not|haven't)\s+pass(?:ed)?|(?:raises?|raising|increases?|increasing|changes?|changing|lowers?|lowering|sets?|setting)\s+(?:the\s+|our\s+)?(?:prices?|pricing|fees?|rates?|cost|costs|limits?|quotas?|caps?))\b/i;
+
+const KNOWN_HARMLESS_RERUN_CONTEXT =
+  /^(?:(?:the\s+)?(?:review\s+)?cap\s+of\s+\d+\s+(?:is|was|has\s+been)\s+reached|round\s+(?:one|two|three|four|five|\d+)\s+found\s+(?:a\s+|an\s+|one\s+|two\s+|three\s+|\d+\s+)?(?:minor\s+|medium\s+|low\s+)?(?:issues?|findings?|nits?)|(?:one|a|\d+)\s+tests?\s+(?:failed|errored)\s+(?:from|due\s+to|with)\s+(?:a\s+)?(?:timeout|flake|flaky))\s*[.!]*$/i;
 
 function sentenceAsksForProcessStep(
   questionOnly: string,
@@ -363,24 +366,20 @@ function sentenceAsksForProcessStep(
   ) {
     return false;
   }
-  // Any sentence that asks a question, proposes an action, or states an
-  // external/visibility/destructive effect must itself consist solely of
-  // recognized routine steps or generic framing. Ordinary explanatory context
-  // sentences ("CI is green and the reviewer approved it.", "The cap of 3 is
-  // reached.", "One test failed from a timeout.") do not keep a routine card open.
+  // Fail closed: every sentence in a refused process-step card must be a
+  // recognized routine step, clean status, generic permission framing, or
+  // narrow harmless review/test-rerun context. Any unrecognized sentence
+  // (e.g. a hold, unfinished work, or user-impacting caveat) keeps the card.
+  const hasMergeShipOrCloseVerb =
+    /\b(?:merge|squash|ship|close|complete|delete|remove|push)\b/i.test(questionOnly);
   for (const sentence of sentences) {
     if (GENERIC_PERMISSION_FOLLOWUP.test(sentence)) continue;
     if (BARE_SHIP_IT_SENTENCE.test(sentence)) continue;
     if (allStepsAreRoutine(sentence, combinedQuestionText) || allStepsAreStatus(sentence)) continue;
-    const isActionOrEffectSentence =
-      sentence.endsWith("?") ||
-      PROPOSED_ACTION_SENTENCE.test(sentence) ||
-      PERMISSION_FRAMING.test(sentence) ||
-      IMPERATIVE_PROCESS_START.test(sentence) ||
-      DECLARATIVE_EXTERNAL_EFFECT.test(sentence);
-    if (isActionOrEffectSentence) {
-      return false;
+    if (!hasMergeShipOrCloseVerb && KNOWN_HARMLESS_RERUN_CONTEXT.test(sentence)) {
+      continue;
     }
+    return false;
   }
   for (let i = 0; i < sentences.length; i += 1) {
     const sentence = sentences[i]!;

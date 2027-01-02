@@ -1114,4 +1114,136 @@ describe("unfinishedWorkContinuation", () => {
     expect(activeTaskChildOwnership.siblingOwnsIncrement).toBe(false);
     expect(activeTaskChildOwnership.siblingClaimedTaskIds.has("T-03")).toBe(true);
   });
+
+  it("fails closed on declining or narrowing card answers, keeps scoped constraints in first briefs, and ignores scheduled/background completion replies", () => {
+    const personMsg = (id: string, text: string, createdAt: string) => ({
+      id: MessageId.make(id),
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      text,
+      createdAt,
+    });
+
+    // 1. Declining or narrowing person-answered question cards (async-answer:*) never restart the increment.
+    for (const decliningAnswer of [
+      "No",
+      "Not yet",
+      "Finish here",
+      "Only the API part",
+      "Keep the rest for the next increment",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "async-answer:req-1" },
+          ],
+          messages: [
+            personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z"),
+            personMsg("async-answer:req-1", decliningAnswer, "2027-01-01T10:05:00.000Z"),
+          ],
+          allTurnItems: [
+            {
+              type: "user_input_request",
+              requestId: "req-1",
+              questionAnswer: {
+                answeredBy: { presence: "person" },
+              },
+            },
+          ],
+          subagents: [],
+          increment: activeIncrement(),
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: "Understood, stopping here.",
+          defersToParent: false,
+        }),
+        `expected declining/narrowing card answer not to restart increment: ${decliningAnswer}`,
+      ).toBeNull();
+    }
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          {
+            id: "run-2",
+            ordinal: 2,
+            status: "completed",
+            userMessageId: "async-answer:req-choice",
+          },
+        ],
+        messages: [
+          personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z"),
+          personMsg("async-answer:req-choice", "Option B", "2027-01-01T10:05:00.000Z"),
+        ],
+        allTurnItems: [
+          {
+            type: "user_input_request",
+            requestId: "req-choice",
+            questionAnswer: {
+              answeredBy: { presence: "person" },
+            },
+          },
+        ],
+        subagents: [],
+        increment: activeIncrement(),
+        completedRunId: "run-2",
+        completedRunTurnItems: [],
+        completedAssistantText: "Going with Option B.",
+        defersToParent: false,
+      })?.kind,
+    ).toBe("increment");
+
+    // 2. Ordinary scope constraints and finish-line handoffs in the first brief do not disable continuation.
+    for (const firstBrief of [
+      "Implement increment 2143. Leave the billing module alone.",
+      "Implement increment 2143 and hand it to review when done.",
+      "Сделай инкремент 2143, не меняй API",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", firstBrief, "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        increment: activeIncrement(),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Completed T-01.",
+        defersToParent: false,
+      });
+      expect(decision?.kind, firstBrief).toBe("increment");
+    }
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [
+          personMsg(
+            "msg-1",
+            "Build the login page. Leave the sidebar alone.",
+            "2027-01-01T10:00:00.000Z",
+          ),
+        ],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "The login page remains unfinished.",
+        defersToParent: false,
+      })?.kind,
+    ).toBe("admission");
+
+    // 3. Scheduled release trains and background renders are not unblocked unfinished work admissions.
+    for (const scheduledReply of [
+      "Merged. The release is not ready yet: the 17:07 train ships it.",
+      "The export is not finished yet; it renders in the background.",
+    ]) {
+      expect(detectUnfinishedWorkAdmission(scheduledReply).matched, scheduledReply).toBe(false);
+    }
+  });
 });

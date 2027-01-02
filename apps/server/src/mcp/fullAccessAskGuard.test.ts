@@ -1083,6 +1083,12 @@ describe("fullAccessAskRefusal", () => {
       "Should I move the Save button next to the browser preview?",
       "Should I open a PR to the React repo?",
       "Should I run the load tests against the customer site?",
+      "Merge and ship it? Anton said to wait.",
+      "Should I ship PR #12? Anton said to wait.",
+      "Should I close increment 2143? Two tasks are left.",
+      "Close increment 2143? T-04 is still open.",
+      "Close increment 2143? Verification did not pass.",
+      "Merge and ship it? It logs every customer out.",
     ]) {
       expect(
         ask(qualifiedQuestion, [{ label: "Yes" }, { label: "No" }]),
