@@ -1262,4 +1262,144 @@ describe("unfinishedWorkContinuation review round 25 follow-ups", () => {
     ).toBe(0);
     expect(extractAssignedIncrementTaskKeys(`Reference only: ${hugeTaskList}.`).size).toBe(0);
   });
+
+  it("honors first-brief stops/limits, work-through ranges, do/own directives, pending subagents, and blank-line inputs", () => {
+    const fourTaskInc = {
+      ...activeIncrement(),
+      tasks: [
+        { id: "T-01", title: "Task 1", status: "done" },
+        { id: "T-02", title: "Task 2", status: "planned" },
+        { id: "T-03", title: "Task 3", status: "planned" },
+        { id: "T-04", title: "Task 4", status: "planned" },
+      ],
+    } as unknown as ThreadIncrementProgress;
+    const workProgressItems = [{ type: "file_change" as const }];
+
+    // Finding 1: first-brief stop/limit clauses block continuation past the stop.
+    for (const stoppedBrief of [
+      "Implement increment 2143. Once T-01 is done, stop.",
+      "Implement increment 2143 but pause once T-01 is done",
+      "Implement increment 2143 and stop when T-01 is merged",
+      "Implement increment 2143. Hold the other tasks until Monday.",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", stoppedBrief)],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "T-01 is done and verified.",
+        defersToParent: false,
+        increment: fourTaskInc,
+      });
+      expect(decision, stoppedBrief).toBeNull();
+    }
+
+    // Finding 1: "Postpone T-03." excludes T-03 while continuing remaining open tasks.
+    const postponeDecision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMessage("msg-1", "Implement increment 2143. Postpone T-03.")],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "T-01 is done and verified.",
+      defersToParent: false,
+      increment: fourTaskInc,
+    });
+    expect(postponeDecision?.kind).toBe("increment");
+    if (postponeDecision?.kind === "increment") {
+      expect(postponeDecision.remainingTaskIds).toEqual(["T-02", "T-04"]);
+    }
+
+    // Finding 1: follow-up with "nothing else today" stops continuation.
+    const nothingElseDecision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+      ],
+      messages: [
+        personMessage("msg-1", "Implement increment 2143"),
+        personMessage("msg-2", "Fix the typo in the README, nothing else today"),
+      ],
+      subagents: [],
+      completedRunId: "run-2",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "Fixed the README typo.",
+      defersToParent: false,
+      increment: fourTaskInc,
+    });
+    expect(nothingElseDecision).toBeNull();
+
+    // Finding 2: "Work through T-01 to T-04 in order." parses the full range (not capped at T-01).
+    expect([
+      ...extractAssignedIncrementTaskKeys(
+        "Implement increment 2143. Work through T-01 to T-04 in order.",
+      ),
+    ]).toEqual(["task:1", "task:2", "task:3", "task:4"]);
+    const rangeDecision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [
+        personMessage("msg-1", "Implement increment 2143. Work through T-01 to T-04 in order."),
+      ],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "T-01 is done and verified.",
+      defersToParent: false,
+      increment: fourTaskInc,
+    });
+    expect(rangeDecision?.kind).toBe("increment");
+    if (rangeDecision?.kind === "increment") {
+      expect(rangeDecision.remainingTaskIds).toEqual(["T-02", "T-03", "T-04"]);
+    }
+
+    // Finding 3: "Do increment 2143" and "You own increment 2143." are work directives.
+    for (const workBrief of ["Do increment 2143", "You own increment 2143."]) {
+      expect(isNewWorkAssignmentText(workBrief), workBrief).toBe(true);
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", workBrief)],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "T-01 is done and verified.",
+        defersToParent: false,
+        increment: fourTaskInc,
+      });
+      expect(decision?.kind, workBrief).toBe("increment");
+      if (decision?.kind === "increment") {
+        expect(decision.remainingTaskIds, workBrief).toEqual(["T-02", "T-03", "T-04"]);
+      }
+    }
+
+    // Finding 4: pending subagent blocks auto-continuation just like running/waiting.
+    const pendingSubagentDecision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMessage("msg-1", "Implement increment 2143")],
+      subagents: [{ status: "pending" }],
+      completedRunId: "run-1",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "T-01 is done and verified.",
+      defersToParent: false,
+      increment: fourTaskInc,
+    });
+    expect(pendingSubagentDecision).toBeNull();
+
+    // Nit: 32KB blank space-indented lines finish fast without quadratic backtracking.
+    const blankLines = `${"   \n".repeat(8000)}Implement increment 2143`;
+    expect(isStopOrPauseText(blankLines)).toBe(false);
+    expect(isNewWorkAssignmentText(blankLines)).toBe(true);
+  });
 });

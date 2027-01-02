@@ -7,7 +7,12 @@ import { reportWaitReason } from "@specweave-studio/shared/reportDocument";
 // directives used by `unfinishedWorkContinuation.ts`.
 
 export function normalizeApostrophes(text: string): string {
-  return text.replaceAll(/[\u2018\u2019]/gu, "'").replaceAll(/[ \t]{2,}/gu, " ");
+  return text
+    .replaceAll(/[\u2018\u2019]/gu, "'")
+    .replaceAll(/[ \t]+\r?\n/gu, "\n")
+    .replaceAll(/\r?\n[ \t]+/gu, "\n")
+    .replaceAll(/\n{3,}/gu, "\n\n")
+    .replaceAll(/[ \t]{2,}/gu, " ");
 }
 
 const STANDALONE_WAIT_OR_STOP =
@@ -153,7 +158,7 @@ const USER_STOP_PHRASE = new RegExp(
 // ("Hold it to the same standard"), or publication-only constraints ("No PR.").
 const MID_MESSAGE_STOP_OR_SCOPE_LIMIT = new RegExp(
   [
-    "(?:(?:^|[.!?;\u2014\u2013-]\\s*|\\b(?:and|then)\\s+)(?:stop|pause|halt|cancel|abort)(?![^.!?\n]{0,40}\\b(?:only\\s+(?:if|when)|if\\s+(?:you\\s+(?:hit|get\\s+stuck|run\\s+into|encounter|are\\s+blocked|cannot|can't)|blocked|stuck|something\\s+breaks|a\\s+real\\s+blocker)|unless)\\b)(?=\\s*(?:$|[.!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|,\\s*(?:please|pls|plz|thanks|thank\\s+you|don't|do\\s+not|i(?:'ll|\\s+will|\\s+want|'d)|we(?:'ll|\\s+will)|let's)\\b|\\b(?:right\\s+(?:here|there|now)|here|now|there|working|work\\b|for\\s+(?:now|today)|after\\s+(?:that|this|t-\\d+|task\\s+\\d+)|before\\b|and\\s+(?:show|tell|report|let\\s+me|wait|check\\s+(?:with|in)|hand|ping|notify|message|update\\s+me|give\\s+me|send\\s+me|summarize|summarise|explain|presen",
+    "(?:(?:^|[.!?;\u2014\u2013-]\\s*|\\b(?:and|but|then)\\s+)(?:stop|pause|halt|cancel|abort)(?![^.!?\n]{0,40}\\b(?:only\\s+(?:if|when)|if\\s+(?:you\\s+(?:hit|get\\s+stuck|run\\s+into|encounter|are\\s+blocked|cannot|can't)|blocked|stuck|something\\s+breaks|a\\s+real\\s+blocker)|unless)\\b)(?=\\s*(?:$|[.!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|,\\s*(?:please|pls|plz|thanks|thank\\s+you|don't|do\\s+not|i(?:'ll|\\s+will|\\s+want|'d)|we(?:'ll|\\s+will)|let's)\\b|\\b(?:right\\s+(?:here|there|now)|here|now|there|working|work\\b|for\\s+(?:now|today|tonight)|(?:after|once|when)\\b|before\\s+(?!(?:t-\\d+|task\\s+\\d+)\\b)|and\\s+(?:show|tell|report|let\\s+me|wait|check\\s+(?:with|in)|hand|ping|notify|message|update\\s+me|give\\s+me|send\\s+me|summarize|summarise|explain|presen",
     "t|share|ask\\s+me|leave|we(?:'ll|\\s+will)|i(?:'ll|\\s+will))\\b)))|\\bthen\\s+(?:stop|pause|halt|cancel|abort|wait|hold(?:\\s+(?:on|off|it|there|here))?)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:and\\b(?!\\s+(?:then\\s+)?(?:just\\s+)?(?:keep\\s+going|continue|resume|finish|complete|restart|re-?run)\\b)|right\\s+(?:here|there|now)|here|now|there|working|work\\b|for\\s+(?:now|today|tonight)|after\\b|before\\b|so\\b|to\\b|please|pls|plz)))|(?:^|[.,!?;\u2014\u2013-]\\s*|\\b(?:and|then)\\s+)(?:(?<!\\b(?:do\\s+not|don't|never|no\\s+need\\s+to|(?:do\\s+not|don't)\\s+need\\s+to|without(?:\\s+having)?\\s+to",
     ")\\s+)(?:wait(?:\\s+(?:for\\s+(?:me|my\\s+\\w+)|before\\b|until\\s+i\\b|here|a\\s+(?:sec|second|min|minute|moment))\\b|(?=\\s*(?:$|[.!?;\\u2014\\u2013-](?=$|\\s|[\"')\\]])|\\b(?:right\\s+(?:here|there|now)|here|now|there|for\\s+(?:now|today|tonight)|please|pls|plz|thanks|thank\\s+you)\\b)))|hold(?=\\s*(?:$|[.!?;\\u2014\\u2013-](?=$|\\s|[\"')\\]])|\\b(?:right\\s+(?:here|there|now)|here|now|there|for\\s+(?:now|today|tonight)|please|pls|plz|thanks|thank\\s+you)\\b)))|\\b(?:and|then)\\s+(?:wait|hold)(?=\\s*(?:$|[.,!?;\\u2014\\u2013-](?=$|\\s|[\"')\\]])|\\b(?:right\\s+(?:here|there|now)|here|now|there|for\\s+(?:now|today|tonight)|please|pls|plz|thanks|thank\\s+you)\\b))|hold\\s+(?:off|on(?!\\s+(?:the\\s+|this\\s+|that\\s+|a\\s+|an\\s+|each\\s+|every\\s+)?(?:(?:last|first|final|opening|closing|end|title|next|previous|current|same|still|freeze)\\s+)?(?:frames?|shots?|clips?|scenes?|cards?|slides?|images?|stills?|beats?|notes?)\\b)|up)\\b|hold\\s+it(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:here|there|now|for\\s+(?:now|today)|right\\s+there|please|pls|plz)\\b))|(?:put\\s+(?:(?:th",
     "is|it|that|everything|the\\s+(?:work|task|increment|pr|pull\\s+request|branch|film|video))\\s+on\\s+hold|(?:a\\s+)?hold\\s+on\\s+(?:this|it|that|everything|the\\s+(?:work|task|increment|pr|pull\\s+request|branch|film|video)))|keep\\s+(?:(?:the\\s+|this\\s+|that\\s+)?(?:work|tasks?|increment(?:\\s+\\d{4}[a-z]?)?|pr|pull\\s+request|branch|thing)|it|this|that|everything|all)\\s+(?:paused|on\\s+hold|stopped|halted|frozen|as[- ]is))\\b|(?<!\\b(?:button|handler|click|callback|function|method|noop|no-op|should|would|will|",
@@ -163,7 +168,7 @@ const MID_MESSAGE_STOP_OR_SCOPE_LIMIT = new RegExp(
     "ncrement|film|video|pr))\\s+)?(?:later|tomorrow|tonight|next\\s+week|after\\b|on\\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))|(?:i(?:'d|\\s+would)\\s+rather|rather)\\s+you\\s+(?:didn'?t|did\\s+not|don'?t|do\\s+not|not)\\s+(?:continue|proceed|resume|go\\s+(?:on|ahead|further)|keep\\s+going|work|do\\s+(?:more|anything|the\\s+rest)|finish|complete|touch|edit|change)\\b|(?:we(?:'re|\\s+are)|i(?:'m|\\s+am))\\s+not\\s+(?:doing|pursuing|working\\s+on|shipping|continuing)\\s+(?:this|it|that|the\\s+(?:work|",
     "task|increment|feature|film|video))\\b|(?:(?:let's|lets|we(?:'ll|\\s+will|\\s+can|\\s+should)|i(?:'ll|\\s+will|'d\\s+like\\s+to|\\s+would\\s+like\\s+to))\\s+)?(?:pivot|move)\\s+(?:away|on)\\s+from\\s+(?:this|it|that|the\\s+(?:work|task|increment))\\b)|\\bi(?:'d|\\s+would)\\s+like\\s+you\\s+to\\s+(?:stop|pause|halt|wait|stand\\s+down)\\b|\\bi\\s+(?:said|told\\s+you(?:\\s+to)?|asked\\s+you(?:\\s+to)?|want\\s+you\\s+to|need\\s+you\\s+to)\\s+(?:stop|pause|halt|cancel|abort|wait|stand\\s+down|drop\\s+(?:it|this|that)|park\\s+(?:it|this|t",
     "hat))\\b|\\b(?:you|we)\\s+(?:must|need\\s+to|have\\s+to|should|can|may|ought\\s+to)\\s+(?:stop|pause|halt|cancel|abort|wait|stand\\s+down)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:here|now|working|work\\b|it|this|that|everything|for\\s+(?:now|today|tonight)|until\\b|before\\b)\\b))|\\b(?:i|we)\\s+(?:want|need|would\\s+like|'d\\s+like)\\s+to\\s+(?:stop|pause|halt|cancel|abort|hold(?:\\s+off)?|wrap\\s+(?:it\\s+)?up)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:here|now|it|this|that|everything|the\\s+(?:work|task|increment",
-    "|pr)|for\\s+(?:now|today|tonight)|until\\b)\\b))|\\b(?:that(?:'s|\\s+is)\\s+(?:enough|it\\s+for\\s+(?:now|today|tonight))|enough\\s+for\\s+(?:now|today|tonight)|done\\s+for\\s+(?:now|today|tonight)|call\\s+it\\s+a\\s+day|cut\\s+(?:it|this|that)\\s+here|no\\s+more\\s+for\\s+(?:now|today|tonight)|(?:commit|save|stash|push)(?:\\s+and\\s+(?:commit|save|stash|push))?\\s+(?:what\\s+(?:you(?:'ve|\\s+have)|is\\s+done|we\\s+have)|(?:your\\s+current\\s+|the\\s+)wip)|leave\\s+the\\s+rest(?:\\s+for\\s+(?:now|later|tomorrow))?|nothing\\s+(?:else|more|further|(?:beyond|past|after)(?:\\s+(?:that|this|it))?)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:for\\s+(?:now|today)|needed|required|please|pls|plz|thanks|thank\\s+you)\\b)))\\b|\\b(?:no\\s+(?:code\\s+)?(?:changes|edits|modifications|commits)|without\\s+(?:making\\s+)?(",
+    "|pr)|for\\s+(?:now|today|tonight)|until\\b)\\b))|\\b(?:that(?:'s|\\s+is)\\s+(?:enough|it\\s+for\\s+(?:now|today|tonight))|enough\\s+for\\s+(?:now|today|tonight)|done\\s+for\\s+(?:now|today|tonight)|call\\s+it\\s+a\\s+day|cut\\s+(?:it|this|that)\\s+here|no\\s+more\\s+for\\s+(?:now|today|tonight)|(?:commit|save|stash|push)(?:\\s+and\\s+(?:commit|save|stash|push))?\\s+(?:what\\s+(?:you(?:'ve|\\s+have)|is\\s+done|we\\s+have)|(?:your\\s+current\\s+|the\\s+)wip)|leave\\s+the\\s+rest(?:\\s+for\\s+(?:now|later|tomorrow))?|(?:once|when|after)\\b[^.!?\n]{1,80},\\s*(?:then\\s+)?(?:stop|pause|halt|wait|hold(?:\\s+(?:off|on|there|here))?)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:here|now|there|please|pls|plz|thanks|thank\\s+you|for\\s+(?:now|today|tonight)|until\\b|and\\b)\\b))|(?:hold|pause|delay|postpone|defer|shelve|park)(?:\\s+off\\s+on)?\\s+(?:the\\s+)?(?:other|remaining|rest(?:\\s+of\\s+(?:the\\s+)?(?:tasks?|work|items?|steps?|parts?|increment))?)(?:\\s+(?:tasks?|work|items?|steps?|parts?))?(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:until|for|till|to|later|tomorrow|next|on|after|before|please|pls|plz)\\b))|nothing\\s+(?:else|more|further|(?:beyond|past|after)(?:\\s+(?:that|this|it))?)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:(?:for\\s+)?(?:now|today|tonight)|needed|required|please|pls|plz|thanks|thank\\s+you)\\b)))\\b|\\b(?:no\\s+(?:code\\s+)?(?:changes|edits|modifications|commits)|without\\s+(?:making\\s+)?(",
     "?:any\\s+)?(?:code\\s+)?(?:changes|edits|modifications))(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:yet|now|please|pls|plz|for\\s+(?:now|today))\\b))|\\b(?:(?:do|implement|finish|complete|work\\s+on|handle|fix|run|tackle|take)\\s+(?:t-\\d+|task\\s+\\d+|step\\s+\\d+|phase\\s+\\d+)\\s+only|(?:just|only)\\s+(?:(?:do|implement|finish|complete|work\\s+on|handle|fix|run|tackle|take)\\s+(?:t-\\d+|task\\s+\\d+|step\\s+\\d+|phase\\s+\\d+|the\\s+(?:first|next|current)\\s+(?:task|step))|(?:t-\\d+|task\\s+\\d+|step\\s+\\d+|phase\\s+\\d+|the",
     "\\s+(?:first|next|current)\\s+(?:task|step))\\b(?!\\s+(?:is|are|was|were|has|have|had|needs?|requires?|uses?|touches?|changes?|modifies?|adds?|affects?|depends?|includes?|contains?|involves?|calls?|runs?|breaks?|fails?|passes?|can|will|should|must|may|might|could|would)\\b))|(?:just|only)\\s+(?:write|draft|make|update|show|outline)\\s+(?:the\\s+)?plan\\b|(?:research|analysis|investigation|read|review|audit|plan|planning|design|spec)\\s+only(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:please|pls|plz|for\\s+(?",
     ":now|today|tonight)|no\\s+(?:code|edits|changes)|and\\s+(?:stop|pause|wait|report))\\b))|(?:just|only)\\s+(?:investigate|diagnose|research|inspect|check|read|explain|summarize|summarise|answer|report|audit|review|analyze|analyse|look\\s+(?:at|into))\\b(?!\\s+(?:the\\s+)?(?:(?:relevant|necessary|needed|related|affected|modified|changed|targeted|specific)\\s+)?(?:files?|code|docs?|logs?|tests?|sections?|parts?|lines?|modules?|what)\\s+(?:you|that\\s+you|we|that\\s+we)\\s+(?:need|actually\\s+need|have\\s+to|must|",
@@ -232,7 +237,7 @@ const FIRST_PERSON_SELF_ACTION =
 // Affirmative work assignment that supersedes an earlier Stop or different-task scope limit
 // (while clarifications like "Use pnpm, not yarn" or acknowledgments like "thanks" do not).
 const NEW_WORK_ASSIGNMENT_DIRECTIVE =
-  /^(?:(?:ok(?:ay)?|alright|all\s+right|great|cool|understood|noted|sure|yes|yeah|yep|actually|now|next|then|also|plus)[\s,!.:—–-]+)*(?:(?:can\s+you|could\s+you|would\s+you|please|just|let's|lets|new\s+assignment\s*:?)\s+)*(?:implement|refactor|rewrite|migrate|repair|resolve|tackle|complete|finish|deliver|take(?!\s+(?:a\s+(?:break|pause|breather|rest|moment|sec|second|minute|min|step\s+back|look|peek|glance)|five|it\s+easy|time\s+off)\b)|own|execute|carry\s+out|handle|perform|drive|lead|\/sw-(?:do|done|auto|team-lead|ship|review|fix)|produce|generate|render|export|record|upgrade|bump|install|configure|set\s+up|port|convert|replace|address|solve|rename|move|extract|split|clean\s+up|polish|adjust|tweak|tune|revert|restore|enable|disable|wire|connect|hook\s+up|integrate|support|expose|work\s+on|pick\s+up|push\s+through|close|publish|release|launch|start(?!\s+(?:with\s+)?(?:a\s+|an\s+|the\s+)?(?:review|research|investigation|analysis|audit|plan|planning)\b)|begin(?!\s+(?:with\s+)?(?:a\s+|an\s+|the\s+)?(?:review|research|investigation|analysis|audit|plan|planning)\b)|сделай(?:те)?|выполни(?:те)?|реализуй(?:те)?|закончи(?:те)?|заверши(?:те)?|почини(?:те)?|исправь(?:те)?|возьми(?:те)?|do\s+(?:t-\d+|tasks?\s+\d+|step\s+\d+|phase\s+\d+|the\s+(?:next\s+task|first\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+tasks?|remaining|rest|increment))|run\s+(?:the\s+|all\s+|this\s+|our\s+)?(?:[a-z0-9_-]+\s+){0,2}(?:tests?|test\s+suite|suite|checks?|build|lint|typecheck|migration|migrations|script|scripts|pipeline|verification|verify|deploy|release|increment|tasks?|t-\d+|task\s+\d+)|make\s+(?!sure\b)(?:the\s+|a\s+|an\s+|this\s+|that\s+)?(?:[a-z0-9_-]+\s+){0,3}(?:changes?|edits?|fixes?|pr|pull\s+request|video|film|reel|clip|app|feature|component|page|script|tool|migration|release|build|update|patch|commit)|(?:investigate|diagnose|debug|check|inspect|review|read|trace|find|locate|reproduce)\b[^.!?;—–\n]{0,60}\band\s+(?:then\s+)?(?:just\s+)?(?:fix|implement|build|finish|complete|patch|edit|update|change|repair|resolve|ship|merge)|(?:add|create(?!\s+(?:a\s+|an\s+|the\s+|this\s+)?(?:branch|pr|pull\s+request|tag|issue|ticket|increment)\b)|build|write|edit|modify|update|fix|patch|ship|merge|deploy)(?!\s+(?:me\b|down\b|for\b|of\b|in\b|on\b|about\b|is\b|are\b|was\b|were\b|already\b|looks?\b|seems?\b|exists?\b|(?:a\s+|an\s+|the\s+|your\s+)?(?:summary|status|recap|overview|list|note|report|update|table)\b)))(?=$|[^\p{L}\p{N}_])/iu;
+  /^(?:(?:ok(?:ay)?|alright|all\s+right|great|cool|understood|noted|sure|yes|yeah|yep|actually|now|next|then|also|plus)[\s,!.:—–-]+)*(?:(?:can\s+you|could\s+you|would\s+you|please|just|let's|lets|new\s+assignment\s*:?)\s+)*(?:implement|refactor|rewrite|migrate|repair|resolve|tackle|complete|finish|deliver|take(?!\s+(?:a\s+(?:break|pause|breather|rest|moment|sec|second|minute|min|step\s+back|look|peek|glance)|five|it\s+easy|time\s+off)\b)|(?:you\s+)?own|execute|carry\s+out|handle|perform|drive|lead|\/sw-(?:do|done|auto|team-lead|ship|review|fix)|produce|generate|render|export|record|upgrade|bump|install|configure|set\s+up|port|convert|replace|address|solve|rename|move|extract|split|clean\s+up|polish|adjust|tweak|tune|revert|restore|enable|disable|wire|connect|hook\s+up|integrate|support|expose|work\s+(?:on|through)|pick\s+up|push\s+through|close|publish|release|launch|start(?!\s+(?:with\s+)?(?:a\s+|an\s+|the\s+)?(?:review|research|investigation|analysis|audit|plan|planning)\b)|begin(?!\s+(?:with\s+)?(?:a\s+|an\s+|the\s+)?(?:review|research|investigation|analysis|audit|plan|planning)\b)|сделай(?:те)?|выполни(?:те)?|реализуй(?:те)?|закончи(?:те)?|заверши(?:те)?|почини(?:те)?|исправь(?:те)?|возьми(?:те)?|do\s+(?:(?:the\s+|this\s+)?increment(?:\s+#?\d{4,}[a-z]?(?:-[a-z0-9-]+)?)?|t-\d+|tasks?\s+\d+|step\s+\d+|phase\s+\d+|the\s+(?:next\s+task|first\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+tasks?|remaining|rest))|run\s+(?:the\s+|all\s+|this\s+|our\s+)?(?:[a-z0-9_-]+\s+){0,2}(?:tests?|test\s+suite|suite|checks?|build|lint|typecheck|migration|migrations|script|scripts|pipeline|verification|verify|deploy|release|increment|tasks?|t-\d+|task\s+\d+)|make\s+(?!sure\b)(?:the\s+|a\s+|an\s+|this\s+|that\s+)?(?:[a-z0-9_-]+\s+){0,3}(?:changes?|edits?|fixes?|pr|pull\s+request|video|film|reel|clip|app|feature|component|page|script|tool|migration|release|build|update|patch|commit)|(?:investigate|diagnose|debug|check|inspect|review|read|trace|find|locate|reproduce)\b[^.!?;—–\n]{0,60}\band\s+(?:then\s+)?(?:just\s+)?(?:fix|implement|build|finish|complete|patch|edit|update|change|repair|resolve|ship|merge)|(?:add|create(?!\s+(?:a\s+|an\s+|the\s+|this\s+)?(?:branch|pr|pull\s+request|tag|issue|ticket|increment)\b)|build|write|edit|modify|update|fix|patch|ship|merge|deploy)(?!\s+(?:me\b|down\b|for\b|of\b|in\b|on\b|about\b|is\b|are\b|was\b|were\b|already\b|looks?\b|seems?\b|exists?\b|(?:a\s+|an\s+|the\s+|your\s+)?(?:summary|status|recap|overview|list|note|report|update|table)\b)))(?=$|[^\p{L}\p{N}_])/iu;
 
 // Trailing "then stop" at the end of a whole-increment brief or after a final delivery
 // step ("merge it", "ship it", "close/complete the increment") marks the finish line,
@@ -283,7 +288,7 @@ const NUMBER_WORDS: Readonly<Record<string, number>> = {
 const EXCLUSIVE_TASK_UPPER_BOUND =
   /\b(?:stop|pause|halt|hold(?:\s+off)?|wait|end|finish|complete)\s+before\s+(?:t-(\d+)|task\s+(\d+))\b/giu;
 const INCLUSIVE_TASK_UPPER_BOUND =
-  /\b(?:up\s+to(?:\s+and\s+including)?|(?<!\b(?:t-\d+|task\s+\d+)\s+)(?:through|thru)|(?:do\s+not|don'?t|never)\s+go\s+(?:beyond|past)|no\s+further\s+than|nothing\s+(?:beyond|past|after))\s+(?:t-(\d+)|task\s+(\d+))\b/giu;
+  /\b(?:up\s+to(?:\s+and\s+including)?|(?<!\b(?:t-\d+|task\s+\d+|work|working|go|going|run|running|walk|walking|step|stepping|get|getting|read|reading|look|looking|check|checking|iterate|iterating|cycle|cycling|proceed|proceeding|move|moving|push|pushing|power|powering|plow|plowing|burn|burning|grind|grinding|follow|following)\s+)(?:through|thru)(?!\s+(?:t-\d+|task\s+\d+)\s*(?:\.\.|[-–—]|to|through|thru|until)\s*(?:t-|tasks?\s+)?\d+\b)|(?:do\s+not|don'?t|never)\s+go\s+(?:beyond|past)|no\s+further\s+than|nothing\s+(?:beyond|past|after))\s+(?:t-(\d+)|task\s+(\d+))\b/giu;
 const FIRST_N_TASKS_LIMIT =
   /\b(?:implement|do|finish|complete|work\s+on|handle|fix|run|tackle|take|build|start|begin|only|just)\s+(?:the\s+)?first\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+tasks?\b(?!\s+(?:are|were|have\s+been|is|was)\s+(?:already\s+)?(?:done|finished|complete|completed|merged|shipped|closed|verified)\b)/giu;
 const FIRST_SINGLE_TASK_LIMIT =
@@ -306,7 +311,7 @@ const EXCLUDED_TASK_PATTERNS: ReadonlyArray<RegExp> = [
     "giu",
   ),
   new RegExp(
-    `\\b(?:skip|leave|ignore|drop|omit|defer|hold(?:\\s+off\\s+on)?|(?:do\\s+not|don't|never)\\s+(?:touch|start|begin|do|implement|work\\s+on|run|handle|tackle|take|finish|complete|edit|modify|change))\\s+(${TASK_LIST_PATTERN})`,
+    `\\b(?:skip|leave|ignore|drop|omit|defer|postpone|delay|shelve|park|push\\s+back|put\\s+off|hold(?:\\s+off\\s+on)?|(?:do\\s+not|don't|never)\\s+(?:touch|start|begin|do|implement|work\\s+on|run|handle|tackle|take|finish|complete|edit|modify|change))\\s+(${TASK_LIST_PATTERN})`,
     "giu",
   ),
   new RegExp(
@@ -343,7 +348,7 @@ const EXCLUDED_TASK_PATTERNS: ReadonlyArray<RegExp> = [
 // (never incidental reference mentions like "Use the schema from T-03").
 const ASSIGNED_TASK_PATTERNS: ReadonlyArray<RegExp> = [
   new RegExp(
-    `\\b(?:implement|do|finish|complete|work\\s+on|handle|fix|run|tackle|take|build|start|begin|continue(?:\\s+with)?|resume(?:\\s+with)?|proceed(?:\\s+with)?|pick\\s+up|add|also|plus|focus\\s+on|scope(?:d)?\\s+to|assign(?:ed)?\\s+to|your\\s+tasks?\\s+(?:is|are))\\s+(?:(?:only|just)\\s+)?(${TASK_LIST_PATTERN})`,
+    `\\b(?:implement|do|finish|complete|work\\s+(?:on|through)|(?:go|run|step|push)\\s+through|handle|fix|run|tackle|take|build|start|begin|continue(?:\\s+with)?|resume(?:\\s+with)?|proceed(?:\\s+with)?|pick\\s+up|add|also|plus|focus\\s+on|scope(?:d)?\\s+to|assign(?:ed)?\\s+to|your\\s+tasks?\\s+(?:is|are))\\s+(?:(?:only|just)\\s+)?(${TASK_LIST_PATTERN})`,
     "giu",
   ),
   new RegExp(
@@ -511,7 +516,14 @@ function stripFinishLineThenStop(text: string): string {
   }
   if (hasWholeOrFinalDelivery && !hasScopedTasks) {
     if (TRAILING_FINISH_LINE_THEN_STOP.test(result)) {
-      result = result.replace(TRAILING_FINISH_LINE_THEN_STOP, "").trim();
+      const lastSentence = result.split(/(?<=[.!?;\n])\s*/u).at(-1) ?? result;
+      const safeToStripTrailingStop =
+        FINAL_DELIVERY_BEFORE_STOP.test(result) ||
+        WHOLE_INCREMENT_ASSIGNMENT_FOR_FINISH_LINE.test(lastSentence) ||
+        TRAILING_REPORT_BACK_WHEN_DONE.test(result);
+      if (safeToStripTrailingStop) {
+        result = result.replace(TRAILING_FINISH_LINE_THEN_STOP, "").trim();
+      }
     }
     const withoutPostHandoff = result
       .replace(POST_COMPLETION_HANDOFF_CLAUSE, " ")
@@ -1065,22 +1077,46 @@ const UNNEGATED_STOP_PAUSE_OR_HOLD_WORD = new RegExp(
     "(?:(?:and|then)\\s+)?(?:wait|hold)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:right\\s+(?:here|there|now)|here|there|now|for\\s+(?:now|today|tonight)|please|pls|plz)\\b))|",
     "on\\s+hold|a\\s+hold\\s+on|hold\\s+(?:off|on(?!\\s+(?:the\\s+|this\\s+|that\\s+|a\\s+|an\\s+|each\\s+|every\\s+)?",
     "(?:(?:last|first|final|opening|closing|end|title|next|previous|current|same|still|freeze)\\s+)?",
-    "(?:frames?|shots?|clips?|scenes?|cards?|slides?|images?|stills?|beats?|notes?)\\b)|it|this|that|everything|the\\s+(?:work|task|increment|pr)))\\b",
+    "(?:frames?|shots?|clips?|scenes?|cards?|slides?|images?|stills?|beats?|notes?)\\b)|it(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:here|there|now|for\\s+(?:now|today|tonight)|right\\s+there|please|pls|plz)\\b))|this|that|everything|the\\s+(?:work|task|increment|pr|other|remaining|rest)))\\b",
   ].join(""),
   "iu",
 );
+
+const CONDITIONAL_BLOCKER_STOP_CLAUSE =
+  /\b(?:if|when)\s+(?:you\s+(?:are|get|hit|run\s+into|encounter|cannot|can't)|blocked|stuck|something\s+breaks|a\s+real\s+blocker)[^.!?;—–\n]{0,40}\b(?:stop|pause|halt|wait)\b/giu;
+
+const UI_OR_CODE_STOP_ACTION =
+  /\b(?:(?:cancel(?:ing|ling)?|abort(?:ing)?|paus(?:e|ing)|stop(?:ping)?|halt(?:ing)?|freez(?:e|ing)|suspend(?:ing)?)\s+(?:the\s+|a\s+|an\s+|this\s+|that\s+|any\s+|in-?flight\s+|pending\s+|active\s+|current\s+)?(?:requests?|jobs?|uploads?|downloads?|streams?|animations?|timers?|intervals?|polls?|polling|subscriptions?|connections?|sockets?|fetches?|queries?|renders?|audio|video|playback|recording|notifications?|toasts?|modals?|dialogs?|banners?|buttons?|clicks?|events?)|(?:clicks?|clicking|press(?:es|ing)?|taps?|tapping|hits?|hitting|selects?|selecting|triggers?|triggering|calls?|calling|handles?|handling|supports?|supporting|adds?|adding|implements?|implementing|shows?|showing|renders?|rendering|displays?|displaying|tests?|testing|named|labeled|labelled)\s+(?:the\s+|a\s+|an\s+)?(?:stop|pause|halt|cancel|abort|hold|freeze|suspend))\b/giu;
+
+const BUG_OR_BEHAVIOR_STOP_DESCRIPTION =
+  /\b(?:bug|issue|case|regression|scenario|problem|behavior|behaviour|where|when\s+(?:a|an|the)\s+[a-z0-9_-]+)\b[^.!?;—–\n]{0,50}\b(?:stopped|paused|halted|cancel(?:l)?ed|aborted|frozen|suspended)\b/giu;
+
+const UI_STOP_WORD_LIST_NOUN =
+  /\b(?:start|play|stop|pause|halt|cancel|abort|resume|record|mute|retry|close|open|save|edit|delete|submit|reset|refresh|reload)(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|\/)\s+)(?:start|play|stop|pause|halt|cancel|abort|resume|record|mute|retry|close|open|save|edit|delete|submit|reset|refresh|reload))+\s+(?:buttons?|icons?|links?|tabs?|menus?|controls?|states?|events?|actions?|handlers?|signals?|flags?|toggles?|switches?|keys?|shortcuts?|endpoints?|(?:must|should|need\s+to)\s+(?:work|pass|succeed|render|function)|are\s+(?:broken|missing|disabled))\b/giu;
+
+const INTERROGATIVE_STATUS_SENTENCE =
+  /(?:^|[.!?\n]\s*)(?:why|how|what|when|where|did|have|has|had|were|was|are|is)\b[^.!?\n]*\?/giu;
 
 export function hasUnnegatedStopPauseOrHoldWord(raw: string): boolean {
   const rawText = normalizeApostrophes(raw.trim());
   if (rawText.length === 0) return false;
   const pubStripped = stripPublicationHoldClauses(rawText);
   if (pubStripped.hasPublicationHold && pubStripped.text.length === 0) return false;
-  const baseText = stripFinishLineThenStop(
+  let cleaned = stripFinishLineThenStop(
     pubStripped.hasPublicationHold ? pubStripped.text : rawText,
   );
-  const cleaned = baseText
+  for (const pattern of EXCLUDED_TASK_PATTERNS) {
+    cleaned = cleaned.replace(pattern, " ");
+  }
+  cleaned = cleaned
+    .replace(INTERROGATIVE_STATUS_SENTENCE, " ")
+    .replace(EXCLUSIVE_TASK_UPPER_BOUND, " ")
     .replace(NEGATED_STOP_WORD_PHRASE, " ")
     .replace(LIFT_STOP_OR_HOLD_PHRASE, " ")
+    .replace(CONDITIONAL_BLOCKER_STOP_CLAUSE, " ")
+    .replace(UI_STOP_WORD_LIST_NOUN, " ")
+    .replace(UI_OR_CODE_STOP_ACTION, " ")
+    .replace(BUG_OR_BEHAVIOR_STOP_DESCRIPTION, " ")
     .replace(new RegExp(UI_OR_CODE_STOP_NOUN.source.replace(/^\^/, "\\b"), "giu"), " ")
     .replace(new RegExp(TECHNICAL_STOP_OBJECT.source.replace(/^\^/, "\\b"), "giu"), " ")
     .replace(new RegExp(STOP_PRODUCT_BEHAVIOR_GERUND.source.replace(/^\^/, "\\b"), "giu"), " ")

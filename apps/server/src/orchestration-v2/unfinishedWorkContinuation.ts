@@ -69,7 +69,7 @@ import {
 export const MAX_UNFINISHED_WORK_CONTINUATIONS = 2;
 
 const ACTIVE_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
-const ACTIVE_SUBAGENT_STATUSES = new Set(["queued", "running", "waiting"]);
+const ACTIVE_SUBAGENT_STATUSES = new Set(["pending", "running", "waiting"]);
 const WORK_PROGRESS_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "file_change",
   "command_execution",
@@ -502,7 +502,6 @@ function resolveActiveStopOrScopeLimit(
   };
   let personStop: ActiveStopState | null = null;
   let otherStop: ActiveStopState | null = null;
-  let seenWorkAssignment = false;
   for (const message of orderedMessages) {
     const isPerson = isGenuinePersonMessage(message, turnItems);
     const text = normalizeApostrophes(message.text?.trim() ?? "");
@@ -532,9 +531,7 @@ function resolveActiveStopOrScopeLimit(
       }
       continue;
     }
-    const isWorkOrResume =
-      isExplicitResumeOrWidenDirective(message) || isNewWorkAssignmentDirective(message);
-    if (seenWorkAssignment && !isWorkOrResume && hasUnnegatedStopPauseOrHoldWord(text)) {
+    if (hasUnnegatedStopPauseOrHoldWord(text)) {
       const fallbackStop: ActiveStopState = {
         scopedTaskKeys: extractScopedTaskKeys(text),
         readOnly: false,
@@ -546,9 +543,6 @@ function resolveActiveStopOrScopeLimit(
         otherStop = fallbackStop;
       }
       continue;
-    }
-    if (isWorkOrResume) {
-      seenWorkAssignment = true;
     }
     if (isPerson) {
       personStop = advanceStopState(personStop, message);
