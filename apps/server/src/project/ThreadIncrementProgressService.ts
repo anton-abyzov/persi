@@ -39,6 +39,7 @@ import {
   type ThreadIncrementProgressInput,
   type ThreadIncrementProgressSnapshot,
 } from "@specweave-studio/contracts";
+import { reportIncrementCandidates } from "@specweave-studio/shared/threadReport";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -399,6 +400,59 @@ export const make = Effect.gen(function* () {
           ),
         );
 
+  // After a renumber, the only folder left with a review's old number may
+  // belong to unrelated work. An explicit folder in the opening request can
+  // veto a bare number, never choose a destination or override a stronger link.
+  const checkNumberGuesses = (
+    rows: ThreadIncrementProgress[],
+    sources: ReadonlyArray<ThreadIncrementSource>,
+  ) =>
+    Effect.gen(function* () {
+      const names = new Map<string, string>(
+        rows
+          .filter((row) => row.binding === "name")
+          .map((row) => [row.threadId, row.incrementId.toLowerCase()]),
+      );
+      if (names.size === 0) return rows;
+      const guesses = sources.filter(({ threadId, title, branch }) => {
+        const id = names.get(threadId);
+        if (!id) return false;
+        const candidates = reportIncrementCandidates({ title, branch, text: "" });
+        return (
+          candidates.some((c) => c.kind === "number" && id.startsWith(`${c.value}-`)) &&
+          !candidates.some(
+            (c) => c.kind === "folder" && (c.value === id || c.value.startsWith(`${id}-`)),
+          )
+        );
+      });
+      if (guesses.length === 0) return rows;
+      // One indexed first-message lookup per guess in one query. No transcript
+      // scan, and no message text in the progress response or cache.
+      const openings = yield* sql<{ threadId: ThreadId; opening: string | null }>`
+        SELECT t.thread_id AS "threadId", (
+          SELECT CASE WHEN json_valid(m.payload_json) THEN substr(json_extract(m.payload_json, '$.text'), 1, 4097) END
+          FROM orchestration_v2_projection_messages m
+          WHERE m.thread_id = t.thread_id AND m.role = 'user'
+          ORDER BY m.created_at, m.message_id LIMIT 1
+        ) AS opening
+        FROM orchestration_v2_projection_threads t
+        WHERE t.thread_id IN ${sql.in(guesses.map((source) => source.threadId))}`;
+      const rejected = new Set<ThreadId>();
+      for (const { threadId, opening } of openings) {
+        if (typeof opening !== "string") continue;
+        const id = names.get(threadId)!;
+        const folder =
+          /(?:\bincrement\s+[`'"]?|\.specweave\/increments\/)((\d{4,})-[a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-])/gi;
+        // Disregard a token cut off at the 4,096-character boundary.
+        const sameNumber = [...opening.matchAll(folder)].filter(
+          (match) => match.index + match[0].length <= 4096 && id.startsWith(`${match[2]}-`),
+        );
+        if (sameNumber.length && !sameNumber.some((match) => match[1]!.toLowerCase() === id))
+          rejected.add(threadId);
+      }
+      return rows.filter((row) => !rejected.has(row.threadId));
+    }).pipe(Effect.orElseSucceed(() => rows));
+
   // Everything the folder read depends on, so a new title, branch or link is never served stale.
   const progressReadKey = (
     workspaceRoot: string,
@@ -436,7 +490,9 @@ export const make = Effect.gen(function* () {
       const key = progressReadKey(workspaceRoot, sources);
       const shared = progressReads.get(key);
       if (shared !== undefined) return yield* Effect.promise(() => shared.result);
-      const result = readThreadIncrementProgress(workspaceRoot, sources);
+      const result = readThreadIncrementProgress(workspaceRoot, sources).then((rows) =>
+        runEvidence(checkNumberGuesses(rows, sources)),
+      );
       const entry: { settledAt: number | undefined; readonly result: typeof result } = {
         settledAt: undefined,
         result,
