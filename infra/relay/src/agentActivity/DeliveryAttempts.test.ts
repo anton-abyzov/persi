@@ -129,9 +129,19 @@ describe("DeliveryAttempts", () => {
         .insert(relayAccountDeletions)
         .values({ userId: "user-other", startedAt: "2026-11-25T00:00:00.000Z" })
         .pipe(Effect.orDie);
-      yield* attempts.claimSourceJob(anonymous);
+      expect(yield* attempts.claimSourceJob(anonymous)).toBe("claimed");
+      const before = yield* stored;
+      expect(before).toHaveLength(1);
+      expect(before[0]?.userId).toBeNull();
+
       yield* TestClock.adjust("11 minutes");
       expect(yield* attempts.claimSourceJob(anonymous)).toBe("claimed");
+      // The same row with a fresh lease: a new insert would have another id.
+      const after = yield* stored;
+      expect(after).toHaveLength(1);
+      expect(after[0]?.id).toBe(before[0]?.id);
+      expect(after[0]?.createdAt).not.toBe(before[0]?.createdAt);
+      expect(yield* attempts.claimSourceJob(anonymous)).toBe("in_flight");
     }).pipe(Effect.provide(layerSqlite())),
   );
 

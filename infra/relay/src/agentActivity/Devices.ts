@@ -19,12 +19,7 @@ export class DeviceRegistrationPersistenceError extends Schema.TaggedError<Devic
   {
     userId: Schema.String,
     deviceId: Schema.String,
-    stage: Schema.Literals([
-      "claim-push-token",
-      "claim-push-to-start-token",
-      "upsert-device",
-      "drop-stale-registrations",
-    ]),
+    stage: Schema.Literals(["upsert-device", "drop-stale-registrations"]),
     cause: Schema.Defect(),
   },
 ) {
@@ -164,56 +159,38 @@ export const make = Effect.gen(function* () {
       // real Effect when consumed via `yield*`. Handing it to Effect.all sends
       // the raw Proxy into the fiber runtime, which spins the isolate at 100%
       // CPU (registrations then hang until the client aborts) — keep every db
-      // chain directly yielded.
+      // chain directly yielded or passed to RelayDb.batch.
       //
-      // A late registration from a deleted account is not stored below, so it
-      // must not take the tokens from the account that uses the phone now.
-      if (registration.pushToken) {
-        yield* db
-          .update(relayMobileDevices)
-          .set({ pushToken: null, updatedAt })
-          .where(
-            and(
-              eq(relayMobileDevices.pushToken, registration.pushToken),
-              accountNotDeleted(input.userId),
-            ),
-          )
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new DeviceRegistrationPersistenceError({
-                  userId: input.userId,
-                  deviceId: registration.deviceId,
-                  stage: "claim-push-token",
-                  cause,
-                }),
-            ),
-          );
-      }
-      if (registration.pushToStartToken) {
-        yield* db
-          .update(relayMobileDevices)
-          .set({ pushToStartToken: null, updatedAt })
-          .where(
-            and(
-              eq(relayMobileDevices.pushToStartToken, registration.pushToStartToken),
-              accountNotDeleted(input.userId),
-            ),
-          )
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new DeviceRegistrationPersistenceError({
-                  userId: input.userId,
-                  deviceId: registration.deviceId,
-                  stage: "claim-push-to-start-token",
-                  cause,
-                }),
-            ),
-          );
-      }
-
-      yield* db
+      // One batch: a phone must not lose its tokens to a registration that then
+      // fails. A late registration from a deleted account is not stored below,
+      // so it must not take them from the account that uses the phone now.
+      const claimPushToken = registration.pushToken
+        ? [
+            db
+              .update(relayMobileDevices)
+              .set({ pushToken: null, updatedAt })
+              .where(
+                and(
+                  eq(relayMobileDevices.pushToken, registration.pushToken),
+                  accountNotDeleted(input.userId),
+                ),
+              ),
+          ]
+        : [];
+      const claimPushToStartToken = registration.pushToStartToken
+        ? [
+            db
+              .update(relayMobileDevices)
+              .set({ pushToStartToken: null, updatedAt })
+              .where(
+                and(
+                  eq(relayMobileDevices.pushToStartToken, registration.pushToStartToken),
+                  accountNotDeleted(input.userId),
+                ),
+              ),
+          ]
+        : [];
+      const upsertDevice = db
         .insert(relayMobileDevices)
         .select(
           RelayDb.rowWhere(
@@ -288,18 +265,18 @@ export const make = Effect.gen(function* () {
               end`,
             updatedAt,
           },
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new DeviceRegistrationPersistenceError({
-                userId: input.userId,
-                deviceId: registration.deviceId,
-                stage: "upsert-device",
-                cause,
-              }),
-          ),
-        );
+        });
+      yield* RelayDb.batch(db, [...claimPushToken, ...claimPushToStartToken, upsertDevice]).pipe(
+        Effect.mapError(
+          (cause) =>
+            new DeviceRegistrationPersistenceError({
+              userId: input.userId,
+              deviceId: registration.deviceId,
+              stage: "upsert-device",
+              cause,
+            }),
+        ),
+      );
       if (input.proofKeyThumbprint) {
         yield* dropStaleRegistrations({
           userId: input.userId,

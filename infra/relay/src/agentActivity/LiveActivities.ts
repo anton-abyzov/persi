@@ -142,9 +142,10 @@ export const make = Effect.gen(function* () {
         const updatedAt = DateTime.formatIso(yield* DateTime.now);
         const registration = input.registration;
 
-        // A deleted account's late registration is not stored below, so it
-        // must not take the token from the account that uses the phone now.
-        yield* db
+        // One batch: a phone must not lose its token to a registration that then
+        // fails. A deleted account's late registration is not stored below, so
+        // it must not take the token from the account that uses the phone now.
+        const claimToken = db
           .update(relayLiveActivities)
           .set({
             activityPushToken: null,
@@ -160,7 +161,7 @@ export const make = Effect.gen(function* () {
             ),
           );
 
-        yield* db
+        const upsertActivity = db
           .insert(relayLiveActivities)
           .select(
             RelayDb.rowWhere(
@@ -192,6 +193,8 @@ export const make = Effect.gen(function* () {
               updatedAt,
             },
           });
+        // The claim goes first: the token is unique in this table.
+        yield* RelayDb.batch(db, [claimToken, upsertActivity]);
       }).pipe(
         Effect.mapError(
           (cause) =>

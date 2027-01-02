@@ -16,6 +16,7 @@ import * as DeliveryAttempts from "../agentActivity/DeliveryAttempts.ts";
 import * as Devices from "../agentActivity/Devices.ts";
 import * as LiveActivities from "../agentActivity/LiveActivities.ts";
 import * as RelayDb from "../db.ts";
+import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import {
   relayAgentActivityRows,
   relayConnectAccounts,
@@ -160,6 +161,51 @@ describe("account deletion on the Worker's database", () => {
       Effect.provide(
         AccountDeletion.layerAccountRecords.pipe(Layer.provideMerge(layerWorkerRelayDb())),
       ),
+    ),
+  );
+
+  it.effect("cleans up the key an unlink revoked through the chain proxy", () =>
+    Effect.gen(function* () {
+      const db = yield* RelayDb.RelayDb;
+      const links = yield* EnvironmentLinks.EnvironmentLinks;
+      const linkRow = (userId: string, environmentPublicKey: string) => ({
+        userId,
+        environmentId: "machine",
+        environmentPublicKey,
+        endpointHttpBaseUrl: "https://example.test",
+        endpointWsBaseUrl: "wss://example.test",
+        endpointProviderKind: "manual",
+        createdAt: now,
+        updatedAt: now,
+      });
+      yield* db
+        .insert(relayEnvironmentLinks)
+        .values([linkRow("user-a", "key-2"), linkRow("user-b", "key-3")]);
+      yield* db.insert(relayAgentActivityRows).values(
+        ["key-2", "key-3"].map((environmentPublicKey) => ({
+          environmentId: "machine",
+          environmentPublicKey,
+          threadId: `thread-of-${environmentPublicKey}`,
+          stateJson: { threadTitle: "Thread" } as never,
+          updatedAt: now,
+          createdAt: now,
+        })),
+      );
+      // Called with the key the account used before it relinked.
+      expect(
+        yield* links.revokeForUser({
+          userId: "user-a",
+          environmentId: "machine",
+          environmentPublicKey: "key-1",
+        }),
+      ).toBe(true);
+      const kept = yield* db
+        .select({ threadId: relayAgentActivityRows.threadId })
+        .from(relayAgentActivityRows);
+      expect(kept).toEqual([{ threadId: "thread-of-key-3" }]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(EnvironmentLinks.layer.pipe(Layer.provideMerge(layerWorkerRelayDb()))),
     ),
   );
 

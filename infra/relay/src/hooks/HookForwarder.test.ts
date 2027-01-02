@@ -797,6 +797,48 @@ describe("HookForwarder", () => {
       }),
     );
 
+    it.effect("holds nothing when holding was switched off while the request was upstream", () =>
+      Effect.gen(function* () {
+        const links = [{ ...managedLink, holdWebhooksWhileOffline: true }];
+        const harness = makeHarness({
+          links,
+          // The opt-out saves the setting and clears the inbox before the forward fails.
+          execute: (request) =>
+            Effect.sync(() => {
+              links[0] = { ...managedLink, holdWebhooksWhileOffline: false };
+            }).pipe(Effect.andThen(offline(request))),
+        });
+        const response = yield* harness.send(
+          new Request(hookUrl(), { method: "POST", body: "{}" }),
+        );
+        expect(response.status).toBe(503);
+        expect(yield* readJson(response)).toEqual({ error: "environment_unavailable" });
+        expect(harness.held).toEqual([]);
+      }),
+    );
+
+    it.effect("answers 504 when holding was switched off before the environment timed out", () =>
+      Effect.gen(function* () {
+        const reachedUpstream = yield* Deferred.make<void>();
+        const links = [{ ...managedLink, holdWebhooksWhileOffline: true }];
+        const harness = makeHarness({
+          links,
+          execute: () =>
+            Deferred.succeed(reachedUpstream, undefined).pipe(Effect.andThen(Effect.never)),
+        });
+        const fiber = yield* harness
+          .send(new Request(hookUrl(), { method: "POST", body: "{}" }))
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reachedUpstream);
+        links[0] = { ...managedLink, holdWebhooksWhileOffline: false };
+        yield* TestClock.adjust(Duration.millis(RELAY_HOOK_UPSTREAM_TIMEOUT_MS));
+        const response = yield* Fiber.join(fiber);
+        expect(response.status).toBe(504);
+        expect(yield* readJson(response)).toEqual({ error: "environment_timeout" });
+        expect(harness.held).toEqual([]);
+      }),
+    );
+
     it.effect("keeps what is held when the machine shut down but is still linked", () =>
       Effect.gen(function* () {
         let readyAt = readyAllocation.readyAt;
