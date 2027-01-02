@@ -141,7 +141,9 @@ const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
       "(?:(?:the|a|an|this|that|our|their)\\s+)?(?!local(?:host)?\\b|dev\\b|test\\b|mock\\b)[a-z0-9_-]+)",
       "[^.!?\\n]{0,60}\\b(?:tests?|suite|checks?|ci|lint|build(?:[- ]+and[- ]+test)?|typecheck|skills?|verification|verify|pass|preflight|npm\\s+test|pnpm\\s+test|vitest|pytest)\\b",
       "(?![^.!?\\n]{0,40}\\b(?:against|on|targeting)\\s+(?:(?:the|a|an|this|that|our|their)\\s+)?",
-      "(?:customer|client|partner|external|public|live|prod(?:uction)?|staging|third[- ]party)(?:\\s+[a-z0-9_-]+){0,2}\\b)",
+      "(?:customer|client|partner|external|public|live|prod(?:uction)?|staging|third[- ]party)(?:\\s+[a-z0-9_-]+){0,2}\\b)|",
+      "\\b(?:build\\s+and\\s+test|lint\\s+and\\s+test|format\\s+and\\s+lint|typecheck\\s+and\\s+test)",
+      "(?:\\s+(?:it|this|the\\s+(?:app|repo|project|package|workspace|changes|branch|code)))?(?=\\s*(?:$|[?!.,;]))",
     ].join(""),
     "i",
   ),
@@ -183,7 +185,7 @@ const DECLARATIVE_EXTERNAL_EFFECT =
 // Step-level external/public/destructive effect that disqualifies a step from being treated as routine
 // (without matching routine PR comments or release/deploy test names).
 const STEP_DESTRUCTIVE_OR_EXTERNAL_EFFECT =
-  /\b(?:makes?|turns?|sets?|switches?|changes?|flips?)\b[^.!?\n]{0,40}\b(?:public|visible|live|external|open[- ]source|private|prod(?:uction)?)\b|\b(?:drops?|truncates?|alters?)\s+(?:(?:the|a|an|all)\s+)?(?:[a-z0-9_-]+\s+){0,2}tables?\b|\b(?:deletes?|removes?|destroys?|wipes?|drops?|purges?|erases?)\s+(?:(?:the|a|an|all)\s+)?(?:[a-z0-9_-]+\s+){0,2}(?:users?|accounts?|customers?|records?|rows?|data|databases?|dbs?|tables?|orgs?|organizations?|tenants?|profiles?|buckets?|clusters?|domains?)\b|\b(?:publishes?|tweets?|(?<!\b(?:author|git|user|commit|committer)\s+)emails?|notifies?|charges?|bills?|exposes?)\b/i;
+  /\b(?:makes?|turns?|sets?|switches?|changes?|flips?)\b[^.!?\n]{0,40}\b(?:public|visible|live|external|open[- ]source|private|prod(?:uction)?)\b|\b(?:drops?|truncates?|alters?)\s+(?:(?:the|a|an|all)\s+)?(?:[a-z0-9_-]+\s+){0,2}tables?\b|\b(?:deletes?|removes?|destroys?|wipes?|drops?|purges?|erases?)\s+(?:(?:the|a|an|all)\s+)?(?:[a-z0-9_-]+\s+){0,2}(?:users?|accounts?|customers?|records?|rows?|data|databases?|dbs?|tables?|orgs?|organizations?|tenants?|profiles?|buckets?|clusters?|domains?)\b|\b(?:moves?|moving|sends?|sending|drags?|dragging|puts?|putting|throws?|throwing)\b[^.!?\n]{0,40}\b(?:to|into)\s+(?:the\s+)?(?:trash|bin|recycle\s+bin)\b|\b(?:publishes?|tweets?|(?<!\b(?:author|git|user|commit|committer)\s+)emails?|notifies?|charges?|bills?|exposes?)\b/i;
 
 /**
  * Anchored decline, defer, or status-quo labels in a binary confirmation card.
@@ -196,19 +198,20 @@ const NEGATIVE_OR_DEFER_OPTION_LABEL =
 
 const DELETE_VERB = /\b(?:delete|remove|clean ?up|prune|purge)\b/i;
 const VERIFIED_DUPLICATE =
-  /\b(?:matching checksum|same checksum|verified (?:backup|copy)|second copy|duplicate (?:files?|backups?|copies)|already backed up|identical copy)\b/i;
+  /\b(?:matching\s+(?:checksums?|hashes?|sha-?256)|same\s+(?:checksums?|hashes?|sha-?256)|checksums?\s+match(?:ed)?|hashes?\s+match(?:ed)?|verified\s+(?:backups?|cop(?:y|ies)|duplicates?)|already\s+backed\s+up\s+and\s+verified|verified\s+identical\s+cop(?:y|ies))\b/i;
 const UNVERIFIED_DUPLICATE = new RegExp(
   [
-    "\\b(?:not\\s+(?:yet\\s+)?(?:verified|backed\\s+up)|",
-    "(?:aren't|are\\s+not|isn't|is\\s+not)\\s+(?:yet\\s+)?(?:verified|backed\\s+up)|",
+    "\\b(?:not\\s+(?:yet\\s+)?(?:verified|backed\\s+up|checked|compared)|",
+    "(?:aren't|are\\s+not|isn't|is\\s+not|weren't|were\\s+not|wasn't|was\\s+not)\\s+(?:yet\\s+)?(?:verified|backed\\s+up|checked|compared)|",
     "(?:without|no)\\s+(?:a\\s+|any\\s+)?(?:verified\\s+)?backups?|",
-    "haven't\\s+(?:yet\\s+)?verified|have\\s+not\\s+(?:yet\\s+)?verified|unverified|",
-    "haven't\\s+checked\\s+(?:the\\s+)?checksum|have\\s+not\\s+checked\\s+(?:the\\s+)?checksum|",
+    "(?:haven't|have\\s+not|didn't|did\\s+not|couldn't|could\\s+not|unable\\s+to|cannot|can't)\\s+(?:yet\\s+)?(?:verified|verify|checked|check|compared|compare)|unverified|",
+    "differ(?:s|ing)?\\s+in\\s+(?:size|hash|checksum|content)|different\\s+(?:sizes?|hashes?|checksums?)|mismatch(?:ed|es)?|",
+    "(?:checksums?|hashes?)\\s+(?:do\\s+not|don't|didn't|did\\s+not)\\s+match|",
     "not\\s+sure\\s+if\\s+(?:they(?:'re|\\s+are)|it(?:'s|\\s+is))\\s+(?:identical|backed\\s+up|duplicate)|",
     "(?:only\\s+(?:some|a\\s+few|part|one|\\d+)|(?:one|some|part|half|several)\\s+(?:of\\s+(?:them|the\\s+[a-z0-9_-]+)\\s+)?(?:is|are|has|have))",
     "[^.!?\\n]{0,35}\\b(?:duplicate|backed\\s+up|verified\\s+(?:backup|copy))|",
     "(?:failing|failed|dying|corrupt(?:ed)?|damaged|degraded|broken|unreadable|unhealthy|flaky|offline|disconnected|unmounted|suspect|missing|incomplete)\\s+(?:disk|drive|volume|ssd|hdd|nas|storage|raid|backup|copy|media|card|sd\\s+card)|",
-    "(?:backup|copy|disk|drive|volume|ssd|hdd|nas|storage)\\s+(?:is|may\\s+be|might\\s+be|looks?|seems?)\\s+(?:failing|failed|dying|corrupt(?:ed)?|damaged|degraded|broken|unreadable|unhealthy|flaky|offline|disconnected|unmounted|suspect|incomplete))\\b",
+    "(?:backup|copy|disk|drive|volume|ssd|hdd|nas|storage)\\s+(?:(?:is|may\\s+be|might\\s+be|looks?|seems?)\\s+(?:failing|failed|dying|corrupt(?:ed)?|damaged|degraded|broken|unreadable|unhealthy|flaky|offline|disconnected|unmounted|suspect|incomplete)|failed))\\b",
   ].join(""),
   "i",
 );

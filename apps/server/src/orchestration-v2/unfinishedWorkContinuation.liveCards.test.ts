@@ -310,4 +310,95 @@ describe("live question cards, multi-line briefs, and conditional stop rules", (
     ).toBe(false);
     expect(detectUnfinishedWorkAdmission("T-02 is not finished yet.").matched).toBe(true);
   });
+
+  it("handles publication holds joined with and/but, plain that's it and Russian scope limits, and ordinary initial briefs", () => {
+    for (const heldBrief of [
+      "Implement increment 2143 and don't merge",
+      "Implement increment 2143 but don't merge yet",
+      "Finish increment 2143 and do not publish",
+    ]) {
+      expect(isNewWorkAssignmentText(heldBrief), heldBrief).toBe(true);
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", heldBrief, "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        increment: activeIncrement(),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Completed T-01.",
+        defersToParent: false,
+      });
+      expect(decision?.kind, heldBrief).toBe("increment");
+      expect(decision?.preservesPublicationHold, heldBrief).toBe(true);
+    }
+
+    const filmDecision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [
+        personMsg("msg-1", "Edit the film and don't publish it", "2027-01-01T10:00:00.000Z"),
+      ],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "command_execution" }],
+      completedAssistantText: "The film remains unfinished, and publication is on hold.",
+      defersToParent: false,
+    });
+    expect(filmDecision?.kind).toBe("admission");
+    expect(filmDecision?.preservesPublicationHold).toBe(true);
+
+    for (const scopeLimit of [
+      "Fix the typo, that's it",
+      "Fix the typo. That's it.",
+      "Исправь тест и на сегодня всё",
+    ]) {
+      expect(isStopOrPauseText(scopeLimit), scopeLimit).toBe(true);
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", scopeLimit, "2027-01-01T10:05:00.000Z"),
+          ],
+          subagents: [],
+          increment: activeIncrement(),
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "The typo is fixed.",
+          defersToParent: false,
+        }),
+        scopeLimit,
+      ).toBeNull();
+    }
+
+    for (const ordinaryInitialBrief of [
+      "Cut the six-chapter film",
+      "Translate the docs to Russian",
+      "We need a dark theme for settings",
+      "The login page crashes on iPhone",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", ordinaryInitialBrief, "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "command_execution" }],
+          completedAssistantText: "The work is not finished yet.",
+          defersToParent: false,
+        })?.kind,
+        ordinaryInitialBrief,
+      ).toBe("admission");
+    }
+  });
 });

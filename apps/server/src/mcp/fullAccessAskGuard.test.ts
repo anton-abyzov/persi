@@ -1180,6 +1180,27 @@ describe("fullAccessAskRefusal", () => {
         "Should I minimize the ordinary windows and quit Word without saving?",
         [{ label: "Yes" }, { label: "No" }],
       ],
+      ["Should I move the window to the trash?", [{ label: "Yes" }, { label: "No" }]],
+      [
+        "Should I delete the duplicate files? The copies were not checked.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "Should I delete the duplicate files? I have not compared them.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "Should I delete the duplicate files? I could not verify the second copy.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "Should I delete the duplicate files? They differ in size.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "Should I delete the duplicate files? The backup failed.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
     ] as const) {
       expect(ask(q, [...opts]), `expected card kept for: ${q}`).toBeNull();
     }
@@ -1189,6 +1210,7 @@ describe("fullAccessAskRefusal", () => {
       "Should I merge PR #12 once checks pass?",
       "Is it ok to merge the PR now that all checks pass?",
       "Should I merge PR #12 once all tests finish?",
+      "Should I build and test?",
     ]) {
       expect(
         ask(routine, [{ label: "Yes" }, { label: "No" }])?.category,

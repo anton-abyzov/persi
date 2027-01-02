@@ -37,6 +37,7 @@ import {
   isExplicitResumeOrWidenText,
   isLimitedNonIncrementDirectiveText,
   isNewWorkAssignmentText,
+  isOrdinaryInitialWorkBriefText,
   isPlanOrDocOnlyEditText,
   isReadOnlyLimitText,
   isReadOnlyOrReviewRequestText,
@@ -1410,6 +1411,12 @@ export function decideUnfinishedWorkContinuation(input: {
     !continuationTriggerWithoutNewerAuthority;
   const hasLaterAuthorityFollowup =
     isActiveAuthorityMessage && String(latestAuthorityMessage.id) !== initialAssignmentId;
+  const initialBriefAllowsAdmission =
+    isActiveAuthorityMessage &&
+    !hasLaterAuthorityFollowup &&
+    !blocksIncrementFromPriorStop &&
+    !readOnlyOrSideQuestion &&
+    isOrdinaryInitialWorkBriefText(latestAuthorityText);
   const authorityBlocksIncrement =
     isActiveAuthorityMessage &&
     !latestIsWorkOrResumeDirective &&
@@ -1463,7 +1470,9 @@ export function decideUnfinishedWorkContinuation(input: {
     isPersonSideQuestion(triggerMessage, input.allTurnItems);
   if (
     admission.matched &&
-    ((!nonDirectiveWithoutWorkProgress && !authorityBlocksIncrement && !scopedIncrementSatisfied) ||
+    (((!nonDirectiveWithoutWorkProgress || initialBriefAllowsAdmission) &&
+      (!authorityBlocksIncrement || initialBriefAllowsAdmission) &&
+      !scopedIncrementSatisfied) ||
       sideQuestionAllowsExplicitStop)
   ) {
     const preservesPublicationHold =
