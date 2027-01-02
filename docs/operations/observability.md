@@ -55,7 +55,7 @@ records instead carry OTLP resource, scope, and optional status fields.
 
 Failed and interrupted spans are always written, whatever the sampling rate. Their text is capped so
 one large error cannot fill the file: an `effect-span` `exit.cause` and an `otlp-span`
-`status.message` keep their first 8,000 characters and end in `…[truncated N chars]`. Attribute
+`status.message`, and any span event name (a logged message), keep their first 8,000 characters and end in `…[truncated N chars]`. Attribute
 strings are capped at 500 characters (`db.query.text` at 200).
 
 The `TraceRecord`, `EffectTraceRecord`, and `OtlpTraceRecord` schemas live in

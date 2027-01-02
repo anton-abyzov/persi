@@ -262,6 +262,35 @@ describe("failed span text", () => {
     assert.equal(record?.type === "otlp-span" ? record.status?.message : undefined, "relay refused");
   });
 
+  it.effect("caps a logged error used as a span event name", () =>
+    Effect.gen(function* () {
+      const records: Array<EffectTraceRecord> = [];
+      const tracer = yield* makeLocalFileTracer({
+        filePath: "unused",
+        maxBytes: 1024,
+        maxFiles: 1,
+        batchWindowMs: 10_000,
+        sink: {
+          filePath: "unused",
+          push: (record) => {
+            if (record.type === "effect-span") records.push(record);
+          },
+          flush: Effect.void,
+          close: () => Effect.void,
+        },
+      });
+      yield* Effect.logWarning(hugeMessage).pipe(
+        Effect.withSpan("relay.connection.attempt"),
+        Effect.provideService(Tracer.Tracer, tracer),
+        Effect.provide(Logger.layer([Logger.tracerLogger], { mergeWithExisting: false })),
+      );
+      const name = records[0]?.events[0]?.name ?? "";
+      assert.isTrue(name.startsWith("relay refused: rrr"));
+      assert.match(name, /…\[truncated \d+ chars\]$/);
+      assert.isBelow(JSON.stringify(records[0]).length, 16 * 1024);
+    }),
+  );
+
   it.effect("caps the cause of a failed server span and still writes the record", () =>
     Effect.gen(function* () {
       const records: Array<EffectTraceRecord> = [];

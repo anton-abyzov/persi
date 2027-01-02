@@ -491,7 +491,9 @@ function spanToTraceRecord(span: SerializableSpan): EffectTraceRecord {
       compactTraceAttributes(Object.fromEntries(span.attributes)),
     ),
     events: span.events.map(([name, startTime, attributes]) => ({
-      name,
+      // Logger.tracerLogger uses the log message as the event name, so a
+      // logged error can carry its whole text here.
+      name: truncateTraceFailureText(name),
       timeUnixNano: String(startTime),
       attributes: truncateTraceAttributes(compactTraceAttributes(attributes)),
     })),
@@ -864,7 +866,7 @@ function decodeStatus(input: OtlpSpanStatus): OtlpTraceRecord["status"] {
 
 function decodeEvents(input: ReadonlyArray<OtlpSpanEvent>): ReadonlyArray<TraceRecordEvent> {
   return input.map((current) => ({
-    name: current.name,
+    name: truncateTraceFailureText(current.name),
     timeUnixNano: current.timeUnixNano,
     attributes: decodeAttributes(current.attributes),
   }));
