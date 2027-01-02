@@ -1,6 +1,7 @@
 import Foundation
 import os
 import SWCTransport
+import SWCWire
 
 /// Whether the account finished restoring a saved sign-in.
 @MainActor
@@ -182,6 +183,7 @@ extension LiveEngine {
     if connect.account.currentUser != nil {
       connect.wasSignedIn = true
       retrySignedOutMachines()
+      wakeConnectMachines()
       await connectRefresh()
       // The refresh may have found out that this device was removed.
       guard !connect.wasRemoved else { return }
@@ -225,6 +227,15 @@ extension LiveEngine {
     for entry in machines.values {
       let connection = entry.connection
       Task { await connection.signInRestored() }
+    }
+  }
+
+  /// Wakes Connect machines that dialed before Clerk finished restoring and
+  /// entered reconnect backoff on `ConnectError.unreachable`.
+  func wakeConnectMachines() {
+    for entry in machines.values where entry.record.connectRoute != nil && entry.record.enabled && entry.status.state != .connected {
+      let connection = entry.connection
+      Task { await connection.machineIsOnline() }
     }
   }
 
@@ -565,6 +576,7 @@ extension LiveEngine {
         guard generation == connect.signInGeneration else { return }
         if changed { await entry.connection.reconnect() }
       } else {
+        removedMachineIds.remove(record.environmentId)
         addMachine(record, credential: nil)
       }
     }
@@ -628,8 +640,27 @@ extension LiveEngine {
     guard let connect else { return }
     // A refresh that started during the sign-out is outdated from here on.
     connect.signInGeneration += 1
+    launchSaveTask?.cancel()
+    launchSaveTask = nil
+    let launchWipeGen = launchStore?.markCleared()
     for record in await registry.all() where record.connectRoute != nil {
       await dropConnectRoute(record)
+    }
+    await launchStore?.clear(alreadyMarkedGeneration: launchWipeGen)
+    if machines.isEmpty {
+      prehydratedThreads.removeAll()
+      lastOpenedTarget = nil
+      for controller in controllers.values {
+        controller.cancel()
+        controller.isSynchronized = false
+        controller.projection = nil
+        refreshMeta(controller)
+      }
+      threadCache?.markCleared()
+      await threadCache?.clearAll()
+      await fleetCache?.clearCachedSnapshots()
+    } else {
+      persistLaunchSnapshot(immediate: true)
     }
     await connect.authorizer.forget(Array(machines.keys))
     forgetLockedVoice(Array(machines.keys))
@@ -645,7 +676,15 @@ extension LiveEngine {
   private func dropConnectRoute(_ record: MachineRecord) async {
     let env = record.environmentId
     guard !record.routes.isEmpty else {
-      if machines[env] != nil { removeMachine(id: env) } else { _ = try? await registry.remove(env) }
+      if machines[env] != nil {
+        removeMachine(id: env)
+      } else {
+        removedMachineIds.insert(env)
+        threadCache?.markRemoved(environmentId: env)
+        _ = try? await registry.remove(env)
+        await threadCache?.removeAll(for: env)
+        await fleetCache?.removeCachedSnapshot(for: env)
+      }
       return
     }
     guard var updated = try? await registry.update(env, { $0.connectRoute = nil }) else { return }
@@ -686,8 +725,6 @@ extension LiveEngine {
   }
 
   static func parseDate(_ string: String) -> Date? {
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return fractional.date(from: string) ?? ISO8601DateFormatter().date(from: string)
+    WireCoding.parseDate(string)
   }
 }

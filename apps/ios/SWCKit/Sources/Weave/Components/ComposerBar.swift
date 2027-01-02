@@ -128,6 +128,7 @@ public struct ComposerBar: View {
         Label(blockedReason, systemImage: "exclamationmark.circle")
           .font(.weave(.callout))
           .foregroundStyle(Color.weave.muted)
+          .contentTransition(.identity)
           .padding(.horizontal, WeaveSpacing.s4)
           .transition(.opacity)
       }

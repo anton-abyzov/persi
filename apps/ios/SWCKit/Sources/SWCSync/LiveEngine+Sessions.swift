@@ -57,6 +57,10 @@ final class SessionController {
   /// The coordinator thread the project named when last read, so the chat
   /// follows a change of that name rather than any difference from it.
   var namedCoordinator: String?
+  /// True once this open session persisted its initial synchronized snapshot.
+  var persistedInitialSync = false
+  /// Tracks prior running state so turn completion triggers one cache write.
+  var wasRunning = false
 
   init(target: ChatTarget, session: ChatSession, sync: ThreadSync = ThreadSync()) {
     self.target = target
@@ -95,6 +99,7 @@ extension LiveEngine {
 
   public func open(_ session: ChatSession) {
     let target = session.id
+    lastOpenedTarget = target
     let controller: SessionController
     if let existing = controllers[target], existing.session === session {
       controller = existing
@@ -109,11 +114,72 @@ extension LiveEngine {
       retainedOrder.removeAll { $0 == target }
       controller = SessionController(target: target, session: session, sync: retained?.sync ?? ThreadSync())
       if case .thread = target { controller.projection = retained?.projection }
+      if controller.projection == nil, let prehydrated = prehydratedThreads[target] {
+        // Display-only cold-start cache: keep `controller.sync` fresh so the
+        // live subscription always starts with `afterSequence: nil`.
+        controller.projection = prehydrated.projection
+        if controller.threadId == nil {
+          controller.threadId = prehydrated.threadId
+          controller.namedCoordinator = prehydrated.threadId
+        }
+        if !session.isLoaded {
+          applyCachedThread(prehydrated, to: session, entry: machines[target.environmentId])
+        }
+      }
       controllers[target] = controller
+      if controller.projection == nil {
+        hydrateFromThreadCacheIfAvailable(controller)
+      }
     }
     refreshMeta(controller)
     pump(controller)
     visitIfUnread(controller)
+  }
+
+  /// Hydrates `session` synchronously from a cached thread snapshot for display-only preview.
+  func applyCachedThread(_ cached: CachedThreadSnapshot, to session: ChatSession, entry: MachineEntry?) {
+    if !cached.title.isEmpty { assign(session, \.title, cached.title) }
+    if !cached.subtitle.isEmpty { assign(session, \.subtitle, cached.subtitle) }
+    let label = entry.map { displayName($0) } ?? cached.machineLabel
+    if !label.isEmpty { assign(session, \.machineLabel, label) }
+    let online = entry?.isOnline ?? false
+    assign(session, \.machineOnline, online)
+    assign(session, \.machineLastSeenAt, entry?.lastSeenAt)
+    assign(session, \.machineSettling, entry?.isSettling(at: options.now()) ?? false)
+    let rows = TranscriptMapper.rows(for: cached.projection, environmentId: cached.environmentId, machineLabel: machineLabelResolver())
+    assign(session, \.isRunning, TranscriptMapper.isRunning(cached.projection))
+    assign(session, \.queuedCount, TranscriptMapper.queuedCount(cached.projection))
+    assign(session, \.checklist, TranscriptMapper.checklist(cached.projection))
+    assign(session, \.isLoaded, true)
+    assign(session, \.loadError, nil)
+    assign(session, \.isStale, true)
+    if session.rows != rows {
+      session.rows = rows
+    }
+    if !online, !label.isEmpty {
+      assign(session, \.sendBlockedReason, SyncError.machineOffline(label: label).localizedDescription)
+    }
+  }
+
+  private func hydrateFromThreadCacheIfAvailable(_ controller: SessionController) {
+    guard let threadCache else { return }
+    let env = controller.environmentId
+    let cachedThreadId: String? = {
+      if let id = controller.threadId { return id }
+      guard let projectId = controller.projectId,
+            let project = machines[env]?.effectiveProject(projectId),
+            case let .known(id) = CoordinatorRouting.resolve(project) else { return nil }
+      return id
+    }()
+    guard let threadId = cachedThreadId else { return }
+    let target = controller.target
+    Task { [weak self] in
+      guard let cached = await threadCache.load(environmentId: env, threadId: threadId) else { return }
+      guard let self, self.controllers[target] === controller, controller.projection == nil else { return }
+      controller.projection = cached.projection
+      self.applyCachedThread(cached, to: controller.session, entry: self.machines[env])
+      self.refreshMeta(controller)
+    }
   }
 
   public func loadEarlier(_ session: ChatSession) async {
@@ -171,6 +237,9 @@ extension LiveEngine {
 
   public func close(_ session: ChatSession) {
     guard let controller = controllers[session.id], controller.session === session else { return }
+    if machines[controller.environmentId] != nil {
+      persistControllerIfSynchronized(controller)
+    }
     controller.cancel()
     controllers[session.id] = nil
     guard machines[controller.environmentId] != nil else { return }
@@ -208,12 +277,17 @@ extension LiveEngine {
   }
 
   func resolveCoordinator(_ controller: SessionController, _ entry: MachineEntry) {
-    guard !controller.resolving, let projectId = controller.projectId, let project = entry.project(projectId) else { return }
+    guard !controller.resolving, let projectId = controller.projectId else { return }
+    let liveProject = entry.project(projectId)
+    guard let project = liveProject ?? entry.effectiveProject(projectId) else { return }
     switch CoordinatorRouting.resolve(project) {
     case let .known(id):
       controller.namedCoordinator = id
       bind(controller, to: id)
     case let .needsStart(fallback):
+      // Never fire `coordinator.start` from a cached shell snapshot: wait for
+      // the live shell to confirm whether a coordinator thread already exists.
+      guard liveProject != nil else { return }
       guard entry.canOperate, controller.session.startsCoordinator else {
         bind(controller, to: fallback)
         return
@@ -244,8 +318,13 @@ extension LiveEngine {
       controller.session.earlierError = nil
       controller.session.loadingEarlier = false
       controller.threadId = threadId
-      controller.projection = nil
+      // Keep an unsynchronized cached preview visible during coordinator rebind
+      // so the transcript never flashes blank before the live snapshot arrives.
+      if controller.isSynchronized {
+        controller.projection = nil
+      }
       controller.isSynchronized = false
+      controller.persistedInitialSync = false
       controller.caughtUpTo = nil
       controller.lagTask?.cancel()
       controller.lagTask = nil
@@ -291,6 +370,12 @@ extension LiveEngine {
           if controller.isCoordinator, entry.thread(threadId) == nil, controller.threadId == threadId {
             controller.missingThread = threadId
           }
+        }
+        // If we were holding an older thread's cached preview across a rebind
+        // and the new thread failed, drop the mismatched preview before reporting.
+        if let existing = controller.projection, existing.thread.id != threadId {
+          controller.projection = nil
+          renderRows(controller)
         }
         // Stop the spinner. A coordinator that does not exist yet is an empty
         // conversation; any other thread that never loaded says so.
@@ -396,6 +481,7 @@ extension LiveEngine {
 
   func isBehind(_ controller: SessionController) -> Bool {
     guard let threadId = controller.threadId, let projection = controller.projection,
+          projection.thread.id == threadId,
           let entry = machines[controller.environmentId], entry.isOnline, entry.isSynchronized,
           !isHeld(controller, threadId), let listed = entry.thread(threadId)?.updatedAt else { return false }
     if let caughtUpTo = controller.caughtUpTo, listed <= caughtUpTo { return false }
@@ -409,8 +495,65 @@ extension LiveEngine {
     controller.history = update.history
     controller.projection = update.projection
     controller.isSynchronized = update.isSynchronized
-    if let projection = update.projection { reconcilePending(controller, projection) }
+    if let projection = update.projection {
+      reconcilePending(controller, projection)
+      if update.isSynchronized {
+        let running = TranscriptMapper.isRunning(projection)
+        let shouldPersist = !controller.persistedInitialSync || (controller.wasRunning && !running)
+        controller.wasRunning = running
+        if shouldPersist {
+          if !controller.persistedInitialSync {
+            Self.startupSignposter.emitEvent("ThreadSynced", "\(projection.thread.id, privacy: .public)")
+          }
+          controller.persistedInitialSync = true
+          persistController(controller, projection: projection)
+          if controller.target == lastOpenedTarget {
+            persistLaunchSnapshot()
+          }
+        }
+      }
+    }
     scheduleRows(controller)
+  }
+
+  func cachedThreadSnapshot(for controller: SessionController, projection: ThreadProjection) -> CachedThreadSnapshot {
+    let session = controller.session
+    return CachedThreadSnapshot(
+      environmentId: controller.environmentId,
+      threadId: projection.thread.id,
+      cachedAt: Date(),
+      title: session.title,
+      subtitle: session.subtitle,
+      machineLabel: session.machineLabel,
+      projection: projection
+    )
+  }
+
+  func persistControllerIfSynchronized(_ controller: SessionController) {
+    guard machines[controller.environmentId] != nil,
+          controller.isSynchronized,
+          let projection = controller.projection else { return }
+    let key = ThreadSnapshotCache.cacheKey(environmentId: controller.environmentId, threadId: projection.thread.id)
+    guard !deletedThreadKeys.contains(key) else { return }
+    persistController(controller, projection: projection)
+  }
+
+  private func persistController(_ controller: SessionController, projection: ThreadProjection) {
+    let snapshot = cachedThreadSnapshot(for: controller, projection: projection)
+    // Keep at most the single active launch target in `prehydratedThreads` (bounded)
+    // so closed chats remain strictly capped by `retainedThreadLimit` and disk LRU.
+    if controller.target == lastOpenedTarget {
+      var bounded = snapshot
+      bounded.projection = ThreadSnapshotCache.sanitize(projection, maxVisibleItems: 20, maxPayloadBytes: 2048, maxTextBytes: 4096)
+      prehydratedThreads = [controller.target: bounded]
+    }
+    guard let threadCache else { return }
+    // Capture the generation synchronously on @MainActor at snapshot time so any
+    // subsequent machine removal, thread deletion, or sign-out drops this write.
+    let gen = threadCache.currentGeneration()
+    Task {
+      _ = await threadCache.save(snapshot, expectedGeneration: gen)
+    }
   }
 
   /// Subscribes again to a coordinator thread that was missing, once the
@@ -447,6 +590,13 @@ extension LiveEngine {
   }
 
   func scheduleRows(_ controller: SessionController) {
+    // Render the first paint immediately without waiting out the 50ms streaming coalesce window.
+    if !controller.session.isLoaded || controller.session.rows.isEmpty {
+      controller.rowsTask?.cancel()
+      controller.rowsTask = nil
+      renderRows(controller)
+      return
+    }
     guard controller.rowsTask == nil else { return }
     let interval = options.publishInterval
     controller.rowsTask = Task { [weak self] in
@@ -480,7 +630,9 @@ extension LiveEngine {
       session.loadingEarlier = false
     }
     assign(session, \.history, controller.history)
-    assign(session, \.rows, rows)
+    if session.rows != rows {
+      session.rows = rows
+    }
     refreshMeta(controller)
   }
 
@@ -494,6 +646,7 @@ extension LiveEngine {
       assign(session, \.sendBlockedReason, SyncError.unknownMachine.localizedDescription)
       assign(session, \.teamRulesNotice, nil)
       assign(session, \.isStale, controller.projection != nil)
+      assign(session, \.subscriptionHeld, false)
       return
     }
     let online = entry.isOnline
@@ -503,18 +656,20 @@ extension LiveEngine {
     assign(session, \.machineLastSeenAt, entry.lastSeenAt)
     assign(session, \.machineSettling, entry.isSettling(at: options.now()))
     assign(session, \.isStale, controller.projection != nil && (!online || !controller.isSynchronized))
+    assign(session, \.subscriptionHeld, controller.heldUntilNewSocket)
 
     let shell = controller.threadId.flatMap(entry.thread)
+    let displayedShell = shell ?? controller.threadId.flatMap(entry.effectiveThread)
     let project = (controller.projectId ?? shell?.projectId).flatMap(entry.project)
+    let displayedProject = project ?? (controller.projectId ?? displayedShell?.projectId).flatMap(entry.effectiveProject)
     switch controller.target {
     case .aide, .project:
-      if let project {
-        let title = project.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+      if let displayedProject {
+        let title = displayedProject.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { assign(session, \.title, title) }
       }
-      let displayed = project ?? controller.projectId.flatMap { id in entry.cachedSnapshot?.projects.first { $0.id == id } }
-      let selection = displayed?.workspaceSettings?.coordinatorModelSelection
-        ?? shell?.modelSelection ?? displayed.flatMap { entry.inheritedCoordinatorModel(for: $0) }
+      let selection = displayedProject?.workspaceSettings?.coordinatorModelSelection
+        ?? displayedShell?.modelSelection ?? displayedProject.flatMap { entry.inheritedCoordinatorModel(for: $0) }
       if let selection {
         assign(session, \.coordinatorModel, modelName(selection, on: entry))
       } else if project != nil {
@@ -523,11 +678,11 @@ extension LiveEngine {
       assign(session, \.canEditCoordinatorModel, online && entry.canOperate)
       assign(session, \.subtitle, "Coordinator · \(name)")
     case .thread:
-      let title = (shell?.title ?? controller.projection?.thread.title)?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let title = (displayedShell?.title ?? controller.projection?.thread.title)?.trimmingCharacters(in: .whitespacesAndNewlines)
       if let title, !title.isEmpty { assign(session, \.title, title) }
-      if let projectTitle = project?.displayTitle, !projectTitle.isEmpty {
+      if let projectTitle = displayedProject?.displayTitle, !projectTitle.isEmpty {
         assign(session, \.projectTitle, projectTitle)
-        assign(session, \.subtitle, ChatSession.threadSubtitle(projectTitle, machine: name, isPersonal: project?.isPersonal == true))
+        assign(session, \.subtitle, ChatSession.threadSubtitle(projectTitle, machine: name, isPersonal: displayedProject?.isPersonal == true))
       }
     }
     // The shell drops a deleted thread at once, so the projection is what still knows.
@@ -953,6 +1108,26 @@ extension LiveEngine {
       ]))
     }
     try await dispatch(command, on: thread.environmentId)
+    if case .delete = action {
+      let deletedKey = ThreadSnapshotCache.cacheKey(environmentId: thread.environmentId, threadId: thread.threadId)
+      deletedThreadKeys.insert(deletedKey)
+      let target = ChatTarget.thread(thread)
+      prehydratedThreads[target] = nil
+      retainedThreads[target] = nil
+      retainedOrder.removeAll { $0 == target }
+      if let openController = controllers[target] {
+        openController.isSynchronized = false
+        openController.projection = nil
+      }
+      if lastOpenedTarget == target { lastOpenedTarget = nil }
+      if let threadCache {
+        let env = thread.environmentId
+        let tid = thread.threadId
+        threadCache.markRemoved(environmentId: env, threadId: tid)
+        Task { await threadCache.remove(environmentId: env, threadId: tid) }
+      }
+      persistLaunchSnapshot(immediate: true)
+    }
   }
 
   /// The thread a target's commands address, when it is known.

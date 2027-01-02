@@ -140,7 +140,7 @@ public struct MachineRecord: Sendable, Hashable, Codable, Identifiable {
 
 /// The list of paired machines, persisted atomically as a JSON array.
 public actor MachineRegistry {
-  public let fileURL: URL
+  public nonisolated let fileURL: URL
   private var cache: [MachineRecord]?
 
   public init(fileURL: URL) {
@@ -245,8 +245,15 @@ public actor MachineRegistry {
     cache = list
   }
 
-  private static func read(_ url: URL) -> [MachineRecord] {
+  /// Synchronous read for Frame-0 startup pre-hydration. `machines.json` is the
+  /// sole source of truth for registered machines; missing or pre-first-unlock
+  /// files return an empty list without mutating disk state.
+  public nonisolated static func readSync(from url: URL) -> [MachineRecord] {
     guard let data = try? Data(contentsOf: url) else { return [] }
     return (try? WireCoding.decoder.decode([MachineRecord].self, from: data)) ?? []
+  }
+
+  private static func read(_ url: URL) -> [MachineRecord] {
+    readSync(from: url)
   }
 }

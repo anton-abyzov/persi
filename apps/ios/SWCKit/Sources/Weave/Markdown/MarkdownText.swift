@@ -342,10 +342,34 @@ struct MarkdownTableView: View {
   }
 
   /// Characters a reader sees: link targets, backticks and emphasis marks drop out.
+  /// Single-pass scanner equivalent to stripping `](...)` link targets and `[]`*_`.
   static func visibleLength(_ markdown: String) -> Int {
-    var text = markdown.replacingOccurrences(of: #"\]\([^)]*\)"#, with: "]", options: .regularExpression)
-    text.removeAll { "[]`*_".contains($0) }
-    return text.count
+    var count = 0
+    var i = markdown.startIndex
+    let end = markdown.endIndex
+    while i < end {
+      let ch = markdown[i]
+      if ch == "]" {
+        let next = markdown.index(after: i)
+        if next < end, markdown[next] == "(" {
+          var j = markdown.index(after: next)
+          while j < end, markdown[j] != ")" {
+            j = markdown.index(after: j)
+          }
+          if j < end {
+            i = markdown.index(after: j)
+            continue
+          }
+        }
+        i = next
+        continue
+      }
+      if ch != "[" && ch != "`" && ch != "*" && ch != "_" {
+        count += 1
+      }
+      i = markdown.index(after: i)
+    }
+    return count
   }
 }
 
@@ -353,13 +377,42 @@ struct MarkdownTableView: View {
 /// sunken color. Results are cached because streaming re-renders often; the
 /// cache is keyed by Dynamic Type size because inline code carries its font.
 enum MarkdownInline {
-  private struct Key: Hashable {
+  private nonisolated final class CacheKey: NSObject, Sendable {
     let text: String
     let size: DynamicTypeSize
+    private let precomputedHash: Int
+
+    init(text: String, size: DynamicTypeSize) {
+      self.text = text
+      self.size = size
+      var hasher = Hasher()
+      hasher.combine(text)
+      hasher.combine(size)
+      self.precomputedHash = hasher.finalize()
+    }
+
+    override var hash: Int { precomputedHash }
+
+    override func isEqual(_ object: Any?) -> Bool {
+      guard let other = object as? CacheKey else { return false }
+      return size == other.size && text == other.text
+    }
   }
 
-  private static var cache: [Key: AttributedString] = [:]
-  private static let cacheLimit = 600
+  private nonisolated final class CacheEntry: Sendable {
+    let attributed: AttributedString
+    init(_ attributed: AttributedString) { self.attributed = attributed }
+  }
+
+  private static let cache: NSCache<CacheKey, CacheEntry> = {
+    let c = NSCache<CacheKey, CacheEntry>()
+    c.countLimit = 600
+    return c
+  }()
+
+  private static let linkDetector: NSDataDetector? = try? NSDataDetector(
+    types: NSTextCheckingResult.CheckingType.link.rawValue
+  )
 
   /// Schemes a tapped link may open. Everything else, including the app's own
   /// specwithcode: scheme, renders as plain text.
@@ -370,13 +423,63 @@ enum MarkdownInline {
     return openableSchemes.contains(scheme)
   }
 
+  static func clearCache() {
+    cache.removeAllObjects()
+  }
+
   static func render(_ text: String, dynamicTypeSize: DynamicTypeSize) -> AttributedString {
-    let key = Key(text: text, size: dynamicTypeSize)
-    if let hit = cache[key] { return hit }
+    let key = CacheKey(text: text, size: dynamicTypeSize)
+    if let hit = cache.object(forKey: key) { return hit.attributed }
     let out = parse(text, dynamicTypeSize: dynamicTypeSize)
-    if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
-    cache[key] = out
+    cache.setObject(CacheEntry(out), forKey: key)
     return out
+  }
+
+  /// Conservative fast check before calling `NSDataDetector`. Every openable
+  /// link (`http`, `https`, `mailto`, `tel`, bare domain, or bare email)
+  /// carries `@`, a `:` followed by non-whitespace, or a `.` flanked by
+  /// non-whitespace (including fullwidth variants).
+  static func mightContainLink(_ text: String) -> Bool {
+    let utf8 = text.utf8
+    let end = utf8.endIndex
+    var index = utf8.startIndex
+    var prev: UInt8 = 0x20
+    while index < end {
+      let byte = utf8[index]
+      let nextIndex = utf8.index(after: index)
+      switch byte {
+      case 0x40: // '@'
+        return true
+      case 0x3A: // ':' followed by non-whitespace
+        if nextIndex < end, !isASCIIWhitespace(utf8[nextIndex]) { return true }
+      case 0x2E: // '.' flanked by non-whitespace
+        if !isASCIIWhitespace(prev), nextIndex < end, !isASCIIWhitespace(utf8[nextIndex]) {
+          return true
+        }
+      case 0xEF: // U+FF0E '．', U+FF1A '：', U+FF20 '＠'
+        if nextIndex < end, utf8[nextIndex] == 0xBC {
+          let third = utf8.index(after: nextIndex)
+          if third < end {
+            let b2 = utf8[third]
+            if b2 == 0x8E || b2 == 0x9A || b2 == 0xA0 { return true }
+          }
+        }
+      case 0xE3: // U+3002 '。'
+        if nextIndex < end, utf8[nextIndex] == 0x80 {
+          let third = utf8.index(after: nextIndex)
+          if third < end, utf8[third] == 0x82 { return true }
+        }
+      default:
+        break
+      }
+      prev = byte
+      index = nextIndex
+    }
+    return false
+  }
+
+  private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
+    byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
   }
 
   private static func parse(_ text: String, dynamicTypeSize: DynamicTypeSize) -> AttributedString {
@@ -413,7 +516,7 @@ enum MarkdownInline {
     for (range, link) in hostFiles { attributed[range].link = link }
     // Preserve tappable bare web addresses in user messages too.
     let plain = String(attributed.characters)
-    if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+    if mightContainLink(plain), let detector = linkDetector {
       for match in detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
         guard let url = match.url, isOpenable(url),
               let range = Range(match.range, in: plain),

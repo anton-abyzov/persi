@@ -38,6 +38,7 @@ extension LiveEngine {
 
   /// Takes a new or renewed pairing into the machine list.
   func adopt(_ result: PairingResult, resumeConnection: Bool = true) async -> MachineEntry {
+    removedMachineIds.remove(result.record.environmentId)
     if let existing = machines[result.record.environmentId] {
       var record = result.record
       if !resumeConnection { record.enabled = existing.record.enabled }
@@ -54,11 +55,35 @@ extension LiveEngine {
   /// A removed machine is not paired again from another machine's fleet.
   public func removeMachine(id: String) {
     guard let entry = machines.removeValue(forKey: id) else { return }
-    if let fleetCache { Task { await fleetCache.dismiss(id) } }
+    removedMachineIds.insert(id)
+    launchSaveTask?.cancel()
+    launchSaveTask = nil
+    prehydratedThreads = prehydratedThreads.filter { $0.key.environmentId != id }
+    if lastOpenedTarget?.environmentId == id { lastOpenedTarget = nil }
     fleetHome.remove(id)
     machineOrder.removeAll { $0 == id }
     entry.cancel()
     entry.socket = nil
+    for controller in controllers.values where controller.environmentId == id {
+      controller.cancel()
+      controller.isSynchronized = false
+      controller.projection = nil
+      refreshMeta(controller)
+    }
+    let remainingMachines = !machines.isEmpty
+    let threadCache = self.threadCache
+    let launchStore = self.launchStore
+    threadCache?.markRemoved(environmentId: id)
+    let launchWipeGen = launchStore?.markCleared()
+    let replacementSnapshot = remainingMachines ? buildLaunchSnapshot() : nil
+    if let fleetCache { Task { await fleetCache.dismiss(id) } }
+    Task {
+      await threadCache?.removeAll(for: id)
+      await launchStore?.clear(alreadyMarkedGeneration: launchWipeGen)
+      if let replacementSnapshot, let launchStore, let launchWipeGen {
+        _ = await launchStore.save(replacementSnapshot, expectedGeneration: launchWipeGen)
+      }
+    }
     let connection = entry.connection
     let registry = self.registry
     Task {
@@ -69,11 +94,6 @@ extension LiveEngine {
       try credentials.remove(for: id)
     } catch {
       Self.log.error("Could not remove the token for \(id, privacy: .public): \(String(describing: error), privacy: .public)")
-    }
-    for controller in controllers.values where controller.environmentId == id {
-      controller.task?.cancel()
-      controller.task = nil
-      refreshMeta(controller)
     }
     // Thread state of the removed machine is never resumed.
     retainedOrder.removeAll { target in
