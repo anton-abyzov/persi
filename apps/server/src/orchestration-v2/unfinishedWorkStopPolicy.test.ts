@@ -14,6 +14,7 @@ import {
 } from "./unfinishedWorkContinuation.ts";
 import {
   extractAssignedIncrementTaskKeys,
+  extractExcludedIncrementTaskKeys,
   isBriefAcknowledgmentReply,
   isStopOrPauseText,
 } from "./unfinishedWorkStopPolicy.ts";
@@ -460,5 +461,212 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
     expect(detectUnfinishedWorkAdmission("The work is incomplete.").matched).toBe(true);
     expect(detectUnfinishedWorkAdmission("I have not finished the tests.").matched).toBe(true);
     expect(detectUnfinishedWorkAdmission("Your billing setup is incomplete.").matched).toBe(false);
+  });
+
+  it("handles bare hold/filler stops, task exclusions/takeovers, non-stop briefs, no-deploy holds, and multiline admissions (review round 12)", () => {
+    // Plain typed stops ("Hold.", "pls stop", "Ah, stop") stop work regardless of reply wording.
+    for (const [stopPrompt, reply] of [
+      ["Hold.", "Holding."],
+      ["pls stop", "Stopped. T-02 and T-03 are not started."],
+      ["Ah, stop", "Stopped. T-02 and T-03 are not started."],
+    ] as const) {
+      expect(isStopOrPauseText(stopPrompt), stopPrompt).toBe(true);
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", "Implement increment 2143.", {
+              createdAt: "2027-01-01T10:00:00.000Z",
+            }),
+            personMessage("msg-2", stopPrompt, { createdAt: "2027-01-01T10:05:00.000Z" }),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: reply,
+          defersToParent: false,
+          increment: threeTaskIncrement(),
+        }),
+        `expected stop to suppress continuation: ${stopPrompt}`,
+      ).toBeNull();
+    }
+
+    // Any non-directive message whose run made zero tool progress skips increment continuation.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Implement increment 2143.", {
+            createdAt: "2027-01-01T10:00:00.000Z",
+          }),
+          personMessage("msg-2", "One sec", { createdAt: "2027-01-01T10:05:00.000Z" }),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [],
+        completedAssistantText: "Waiting. T-02 and T-03 are not started.",
+        defersToParent: false,
+        increment: threeTaskIncrement(),
+      }),
+    ).toBeNull();
+
+    // Excluded tasks are subtracted from remaining tasks rather than becoming the sole assigned task.
+    for (const prompt of [
+      "Implement increment 2143 except T-03.",
+      "Implement increment 2143, but T-03 is mine.",
+    ]) {
+      expect([...extractAssignedIncrementTaskKeys(prompt)], prompt).toEqual([]);
+      expect([...extractExcludedIncrementTaskKeys(prompt)], prompt).toEqual(["task:3"]);
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", prompt)],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Finished T-01.",
+        defersToParent: false,
+        increment: threeTaskIncrement(),
+      });
+      expect(decision?.kind, prompt).toBe("increment");
+      if (decision?.kind === "increment") {
+        expect(decision.remainingTaskIds, prompt).toEqual(["T-02"]);
+      }
+    }
+
+    // Incidental reference mentions ("Use the schema from T-03") do not add T-03 to assigned scope.
+    expect([
+      ...extractAssignedIncrementTaskKeys(
+        "Implement T-01 of increment 2143. Use the schema from T-03.",
+      ),
+    ]).toEqual(["task:1"]);
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [
+          personMessage("msg-1", "Implement T-01 of increment 2143. Use the schema from T-03."),
+        ],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "T-01 is done and verified.",
+        defersToParent: false,
+        increment: threeTaskIncrement(),
+      }),
+    ).toBeNull();
+
+    // Later person takeovers and task exclusions subtract those tasks from remaining work.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Implement increment 2143.", {
+            createdAt: "2027-01-01T10:00:00.000Z",
+          }),
+          personMessage("msg-2", "I will do T-02 and T-03 myself", {
+            createdAt: "2027-01-01T10:05:00.000Z",
+          }),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Leaving T-02 and T-03 to you.",
+        defersToParent: false,
+        increment: threeTaskIncrement(),
+      }),
+    ).toBeNull();
+
+    for (const excludeMsg of ["Please leave T-03 to me", "Skip T-03"]) {
+      const excluded = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Implement increment 2143.", {
+            createdAt: "2027-01-01T10:00:00.000Z",
+          }),
+          personMessage("msg-2", excludeMsg, { createdAt: "2027-01-01T10:05:00.000Z" }),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Working on remaining work.",
+        defersToParent: false,
+        increment: threeTaskIncrement(),
+      });
+      expect(excluded?.kind, excludeMsg).toBe("increment");
+      if (excluded?.kind === "increment") {
+        expect(excluded.remainingTaskIds, excludeMsg).toEqual(["T-02"]);
+      }
+    }
+
+    // Ordinary briefs with hidden paths, finish-line "then stop", hygiene read notes, or "hold it to" are NOT Stops.
+    for (const brief of [
+      "Implement increment 2143. Do not edit .repos/. Run focused tests.",
+      "Implement increment 2143, open a PR, merge it, then stop.",
+      "Implement increment 2143. Only read files you need.",
+      "Implement increment 2143. Hold it to the same standard as 2142.",
+    ]) {
+      expect(isStopOrPauseText(brief), brief).toBe(false);
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", brief)],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Finished T-01.",
+        defersToParent: false,
+        increment: threeTaskIncrement(),
+      });
+      expect(decision?.kind, brief).toBe("increment");
+      if (decision?.kind === "increment") {
+        expect(decision.remainingTaskIds, brief).toEqual(["T-02", "T-03"]);
+      }
+    }
+
+    // "no deploy" sets preservesPublicationHold without stopping unblocked work.
+    const noDeploy = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMessage("msg-1", "Implement increment 2143, no deploy.")],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Finished T-01.",
+      defersToParent: false,
+      increment: threeTaskIncrement(),
+    });
+    expect(noDeploy?.kind).toBe("increment");
+    expect(noDeploy?.preservesPublicationHold).toBe(true);
+
+    // A negator in one bullet line does not hide an admission in the next bullet line.
+    expect(
+      detectUnfinishedWorkAdmission("- No work remains on T-01\n- T-02 remains unfinished.")
+        .matched,
+    ).toBe(true);
   });
 });

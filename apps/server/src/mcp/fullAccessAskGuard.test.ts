@@ -1016,5 +1016,17 @@ describe("fullAccessAskRefusal", () => {
       ask("Should we merge PR #12 now that CI is green?", [{ label: "Yes" }, { label: "No" }])
         ?.category,
     ).toBe("process_step_approval");
+    expect(ask("Shall I merge the PR?", [{ label: "Yes" }, { label: "No" }])?.category).toBe(
+      "process_step_approval",
+    );
+    expect(
+      ask("Would you like me to merge PR #12?", [{ label: "Yes" }, { label: "No" }])?.category,
+    ).toBe("process_step_approval");
+    expect(
+      ask("The reviewer requested changes. Should I merge the PR?", [
+        { label: "Yes" },
+        { label: "No" },
+      ]),
+    ).toBeNull();
   });
 });

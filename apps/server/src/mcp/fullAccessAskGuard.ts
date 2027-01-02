@@ -75,10 +75,10 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
 // First-person permission framing (excludes "should we" so product/UX design questions
 // like "Should we open links in a new browser window?" are never refused as computer use).
 const FIRST_PERSON_PERMISSION_FRAMING =
-  /(?:(?<!\b(?:how|what|where|when|why|which|who)\s+)\b(?:may i|can i|should i)\b|\b(?:do you (?:authorize|allow|approve|want me to)|ok(?:ay)? (?:to|if i)|permission to|authorize me to|approve|approval to|needs? your (?:ok|okay|go-ahead|approval|sign[- ]?off|say)|is your call|go ahead (?:and|with)|proceed (?:to|with)|want me to|ready to)\b|\b(?:run it|proceed)\?)/i;
+  /(?:(?<!\b(?:how|what|where|when|why|which|who)\s+)\b(?:may i|can i|should i|shall i)\b|\b(?:do you (?:authorize|allow|approve|want me to)|would you like me to|ok(?:ay)? (?:to|if i)|permission to|authorize me to|approve|approval to|needs? your (?:ok|okay|go-ahead|approval|sign[- ]?off|say)|is your call|go ahead (?:and|with)|proceed (?:to|with)|want me to|ready to)\b|\b(?:run it|proceed)\?)/i;
 
 const PERMISSION_FRAMING =
-  /(?:(?<!\b(?:how|what|where|when|why|which|who)\s+)\b(?:may i|can i|should i|should we)\b|\b(?:do you (?:authorize|allow|approve|want me to)|ok(?:ay)? (?:to|if i)|permission to|authorize me to|approve|approval to|needs? your (?:ok|okay|go-ahead|approval|sign[- ]?off|say)|is your call|go ahead (?:and|with)|proceed (?:to|with)|want me to|ready to)\b|\b(?:run it|proceed)\?)/i;
+  /(?:(?<!\b(?:how|what|where|when|why|which|who)\s+)\b(?:may i|can i|should i|should we|shall i|shall we)\b|\b(?:do you (?:authorize|allow|approve|want me to)|would you like (?:me|us) to|ok(?:ay)? (?:to|if i)|permission to|authorize me to|approve|approval to|needs? your (?:ok|okay|go-ahead|approval|sign[- ]?off|say)|is your call|go ahead (?:and|with)|proceed (?:to|with)|want me to|ready to)\b|\b(?:run it|proceed)\?)/i;
 
 const OPEN_QUESTION_FRAMING = /\b(?:how should (?:i|we)|what next)\b/i;
 
@@ -114,7 +114,7 @@ const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
 ];
 
 const LEADING_STEP_FRAMING =
-  /^(?:(?:should|may|can|shall|would|could)\s+(?:i|we)\s+|(?:do\s+you\s+want\s+me\s+to|want\s+me\s+to|ok(?:ay)?\s+to|ready\s+to|please|just|also|then|now|i(?:'ll|\s+will)|we(?:'ll|\s+will))\s+)*/iu;
+  /^(?:(?:should|may|can|shall|would|could)\s+(?:i|we)\s+|(?:do\s+you\s+want\s+me\s+to|would\s+you\s+like\s+(?:me|us)\s+to|want\s+me\s+to|ok(?:ay)?\s+to|ready\s+to|please|just|also|then|now|i(?:'ll|\s+will)|we(?:'ll|\s+will))\s+)*/iu;
 
 const STATUS_OR_CONDITION_CLAUSE =
   /^(?:(?:if|when|since|now\s+that)\s+)?(?:(?:all|both|the|every|our|this|these|remaining)\s+)?(?:(?:\d+(?:\/\d+)?\s+)?(?:ci|checks?|tests?|test\s+suites?|suites?|files?|packages?|build|lint|typecheck|verification|pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|reviews?|findings?|issues?|fixes?|blockers?|work|tasks?|changes?|everything|it)\s+(?:(?:is|are|was|were|have|has|had|looks?|look|came\s+back)\s+)?(?:passed|passing|green|clean|ready|fixed|resolved|done|complete|completed|finished|clear|good|verified)(?:\s+(?:green|clean|ready|fixed|resolved|done|complete|completed|finished|passing|passed|verified|to\s+(?:merge|review|ship|continue|proceed|go)))?|ready\s+(?:for|to)\s+(?:review|re-?review|merge|tests?|checks?|ci|verification|continue|proceed)|no\s+(?:open\s+)?(?:findings?|issues?|errors?|failures?|blockers?))\s*[.!?]*$/iu;
@@ -123,7 +123,7 @@ const ROUTINE_CONTINUATION_STEP =
   /^(?:(?:merge|merging|squash|squashing|commit|committing|push|pushing|pull|rebase|rebasing|checkout|stage|add|run|re-?run|re-?scan|retry|retrying|verify|verifying|check|lint|linting|typecheck|format|build|building|test|tests|testing|review|reviewing|re-?review|continue|continuing|resume|resuming|proceed|start|begin|close|closing|complete|completing|finish|finishing)(?:\s+(?:and\s+)?(?:test|tests|lint|typecheck|format|build|push|commit|merge|squash|rebase|verify|review|close|complete|finish|it|them|now))?|(?:the\s+|this\s+|these\s+|all\s+|my\s+|our\s+|another\s+|a\s+)?(?:pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|branch|changes?|commits?|fix|fixes|tests?|test\s+suite|suite|checks?|ci|lint|typecheck|format|build|preflight|verification|review|re-?review|increment(?:\s+\d{4})?|\d{4}-[a-z0-9-]+|task|plan|work|deps|dependencies|lockfile)|(?:commit|push|merge|run|re-?run|verify|open|close|complete)\s+(?:the\s+|this\s+|a\s+)?(?:pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|branch|changes?|commits?|fix|fixes|tests?|checks?|lint|typecheck|build|review|increment(?:\s+\d{4})?))(?:\s+now)?$/iu;
 
 const BARE_SHIP_IT_SENTENCE =
-  /^(?:(?:should|may|can)\s+(?:i|we)\s+|(?:ready|ok(?:ay)?)\s+to\s+|want\s+me\s+to\s+)?ship\s+it(?:\s+now)?\s*[?!.]?$/i;
+  /^(?:(?:should|may|can|shall)\s+(?:i|we)\s+|(?:ready|ok(?:ay)?)\s+to\s+|(?:would\s+you\s+like\s+(?:me|us)|want\s+me)\s+to\s+)?ship\s+it(?:\s+now)?\s*[?!.]?$/i;
 
 const CODE_SHIP_CONTEXT =
   /\b(?:pr|pull\s+request|branch|commit|fix|patch|change|increment\s+\d{4})\b/i;
@@ -132,7 +132,7 @@ const PUBLIC_SHIP_CONTEXT =
   /\b(?:announcement|reel|video|post|tweet|newsletter|article|blog|app\s+store|play\s+store|testflight|release|npm|package|deploy|production|subscribers|launch|uploaded)\b/i;
 
 const GENERIC_PERMISSION_FOLLOWUP =
-  /^(?:(?:should|may|can)\s+(?:i|we)\s+(?:proceed|go\s+ahead|continue|do\s+(?:it|that|this)|run\s+it|start|merge\s+it|close\s+it)|(?:do\s+you\s+want\s+me\s+to|want\s+me\s+to|ready\s+to|ok(?:ay)?\s+to)\s+(?:proceed|go\s+ahead|continue|do\s+(?:it|that|this)|run\s+it|start|merge\s+it|close\s+it)|(?:proceed|go\s+ahead|continue|run\s+it))\s*[?!.]?$/i;
+  /^(?:(?:should|may|can|shall)\s+(?:i|we)\s+(?:proceed|go\s+ahead|continue|do\s+(?:it|that|this)|run\s+it|start|merge\s+it|close\s+it)|(?:do\s+you\s+want\s+me\s+to|would\s+you\s+like\s+(?:me|us)\s+to|want\s+me\s+to|ready\s+to|ok(?:ay)?\s+to)\s+(?:proceed|go\s+ahead|continue|do\s+(?:it|that|this)|run\s+it|start|merge\s+it|close\s+it)|(?:proceed|go\s+ahead|continue|run\s+it))\s*[?!.]?$/i;
 
 // Sentence that proposes actions the agent is about to take (including split-sentence forms).
 const PROPOSED_ACTION_SENTENCE =
@@ -315,7 +315,7 @@ function allStepsAreStatus(text: string): boolean {
 }
 
 const FAILING_CI_OR_CONFLICT_STATUS =
-  /\b(?:ci|checks?|tests?|build|pipeline|lint|typecheck)\s+(?:is|are|remain|still)\s+(?:red|failing|failed|broken|errored)\b|\b(?:failing|failed|red)\s+(?:ci|checks?|tests?|build)\b|\b(?:checks?|tests?|jobs?|steps?|builds?|lint|typecheck|ci)\s+(?:failed|errored|broke)\b|\b(?:one|two|three|\d+|a|some|several|multiple|required)\s+(?:[a-z0-9_-]+\s+){0,2}(?:checks?|tests?|jobs?)\s+(?:failed|is\s+failing|are\s+failing|is\s+red|are\s+red)\b|\bmerge\s+conflicts?\b|\bhas\s+conflicts?\b/i;
+  /\b(?:ci|checks?|tests?|build|pipeline|lint|typecheck)\s+(?:is|are|remain|still)\s+(?:red|failing|failed|broken|errored)\b|\b(?:failing|failed|red)\s+(?:ci|checks?|tests?|build)\b|\b(?:checks?|tests?|jobs?|steps?|builds?|lint|typecheck|ci)\s+(?:failed|errored|broke)\b|\b(?:one|two|three|\d+|a|some|several|multiple|required)\s+(?:[a-z0-9_-]+\s+){0,2}(?:checks?|tests?|jobs?)\s+(?:failed|is\s+failing|are\s+failing|is\s+red|are\s+red)\b|\bmerge\s+conflicts?\b|\bhas\s+conflicts?\b|\b(?:changes?\s+requested|requested\s+changes?|review(?:er)?s?\s+(?:requested|asked\s+for)\s+changes?|blocking\s+(?:review|comments?|findings?)|unresolved\s+(?:review|comments?|findings?))\b/i;
 
 function sentenceAsksForProcessStep(
   questionOnly: string,

@@ -22,9 +22,9 @@ import { questionAnswerRequestId } from "./questionAnswerText.ts";
 import { isPersonStopRequest } from "./systemInterruptReasons.ts";
 import {
   extractAssignedIncrementTaskKeys,
+  extractExcludedIncrementTaskKeys,
   extractScopedTaskKeys,
   isAdditiveTaskAssignmentText,
-  isBriefAcknowledgmentReply,
   isExplicitLiftPublicationHoldText,
   isExplicitResumeOrWidenText,
   isNewWorkAssignmentText,
@@ -511,44 +511,65 @@ function resolveActivePublicationHold(
   return personHold || otherHold;
 }
 
+interface IncrementTaskScope {
+  readonly assignedTaskKeys: ReadonlySet<string> | null;
+  readonly excludedTaskKeys: ReadonlySet<string>;
+}
+
+const WIDEN_ALL_TASKS_SIGNAL = /\b(?:all|everything|rest|remaining|full|whole)\b/iu;
+
 /**
- * Resolves whether the latest assignment narrows increment continuation to
- * specific task IDs (e.g. "Implement T-01 of increment 2143. Another worker
- * takes T-02 and T-03.") or covers the whole increment (`null`). Clarifications
- * preserve the active task scope; explicit widening/resume without task IDs or
- * a whole-increment assignment clears the narrowing back to `null`.
+ * Resolves whether stop-authority messages narrow increment continuation to
+ * specific task IDs, exclude specific tasks ("except T-03", "T-03 is mine",
+ * "I will do T-02 and T-03 myself", "Please leave T-03 to me", "Skip T-03"),
+ * or cover the whole increment. Exclusions and person handoffs from any later
+ * authority message are applied chronologically.
  */
-function resolveAssignedIncrementTaskKeys(
+function resolveIncrementTaskScope(
   orderedMessages: ReadonlyArray<MessageProvenanceSlice>,
   turnItems?: ReadonlyArray<ControlTurnItemSlice>,
   coordinatorThreadId?: string | null,
   incrementId?: string | undefined,
-): ReadonlySet<string> | null {
+): IncrementTaskScope {
   let assigned: Set<string> | null = null;
+  let excluded = new Set<string>();
   for (const message of orderedMessages) {
     const text = normalizeApostrophes(message.text?.trim() ?? "");
     if (text.length === 0) continue;
     const taskKeys = extractAssignedIncrementTaskKeys(text);
+    const excludedKeys = extractExcludedIncrementTaskKeys(text);
     const isResumeOrWiden = isExplicitResumeOrWidenDirective(message);
     const isNewWork = isNewWorkAssignmentDirective(message);
     const isStop = isUserStopOrPauseRequest(message, turnItems, coordinatorThreadId);
     if (isResumeOrWiden && taskKeys.size === 0) {
       assigned = null;
+      if (excludedKeys.size > 0) {
+        for (const key of excludedKeys) excluded.add(key);
+      } else if (WIDEN_ALL_TASKS_SIGNAL.test(text)) {
+        excluded.clear();
+      }
       continue;
     }
     if (taskKeys.size > 0 && (isNewWork || isResumeOrWiden || isStop)) {
-      if (assigned !== null && isAdditiveTaskAssignmentText(text)) {
-        for (const key of taskKeys) assigned.add(key);
+      if (isAdditiveTaskAssignmentText(text)) {
+        if (assigned !== null) {
+          for (const key of taskKeys) assigned.add(key);
+        }
       } else {
         assigned = new Set(taskKeys);
       }
+      for (const key of taskKeys) excluded.delete(key);
+      for (const key of excludedKeys) excluded.add(key);
       continue;
     }
     if (isNewWork && taskKeys.size === 0 && messageTextTargetsIncrementOrTasks(text, incrementId)) {
       assigned = null;
+      excluded = new Set(excludedKeys);
+      continue;
     }
+    for (const key of excludedKeys) excluded.add(key);
   }
-  return assigned;
+  return { assignedTaskKeys: assigned, excludedTaskKeys: excluded };
 }
 
 export function hasActiveStopOrScopeLimit(
@@ -1005,6 +1026,7 @@ export function incrementRemainingTasksForContinuation(input: {
   readonly siblingOwnsIncrement?: boolean | undefined;
   readonly siblingClaimedTaskIds?: ReadonlySet<string> | undefined;
   readonly assignedTaskKeys?: ReadonlySet<string> | null | undefined;
+  readonly excludedTaskKeys?: ReadonlySet<string> | undefined;
 }): ReadonlyArray<{ readonly id: string; readonly title: string; readonly status: string }> {
   const { increment } = input;
   if (increment === undefined) return [];
@@ -1018,6 +1040,10 @@ export function incrementRemainingTasksForContinuation(input: {
     input.assignedTaskKeys != null && input.assignedTaskKeys.size > 0
       ? input.assignedTaskKeys
       : null;
+  const excludedKeys =
+    input.excludedTaskKeys != null && input.excludedTaskKeys.size > 0
+      ? input.excludedTaskKeys
+      : null;
   return increment.tasks
     .filter((task) => {
       if (
@@ -1028,9 +1054,12 @@ export function incrementRemainingTasksForContinuation(input: {
       ) {
         return false;
       }
-      if (scopedTaskKeys !== null) {
+      if (scopedTaskKeys !== null || excludedKeys !== null) {
         const key = taskKeyForIncrementTaskId(task.id);
-        if (key === null || !scopedTaskKeys.has(key)) {
+        if (scopedTaskKeys !== null && (key === null || !scopedTaskKeys.has(key))) {
+          return false;
+        }
+        if (excludedKeys !== null && key !== null && excludedKeys.has(key)) {
           return false;
         }
       }
@@ -1064,7 +1093,8 @@ function stripNonProseForAdmission(text: string): string {
     .replaceAll(BLOCKQUOTE_LINE, " ")
     .replaceAll(INLINE_CODE_SPAN, " ")
     .replaceAll(QUOTED_SPAN, " ")
-    .replaceAll(/\s+/gu, " ")
+    .replaceAll(/[^\S\n]+/gu, " ")
+    .replaceAll(/\n{2,}/gu, "\n")
     .trim();
 }
 
@@ -1361,7 +1391,7 @@ export function decideUnfinishedWorkContinuation(input: {
   const blocksIncrementFromPriorStop =
     stopResolution.blocksIncrement || stopButtonResolution.blocksIncrement;
   const userSetPublicationHold = resolveActivePublicationHold(orderedAuthority, input.allTurnItems);
-  const assignedTaskKeys = resolveAssignedIncrementTaskKeys(
+  const { assignedTaskKeys, excludedTaskKeys } = resolveIncrementTaskScope(
     orderedAuthority,
     input.allTurnItems,
     input.coordinatorThreadId,
@@ -1377,16 +1407,14 @@ export function decideUnfinishedWorkContinuation(input: {
     isExplicitResumeOrWidenDirective(triggerMessage) ||
     isNewWorkAssignmentDirective(triggerMessage) ||
     isUnfinishedWorkContinuationMessageId(triggerMessage?.id);
-  const briefAckOfNonDirective =
-    !completedRunHasWorkProgress &&
-    !triggerIsWorkOrResumeDirective &&
-    isBriefAcknowledgmentReply(cleanedReply);
+  const nonDirectiveWithoutWorkProgress =
+    !completedRunHasWorkProgress && !triggerIsWorkOrResumeDirective;
   const admission = detectUnfinishedWorkAdmission(input.completedAssistantText, {
     requireExplicitPrematureStop: readOnlyOrSideQuestion,
   });
   const skipIncrementForTurn =
     blocksIncrementFromPriorStop ||
-    (!admission.matched && (readOnlyOrSideQuestion || briefAckOfNonDirective));
+    (!admission.matched && (readOnlyOrSideQuestion || nonDirectiveWithoutWorkProgress));
   const remainingTasks = skipIncrementForTurn
     ? []
     : incrementRemainingTasksForContinuation({
@@ -1395,6 +1423,7 @@ export function decideUnfinishedWorkContinuation(input: {
         siblingOwnsIncrement: input.siblingOwnsIncrement,
         siblingClaimedTaskIds: input.siblingClaimedTaskIds,
         assignedTaskKeys,
+        excludedTaskKeys,
       });
   if (remainingTasks.length > 0 && input.increment !== undefined) {
     const remainingTaskIds = remainingTasks.map((task) => task.id);
